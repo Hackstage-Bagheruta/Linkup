@@ -8,6 +8,8 @@ Use the page’s judge checklist with two prepared demo phones. The detailed sta
 
 The copy was checked against main at `c7d5a49` (code and docs; physical demo still required). Status labels are deliberate: **VERIFIED** means implemented and demonstrated, **IMPLEMENTED** means in the current build but the cross-platform physical test is still being completed, and **FUTURE IDEA / PLACEHOLDER** means a design mockup with fictional data, not a shipped feature.
 
-Desktop and mobile renders used for review are in [`screenshots/`](screenshots/): `desktop.png`, `mobile-top.png`, `mobile-future.png`, plus the packaged web-demo views `web-desktop.png`, `web-mobile-top.png`, `web-mobile-future.png`.
+Desktop and mobile renders used for review are in [`screenshots/`](screenshots/): `desktop.png`, `mobile-top.png`, `mobile-verified.png`, `mobile-future.png`, plus the packaged web-demo views `web-desktop.png`, `web-mobile-top.png`, `web-mobile-future.png`. Organizer-page renders are in [`../web-demo/screenshots/`](../web-demo/screenshots/).
+
+The map card uses the user-provided NIBIRU 2026 official map (`assets/nibiru-map.jpg`). In the self-contained organizer demo the same image is embedded as a data URI; report markers are approximate because the poster is not a georeferenced tile layer.
 
 The two-scan QR instructions follow the main-branch flow documented in the runbook. The offline map meeting preview is on main for both platforms (`53a4d4c`, `5d7367c`; iOS follow-up `bd687c2`). The radar and messaging assets come from [physical iPhone 15 Pro Max captures](../docs/ui-ref/ios/README.md) at iOS 26, using `docs/ui-ref/ios/radar.png` and `messages_compose.png`. They are earlier app captures, so wording on demo phones can differ.
