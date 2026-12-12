@@ -15,10 +15,11 @@ mkdir -p -- "$output"
 adb get-state >/dev/null
 
 capture() {
-    local tab timestamp point temporary
+    local tab tab_lower timestamp point temporary
     adb shell am start -W -n org.linkup.app/.MainActivity >/dev/null || return 1
     timestamp=$(date -u +%Y%m%dT%H%M%SZ)
     for tab in Radar Messages Stages; do
+        tab_lower=$(printf '%s' "$tab" | tr '[:upper:]' '[:lower:]')
         adb shell uiautomator dump /data/local/tmp/linkup-ui-snap.xml >/dev/null || return 1
         point=$(adb exec-out cat /data/local/tmp/linkup-ui-snap.xml |
             python3 -c '
@@ -44,8 +45,8 @@ else:
         sleep 1
         temporary=$(mktemp "$output/.snapshot.XXXXXX")
         if adb exec-out screencap -p > "$temporary" && [[ -s "$temporary" ]]; then
-            mv -- "$temporary" "$output/${tab,,}_$timestamp.png"
-            printf '%s\n' "$output/${tab,,}_$timestamp.png"
+            mv -- "$temporary" "$output/${tab_lower}_$timestamp.png"
+            printf '%s\n' "$output/${tab_lower}_$timestamp.png"
         else
             rm -f -- "$temporary"
             return 1
