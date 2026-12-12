@@ -6,10 +6,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -17,7 +17,11 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.text.Editable
+import android.text.InputType
+import android.text.TextUtils
 import android.text.TextWatcher
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -30,6 +34,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import org.linkup.app.ble.BlePermissions
 import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpLogFileProvider
@@ -39,10 +44,13 @@ import org.linkup.app.ble.StageCardState
 import org.linkup.app.map.FestivalMapView
 import org.linkup.app.map.MapPalette
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.ui.AnnouncementsNavController
 import org.linkup.app.ui.CompassSensorTracker
+import org.linkup.app.ui.DestructiveConfirmDialog
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
 import org.linkup.app.ui.RadarCanvasView
+import org.linkup.app.ui.theme.LinkUpTheme
 import kotlin.math.roundToInt
 
 /**
@@ -65,20 +73,21 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var bannerMessage: String? = null
     private var bannerIsError: Boolean = false
 
-    // Adaptive iOS semantic palette (docs/ui-ref/ios/README.md)
+    // REDESIGN-1 dark theme tokens applied app-wide (ui/theme/LinkUpTheme.kt, docs/design/tokens.md).
+    // `night` is pinned to the theme so dialogs / system bars match the dark-only scheme.
     private val night: Boolean
-        get() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    private val canvasColor get() = if (night) Color.BLACK else Color.WHITE
-    private val surface get() = Color.parseColor(if (night) "#1C1C1E" else "#F2F2F7")
-    private val elevatedSurface get() = Color.parseColor(if (night) "#2C2C2E" else "#E5E5EA")
-    private val dividerColor get() = Color.parseColor(if (night) "#2C2C2E" else "#D1D1D6")
-    private val textColor get() = if (night) Color.WHITE else Color.BLACK
-    private val secondary get() = Color.parseColor(if (night) "#98989F" else "#6C6C70")
-    private val accent get() = Color.parseColor(if (night) "#0A84FF" else "#007AFF")
-    private val green get() = Color.parseColor(if (night) "#30D158" else "#34C759")
-    private val yellow get() = Color.parseColor(if (night) "#FFD60A" else "#FFCC00")
-    private val orange get() = Color.parseColor(if (night) "#FF9F0A" else "#FF9500")
-    private val red get() = Color.parseColor(if (night) "#FF453A" else "#FF3B30")
+        get() = LinkUpTheme.IS_DARK
+    private val canvasColor get() = LinkUpTheme.background
+    private val surface get() = LinkUpTheme.surface2
+    private val elevatedSurface get() = LinkUpTheme.surface3
+    private val dividerColor get() = LinkUpTheme.glassBorder
+    private val textColor get() = LinkUpTheme.textPrimary
+    private val secondary get() = LinkUpTheme.textSecondary
+    private val accent get() = LinkUpTheme.accent
+    private val green get() = LinkUpTheme.accent
+    private val yellow get() = Color.parseColor("#FFD60A")
+    private val orange get() = Color.parseColor("#FF9F0A")
+    private val red get() = LinkUpTheme.alert
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
@@ -105,6 +114,9 @@ class MainActivity : Activity(), LinkUpUiListener {
     // Top chrome & bottom navigation
     private lateinit var appTitle: TextView
     private lateinit var toolbarRow: LinearLayout
+    private lateinit var radarToolPill: LinearLayout
+    private lateinit var messagesToolPill: LinearLayout
+    private lateinit var stagesToolPill: LinearLayout
     private lateinit var compassChipView: TextView
     private lateinit var inlineBannerView: TextView
     private lateinit var tabButtons: List<Button>
@@ -139,7 +151,13 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var stageCardsContainer: LinearLayout
     private lateinit var announcementsSubtitleView: TextView
     private lateinit var announcementsBadgeView: TextView
-    private var activeAnnouncementsBox: LinearLayout? = null
+    private lateinit var topHeaderView: LinearLayout
+    private lateinit var bottomNavWrapper: LinearLayout
+    private lateinit var announcementsPageView: LinearLayout
+    private lateinit var announcementsPageListBox: LinearLayout
+    private lateinit var announcementsPageScroll: ScrollView
+    private val announcementsNav = AnnouncementsNavController()
+    private var backInvokedCallback: Any? = null
     private var pendingOpenAnnouncements = false
 
     // Modal sheet views (hidden by default)
@@ -211,9 +229,24 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         setContentView(root)
         selectTab(0)
+        if (savedInstanceState != null) {
+            announcementsNav.restoreFromStateMap(
+                mapOf(
+                    AnnouncementsNavController.KEY_OPEN to savedInstanceState.getString(AnnouncementsNavController.KEY_OPEN),
+                    AnnouncementsNavController.KEY_RETURN_TAB to savedInstanceState.getString(AnnouncementsNavController.KEY_RETURN_TAB),
+                    AnnouncementsNavController.KEY_RETURN_SCROLL_Y to savedInstanceState.getString(AnnouncementsNavController.KEY_RETURN_SCROLL_Y),
+                    AnnouncementsNavController.KEY_FROM_NOTIF to savedInstanceState.getString(AnnouncementsNavController.KEY_FROM_NOTIF),
+                ),
+            )
+            if (announcementsNav.isOpen()) {
+                activeTab = announcementsNav.snapshot().returnTab
+                syncAnnouncementsPageVisibility()
+            }
+        }
         if (intent?.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false) == true) {
             pendingOpenAnnouncements = true
         }
+        registerAnnouncementsBackNavigation()
 
         compassTracker = CompassSensorTracker(this) { heading ->
             currentHeadingDeg = heading
@@ -274,10 +307,29 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        for ((k, v) in announcementsNav.toStateMap()) {
+            outState.putString(k, v)
+        }
         festivalMapView?.onSaveInstanceState(outState)
     }
 
+    @Suppress("DEPRECATION")
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (announcementsNav.isOpen()) {
+            closeAnnouncementsPage()
+            return
+        }
+        super.onBackPressed()
+    }
+
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            (backInvokedCallback as? OnBackInvokedCallback)?.let { cb ->
+                runCatching { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb) }
+            }
+            backInvokedCallback = null
+        }
         festivalMapView?.onDestroy()
         festivalMapView = null
         mapLifecycleStarted = false
@@ -379,6 +431,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             else -> "Stages & Alerts"
         }
         compassChipView.visibility = if (idx == 0) View.VISIBLE else View.GONE
+        radarToolPill.visibility = if (idx == 0) View.VISIBLE else View.GONE
+        messagesToolPill.visibility = if (idx == 1) View.VISIBLE else View.GONE
+        stagesToolPill.visibility = if (idx == 2) View.VISIBLE else View.GONE
         stagesSegmentBar.visibility = if (idx == 2) View.VISIBLE else View.GONE
         updateStagesViewport()
         tabContainers.forEachIndexed { i, v ->
@@ -387,7 +442,11 @@ class MainActivity : Activity(), LinkUpUiListener {
         tabButtons.forEachIndexed { i, btn ->
             val selected = i == idx
             btn.isSelected = selected
-            btn.background = rounded(if (selected) elevatedSurface else Color.TRANSPARENT, 22)
+            btn.background = if (selected) {
+                LinkUpTheme.pill(this, withAlpha(accent, 0.14f))
+            } else {
+                rounded(Color.TRANSPARENT, 22)
+            }
             val tint = if (selected) accent else secondary
             btn.setTextColor(tint)
             btn.compoundDrawables.filterNotNull().forEach { it.mutate().setTint(tint) }
@@ -730,7 +789,12 @@ class MainActivity : Activity(), LinkUpUiListener {
                     setPadding(dp(16), dp(14), dp(16), dp(14))
                     isClickable = true
                     isFocusable = true
+                    isLongClickable = true
                     setOnClickListener { showChatSheet(uid, name) }
+                    setOnLongClickListener {
+                        showFriendRowActions(uid, name)
+                        true
+                    }
                 }
                 val textCol = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
@@ -954,7 +1018,11 @@ class MainActivity : Activity(), LinkUpUiListener {
         } else {
             announcementsBadgeView.visibility = View.GONE
         }
-        activeAnnouncementsBox?.let { box -> renderAnnouncementsList(box, svc) }
+        if (announcementsNav.isOpen()) {
+            svc.markAnnouncementsRead()
+            announcementsBadgeView.visibility = View.GONE
+            renderAnnouncementsList(announcementsPageListBox, svc)
+        }
 
         stageCardsContainer.removeAllViews()
         val cards = svc.stageCardsSnapshot()
@@ -979,7 +1047,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
 
         // Compact iOS-style top chrome (toolbar pills + large title, canvas background)
-        val topHeader = LinearLayout(this).apply {
+        topHeaderView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(canvasColor)
             setPadding(dp(16), dp(8), dp(16), dp(6))
@@ -992,14 +1060,21 @@ class MainActivity : Activity(), LinkUpUiListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val leftToolPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = rounded(surface, 20)
-            setPadding(dp(4), dp(3), dp(4), dp(3))
-        }
-        leftToolPill.addView(toolbarChip("Scan QR") { scanQr() })
-        leftToolPill.addView(toolbarChip("My QR") { openPairAndKeysSheet() })
-        leftToolPill.addView(toolbarChip("Logs") { showSheet("Event Log", logsSheetView) })
+        // Per-tab icon pills matching iOS toolbars (docs/ui-ref/ios/*.png):
+        // Radar = leading [Scan QR | Logs] + trailing compass; Messages = trailing [Scan QR | My QR];
+        // Stages = trailing [Scan QR | Org Key] (Org Key opens the same Pair & Keys sheet as iOS).
+        radarToolPill = toolbarIconPill(
+            R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+            R.drawable.ic_tb_logs to "Logs" to { showSheet("Event Log", logsSheetView) },
+        )
+        messagesToolPill = toolbarIconPill(
+            R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+            R.drawable.ic_tb_qr_code to "My QR" to { openPairAndKeysSheet() },
+        )
+        stagesToolPill = toolbarIconPill(
+            R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+            R.drawable.ic_tb_key to "Org Key" to { openPairAndKeysSheet() },
+        )
 
         val spacer = View(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
@@ -1009,18 +1084,20 @@ class MainActivity : Activity(), LinkUpUiListener {
             setTextColor(accent)
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            background = rounded(surface, 18)
+            background = LinkUpTheme.glassPill(this@MainActivity)
             setPadding(dp(10), dp(6), dp(10), dp(6))
         }
-        toolbarRow.addView(leftToolPill)
+        toolbarRow.addView(radarToolPill)
         toolbarRow.addView(spacer)
+        toolbarRow.addView(messagesToolPill)
+        toolbarRow.addView(stagesToolPill)
         toolbarRow.addView(compassChipView)
 
         appTitle = TextView(this).apply {
             text = "Radar"
             setTextColor(textColor)
-            textSize = 32f
-            setTypeface(null, Typeface.BOLD)
+            textSize = LinkUpTheme.TITLE_SP
+            LinkUpTheme.styleHeading(this)
             setPadding(0, dp(8), 0, dp(2))
         }
 
@@ -1035,10 +1112,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             ).apply { topMargin = dp(6) }
         }
 
-        topHeader.addView(toolbarRow)
-        topHeader.addView(appTitle)
-        topHeader.addView(inlineBannerView)
-        outer.addView(topHeader)
+        topHeaderView.addView(toolbarRow)
+        topHeaderView.addView(appTitle)
+        topHeaderView.addView(inlineBannerView)
+        outer.addView(topHeaderView)
 
         // Stages segmented control ("List | Map") matching iOS BroadcastsView — sits inside inset root above viewport
         stagesSegmentBar = LinearLayout(this).apply {
@@ -1117,8 +1194,12 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         outer.addView(mapHostContainer)
 
+        // Dedicated full-page Announcements destination (P1 574f3a66 — no AlertDialog/overlay)
+        announcementsPageView = buildAnnouncementsPage()
+        outer.addView(announcementsPageView)
+
         // Floating iOS-style 3-tab bottom bar (exact order: Radar / Messages / Stages)
-        val navWrapper = LinearLayout(this).apply {
+        bottomNavWrapper = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setBackgroundColor(canvasColor)
@@ -1126,7 +1207,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         val tabPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = rounded(surface, 28, dividerColor)
+            background = LinkUpTheme.pill(this@MainActivity, LinkUpTheme.surface1, LinkUpTheme.glassBorder)
             setPadding(dp(5), dp(4), dp(5), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1150,8 +1231,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 setOnClickListener { selectTab(i) }
             }.also { tabPill.addView(it) }
         }
-        navWrapper.addView(tabPill)
-        outer.addView(navWrapper)
+        bottomNavWrapper.addView(tabPill)
+        outer.addView(bottomNavWrapper)
 
         return outer
     }
@@ -1221,7 +1302,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         // Radar scope card (300dp height, 20dp corner radius)
         radarCanvas = RadarCanvasView(this@MainActivity).apply {
-            background = rounded(surface, 20)
+            background = LinkUpTheme.glassCard(this@MainActivity)
         }
         addView(radarCanvas)
 
@@ -1325,7 +1406,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 topMargin = dp(6)
                 bottomMargin = dp(10)
             }
-            setOnClickListener { showAnnouncementsSheet() }
+            setOnClickListener { openAnnouncementsPage(fromNotification = false) }
         }
         val annTextCol = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
@@ -1420,54 +1501,147 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun openAnnouncementsFromNotification() {
         selectTab(2)
         setStagesMapMode(showMap = false)
-        showAnnouncementsSheet()
+        openAnnouncementsPage(fromNotification = true)
     }
 
-    private fun showAnnouncementsSheet() {
-        val svc = bleService ?: return
-        svc.markAnnouncementsRead()
-
-        val root = LinearLayout(this).apply {
+    private fun buildAnnouncementsPage(): LinearLayout {
+        val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(canvasColor)
-            setPadding(dp(16), dp(8), dp(16), dp(12))
-        }
-
-        val actionBarRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(12) }
+                0,
+                1f,
+            )
+            visibility = View.GONE
         }
-        actionBarRow.addView(TextView(this).apply {
+
+        // Dedicated full-page header: < Back | Announcements | Organizer key-gated compose
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(canvasColor)
+            setPadding(dp(8), dp(8), dp(12), dp(8))
+        }
+        header.addView(Button(this).apply {
+            text = "\u2039 Back"
+            isAllCaps = false
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accent)
+            background = rounded(surface, 18, dividerColor)
+            stateListAnimator = null
+            minHeight = dp(38)
+            minimumHeight = dp(38)
+            setPadding(dp(12), dp(6), dp(14), dp(6))
+            setOnClickListener { closeAnnouncementsPage() }
+        })
+
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(this).apply {
+            text = "Announcements"
+            setTextColor(textColor)
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        titleCol.addView(TextView(this).apply {
             text = "Ed25519-verified organizer alerts"
             setTextColor(secondary)
-            textSize = 12f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            textSize = 11f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         })
-        actionBarRow.addView(pillButton("\uD83D\uDD11 Organizer", primary = false) {
+        header.addView(titleCol)
+
+        header.addView(pillButton("\uD83D\uDD11 Organizer", primary = false) {
             showOrganizerComposeSheet()
         })
-        root.addView(actionBarRow)
+        page.addView(header)
 
-        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        activeAnnouncementsBox = listBox
-        renderAnnouncementsList(listBox, svc)
-        root.addView(listBox)
+        page.addView(View(this).apply {
+            setBackgroundColor(dividerColor)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+        })
 
-        val scroll = ScrollView(this).apply {
+        announcementsPageScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+            isFillViewport = true
             setBackgroundColor(canvasColor)
-            addView(root)
         }
-        val dialog = AlertDialog.Builder(this, dialogTheme())
-            .setTitle("Announcements")
-            .setView(scroll)
-            .setPositiveButton("Done", null)
-            .create()
-        dialog.setOnDismissListener { activeAnnouncementsBox = null }
-        dialog.show()
+        announcementsPageListBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(20))
+        }
+        announcementsPageScroll.addView(announcementsPageListBox)
+        page.addView(announcementsPageScroll)
+        return page
+    }
+
+    private fun openAnnouncementsPage(fromNotification: Boolean) {
+        val svc = bleService ?: return
+        svc.markAnnouncementsRead()
+        if (fromNotification) {
+            announcementsNav.openFromNotification()
+        } else {
+            announcementsNav.openFromStages(currentScrollY = mainScrollView.scrollY)
+        }
+        syncAnnouncementsPageVisibility()
+        renderAnnouncementsList(announcementsPageListBox, svc)
+        announcementsPageScroll.post { announcementsPageScroll.scrollTo(0, 0) }
+        renderState()
+    }
+
+    private fun closeAnnouncementsPage() {
+        val closed = announcementsNav.close()
+        if (!closed.wasOpen) return
+        syncAnnouncementsPageVisibility()
+        selectTab(closed.restoreTab)
+        setStagesMapMode(showMap = false)
+        mainScrollView.post { mainScrollView.scrollTo(0, closed.restoreScrollY.coerceAtLeast(0)) }
+    }
+
+    private fun syncAnnouncementsPageVisibility() {
+        if (announcementsNav.isOpen()) {
+            topHeaderView.visibility = View.GONE
+            stagesSegmentBar.visibility = View.GONE
+            mainScrollView.visibility = View.GONE
+            mapHostContainer.visibility = View.GONE
+            bottomNavWrapper.visibility = View.GONE
+            announcementsPageView.visibility = View.VISIBLE
+        } else {
+            announcementsPageView.visibility = View.GONE
+            topHeaderView.visibility = View.VISIBLE
+            bottomNavWrapper.visibility = View.VISIBLE
+            stagesSegmentBar.visibility = if (activeTab == 2) View.VISIBLE else View.GONE
+            updateStagesViewport()
+        }
+    }
+
+    private fun registerAnnouncementsBackNavigation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val cb = OnBackInvokedCallback {
+                if (announcementsNav.isOpen()) {
+                    closeAnnouncementsPage()
+                } else {
+                    finish()
+                }
+            }
+            backInvokedCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb,
+            )
+        }
     }
 
     private fun renderAnnouncementsList(container: LinearLayout, svc: LinkUpBleService) {
@@ -1564,7 +1738,11 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         root.addView(keyStatusView)
 
-        val seedInput = styledEditText("Organizer Ed25519 seed (64 hex chars)")
+        val seedInput = styledEditText("Organizer Ed25519 seed (64 hex chars)").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
         root.addView(seedInput)
 
         val keyBtnRow = LinearLayout(this).apply {
@@ -1786,6 +1964,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 val valid = bytes in 1..280
                 sendBtn.isEnabled = valid
                 sendBtn.background = rounded(if (valid) accent else withAlpha(accent, 0.35f), 20)
+                sendBtn.setTextColor(if (valid) LinkUpTheme.onAccent else Color.WHITE)
             }
             override fun afterTextChanged(s: Editable?) = Unit
         })
@@ -1806,14 +1985,55 @@ class MainActivity : Activity(), LinkUpUiListener {
         val dialog = AlertDialog.Builder(this, dialogTheme())
             .setTitle(friendName)
             .setView(wrapper)
+            .setNeutralButton("Delete conversation", null)
             .setPositiveButton("Done", null)
             .create()
+        dialog.setOnShowListener {
+            dialog.getButton(DialogInterface.BUTTON_NEUTRAL)?.apply {
+                setTextColor(red)
+                setOnClickListener {
+                    confirmDeleteConversation(recipient, friendName) {
+                        renderChatThreadMessages(threadBox, svc, recipient, friendName)
+                    }
+                }
+            }
+        }
         dialog.setOnDismissListener {
             activeChatPeer = null
             activeChatMessagesBox = null
         }
         dialog.show()
         threadScroll.post { threadScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun showFriendRowActions(peerId: Bytes8, friendName: String) {
+        DestructiveConfirmDialog.showRowActions(
+            context = this,
+            themeResId = dialogTheme(),
+            title = friendName,
+            actions = listOf(
+                "Delete conversation" to { confirmDeleteConversation(peerId, friendName) },
+            ),
+        )
+    }
+
+    private fun confirmDeleteConversation(
+        peerId: Bytes8,
+        friendName: String,
+        onDeleted: (() -> Unit)? = null,
+    ) {
+        DestructiveConfirmDialog.showConfirm(
+            context = this,
+            themeResId = dialogTheme(),
+            title = "Delete conversation",
+            message = "This deletes all messages with $friendName from this phone only.",
+            confirmLabel = "Delete conversation",
+        ) { _ ->
+            bleService?.deleteConversation(peerId)
+            onDeleted?.invoke()
+            renderState()
+            Toast.makeText(this, "Conversation with $friendName deleted", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun renderChatThreadMessages(
@@ -1847,7 +2067,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             row.addView(TextView(this).apply {
                 text = m.text
-                setTextColor(if (m.isOutgoing) Color.WHITE else textColor)
+                setTextColor(if (m.isOutgoing) LinkUpTheme.onAccent else textColor)
                 textSize = 15f
                 background = rounded(if (m.isOutgoing) accent else surface, 16)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
@@ -1957,6 +2177,26 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         // Hidden Demo & Diagnostic Tools (kept off main tabs for iOS parity)
         addView(sectionLabel("Demo & Diagnostic Tools"))
+        addView(pillButton("Delete All Conversations", primary = false) {
+            DestructiveConfirmDialog.showConfirm(
+                context = this@MainActivity,
+                themeResId = dialogTheme(),
+                title = "Delete all conversations",
+                message = "This deletes all local message histories from this phone only. Paired friends stay saved.",
+                confirmLabel = "Delete all",
+            ) { _ ->
+                val removed = bleService?.deleteAllConversations() ?: 0
+                logActionFeedback.text = "Deleted all local conversations ($removed msgs)."
+                logActionFeedback.visibility = View.VISIBLE
+                renderState()
+            }
+        }.apply {
+            setTextColor(red)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        })
         addView(pillButton("Reset Passive HLL Counter", primary = false) {
             bleService?.resetPassiveCrowdCounter()
             logActionFeedback.text = "Passive HLL counter reset."
@@ -2210,21 +2450,27 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
         }
 
-    private fun toolbarChip(label: String, onClick: () -> Unit): Button = Button(this).apply {
-        text = label
-        isAllCaps = false
-        textSize = 12f
-        setTypeface(null, Typeface.BOLD)
-        setTextColor(accent)
-        background = rounded(Color.TRANSPARENT, 16)
-        stateListAnimator = null
-        minHeight = dp(34)
-        minimumHeight = dp(34)
-        minWidth = 0
-        minimumWidth = 0
-        setPadding(dp(10), dp(4), dp(10), dp(4))
-        setOnClickListener { onClick() }
-    }
+    /** Icon-only toolbar capsule; each item is (drawableRes to contentDescription) to onClick. */
+    private fun toolbarIconPill(vararg items: Pair<Pair<Int, String>, () -> Unit>): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = LinkUpTheme.glassPill(this@MainActivity)
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+            for ((iconAndLabel, onClick) in items) {
+                val (iconRes, label) = iconAndLabel
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(iconRes)
+                    setColorFilter(accent)
+                    contentDescription = label
+                    scaleType = ImageView.ScaleType.CENTER
+                    isClickable = true
+                    isFocusable = true
+                    layoutParams = LinearLayout.LayoutParams(dp(42), dp(36))
+                    setOnClickListener { onClick() }
+                })
+            }
+        }
 
     private fun pillButton(
         label: String,
@@ -2237,8 +2483,12 @@ class MainActivity : Activity(), LinkUpUiListener {
         textSize = 14f
         setTypeface(null, Typeface.BOLD)
         val bg = customBg ?: if (primary) accent else elevatedSurface
-        val fg = if (primary || customBg != null) Color.WHITE else accent
-        background = rounded(bg, 22)
+        val fg = when {
+            customBg != null -> Color.WHITE
+            primary -> LinkUpTheme.onAccent
+            else -> accent
+        }
+        background = LinkUpTheme.pill(this@MainActivity, bg, if (primary || customBg != null) null else LinkUpTheme.glassBorder)
         setTextColor(fg)
         stateListAnimator = null
         minHeight = dp(42)
@@ -2250,8 +2500,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun sectionLabel(title: String): TextView = TextView(this).apply {
         text = title
         setTextColor(secondary)
-        textSize = 14f
-        setTypeface(null, Typeface.BOLD)
+        textSize = LinkUpTheme.SECTION_SP
+        LinkUpTheme.styleHeading(this)
         setPadding(dp(4), dp(14), dp(4), dp(6))
     }
 
