@@ -24,6 +24,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
@@ -53,6 +54,7 @@ import org.linkup.app.protocol.OrgKeyImportPrompt
 import org.linkup.app.protocol.OrgKeyStore
 import org.linkup.app.protocol.OrganizerKey
 import org.linkup.app.protocol.OrganizerKeyImportCoordinator
+import org.linkup.app.protocol.PairingAckPolicy
 import org.linkup.app.protocol.PairingEngine
 import org.linkup.app.protocol.Radar3
 import org.linkup.app.protocol.PairingPromptState
@@ -208,6 +210,13 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         private set
     lateinit var logV1: LogV1Logger
         private set
+
+    /**
+     * PAIR-ACK (`513d0bd2`): urgent delivery windows for one-shot pairing frames (`FRIEND_ACK`, then the
+     * RECEIPT). Shared with LinkUpGattClient, which relaxes the unknown-peer backoff and the identity
+     * throttle while a window is open. Local policy only: no wire change.
+     */
+    private val pairingAckPolicy = PairingAckPolicy(nowMs = { SystemClock.elapsedRealtime() })
 
     @Volatile
     var activeStageName: String = "Main Stage"
@@ -643,6 +652,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 }
             },
             logV1 = logV1,
+            pairingAckPolicy = pairingAckPolicy,
             onLog = { appendLog(it) },
             relayPolicy = relayPolicy,
         )
@@ -830,6 +840,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                         )
                         relayEngine.enqueueDirectFrame(res.receiptFrame)
                         gattClient?.nudgeKnownPeers()
+                        // PAIR-ACK: same one-shot RECEIPT situation, opened at the local confirm.
+                        gattClient?.requestUrgentPairingDelivery(res.friend.userId)
                         synchronized(messagesLock) {
                             pendingPairingNotice = "Paired with ${res.friend.displayName}" to false
                         }
@@ -863,6 +875,25 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                     is FriendReqOutcome.PromptAndAck -> {
                         relayEngine.enqueueDirectFrame(outcome.ackFrame)
                         gattClient?.nudgeKnownPeers()
+                        // PAIR-ACK (513d0bd2, iOS fe31fd99): at this instant we usually have never scanned
+                        // the initiator, so nudgeKnownPeers() finds no identified peripheral and the ACK can
+                        // sit in the outbox until its 30 s TTL. Open the urgent delivery window (relaxed
+                        // unknown-peer gate + scan restart) and log the transport facts either way.
+                        val ackDelivery = gattClient?.requestUrgentPairingDelivery(
+                            peerUserId = frame.srcId,
+                            ackMsgIdHex = outcome.ackFrame.msgId.toHex(),
+                        )
+                        if (ackDelivery != null) {
+                            logV1.pairingAckQueued(
+                                frame = outcome.ackFrame,
+                                peerId = frame.srcId,
+                                hasIdentifiedLink = ackDelivery.hasIdentifiedLink,
+                                transportRunning = ackDelivery.isTransportRunning,
+                                backgroundScan = ackDelivery.isBackgroundScanMode,
+                                activeSessions = ackDelivery.activeSessions,
+                                windowSec = BleSpec.DEFAULT_FRIEND_ACK_TTL_SEC,
+                            )
+                        }
                         appendLog("RX valid FRIEND_REQ from ${outcome.prompt.peerDisplayName} (SAS=${outcome.prompt.sasCode})")
                         notifyUi()
                     }
@@ -893,6 +924,10 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                         )
                         relayEngine.enqueueDirectFrame(outcome.receiptFrame)
                         gattClient?.nudgeKnownPeers()
+                        // PAIR-ACK: SPEC.md §7.4 / §7.4 keys A's friend record on this RECEIPT, so it gets
+                        // the same urgent delivery window as the ACK (no pairing_ack_queued line: the
+                        // window is opened for delivery, only FRIEND_ACK is tracked for tx_path).
+                        gattClient?.requestUrgentPairingDelivery(frame.srcId)
                         synchronized(messagesLock) {
                             pendingPairingNotice = "Paired with ${outcome.friend.displayName}" to false
                         }
@@ -908,6 +943,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                         // notify or reset the sequence again.
                         relayEngine.enqueueDirectFrame(outcome.receiptFrame)
                         gattClient?.nudgeKnownPeers()
+                        gattClient?.requestUrgentPairingDelivery(frame.srcId)
                         appendLog("Re-sent RECEIPT for duplicate FRIEND_CONFIRM from ${frame.srcId.shortHex()}")
                     }
                     is FriendConfirmOutcome.Drop -> {
