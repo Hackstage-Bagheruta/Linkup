@@ -247,4 +247,80 @@ class ProtocolEdgeCasesTest {
         nowMs += BleSpec.PEER_COOLDOWN_MS
         assertTrue(reg.canConnectForTransfer(idB, hasEligibleFrames = true))
     }
+
+    @Test
+    fun outboundQueueCap256EvictsEarliestExpiringFirst() {
+        val now = 1797064800L
+        val engine = RelayEngine(idA, OrgKeyStore(), { now })
+
+        // Insert 256 frames with ttl = 100..355; earliest expiring is ttl = 100
+        val first = engine.originateMessage(idB, "m0", ttlSec = 100, nowSec = now)
+        for (i in 1 until BleSpec.OUTBOUND_QUEUE_CAP) {
+            engine.originateMessage(idB, "m$i", ttlSec = 100 + i, nowSec = now)
+        }
+        assertEquals(BleSpec.OUTBOUND_QUEUE_CAP, engine.outboundQueueSize(now))
+
+        // 257th frame with longer TTL must evict earliest-expiring frame (first)
+        val extra = engine.originateMessage(idB, "extra", ttlSec = 3600, nowSec = now)
+        assertEquals(BleSpec.OUTBOUND_QUEUE_CAP, engine.outboundQueueSize(now))
+        val queuedIds = engine.eligibleFramesFor(idB, now).map { it.msgId }.toSet()
+        assertFalse("Earliest-expiring frame must be evicted at cap 256", queuedIds.contains(first.msgId))
+        assertTrue("Newest frame must remain queued", queuedIds.contains(extra.msgId))
+    }
+
+    @Test
+    fun zeroMaxHopsOnlyWritesToFinalRecipient() {
+        val now = 1797064800L
+        val engine = RelayEngine(idA, OrgKeyStore(), { now })
+        val directOnly = engine.originateMessage(idC, "direct only", maxHops = 0, nowSec = now)
+
+        assertEquals(0, engine.eligibleFramesFor(idB, now).size)
+        val toC = engine.eligibleFramesFor(idC, now)
+        assertEquals(1, toC.size)
+        assertEquals(directOnly.msgId, toC[0].msgId)
+    }
+
+    @Test
+    fun seenSetCap4096EvictsEarliestExpiringFirst() {
+        val now = 1797064800L
+        val engine = RelayEngine(idA, OrgKeyStore(), { now })
+        val earliest = Bytes8.fromHex("0000000000000001")
+        engine.preseedSeen(listOf(earliest), expiresAtSec = now + 10L)
+
+        val batch = (2..BleSpec.SEEN_SET_CAP).map { i ->
+            Bytes8(
+                byteArrayOf(
+                    0, 0, 0, 0,
+                    ((i ushr 24) and 0xFF).toByte(),
+                    ((i ushr 16) and 0xFF).toByte(),
+                    ((i ushr 8) and 0xFF).toByte(),
+                    (i and 0xFF).toByte(),
+                )
+            )
+        }
+        engine.preseedSeen(batch, expiresAtSec = now + 3600L)
+        assertEquals(BleSpec.SEEN_SET_CAP, engine.seenSetSize(now))
+
+        val extra = Bytes8.fromHex("000000000000ffff")
+        engine.preseedSeen(listOf(extra), expiresAtSec = now + 7200L)
+        assertEquals(BleSpec.SEEN_SET_CAP, engine.seenSetSize(now))
+        assertFalse(engine.isSeen(earliest, now))
+        assertTrue(engine.isSeen(extra, now))
+    }
+
+    @Test
+    fun runtimePermissionsMatchAndroidApiLevels() {
+        val api30 = org.linkup.app.ble.BlePermissions.requiredPermissions(30).toSet()
+        assertTrue(api30.contains("android.permission.ACCESS_FINE_LOCATION"))
+        assertFalse(api30.contains("android.permission.BLUETOOTH_SCAN"))
+
+        val api31 = org.linkup.app.ble.BlePermissions.requiredPermissions(31).toSet()
+        assertTrue(api31.contains("android.permission.BLUETOOTH_SCAN"))
+        assertTrue(api31.contains("android.permission.BLUETOOTH_ADVERTISE"))
+        assertTrue(api31.contains("android.permission.BLUETOOTH_CONNECT"))
+        assertFalse(api31.contains("android.permission.POST_NOTIFICATIONS"))
+
+        val api35 = org.linkup.app.ble.BlePermissions.requiredPermissions(35).toSet()
+        assertTrue(api35.contains("android.permission.POST_NOTIFICATIONS"))
+    }
 }

@@ -11,34 +11,30 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * Verifies Android BLE-SPEC v1.2 implementation against the canonical shared fixture set
- * fixtures/ble-v1.json (feat/canonical-fixtures @ 2a25260, SHA-256 d86220f3...).
+ * Verifies Android BLE-SPEC v1.2 implementation directly against the single canonical repo
+ * fixture file fixtures/ble-v1.json (main @ d94b095, LF SHA-256 d86220f3...).
  */
 class CanonicalFixturesTest {
 
+    private fun resolveRepoFile(relativePath: String): File {
+        val candidates = listOf(
+            File("../../$relativePath"), // cwd = android/app (Gradle :app:testDebugUnitTest)
+            File("../$relativePath"),    // cwd = android
+            File(relativePath),          // cwd = repo root
+        )
+        return candidates.firstOrNull { it.exists() }
+            ?: error("Could not locate canonical $relativePath from cwd=${File(".").absolutePath}")
+    }
+
     private fun loadFixtureJson(): JSONObject {
-        val repoFixture = File("../fixtures/ble-v1.json")
-        val bundledBytes = requireNotNull(
-            javaClass.classLoader?.getResourceAsStream("ble-v1.json")
-        ) { "Missing test resource ble-v1.json" }.readBytes()
-
-        val bytes = if (repoFixture.exists()) {
-            val repoBytes = repoFixture.readBytes()
-            assertEquals(
-                "Bundled test resource must stay byte-identical to repo fixtures/ble-v1.json",
-                sha256Hex(repoBytes),
-                sha256Hex(bundledBytes),
-            )
-            repoBytes
-        } else {
-            bundledBytes
-        }
-
+        val file = resolveRepoFile("fixtures/ble-v1.json")
+        val rawText = file.readText(Charsets.UTF_8)
+        val normalizedLf = rawText.replace("\r\n", "\n")
         assertEquals(
             "d86220f3ca08e9be65f0b16e0b1730537031625506773f3c0f68e8d868d33f87",
-            sha256Hex(bytes),
+            sha256Hex(normalizedLf.toByteArray(Charsets.UTF_8)),
         )
-        return JSONObject(String(bytes, Charsets.UTF_8))
+        return JSONObject(normalizedLf)
     }
 
     private fun buildKeyStore(root: JSONObject): OrgKeyStore {
@@ -80,11 +76,11 @@ class CanonicalFixturesTest {
     }
 
     @Test
-    fun all26CanonicalFrameVectorsMatchExactExpectedOutcome() {
+    fun all27CanonicalFrameVectorsMatchExactExpectedOutcome() {
         val root = loadFixtureJson()
         val keyStore = buildKeyStore(root)
         val frames = root.getJSONArray("frames")
-        assertEquals("Expected 26 canonical frame vectors", 26, frames.length())
+        assertEquals("Expected 27 canonical frame vectors", 27, frames.length())
 
         for (i in 0 until frames.length()) {
             val v = frames.getJSONObject(i)
@@ -200,6 +196,18 @@ class CanonicalFixturesTest {
                     (lastResult as ReassemblyResult.Complete).frameBytes,
                 )
             }
+        }
+    }
+
+    @Test
+    fun canonicalWidgetSeedParsesUnderSpecSection54() {
+        val seedFile = resolveRepoFile("fixtures/widget-seed.json")
+        val root = JSONObject(seedFile.readText(Charsets.UTF_8))
+        val stages = root.getJSONArray("stages")
+        assertTrue(stages.length() >= 2)
+        for (i in 0 until stages.length()) {
+            val parsed = StageUpdateParser.parse(stages.getJSONObject(i).toString(), createdAt = 1797064800L)
+            assertNotNull("Stage $i failed §5.4 parse", parsed)
         }
     }
 

@@ -1,0 +1,30 @@
+# LinkUp Android BLE Transport (`android/`)
+
+Implements **BLE-SPEC v1.2** (`docs/SPEC.md`) for Android 8–15 (`minSdk 26`, `targetSdk 35`, JDK 17):
+- Dual-role BLE: Peripheral (`LinkUpGattServer` + `BluetoothLeAdvertiser`) and Central (`LinkUpGattClient` + `BluetoothLeScanner`) running concurrently in Airplane Mode (Bluetooth ON, zero internet).
+- 1–2 hop store-and-forward relay (`RelayEngine`) with visible **Hop Trace** (`A → B → me`), `msg_id` deduplication (4096 cap), TTL expiry + ±300 s clock skew, per-frame `sent_to` drain + 10 s reconnect cooldown, and max 4 concurrent outbound links.
+- Pure RFC 8032 Ed25519 organizer broadcast verification (`OrgKeyStore` + BouncyCastle `Ed25519Signer`) executed **before** dedup insert, display, or relay.
+- Android-specific v1.2 protections:
+  - `connectGatt(..., BluetoothDevice.TRANSPORT_LE)` (avoids GATT 133 vs iOS).
+  - `W = min(negotiated_MTU - 3, 512)` (handles Android 14+ API 34+ automatic MTU 517 negotiation without exceeding the 512 B BLE characteristic limit).
+  - Primary advertisement contains ONLY the 128-bit `LINKUP` service UUID (`setIncludeDeviceName(false)` to avoid `ADVERTISE_FAILED_DATA_TOO_LARGE`).
+  - `IDENTITY` GATT read handler slices from `offset` (supports 41 B identity at MTU 23).
+  - Foreground service typed `connectedDevice` + offline `IMPORTANCE_HIGH` organizer alert notifications.
+
+## Build & Verify (JDK 17 + Android SDK 35)
+
+```bash
+cd android
+gradle :app:testDebugUnitTest :app:assembleDebug
+```
+
+Unit tests (`CanonicalFixturesTest`, `ProtocolEdgeCasesTest`) consume the canonical shared `fixtures/ble-v1.json` (`main @ d94b095`, LF SHA-256 `d86220f3...`) directly — verifying all 27 frame vectors, the `forged_then_real` dedup-poisoning sequence, MTU-23 chunk reassembly/re-chunking, `IDENTITY` round-trip, `widget-seed.json`, and 3-phone `A → B → C` store-and-forward + `RECEIPT`.
+
+## Airplane-Mode 2/3-Phone Test (`A → B → C`)
+
+1. Enable **Airplane Mode** and turn **Bluetooth ON** on Phones A, B, and C.
+2. Launch LinkUp on all 3 phones and tap **Start BLE** (grant `BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`, `ACCESS_FINE_LOCATION`, `POST_NOTIFICATIONS`).
+3. Pair Phone A and Phone C by pasting each other's `Pair URI` (`linkup://pair?v=1&...`) and tapping **Import QR URI**.
+4. For a 2 m judging table, optionally paste Phone C's 16-hex `user_id` into Phone A's **Demo obstacle** field and tap **Block Direct** (and vice versa on C) so frames must traverse Relay B.
+5. On Phone A, enter Phone C's `user_id` and send a message — verify Phone C displays `[Alex → <B> → me]` and Phone A receives `[DELIVERED via ...]`.
+6. Tap **Broadcast Signed Alert (Test Key 1)** on any phone — verify native offline OS alert notification appears on nearby phones with `✓ Verified Organizer`.

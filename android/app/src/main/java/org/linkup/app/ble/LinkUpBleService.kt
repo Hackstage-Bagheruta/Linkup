@@ -13,10 +13,8 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import org.linkup.app.protocol.BcastKind
-import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.FrameCodec
-import org.linkup.app.protocol.FrameType
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
 import org.linkup.app.protocol.OrgKeyStore

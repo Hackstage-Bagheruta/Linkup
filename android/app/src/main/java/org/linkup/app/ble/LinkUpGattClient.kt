@@ -52,6 +52,7 @@ class LinkUpGattClient(
         private set
 
     private val activeSessions = ConcurrentHashMap<String, OutboundSession>()
+    private val failedAddressUntilMs = HashMap<String, Long>()
     private val frameSeqCounter = AtomicInteger(0)
 
     private val scanCallback = object : ScanCallback() {
@@ -165,6 +166,8 @@ class LinkUpGattClient(
             if (activeSessions.size >= BleSpec.MAX_OUTBOUND_CONNECTIONS) return@post
 
             if (cachedUserId == null) {
+                val backoffUntil = failedAddressUntilMs[addr] ?: 0L
+                if (System.currentTimeMillis() < backoffUntil) return@post
                 // Unknown MAC (new peer or RPA rotation): connect once to read IDENTITY + drain if eligible.
                 startOutboundSession(device, rssi, knownUserId = null)
             } else {
@@ -207,7 +210,7 @@ class LinkUpGattClient(
 
         private val sessionTimeoutRunnable = Runnable {
             onLog("TX timeout on ${device.address} (peer=${peerUserId?.shortHex() ?: "?"})")
-            peerRegistry.onPeerConnectFailed(peerUserId)
+            recordConnectFailure()
             closeNow("timeout")
         }
 
@@ -225,7 +228,7 @@ class LinkUpGattClient(
                     if (closed) return@post
                     if (status != BluetoothGatt.GATT_SUCCESS) {
                         onLog("TX GATT status=$status on ${device.address} (state=$newState)")
-                        peerRegistry.onPeerConnectFailed(peerUserId)
+                        recordConnectFailure()
                         closeNow("gatt_error_$status")
                         return@post
                     }
@@ -368,6 +371,11 @@ class LinkUpGattClient(
             if (!ok) {
                 closeNow("identity_read_start_failed")
             }
+        }
+
+        private fun recordConnectFailure() {
+            failedAddressUntilMs[device.address] = System.currentTimeMillis() + 3_000L
+            peerRegistry.onPeerConnectFailed(peerUserId)
         }
 
         private fun handleIdentityRead(status: Int, value: ByteArray) {
