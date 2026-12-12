@@ -21,7 +21,10 @@ import android.os.SystemClock
 import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.ChunkCodec
+import org.linkup.app.protocol.FrameType
 import org.linkup.app.protocol.IdentityCodec
+import org.linkup.app.protocol.IdentityConnectGate
+import org.linkup.app.protocol.PairingAckPolicy
 import org.linkup.app.protocol.QueuedFrame
 import org.linkup.app.protocol.RelayEngine
 import org.linkup.app.protocol.RelayPolicy
@@ -253,6 +256,11 @@ class LinkUpGattClient(
     private val onAmbientBleSeen: (address: String, rssi: Int) -> Unit = { _, _ -> },
     private val onFrameHandedOver: ((org.linkup.app.protocol.LinkUpFrame) -> Unit)? = null,
     private val logV1: LogV1Logger? = null,
+    /**
+     * PAIR-ACK (`513d0bd2`): the shared urgent-delivery policy. `null` keeps the pre-fix behaviour (plain
+     * unknown-peer backoff + identity throttle), so tests can construct a client without one.
+     */
+    private val pairingAckPolicy: PairingAckPolicy? = null,
     private val onLog: (String) -> Unit,
     relayPolicy: RelayPolicy = RelayPolicy.BASELINE,
     private val onLinkUpDensityChanged: ((Int) -> Unit)? = null,
@@ -447,6 +455,67 @@ class LinkUpGattClient(
         }
     }
 
+    /**
+     * PAIR-ACK (`513d0bd2`, iOS `requestUrgentDelivery`): called right after a one-shot pairing frame is
+     * queued for [peerUserId]. Opens the urgent window on the shared [PairingAckPolicy] and starts delivery
+     * now instead of waiting for an idle scan: a known peer is nudged immediately; a peer we have never
+     * `IDENTITY`-read gets a fresh scan so its next advert becomes an identity connect, with the
+     * unknown-peer backoff and identity throttle relaxed to 1 s while the window is open.
+     *
+     * [ackMsgIdHex] is the `FRIEND_ACK` `msg_id` when the caller wants the `pairing_ack_tx_path` line on
+     * delivery; pass `null` for the RECEIPT after `FRIEND_CONFIRM`, which only needs the window.
+     *
+     * Local policy only, no wire change: `SPEC.md §3.3` still caps 4 simultaneous outbound connections, and
+     * an immediate reconnect is allowed because a new frame became eligible for that peer.
+     */
+    fun requestUrgentPairingDelivery(
+        peerUserId: Bytes8,
+        ackMsgIdHex: String? = null,
+    ): PairingAckPolicy.DeliveryContext {
+        val context = pairingDeliveryContext(peerUserId)
+        val policy = pairingAckPolicy
+        if (policy != null) {
+            val peerHex = peerUserId.toHex()
+            if (ackMsgIdHex != null) {
+                policy.noteAckQueued(peerHex, ackMsgIdHex, context.hasIdentifiedLink)
+            } else {
+                policy.startWindow(peerHex)
+            }
+        }
+        peerRegistry.onNewFrameQueued()
+        handler.post {
+            if (context.hasIdentifiedLink) {
+                attemptDrainKnownPeers()
+            } else {
+                restartScanForUrgentDelivery()
+            }
+        }
+        return context
+    }
+
+    /** PAIR-ACK: the transport facts logged on `pairing_ack_queued` (counters/flags only, never coordinates). */
+    fun pairingDeliveryContext(peerUserId: Bytes8): PairingAckPolicy.DeliveryContext =
+        PairingAckPolicy.DeliveryContext(
+            hasIdentifiedLink = hasIdentifiedPeripheral(peerUserId),
+            isTransportRunning = isScanning,
+            // There is no low-duty background scan mode on Android: this central only scans at
+            // SCAN_MODE_LOW_LATENCY while the foreground service runs, so the flag is always false here.
+            isBackgroundScanMode = false,
+            activeSessions = activeSessions.size,
+        )
+
+    private fun hasIdentifiedPeripheral(peerUserId: Bytes8): Boolean =
+        activeSessions.values.any { it.peerUserId == peerUserId } ||
+            peerRegistry.snapshots().any { it.userId == peerUserId }
+
+    /** Stop + restart the filtered scan so the peer's advert is reported again right away. */
+    @SuppressLint("MissingPermission")
+    private fun restartScanForUrgentDelivery() {
+        if (!isScanning) return
+        if (!BlePermissions.hasScan(context)) return
+        startScanning()
+    }
+
     @SuppressLint("MissingPermission")
     private fun attemptDrainKnownPeers() {
         val adapter = bluetoothManager.adapter ?: return
@@ -582,14 +651,25 @@ class LinkUpGattClient(
             if (activeSessions.size >= BleSpec.MAX_OUTBOUND_CONNECTIONS) return@post
 
             if (cachedUserId == null) {
-                if (retryPolicy.isAddressBackedOff(addr, now)) return@post
+                // PAIR-ACK (task 513d0bd2, no wire change): while a pairing frame (FRIEND_ACK/RECEIPT) is
+                // urgent, the 3/6/12 s unknown-peer backoff and the TE-1 identity throttle are replaced by
+                // the 1 s urgent gate, so the initiator's next advert becomes an identity connect that
+                // drains the queued frame. Otherwise the ordinary gates apply unchanged. The 4-connection
+                // cap above and the overflow limiter below stay in force in both cases.
+                val urgentPairing = pairingAckPolicy?.shouldBypassUnknownPeerGate() == true
+                val gate = IdentityConnectGate.decide(
+                    urgentPairing = urgentPairing,
+                    isAddressBackedOff = retryPolicy.isAddressBackedOff(addr, now),
+                    acquireUrgent = { pairingAckPolicy?.tryAcquireUrgentIdentityConnect(addr) == true },
+                    acquireIdentityThrottle = { connectionController.tryAcquireIdentityConnect(now) },
+                )
+                if (gate != IdentityConnectGate.Outcome.CONNECT) return@post
                 if (overflowCandidate) {
                     val activeOverflowCount = activeSessions.values.count { it.overflowCandidate }
                     if (!overflowProbeLimiter.tryAcquire(SystemClock.elapsedRealtime(), activeOverflowCount)) {
                         return@post
                     }
                 }
-                if (!connectionController.tryAcquireIdentityConnect(now)) return@post
                 // Unknown MAC (new peer or RPA rotation): connect once to read IDENTITY + drain if eligible.
                 startOutboundSession(device, rssi, knownUserId = null, overflowCandidate = overflowCandidate)
             } else {
@@ -812,6 +892,19 @@ class LinkUpGattClient(
                         relayEngine.markSentTo(frame.msgId, peer)
                         onFrameHandedOver?.invoke(frame.frame)
                         logV1?.txDone(frame.frame, peer, extra = relayEngine.txDoneDetail(frame.msgId))
+                        // PAIR-ACK: the FRIEND_ACK left the phone (last chunk acked, sent_to updated), so the
+                        // delivery path is now known: log pairing_ack_tx_path with queue -> write latency.
+                        if (frame.frame.type == FrameType.FRIEND_ACK) {
+                            pairingAckPolicy?.noteDelivered(peer.toHex(), frame.msgId.toHex())?.let { d ->
+                                logV1?.pairingAckTxPath(
+                                    frame = frame.frame,
+                                    peerId = peer,
+                                    path = d.path,
+                                    hadIdentifiedLink = d.hadIdentifiedLink,
+                                    msSinceReq = d.msSinceReq,
+                                )
+                            }
+                        }
                         onLog("TX sent ${frame.frame.type} msg=${frame.msgId.shortHex()} -> ${peer.shortHex()} (${currentChunks.size} chunks, W=$usableWriteSize)")
                         currentFrame = null
                         currentChunks = emptyList()
