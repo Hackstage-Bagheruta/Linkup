@@ -40,6 +40,7 @@ enum class DropReason(val wireName: String) {
     UNKNOWN_KEY("unknown_key"),
     ORGANIZER_SOURCE("organizer_source"),
     BAD_SIGNATURE("bad_signature"),
+    INVALID_UTF8("invalid_utf8"),
 }
 
 data class LinkUpFrame(
@@ -247,11 +248,14 @@ object FrameCodec {
         val payload = ByteArray(payloadLen).also { buf.get(it) }
         val sig = if (sigLen > 0) ByteArray(sigLen).also { buf.get(it) } else null
 
-        // §5.3 Payload bounds & kind checks
+        // §5.3 Payload bounds, UTF-8 validity & kind checks
         when (type) {
             FrameType.MSG -> {
                 if (payloadLen !in BleSpec.MSG_PAYLOAD_MIN..BleSpec.MSG_PAYLOAD_MAX) {
                     return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
+                }
+                if (IdentityCodec.decodeStrictUtf8(payload, 0, payloadLen) == null) {
+                    return FrameDecodeResult.Drop(DropReason.INVALID_UTF8)
                 }
             }
             FrameType.RECEIPT -> {
@@ -277,6 +281,9 @@ object FrameCodec {
                             return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
                         }
                     }
+                }
+                if (IdentityCodec.decodeStrictUtf8(payload, 2, bodyLen) == null) {
+                    return FrameDecodeResult.Drop(DropReason.INVALID_UTF8)
                 }
             }
         }

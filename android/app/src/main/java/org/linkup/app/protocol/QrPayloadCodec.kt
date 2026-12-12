@@ -79,6 +79,9 @@ object QrPayloadCodec {
         }
         val name = rfc3986Decode(rawName)
             ?: return QrParseResult.Error("Invalid percent-encoding in 'n'")
+        if (name.isBlank()) {
+            return QrParseResult.Error("Display name 'n' must not be empty")
+        }
         val nameBytes = name.toByteArray(Charsets.UTF_8)
         if (nameBytes.size !in IdentityCodec.MIN_NAME_BYTES..IdentityCodec.MAX_NAME_BYTES) {
             return QrParseResult.Error("Display name UTF-8 length must be 1..32 bytes")
@@ -99,6 +102,9 @@ object QrPayloadCodec {
         }
         val label = rfc3986Decode(rawLabel)
             ?: return QrParseResult.Error("Invalid percent-encoding in 'l'")
+        if (label.isBlank()) {
+            return QrParseResult.Error("Organizer label 'l' must not be empty")
+        }
         return QrParseResult.Ok(QrPayload.OrgKey(kid, pkHex.hexToBytes(), label))
     }
 

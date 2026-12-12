@@ -7,28 +7,44 @@ import android.os.Build
 
 /**
  * Runtime permission helper for Airplane-Mode BLE across Android 8..15 (API 26..35).
+ * Decouples optional POST_NOTIFICATIONS from required BLE permissions so denying
+ * notifications never loops or blocks BLE transport startup (task 8d8abc0c).
  */
 object BlePermissions {
-    fun requiredPermissions(sdkInt: Int = Build.VERSION.SDK_INT): Array<String> {
-        val list = ArrayList<String>()
-        if (sdkInt >= Build.VERSION_CODES.S) {
-            list.add(Manifest.permission.BLUETOOTH_SCAN)
-            list.add(Manifest.permission.BLUETOOTH_ADVERTISE)
-            list.add(Manifest.permission.BLUETOOTH_CONNECT)
-            list.add(Manifest.permission.ACCESS_FINE_LOCATION)
+    /** Strictly required permissions to advertise, scan, and connect over BLE. */
+    fun requiredBlePermissions(sdkInt: Int = Build.VERSION.SDK_INT): Array<String> {
+        return if (sdkInt >= Build.VERSION_CODES.S) {
+            arrayOf(
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_ADVERTISE,
+                Manifest.permission.BLUETOOTH_CONNECT,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+            )
         } else {
-            list.add(Manifest.permission.ACCESS_FINE_LOCATION)
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
+    }
+
+    /** Full recommended permission set including optional POST_NOTIFICATIONS on API 33+. */
+    fun requiredPermissions(sdkInt: Int = Build.VERSION.SDK_INT): Array<String> {
+        val list = requiredBlePermissions(sdkInt).toMutableList()
         if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
             list.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         return list.toTypedArray()
     }
 
-    fun missingPermissions(context: Context): List<String> =
-        requiredPermissions().filter {
+    fun missingBlePermissions(context: Context): List<String> =
+        requiredBlePermissions().filter {
             context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
+
+    fun missingPermissions(context: Context, includeOptionalNotifications: Boolean = true): List<String> {
+        val perms = if (includeOptionalNotifications) requiredPermissions() else requiredBlePermissions()
+        return perms.filter {
+            context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+    }
 
     fun hasAllBlePermissions(context: Context): Boolean {
         val blePerms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -59,4 +75,7 @@ object BlePermissions {
     fun hasAdvertise(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             context.checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED
+
+    fun hasCamera(context: Context): Boolean =
+        context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 }
