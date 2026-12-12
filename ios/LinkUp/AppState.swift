@@ -260,6 +260,27 @@ final class AppState: ObservableObject {
     /// BUG d8aae86b: `reqMsgId` of the last responder prompt logged as shown (one haptic/notification per request).
     private var lastShownResponderReqMsgId: Data?
 
+    /// PAIR-ACK (field bug fe31fd99 / 362c3875): a `FRIEND_ACK` we queued for an initiator and still owe it.
+    struct PendingPairingAck: Equatable {
+        let msgId: Data
+        let hadIdentifiedLink: Bool
+        let queuedAt: Date
+    }
+
+    /// How a `FRIEND_ACK` leaves the phone (`pairing_ack_tx_path`). `SPEC.md §3` has no notify/indicate path
+    /// ("the sender is always the central"), so a frame can only leave by connecting to the peer's peripheral:
+    /// `identity-connect` means that connect had to read the peer's `IDENTITY` first because the peer was not
+    /// identified yet (the field failure); `same-link` and `pull` are named for completeness and are not
+    /// implementable on the v1 GATT profile.
+    enum PairingAckPath: String {
+        case sameLink = "same-link"
+        case pull = "pull"
+        case identityConnect = "identity-connect"
+    }
+
+    /// PAIR-ACK: queued ACKs by initiator `user_id`, cleared when the transport confirms the write.
+    private var pendingPairingAckByPeer: [Data: PendingPairingAck] = [:]
+
     // Organizer Broadcasts & Stages
     @Published var organizerAlerts: [OrganizerBroadcast] = []
 
@@ -1440,6 +1461,7 @@ final class AppState: ObservableObject {
             engine.markSent(msgId: msgId, to: peerUserId)
             Task { @MainActor in
                 self?.markMessageHandedOff(msgId)
+                self?.notePairingAckDelivered(msgId: msgId, peerId: peerUserId)
             }
         }
 
@@ -1474,6 +1496,20 @@ final class AppState: ObservableObject {
                 self?.handleIncomingRawFrame(rawFrame, fromPeerId: nil)
             }
         }
+    }
+
+    /// PAIR-ACK: the transport wrote the `FRIEND_ACK` to the initiator (`SPEC.md §6.2` `sent_to` arrived), so the
+    /// path is now known — log `pairing_ack_tx_path` with it and how long the ACK took to leave after the REQ.
+    private func notePairingAckDelivered(msgId: Data, peerId: Data) {
+        guard let pending = pendingPairingAckByPeer[peerId], pending.msgId == msgId else { return }
+        pendingPairingAckByPeer.removeValue(forKey: peerId)
+        eventLogger.logPairingAckTxPath(
+            msgId: msgId,
+            peerId: peerId,
+            path: PairingAckPath.identityConnect.rawValue,
+            hadIdentifiedLink: pending.hadIdentifiedLink,
+            msSinceReq: Int(Date().timeIntervalSince(pending.queuedAt) * 1000)
+        )
     }
 
     private func handlePeerDiscovered(userId: Data, name: String, rssi: Int, peripheralId: UUID) {
@@ -1907,7 +1943,27 @@ final class AppState: ObservableObject {
             switch pairingEngine.handleIncomingFriendReq(frame, existingFriendKeys: existingKeys, now: ts) {
             case let .promptAndSendAck(prompt, ackFrame):
                 relayEngine.originate(ackFrame, now: UInt64(ackFrame.createdAt))
-                bleManager.notifyNewEligibleFrame(for: frame.srcId)
+                // PAIR-ACK (field bug fe31fd99 / 362c3875): at this instant the responder usually has never
+                // scanned the initiator, so `notifyNewEligibleFrame` had nothing to connect to and the ACK sat
+                // in the outbox until its 30 s TTL expired. Ask the transport for an urgent discovery +
+                // IDENTITY connect for this peer and record whether it already had a link, so the next field
+                // log names the cause.
+                let ackWindow = TimeInterval(PairingEngine.friendAckTTLSec)
+                let delivery = bleManager.requestUrgentDelivery(
+                    for: frame.srcId,
+                    windowSeconds: ackWindow
+                )
+                pendingPairingAckByPeer[frame.srcId] = PendingPairingAck(
+                    msgId: ackFrame.msgId,
+                    hadIdentifiedLink: delivery.hasIdentifiedLink,
+                    queuedAt: Date()
+                )
+                eventLogger.logPairingAckQueued(
+                    msgId: ackFrame.msgId,
+                    peerId: frame.srcId,
+                    context: delivery,
+                    windowSec: Int(ackWindow)
+                )
                 activeResponderPrompt = prompt
                 pairingStatusBanner = nil
                 updatePairingTimerState()
@@ -1943,7 +1999,12 @@ final class AppState: ObservableObject {
                     x25519PublicKey: peer.x25519PublicKey
                 )
                 relayEngine.originate(receiptFrame, now: UInt64(receiptFrame.createdAt))
-                bleManager.notifyNewEligibleFrame(for: frame.srcId)
+                // PAIR-ACK: the RECEIPT is the same one-shot situation as the ACK — `SPEC.md §7.4` says A keeps
+                // the friend only once this RECEIPT arrives, so it gets the same urgent delivery window.
+                bleManager.requestUrgentDelivery(
+                    for: frame.srcId,
+                    windowSeconds: TimeInterval(PairingEngine.friendAckTTLSec)
+                )
                 activeResponderPrompt = nil
                 updatePairingTimerState()
                 let notice = "Added \(friend.displayName)"
@@ -2609,7 +2670,11 @@ final class AppState: ObservableObject {
                 x25519PublicKey: peer.x25519PublicKey
             )
             relayEngine.originate(receiptFrame, now: UInt64(receiptFrame.createdAt))
-            bleManager.notifyNewEligibleFrame(for: peer.userId)
+            // PAIR-ACK: same one-shot RECEIPT situation as above (§7.4) — urgent, not just cooldown-bypassed.
+            bleManager.requestUrgentDelivery(
+                for: peer.userId,
+                windowSeconds: TimeInterval(PairingEngine.friendAckTTLSec)
+            )
             activeResponderPrompt = nil
             updatePairingTimerState()
             let notice = "Added \(friend.displayName)"

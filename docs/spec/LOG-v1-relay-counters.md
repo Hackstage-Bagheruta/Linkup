@@ -65,6 +65,28 @@ Written every 60 s while the transport runs. All values are cumulative since tra
 | `evicted_relayed` | int | Relayed frames evicted because the queue was full. |
 | `density` | int | Density input used by the policy: distinct LinkUp peripherals advertising nearby in the last 60 s. It is not the HLL count of all BLE devices, which also includes watches and earbuds. This matches the simulator's "neighbours". |
 
+## New events: `pairing_ack_queued` and `pairing_ack_tx_path` (PAIR-ACK, `fe31fd99`)
+
+Field bug: the iOS responder queued `FRIEND_ACK` for an initiator it had never `IDENTITY`-identified, so the
+frame sat in the outbox until its 30 s TTL and the initiator never saw a 6-digit SAS. These two event names
+(added to `LogEventName`, additive per the rules above) make the cause visible in the next field log.
+
+| Event | `detail` key | Type | Meaning |
+|---|---|---|---|
+| `pairing_ack_queued` | `had_identified_link` | bool | An `IDENTITY`-identified peripheral for the initiator existed when the ACK was queued. `false` is the failing case. |
+| `pairing_ack_queued` | `transport_running` | bool | The BLE transport was running (`start()` done). |
+| `pairing_ack_queued` | `background_scan` | bool | Scan mode at that moment: background (service-filtered, low duty cycle) vs foreground. |
+| `pairing_ack_queued` | `active_sessions` | int | Outbound GATT sessions in flight (`SPEC.md §3.3` cap is 4). |
+| `pairing_ack_queued` | `free_slots` | int | `4 - active_sessions`: `0` means the ACK had to wait for a slot. |
+| `pairing_ack_queued` | `window_s` | int | Delivery budget in seconds: the `FRIEND_ACK` TTL (`PairingEngine.friendAckTTLSec`). |
+| `pairing_ack_tx_path` | `path` | string | Delivery path that carried the ACK: `same-link`, `pull`, or `identity-connect`. Only `identity-connect` exists in v1, because `SPEC.md §3` has no notify/indicate path ("the sender is always the central"). |
+| `pairing_ack_tx_path` | `had_identified_link` | bool | Same flag as above, repeated on the delivery record. |
+| `pairing_ack_tx_path` | `ms_since_req` | int | Milliseconds from queueing the ACK to the write response of its last chunk. |
+
+Both events set `type` to `FRIEND_ACK`, `msg_id` to the ACK's `msg_id` and `peer` to the initiator's `user_id`.
+An initiator that never receives the ACK leaves no `pairing_ack_tx_path` line: absence of that event next to a
+`pairing_ack_queued` line is itself the signal.
+
 ## Mapping to simulator metrics
 
 | Simulator metric (`core/relay/sim.mjs`) | From the logs |

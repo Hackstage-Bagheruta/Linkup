@@ -22,6 +22,13 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     case relayStats = "relay_stats"
     /// BUG d8aae86b: LOW-2 responder SAS prompt lifecycle (shown / confirmed / declined / timeout).
     case pairingPrompt = "pairing_prompt"
+    /// PAIR-ACK (field bug fe31fd99 / 362c3875): a `FRIEND_ACK` was queued for an initiator we may not be able
+    /// to reach. `detail.had_identified_link` says whether the responder already had an `IDENTITY`-identified
+    /// peripheral for that peer (the field logs showed `false`, which is why the ACK never left).
+    case pairingAckQueued = "pairing_ack_queued"
+    /// PAIR-ACK: the queued `FRIEND_ACK` actually left the phone, with the delivery path that carried it
+    /// (`same-link` | `pull` | `identity-connect`) and the time since it was queued.
+    case pairingAckTxPath = "pairing_ack_tx_path"
 }
 
 /// Typed JSON value for the `detail` dictionary of a `LOG-v1` record.
@@ -497,6 +504,60 @@ public final class EventLogger {
             msgId: reqMsgId.map(Self.hex16),
             peer: peerId.map(Self.hex16),
             detail: ["state": .string(state)]
+        ))
+    }
+
+    /// PAIR-ACK: the responder queued a `FRIEND_ACK`, with the transport facts that decide whether it can leave.
+    /// `had_identified_link == false` is the field-bug case: nothing could connect to the initiator until it was
+    /// discovered and its `IDENTITY` read. `active_sessions` / `free_slots` separate that from a saturated
+    /// `SPEC.md §3.3` connection budget, and `background_scan` flags the throttled-scan case.
+    public func logPairingAckQueued(
+        msgId: Data,
+        peerId: Data,
+        context: LinkUpBLEManager.PairingDeliveryContext,
+        windowSec: Int,
+        nowMs: Int64? = nil
+    ) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .pairingAckQueued,
+            msgId: Self.hex16(msgId),
+            type: Self.frameTypeName(.friendAck),
+            peer: Self.hex16(peerId),
+            detail: [
+                "had_identified_link": .bool(context.hasIdentifiedLink),
+                "transport_running": .bool(context.isTransportRunning),
+                "background_scan": .bool(context.isBackgroundScanMode),
+                "active_sessions": .int(context.activeSessions),
+                "free_slots": .int(context.freeSlots),
+                "window_s": .int(windowSec),
+            ]
+        ))
+    }
+
+    /// PAIR-ACK: the ACK left the phone. `path` is `same-link` | `pull` | `identity-connect`; `ms_since_req`
+    /// is the time from queueing to the write response of the frame's last chunk.
+    public func logPairingAckTxPath(
+        msgId: Data,
+        peerId: Data,
+        path: String,
+        hadIdentifiedLink: Bool,
+        msSinceReq: Int,
+        nowMs: Int64? = nil
+    ) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .pairingAckTxPath,
+            msgId: Self.hex16(msgId),
+            type: Self.frameTypeName(.friendAck),
+            peer: Self.hex16(peerId),
+            detail: [
+                "path": .string(path),
+                "had_identified_link": .bool(hadIdentifiedLink),
+                "ms_since_req": .int(msSinceReq),
+            ]
         ))
     }
 
