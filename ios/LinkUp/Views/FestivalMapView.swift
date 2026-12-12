@@ -68,6 +68,10 @@ struct FestivalMapView: View {
     @State private var recenterToken: Int = 0
     @State private var userCenterToken: Int = 0
     @State private var selectedFeature: FestivalMapFeature?
+    /// LOW-6: Report picker, tapped report, organizer list.
+    @State private var showingReportPicker = false
+    @State private var selectedIssueReport: IssueReportSelection?
+    @State private var showingOrganizerReports = false
 
     var body: some View {
         ZStack {
@@ -81,8 +85,12 @@ struct FestivalMapView: View {
                     userCenterToken: userCenterToken,
                     userCoordinate: locationController.lastCoordinate,
                     focusRequest: appState.mapFocusRequest,
+                    issueReports: appState.issueReportPins,
                     onSelectFeature: { feature in
                         selectedFeature = feature
+                    },
+                    onSelectIssueReport: { id in
+                        selectedIssueReport = IssueReportSelection(id: id)
                     },
                     onFocusApplied: { token in
                         if appState.mapFocusRequest?.token == token {
@@ -127,6 +135,65 @@ struct FestivalMapView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showingReportPicker) {
+            IssueReportPickerSheet()
+                .environmentObject(appState)
+                .presentationDetents([.large])
+        }
+        .sheet(item: $selectedIssueReport) { selection in
+            IssueReportDetailSheet(reportId: selection.id)
+                .environmentObject(appState)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showingOrganizerReports) {
+            IssueReportOrganizerListSheet()
+                .environmentObject(appState)
+        }
+    }
+
+    // MARK: - LOW-6 Report controls
+
+    private var issueReportControls: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            if appState.canResolveIssueReports {
+                Button {
+                    showingOrganizerReports = true
+                } label: {
+                    Label("Reports (\(appState.issueReportPins.count))", systemImage: "list.bullet.rectangle.fill")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                .accessibilityIdentifier("report.organizerList")
+            }
+
+            Button {
+                showingReportPicker = true
+            } label: {
+                Label("Report", systemImage: "exclamationmark.bubble.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(IssueReportStyle.orange, in: Capsule())
+            }
+            .disabled(appState.issueReportAvailability != .ready)
+            .opacity(appState.issueReportAvailability == .ready ? 1 : 0.5)
+            .accessibilityHint("Report an issue at your current position")
+            .accessibilityIdentifier("report.open")
+
+            if let message = appState.issueReportAvailability.message {
+                Text(message)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
+        }
+        .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
     }
 
     // MARK: - Floating Controls & Attribution
@@ -184,6 +251,13 @@ struct FestivalMapView: View {
             .padding(.top, 12)
 
             Spacer()
+
+            HStack {
+                Spacer()
+                issueReportControls
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 6)
 
             HStack {
                 Text(document.metadata.attribution)
@@ -572,6 +646,78 @@ private final class MeetFocusAnnotationView: MLNAnnotationView {
     }
 }
 
+// MARK: - LOW-6 report dots
+
+struct IssueReportSelection: Identifiable, Equatable {
+    let id: Data
+}
+
+private final class IssueReportAnnotation: MLNPointAnnotation {
+    let pin: IssueReportPin
+
+    init(pin: IssueReportPin) {
+        self.pin = pin
+        super.init()
+        coordinate = CLLocationCoordinate2D(latitude: pin.latitude, longitude: pin.longitude)
+        title = pin.category.label
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+/// Orange dot with the category icon; red with a "!" badge once Confirmed.
+private final class IssueReportAnnotationView: MLNAnnotationView {
+    init(annotation: IssueReportAnnotation) {
+        super.init(reuseIdentifier: nil)
+        self.annotation = annotation
+        let pin = annotation.pin
+        let size: CGFloat = 34
+        frame = CGRect(x: 0, y: 0, width: size + 8, height: size + 8)
+        layer.zPosition = 900
+
+        let dot = UIView(frame: CGRect(x: 4, y: 4, width: size, height: size))
+        dot.backgroundColor = pin.isConfirmed
+            ? UIColor(red: 0.86, green: 0.15, blue: 0.15, alpha: 1)
+            : UIColor(red: 1.0, green: 0.52, blue: 0.0, alpha: 1)
+        dot.layer.cornerRadius = size / 2
+        dot.layer.borderWidth = 2
+        dot.layer.borderColor = UIColor.white.cgColor
+        dot.layer.shadowColor = UIColor.black.cgColor
+        dot.layer.shadowOpacity = 0.3
+        dot.layer.shadowRadius = 3
+        dot.layer.shadowOffset = CGSize(width: 0, height: 1)
+        addSubview(dot)
+
+        let icon = UIImageView(image: UIImage(systemName: pin.category.symbol))
+        icon.tintColor = .white
+        icon.contentMode = .scaleAspectFit
+        icon.frame = dot.bounds.insetBy(dx: 8, dy: 8)
+        dot.addSubview(icon)
+
+        if pin.isConfirmed {
+            let badge = UILabel(frame: CGRect(x: size - 8, y: 0, width: 16, height: 16))
+            badge.text = "!"
+            badge.textAlignment = .center
+            badge.font = .systemFont(ofSize: 12, weight: .heavy)
+            badge.textColor = UIColor(red: 0.86, green: 0.15, blue: 0.15, alpha: 1)
+            badge.backgroundColor = .white
+            badge.layer.cornerRadius = 8
+            badge.layer.masksToBounds = true
+            addSubview(badge)
+        }
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityLabel = "Report: \(pin.category.label), \(pin.confirmationsText) confirmed\(pin.isConfirmed ? ", Confirmed" : "")"
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
 // MARK: - MapLibre UIViewRepresentable
 
 private final class FestivalPointAnnotation: MLNPointAnnotation {
@@ -662,7 +808,9 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
     let userCenterToken: Int
     let userCoordinate: CLLocationCoordinate2D?
     let focusRequest: MapFocusRequest?
+    let issueReports: [IssueReportPin]
     let onSelectFeature: (FestivalMapFeature) -> Void
+    let onSelectIssueReport: (Data) -> Void
     let onFocusApplied: (UUID) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -714,6 +862,10 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
             coordinator.lastRecenterToken = recenterToken
             coordinator.recenterToVenue(on: mapView, is3D: is3D, animated: true)
         }
+
+        // LOW-6: orange report dots.
+        coordinator.onSelectIssueReport = onSelectIssueReport
+        coordinator.syncIssueReports(issueReports, on: mapView)
 
         // MEET-1: "Open on map" focus (applied now, or once the style finished loading).
         coordinator.onFocusApplied = onFocusApplied
@@ -770,6 +922,8 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         var lastFocusToken: UUID?
         var pendingFocus: MapFocusRequest?
         var onFocusApplied: ((UUID) -> Void)?
+        var onSelectIssueReport: ((Data) -> Void)?
+        private var issueReportAnnotations: [Data: IssueReportAnnotation] = [:]
         private var focusAnnotation: MeetFocusAnnotation?
         private var interactiveLayerIds: Set<String> = []
         private var didConfigureLayers: Bool = false
@@ -883,6 +1037,20 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
 
         static let focusZoom: Double = 18.3
 
+        /// LOW-6: adds, updates (status / counts) and removes report dots to match `pins`.
+        func syncIssueReports(_ pins: [IssueReportPin], on mapView: MLNMapView) {
+            let wanted = Dictionary(uniqueKeysWithValues: pins.map { ($0.id, $0) })
+            for (id, annotation) in issueReportAnnotations where wanted[id] != annotation.pin {
+                mapView.removeAnnotation(annotation)
+                issueReportAnnotations[id] = nil
+            }
+            for pin in pins where issueReportAnnotations[pin.id] == nil {
+                let annotation = IssueReportAnnotation(pin: pin)
+                issueReportAnnotations[pin.id] = annotation
+                mapView.addAnnotation(annotation)
+            }
+        }
+
         func recenterToVenue(on mapView: MLNMapView, is3D: Bool, animated: Bool) {
             let center = document.metadata.centerCoordinate
             let zoom = document.metadata.defaultZoom
@@ -926,6 +1094,9 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
             if let focus = annotation as? MeetFocusAnnotation {
                 return MeetFocusAnnotationView(annotation: focus, reuseIdentifier: "meet-focus-pin")
             }
+            if let report = annotation as? IssueReportAnnotation {
+                return IssueReportAnnotationView(annotation: report)
+            }
             guard let festivalAnnotation = annotation as? FestivalPointAnnotation else {
                 return nil
             }
@@ -942,6 +1113,11 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, didSelect annotation: MLNAnnotation) {
+            if let report = annotation as? IssueReportAnnotation {
+                onSelectIssueReport?(report.pin.id)
+                mapView.deselectAnnotation(annotation, animated: false)
+                return
+            }
             guard let festivalAnnotation = annotation as? FestivalPointAnnotation else { return }
             onSelectFeature(festivalAnnotation.feature)
             mapView.deselectAnnotation(annotation, animated: false)

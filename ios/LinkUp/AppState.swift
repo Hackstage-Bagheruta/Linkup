@@ -160,6 +160,12 @@ final class AppState: ObservableObject {
     @Published var mapFocusRequest: MapFocusRequest?
     @Published private(set) var readAnnouncementIds: Set<Data> = []
     @Published private(set) var unlockedOrganizerKey: UnlockedOrganizerSigningKey?
+    /// LOW-6: active and Confirmed issue reports for the map (orange dots) and the organizer list.
+    @Published private(set) var issueReportPins: [IssueReportPin] = []
+    /// LOW-6 §5: whether the Report button can be used (fresh GPS fix inside the festival, rate limit).
+    @Published private(set) var issueReportAvailability: IssueReportAvailability = .noFix
+    /// LOW-6 §5: "Is this still valid?" for a report within 50 m, asked once per report.
+    @Published private(set) var issueReportPrompt: IssueReportPin?
     @Published private(set) var announcementNotificationStatus: AnnouncementNotificationAuthStatus = .notDetermined
     /// False until the system notification status was read once (the first-run step waits for it).
     @Published private(set) var notificationStatusKnown = false
@@ -218,6 +224,20 @@ final class AppState: ObservableObject {
     private var crowdLevelHysteresis = CrowdLevelHysteresis()
     private let stageGeofence = StageGeofence.bundled
     private var lastLocation: CLLocation?
+    // LOW-6 issue reports (docs/spec/LOW-6.md §4, §5)
+    private var issueReportStore = IssueReportStore()
+    private let anonymousReportKeyStore: AnonymousReportKeyStoring
+    private lazy var anonymousReportSourceId: Data = IssueReportCodec.sourceId(
+        for: anonymousReportKeyStore.loadOrCreate().publicKey.rawRepresentation
+    )
+    /// created_at of the REPORTs this phone sent (sender-side rate limit), persisted.
+    private var ownIssueReportTimes: [UInt32] = []
+    /// report_id → report expires_at, persisted until expiry.
+    private var votedIssueReportIds: [Data: UInt32] = [:]
+    private var promptedIssueReportIds: [Data: UInt32] = [:]
+    /// Verified REPORT/VOTE/RESOLVE frames in arrival order (hex, expires_at), replayed on launch.
+    private var storedIssueReportFrames: [(hex: String, expiresAt: UInt32)] = []
+    private static let maxStoredIssueReportFrames = 1_024
     /// A location fix older than this no longer places the phone at a stage.
     private static let maxLocationAgeSec: TimeInterval = 120
 
@@ -244,6 +264,10 @@ final class AppState: ObservableObject {
         static let readAnnouncementIds = "linkup.readAnnouncementIds.v1"
         static let notificationStepDone = "linkup.notificationStepDone.v1"
         static let hideMessagePreviews = "linkup.hideMessagePreviews.v1"
+        static let issueReportFrames = "linkup.issueReportFrames.v1"
+        static let ownIssueReportTimes = "linkup.ownIssueReportTimes.v1"
+        static let votedIssueReportIds = "linkup.votedIssueReportIds.v1"
+        static let promptedIssueReportIds = "linkup.promptedIssueReportIds.v1"
     }
 
     init(
@@ -252,11 +276,14 @@ final class AppState: ObservableObject {
         messageHistoryStorageURL: URL? = nil,
         announcementNotificationClient: AnnouncementNotificationClient? = nil,
         messageNotificationPoster: MessageNotificationPosting? = nil,
-        forceQuitNotificationScheduler: ForceQuitNotificationScheduling? = nil
+        forceQuitNotificationScheduler: ForceQuitNotificationScheduling? = nil,
+        anonymousReportKeyStore: AnonymousReportKeyStoring? = nil
     ) {
         self.userDefaults = userDefaults
         let underTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         self.autoStartsTransport = !underTests
+        self.anonymousReportKeyStore = anonymousReportKeyStore
+            ?? (underTests ? InMemoryAnonymousReportKeyStore() : KeychainAnonymousReportKeyStore())
         if let announcementNotificationClient {
             self.announcementNotificationClient = announcementNotificationClient
         } else if underTests {
@@ -332,6 +359,7 @@ final class AppState: ObservableObject {
         )
         restoreConversationHistory()
         self.readAnnouncementIds = Self.loadReadAnnouncementIds(from: userDefaults)
+        restoreIssueReports(now: UInt32(Date().timeIntervalSince1970))
         let initialStages = stageStore.loadStages()
         self.stages = initialStages
         self.hllCrowdCount = initialStages.compactMap(\.hllCount).max() ?? 0
@@ -666,7 +694,7 @@ final class AppState: ObservableObject {
 
         headingMonitor.onLocationUpdate = { [weak self] location in
             Task { @MainActor in
-                self?.lastLocation = location
+                self?.handleLocationFix(location)
             }
         }
 
@@ -807,6 +835,7 @@ final class AppState: ObservableObject {
         crowdRefreshTimer = Timer.scheduledTimer(withTimeInterval: Self.crowdRefreshIntervalSec, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshCrowdDisplay()
+                self?.refreshIssueReports()
             }
         }
     }
@@ -1010,8 +1039,229 @@ final class AppState: ObservableObject {
                     stages = updated
                     WidgetCenter.shared.reloadAllTimelines()
                 }
+
+            case .issueReport, .issueVote, .issueResolve:
+                // Already verified at the §6.1 verify step; decoded again for its fields.
+                guard case let .success(event) = IssueReportCodec.decode(frame: frame, keyStore: keyStore) else { return }
+                applyIssueReportEvent(event, frame: frame)
+                refreshIssueReports(now: Date(timeIntervalSince1970: TimeInterval(now ?? UInt64(Date().timeIntervalSince1970))))
             }
         }
+    }
+
+    // MARK: - LOW-6 Issue Reports (docs/spec/LOW-6.md)
+
+    enum IssueReportSendError: Error, Equatable {
+        case unavailable(IssueReportAvailability)
+        case signingFailed
+    }
+
+    /// Organizers (an unlocked organizer key, as in LOW-5) see the report list and can resolve reports.
+    var canResolveIssueReports: Bool { unlockedOrganizerKey != nil }
+
+    /// CAL-3 geofence + LOW-6 Report button / 50 m prompt. The fix stays on the device; it is only put in a
+    /// REPORT when the user taps Report.
+    func handleLocationFix(_ location: CLLocation, now: Date = Date()) {
+        lastLocation = location
+        refreshIssueReports(now: now)
+    }
+
+    func issueReportAvailability(now: Date) -> IssueReportAvailability {
+        guard let fix = freshReportFix(now: now) else { return .noFix }
+        guard IssueReportRules.inBounds(latE6: fix.latE6, lonE6: fix.lonE6) else { return .outsideFestival }
+        guard IssueReportRules.canSendReport(ownReportTimes: ownIssueReportTimes, now: UInt32(now.timeIntervalSince1970)) else {
+            return .rateLimited
+        }
+        return .ready
+    }
+
+    private func freshReportFix(now: Date) -> (latE6: Int32, lonE6: Int32)? {
+        guard let location = lastLocation,
+              location.horizontalAccuracy >= 0,
+              now.timeIntervalSince(location.timestamp) <= IssueReportRules.maxFixAgeSec,
+              let latE6 = IssueReportRules.toMicro(location.coordinate.latitude),
+              let lonE6 = IssueReportRules.toMicro(location.coordinate.longitude) else { return nil }
+        return (latE6, lonE6)
+    }
+
+    /// Sends a REPORT of `category` at the phone's own GPS fix (never a point picked on the map).
+    @discardableResult
+    func sendIssueReport(category: IssueReportCategory, now: Date = Date()) -> Result<LinkUpFrame, IssueReportSendError> {
+        let availability = issueReportAvailability(now: now)
+        guard availability == .ready, let fix = freshReportFix(now: now) else {
+            errorMessage = availability.message
+            return .failure(.unavailable(availability))
+        }
+        let t = UInt32(now.timeIntervalSince1970)
+        guard let frame = try? IssueReportCodec.makeReportFrame(
+            category: category, latE6: fix.latE6, lonE6: fix.lonE6, createdAt: t,
+            key: anonymousReportKeyStore.loadOrCreate()
+        ) else {
+            return .failure(.signingFailed)
+        }
+        ownIssueReportTimes.append(t)
+        ownIssueReportTimes = ownIssueReportTimes.filter { t < $0 + 2 * IssueReportRules.rateLimitWindowSec }
+        userDefaults.set(ownIssueReportTimes.map(Int.init), forKey: DefaultsKey.ownIssueReportTimes)
+        originateIssueReportFrame(frame, now: now)
+        statusBanner = "Report sent to people nearby."
+        return .success(frame)
+    }
+
+    /// Yes / No on someone else's report (once per report; own reports can't be voted on).
+    @discardableResult
+    func voteOnIssueReport(id: Data, yes: Bool, now: Date = Date()) -> Bool {
+        let t = UInt32(now.timeIntervalSince1970)
+        guard let report = issueReportStore.reports[id],
+              let state = issueReportStore.state(id: id, now: t), state.status.isVisible,
+              report.reporter != anonymousReportSourceId,
+              votedIssueReportIds[id] == nil,
+              report.votes[anonymousReportSourceId] == nil,
+              let frame = try? IssueReportCodec.makeVoteFrame(
+                yes: yes, reportId: id,
+                ttlSec: IssueReportRules.voteTtlSec(reportExpiresAt: report.expiresAt, now: t),
+                createdAt: t, key: anonymousReportKeyStore.loadOrCreate()
+              ) else {
+            return false
+        }
+        votedIssueReportIds[id] = report.expiresAt
+        saveIssueReportIdMap(votedIssueReportIds, key: DefaultsKey.votedIssueReportIds)
+        originateIssueReportFrame(frame, now: now)
+        return true
+    }
+
+    /// Organizer "Resolved": a signed RESOLVE removes the dot for everyone.
+    @discardableResult
+    func resolveIssueReport(id: Data, now: Date = Date()) -> Bool {
+        guard let signingKey = unlockedOrganizerKey else {
+            errorMessage = OrganizerComposeError.composeLocked.userMessage
+            return false
+        }
+        guard let frame = try? IssueReportCodec.makeResolveFrame(
+            reportId: id, createdAt: UInt32(now.timeIntervalSince1970), signingKey: signingKey, keyStore: keyStore
+        ) else {
+            errorMessage = OrganizerComposeError.signingFailed.userMessage
+            return false
+        }
+        originateIssueReportFrame(frame, now: now)
+        statusBanner = "Report marked resolved."
+        return true
+    }
+
+    /// Answer to "Is this still valid?" (`nil` = Not now; the prompt is not shown again for that report).
+    func answerIssueReportPrompt(yes: Bool?, now: Date = Date()) {
+        guard let prompt = issueReportPrompt else { return }
+        issueReportPrompt = nil
+        if let yes {
+            voteOnIssueReport(id: prompt.id, yes: yes, now: now)
+        }
+        refreshIssueReports(now: now)
+    }
+
+    /// Recomputes the map pins, the Report button state and the 50 m prompt.
+    func refreshIssueReports(now: Date = Date()) {
+        let t = UInt32(now.timeIntervalSince1970)
+        issueReportStore.prune(now: t)
+        let pins = issueReportStore.reports.values.compactMap { report -> IssueReportPin? in
+            guard let state = issueReportStore.state(id: report.id, now: t), state.status.isVisible,
+                  let category = IssueReportCategory.category(code: report.category) else { return nil }
+            return IssueReportPin(
+                id: report.id, category: category, latitude: report.latitude, longitude: report.longitude,
+                createdAt: report.createdAt, expiresAt: report.expiresAt, yes: state.yes, no: state.no,
+                status: state.status, isOwn: report.reporter == anonymousReportSourceId,
+                hasVoted: votedIssueReportIds[report.id] != nil || report.votes[anonymousReportSourceId] != nil,
+                countsAreApproximate: true
+            )
+        }
+        .sorted { lhs, rhs in
+            // Confirmed first, then newest, then by id (stable, so an unchanged list is not republished).
+            if lhs.isConfirmed != rhs.isConfirmed { return lhs.isConfirmed }
+            if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+            return lhs.id.hexString < rhs.id.hexString
+        }
+        if pins != issueReportPins { issueReportPins = pins }
+
+        let availability = issueReportAvailability(now: now)
+        if availability != issueReportAvailability { issueReportAvailability = availability }
+
+        if let prompt = issueReportPrompt {
+            // Drop a prompt whose report ended meanwhile; keep it otherwise.
+            if !pins.contains(where: { $0.id == prompt.id }) { issueReportPrompt = nil }
+            return
+        }
+        guard let location = lastLocation,
+              now.timeIntervalSince(location.timestamp) <= IssueReportRules.maxFixAgeSec else { return }
+        let candidate = pins
+            .map { pin in
+                (pin, IssueReportRules.distanceM(lat1: location.coordinate.latitude, lon1: location.coordinate.longitude,
+                                                 lat2: pin.latitude, lon2: pin.longitude))
+            }
+            .filter { pin, distance in
+                IssueReportRules.shouldPrompt(status: pin.status, distance: distance, isOwnReport: pin.isOwn,
+                                              alreadyVoted: pin.hasVoted,
+                                              alreadyPrompted: promptedIssueReportIds[pin.id] != nil)
+            }
+            .min { $0.1 < $1.1 }?.0
+        if let candidate {
+            promptedIssueReportIds[candidate.id] = candidate.expiresAt
+            saveIssueReportIdMap(promptedIssueReportIds, key: DefaultsKey.promptedIssueReportIds)
+            issueReportPrompt = candidate
+        }
+    }
+
+    private func originateIssueReportFrame(_ frame: LinkUpFrame, now: Date) {
+        relayEngine.originate(frame, now: UInt64(now.timeIntervalSince1970))
+        if case let .success(event) = IssueReportCodec.decode(frame: frame, keyStore: keyStore) {
+            applyIssueReportEvent(event, frame: frame)
+        }
+        bleManager.notifyNewEligibleFrame(for: nil)
+        refreshIssueReports(now: now)
+    }
+
+    /// Applies a verified event and keeps its frame so reports survive a relaunch.
+    private func applyIssueReportEvent(_ event: IssueReportEvent, frame: LinkUpFrame) {
+        issueReportStore.apply(event)
+        guard let raw = try? frame.encode() else { return }
+        storedIssueReportFrames.append((raw.hexString, UInt32(clamping: frame.expiresAt)))
+        if storedIssueReportFrames.count > Self.maxStoredIssueReportFrames {
+            storedIssueReportFrames.removeFirst(storedIssueReportFrames.count - Self.maxStoredIssueReportFrames)
+        }
+        saveIssueReportFrames()
+    }
+
+    private func restoreIssueReports(now: UInt32) {
+        ownIssueReportTimes = (userDefaults.array(forKey: DefaultsKey.ownIssueReportTimes) as? [Int] ?? [])
+            .compactMap { UInt32(exactly: $0) }
+        votedIssueReportIds = loadIssueReportIdMap(key: DefaultsKey.votedIssueReportIds, now: now)
+        promptedIssueReportIds = loadIssueReportIdMap(key: DefaultsKey.promptedIssueReportIds, now: now)
+        let saved = userDefaults.array(forKey: DefaultsKey.issueReportFrames) as? [[String: Any]] ?? []
+        for entry in saved {
+            guard let hex = entry["frame"] as? String, let expiresAt = entry["expires_at"] as? Int,
+                  expiresAt + Int(IssueReportRules.rateLimitWindowSec) > Int(now),
+                  let raw = Data(hexString: hex),
+                  case let .success(event) = IssueReportCodec.decode(rawFrame: raw, keyStore: keyStore) else { continue }
+            issueReportStore.apply(event)
+            storedIssueReportFrames.append((hex, UInt32(clamping: expiresAt)))
+        }
+    }
+
+    private func saveIssueReportFrames() {
+        let encoded = storedIssueReportFrames.map { ["frame": $0.hex, "expires_at": Int($0.expiresAt)] as [String: Any] }
+        userDefaults.set(encoded, forKey: DefaultsKey.issueReportFrames)
+    }
+
+    private func loadIssueReportIdMap(key: String, now: UInt32) -> [Data: UInt32] {
+        let raw = userDefaults.dictionary(forKey: key) as? [String: Int] ?? [:]
+        var result: [Data: UInt32] = [:]
+        for (hex, expiresAt) in raw where expiresAt > Int(now) {
+            if let id = Data(hexString: hex), let e = UInt32(exactly: expiresAt) { result[id] = e }
+        }
+        return result
+    }
+
+    private func saveIssueReportIdMap(_ map: [Data: UInt32], key: String) {
+        let now = UInt32(Date().timeIntervalSince1970)
+        let kept = map.filter { $0.value > now }
+        userDefaults.set(Dictionary(uniqueKeysWithValues: kept.map { ($0.key.hexString, Int($0.value)) }), forKey: key)
     }
 
     // MARK: - Outgoing Messaging
