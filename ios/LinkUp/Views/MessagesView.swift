@@ -1,0 +1,366 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import SwiftUI
+import UIKit
+
+struct MessagesView: View {
+    @EnvironmentObject private var appState: AppState
+    @State private var showingPairingSheet = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if appState.pairedFriends.isEmpty {
+                    emptyState
+                } else {
+                    List {
+                        if let banner = appState.statusBanner {
+                            Section {
+                                Label(banner, systemImage: "checkmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.green)
+                            }
+                        }
+
+                        Section("Paired Friends") {
+                            ForEach(appState.pairedFriends) { friend in
+                                NavigationLink {
+                                    FriendChatView(friend: friend)
+                                } label: {
+                                    friendRow(friend)
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.insetGrouped)
+                }
+            }
+            .navigationTitle("Messages")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showingPairingSheet = true
+                    } label: {
+                        Label("Pair QR", systemImage: "qrcode")
+                    }
+                }
+            }
+            .sheet(isPresented: $showingPairingSheet) {
+                QRPairingSheet()
+                    .environmentObject(appState)
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "qrcode.viewfinder")
+                .font(.system(size: 48))
+                .foregroundStyle(.tint)
+            Text("No Paired Friends Yet")
+                .font(.title3.weight(.semibold))
+            Text("Show your LinkUp QR code or paste a friend's linkup://pair URI to start messaging offline with up to 2 relays.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 28)
+
+            Button {
+                showingPairingSheet = true
+            } label: {
+                Label("Pair Friend via QR", systemImage: "qrcode")
+                    .fontWeight(.semibold)
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding()
+    }
+
+    private func friendRow(_ friend: PairedFriend) -> some View {
+        let thread = appState.messages(for: friend)
+        let lastMessage = thread.last
+        let nearbyPeer = appState.discoveredPeers.first { $0.userId == friend.id }
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(friend.displayName)
+                    .font(.headline)
+                if let peer = nearbyPeer {
+                    Text(String(format: "%.1f m", peer.estimatedMeters))
+                        .font(.caption2.monospacedDigit())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.green.opacity(0.15), in: Capsule())
+                        .foregroundStyle(.green)
+                }
+                Spacer()
+                if let last = lastMessage {
+                    Text(last.createdAt, style: .time)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let last = lastMessage {
+                Text(last.text)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else {
+                Text("ID: \(Data(friend.id.prefix(4)).hexString) · Tap to chat")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+// MARK: - Friend Chat Thread
+
+private struct FriendChatView: View {
+    @EnvironmentObject private var appState: AppState
+    let friend: PairedFriend
+    @State private var draftText: String = ""
+
+    private var byteCount: Int {
+        draftText.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count
+    }
+
+    private var canSend: Bool {
+        byteCount >= 1 && byteCount <= 280
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(appState.messages(for: friend)) { message in
+                            messageBubble(message)
+                                .id(message.id)
+                        }
+                    }
+                    .padding()
+                }
+                .onChange(of: appState.messages(for: friend).count) { _ in
+                    if let lastId = appState.messages(for: friend).last?.id {
+                        withAnimation {
+                            proxy.scrollTo(lastId, anchor: .bottom)
+                        }
+                    }
+                }
+            }
+
+            Divider()
+            composeBar
+        }
+        .navigationTitle(friend.displayName)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func messageBubble(_ message: ChatMessage) -> some View {
+        HStack {
+            if message.isOutgoing { Spacer(minLength: 40) }
+
+            VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
+                Text(message.text)
+                    .font(.body)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(
+                        message.isOutgoing ? Color.accentColor : Color(.secondarySystemBackground),
+                        in: RoundedRectangle(cornerRadius: 16)
+                    )
+                    .foregroundStyle(message.isOutgoing ? Color.white : Color.primary)
+
+                if message.isOutgoing {
+                    HStack(spacing: 4) {
+                        Image(systemName: message.delivered ? "checkmark.circle.fill" : "clock")
+                            .foregroundStyle(message.delivered ? .green : .secondary)
+                        if message.delivered {
+                            Text(
+                                "Delivered · " + appState.formatHopTrace(
+                                    srcId: friend.id,
+                                    hopTrace: message.receiptTrace ?? []
+                                )
+                            )
+                        } else {
+                            Text("Queued for BLE relay (max 2 hops)")
+                        }
+                    }
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                } else {
+                    Label(
+                        appState.formatHopTrace(srcId: message.senderId, hopTrace: message.hopTrace),
+                        systemImage: "point.topleft.down.curvedto.point.bottomright.up"
+                    )
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                }
+            }
+
+            if !message.isOutgoing { Spacer(minLength: 40) }
+        }
+    }
+
+    private var composeBar: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 8) {
+                TextField("Message \(friend.displayName)…", text: $draftText, axis: .vertical)
+                    .lineLimit(1...4)
+                    .textFieldStyle(.roundedBorder)
+
+                Button {
+                    if appState.sendMessage(to: friend, text: draftText) {
+                        draftText = ""
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.title2)
+                }
+                .disabled(!canSend)
+            }
+
+            HStack {
+                Text("Hop Trace & delivery receipt enabled")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(byteCount)/280 B")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(byteCount > 280 ? .red : .secondary)
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(Color(.systemBackground))
+    }
+}
+
+// MARK: - QR Pairing & URI Import Sheet
+
+struct QRPairingSheet: View {
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var nameInput: String = ""
+    @State private var uriInput: String = ""
+    @State private var feedbackMessage: String?
+    @State private var isFeedbackError: Bool = false
+
+    private let ciContext = CIContext()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("My LinkUp QR Code") {
+                    VStack(spacing: 12) {
+                        if let qrImage = generateQRCode(from: appState.ownPairingURI) {
+                            Image(uiImage: qrImage)
+                                .interpolation(.none)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 210, height: 210)
+                                .padding(10)
+                                .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                        }
+
+                        Text(appState.ownPairingURI)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .textSelection(.enabled)
+
+                        Button {
+                            UIPasteboard.general.string = appState.ownPairingURI
+                            feedbackMessage = "Copied pairing URI to clipboard."
+                            isFeedbackError = false
+                        } label: {
+                            Label("Copy Pairing URI", systemImage: "doc.on.doc")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+
+                Section("My Display Name (1–32 UTF-8 bytes)") {
+                    HStack {
+                        TextField("Display name", text: $nameInput)
+                        Button("Save") {
+                            appState.updateDisplayName(nameInput)
+                            nameInput = appState.displayName
+                            feedbackMessage = "Updated display name to \(appState.displayName)."
+                            isFeedbackError = false
+                        }
+                        .disabled(nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+
+                Section("Import Friend or Organizer URI") {
+                    TextField("linkup://pair?v=1&id=... or linkup://org?v=1&...", text: $uriInput, axis: .vertical)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.caption.monospaced())
+
+                    HStack {
+                        Button("Paste") {
+                            if let clip = UIPasteboard.general.string {
+                                uriInput = clip
+                            }
+                        }
+                        .buttonStyle(.bordered)
+
+                        Spacer()
+
+                        Button("Import URI") {
+                            let result = appState.handleURIString(uriInput)
+                            switch result {
+                            case .success(let message):
+                                feedbackMessage = message
+                                isFeedbackError = false
+                                uriInput = ""
+                            case .failure:
+                                feedbackMessage = appState.errorMessage ?? "Failed to import URI."
+                                isFeedbackError = true
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(uriInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+
+                    if let feedbackMessage {
+                        Label(
+                            feedbackMessage,
+                            systemImage: isFeedbackError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(isFeedbackError ? .red : .green)
+                    }
+                }
+            }
+            .navigationTitle("Pair & Keys")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .onAppear {
+                nameInput = appState.displayName
+            }
+        }
+    }
+
+    private func generateQRCode(from string: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(string.utf8)
+        filter.correctionLevel = "M"
+        guard let outputImage = filter.outputImage else { return nil }
+        let scaled = outputImage.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        guard let cgImage = ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+}

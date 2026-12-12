@@ -1,0 +1,759 @@
+import Combine
+import CoreBluetooth
+import Foundation
+
+/// Lightweight outbound wire frame descriptor passed from `RelayEngine` / `AppState`
+/// into `LinkUpBLEManager` so the BLE transport stays decoupled from `Protocol/` internals.
+public struct OutboundWireFrame: Equatable, Sendable {
+    /// 8-byte `msg_id` used to track `sent_to` and cooldown bypass.
+    public let msgId: Data
+    /// Serialized frame bytes (`<= 512` bytes) ready for chunking per `SPEC.md §4`.
+    public let wireData: Data
+
+    public init(msgId: Data, wireData: Data) {
+        self.msgId = msgId
+        self.wireData = wireData
+    }
+}
+
+/// Dual-role CoreBluetooth transport (GATT Peripheral + GATT Central) implementing `SPEC.md §3`, `§4`, `§6`.
+///
+/// - **Peripheral role**: hosts `LINKUP` service with `IDENTITY` (read with ATT Read Blob offset slicing)
+///   and `INBOX` (write with response), advertising only `[CBAdvertisementDataServiceUUIDsKey]` (foreground-only).
+/// - **Central role**: scans for `LINKUP` peers (plus optional passive scan for `HyperLogLogEstimator`),
+///   caches `peripheral.identifier -> PeerIdentity`, keys outbound state & cooldowns by `user_id` to survive
+///   Android RPA rotation, sizes chunks via `.withoutResponse` (`min(512, maxWrite)`), writes sequentially
+///   `.withResponse`, marks `sentTo` only after the last chunk's write response, disconnects when 0 eligible
+///   frames remain, and enforces a 10 s per-peer cooldown (bypassed when a new frame becomes eligible) and
+///   at most 4 concurrent outbound connections.
+public final class LinkUpBLEManager: NSObject,
+    ObservableObject,
+    CBCentralManagerDelegate,
+    CBPeripheralManagerDelegate,
+    CBPeripheralDelegate
+{
+    // MARK: - Spec Constants (§3.3, §4)
+
+    public static let maxConcurrentConnections: Int = 4
+    public static let peerCooldownSeconds: TimeInterval = 10.0
+    public static let unknownPeerRetryBackoffSeconds: TimeInterval = 5.0
+    public static let maxFrameBytes: Int = 512
+    public static let minWriteSizeBytes: Int = 20
+
+    // MARK: - Published UI State (updated on main queue)
+
+    @Published public private(set) var centralState: CBManagerState = .unknown
+    @Published public private(set) var peripheralState: CBManagerState = .unknown
+    @Published public private(set) var isScanning: Bool = false
+    @Published public private(set) var isAdvertising: Bool = false
+    @Published public private(set) var connectedPeerCount: Int = 0
+    @Published public private(set) var knownPeers: [Data: PeerIdentity] = [:]
+
+    // MARK: - Callbacks (wired by AppState / RelayEngine)
+
+    /// Invoked on `bleQueue` when a complete frame (`<= 512` bytes) is reassembled from `INBOX` writes.
+    public var onFrameReceived: ((_ frameData: Data, _ centralId: UUID) -> Void)?
+
+    /// Invoked on `bleQueue` when RSSI is observed for a LinkUp peer whose `IDENTITY` is known.
+    public var onPeerRSSI: ((_ peer: PeerIdentity, _ rssi: Int, _ peripheralId: UUID) -> Void)?
+
+    /// Invoked on `bleQueue` for every discovered BLE peripheral (including non-LinkUp devices when
+    /// `passiveCrowdScanEnabled` is `true`) to feed `HyperLogLogEstimator`.
+    public var onPassiveBLEDevice: ((_ peripheralId: UUID, _ rssi: Int) -> Void)?
+
+    /// Diagnostic log hook.
+    public var onLog: ((_ message: String) -> Void)?
+
+    /// Data-source closure returning eligible outbound frames for `peerUserId` (ordered `dst_id == P` first
+    /// per `SPEC.md §6.2`).
+    public var eligibleFramesProvider: ((_ peerUserId: Data) -> [OutboundWireFrame])?
+
+    /// Invoked when the write response for a frame's **last chunk** succeeds, so `RelayEngine` can add
+    /// `peerUserId` to that frame's `sent_to` set (`SPEC.md §6.2`).
+    public var onFrameDeliveredToPeer: ((_ msgId: Data, _ peerUserId: Data) -> Void)?
+
+    // MARK: - Private BLE State (accessed exclusively on `bleQueue`)
+
+    private let bleQueue = DispatchQueue(label: "org.linkup.ble.transport", qos: .userInitiated)
+
+    private var centralManager: CBCentralManager!
+    private var peripheralManager: CBPeripheralManager!
+
+    private var isRunning: Bool = false
+    private var passiveCrowdScanEnabled: Bool = false
+    private var serviceAdded: Bool = false
+
+    private var localIdentity: PeerIdentity
+    private var localIdentityData: Data
+
+    private var chunkReassembler = ChunkReassembler()
+
+    /// Strong references to discovered peripherals (required by CoreBluetooth).
+    private var peripheralsById: [UUID: CBPeripheral] = [:]
+    /// Cached `peripheral.identifier -> PeerIdentity` (`SPEC.md §3.2`).
+    private var identityByPeripheralId: [UUID: PeerIdentity] = [:]
+    /// Most recent known peripheral handle for each `user_id`.
+    private var latestPeripheralIdByUserId: [Data: UUID] = [:]
+    /// Most recent valid RSSI observed per peripheral handle.
+    private var latestRSSIByPeripheralId: [UUID: Int] = [:]
+
+    /// Active outbound connections keyed by `peripheral.identifier`. Max 4 (`SPEC.md §3.3`).
+    private var activeSessions: [UUID: OutboundSession] = [:]
+
+    /// Per-peer `frame_seq` counter (`SPEC.md §4`, wraps at `65535`).
+    private var frameSeqByUserId: [Data: UInt16] = [:]
+
+    /// Timestamp of last disconnect per `user_id` for the 10 s cooldown (`SPEC.md §3.3`).
+    private var lastDisconnectByUserId: [Data: Date] = [:]
+    /// Frame `msg_id`s already seen as eligible on the last connection to `user_id`,
+    /// used to detect when a *new* frame becomes eligible and bypass the 10 s cooldown.
+    private var lastSeenEligibleMsgIdsByUserId: [Data: Set<Data>] = [:]
+    /// Explicit cooldown bypass set triggered by `notifyNewEligibleFrame(for:)`.
+    private var cooldownBypassUserIds: Set<Data> = []
+    /// Short retry backoff for unknown peripherals whose `IDENTITY` could not be read.
+    private var lastAttemptByUnknownPeripheralId: [UUID: Date] = [:]
+
+    // MARK: - Session Types
+
+    private struct OutboundFrameTask {
+        let msgId: Data
+        let chunks: [Data]
+        var nextChunkIndex: Int = 0
+    }
+
+    private final class OutboundSession {
+        let peripheral: CBPeripheral
+        var identity: PeerIdentity?
+        var identityCharacteristic: CBCharacteristic?
+        var inboxCharacteristic: CBCharacteristic?
+        var writeSize: Int = LinkUpBLEManager.minWriteSizeBytes
+        var pendingFrames: [OutboundFrameTask] = []
+        var isWriting: Bool = false
+
+        init(peripheral: CBPeripheral, identity: PeerIdentity?) {
+            self.peripheral = peripheral
+            self.identity = identity
+        }
+    }
+
+    // MARK: - Initialization
+
+    public init(localIdentity: PeerIdentity) {
+        self.localIdentity = localIdentity
+        self.localIdentityData = IdentityCodec.encode(localIdentity)
+        super.init()
+
+        self.centralManager = CBCentralManager(
+            delegate: self,
+            queue: bleQueue,
+            options: [CBCentralManagerOptionShowPowerAlertKey: true]
+        )
+        self.peripheralManager = CBPeripheralManager(
+            delegate: self,
+            queue: bleQueue,
+            options: [CBPeripheralManagerOptionShowPowerAlertKey: true]
+        )
+    }
+
+    // MARK: - Public Control API
+
+    /// Starts both GATT peripheral advertising and central scanning (foreground-only per `SPEC.md §3.1`).
+    public func start() {
+        bleQueue.async { [weak self] in
+            guard let self else { return }
+            self.isRunning = true
+            self.log("BLE transport start requested")
+            self.ensurePeripheralRunning()
+            self.ensureCentralScanning()
+        }
+    }
+
+    /// Stops advertising, stops scanning, and disconnects all active outbound connections.
+    public func stop() {
+        bleQueue.async { [weak self] in
+            guard let self else { return }
+            self.isRunning = false
+
+            if self.peripheralManager.isAdvertising {
+                self.peripheralManager.stopAdvertising()
+            }
+            if self.centralManager.isScanning {
+                self.centralManager.stopScan()
+            }
+            for session in self.activeSessions.values {
+                self.centralManager.cancelPeripheralConnection(session.peripheral)
+            }
+            self.activeSessions.removeAll()
+            self.publishState(isScanning: false, isAdvertising: false, connectedCount: 0)
+            self.log("BLE transport stopped")
+        }
+    }
+
+    /// Updates the local `IDENTITY` characteristic payload served to connecting peers.
+    public func updateLocalIdentity(_ identity: PeerIdentity) {
+        bleQueue.async { [weak self] in
+            guard let self else { return }
+            self.localIdentity = identity
+            self.localIdentityData = IdentityCodec.encode(identity)
+            self.log("Updated local IDENTITY (\(self.localIdentityData.count) B)")
+        }
+    }
+
+    /// Enables or disables passive scanning for non-LinkUp BLE peripherals to feed `HyperLogLogEstimator`.
+    /// When `false` (default), scanning filters strictly on `BLEConstants.serviceUUID`.
+    public func setPassiveCrowdScanEnabled(_ enabled: Bool) {
+        bleQueue.async { [weak self] in
+            guard let self, self.passiveCrowdScanEnabled != enabled else { return }
+            self.passiveCrowdScanEnabled = enabled
+            if self.isRunning, self.centralManager.state == .poweredOn {
+                self.centralManager.stopScan()
+                self.ensureCentralScanning()
+            }
+        }
+    }
+
+    /// Signals that a new outbound frame has been enqueued (for a specific `peerUserId`, or `nil` for
+    /// relay/broadcast frames), allowing immediate reconnect by bypassing the 10 s cooldown (`SPEC.md §3.3`).
+    public func notifyNewEligibleFrame(for peerUserId: Data? = nil) {
+        bleQueue.async { [weak self] in
+            guard let self else { return }
+            if let userId = peerUserId {
+                self.cooldownBypassUserIds.insert(userId)
+                self.tryConnectKnownPeerIfNeeded(userId: userId)
+            } else {
+                for userId in self.latestPeripheralIdByUserId.keys {
+                    self.cooldownBypassUserIds.insert(userId)
+                    self.tryConnectKnownPeerIfNeeded(userId: userId)
+                }
+            }
+        }
+    }
+
+    /// Triggers a pass over known peers to deliver any eligible frames.
+    public func triggerTransferCheck() {
+        bleQueue.async { [weak self] in
+            guard let self, self.isRunning, self.centralManager.state == .poweredOn else { return }
+            for userId in self.latestPeripheralIdByUserId.keys {
+                self.tryConnectKnownPeerIfNeeded(userId: userId)
+            }
+        }
+    }
+
+    // MARK: - Peripheral Role Setup & Delegate (§3.1, §3.2, §4)
+
+    private func ensurePeripheralRunning() {
+        guard isRunning, peripheralManager.state == .poweredOn else { return }
+
+        if !serviceAdded {
+            let identityChar = CBMutableCharacteristic(
+                type: BLEConstants.identityCharacteristicUUID,
+                properties: [.read],
+                value: nil,
+                permissions: [.readable]
+            )
+            let inboxChar = CBMutableCharacteristic(
+                type: BLEConstants.inboxCharacteristicUUID,
+                properties: [.write],
+                value: nil,
+                permissions: [.writeable]
+            )
+            let service = CBMutableService(type: BLEConstants.serviceUUID, primary: true)
+            service.characteristics = [identityChar, inboxChar]
+            peripheralManager.removeAllServices()
+            peripheralManager.add(service)
+        } else if !peripheralManager.isAdvertising {
+            startAdvertisingLinkUpService()
+        }
+    }
+
+    private func startAdvertisingLinkUpService() {
+        guard isRunning, peripheralManager.state == .poweredOn else { return }
+        // SPEC.md §3.1: primary advertisement contains only the 128-bit LINKUP service UUID.
+        peripheralManager.startAdvertising([
+            CBAdvertisementDataServiceUUIDsKey: [BLEConstants.serviceUUID]
+        ])
+    }
+
+    public func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
+        let state = peripheral.state
+        DispatchQueue.main.async { [weak self] in
+            self?.peripheralState = state
+        }
+        log("Peripheral manager state: \(state.rawValue)")
+
+        if state == .poweredOn {
+            ensurePeripheralRunning()
+        } else {
+            serviceAdded = false
+            publishState(isAdvertising: false)
+        }
+    }
+
+    public func peripheralManager(_ peripheral: CBPeripheralManager, didAdd service: CBService, error: Error?) {
+        if let error {
+            log("Failed to add LINKUP GATT service: \(error.localizedDescription)")
+            return
+        }
+        serviceAdded = true
+        log("Added LINKUP GATT service")
+        startAdvertisingLinkUpService()
+    }
+
+    public func peripheralManagerDidStartAdvertising(_ peripheral: CBPeripheralManager, error: Error?) {
+        if let error {
+            log("Failed to start advertising: \(error.localizedDescription)")
+            publishState(isAdvertising: false)
+            return
+        }
+        publishState(isAdvertising: true)
+        log("Started advertising LINKUP service")
+    }
+
+    public func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveRead request: CBATTRequest) {
+        guard request.characteristic.uuid == BLEConstants.identityCharacteristicUUID else {
+            peripheral.respond(to: request, withResult: .attributeNotFound)
+            return
+        }
+
+        // SPEC.md §3.2: honour ATT Read Blob offset for IDENTITY values > 20 B at MTU 23.
+        let data = localIdentityData
+        guard request.offset <= data.count else {
+            peripheral.respond(to: request, withResult: .invalidOffset)
+            return
+        }
+
+        request.value = data.subdata(in: request.offset..<data.count)
+        peripheral.respond(to: request, withResult: .success)
+    }
+
+    public func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
+        guard let firstRequest = requests.first else { return }
+
+        let now = Date()
+        chunkReassembler.pruneExpired(now: now)
+
+        for request in requests {
+            guard request.characteristic.uuid == BLEConstants.inboxCharacteristicUUID else {
+                peripheral.respond(to: firstRequest, withResult: .attributeNotFound)
+                return
+            }
+            guard let chunk = request.value else {
+                continue
+            }
+            let centralId = request.central.identifier
+            if let completeFrame = chunkReassembler.ingest(chunk: chunk, from: centralId, now: now) {
+                if completeFrame.count <= Self.maxFrameBytes {
+                    log("Reassembled \(completeFrame.count) B frame from central \(centralId.uuidString.prefix(8))")
+                    onFrameReceived?(completeFrame, centralId)
+                } else {
+                    log("Dropped oversized reassembled frame (\(completeFrame.count) B)")
+                }
+            }
+        }
+
+        // CoreBluetooth requires responding once to the first request in the batch.
+        peripheral.respond(to: firstRequest, withResult: .success)
+    }
+
+    // MARK: - Central Role Setup & Delegate (§3.2, §3.3, §6.2)
+
+    private func ensureCentralScanning() {
+        guard isRunning, centralManager.state == .poweredOn else { return }
+        let serviceFilter: [CBUUID]? = passiveCrowdScanEnabled ? nil : [BLEConstants.serviceUUID]
+        centralManager.scanForPeripherals(
+            withServices: serviceFilter,
+            options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
+        )
+        publishState(isScanning: true)
+        log("Started central scan (passiveCrowdScan=\(passiveCrowdScanEnabled))")
+    }
+
+    public func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        let state = central.state
+        DispatchQueue.main.async { [weak self] in
+            self?.centralState = state
+        }
+        log("Central manager state: \(state.rawValue)")
+
+        if state == .poweredOn {
+            ensureCentralScanning()
+        } else {
+            activeSessions.removeAll()
+            publishState(isScanning: false, connectedCount: 0)
+        }
+    }
+
+    public func centralManager(
+        _ central: CBCentralManager,
+        didDiscover peripheral: CBPeripheral,
+        advertisementData: [String: Any],
+        rssi RSSI: NSNumber
+    ) {
+        let rssiValue = RSSI.intValue
+        // CoreBluetooth reports 127 when RSSI is unavailable.
+        guard rssiValue != 127 else { return }
+
+        let peripheralId = peripheral.identifier
+        onPassiveBLEDevice?(peripheralId, rssiValue)
+
+        // When passive crowd scanning is enabled (withServices: nil), filter non-LinkUp peripherals here.
+        if passiveCrowdScanEnabled {
+            let advertisedUUIDs = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+            guard advertisedUUIDs.contains(BLEConstants.serviceUUID) else {
+                return
+            }
+        }
+
+        peripheralsById[peripheralId] = peripheral
+        latestRSSIByPeripheralId[peripheralId] = rssiValue
+
+        if let identity = identityByPeripheralId[peripheralId] {
+            latestPeripheralIdByUserId[identity.userId] = peripheralId
+            onPeerRSSI?(identity, rssiValue, peripheralId)
+            tryConnectKnownPeerIfNeeded(userId: identity.userId)
+        } else {
+            tryConnectUnknownPeripheral(peripheral)
+        }
+    }
+
+    public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        let peripheralId = peripheral.identifier
+        guard let session = activeSessions[peripheralId] else {
+            central.cancelPeripheralConnection(peripheral)
+            return
+        }
+
+        log("Connected to peripheral \(peripheralId.uuidString.prefix(8))")
+        publishState(connectedCount: activeSessions.count)
+
+        session.peripheral.delegate = self
+        session.peripheral.discoverServices([BLEConstants.serviceUUID])
+    }
+
+    public func centralManager(
+        _ central: CBCentralManager,
+        didFailToConnect peripheral: CBPeripheral,
+        error: Error?
+    ) {
+        let peripheralId = peripheral.identifier
+        let session = activeSessions.removeValue(forKey: peripheralId)
+        if let userId = session?.identity?.userId {
+            lastDisconnectByUserId[userId] = Date()
+        } else {
+            lastAttemptByUnknownPeripheralId[peripheralId] = Date()
+        }
+        publishState(connectedCount: activeSessions.count)
+        log("Failed to connect to \(peripheralId.uuidString.prefix(8)): \(error?.localizedDescription ?? "unknown")")
+    }
+
+    public func centralManager(
+        _ central: CBCentralManager,
+        didDisconnectPeripheral peripheral: CBPeripheral,
+        error: Error?
+    ) {
+        let peripheralId = peripheral.identifier
+        let session = activeSessions.removeValue(forKey: peripheralId)
+        if let userId = session?.identity?.userId {
+            lastDisconnectByUserId[userId] = Date()
+        } else {
+            lastAttemptByUnknownPeripheralId[peripheralId] = Date()
+        }
+        publishState(connectedCount: activeSessions.count)
+        log("Disconnected from \(peripheralId.uuidString.prefix(8))\(error.map { " (\($0.localizedDescription))" } ?? "")")
+    }
+
+    // MARK: - CBPeripheralDelegate (§3.2, §3.3, §4, §6.2)
+
+    public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard error == nil,
+              let service = peripheral.services?.first(where: { $0.uuid == BLEConstants.serviceUUID })
+        else {
+            log("LINKUP service not found on \(peripheral.identifier.uuidString.prefix(8))")
+            disconnect(peripheral)
+            return
+        }
+
+        peripheral.discoverCharacteristics(
+            [BLEConstants.identityCharacteristicUUID, BLEConstants.inboxCharacteristicUUID],
+            for: service
+        )
+    }
+
+    public func peripheral(
+        _ peripheral: CBPeripheral,
+        didDiscoverCharacteristicsFor service: CBService,
+        error: Error?
+    ) {
+        guard error == nil,
+              let session = activeSessions[peripheral.identifier],
+              let characteristics = service.characteristics
+        else {
+            disconnect(peripheral)
+            return
+        }
+
+        session.identityCharacteristic = characteristics.first {
+            $0.uuid == BLEConstants.identityCharacteristicUUID
+        }
+        session.inboxCharacteristic = characteristics.first {
+            $0.uuid == BLEConstants.inboxCharacteristicUUID
+        }
+
+        // SPEC.md §3.3: MUST use `.withoutResponse` for chunk sizing (NEVER `.withResponse`).
+        let negotiatedWriteSize = peripheral.maximumWriteValueLength(for: .withoutResponse)
+        session.writeSize = max(Self.minWriteSizeBytes, min(Self.maxFrameBytes, negotiatedWriteSize))
+
+        if session.identity == nil {
+            guard let identityChar = session.identityCharacteristic else {
+                log("Missing IDENTITY characteristic on \(peripheral.identifier.uuidString.prefix(8))")
+                disconnect(peripheral)
+                return
+            }
+            peripheral.readValue(for: identityChar)
+        } else {
+            startOutboundTransferOrDisconnect(for: session)
+        }
+    }
+
+    public func peripheral(
+        _ peripheral: CBPeripheral,
+        didUpdateValueFor characteristic: CBCharacteristic,
+        error: Error?
+    ) {
+        guard characteristic.uuid == BLEConstants.identityCharacteristicUUID,
+              let session = activeSessions[peripheral.identifier]
+        else {
+            return
+        }
+
+        guard error == nil,
+              let data = characteristic.value,
+              let identity = IdentityCodec.decode(data)
+        else {
+            log("Failed to decode IDENTITY from \(peripheral.identifier.uuidString.prefix(8))")
+            lastAttemptByUnknownPeripheralId[peripheral.identifier] = Date()
+            disconnect(peripheral)
+            return
+        }
+
+        // Ignore our own identity if somehow discovered.
+        guard identity.userId != localIdentity.userId else {
+            disconnect(peripheral)
+            return
+        }
+
+        identityByPeripheralId[peripheral.identifier] = identity
+        latestPeripheralIdByUserId[identity.userId] = peripheral.identifier
+        session.identity = identity
+
+        let snapshot = Dictionary(
+            identityByPeripheralId.values.map { ($0.userId, $0) },
+            uniquingKeysWith: { _, newest in newest }
+        )
+        DispatchQueue.main.async { [weak self] in
+            self?.knownPeers = snapshot
+        }
+
+        if let rssi = latestRSSIByPeripheralId[peripheral.identifier] {
+            onPeerRSSI?(identity, rssi, peripheral.identifier)
+        }
+
+        log("Identified peer '\(identity.displayName)' (W=\(session.writeSize) B)")
+        startOutboundTransferOrDisconnect(for: session)
+    }
+
+    public func peripheral(
+        _ peripheral: CBPeripheral,
+        didWriteValueFor characteristic: CBCharacteristic,
+        error: Error?
+    ) {
+        guard characteristic.uuid == BLEConstants.inboxCharacteristicUUID,
+              let session = activeSessions[peripheral.identifier],
+              let identity = session.identity
+        else {
+            return
+        }
+
+        if let error {
+            log("Chunk write failed for '\(identity.displayName)': \(error.localizedDescription)")
+            session.isWriting = false
+            // Do NOT mark `sent_to` on write failure.
+            disconnect(peripheral)
+            return
+        }
+
+        guard !session.pendingFrames.isEmpty else {
+            session.isWriting = false
+            startOutboundTransferOrDisconnect(for: session)
+            return
+        }
+
+        session.pendingFrames[0].nextChunkIndex += 1
+
+        if session.pendingFrames[0].nextChunkIndex >= session.pendingFrames[0].chunks.count {
+            let completed = session.pendingFrames.removeFirst()
+            // SPEC.md §6.2: mark `sent_to` only when the write response for the frame's LAST chunk arrives.
+            onFrameDeliveredToPeer?(completed.msgId, identity.userId)
+            log("Delivered frame \(completed.msgId.prefix(4).map { String(format: "%02x", $0) }.joined()) to '\(identity.displayName)'")
+        }
+
+        if !session.pendingFrames.isEmpty {
+            writeNextChunk(for: session)
+        } else {
+            session.isWriting = false
+            // Re-check once in case a new frame became eligible mid-transfer; otherwise disconnect (§3.3).
+            startOutboundTransferOrDisconnect(for: session)
+        }
+    }
+
+    // MARK: - Connection Policy & Chunk Sequencing (§3.3, §4, §6.2)
+
+    private func tryConnectUnknownPeripheral(_ peripheral: CBPeripheral) {
+        let peripheralId = peripheral.identifier
+        guard isRunning,
+              centralManager.state == .poweredOn,
+              activeSessions[peripheralId] == nil,
+              activeSessions.count < Self.maxConcurrentConnections
+        else {
+            return
+        }
+
+        if let lastAttempt = lastAttemptByUnknownPeripheralId[peripheralId],
+           Date().timeIntervalSince(lastAttempt) < Self.unknownPeerRetryBackoffSeconds {
+            return
+        }
+
+        let session = OutboundSession(peripheral: peripheral, identity: nil)
+        activeSessions[peripheralId] = session
+        centralManager.connect(peripheral, options: nil)
+    }
+
+    private func tryConnectKnownPeerIfNeeded(userId: Data) {
+        guard isRunning,
+              centralManager.state == .poweredOn,
+              let peripheralId = latestPeripheralIdByUserId[userId],
+              let peripheral = peripheralsById[peripheralId]
+        else {
+            return
+        }
+
+        // Already connected or connecting to this peer.
+        if activeSessions[peripheralId] != nil {
+            return
+        }
+
+        // Enforce max 4 simultaneous outbound connections (§3.3).
+        guard activeSessions.count < Self.maxConcurrentConnections else {
+            return
+        }
+
+        let eligibleFrames = eligibleFramesProvider?(userId) ?? []
+        guard !eligibleFrames.isEmpty else {
+            return
+        }
+
+        let eligibleIds = Set(eligibleFrames.map(\.msgId))
+        let previousIds = lastSeenEligibleMsgIdsByUserId[userId] ?? []
+        let hasNewEligibleFrame = !eligibleIds.isSubset(of: previousIds) || cooldownBypassUserIds.contains(userId)
+
+        // SPEC.md §3.3: MUST NOT reconnect to the same peer for 10 s unless a new frame becomes eligible.
+        if let lastDisconnect = lastDisconnectByUserId[userId],
+           Date().timeIntervalSince(lastDisconnect) < Self.peerCooldownSeconds,
+           !hasNewEligibleFrame {
+            return
+        }
+
+        cooldownBypassUserIds.remove(userId)
+        lastSeenEligibleMsgIdsByUserId[userId] = eligibleIds
+
+        let identity = identityByPeripheralId[peripheralId]
+        let session = OutboundSession(peripheral: peripheral, identity: identity)
+        activeSessions[peripheralId] = session
+        centralManager.connect(peripheral, options: nil)
+    }
+
+    private func startOutboundTransferOrDisconnect(for session: OutboundSession) {
+        guard let identity = session.identity,
+              session.inboxCharacteristic != nil
+        else {
+            disconnect(session.peripheral)
+            return
+        }
+
+        let eligibleFrames = eligibleFramesProvider?(identity.userId) ?? []
+        lastSeenEligibleMsgIdsByUserId[identity.userId] = Set(eligibleFrames.map(\.msgId))
+
+        // SPEC.md §3.3: disconnect immediately once 0 eligible frames remain.
+        guard !eligibleFrames.isEmpty else {
+            disconnect(session.peripheral)
+            return
+        }
+
+        var tasks: [OutboundFrameTask] = []
+        tasks.reserveCapacity(eligibleFrames.count)
+
+        for frame in eligibleFrames {
+            guard !frame.wireData.isEmpty, frame.wireData.count <= Self.maxFrameBytes else {
+                continue
+            }
+            let seq = nextFrameSeq(for: identity.userId)
+            let chunks = ChunkEncoder.encode(
+                frame: frame.wireData,
+                frameSeq: seq,
+                maxWriteSize: session.writeSize
+            )
+            guard !chunks.isEmpty else { continue }
+            tasks.append(OutboundFrameTask(msgId: frame.msgId, chunks: chunks))
+        }
+
+        guard !tasks.isEmpty else {
+            disconnect(session.peripheral)
+            return
+        }
+
+        session.pendingFrames = tasks
+        session.isWriting = true
+        writeNextChunk(for: session)
+    }
+
+    private func writeNextChunk(for session: OutboundSession) {
+        guard let inboxChar = session.inboxCharacteristic,
+              let currentTask = session.pendingFrames.first,
+              currentTask.nextChunkIndex < currentTask.chunks.count
+        else {
+            disconnect(session.peripheral)
+            return
+        }
+
+        let chunk = currentTask.chunks[currentTask.nextChunkIndex]
+        // SPEC.md §3.3: writes are sequential and `.withResponse`.
+        session.peripheral.writeValue(chunk, for: inboxChar, type: .withResponse)
+    }
+
+    private func disconnect(_ peripheral: CBPeripheral) {
+        centralManager.cancelPeripheralConnection(peripheral)
+    }
+
+    private func nextFrameSeq(for userId: Data) -> UInt16 {
+        let current = frameSeqByUserId[userId] ?? 0
+        frameSeqByUserId[userId] = current &+ 1
+        return current
+    }
+
+    private func publishState(
+        isScanning: Bool? = nil,
+        isAdvertising: Bool? = nil,
+        connectedCount: Int? = nil
+    ) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if let isScanning { self.isScanning = isScanning }
+            if let isAdvertising { self.isAdvertising = isAdvertising }
+            if let connectedCount { self.connectedPeerCount = connectedCount }
+        }
+    }
+
+    private func log(_ message: String) {
+        onLog?("[BLE] \(message)")
+    }
+}

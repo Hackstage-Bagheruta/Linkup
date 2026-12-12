@@ -1,0 +1,16 @@
+{
+  "stages": [
+    {
+      "stage": "Main Stage",
+      "act": "Signal Coast",
+      "queue_min": 12,
+      "crowd": 3
+    },
+    {
+      "stage": "Garden Stage",
+      "act": "Night Bloom",
+      "queue_min": 3,
+      "crowd": 1
+    }
+  ]
+}
