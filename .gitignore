@@ -4,3 +4,4 @@
 /ios/LinkUp.xcodeproj/
 /ios/DerivedData/
 .DS_Store
+__pycache__/
