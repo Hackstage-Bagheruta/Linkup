@@ -302,6 +302,39 @@ public enum RadarDirectionMath {
         }
     }
 
+    /// Evenly distributes unknown-direction peers around their distance ring, away from the top heading cone.
+    /// Deterministic by slot index and count — never derived from `userId` or rotated by compass heading.
+    public static func unknownDirectionSlotAngleDegrees(slotIndex: Int, totalCount: Int) -> Double {
+        if totalCount <= 1 {
+            return 180.0
+        }
+        if totalCount == 2 {
+            return abs(slotIndex) % 2 == 0 ? 90.0 : 270.0
+        }
+        return normalizeDegrees(180.0 + Double(slotIndex) * (360.0 / Double(totalCount)))
+    }
+
+    /// 2D offset on the distance ring for a `.distanceRingOnly` peer at its stable evenly-spaced slot.
+    public static func unknownDirectionSlotPoint(
+        slotIndex: Int,
+        totalCount: Int,
+        distanceMeters: Double,
+        maxDistance: Double,
+        maxRadius: CGFloat
+    ) -> CGPoint {
+        let angleDegrees = unknownDirectionSlotAngleDegrees(slotIndex: slotIndex, totalCount: totalCount)
+        let radians = angleDegrees * .pi / 180.0
+        let radius = ringRadius(
+            distanceMeters: distanceMeters,
+            maxDistance: maxDistance,
+            maxRadius: maxRadius
+        )
+        return CGPoint(
+            x: radius * CGFloat(sin(radians)),
+            y: -radius * CGFloat(cos(radians))
+        )
+    }
+
     /// Maps an estimated distance in meters to a radar ring radius clamped to `[22, maxRadius]`.
     public static func ringRadius(
         distanceMeters: Double,
