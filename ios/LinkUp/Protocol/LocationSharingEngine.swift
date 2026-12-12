@@ -246,7 +246,10 @@ public final class LocationSharingEngine {
     public private(set) var lastNetCoordsPutAt: [Data: UInt32] = [:]
     public private(set) var lastNetGetAt: [Data: UInt32] = [:]
     /// §NET.4 rule 6: `mid` of the last body read per friend; an unchanged one is skipped before opening.
-    private var lastNetMid: [Data: String] = [:]
+    /// Kept for the last few bodies (not just one): during the 120 s epoch grace the reader polls two mailboxes,
+    /// and alternating between their blobs must not re-open an old one (review #4926).
+    private var recentNetMids: [Data: [String]] = [:]
+    private static let recentNetMidsKept = 4
 
     private func keys(peerXpk: Data, srcId: Data, dstId: Data) -> (key: SymmetricKey, fpHex: String, mailboxKey: SymmetricKey)? {
         guard let peer = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: peerXpk),
@@ -327,11 +330,12 @@ public final class LocationSharingEngine {
         senderXpk: Data?,
         now: UInt32
     ) -> Result<LocPlaintext, NetLocError> {
-        guard lastNetMid[peerId] != body.mid else { return .failure(.unchangedMid) }
+        guard !(recentNetMids[peerId] ?? []).contains(body.mid) else { return .failure(.unchangedMid) }
         guard let xpk = senderXpk, let k = keys(peerXpk: xpk, srcId: peerId, dstId: ownId) else {
             return .failure(.unauthorizedPeer)
         }
-        lastNetMid[peerId] = body.mid
+        recentNetMids[peerId, default: []].append(body.mid)
+        if recentNetMids[peerId]!.count > Self.recentNetMidsKept { recentNetMids[peerId]!.removeFirst() }
         switch NetLoc.open(key: k.key, body: body, srcId: peerId, dstId: ownId, now: now) {
         case let .failure(e):
             return .failure(e)
@@ -380,7 +384,7 @@ public final class LocationSharingEngine {
         lastNetPutAt.removeValue(forKey: peerId)
         lastNetCoordsPutAt.removeValue(forKey: peerId)
         lastNetGetAt.removeValue(forKey: peerId)
-        lastNetMid.removeValue(forKey: peerId)
+        recentNetMids.removeValue(forKey: peerId)
     }
 
     public func clearAllReceived() {
