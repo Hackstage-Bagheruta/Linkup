@@ -72,7 +72,7 @@ phone ──HTTPS──▶ Cloudflare edge ──HTTPS (Full strict, Origin CA c
 ├── ios/LinkUp/Resources/org_keys.json    # derived public key only (key_id 1..8), never a seed
 ├── server/heatmap/server.mjs             # the service (HEAT + NET-LOC)
 ├── server/heatmap/README.md
-├── site/organizer-web/{index.html,styles.css,app.js,domain.js,mock-service.js}
+├── site/organizer-web/{index.html,styles.css,app.js,domain.js,api.js,poll.js}
 ├── site/fixtures/map/nibiru.geojson
 └── RUNBOOK.md                            # this file
 /etc/linkup-uplink/uplink.env             # root:root 0600 – seed + organizer token (NEVER in git)
