@@ -256,7 +256,8 @@ final class CloudBackendTests: XCTestCase {
     func testFetchHeatmapDecodesTheSnapshot() async throws {
         StubURLProtocol.reset { _ in .success(.init(status: 200, body: Self.heatmapJSON)) }
         let client = try makeHeatmapClient()
-        let response = try XCTUnwrap(try await client.fetchHeatmap())
+        let snapshot = try await client.fetchHeatmap()
+        let response = try XCTUnwrap(snapshot)
         XCTAssertEqual(response.version, 1)
         XCTAssertEqual(response.snapshotAt, 1_797_100_000)
         XCTAssertEqual(response.ttlSec, 300)
