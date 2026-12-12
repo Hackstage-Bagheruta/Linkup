@@ -232,3 +232,18 @@ Offline local notification scenarios (no internet/push; `POST_NOTIFICATIONS` gra
 | **BG-05** | Duplicate frame (`§6.1` dedup) or own message | Notification suppressed; zero message content written to `LOG-v1` / `logcat`. | | |
 | **BG-06** | Notifications muted / Hide Preview toggled | Muted suppresses all; Hide Preview shows `"New offline message"` without leaking text. | | |
 | **BG-07** | Battery optimization prompt (Samsung / OEM) | Hint + Battery Optimization settings link accessible in app; verified `SM-S921B` (Android 17). | | |
+
+---
+
+## 9. Samsung S24 Physical Interop & Regression Checklist (`main @ b17ee8a`)
+
+Targeted physical-device checklist for `SM-S921B` (S24) + iPhone pair on `main @ b17ee8a` (to be executed by `rares` with S24 USB / `adb logcat`).
+
+| ID | Feature / Task | Test Steps | Expected Result | S24 Result (`PASS/FAIL` + Notes) |
+|---|---|---|---|---|
+| **S24-01** | Radar friends-only + ring dots (`RADAR-4`, `RADAR-1b`) | Open Radar with both a paired iPhone and an unpaired nearby LinkUp device running. | Only paired friends appear on Radar (unpaired hidden). Without reliable bearing, friend renders as dot + name on distance ring with `"Direction unknown"` (no invented bearing). | |
+| **S24-02** | iPhone locked / background overflow discovery (`cefc2ff4`) | Lock iPhone screen (or background LinkUp on iPhone) at ~10–30 cm from S24; capture `adb logcat` (`LinkUpBle` / `LinkUpGattClient`). | Confirm whether locked iPhone appears on S24 Radar; record `IosOverflowArea.bitsOf()` for strong Apple adverts (`RSSI >= -50`) if `LINKUP_BIT` measurement is needed. | |
+| **S24-03** | Sala Halo map + venue picker (`VENUE-HALO`) | Open `Stages -> Map` and switch venue between `Nibiru` and `Sala Halo` (manual picker and GPS auto-select). | `Sala Halo` loads cleanly with example POIs (`bar`, `entrance`, `main stage`, `wc`, `info`, `exit`); switching back to `Nibiru` restores Nibiru map. | |
+| **S24-04** | Heatmap layer hidden on Sala Halo (`HEAT-3`) | Verify heatmap layer/legend on `Nibiru`, then switch venue to `Sala Halo`. | Heatmap layer + colored legend show on `Nibiru` (when heat data present) and are completely hidden on `Sala Halo`. | |
+| **S24-05** | `MEET-2` mini-map tap (`fd099427`) | Send or receive a `"Meet here"` message in chat; tap directly on the mini-map preview (not the `"Open on map"` button). | Tapping anywhere on the meeting card / mini-map opens the full Map focused on that POI/coordinate. | |
+| **S24-06** | Bluetooth-off warning & `ACTION_STATE_CHANGED` (`63b7243d`) | Toggle Bluetooth OFF via Quick Settings while Radar/Messages is open, tap warning/Settings, then toggle Bluetooth ON; watch `adb logcat`. | Persistent `"Bluetooth is off. Turn it on to find friends and send nearby messages."` warning appears, Settings/enable prompt opens, and warning clears when BT turns ON. Confirm whether `ACTION_STATE_CHANGED` delivers live with `RECEIVER_NOT_EXPORTED` on Android 17. | |
