@@ -6,26 +6,33 @@ struct LinkUpApp: App {
 
     var body: some Scene {
         WindowGroup {
-            TabView {
-                RadarView()
-                    .tabItem {
-                        Label("Radar", systemImage: "dot.radiowaves.left.and.right")
-                    }
+            Group {
+                if appState.needsUsernameOnboarding {
+                    // LOW-8: pick a username before BLE starts advertising IDENTITY.
+                    UsernameOnboardingView()
+                } else {
+                    TabView {
+                        RadarView()
+                            .tabItem {
+                                Label("Radar", systemImage: "dot.radiowaves.left.and.right")
+                            }
 
-                MessagesView()
-                    .tabItem {
-                        Label("Messages", systemImage: "message.fill")
-                    }
+                        MessagesView()
+                            .tabItem {
+                                Label("Messages", systemImage: "message.fill")
+                            }
 
-                BroadcastsView()
-                    .tabItem {
-                        Label("Stages", systemImage: "megaphone.fill")
+                        BroadcastsView()
+                            .tabItem {
+                                Label("Stages", systemImage: "megaphone.fill")
+                            }
                     }
+                    .onAppear {
+                        appState.start()
+                    }
+                }
             }
             .environmentObject(appState)
-            .onAppear {
-                appState.start()
-            }
             .onOpenURL { url in
                 appState.handleIncomingURL(url)
             }

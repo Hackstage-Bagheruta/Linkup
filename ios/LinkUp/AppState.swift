@@ -66,6 +66,8 @@ final class AppState: ObservableObject {
     // Identity
     let ownUserId: Data
     @Published var displayName: String
+    /// True until the user has picked a username on first launch (LOW-8).
+    @Published private(set) var needsUsernameOnboarding: Bool
 
     // BLE & Radar
     @Published var blePoweredOn: Bool = false
@@ -110,6 +112,7 @@ final class AppState: ObservableObject {
     private enum DefaultsKey {
         static let userId = "linkup.ownUserId.v1"
         static let displayName = "linkup.displayName.v1"
+        static let usernameChosen = "linkup.usernameChosen.v1"
         static let pairedFriends = "linkup.pairedFriends.v1"
         static let scannedOrgKeys = "linkup.scannedOrgKeys.v1"
     }
@@ -117,9 +120,20 @@ final class AppState: ObservableObject {
     init(userDefaults: UserDefaults = .standard, dedupStorageURL: URL? = nil) {
         self.userDefaults = userDefaults
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
+        // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
+        let showOnboarding = UsernameOnboardingPolicy.shouldShowOnboarding(
+            usernameChosen: userDefaults.bool(forKey: DefaultsKey.usernameChosen),
+            savedName: userDefaults.string(forKey: DefaultsKey.displayName),
+            deviceName: UIDevice.current.name
+        )
+        if !showOnboarding {
+            // Migration: users who already have a real name never see onboarding.
+            userDefaults.set(true, forKey: DefaultsKey.usernameChosen)
+        }
         let storedName = Self.loadOrCreateDisplayName(from: userDefaults)
         self.ownUserId = storedUserId
         self.displayName = storedName
+        self.needsUsernameOnboarding = showOnboarding
 
         let logger = EventLogger(deviceId: storedUserId)
         self.eventLogger = logger
@@ -175,14 +189,30 @@ final class AppState: ObservableObject {
         headingMonitor.stop()
     }
 
-    func updateDisplayName(_ rawName: String) {
-        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let bounded = PeerIdentity.truncateDisplayName(trimmed.isEmpty ? "FestivalGoer" : trimmed)
+    /// Validates and applies a new display name. The BLE manager re-encodes IDENTITY immediately and the
+    /// pairing QR (`ownPairingURI`) is derived from `displayName`, so both pick up the change.
+    @discardableResult
+    func updateDisplayName(_ rawName: String) -> Result<String, UsernameValidationError> {
+        let result = UsernameValidator.validate(rawName)
+        guard case .success(let bounded) = result,
+              let updated = try? PeerIdentity(userId: ownUserId, displayName: bounded) else {
+            return result
+        }
         displayName = bounded
         userDefaults.set(bounded, forKey: DefaultsKey.displayName)
-        if let updated = try? PeerIdentity(userId: ownUserId, displayName: bounded) {
-            bleManager.updateLocalIdentity(updated)
+        bleManager.updateLocalIdentity(updated)
+        return result
+    }
+
+    /// Completes first-launch onboarding with a valid username; no-op on invalid input.
+    @discardableResult
+    func completeUsernameOnboarding(_ rawName: String) -> Result<String, UsernameValidationError> {
+        let result = updateDisplayName(rawName)
+        if case .success = result {
+            userDefaults.set(true, forKey: DefaultsKey.usernameChosen)
+            needsUsernameOnboarding = false
         }
+        return result
     }
 
     // MARK: - Callbacks Wiring
