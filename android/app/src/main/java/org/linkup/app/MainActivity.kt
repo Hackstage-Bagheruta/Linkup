@@ -590,14 +590,13 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         tabButtons.forEachIndexed { i, btn ->
             val selected = i == idx
-            val tabAccent = if (i == 1) violet else accent
             btn.isSelected = selected
             btn.background = if (selected) {
-                LinkUpTheme.pill(this, withAlpha(tabAccent, 0.14f))
+                LinkUpTheme.pill(this, withAlpha(accent, 0.14f))
             } else {
                 rounded(Color.TRANSPARENT, 22)
             }
-            val tint = if (selected) tabAccent else secondary
+            val tint = if (selected) accent else secondary
             btn.setTextColor(tint)
             btn.compoundDrawables.filterNotNull().forEach { it.mutate().setTint(tint) }
         }
@@ -1221,7 +1220,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
                 topRow.addView(TextView(this).apply {
                     text = name
-                    setTextColor(violet)
+                    setTextColor(textColor)
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
                     maxLines = 1
@@ -1888,16 +1887,13 @@ class MainActivity : Activity(), LinkUpUiListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        ctaRow.addView(pillButton("Scan QR", primary = true, customBg = violet) { scanQr() }.apply {
-            setTextColor(LinkUpTheme.onAccent)
+        ctaRow.addView(pillButton("Scan QR", primary = true) { scanQr() }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { marginEnd = dp(10) }
         })
-        ctaRow.addView(pillButton("My QR", primary = false) { openPairAndKeysSheet() }.apply {
-            setTextColor(violet)
-        })
+        ctaRow.addView(pillButton("My QR", primary = false) { openPairAndKeysSheet() })
         messagesEmptyCard.addView(ctaRow)
         addView(messagesEmptyCard)
 
@@ -2075,7 +2071,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             isAllCaps = false
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(red)
+            setTextColor(accent)
             background = rounded(surface, 18, dividerColor)
             stateListAnimator = null
             minHeight = dp(38)
@@ -2557,7 +2553,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = rounded(withAlpha(violet, 0.35f), 20)
+            background = rounded(withAlpha(accent, 0.35f), 20)
             isEnabled = false
             stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
@@ -3176,7 +3172,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         val qrCard = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = rounded(surface, 16, withAlpha(violet, 0.55f))
+            background = rounded(surface, 16, withAlpha(violet, 0.45f))
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
         qrImageView = ImageView(this@MainActivity).apply {
@@ -3206,7 +3202,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             lastQrStatus = ReleaseWording.INVITE_LINK_COPIED
             lastQrStatusIsError = false
             renderState()
-        }.apply { setTextColor(violet) })
+        })
         addView(qrCard)
 
         addView(sectionLabel(ReleaseWording.MY_DISPLAY_NAME))
@@ -3227,7 +3223,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         val saveNameBtn = Button(this@MainActivity).apply {
             text = "Save"
             isAllCaps = false
-            setTextColor(violet)
+            setTextColor(accent)
             background = rounded(Color.TRANSPARENT, 10)
             stateListAnimator = null
             setOnClickListener {
