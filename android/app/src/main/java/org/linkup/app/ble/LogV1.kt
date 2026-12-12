@@ -191,6 +191,7 @@ class LogV1Logger(
     ownUserId: Bytes8,
     val store: JsonlRingLogStore,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    val enabled: Boolean = true,
 ) {
     private val devHex: String = ownUserId.toHex()
 
@@ -218,6 +219,7 @@ class LogV1Logger(
             peer = peer?.toHex(),
             detail = detail,
         )
+        if (!enabled) return rec
         store.appendLine(rec.toJsonLine())
         return rec
     }

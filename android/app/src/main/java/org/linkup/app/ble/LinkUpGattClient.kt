@@ -908,7 +908,7 @@ class LinkUpGattClient(
             lastPeerSeenLogMs[parsed.userId] = now
             logV1?.peerSeen(parsed.userId, initialRssi)
             onPeerUpdated()
-            onLog("Peer identified: ${parsed.displayName} (${parsed.userId.shortHex()}) rssi=$initialRssi")
+            onLog("Peer identified: ${parsed.userId.shortHex()} rssi=$initialRssi")
 
             if (peerRegistry.isBlocked(parsed.userId)) {
                 onLog("Demo obstacle active -> skipping transfer to ${parsed.userId.shortHex()}")
