@@ -473,7 +473,21 @@ class FestivalMapView @JvmOverloads constructor(
         if (::heatLegend.isInitialized) {
             heatLegend.visibility = if (heatVisible && activeVenueHasHeatmap) VISIBLE else GONE
             val age = snapshot?.let { ((System.currentTimeMillis() / 1000L - it.timestamp).coerceAtLeast(0) / 60) }
-            heatLegend.text = if (age == null) "Crowd: no current data" else "Quiet / Easy · Busy · Crowded · Packed\nUpdated ${age} min ago"
+            if (age == null) {
+                heatLegend.text = "Crowd: no current data"
+            } else {
+                val labels = listOf("● Quiet / Easy", "● Busy", "● Crowded", "● Packed", "● Unknown")
+                val colors = listOf(CrowdScale.GREEN, CrowdScale.YELLOW, CrowdScale.ORANGE, CrowdScale.RED, Color.LTGRAY)
+                val legend = android.text.SpannableStringBuilder()
+                labels.forEachIndexed { index, label ->
+                    if (index > 0) legend.append("  ")
+                    val start = legend.length
+                    legend.append(label)
+                    legend.setSpan(android.text.style.ForegroundColorSpan(colors[index]), start, start + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                legend.append("\nUpdated ${age} min ago")
+                heatLegend.text = legend
+            }
         }
     }
 
