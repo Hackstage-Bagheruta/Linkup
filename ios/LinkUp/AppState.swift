@@ -399,6 +399,25 @@ final class AppState: ObservableObject {
     private(set) var radar6FindUWBUsed = 0
     private(set) var radar6PointTicks = 0
     private(set) var radar6ListTicks = 0
+
+    // MARK: LOC-RSSI-EST / LOC-FUSE state (finder-side only, RAM only, never logged or persisted)
+
+    /// LOC-RSSI-EST C1 input: the finder's own GPS track for the last 60 s (`maxWalkWindowSec`).
+    private var ownTrackForRssi: [RssiEst.TrackPoint] = []
+    /// LOC-RSSI-EST C1 input: this finder's BLE RSSI samples per friend for the last 60 s.
+    private var rssiSamplesByFriend: [Data: [(t: Double, rssi: Double)]] = [:]
+    /// LOC-RSSI-EST C1 output for the friend open in Find (method C `rssi` of LOC-FUSE).
+    private(set) var findWalkEstimate: RssiEst.WalkEstimate?
+    /// When the current walk estimate was computed (its LOC-FUSE `at`, local seconds).
+    private(set) var findWalkEstimateAt: Double?
+    private var findWalkEstimateKey: (count: Int, newest: Double)?
+    /// LOC-RSSI-EST C2: body-turn capture in progress (finder turns 360°, phone against the chest).
+    private(set) var findTurnStartedAt: Double?
+    private(set) var findTurnSamples: [(headingDeg: Double, rssi: Double)] = []
+    /// LOC-RSSI-EST C2 output: a bearing cone for Find, never a position.
+    private(set) var findTurnBearing: RssiEst.TurnBearing?
+    /// A body turn lasts this long (a slow 360°); the capture also stops early on full coverage.
+    static let findTurnDurationSec: Double = 12
     #if DEBUG
     /// UI tests: `-LinkUpUITestRadar6` seeds fake friends (no BLE, no location prompt).
     let radar6UITestFixture = ProcessInfo.processInfo.arguments.contains("-LinkUpUITestRadar6")
@@ -1558,6 +1577,9 @@ final class AppState: ObservableObject {
                 findRssiSamples.append((t: now.timeIntervalSince1970, rssi: reading.filteredRssiDbm))
                 findRssiSamples.removeAll { now.timeIntervalSince1970 - $0.t > 10 }
             }
+            // LOC-RSSI-EST (method C): the walk aperture pairs the finder's RSSI series with the finder's own
+            // GPS track, and a body-turn capture needs (heading, RSSI) while the finder rotates. RAM only.
+            radarRecordRssiSample(friendId: userId, t: now.timeIntervalSince1970, rssi: reading.filteredRssiDbm)
         } else {
             discoveredPeers.append(
                 RadarPeer(
@@ -3236,13 +3258,17 @@ final class AppState: ObservableObject {
 struct Radar6Friend: Identifiable, Equatable {
     let id: Data
     let name: String
-    /// nil → no GPS / UWB: listed under "Nearby, no direction".
+    /// nil → no GPS / UWB / RSSI estimate: listed under "Nearby, no direction".
     let plot: Radar6.Plot?
     let rssiDistanceM: Double?
     /// Seconds since the friend's position arrived (nil for UWB / RSSI only).
     let updatedAgeSec: Int?
     let viaInternet: Bool
     let uwb: Bool
+    /// LOC-FUSE: the methods that produced this fix (`ble` / `net` / `rssi`, or `uwb`), shown as "GPS·NET·RSSI".
+    var sources: [String] = []
+    /// LOC-FUSE: the methods disagree — the fix survives, but the card says the location is imprecise.
+    var conflict: Bool = false
 }
 
 extension AppState {
@@ -3251,6 +3277,53 @@ extension AppState {
     func radar6RecordOwnFix(_ fix: Radar6.Fix) {
         radar6OwnHistory.append(fix)
         radar6OwnHistory.removeAll { fix.t - $0.t > Radar6.smoothWindowSec }
+        // LOC-RSSI-EST C1 pairs RSSI with the finder's own track over the whole walk window (60 s).
+        ownTrackForRssi.append(RssiEst.TrackPoint(latitude: fix.latitude, longitude: fix.longitude,
+                                                 t: fix.t, accuracyM: fix.accuracyM))
+        ownTrackForRssi.removeAll { fix.t - ($0.t ?? fix.t) > RssiEst.maxWalkWindowSec }
+    }
+
+    /// One BLE RSSI sample of `friendId` on the finder's clock; keeps the walk window and, while a body turn
+    /// is running for that friend, records the (heading, RSSI) pair the body-turn fit needs.
+    fileprivate func radarRecordRssiSample(friendId: Data, t: Double, rssi: Double) {
+        guard t.isFinite, rssi.isFinite else { return }
+        var list = rssiSamplesByFriend[friendId] ?? []
+        list.append((t: t, rssi: rssi))
+        list.removeAll { t - $0.t > RssiEst.maxWalkWindowSec }
+        rssiSamplesByFriend[friendId] = list
+        if friendId == findFriendId {
+            if findTurnStartedAt != nil, headingDegrees.isFinite, findTurnSamples.count < 240 {
+                // Body attenuation of the rotating finder: one (heading, RSSI) pair per sample.
+                findTurnSamples.append((headingDeg: headingDegrees, rssi: rssi))
+            }
+            refreshFindWalkEstimate(now: t)
+        }
+    }
+
+    /// LOC-RSSI-EST C1 for the friend open in Find (5–15 m accuracy, method C `rssi` of LOC-FUSE).
+    /// Recomputed only when a new sample arrives: the grid posterior is the expensive part of method C.
+    private func refreshFindWalkEstimate(now: Double) {
+        guard let id = findFriendId else {
+            findWalkEstimate = nil
+            findWalkEstimateAt = nil
+            findWalkEstimateKey = nil
+            return
+        }
+        let samples = rssiSamplesByFriend[id] ?? []
+        guard samples.count >= Int(RssiEst.minWalkSamples), let newest = samples.last?.t else {
+            findWalkEstimate = nil
+            findWalkEstimateAt = nil
+            findWalkEstimateKey = nil
+            return
+        }
+        if let key = findWalkEstimateKey, key.count == samples.count, key.newest == newest { return }
+        let estimate = RssiEst.estimateFromWalk(
+            samples.map { RssiEst.Sample(t: $0.t, rssi: $0.rssi) },
+            ownTrack: ownTrackForRssi
+        )
+        findWalkEstimate = estimate
+        findWalkEstimateAt = estimate == nil ? nil : newest
+        findWalkEstimateKey = (count: samples.count, newest: newest)
     }
 
     /// Copies the newest BLE / NET fix of every keyed friend into the smoothing history (once per fix).
@@ -3274,20 +3347,39 @@ extension AppState {
         }
     }
 
-    /// r6 plot for one friend: UWB point if RADAR-2 ranges it, else a GPS point from the smoothed positions
-    /// (own fix ≤ 10 s, friend fix within its TTL), else nil.
-    func radar6Plot(for friendId: Data, now: Date = Date()) -> (plot: Radar6.Plot, ageSec: Int?, viaInternet: Bool, uwb: Bool)? {
+    /// LOC-FUSE §2: this friend's location methods on the local (finder) receive clock, in the reference's
+    /// order — A `ble` (RADAR-3 `LOC`), B `net` (NET-LOC mailbox), C `rssi` (LOC-RSSI-EST walk aperture).
+    /// Method C is computed on this phone only and only for the friend open in Find, so it costs no radio.
+    func fuseSources(for friendId: Data, now: Double) -> [LocFuse.Source] {
+        let ts = UInt32(max(0, min(now, Double(UInt32.max))))
+        var out: [LocFuse.Source] = []
+        if let ble = Radar3.cachedFix(locationSharing.entry(for: friendId), now: ts) {
+            out.append(LocFuse.Source(source: LocFuse.Method.ble, latitude: ble.latitude,
+                                      longitude: ble.longitude, accuracyM: ble.accuracyMeters,
+                                      at: Double(ble.rxAt)))
+        }
+        if let net = locationSharing.netEntry(for: friendId)?.netFix, let rx = net.rxAt {
+            out.append(LocFuse.Source(source: LocFuse.Method.net, latitude: net.latitude,
+                                      longitude: net.longitude, accuracyM: net.accuracyMeters, at: Double(rx)))
+        }
+        if friendId == findFriendId, let at = findWalkEstimateAt,
+           let source = RssiEst.toFuseSource(findWalkEstimate, at: at) {
+            out.append(source)
+        }
+        return out
+    }
+
+    /// r6 plot for one friend: UWB point if RADAR-2 ranges it, else the LOC-FUSE fix (weighted mean of the
+    /// methods, outliers eliminated) handed to `Radar6.plotGPS`, else nil ("Nearby, no direction").
+    /// With no NET / RSSI evidence the fusion returns the BLE fix itself, so the radar degrades to exactly the
+    /// GPS point it draws today — it never invents a fix.
+    func radar6Plot(for friendId: Data, now: Date = Date())
+        -> (plot: Radar6.Plot, ageSec: Int?, viaInternet: Bool, uwb: Bool, sources: [String], conflict: Bool)? {
         if case let .uwb(bearing, distance) = radarDirectionSources[friendId],
            let p = Radar6.plotUWB(bearingDeg: bearing, distanceM: distance) {
-            return (p, nil, false, true)
+            // UWB outranks the fusion at Find range (LOC-FUSE §1): shown as a source, never fused.
+            return (p, nil, false, true, ["uwb"], false)
         }
-        // r6 rule 1 validity (own fix ≤ 10 s, BLE LOC ≤ 45 s / NET ≤ 60 s) is RADAR-3's source selection.
-        let gpsValid: Bool
-        switch radarDirectionSources[friendId] {
-        case .gps, .uwb: gpsValid = true
-        default: gpsValid = false
-        }
-        guard gpsValid else { return nil }
         let t = now.timeIntervalSince1970
         guard let location = lastLocation, location.horizontalAccuracy > 0 else { return nil }
         let ownNow = Radar6.OwnNow(
@@ -3298,36 +3390,33 @@ extension AppState {
         )
         let ownCurrentT = location.timestamp.timeIntervalSince1970
         let ownHistory = radar6OwnHistory.filter { $0.t != ownCurrentT }
-        // Peer: the source RADAR-3 selected (BLE LOC first, else NET), with that source's earlier fixes.
-        let history = radar6PeerHistory[friendId] ?? []
-        let ts = UInt32(t)
-        let ble = Radar3.cachedFix(locationSharing.entry(for: friendId), now: ts)
-        let viaInternet = ble == nil
-        let peer: Radar6.Fix
-        if let ble {
-            peer = Radar6.Fix(latitude: ble.latitude, longitude: ble.longitude, accuracyM: ble.accuracyMeters, t: Double(ble.rxAt))
-        } else if let n = locationSharing.netEntry(for: friendId)?.netFix, let rx = n.rxAt {
-            peer = Radar6.Fix(latitude: n.latitude, longitude: n.longitude, accuracyM: n.accuracyMeters, t: Double(rx))
-        } else {
+        // Peer: the FUSED fix (LOC-FUSE §3–§6), not only the BLE one. `peerHistory` stays the raw history:
+        // r6's 10 s smoothing is about a moving friend, not about which transport delivered the fix.
+        let sources = fuseSources(for: friendId, now: t)
+        guard let fused = LocFuse.fuse(sources, now: t), let peer = LocFuse.peerFix(fused, now: t) else {
             return nil
         }
-        let peerHistory = history.filter { $0.viaInternet == viaInternet && $0.fix != peer }.map(\.fix)
-        let maxAge = Double(viaInternet ? Radar3.netFixMaxAgeSec : Radar3.cacheTtlSec)
+        let viaInternet = !fused.used.contains(LocFuse.Method.ble)
+        let history = radar6PeerHistory[friendId] ?? []
+        let peerHistory = history.filter { $0.viaInternet == viaInternet }.map(\.fix)
         guard let plot = Radar6.plotGPS(now: t, own: ownNow, peer: peer, ownHistory: ownHistory,
-                                        peerHistory: peerHistory, peerMaxAgeSec: maxAge) else { return nil }
-        let ageSec = Int(max(0, t - peer.t))
+                                        peerHistory: peerHistory) else { return nil }
+        // Age of the freshest method that contributed: the fused fix is stamped `now`, but the GPS reading
+        // inside it may be tens of seconds old, and the card must say so.
+        let contributing = sources.filter { fused.used.contains($0.source) }
+        let ageSec = Int(max(0, (contributing.map { t - $0.at }.min()) ?? 0).rounded())
         if case let .uwb(_, uwbDistance) = radarDirectionSources[friendId], uwbDistance.isFinite {
             // Distance-only UWB (bearing outside the NI field of view): GPS bearing, UWB distance.
             var p = plot
             p.distanceM = uwbDistance
             p.precision = Radar6.precision(distanceM: uwbDistance, haloM: p.haloM)
             p.label = Radar6.label(distanceM: uwbDistance, haloM: p.haloM)
-            return (p, ageSec, viaInternet, true)
+            return (p, ageSec, viaInternet, true, fused.used, fused.conflict)
         }
-        return (plot, ageSec, viaInternet, false)
+        return (plot, ageSec, viaInternet, false, fused.used, fused.conflict)
     }
 
-    /// Every paired friend the radar can show: a point (GPS / UWB) or, if only seen over BLE, a list row.
+    /// Every paired friend the radar can show: a point (fused GPS / UWB) or, if only seen over BLE, a list row.
     func radar6Friends(now: Date = Date()) -> [Radar6Friend] {
         let ble = Dictionary(discoveredPeers.map { ($0.userId, $0) }, uniquingKeysWith: { a, _ in a })
         return pairedFriends.compactMap { f in
@@ -3335,7 +3424,8 @@ extension AppState {
             let name = f.displayName.isEmpty ? (peer?.displayName ?? "Friend") : f.displayName
             if let r = radar6Plot(for: f.id, now: now) {
                 return Radar6Friend(id: f.id, name: name, plot: r.plot, rssiDistanceM: peer?.estimatedMeters,
-                                    updatedAgeSec: r.ageSec, viaInternet: r.viaInternet, uwb: r.uwb)
+                                    updatedAgeSec: r.ageSec, viaInternet: r.viaInternet, uwb: r.uwb,
+                                    sources: r.sources, conflict: r.conflict)
             }
             guard let peer else { return nil }
             return Radar6Friend(id: f.id, name: name, plot: nil, rssiDistanceM: peer.estimatedMeters,
@@ -3353,6 +3443,22 @@ extension AppState {
             findUsedUWB = true
             radar6FindUWBUsed += 1
         }
+        radar6AdvanceFindTurn(now: now)
+    }
+
+    // MARK: LOC-RSSI-EST C2: Find body turn ("Turn 360° to find the direction")
+
+    /// Ends the capture once a full turn is in the bag (or the window closes) and fits the cardioid.
+    private func radar6AdvanceFindTurn(now: Date) {
+        guard let startedAt = findTurnStartedAt else { return }
+        let elapsed = now.timeIntervalSince1970 - startedAt
+        let covered = findTurnCoverageDeg
+        guard elapsed >= Self.findTurnDurationSec || covered >= 330 else { return }
+        findTurnStartedAt = nil
+        // A cone, never a position: a body-turn bearing does not enter LOC-FUSE (LOC-FUSE §1).
+        findTurnBearing = RssiEst.estimateBearingFromTurn(findTurnSamples.map {
+            RssiEst.HeadingSample(headingDeg: $0.headingDeg, rssi: $0.rssi)
+        })
     }
 
     // MARK: Find mode
@@ -3364,6 +3470,12 @@ extension AppState {
         findFriendId = friendId
         findRssiSamples = []
         findUsedUWB = false
+        findWalkEstimate = nil
+        findWalkEstimateAt = nil
+        findWalkEstimateKey = nil
+        findTurnStartedAt = nil
+        findTurnSamples = []
+        findTurnBearing = nil
         radar6FindSessions += 1
         headingMonitor.setFindMode(true)
         findUWBTask?.cancel()
@@ -3378,6 +3490,12 @@ extension AppState {
         guard let id = findFriendId else { return }
         findFriendId = nil
         findRssiSamples = []
+        findWalkEstimate = nil
+        findWalkEstimateAt = nil
+        findWalkEstimateKey = nil
+        findTurnStartedAt = nil
+        findTurnSamples = []
+        findTurnBearing = nil
         findUWBTask?.cancel()
         findUWBTask = nil
         uwbCoordinator.stopFind(for: id)
@@ -3388,6 +3506,35 @@ extension AppState {
     /// Warmer / colder from the RSSI trend of the found friend.
     var findTrend: Radar6.Trend {
         Radar6.rssiTrend(findRssiSamples)
+    }
+
+    /// LOC-RSSI-EST C2: starts the "Turn 360° to find the direction" capture (finder turns with the phone
+    /// against the chest; body attenuation makes a cardioid whose peak points at the friend).
+    func startFindTurn(now: Date = Date()) {
+        guard findFriendId != nil else { return }
+        findTurnSamples = []
+        findTurnBearing = nil
+        findTurnStartedAt = now.timeIntervalSince1970
+    }
+
+    /// Cancels a running body turn without producing a cone.
+    func cancelFindTurn() {
+        findTurnStartedAt = nil
+        findTurnSamples = []
+        findTurnBearing = nil
+    }
+
+    var isFindingTurn: Bool { findTurnStartedAt != nil }
+
+    /// Heading coverage of the capture so far (deg of the 360°), so the UI can say "keep turning".
+    var findTurnCoverageDeg: Double {
+        guard findTurnStartedAt != nil, !findTurnSamples.isEmpty else { return 0 }
+        let width = 360.0 / RssiEst.turnSectorCount
+        let sectors = Set(findTurnSamples.map {
+            min(Int(RssiEst.turnSectorCount) - 1,
+                max(0, Int((RadarDirectionMath.normalizeDegrees($0.headingDeg) / width).rounded(.down))))
+        })
+        return Double(sectors.count) * width
     }
 
     // MARK: UI-test fixture (DEBUG only)

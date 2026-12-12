@@ -128,6 +128,12 @@ iOS (`ios/LinkUp/Signal/`) and Android (`android/.../protocol/`) reproduce §3 a
 `core/radar/traces/fuse_vectors.json` (`fuse` cases for the function, `integration` cases for the r6
 hand-off). Port tasks: LOC-FUSE ports `665ea52f`, blocking radar/Find work in `97097683`.
 
+| Port | Code | Vectors | Notes |
+|---|---|---|---|
+| iOS (`665ea52f`) | `ios/LinkUp/Signal/LocFuse.swift`, `RssiEst.swift` | `ios/LinkUpTests/LocFuseVectorTests.swift`, `RssiEstVectorTests.swift` | `AppState.fuseSources` feeds `ble`/`net`/`rssi`; `radar6Plot` hands the fused fix to `Radar6.plotGPS`; the card names the methods (`GPS·NET·RSSI`) and flags `conflict` |
+
 Open, not needed for v1: whether the UI should name the methods it used (`"GPS·NET·RSSI"` is the plan in
 `665ea52f`) and what `conflict=true` should look like on screen — today the radar simply draws the surviving
-point, which is the honest presentation of "the methods disagree".
+point, which is the honest presentation of "the methods disagree". The iOS port closes the first half of that
+question: the friend card shows the method list and, on `conflict`, "Imprecise location — the signals
+disagree"; the radar still draws one point.
