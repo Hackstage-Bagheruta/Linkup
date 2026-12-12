@@ -45,7 +45,11 @@ object Radar6 {
     /** Current own fix; [age] is seconds since the GPS reading. */
     data class OwnFix(val lat: Double, val lon: Double, val accuracyM: Double, val age: Long)
 
-    /** Current peer fix; [rxAt] is the local receive time in seconds (null = use [plotR6]'s now). */
+    /**
+     * Current peer fix; [rxAt] is the local receive time in seconds. When it is null the newest
+     * [plotR6] `peerHistory` stamp is used instead, and the fix is rejected if the history has no
+     * timestamped fix either (a stamp-less fix must still age).
+     */
     data class PeerFix(
         val lat: Double,
         val lon: Double,
@@ -59,7 +63,9 @@ object Radar6 {
      * those from the last [windowSec] before the NEWEST fix are averaged: the newest fix always
      * counts while it is within its TTL (45 s BLE peer, 60 s NET, 10 s own), so a 30 s
      * proximity-cadence fix never flickers into the no-GPS list.
-     * A jump > 3 x the incoming accuracy resets the accumulator (the friend is moving).
+     * A jump > 3 x the incoming accuracy, measured against the PREVIOUS ACCEPTED fix (not the running
+     * mean), resets the accumulator (the friend is moving); fixes discarded by a reset do not count
+     * towards [SmoothedFix.samples].
      * GPS errors over 10 s are correlated, so the result never claims better accuracy than the
      * newest fix (correlated-error floor: five 10 m fixes stay 10 m, not 4.5 m).
      */
@@ -88,17 +94,18 @@ object Radar6 {
         var sumW = 0.0
         var sumLat = 0.0
         var sumLon = 0.0
+        var samples = 0
         var reset = false
-        var currentLat: Double? = null
-        var currentLon = 0.0
+        var anchor: Fix? = null // previous ACCEPTED fix, not the running weighted mean
         for (f in recent) {
-            val prevLat = currentLat
-            if (prevLat != null) {
-                val jump = Radar3.haversineMeters(prevLat, currentLon, f.lat, f.lon)
+            val previous = anchor
+            if (previous != null) {
+                val jump = Radar3.haversineMeters(previous.lat, previous.lon, f.lat, f.lon)
                 if (jump > RESET_JUMP_FACTOR * f.accuracyM) {
                     sumW = 0.0
                     sumLat = 0.0
                     sumLon = 0.0
+                    samples = 0
                     reset = true
                 }
             }
@@ -106,16 +113,15 @@ object Radar6 {
             sumW += w
             sumLat += w * f.lat
             sumLon += w * f.lon
-            currentLat = sumLat / sumW
-            currentLon = sumLon / sumW
+            samples += 1
+            anchor = f
         }
-        val lat = currentLat ?: return null
         if (!(sumW > 0.0)) return null
         return SmoothedFix(
-            lat = lat,
-            lon = currentLon,
+            lat = sumLat / sumW,
+            lon = sumLon / sumW,
             accuracyM = max(1.0 / sqrt(sumW), recent.last().accuracyM),
-            samples = recent.size,
+            samples = samples,
             reset = reset,
         )
     }
@@ -131,9 +137,13 @@ object Radar6 {
         return RANGES_M.last()
     }
 
+    /** Newest usable `at` in a fix history, or null when the history has no timestamped fix. */
+    private fun newestFixAt(history: List<Fix>): Long? = history.maxOfOrNull { it.at }
+
     /**
      * r6 §1/§2/§4/§5: point + halo, or a "Nearby, no direction" list entry without GPS.
-     * [peerMaxAgeSec] is 45 s for BLE and 60 s for a NET-LOC mailbox fix (caller picks).
+     * [peerMaxAgeSec] is 45 s for BLE and 60 s for a NET-LOC mailbox fix (caller picks); a [peer]
+     * without [PeerFix.rxAt] ages on the newest [peerHistory] stamp and is rejected without one.
      */
     fun plotR6(
         now: Long,
@@ -149,7 +159,9 @@ object Radar6 {
             own.lat.isFinite() && own.lon.isFinite() &&
             own.accuracyM.isFinite() && own.accuracyM > 0.0 &&
             own.age in 0..Radar3.OWN_FIX_MAX_AGE_SEC
-        val peerAt = peer?.let { it.rxAt ?: now }
+        // A peer fix with no rxAt must still AGE: use the newest history stamp, else reject the fix.
+        // Falling back to `now` would keep a timestamp-less fix on the radar for ever.
+        val peerAt = peer?.let { it.rxAt ?: newestFixAt(peerHistory) }
         val peerOk = peer != null &&
             peer.lat.isFinite() && peer.lon.isFinite() &&
             peer.accuracyM.isFinite() && peer.accuracyM > 0.0 &&
