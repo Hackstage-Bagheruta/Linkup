@@ -6,6 +6,35 @@ public enum FrameType: UInt8, Equatable, Hashable, Sendable {
     case msg = 0x01
     case receipt = 0x02
     case bcast = 0x03
+    case loc = 0x04
+    case friendReq = 0x05
+    case friendAck = 0x06
+    case friendConfirm = 0x07
+
+    /// True for frame types that carry a trailing 64-byte Ed25519 signature (§5.2).
+    public var hasTrailingSignature: Bool {
+        switch self {
+        case .bcast, .friendReq, .friendAck, .friendConfirm:
+            return true
+        case .msg, .receipt, .loc:
+            return false
+        }
+    }
+
+    /// True for v1.3 direct-only frames (`max_hops == 0`, `hop_count == 0`, never relayed).
+    public var isDirectOnly: Bool {
+        switch self {
+        case .loc, .friendReq, .friendAck, .friendConfirm:
+            return true
+        case .msg, .receipt, .bcast:
+            return false
+        }
+    }
+
+    /// True for frames eligible for store-and-forward relaying (`MSG`, `RECEIPT`, `BCAST`).
+    public var isRelayable: Bool {
+        !isDirectOnly
+    }
 }
 
 public struct FrameFlags: OptionSet, Equatable, Hashable, Sendable {
@@ -124,6 +153,135 @@ public struct BroadcastPayload: Equatable, Hashable, Sendable {
     }
 }
 
+// MARK: - Parsed Pairing Payloads (v1.3 §5.3)
+
+public struct FriendReqPayload: Equatable, Hashable, Sendable {
+    public let senderIk: Data
+    public let senderXpk: Data
+    public let qrProof: Data
+    public let displayName: String
+
+    public init(senderIk: Data, senderXpk: Data, qrProof: Data, displayName: String) {
+        self.senderIk = senderIk
+        self.senderXpk = senderXpk
+        self.qrProof = qrProof
+        self.displayName = displayName
+    }
+
+    public func encode() throws -> Data {
+        guard senderIk.count == 32, senderXpk.count == 32, qrProof.count == 16 else {
+            throw FrameValidationError.invalidFieldLength("FriendReqPayload")
+        }
+        let nameBytes = Data(displayName.utf8)
+        guard nameBytes.count >= BLEConstants.minDisplayNameBytes,
+              nameBytes.count <= BLEConstants.maxDisplayNameBytes else {
+            throw FrameValidationError.invalidPayloadLength(81 + nameBytes.count)
+        }
+        var out = Data()
+        out.reserveCapacity(81 + nameBytes.count)
+        out.append(senderIk)
+        out.append(senderXpk)
+        out.append(qrProof)
+        out.append(UInt8(nameBytes.count))
+        out.append(nameBytes)
+        return out
+    }
+
+    public static func decode(_ data: Data) throws -> FriendReqPayload {
+        guard data.count >= 82, data.count <= 113 else {
+            throw FrameValidationError.invalidPayloadLength(data.count)
+        }
+        let bytes = [UInt8](data)
+        let senderIk = Data(bytes[0..<32])
+        let senderXpk = Data(bytes[32..<64])
+        let qrProof = Data(bytes[64..<80])
+        let nameLen = Int(bytes[80])
+        guard nameLen >= BLEConstants.minDisplayNameBytes,
+              nameLen <= BLEConstants.maxDisplayNameBytes,
+              bytes.count == 81 + nameLen else {
+            throw FrameValidationError.invalidPayloadLength(data.count)
+        }
+        let nameData = Data(bytes[81..<(81 + nameLen)])
+        guard let displayName = String(data: nameData, encoding: .utf8), !displayName.isEmpty else {
+            throw FrameValidationError.invalidUTF8Payload
+        }
+        return FriendReqPayload(
+            senderIk: senderIk,
+            senderXpk: senderXpk,
+            qrProof: qrProof,
+            displayName: displayName
+        )
+    }
+}
+
+public struct FriendAckPayload: Equatable, Hashable, Sendable {
+    public let reqMsgId: Data
+    public let nonceB: Data
+    public let ackProof: Data
+
+    public init(reqMsgId: Data, nonceB: Data, ackProof: Data) {
+        self.reqMsgId = reqMsgId
+        self.nonceB = nonceB
+        self.ackProof = ackProof
+    }
+
+    public func encode() throws -> Data {
+        guard reqMsgId.count == 8, nonceB.count == 16, ackProof.count == 16 else {
+            throw FrameValidationError.invalidFieldLength("FriendAckPayload")
+        }
+        var out = Data()
+        out.reserveCapacity(40)
+        out.append(reqMsgId)
+        out.append(nonceB)
+        out.append(ackProof)
+        return out
+    }
+
+    public static func decode(_ data: Data) throws -> FriendAckPayload {
+        guard data.count == 40 else {
+            throw FrameValidationError.invalidPayloadLength(data.count)
+        }
+        let bytes = [UInt8](data)
+        return FriendAckPayload(
+            reqMsgId: Data(bytes[0..<8]),
+            nonceB: Data(bytes[8..<24]),
+            ackProof: Data(bytes[24..<40])
+        )
+    }
+}
+
+public struct FriendConfirmPayload: Equatable, Hashable, Sendable {
+    public let reqMsgId: Data
+    public let confirmProof: Data
+
+    public init(reqMsgId: Data, confirmProof: Data) {
+        self.reqMsgId = reqMsgId
+        self.confirmProof = confirmProof
+    }
+
+    public func encode() throws -> Data {
+        guard reqMsgId.count == 8, confirmProof.count == 16 else {
+            throw FrameValidationError.invalidFieldLength("FriendConfirmPayload")
+        }
+        var out = Data()
+        out.reserveCapacity(24)
+        out.append(reqMsgId)
+        out.append(confirmProof)
+        return out
+    }
+
+    public static func decode(_ data: Data) throws -> FriendConfirmPayload {
+        guard data.count == 24 else {
+            throw FrameValidationError.invalidPayloadLength(data.count)
+        }
+        let bytes = [UInt8](data)
+        return FriendConfirmPayload(
+            reqMsgId: Data(bytes[0..<8]),
+            confirmProof: Data(bytes[8..<24])
+        )
+    }
+}
+
 // MARK: - Validation Errors (§5)
 
 public enum FrameValidationError: Error, Equatable, Sendable {
@@ -202,6 +360,43 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
         )
     }
 
+    /// Structured payload when `type == .friendReq` (`0x05`).
+    public var friendReqPayload: FriendReqPayload? {
+        guard type == .friendReq else { return nil }
+        return try? FriendReqPayload.decode(payload)
+    }
+
+    /// Structured payload when `type == .friendAck` (`0x06`).
+    public var friendAckPayload: FriendAckPayload? {
+        guard type == .friendAck else { return nil }
+        return try? FriendAckPayload.decode(payload)
+    }
+
+    /// Structured payload when `type == .friendConfirm` (`0x07`).
+    public var friendConfirmPayload: FriendConfirmPayload? {
+        guard type == .friendConfirm else { return nil }
+        return try? FriendConfirmPayload.decode(payload)
+    }
+
+    /// Exact 38-byte wire header (used as AAD for `LOC` AEAD encryption/decryption per §7.3).
+    public var headerBytes: Data {
+        var out = Data()
+        out.reserveCapacity(BLEConstants.headerSize)
+        out.append(version)
+        out.append(type.rawValue)
+        out.append(rawFlags)
+        out.append(hopCount)
+        out.append(maxHops)
+        out.append(reserved)
+        out.append(msgId)
+        Self.appendUInt32BE(createdAt, to: &out)
+        Self.appendUInt16BE(ttlSec, to: &out)
+        out.append(srcId)
+        out.append(dstId)
+        Self.appendUInt16BE(UInt16(payload.count), to: &out)
+        return out
+    }
+
     public init(
         version: UInt8 = BLEConstants.version,
         type: FrameType,
@@ -274,7 +469,7 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
     public func encode() throws -> Data {
         try validateForEncode()
 
-        let sigLen = (type == .bcast) ? BLEConstants.signatureSize : 0
+        let sigLen = type.hasTrailingSignature ? BLEConstants.signatureSize : 0
         let totalLen = BLEConstants.headerSize + (8 * Int(hopCount)) + payload.count + sigLen
         guard totalLen <= BLEConstants.maxFrameSize else {
             throw FrameValidationError.oversized(totalLen)
@@ -284,18 +479,7 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
         out.reserveCapacity(totalLen)
 
         // Fixed 38-byte header (big-endian)
-        out.append(version)
-        out.append(type.rawValue)
-        out.append(rawFlags)
-        out.append(hopCount)
-        out.append(maxHops)
-        out.append(reserved)
-        out.append(msgId)
-        Self.appendUInt32BE(createdAt, to: &out)
-        Self.appendUInt16BE(ttlSec, to: &out)
-        out.append(srcId)
-        out.append(dstId)
-        Self.appendUInt16BE(UInt16(payload.count), to: &out)
+        out.append(headerBytes)
 
         // Hop Trace (8 * hop_count bytes)
         for hop in hopTrace {
@@ -305,8 +489,8 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
         // Payload
         out.append(payload)
 
-        // Optional 64-byte Ed25519 signature (BCAST only)
-        if type == .bcast, let sig = signature {
+        // Optional 64-byte Ed25519 signature (BCAST, FRIEND_REQ, FRIEND_ACK, FRIEND_CONFIRM)
+        if type.hasTrailingSignature, let sig = signature {
             out.append(sig)
         }
 
@@ -345,8 +529,17 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
         let maxHops = bytes[4]
         let reserved = bytes[5]
 
-        guard maxHops <= BLEConstants.maxHops else {
-            throw FrameValidationError.maxHopsExceeded(maxHops)
+        if type.isDirectOnly {
+            guard (rawFlags & 0x01) == 0 else {
+                throw FrameValidationError.invalidFieldLength("flags")
+            }
+            guard maxHops == 0 else {
+                throw FrameValidationError.maxHopsExceeded(maxHops)
+            }
+        } else {
+            guard maxHops <= BLEConstants.maxHops else {
+                throw FrameValidationError.maxHopsExceeded(maxHops)
+            }
         }
         guard hopCount <= maxHops else {
             throw FrameValidationError.hopCountExceedsMaxHops(hopCount: hopCount, maxHops: maxHops)
@@ -360,7 +553,7 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
 
         // 18..19: ttl_sec (u16 BE)
         let ttlSec = readUInt16BE(bytes, at: 18)
-        guard BLEConstants.ttlRange.contains(ttlSec) else {
+        guard Self.isValidTTL(ttlSec, for: type) else {
             throw FrameValidationError.invalidTTL(ttlSec)
         }
 
@@ -390,7 +583,7 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
 
         // Exact length check (§5.2)
         let hopTraceLen = BLEConstants.userIdLength * Int(hopCount)
-        let sigLen = (type == .bcast) ? BLEConstants.signatureSize : 0
+        let sigLen = type.hasTrailingSignature ? BLEConstants.signatureSize : 0
         let expectedLen = BLEConstants.headerSize + hopTraceLen + payloadLen + sigLen
         guard bytes.count == expectedLen else {
             throw FrameValidationError.lengthMismatch(expected: expectedLen, actual: bytes.count)
@@ -412,8 +605,8 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
         // Type-specific payload validation (§5.3)
         try validatePayload(type: type, payload: payload)
 
-        // Extract signature (BCAST only)
-        let signature: Data? = (type == .bcast)
+        // Extract signature (BCAST, FRIEND_REQ, FRIEND_ACK, FRIEND_CONFIRM)
+        let signature: Data? = type.hasTrailingSignature
             ? Data(bytes[cursor..<(cursor + BLEConstants.signatureSize)])
             : nil
 
@@ -466,7 +659,8 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
         guard PeerIdentity.isValidUserId(relayId) else {
             throw FrameValidationError.invalidFieldLength("relayId")
         }
-        guard hopCount < maxHops,
+        guard type.isRelayable,
+              hopCount < maxHops,
               dstId != relayId,
               srcId != relayId,
               !hopTrace.contains(relayId) else {
@@ -474,7 +668,7 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
         }
 
         let newHopCount = hopCount + 1
-        let sigLen = (type == .bcast) ? BLEConstants.signatureSize : 0
+        let sigLen = type.hasTrailingSignature ? BLEConstants.signatureSize : 0
         let newTotalLen = BLEConstants.headerSize + (8 * Int(newHopCount)) + payload.count + sigLen
         guard newTotalLen <= BLEConstants.maxFrameSize else {
             throw FrameValidationError.oversized(newTotalLen)
@@ -536,8 +730,17 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
         guard version == BLEConstants.version else {
             throw FrameValidationError.unknownVersion(version)
         }
-        guard maxHops <= BLEConstants.maxHops else {
-            throw FrameValidationError.maxHopsExceeded(maxHops)
+        if type.isDirectOnly {
+            guard rawFlags == 0 else {
+                throw FrameValidationError.invalidFieldLength("flags")
+            }
+            guard maxHops == 0 else {
+                throw FrameValidationError.maxHopsExceeded(maxHops)
+            }
+        } else {
+            guard maxHops <= BLEConstants.maxHops else {
+                throw FrameValidationError.maxHopsExceeded(maxHops)
+            }
         }
         guard hopCount <= maxHops else {
             throw FrameValidationError.hopCountExceedsMaxHops(hopCount: hopCount, maxHops: maxHops)
@@ -548,7 +751,7 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
         guard msgId.count == BLEConstants.msgIdLength else {
             throw FrameValidationError.invalidFieldLength("msgId")
         }
-        guard BLEConstants.ttlRange.contains(ttlSec) else {
+        guard Self.isValidTTL(ttlSec, for: type) else {
             throw FrameValidationError.invalidTTL(ttlSec)
         }
         guard srcId.count == BLEConstants.userIdLength,
@@ -564,13 +767,16 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
             guard dstId == BLEConstants.broadcastId else {
                 throw FrameValidationError.invalidDestination
             }
-            guard let sig = signature, sig.count == BLEConstants.signatureSize else {
-                throw FrameValidationError.invalidFieldLength("signature")
-            }
         } else {
             guard dstId != BLEConstants.broadcastId else {
                 throw FrameValidationError.invalidDestination
             }
+        }
+        if type.hasTrailingSignature {
+            guard let sig = signature, sig.count == BLEConstants.signatureSize else {
+                throw FrameValidationError.invalidFieldLength("signature")
+            }
+        } else {
             guard signature == nil else {
                 throw FrameValidationError.invalidFieldLength("signature")
             }
@@ -581,6 +787,17 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
             }
         }
         try Self.validatePayload(type: type, payload: payload)
+    }
+
+    private static func isValidTTL(_ ttlSec: UInt16, for type: FrameType) -> Bool {
+        switch type {
+        case .msg, .receipt, .bcast:
+            return BLEConstants.ttlRange.contains(ttlSec)
+        case .loc, .friendAck, .friendConfirm:
+            return (1...60).contains(ttlSec)
+        case .friendReq:
+            return (1...600).contains(ttlSec)
+        }
     }
 
     private static func validatePayload(type: FrameType, payload: Data) throws {
@@ -638,6 +855,20 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
                 // HEAT-0: packed binary payload, validated by HeatmapCodec (verify step).
                 break
             }
+
+        case .loc:
+            guard len == 44 else {
+                throw FrameValidationError.invalidPayloadLength(len)
+            }
+
+        case .friendReq:
+            _ = try FriendReqPayload.decode(payload)
+
+        case .friendAck:
+            _ = try FriendAckPayload.decode(payload)
+
+        case .friendConfirm:
+            _ = try FriendConfirmPayload.decode(payload)
         }
     }
 

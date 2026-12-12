@@ -136,6 +136,10 @@ public final class RelayEngine {
     public let eventLogger: EventLogger?
     public let dedupStorageURL: URL?
 
+    /// Optional hook providing the expected 32-byte Ed25519 signer public key for `FRIEND_ACK` (`0x06`)
+    /// and `FRIEND_CONFIRM` (`0x07`) so invalid signatures are dropped before dedup insertion (§6.1 step 4).
+    public var pairingSignerPublicKeyProvider: ((LinkUpFrame) -> Data?)?
+
     /// Internal lock protecting dedupSet & outboundQueue across MainActor and BLE queues.
     private let stateLock = NSLock()
 
@@ -333,7 +337,13 @@ public final class RelayEngine {
         // Step 2: Expiry & clock skew (§6.1 step 2)
         let createdAt = UInt64(frame.createdAt)
         let expiresAt = frame.expiresAt
-        if now > expiresAt {
+        if frame.type == .loc {
+            // LOC uses symmetric ±300 s offline clock skew (§6.1 / §7.3)
+            if now > expiresAt + BLEConstants.clockSkewSec {
+                eventLogger?.logDrop(reason: DropReason.expired.rawValue, frame: frame, peerId: peerId)
+                return .drop(.expired)
+            }
+        } else if now > expiresAt {
             eventLogger?.logDrop(reason: DropReason.expired.rawValue, frame: frame, peerId: peerId)
             return .drop(.expired)
         }
@@ -395,6 +405,19 @@ public final class RelayEngine {
                 eventLogger?.logDrop(reason: DropReason.badSignature.rawValue, frame: frame, peerId: peerId)
                 return .drop(.badSignature)
             }
+        } else if frame.type == .friendReq {
+            guard let reqPayload = frame.friendReqPayload,
+                  PairingCrypto.verifyEd25519Signature(frame: frame, publicKeyData: reqPayload.senderIk) else {
+                eventLogger?.logDrop(reason: DropReason.badSignature.rawValue, frame: frame, peerId: peerId)
+                return .drop(.badSignature)
+            }
+        } else if frame.type == .friendAck || frame.type == .friendConfirm {
+            if let expectedPk = pairingSignerPublicKeyProvider?(frame) {
+                guard PairingCrypto.verifyEd25519Signature(frame: frame, publicKeyData: expectedPk) else {
+                    eventLogger?.logDrop(reason: DropReason.badSignature.rawValue, frame: frame, peerId: peerId)
+                    return .drop(.badSignature)
+                }
+            }
         }
 
         // Step 5: Dedup insert (§6.1 step 5)
@@ -442,9 +465,10 @@ public final class RelayEngine {
             receiptToSend = receipt
         }
 
-        // Steps 7 & 8: Relay if eligible (§6.1 steps 7–8)
+        // Steps 7 & 8: Relay if eligible (§6.1 steps 7–8; 0x04..0x07 are NEVER relayed)
         var relayedFrame: LinkUpFrame? = nil
-        let canRelay = (frame.dstId != ownId)
+        let canRelay = frame.type.isRelayable
+            && (frame.dstId != ownId)
             && (frame.hopCount < frame.maxHops)
             && (frame.srcId != ownId)
             && !frame.hopTrace.contains(ownId)
@@ -476,6 +500,17 @@ public final class RelayEngine {
         stateLock.lock()
         defer { stateLock.unlock() }
         originateLocked(frame, now: now)
+    }
+
+    /// RADAR-3 §4: a newer own `LOC` to the same friend replaces the queued one (positions are not history).
+    /// Returns how many queued own `LOC` frames to `dstId` were removed.
+    @discardableResult
+    public func removeQueuedOwnLoc(to dstId: Data) -> Int {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        let before = outboundQueue.count
+        outboundQueue.removeAll { $0.frame.type == .loc && $0.frame.srcId == ownId && $0.frame.dstId == dstId }
+        return before - outboundQueue.count
     }
 
     /// Creates, validates, and enqueues an outgoing `MSG` frame to a paired friend.

@@ -23,22 +23,85 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
         manager.distanceFilter = 5
     }
 
+    private var running = false
+    private var locationRunning = false
+    private var headingRunning = false
+    /// RADAR-3 §3.1: true only inside the background location window.
+    private(set) var backgroundWindowOpen = false
+
     func start() {
+        guard !running else { return }
+        running = true
         if manager.authorizationStatus == .notDetermined {
             manager.requestWhenInUseAuthorization()
         }
-        if CLLocationManager.headingAvailable() {
-            manager.startUpdatingHeading()
-        }
+        startHeading()
         // CAL-3: with When-In-Use permission, fixes place the phone inside a stage polygon. No permission →
         // no fixes → crowd shown as "Near you" without a stage. LOW-6: the Report button and the 50 m prompt
         // need fixes too, also on devices without a compass (so location no longer waits for heading).
-        manager.startUpdatingLocation()
+        startLocation()
     }
 
     func stop() {
+        running = false
+        setBackgroundWindow(false, inForeground: true)
         manager.stopUpdatingHeading()
+        headingRunning = false
         manager.stopUpdatingLocation()
+        locationRunning = false
+    }
+
+    /// RADAR-3 §3.1 (human-lead decision): background GPS only inside the window (sharing ON + "Always" +
+    /// a keyed friend seen ≤ 60 s). `allowsBackgroundLocationUpdates` is true only inside it, so the app keeps
+    /// receiving fixes when it goes to the background; outside it, background updates are stopped.
+    /// Never requests "Always".
+    func setBackgroundWindow(_ open: Bool, inForeground: Bool) {
+        let allowed = open && hasAlwaysAuthorization
+        if allowed != backgroundWindowOpen {
+            backgroundWindowOpen = allowed
+            if allowed {
+                manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+                manager.distanceFilter = 5
+                manager.pausesLocationUpdatesAutomatically = false
+                manager.showsBackgroundLocationIndicator = true
+                manager.allowsBackgroundLocationUpdates = true
+            } else {
+                manager.allowsBackgroundLocationUpdates = false
+                manager.showsBackgroundLocationIndicator = false
+                manager.pausesLocationUpdatesAutomatically = true
+            }
+        }
+        guard running else { return }
+        if inForeground {
+            startHeading()
+            startLocation()
+        } else {
+            // No compass in the background; GPS only inside the window.
+            if headingRunning { manager.stopUpdatingHeading(); headingRunning = false }
+            if allowed {
+                startLocation()
+            } else if locationRunning {
+                manager.stopUpdatingLocation()
+                locationRunning = false
+            }
+        }
+    }
+
+    private func startHeading() {
+        guard !headingRunning, CLLocationManager.headingAvailable() else { return }
+        manager.startUpdatingHeading()
+        headingRunning = true
+    }
+
+    private func startLocation() {
+        guard !locationRunning else { return }
+        manager.startUpdatingLocation()
+        locationRunning = true
+    }
+
+    /// RADAR-3 §3.1: proximity sharing in the background only with an existing "Always" grant (never requested).
+    var hasAlwaysAuthorization: Bool {
+        manager.authorizationStatus == .authorizedAlways
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -55,12 +118,15 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
 
 enum QRScanSuccess: Equatable, Sendable {
     case pairedFriend(PairedFriend)
+    case pairingRequested(peerDisplayName: String)
     case addedOrganizerKey(keyId: UInt8, label: String)
 
     var message: String {
         switch self {
         case .pairedFriend(let friend):
             return "Added \(friend.displayName) as a friend."
+        case .pairingRequested(let peerDisplayName):
+            return "Sending friend request to \(peerDisplayName)…"
         case let .addedOrganizerKey(_, label):
             // 30f6662a: no key number on release screens.
             return "Added organizer: \(label)."
@@ -157,6 +223,15 @@ final class AppState: ObservableObject {
     private var nextInteractionSequence: UInt64 = 0
     /// LOW-7: persisted local message history (separate from friendships and the §6.1 dedup set).
     private let conversationHistory: ConversationHistoryStore
+    /// LOW-2: active inbound SAS prompt on responder (Phone B).
+    @Published var activeResponderPrompt: InboundPairingPrompt?
+    /// LOW-2: active outbound pairing session on initiator (Phone A).
+    @Published var activeInitiatorPairing: OutboundPairingSession?
+    /// LOW-2: pairing completion / timeout / key-mismatch feedback banner.
+    @Published var pairingStatusBanner: String?
+    private var pairingTimer: Timer?
+    /// BUG d8aae86b: `reqMsgId` of the last responder prompt logged as shown (one haptic/notification per request).
+    private var lastShownResponderReqMsgId: Data?
 
     // Organizer Broadcasts & Stages
     @Published var organizerAlerts: [OrganizerBroadcast] = []
@@ -181,6 +256,20 @@ final class AppState: ObservableObject {
     @Published var shareCrowdData: Bool {
         didSet { userDefaults.set(shareCrowdData, forKey: DefaultsKey.shareCrowdData) }
     }
+    /// RADAR-3 (docs/spec/RADAR-3.md §3): "Share my position with friends nearby". Default OFF until accepted.
+    /// Turning it OFF sends one encrypted FLAG_STOP to nearby friends that recently got our position.
+    @Published var shareLocationNearby: Bool {
+        didSet {
+            userDefaults.set(shareLocationNearby, forKey: DefaultsKey.shareLocationNearby)
+            if oldValue && !shareLocationNearby { sendRadar3Stops() }
+            if !oldValue && shareLocationNearby { radar3Tick() }
+            refreshRadar3BackgroundLocation()
+        }
+    }
+    /// RADAR-3 §3: one-time prompt the first time the radar opens with sharing OFF and a keyed friend.
+    @Published private(set) var radar3SharePromptPending = false
+    /// RADAR-3: the radar screen is on screen (set by `RadarView`).
+    @Published private(set) var isRadarVisible = false
     /// HEAT-2: heatmap layer on the map (on/off button), on by default.
     @Published var showsHeatmapLayer: Bool {
         didSet { userDefaults.set(showsHeatmapLayer, forKey: DefaultsKey.showsHeatmapLayer) }
@@ -217,6 +306,9 @@ final class AppState: ObservableObject {
     // Core subsystems
     let eventLogger: EventLogger
     let keyStore: OrganizerKeyStore
+    let pairingEngine: PairingEngine
+    /// RADAR-3: LOC 0x04 crypto, seq counters and the RAM-only per-friend radar state.
+    let locationSharing: LocationSharingEngine
     let relayEngine: RelayEngine
     let bleManager: LinkUpBLEManager
     let stageStore: SharedStageStore
@@ -230,6 +322,14 @@ final class AppState: ObservableObject {
     private var crowdRefreshTimer: Timer?
     /// TE-1 / LOG-v1 relay counters: `relay_stats` every 60 s while the transport runs.
     private var relayStatsTimer: Timer?
+    /// RADAR-3: 1 s policy tick (cheap; sending is rate-limited per friend by `Radar3.senderDecision`).
+    private var radar3Timer: Timer?
+    /// RADAR-3 §7 LOG-v1 counters (cumulative, in `relay_stats`; never coordinates).
+    private(set) var radar3LocTx = 0
+    private(set) var radar3LocRx = 0
+    private(set) var radar3LocDrop = 0
+    /// #4569: why no LOC was sent (cumulative friend-ticks per reason; never coordinates).
+    private(set) var radar3SkipCounts: [String: Int] = [:]
     static let relayStatsIntervalSec: TimeInterval = 60
     private var lastCrowdTick: Date?
     private var lastCrowdWidgetReload: Date = .distantPast
@@ -305,12 +405,16 @@ final class AppState: ObservableObject {
         static let promptedIssueReportIds = "linkup.promptedIssueReportIds.v1"
         static let shareCrowdData = "linkup.shareCrowdData.v1"
         static let showsHeatmapLayer = "linkup.showsHeatmapLayer.v1"
+        static let shareLocationNearby = "linkup.radar3.shareNearby.v1"
+        static let radar3PromptSeen = "linkup.radar3.promptSeen.v1"
     }
 
     init(
         userDefaults: UserDefaults = .standard,
         dedupStorageURL: URL? = nil,
         messageHistoryStorageURL: URL? = nil,
+        consumedTokensStorageURL: URL? = nil,
+        deviceKeyStore: DeviceKeyStore? = nil,
         announcementNotificationClient: AnnouncementNotificationClient? = nil,
         messageNotificationPoster: MessageNotificationPosting? = nil,
         forceQuitNotificationScheduler: ForceQuitNotificationScheduling? = nil,
@@ -352,6 +456,7 @@ final class AppState: ObservableObject {
         self.notificationStepDone = userDefaults.bool(forKey: DefaultsKey.notificationStepDone)
         self.hideMessagePreviews = userDefaults.bool(forKey: DefaultsKey.hideMessagePreviews)
         self.shareCrowdData = userDefaults.bool(forKey: DefaultsKey.shareCrowdData)
+        self.shareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
         self.showsHeatmapLayer = userDefaults.object(forKey: DefaultsKey.showsHeatmapLayer) as? Bool ?? true
         self.heatZones = heatZones ?? HeatZonesDocument.loadBundled()
         self.heatmapSync = heatmapSyncService
@@ -387,13 +492,54 @@ final class AppState: ObservableObject {
             resolvedDedupURL = nil
         }
 
-        self.relayEngine = RelayEngine(
+        let resolvedDeviceKeys: DeviceKeyStore
+        let keysInKeychain: Bool
+        if let deviceKeyStore {
+            resolvedDeviceKeys = deviceKeyStore
+            keysInKeychain = false
+        } else if userDefaults === UserDefaults.standard
+            && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            resolvedDeviceKeys = DeviceKeyStore.loadOrCreateFromKeychain()
+            keysInKeychain = true
+        } else {
+            resolvedDeviceKeys = DeviceKeyStore()
+            keysInKeychain = false
+        }
+
+        let resolvedConsumedTokensURL: URL?
+        if let consumedTokensStorageURL {
+            resolvedConsumedTokensURL = consumedTokensStorageURL
+        } else if userDefaults === UserDefaults.standard {
+            resolvedConsumedTokensURL = Self.defaultConsumedTokensStorageURL()
+        } else {
+            resolvedConsumedTokensURL = nil
+        }
+
+        let nowSec = UInt64(Date().timeIntervalSince1970)
+        let pairing = PairingEngine(
+            ownId: storedUserId,
+            deviceKeys: resolvedDeviceKeys,
+            consumedTokensStorageURL: resolvedConsumedTokensURL,
+            initialNow: UInt32(nowSec)
+        )
+        self.pairingEngine = pairing
+        self.locationSharing = LocationSharingEngine(
+            ownId: storedUserId,
+            deviceKeys: resolvedDeviceKeys,
+            sequenceKeychainService: keysInKeychain ? DeviceKeyStore.keychainService : nil
+        )
+
+        let relay = RelayEngine(
             ownUserId: storedUserId,
             keyStore: loadedKeyStore,
             eventLogger: logger,
             dedupStorageURL: resolvedDedupURL,
-            initialNow: UInt64(Date().timeIntervalSince1970)
+            initialNow: nowSec
         )
+        relay.pairingSignerPublicKeyProvider = { frame in
+            pairing.expectedSignerPublicKey(for: frame)
+        }
+        self.relayEngine = relay
         let localIdentity = (try? PeerIdentity(userId: storedUserId, displayName: storedName))
             ?? (try! PeerIdentity(userId: storedUserId, displayName: "FestivalGoer"))
         self.bleManager = LinkUpBLEManager(localIdentity: localIdentity, eventLogger: logger)
@@ -508,6 +654,7 @@ final class AppState: ObservableObject {
         // iOS only delivers scan results for service-UUID scans in the background (LOW-9).
         bleManager.setBackgroundScanMode(!active)
         if active { refreshAnnouncementNotificationStatus() }
+        refreshRadar3BackgroundLocation()
     }
 
     /// The scene phase is not reported on a background relaunch, so the app state is checked as well.
@@ -606,17 +753,22 @@ final class AppState: ObservableObject {
         refreshAnnouncementNotificationStatus()
         startCrowdRefresh()
         startRelayStats()
+        startRadar3Timer()
     }
 
     func stop() {
         guard started else { return }
         started = false
+        pairingTimer?.invalidate()
+        pairingTimer = nil
         bleManager.stop()
         headingMonitor.stop()
         crowdRefreshTimer?.invalidate()
         crowdRefreshTimer = nil
         relayStatsTimer?.invalidate()
         relayStatsTimer = nil
+        radar3Timer?.invalidate()
+        radar3Timer = nil
         lastCrowdTick = nil
     }
 
@@ -693,6 +845,189 @@ final class AppState: ObservableObject {
 
     func directionSource(for peer: RadarPeer) -> RadarDirectionSource {
         radarDirectionSources[peer.userId] ?? .rssiOnly(distanceMeters: peer.estimatedMeters)
+    }
+
+    // MARK: - RADAR-3 Friend GPS on the radar (docs/spec/RADAR-3.md; never on the map)
+
+    /// Called by `RadarView` on appear / disappear.
+    func setRadarVisible(_ visible: Bool) {
+        guard isRadarVisible != visible else { return }
+        isRadarVisible = visible
+        if visible {
+            if !shareLocationNearby,
+               !userDefaults.bool(forKey: DefaultsKey.radar3PromptSeen),
+               pairedFriends.contains(where: { $0.x25519PublicKey != nil }) {
+                radar3SharePromptPending = true
+            }
+            radar3Tick()
+        }
+    }
+
+    /// One-time prompt answer: [Share] turns sharing ON; [Not now] is remembered either way.
+    func answerRadar3SharePrompt(share: Bool) {
+        userDefaults.set(true, forKey: DefaultsKey.radar3PromptSeen)
+        radar3SharePromptPending = false
+        if share { shareLocationNearby = true }
+    }
+
+    private func startRadar3Timer() {
+        radar3Timer?.invalidate()
+        radar3Timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.radar3Tick()
+            }
+        }
+    }
+
+    /// Seconds since the friend's last BLE sighting, or nil when it is not in the discovered list.
+    func radar3SeenAgo(_ friendId: Data, now: Date) -> Double? {
+        discoveredPeers.first(where: { $0.userId == friendId }).map { max(0, now.timeIntervalSince($0.lastSeen)) }
+    }
+
+    private func radar3OwnPosition(now: Date) -> Radar3.OwnPosition? {
+        guard let location = lastLocation, location.horizontalAccuracy > 0 else { return nil }
+        return Radar3.OwnPosition(
+            latitude: location.coordinate.latitude,
+            longitude: location.coordinate.longitude,
+            accuracyMeters: location.horizontalAccuracy,
+            ageSec: now.timeIntervalSince(location.timestamp)
+        )
+    }
+
+    /// Runs `Radar3.senderDecision` for every keyed friend, sends what is due, and refreshes the radar sources.
+    func radar3Tick(now: Date = Date()) {
+        let ts = UInt32(now.timeIntervalSince1970)
+        locationSharing.pruneExpired(now: ts)
+        let foreground = isInForeground
+        let own = radar3OwnPosition(now: now)
+        for friend in pairedFriends {
+            guard let xpk = friend.x25519PublicKey else {
+                radar3CountSkip("no_key")
+                continue
+            }
+            let input = Radar3.SenderInput(
+                now: ts,
+                sharingEnabled: shareLocationNearby,
+                radarOpen: isRadarVisible && foreground,
+                appForeground: foreground,
+                backgroundLocation: headingMonitor.hasAlwaysAuthorization,
+                friendHasKey: true,
+                friendSeenAgo: radar3SeenAgo(friend.id, now: now),
+                lastTxAt: locationSharing.lastTxAt[friend.id],
+                reqUntil: locationSharing.entry(for: friend.id)?.reqUntil,
+                ownFix: own.map { Radar3.OwnFixState(ageSec: $0.ageSec, accuracyMeters: $0.accuracyMeters) }
+            )
+            let decision = Radar3.senderDecision(input)
+            if case let .skip(reason) = decision { radar3CountSkip(reason) }
+            guard case let .send(flags, coords, _) = decision else { continue }
+            let position = coords ? own.map { (latitude: $0.latitude, longitude: $0.longitude, accuracyMeters: $0.accuracyMeters) } : nil
+            guard let frame = locationSharing.makeFrame(to: friend.id, peerXpk: xpk, flags: flags, coords: position, now: ts) else {
+                radar3SkipCounts["loc_skip_buildfail", default: 0] += 1
+                continue
+            }
+            originateLoc(frame)
+        }
+        refreshRadar3Sources(now: now)
+        refreshRadar3BackgroundLocation(now: now)
+    }
+
+    /// RADAR-3 §3.1: opens / closes the iOS background location window (no permanent background GPS).
+    private func refreshRadar3BackgroundLocation(now: Date = Date()) {
+        let open = Radar3.backgroundLocationWindow(
+            sharingEnabled: shareLocationNearby,
+            alwaysGranted: headingMonitor.hasAlwaysAuthorization,
+            keyedFriendSeenAgo: pairedFriends.filter { $0.x25519PublicKey != nil }.map { radar3SeenAgo($0.id, now: now) }
+        )
+        // Only a real background state stops GPS (a brief `.inactive`, e.g. a pulled-down banner, does not).
+        headingMonitor.setBackgroundWindow(open, inForeground: UIApplication.shared.applicationState != .background)
+    }
+
+    private func radar3CountSkip(_ reason: String) {
+        guard let key = Radar3.skipCounterKey(reason) else { return }
+        radar3SkipCounts[key, default: 0] += 1
+    }
+
+    /// #4569: radar hint for a paired friend ("Re-pair…" / "GPS imprecise here"), text only.
+    func radar3Hint(for peer: RadarPeer) -> Radar3.RadarHint? {
+        guard let friend = pairedFriends.first(where: { $0.id == peer.userId }) else { return nil }
+        let source = directionSource(for: peer)
+        if case .uwb = source { return nil }
+        let ts = UInt32(Date().timeIntervalSince1970)
+        let plot = RadarDirectionMath.evaluate(source: source, deviceHeadingDegrees: headingDegrees)
+        var reliable = false
+        if case .reliableBearing = plot { reliable = true }
+        return Radar3.radarHint(
+            hasKey: friend.x25519PublicKey != nil,
+            hasPeerFix: Radar3.cachedFix(locationSharing.entry(for: friend.id), now: ts) != nil,
+            plotReliable: reliable
+        )
+    }
+
+    private func originateLoc(_ frame: LinkUpFrame) {
+        relayEngine.removeQueuedOwnLoc(to: frame.dstId)
+        relayEngine.originate(frame, now: UInt64(frame.createdAt))
+        bleManager.notifyNewEligibleFrame(for: frame.dstId)
+        radar3LocTx += 1
+    }
+
+    private func sendRadar3Stops(now: Date = Date()) {
+        let ts = UInt32(now.timeIntervalSince1970)
+        let candidates = pairedFriends.compactMap { f -> Radar3.StopCandidate? in
+            guard f.x25519PublicKey != nil else { return nil }
+            return Radar3.StopCandidate(
+                id: f.id,
+                hasKey: true,
+                seenAgo: radar3SeenAgo(f.id, now: now),
+                lastCoordsTxAt: locationSharing.lastCoordsTxAt[f.id]
+            )
+        }
+        for id in Radar3.stopTargets(now: ts, friends: candidates) {
+            guard let xpk = pairedFriends.first(where: { $0.id == id })?.x25519PublicKey,
+                  let stop = locationSharing.makeStopFrame(to: id, peerXpk: xpk, now: ts) else { continue }
+            originateLoc(stop)
+        }
+    }
+
+    private func handleIncomingLoc(_ frame: LinkUpFrame, now: UInt64?) {
+        let ts = now.map { UInt32(truncatingIfNeeded: $0) } ?? UInt32(Date().timeIntervalSince1970)
+        let xpk = pairedFriends.first(where: { $0.id == frame.srcId })?.x25519PublicKey
+        switch locationSharing.handleIncomingLocFrame(frame, senderX25519PublicKey: xpk, now: ts) {
+        case let .accepted(_, plaintext, _):
+            radar3LocRx += 1
+            if plaintext.isRequest {
+                radar3Tick() // answer at the fast rate right away
+            } else {
+                refreshRadar3Sources(now: Date())
+            }
+        case let .drop(reason):
+            radar3LocDrop += 1
+            // Metadata only (msg_id / src / reason); the payload and coordinates are never logged.
+            eventLogger.logDrop(reason: "loc_\(reason.rawValue)", frame: frame, peerId: frame.srcId)
+        }
+    }
+
+    /// Feeds `radarDirectionSources` from the RAM fixes: `.gps` while both fixes are valid (§6), never the map.
+    /// A UWB source (RADAR-2) is left untouched.
+    func refreshRadar3Sources(now: Date = Date()) {
+        let ts = UInt32(now.timeIntervalSince1970)
+        let own = radar3OwnPosition(now: now)
+        for friend in pairedFriends where friend.x25519PublicKey != nil {
+            let current = radarDirectionSources[friend.id]
+            if case .uwb = current { continue }
+            let selection = Radar3.selectSource(
+                now: ts,
+                uwb: nil,
+                own: own,
+                entry: locationSharing.entry(for: friend.id),
+                netFix: nil,
+                rssiDistanceMeters: nil
+            )
+            if selection.kind == .gps {
+                if current != selection.source { radarDirectionSources[friend.id] = selection.source }
+            } else if case .gps = current {
+                radarDirectionSources.removeValue(forKey: friend.id)
+            }
+        }
     }
 
     // MARK: - Callbacks Wiring
@@ -946,10 +1281,19 @@ final class AppState: ObservableObject {
 
     /// Writes one LOG-v1 `relay_stats` record (cumulative counters, TE-0 addendum).
     func logRelayStats() {
+        var radar3: [String: LogDetailValue] = [
+            "loc_tx": .int(radar3LocTx),
+            "loc_rx": .int(radar3LocRx),
+            "loc_drop": .int(radar3LocDrop),
+        ]
+        for key in ["loc_skip_nokey", "loc_skip_nofix", "loc_skip_toggle", "loc_skip_notnearby",
+                    "loc_skip_background", "loc_skip_buildfail"] {
+            radar3[key] = .int(radar3SkipCounts[key] ?? 0)
+        }
         eventLogger.logRelayStats(Self.relayStatsDetail(
             engine: relayEngine.statsSnapshot(),
             transport: bleManager.relayTransportCountersSnapshot()
-        ))
+        ).merging(radar3) { current, _ in current })
     }
 
     static func relayStatsDetail(engine: RelayEngineStats, transport: RelayTransportCounters) -> [String: LogDetailValue] {
@@ -1140,6 +1484,20 @@ final class AppState: ObservableObject {
             }
 
         case .receipt:
+            if case let .completed(peer) = pairingEngine.handleIncomingReceipt(frame) {
+                let friend = addOrUpdateFriend(
+                    userId: peer.userId,
+                    name: peer.displayName,
+                    ed25519PublicKey: peer.ed25519PublicKey,
+                    x25519PublicKey: peer.x25519PublicKey
+                )
+                activeInitiatorPairing = nil
+                updatePairingTimerState()
+                let notice = "Added \(friend.displayName)"
+                pairingStatusBanner = notice
+                statusBanner = notice
+                return
+            }
             guard let ackedMsgId = frame.receiptAcknowledgedMsgId else { return }
             // MSG-STATUS: the first RECEIPT wins; a duplicate one changes nothing.
             if let idx = messages.firstIndex(where: { $0.id == ackedMsgId }), !messages[idx].delivered {
@@ -1195,6 +1553,63 @@ final class AppState: ObservableObject {
                 guard let raw = try? frame.encode() else { return }
                 let t = now ?? UInt64(Date().timeIntervalSince1970)
                 applyHeatmapFrame(raw, nowSec: t)
+            }
+
+        case .loc:
+            handleIncomingLoc(frame, now: now)
+
+        case .friendReq:
+            let existingKeys: (ik: Data?, xpk: Data?)? = pairedFriends
+                .first(where: { $0.id == frame.srcId })
+                .map { (ik: $0.ed25519PublicKey, xpk: $0.x25519PublicKey) }
+            let ts = now.map(UInt32.init) ?? UInt32(Date().timeIntervalSince1970)
+            switch pairingEngine.handleIncomingFriendReq(frame, existingFriendKeys: existingKeys, now: ts) {
+            case let .promptAndSendAck(prompt, ackFrame):
+                relayEngine.originate(ackFrame, now: UInt64(ackFrame.createdAt))
+                bleManager.notifyNewEligibleFrame(for: frame.srcId)
+                activeResponderPrompt = prompt
+                pairingStatusBanner = nil
+                updatePairingTimerState()
+                responderPromptDidAppear(prompt)
+            case .drop(.keyMismatch):
+                eventLogger.logDrop(reason: PairingDropReason.keyMismatch.rawValue, frame: frame, peerId: frame.srcId)
+                let peerName = resolveDisplayName(for: frame.srcId)
+                pairingStatusBanner = "Security check failed: \(peerName)'s device keys changed. Remove the friend and re-pair or scan their new QR."
+            case .drop(let reason):
+                eventLogger.logDrop(reason: reason.rawValue, frame: frame, peerId: frame.srcId)
+            }
+
+        case .friendAck:
+            let ts = now.map(UInt32.init) ?? UInt32(Date().timeIntervalSince1970)
+            switch pairingEngine.handleIncomingFriendAck(frame, now: ts) {
+            case .showSAS(let session):
+                activeInitiatorPairing = session
+                updatePairingTimerState()
+            case .drop(let reason):
+                eventLogger.logDrop(reason: reason.rawValue, frame: frame, peerId: frame.srcId)
+            }
+
+        case .friendConfirm:
+            let ts = now.map(UInt32.init) ?? UInt32(Date().timeIntervalSince1970)
+            switch pairingEngine.handleIncomingFriendConfirm(frame, now: ts) {
+            case .heldPendingConfirm:
+                activeResponderPrompt = pairingEngine.activeInboundPrompt
+            case let .completed(peer, receiptFrame):
+                let friend = addOrUpdateFriend(
+                    userId: peer.userId,
+                    name: peer.displayName,
+                    ed25519PublicKey: peer.ed25519PublicKey,
+                    x25519PublicKey: peer.x25519PublicKey
+                )
+                relayEngine.originate(receiptFrame, now: UInt64(receiptFrame.createdAt))
+                bleManager.notifyNewEligibleFrame(for: frame.srcId)
+                activeResponderPrompt = nil
+                updatePairingTimerState()
+                let notice = "Added \(friend.displayName)"
+                pairingStatusBanner = notice
+                statusBanner = notice
+            case .drop(let reason):
+                eventLogger.logDrop(reason: reason.rawValue, frame: frame, peerId: frame.srcId)
             }
         }
     }
@@ -1301,6 +1716,7 @@ final class AppState: ObservableObject {
     func handleLocationFix(_ location: CLLocation, now: Date = Date()) {
         lastLocation = location
         refreshIssueReports(now: now)
+        refreshRadar3Sources(now: now)
     }
 
     func issueReportAvailability(now: Date) -> IssueReportAvailability {
@@ -1652,6 +2068,13 @@ final class AppState: ObservableObject {
     @discardableResult
     func removeFriend(_ friendId: Data, deleteMessages: Bool) -> Bool {
         guard let index = pairedFriends.firstIndex(where: { $0.id == friendId }) else { return false }
+        // RADAR-3 §3: unpairing sends FLAG_STOP if the friend recently got our position, then forgets them.
+        if let xpk = pairedFriends[index].x25519PublicKey, locationSharing.lastCoordsTxAt[friendId] != nil {
+            let ts = UInt32(Date().timeIntervalSince1970)
+            if let stop = locationSharing.makeStopFrame(to: friendId, peerXpk: xpk, now: ts) { originateLoc(stop) }
+        }
+        locationSharing.forgetPeer(friendId)
+        radarDirectionSources.removeValue(forKey: friendId)
         pairedFriends.remove(at: index)
         savePairedFriends()
         peerHopTraces.removeValue(forKey: friendId)
@@ -1775,10 +2198,154 @@ final class AppState: ObservableObject {
         return nodes.joined(separator: " → ")
     }
 
-    // MARK: - QR URIs (SPEC §8)
+    // MARK: - QR URIs & v1.3 Mutual Pairing (SPEC §7.4, §8)
 
     var ownPairingURI: String {
         QRPayload.pair(userId: ownUserId, displayName: displayName).encodeURI()
+    }
+
+    var ownPairingV2URI: String {
+        pairingEngine.buildPairV2URI(displayName: displayName)
+    }
+
+    func refreshPairingV2Token(now: UInt32? = nil) {
+        pairingEngine.issueQRToken(now: now)
+        objectWillChange.send()
+    }
+
+    func confirmInitiatorSAS(now: UInt32? = nil) {
+        guard let confirmFrame = try? pairingEngine.confirmOnInitiator(now: now) else { return }
+        relayEngine.originate(confirmFrame, now: UInt64(confirmFrame.createdAt))
+        bleManager.notifyNewEligibleFrame(for: confirmFrame.dstId)
+        activeInitiatorPairing = pairingEngine.outboundSession
+        updatePairingTimerState()
+    }
+
+    func cancelInitiatorPairing() {
+        pairingEngine.cancelOutboundPairing()
+        activeInitiatorPairing = nil
+        updatePairingTimerState()
+    }
+
+    func confirmResponderSAS(now: UInt32? = nil) {
+        if let prompt = activeResponderPrompt {
+            eventLogger.logPairingPrompt(state: "confirmed", peerId: prompt.peerUserId, reqMsgId: prompt.reqMsgId)
+        }
+        switch pairingEngine.confirmOnResponder(now: now) {
+        case let .completed(peer, receiptFrame):
+            let friend = addOrUpdateFriend(
+                userId: peer.userId,
+                name: peer.displayName,
+                ed25519PublicKey: peer.ed25519PublicKey,
+                x25519PublicKey: peer.x25519PublicKey
+            )
+            relayEngine.originate(receiptFrame, now: UInt64(receiptFrame.createdAt))
+            bleManager.notifyNewEligibleFrame(for: peer.userId)
+            activeResponderPrompt = nil
+            updatePairingTimerState()
+            let notice = "Added \(friend.displayName)"
+            pairingStatusBanner = notice
+            statusBanner = notice
+        case .waitingForInitiatorConfirm:
+            activeResponderPrompt = pairingEngine.activeInboundPrompt
+            updatePairingTimerState()
+        case .noActivePrompt:
+            activeResponderPrompt = nil
+            updatePairingTimerState()
+        }
+    }
+
+    /// Explicit Decline button only. Hiding the prompt (sheet, tab, app switch) must never call this.
+    func declineResponderSAS(now: UInt32? = nil) {
+        if let prompt = activeResponderPrompt {
+            eventLogger.logPairingPrompt(state: "declined", peerId: prompt.peerUserId, reqMsgId: prompt.reqMsgId)
+        }
+        pairingEngine.declineOnResponder(now: now)
+        activeResponderPrompt = nil
+        updatePairingTimerState()
+    }
+
+    func tickPairing(now: UInt32? = nil) {
+        let ts = now ?? UInt32(Date().timeIntervalSince1970)
+        let promptBeforeTick = pairingEngine.activeInboundPrompt
+        let timeouts = pairingEngine.tickTimeouts(now: ts)
+        for event in timeouts {
+            switch event {
+            case .outboundAckTimeout:
+                pairingStatusBanner = "The other person needs to update or scan your QR."
+            case .outboundSASTimeout(let peerDisplayName):
+                pairingStatusBanner = "Pairing with \(peerDisplayName) timed out. Scan their QR again."
+            case .inboundPromptTimeout(let peerDisplayName):
+                pairingStatusBanner = "Friend request from \(peerDisplayName) timed out."
+                eventLogger.logPairingPrompt(
+                    state: "timeout",
+                    peerId: promptBeforeTick?.peerUserId,
+                    reqMsgId: promptBeforeTick?.reqMsgId
+                )
+            }
+        }
+
+        if let retryConfirm = try? pairingEngine.buildRetryConfirmIfDue(now: ts) {
+            relayEngine.originate(retryConfirm, now: UInt64(retryConfirm.createdAt))
+            bleManager.notifyNewEligibleFrame(for: retryConfirm.dstId)
+        }
+
+        activeInitiatorPairing = pairingEngine.outboundSession
+        activeResponderPrompt = pairingEngine.activeInboundPrompt
+        updatePairingTimerState()
+    }
+
+    /// Called when a dismissal happens without Decline/Codes Match. The prompt stays pending
+    /// (PairingPromptPolicy.dismissOutcome) until the user chooses or the 60 s timeout fires.
+    func responderPromptDismissedWithoutChoice() {
+        switch PairingPromptPolicy.dismissOutcome {
+        case .keepPending:
+            break
+        }
+    }
+
+    /// Logs `shown` once per request and posts a local notification when the app isn't in the foreground.
+    private func responderPromptDidAppear(_ prompt: InboundPairingPrompt) {
+        guard PairingPromptPolicy.isNewResponderPrompt(prompt, previousReqMsgId: lastShownResponderReqMsgId) else {
+            return
+        }
+        lastShownResponderReqMsgId = prompt.reqMsgId
+        eventLogger.logPairingPrompt(state: "shown", peerId: prompt.peerUserId, reqMsgId: prompt.reqMsgId)
+
+        // Exactly one alert per friend request: a haptic in the foreground, otherwise the notification
+        // (which vibrates by itself), never both.
+        guard UIApplication.shared.applicationState != .active else {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            return
+        }
+        let payload = AnnouncementNotificationPayload(
+            identifier: "linkup.pairing.\(prompt.reqMsgId.hexString)",
+            title: "Friend request",
+            body: "\(prompt.peerDisplayName) wants to add you. Open LinkUp to compare the code.",
+            announcementIdHex: "",
+            route: "pairing"
+        )
+        announcementNotificationClient.fetchAuthorizationStatus { [weak self] status in
+            Task { @MainActor in
+                guard let self, status == .authorized else { return }
+                self.announcementNotificationClient.schedule(payload, completion: nil)
+            }
+        }
+    }
+
+    private func updatePairingTimerState() {
+        let needsTimer = (activeInitiatorPairing != nil || activeResponderPrompt != nil)
+        if needsTimer {
+            guard pairingTimer == nil else { return }
+            pairingTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    self?.tickPairing()
+                }
+            }
+        } else {
+            pairingTimer?.invalidate()
+            pairingTimer = nil
+        }
     }
 
     @discardableResult
@@ -1798,6 +2365,29 @@ final class AppState: ObservableObject {
             case let .pair(userId, friendName):
                 let friend = addOrUpdateFriend(userId: userId, name: friendName)
                 let success = QRScanSuccess.pairedFriend(friend)
+                statusBanner = success.message
+                return .success(success)
+
+            case let .pairV2(userId, friendName, xpk, ik, token):
+                guard userId != ownUserId else {
+                    let message = "That's your own LinkUp QR code."
+                    errorMessage = message
+                    return .failure(QRScanError(message: message))
+                }
+                let (reqFrame, pending) = try pairingEngine.startOutboundPairing(
+                    peerUserId: userId,
+                    peerDisplayName: friendName,
+                    peerX25519PublicKey: xpk,
+                    peerEd25519PublicKey: ik,
+                    token: token,
+                    ownName: displayName
+                )
+                relayEngine.originate(reqFrame, now: UInt64(reqFrame.createdAt))
+                bleManager.notifyNewEligibleFrame(for: userId)
+                activeInitiatorPairing = pending
+                pairingStatusBanner = nil
+                updatePairingTimerState()
+                let success = QRScanSuccess.pairingRequested(peerDisplayName: friendName)
                 statusBanner = success.message
                 return .success(success)
 
@@ -1850,13 +2440,30 @@ final class AppState: ObservableObject {
     }
 
     @discardableResult
-    private func addOrUpdateFriend(userId: Data, name: String) -> PairedFriend {
+    private func addOrUpdateFriend(
+        userId: Data,
+        name: String,
+        ed25519PublicKey: Data? = nil,
+        x25519PublicKey: Data? = nil
+    ) -> PairedFriend {
         let friend: PairedFriend
         if let idx = pairedFriends.firstIndex(where: { $0.id == userId }) {
             pairedFriends[idx].displayName = name
+            if let ed25519PublicKey {
+                pairedFriends[idx].ed25519PublicKey = ed25519PublicKey
+            }
+            if let x25519PublicKey {
+                pairedFriends[idx].x25519PublicKey = x25519PublicKey
+            }
             friend = pairedFriends[idx]
         } else {
-            let newFriend = PairedFriend(id: userId, displayName: name, pairedAt: Date())
+            let newFriend = PairedFriend(
+                id: userId,
+                displayName: name,
+                pairedAt: Date(),
+                ed25519PublicKey: ed25519PublicKey,
+                x25519PublicKey: x25519PublicKey
+            )
             pairedFriends.append(newFriend)
             friend = newFriend
         }
@@ -1885,6 +2492,12 @@ final class AppState: ObservableObject {
         defaultDedupStorageURL()?
             .deletingLastPathComponent()
             .appendingPathComponent("message-history-v1.json")
+    }
+
+    private static func defaultConsumedTokensStorageURL() -> URL? {
+        defaultDedupStorageURL()?
+            .deletingLastPathComponent()
+            .appendingPathComponent("pairing-consumed-tokens-v1.json")
     }
 
     private static func loadOrCreateUserId(from defaults: UserDefaults) -> Data {

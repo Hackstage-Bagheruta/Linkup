@@ -32,9 +32,9 @@ final class QRScannerTests: XCTestCase {
 
     func testPairURIRejectsUnknownVersion() {
         XCTAssertThrowsError(
-            try QRPayload.decodeURI("linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Alex%20Doe%21")
+            try QRPayload.decodeURI("linkup://pair?v=3&id=a1a1a1a1a1a1a1a1&n=Alex%20Doe%21")
         ) { error in
-            XCTAssertEqual(error as? QRPayloadError, .unsupportedVersion("2"))
+            XCTAssertEqual(error as? QRPayloadError, .unsupportedVersion("3"))
         }
     }
 
@@ -248,15 +248,15 @@ final class QRScannerTests: XCTestCase {
         }
         XCTAssertEqual(appState.keyStore.label(for: 2), "Main Org")
 
-        // 3. Invalid URI (unknown version v=2) produces visible error message
+        // 3. Invalid URI (unknown version v=3) produces visible error message
         let badVersionResult = appState.handleScannedQRURI(
-            "linkup://pair?v=2&id=c3c3c3c3c3c3c3c3&n=Bad"
+            "linkup://pair?v=3&id=c3c3c3c3c3c3c3c3&n=Bad"
         )
         if case .failure(let err) = badVersionResult {
-            XCTAssertTrue(err.message.contains("different LinkUp version"), "plain wording (30f6662a), no raw v=2")
+            XCTAssertTrue(err.message.contains("different LinkUp version"), "plain wording (30f6662a), no raw v=3")
             XCTAssertEqual(appState.errorMessage, err.message)
         } else {
-            XCTFail("Expected failure for v=2")
+            XCTFail("Expected failure for v=3")
         }
 
         // 4. Invalid URI ('+' in name) produces visible error message

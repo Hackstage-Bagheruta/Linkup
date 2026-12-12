@@ -100,7 +100,10 @@ final class NotificationPolicyTests: XCTestCase {
 
     func testBackgroundModesDeclared() throws {
         let modes = Bundle(for: AppState.self).object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
-        XCTAssertEqual(Set(try XCTUnwrap(modes)), ["bluetooth-central", "bluetooth-peripheral"])
+        // RADAR-3 §3.1: `location` is used only inside the background location window (human-lead decision).
+        XCTAssertEqual(Set(try XCTUnwrap(modes)), ["bluetooth-central", "bluetooth-peripheral", "location"])
+        let always = Bundle(for: AppState.self).object(forInfoDictionaryKey: "NSLocationAlwaysAndWhenInUseUsageDescription") as? String
+        XCTAssertTrue(try XCTUnwrap(always).contains("friends nearby can find you on the radar"))
     }
 
     // MARK: AppState wiring

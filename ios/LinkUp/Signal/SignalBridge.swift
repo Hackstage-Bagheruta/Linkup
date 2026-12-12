@@ -847,3 +847,63 @@ public struct StageCrowdAggregator: Equatable, Sendable {
 
 /// Backwards-compatible alias for callers referencing `StageCrowdEstimator`.
 public typealias StageCrowdEstimator = StageCrowdAggregator
+
+// MARK: - Friend Direction Math (LOW-1, BLE-SPEC v1.3 §5.3 & §7.3)
+
+/// Great-circle initial bearing, relative compass arrow angle, Haversine distance,
+/// and 1.1 m coordinate quantization matching `fixtures/ble-v1.3.json`.
+public enum FriendDirectionMath {
+    /// Mean Earth radius in meters (`R = 6,371,000 m`, SPEC §7.3).
+    public static let earthRadiusMeters: Double = 6_371_000.0
+
+    /// Great-circle initial bearing from `(fromLat, fromLon)` to `(toLat, toLon)` normalized to `[0, 360)`.
+    public static func greatCircleBearingDegrees(
+        fromLat: Double,
+        fromLon: Double,
+        toLat: Double,
+        toLon: Double
+    ) -> Double {
+        let phi1 = fromLat * .pi / 180.0
+        let phi2 = toLat * .pi / 180.0
+        let dLambda = (toLon - fromLon) * .pi / 180.0
+
+        let y = sin(dLambda) * cos(phi2)
+        let x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLambda)
+        let thetaDeg = atan2(y, x) * 180.0 / .pi
+        return CompassGate.normalizeAngleDeg(thetaDeg)
+    }
+
+    /// Relative arrow rotation angle `(bearing - compassHeading + 360) mod 360` in `[0, 360)`.
+    public static func relativeArrowDegrees(
+        bearingDegrees: Double,
+        compassHeadingDegrees: Double
+    ) -> Double {
+        CompassGate.normalizeAngleDeg(bearingDegrees - compassHeadingDegrees)
+    }
+
+    /// Great-circle Haversine distance in meters (`R = 6,371,000 m`).
+    public static func haversineDistanceMeters(
+        fromLat: Double,
+        fromLon: Double,
+        toLat: Double,
+        toLon: Double
+    ) -> Double {
+        let phi1 = fromLat * .pi / 180.0
+        let phi2 = toLat * .pi / 180.0
+        let dPhi = (toLat - fromLat) * .pi / 180.0
+        let dLambda = (toLon - fromLon) * .pi / 180.0
+
+        let sinHalfPhi = sin(dPhi / 2.0)
+        let sinHalfLambda = sin(dLambda / 2.0)
+        let a = sinHalfPhi * sinHalfPhi + cos(phi1) * cos(phi2) * sinHalfLambda * sinHalfLambda
+        let clampedA = min(max(a, 0.0), 1.0)
+        let c = 2.0 * atan2(sqrt(clampedA), sqrt(max(0.0, 1.0 - clampedA)))
+        return earthRadiusMeters * c
+    }
+
+    /// Quantizes degrees into `1e-7` deg rounded to the nearest `100` (≈ 1.1 m) per SPEC §5.3.
+    public static func quantizeCoordE7(_ degrees: Double) -> Int32 {
+        let roundedHundreds = (degrees * 1e7 / 100.0).rounded() * 100.0
+        return Int32(clamping: Int64(roundedHundreds))
+    }
+}

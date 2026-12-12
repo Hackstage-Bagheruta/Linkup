@@ -1,0 +1,361 @@
+import CryptoKit
+import Foundation
+import Security
+
+// MARK: - Persisted Monotonic Sequence Counters (§7.3)
+
+/// Persisted per-key-fingerprint `LOC` sequence counters (zero coordinates stored).
+public struct LocSequenceSnapshot: Codable, Equatable, Sendable {
+    public var txSeqByKeyFp: [String: UInt32]
+    public var rxSeqByKeyFp: [String: UInt32]
+
+    public init(
+        txSeqByKeyFp: [String: UInt32] = [:],
+        rxSeqByKeyFp: [String: UInt32] = [:]
+    ) {
+        self.txSeqByKeyFp = txSeqByKeyFp
+        self.rxSeqByKeyFp = rxSeqByKeyFp
+    }
+}
+
+// MARK: - LOC Receive Outcomes
+
+public enum LocDropReason: String, Equatable, Hashable, Sendable {
+    case unauthorizedPeer = "unauthorized_peer"
+    case maxHops = "max_hops"
+    case ttl = "ttl"
+    case destination = "destination"
+    case expired = "expired"
+    case clockSkew = "clock_skew"
+    case badAEAD = "bad_aead"
+    case replaySeq = "replay_seq"
+    case invalidPayload = "payload_len"
+    /// SPEC v1.3.1: AEAD-valid but `loc_flags`/coordinates break the §5.3 rules (seq not advanced).
+    case invalidFlags = "loc_flags"
+}
+
+public enum LocReceiveOutcome: Equatable, Sendable {
+    /// Decrypted, flag-validated and replay-checked; `entry` is the friend's new RAM state.
+    case accepted(peerId: Data, plaintext: LocPlaintext, entry: Radar3.ReceiverEntry)
+    case drop(LocDropReason)
+}
+
+// MARK: - RADAR-3 Location Sharing Engine (LOC 0x04, SPEC v1.3.1 §5.3/§7.3, docs/spec/RADAR-3.md)
+
+/// Builds and opens pairwise AEAD `LOC` frames and keeps the RAM-only per-friend radar state.
+/// Policy (when to send) lives in `Radar3.senderDecision`; this class only does crypto, seq and bookkeeping.
+/// Coordinates are never logged, never persisted, never handed to the map.
+public final class LocationSharingEngine {
+    public let ownId: Data
+    public let deviceKeys: DeviceKeyStore
+    public let sequenceStorageURL: URL?
+    /// SPEC §7.3: seq counters share the storage lifetime of the keys (Keychain, survives reinstall like
+    /// `DeviceKeyStore`), so a reinstall cannot restart `next_tx_seq` at 1 below the friend's `last_rx_seq`.
+    public let sequenceKeychainService: String?
+    public static let sequenceKeychainAccount = "loc.seq.v1"
+
+    private let randomBytesProvider: (Int) -> Data
+
+    /// RAM-only per-friend receiver state (fix + request window).
+    public private(set) var entries: [Data: Radar3.ReceiverEntry] = [:]
+    /// Last `LOC` sent to each friend (any flags) and last one that carried coordinates.
+    public private(set) var lastTxAt: [Data: UInt32] = [:]
+    public private(set) var lastCoordsTxAt: [Data: UInt32] = [:]
+
+    /// Persisted key-fingerprint monotonic sequence counters (`txSeqByKeyFp`, `rxSeqByKeyFp`).
+    private var sequenceSnapshot: LocSequenceSnapshot
+    /// Throttles persisted `rx_seq` writes to at most one per 10 s (SPEC §7.3 review nit).
+    private var lastRxSeqPersistAt: UInt32? = nil
+
+    public init(
+        ownId: Data,
+        deviceKeys: DeviceKeyStore,
+        sequenceStorageURL: URL? = nil,
+        sequenceKeychainService: String? = nil,
+        randomBytesProvider: @escaping (Int) -> Data = PairingEngine.defaultRandomBytes
+    ) {
+        self.ownId = ownId
+        self.deviceKeys = deviceKeys
+        self.sequenceStorageURL = sequenceStorageURL
+        self.sequenceKeychainService = sequenceKeychainService
+        self.randomBytesProvider = randomBytesProvider
+        if let service = sequenceKeychainService,
+           let data = DeviceKeyStore.readKeychainData(service: service, account: Self.sequenceKeychainAccount),
+           let decoded = try? JSONDecoder().decode(LocSequenceSnapshot.self, from: data) {
+            self.sequenceSnapshot = decoded
+        } else if let url = sequenceStorageURL {
+            self.sequenceSnapshot = Self.loadSequenceSnapshot(from: url)
+        } else {
+            self.sequenceSnapshot = LocSequenceSnapshot()
+        }
+    }
+
+    // MARK: Sending
+
+    /// Builds one `LOC` for `peerId` per a `Radar3.senderDecision` result. With `coords`, the position is
+    /// quantized here (SPEC §5.3); without, lat/lon/accuracy are 0 (`FLAG_NOFIX`). Records the send times.
+    public func makeFrame(
+        to peerId: Data,
+        peerXpk: Data,
+        flags: UInt8,
+        coords: (latitude: Double, longitude: Double, accuracyMeters: Double)?,
+        now: UInt32
+    ) -> LinkUpFrame? {
+        var latE7: Int32 = 0
+        var lonE7: Int32 = 0
+        var accDm: UInt16 = 0
+        if let c = coords {
+            guard c.latitude.isFinite, c.longitude.isFinite, abs(c.latitude) <= 90, abs(c.longitude) <= 180 else {
+                return nil
+            }
+            latE7 = Radar3.quantizeE7(c.latitude)
+            lonE7 = Radar3.quantizeE7(c.longitude)
+            accDm = Radar3.accuracyDm(c.accuracyMeters)
+            guard accDm > 0 else { return nil }
+        }
+        guard let frame = buildEncryptedLocFrame(
+            to: peerId, peerXpk: peerXpk, latE7: latE7, lonE7: lonE7, accuracyDm: accDm, locFlags: flags, now: now
+        ) else {
+            return nil
+        }
+        lastTxAt[peerId] = now
+        if coords != nil { lastCoordsTxAt[peerId] = now }
+        return frame
+    }
+
+    /// `FLAG_STOP` (toggle OFF / unpair). Clears our send bookkeeping for that friend.
+    public func makeStopFrame(to peerId: Data, peerXpk: Data, now: UInt32) -> LinkUpFrame? {
+        let frame = buildEncryptedLocFrame(
+            to: peerId, peerXpk: peerXpk, latE7: 0, lonE7: 0, accuracyDm: 0, locFlags: LocPlaintext.flagStop, now: now
+        )
+        lastTxAt[peerId] = now
+        lastCoordsTxAt.removeValue(forKey: peerId)
+        return frame
+    }
+
+    // MARK: Receiving
+
+    /// Validates, authenticates, decrypts, flag-checks and replay-checks an incoming `LOC` (`0x04`) frame,
+    /// then applies it to the friend's RAM entry (`Radar3.applyReceived`).
+    public func handleIncomingLocFrame(
+        _ frame: LinkUpFrame,
+        senderX25519PublicKey: Data?,
+        now: UInt32
+    ) -> LocReceiveOutcome {
+        guard frame.type == .loc else {
+            return .drop(.invalidPayload)
+        }
+        guard frame.maxHops == 0, frame.hopCount == 0 else {
+            return .drop(.maxHops)
+        }
+        guard (1...60).contains(frame.ttlSec) else {
+            return .drop(.ttl)
+        }
+        guard frame.dstId == ownId else {
+            return .drop(.destination)
+        }
+        guard frame.payload.count == 44 else {
+            return .drop(.invalidPayload)
+        }
+
+        // Symmetric ±300 s offline clock skew (§6.1 / §7.3)
+        let now64 = UInt64(now)
+        let created64 = UInt64(frame.createdAt)
+        let ttl64 = UInt64(frame.ttlSec)
+        if now64 > created64 + ttl64 + BLEConstants.clockSkewSec {
+            return .drop(.expired)
+        }
+        if created64 > now64 + BLEConstants.clockSkewSec {
+            return .drop(.clockSkew)
+        }
+
+        guard let senderXpkData = senderX25519PublicKey,
+              senderXpkData.count == 32,
+              let senderPubKey = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: senderXpkData) else {
+            return .drop(.unauthorizedPeer)
+        }
+
+        let keyFpHex: String
+        let plaintext: LocPlaintext
+        do {
+            let (_, fp) = try PairingCrypto.deriveLocKey(
+                myPrivateKey: deviceKeys.x25519PrivateKey,
+                peerPublicKey: senderPubKey,
+                srcId: frame.srcId,
+                dstId: frame.dstId
+            )
+            keyFpHex = fp.hexString
+            plaintext = try PairingCrypto.decryptLocPayload(
+                frame: frame,
+                myPrivateKey: deviceKeys.x25519PrivateKey,
+                peerPublicKey: senderPubKey
+            )
+        } catch {
+            return .drop(.badAEAD)
+        }
+
+        // SPEC v1.3.1: invalid flags / coordinates are dropped WITHOUT advancing last_rx_seq.
+        if plaintext.validationError != nil {
+            return .drop(.invalidFlags)
+        }
+
+        // Persisted key-fingerprint monotonic sequence replay protection (§7.3)
+        let lastRxSeq = sequenceSnapshot.rxSeqByKeyFp[keyFpHex] ?? 0
+        guard plaintext.seq > lastRxSeq else {
+            return .drop(.replaySeq)
+        }
+        sequenceSnapshot.rxSeqByKeyFp[keyFpHex] = plaintext.seq
+        // Batch the persisted rx_seq update: one write per 10 s survives a restart without a disk-write loop.
+        // A STOP (revocation) always persists immediately, as does the first frame after launch.
+        let mustPersist = lastRxSeqPersistAt == nil
+            || plaintext.isStop
+            || now >= (lastRxSeqPersistAt ?? 0) &+ 10
+        if mustPersist {
+            persistSequenceSnapshot()
+            lastRxSeqPersistAt = now
+        }
+
+        let entry = Radar3.applyReceived(entries[frame.srcId], plaintext, now: now)
+        if entry == Radar3.ReceiverEntry() {
+            entries.removeValue(forKey: frame.srcId)
+        } else {
+            entries[frame.srcId] = entry
+        }
+        return .accepted(peerId: frame.srcId, plaintext: plaintext, entry: entry)
+    }
+
+    // MARK: RAM state
+
+    public func entry(for peerId: Data) -> Radar3.ReceiverEntry? {
+        entries[peerId]
+    }
+
+    /// Drops expired fixes and finished request windows (RAM hygiene; `Radar3.cachedFix` already ignores them).
+    public func pruneExpired(now: UInt32) {
+        entries = entries.filter { _, e in
+            Radar3.cachedFix(e, now: now) != nil || Radar3.answersRequest(e, now: now)
+        }
+    }
+
+    /// Friend removed: forget everything about them (RAM only; seq counters stay with the key fingerprint).
+    public func forgetPeer(_ peerId: Data) {
+        entries.removeValue(forKey: peerId)
+        lastTxAt.removeValue(forKey: peerId)
+        lastCoordsTxAt.removeValue(forKey: peerId)
+    }
+
+    public func clearAllReceived() {
+        entries.removeAll()
+    }
+
+    // MARK: - Private Helpers
+
+    func buildEncryptedLocFrame(
+        to peerId: Data,
+        peerXpk: Data,
+        latE7: Int32,
+        lonE7: Int32,
+        accuracyDm: UInt16,
+        locFlags: UInt8,
+        now: UInt32
+    ) -> LinkUpFrame? {
+        guard let peerPubKey = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: peerXpk),
+              let (key, fp) = try? PairingCrypto.deriveLocKey(
+                myPrivateKey: deviceKeys.x25519PrivateKey,
+                peerPublicKey: peerPubKey,
+                srcId: ownId,
+                dstId: peerId
+              ) else {
+            return nil
+        }
+
+        let fpHex = fp.hexString
+        let nextSeq = (sequenceSnapshot.txSeqByKeyFp[fpHex] ?? 0) &+ 1
+        // Persist incremented next_tx_seq BEFORE transmitting (SPEC §7.3)
+        sequenceSnapshot.txSeqByKeyFp[fpHex] = nextSeq
+        persistSequenceSnapshot()
+
+        let msgId = randomBytesProvider(BLEConstants.msgIdLength)
+        let placeholder = LinkUpFrame(
+            type: .loc,
+            flags: [],
+            hopCount: 0,
+            maxHops: 0,
+            msgId: msgId,
+            createdAt: now,
+            ttlSec: Radar3.ttlSec,
+            srcId: ownId,
+            dstId: peerId,
+            hopTrace: [],
+            payload: Data(repeating: 0, count: 44),
+            signature: nil
+        )
+        let plaintext = LocPlaintext(
+            latE7: latE7,
+            lonE7: lonE7,
+            accuracyDm: accuracyDm,
+            seq: nextSeq,
+            locFlags: locFlags
+        )
+        guard let encryptedPayload = try? PairingCrypto.encryptLocPayload(
+            plaintext: plaintext,
+            headerBytes: placeholder.headerBytes,
+            key: key
+        ) else {
+            return nil
+        }
+
+        return LinkUpFrame(
+            type: .loc,
+            flags: [],
+            hopCount: 0,
+            maxHops: 0,
+            msgId: msgId,
+            createdAt: now,
+            ttlSec: Radar3.ttlSec,
+            srcId: ownId,
+            dstId: peerId,
+            hopTrace: [],
+            payload: encryptedPayload,
+            signature: nil
+        )
+    }
+
+    private func persistSequenceSnapshot() {
+        guard sequenceStorageURL != nil || sequenceKeychainService != nil else {
+            return
+        }
+        let data: Data
+        do {
+            data = try JSONEncoder().encode(sequenceSnapshot)
+        } catch {
+            // Never include coordinates or sequence values in the log line.
+            NSLog("RADAR3 LOC sequence snapshot encode failed: %@", String(describing: error))
+            return
+        }
+        if let service = sequenceKeychainService {
+            let status = DeviceKeyStore.writeKeychainData(data, service: service, account: Self.sequenceKeychainAccount)
+            if status != errSecSuccess {
+                NSLog("RADAR3 LOC sequence snapshot keychain write failed (status=%d)", Int(status))
+            }
+        }
+        guard let url = sequenceStorageURL else {
+            return
+        }
+        let dir = url.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            NSLog("RADAR3 LOC sequence snapshot persist failed: %@", String(describing: error))
+        }
+    }
+
+    private static func loadSequenceSnapshot(from url: URL) -> LocSequenceSnapshot {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(LocSequenceSnapshot.self, from: data) else {
+            return LocSequenceSnapshot()
+        }
+        return decoded
+    }
+}

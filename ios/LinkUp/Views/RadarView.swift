@@ -68,6 +68,21 @@ struct RadarView: View {
                     .environmentObject(appState)
                     .luSheetChrome()
             }
+            // RADAR-3: the radar is on screen (proximity sends faster and asks friends for theirs).
+            .onAppear { appState.setRadarVisible(true) }
+            .onDisappear { appState.setRadarVisible(false) }
+            .alert(
+                Radar3Wording.promptTitle,
+                isPresented: Binding(
+                    get: { appState.radar3SharePromptPending },
+                    set: { if !$0 && appState.radar3SharePromptPending { appState.answerRadar3SharePrompt(share: false) } }
+                )
+            ) {
+                Button("Share") { appState.answerRadar3SharePrompt(share: true) }
+                Button("Not now", role: .cancel) { appState.answerRadar3SharePrompt(share: false) }
+            } message: {
+                Text(Radar3Wording.promptMessage)
+            }
         }
     }
 
@@ -424,6 +439,13 @@ struct RadarView: View {
                     }
                 }
 
+                if isPaired, let hint = appState.radar3Hint(for: peer) {
+                    Text(Radar3Wording.hintText(hint))
+                        .font(.caption2)
+                        .foregroundStyle(LUColor.textSecondary)
+                        .accessibilityIdentifier("radar.friendHint")
+                }
+
                 Label(
                     ReleaseWording.relayPath(relays: trace.count),
                     systemImage: trace.isEmpty ? "arrow.left.arrow.right" : "point.topleft.down.curvedto.point.bottomright.up"
@@ -524,7 +546,7 @@ struct RadarView: View {
                 content
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(label), direction unknown")
+            .accessibilityLabel("\(label), direction unknown" + (appState.radar3Hint(for: peer).map { ". " + Radar3Wording.hintText($0) } ?? ""))
             .accessibilityHint("Open chat")
         } else {
             content
@@ -598,4 +620,20 @@ private struct HeadingConeShape: Shape {
         path.closeSubpath()
         return path
     }
+}
+
+/// RADAR-3 user-facing text (docs/spec/RADAR-3.md §3).
+enum Radar3Wording {
+    static let toggleTitle = "Share my position with friends nearby"
+    static let promptTitle = "Show your direction to friends nearby?"
+    static let promptMessage = "While a paired friend is close (Bluetooth range), your phones exchange encrypted positions so each of you sees the other's direction on the radar. Never on the map, never stored, never sent to anyone else."
+    static let rePairHint = "Re-pair (scan the code again) to see the direction"
+    static let gpsImpreciseHint = "GPS imprecise here"
+    static func hintText(_ hint: Radar3.RadarHint) -> String {
+        switch hint {
+        case .rePair: return rePairHint
+        case .gpsImprecise: return gpsImpreciseHint
+        }
+    }
+    static let settingsFooter = "Only paired friends nearby, end-to-end encrypted, shown on their radar only (never on the map, never stored). In the background this works only if you already allowed location \"Always\" in iOS Settings; otherwise only while LinkUp is open."
 }

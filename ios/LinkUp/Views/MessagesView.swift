@@ -41,6 +41,26 @@ struct MessagesView: View {
                             .listRowBackground(LUColor.surface1)
                         }
 
+                        if let pairingBanner = appState.pairingStatusBanner,
+                           pairingBanner != appState.statusBanner {
+                            Section {
+                                Label(pairingBanner, systemImage: "person.2.wave.2.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.blue)
+                            }
+                        }
+
+                        if let responder = appState.activeResponderPrompt, responder.userConfirmed {
+                            Section {
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text("Waiting for \(responder.peerDisplayName) to confirm…")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+
                         if appState.hasStaleBondWarning {
                             Section {
                                 Label(
@@ -53,7 +73,15 @@ struct MessagesView: View {
                             .listRowBackground(LUColor.surface1)
                         }
 
-                        if let error = appState.errorMessage {
+                        if let pairingBanner = appState.pairingStatusBanner {
+                Label(pairingBanner, systemImage: "person.2.wave.2.fill")
+                    .font(.caption)
+                    .foregroundStyle(.blue)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+            }
+
+            if let error = appState.errorMessage {
                             Section {
                                 Label(error, systemImage: "exclamationmark.triangle.fill")
                                     .font(.caption)
@@ -231,6 +259,14 @@ struct MessagesView: View {
                 .foregroundStyle(LUColor.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
+
+            if let pairingBanner = appState.pairingStatusBanner {
+                Label(pairingBanner, systemImage: "person.2.wave.2.fill")
+                    .font(.caption)
+                    .foregroundStyle(.blue)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+            }
 
             if let error = appState.errorMessage {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -682,6 +718,8 @@ private struct FriendAvatar: View {
     }
 }
 
+// LOW-2 SAS prompts are presented app-wide by PairingOverlayController (PairingPromptOverlay.swift).
+
 // MARK: - QR Pairing & URI Import Sheet
 
 struct QRPairingSheet: View {
@@ -693,6 +731,11 @@ struct QRPairingSheet: View {
     @State private var feedbackMessage: String?
     @State private var isFeedbackError: Bool = false
     @State private var showingScanner: Bool = false
+    @State private var useLegacyV1QR: Bool = false
+
+    private var activeQRURI: String {
+        useLegacyV1QR ? appState.ownPairingURI : appState.ownPairingV2URI
+    }
 
     private var nameByteCount: Int { UsernameValidator.byteCount(nameInput) }
 
@@ -714,7 +757,7 @@ struct QRPairingSheet: View {
             Form {
                 Section("Show this code to a friend") {
                     VStack(spacing: 12) {
-                        if let qrImage = generateQRCode(from: appState.ownPairingURI) {
+                        if let qrImage = generateQRCode(from: activeQRURI) {
                             // Quiet zone stays white for scanners; pink corner brackets mark the QR (REDESIGN-3).
                             Image(uiImage: qrImage)
                                 .interpolation(.none)
@@ -732,7 +775,7 @@ struct QRPairingSheet: View {
 
                         #if DEBUG
                         // 30f6662a: the raw pairing URI is a developer detail; release shows only the QR + copy button.
-                        Text(appState.ownPairingURI)
+                        Text(activeQRURI)
                             .font(.caption2.monospaced())
                             .foregroundStyle(LUColor.textSecondary)
                             .multilineTextAlignment(.center)
@@ -740,7 +783,7 @@ struct QRPairingSheet: View {
                         #endif
 
                         Button {
-                            UIPasteboard.general.string = appState.ownPairingURI
+                            UIPasteboard.general.string = activeQRURI
                             feedbackMessage = "Invite link copied."
                             isFeedbackError = false
                         } label: {
@@ -750,6 +793,9 @@ struct QRPairingSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
+
+                    Toggle("Older version (v1 QR)", isOn: $useLegacyV1QR)
+                        .font(.subheadline)
                 }
 
                 Section {
@@ -861,6 +907,7 @@ struct QRPairingSheet: View {
             }
             .onAppear {
                 nameInput = appState.displayName
+                appState.refreshPairingV2Token()
             }
             .sheet(isPresented: $showingScanner) {
                 QRScannerView()

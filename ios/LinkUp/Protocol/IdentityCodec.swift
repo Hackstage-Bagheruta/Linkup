@@ -42,6 +42,42 @@ extension Data {
         default:       return nil
         }
     }
+
+    /// Unpadded RFC 4648 §5 base64url encoding (no `=` padding).
+    public func base64URLEncodedString() -> String {
+        base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    /// Strict unpadded RFC 4648 §5 base64url decoder. Rejects `=`, `+`, `/`, whitespace,
+    /// non-base64url characters, invalid lengths, and non-canonical trailing bits.
+    public init?(base64URLUnpadded string: String) {
+        guard !string.isEmpty, string.count % 4 != 1 else { return nil }
+        for byte in string.utf8 {
+            let isValid = (byte >= 65 && byte <= 90)   // A-Z
+                || (byte >= 97 && byte <= 122)         // a-z
+                || (byte >= 48 && byte <= 57)          // 0-9
+                || byte == 45                          // '-'
+                || byte == 95                          // '_'
+            if !isValid {
+                return nil
+            }
+        }
+        var standard = string
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let remainder = standard.count % 4
+        if remainder > 0 {
+            standard.append(String(repeating: "=", count: 4 - remainder))
+        }
+        guard let decoded = Data(base64Encoded: standard),
+              decoded.base64URLEncodedString() == string else {
+            return nil
+        }
+        self = decoded
+    }
 }
 
 // MARK: - PeerIdentity (§2, §3.2, §9.6)
@@ -176,7 +212,25 @@ public enum QRPayloadError: Error, Equatable, Sendable {
 
 public enum QRPayload: Equatable, Sendable {
     case pair(userId: Data, displayName: String)
+    case pairV2(userId: Data, displayName: String, x25519PublicKey: Data, ed25519PublicKey: Data, token: Data)
     case organizer(keyId: UInt8, publicKey: Data, label: String)
+
+    /// Convenience encoder for v1.3 `linkup://pair?v=2` QR URIs (§8.1).
+    public static func encodePairV2URI(
+        userId: Data,
+        displayName: String,
+        x25519PublicKey: Data,
+        ed25519PublicKey: Data,
+        token: Data
+    ) -> String {
+        QRPayload.pairV2(
+            userId: userId,
+            displayName: displayName,
+            x25519PublicKey: x25519PublicKey,
+            ed25519PublicKey: ed25519PublicKey,
+            token: token
+        ).encodeURI()
+    }
 
     /// Encodes the QR payload URI using strict RFC 3986 percent-encoding (`%20` for space, never `+`).
     public func encodeURI() -> String {
@@ -186,13 +240,21 @@ public enum QRPayload: Equatable, Sendable {
             let encodedName = Self.rfc3986PercentEncode(truncated)
             return "linkup://pair?v=1&id=\(userId.hexString)&n=\(encodedName)"
 
+        case let .pairV2(userId, displayName, x25519PublicKey, ed25519PublicKey, token):
+            let truncated = PeerIdentity.truncateDisplayName(displayName)
+            let encodedName = Self.rfc3986PercentEncode(truncated)
+            let pkB64 = x25519PublicKey.base64URLEncodedString()
+            let ikB64 = ed25519PublicKey.base64URLEncodedString()
+            let tB64 = token.base64URLEncodedString()
+            return "linkup://pair?v=2&id=\(userId.hexString)&n=\(encodedName)&pk=\(pkB64)&ik=\(ikB64)&t=\(tB64)"
+
         case let .organizer(keyId, publicKey, label):
             let encodedLabel = Self.rfc3986PercentEncode(label)
             return "linkup://org?v=1&kid=\(keyId)&pk=\(publicKey.hexString)&l=\(encodedLabel)"
         }
     }
 
-    /// Parses and validates a `linkup://pair` or `linkup://org` QR URI (§8).
+    /// Parses and validates a `linkup://pair` (v1 or v2) or `linkup://org` (v1) QR URI (§8).
     public static func decodeURI(_ uri: String) throws -> QRPayload {
         guard let schemeRange = uri.range(of: "://") else {
             throw QRPayloadError.invalidURI
@@ -214,12 +276,12 @@ public enum QRPayload: Equatable, Sendable {
         guard let version = params["v"] else {
             throw QRPayloadError.missingParameter("v")
         }
-        guard version == "1" else {
-            throw QRPayloadError.unsupportedVersion(version)
-        }
 
         switch host {
         case "pair":
+            guard version == "1" || version == "2" else {
+                throw QRPayloadError.unsupportedVersion(version)
+            }
             guard let idHex = params["id"] else {
                 throw QRPayloadError.missingParameter("id")
             }
@@ -239,9 +301,46 @@ public enum QRPayload: Equatable, Sendable {
                   decodedName.utf8.count <= BLEConstants.maxDisplayNameBytes else {
                 throw QRPayloadError.invalidParameter("n")
             }
-            return .pair(userId: userId, displayName: decodedName)
+            if version == "1" {
+                return .pair(userId: userId, displayName: decodedName)
+            }
+            // v=2 requires pk (43 b64url -> 32 B), ik (43 b64url -> 32 B), t (22 b64url -> 16 B)
+            guard let pkStr = params["pk"] else {
+                throw QRPayloadError.missingParameter("pk")
+            }
+            guard pkStr.count == 43,
+                  let xpk = Data(base64URLUnpadded: pkStr),
+                  xpk.count == 32 else {
+                throw QRPayloadError.invalidParameter("pk")
+            }
+            guard let ikStr = params["ik"] else {
+                throw QRPayloadError.missingParameter("ik")
+            }
+            guard ikStr.count == 43,
+                  let ik = Data(base64URLUnpadded: ikStr),
+                  ik.count == 32 else {
+                throw QRPayloadError.invalidParameter("ik")
+            }
+            guard let tokenStr = params["t"] else {
+                throw QRPayloadError.missingParameter("t")
+            }
+            guard tokenStr.count == 22,
+                  let token = Data(base64URLUnpadded: tokenStr),
+                  token.count == 16 else {
+                throw QRPayloadError.invalidParameter("t")
+            }
+            return .pairV2(
+                userId: userId,
+                displayName: decodedName,
+                x25519PublicKey: xpk,
+                ed25519PublicKey: ik,
+                token: token
+            )
 
         case "org":
+            guard version == "1" else {
+                throw QRPayloadError.unsupportedVersion(version)
+            }
             guard let kidStr = params["kid"] else {
                 throw QRPayloadError.missingParameter("kid")
             }
