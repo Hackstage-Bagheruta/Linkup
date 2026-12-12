@@ -105,6 +105,9 @@ class MainActivity : Activity(), LinkUpUiListener {
     // Top chrome & bottom navigation
     private lateinit var appTitle: TextView
     private lateinit var toolbarRow: LinearLayout
+    private lateinit var radarToolPill: LinearLayout
+    private lateinit var messagesToolPill: LinearLayout
+    private lateinit var stagesToolPill: LinearLayout
     private lateinit var compassChipView: TextView
     private lateinit var inlineBannerView: TextView
     private lateinit var tabButtons: List<Button>
@@ -369,6 +372,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             else -> "Stages & Alerts"
         }
         compassChipView.visibility = if (idx == 0) View.VISIBLE else View.GONE
+        radarToolPill.visibility = if (idx == 0) View.VISIBLE else View.GONE
+        messagesToolPill.visibility = if (idx == 1) View.VISIBLE else View.GONE
+        stagesToolPill.visibility = if (idx == 2) View.VISIBLE else View.GONE
         stagesSegmentBar.visibility = if (idx == 2) View.VISIBLE else View.GONE
         updateStagesViewport()
         tabContainers.forEachIndexed { i, v ->
@@ -1035,14 +1041,21 @@ class MainActivity : Activity(), LinkUpUiListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val leftToolPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = rounded(surface, 20)
-            setPadding(dp(4), dp(3), dp(4), dp(3))
-        }
-        leftToolPill.addView(toolbarChip("Scan QR") { scanQr() })
-        leftToolPill.addView(toolbarChip("My QR") { openPairAndKeysSheet() })
-        leftToolPill.addView(toolbarChip("Logs") { showSheet("Event Log", logsSheetView) })
+        // Per-tab icon pills matching iOS toolbars (docs/ui-ref/ios/*.png):
+        // Radar = leading [Scan QR | Logs] + trailing compass; Messages = trailing [Scan QR | My QR];
+        // Stages = trailing [Scan QR | Org Key] (Org Key opens the same Pair & Keys sheet as iOS).
+        radarToolPill = toolbarIconPill(
+            R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+            R.drawable.ic_tb_logs to "Logs" to { showSheet("Event Log", logsSheetView) },
+        )
+        messagesToolPill = toolbarIconPill(
+            R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+            R.drawable.ic_tb_qr_code to "My QR" to { openPairAndKeysSheet() },
+        )
+        stagesToolPill = toolbarIconPill(
+            R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+            R.drawable.ic_tb_key to "Org Key" to { openPairAndKeysSheet() },
+        )
 
         val spacer = View(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
@@ -1055,8 +1068,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             background = rounded(surface, 18)
             setPadding(dp(10), dp(6), dp(10), dp(6))
         }
-        toolbarRow.addView(leftToolPill)
+        toolbarRow.addView(radarToolPill)
         toolbarRow.addView(spacer)
+        toolbarRow.addView(messagesToolPill)
+        toolbarRow.addView(stagesToolPill)
         toolbarRow.addView(compassChipView)
 
         appTitle = TextView(this).apply {
@@ -1913,21 +1928,27 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
         }
 
-    private fun toolbarChip(label: String, onClick: () -> Unit): Button = Button(this).apply {
-        text = label
-        isAllCaps = false
-        textSize = 12f
-        setTypeface(null, Typeface.BOLD)
-        setTextColor(accent)
-        background = rounded(Color.TRANSPARENT, 16)
-        stateListAnimator = null
-        minHeight = dp(34)
-        minimumHeight = dp(34)
-        minWidth = 0
-        minimumWidth = 0
-        setPadding(dp(10), dp(4), dp(10), dp(4))
-        setOnClickListener { onClick() }
-    }
+    /** Icon-only toolbar capsule; each item is (drawableRes to contentDescription) to onClick. */
+    private fun toolbarIconPill(vararg items: Pair<Pair<Int, String>, () -> Unit>): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(surface, 20)
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+            for ((iconAndLabel, onClick) in items) {
+                val (iconRes, label) = iconAndLabel
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(iconRes)
+                    setColorFilter(textColor)
+                    contentDescription = label
+                    scaleType = ImageView.ScaleType.CENTER
+                    isClickable = true
+                    isFocusable = true
+                    layoutParams = LinearLayout.LayoutParams(dp(42), dp(36))
+                    setOnClickListener { onClick() }
+                })
+            }
+        }
 
     private fun pillButton(
         label: String,
