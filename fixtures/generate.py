@@ -36,6 +36,7 @@ def vectors():
     ]
     return {
         "spec_version": 1,
+        "identity_value_hex": examples["6_identity_value"].hex(),
         "organizer_test_key": {
             "key_id": 1,
             "seed_hex": SPEC["SK"].hex(),

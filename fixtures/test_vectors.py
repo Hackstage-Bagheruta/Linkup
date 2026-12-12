@@ -10,6 +10,12 @@ FRAMES = {case["id"]: case for case in DATA["frames"]}
 
 
 class FixtureTests(unittest.TestCase):
+    def test_identity_value(self):
+        identity = bytes.fromhex(DATA["identity_value_hex"])
+        self.assertEqual(identity[:8].hex(), "a1" * 8)
+        self.assertEqual(identity[8], len(identity[9:]))
+        self.assertEqual(identity[9:].decode("utf-8"), "Alex!")
+
     def test_expiry_and_duplicate_boundaries(self):
         for name in ("direct", "one_hop", "duplicate", "expiry_boundary", "expired"):
             with self.subTest(name=name):

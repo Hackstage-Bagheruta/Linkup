@@ -1,5 +1,6 @@
 {
   "spec_version": 1,
+  "identity_value_hex": "a1a1a1a1a1a1a1a105416c657821",
   "organizer_test_key": {
     "key_id": 1,
     "seed_hex": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
