@@ -407,10 +407,13 @@ struct StageCardView: View {
 
                 Spacer()
 
-                Label(ReleaseWording.peopleAround(displayedHLL), systemImage: "person.3")
-                    .monospacedDigit()
-                    .luChip()
-                    .accessibilityLabel("\(ReleaseWording.crowdEstimateTitle): \(ReleaseWording.peopleAround(displayedHLL))")
+                // Per-stage estimate only when there is one; the section chip covers "no data".
+                if displayedHLL > 0 {
+                    Label(ReleaseWording.peopleAround(displayedHLL), systemImage: "person.3")
+                        .monospacedDigit()
+                        .luChip()
+                        .accessibilityLabel("\(ReleaseWording.crowdEstimateTitle): \(ReleaseWording.peopleAround(displayedHLL))")
+                }
             }
         }
     }
@@ -429,6 +432,8 @@ struct StageCardView: View {
             (Text("Crowd: ").foregroundColor(LUColor.textSecondary)
                 + Text(CrowdScale.label(forLevel: clamped)).foregroundColor(color))
                 .font(.caption2.weight(.medium))
+                .lineLimit(1)
+                .fixedSize()
                 .padding(.leading, 4)
         }
         .accessibilityElement(children: .ignore)

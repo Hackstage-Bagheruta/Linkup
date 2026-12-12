@@ -712,6 +712,12 @@ struct QRPairingSheet: View {
                         }
                         .disabled(!isNameInputValid)
                     }
+                    #if DEBUG
+                    let showNameStatusRow = true
+                    #else
+                    let showNameStatusRow = nameError != nil || nameByteCount > UsernameValidator.maxBytes
+                    #endif
+                    if showNameStatusRow {
                     HStack {
                         if let nameError {
                             Text(nameError)
@@ -728,6 +734,7 @@ struct QRPairingSheet: View {
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(nameByteCount > UsernameValidator.maxBytes ? LUColor.alert : LUColor.textSecondary)
                         #endif
+                    }
                     }
                 } header: {
                     Text("My display name")
