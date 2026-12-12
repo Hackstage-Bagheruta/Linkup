@@ -1,172 +1,105 @@
-# UWB Peer Localization: Synthesis and BLE Fallback Recommendation (`ca95ed54`)
+# Optional UWB peer localization with BLE fallback
 
-**Status:** Research and recommendation only. No code, BLE protocol, dependency, manifest, entitlement or
-Info.plist change, and no implementation started.
+**Task:** `ca95ed54`  
+**Scope:** research synthesis only; no application, BLE protocol, dependency, or manifest changes.  
+**Checked:** 2026-12-12. Platform and device support changes over time; runtime capability checks and physical-device validation are required.
 
-**Inputs:**
-- Android report `5c4cc215`: [`uwb-android.md`](uwb-android.md)
-- Apple / cross-platform report `77c13d02`: [`uwb-apple-cross-platform.md`](uwb-apple-cross-platform.md)
+## Recommendation
 
-This document only reconciles those two reports into one decision. Detailed API tables, frame
-transforms and drift maths stay in the input reports. Claims below come from those reports. They
-were **not re-tested on hardware**, and the documentation links were not re-checked while writing
-this synthesis (see section 9).
+Keep BLE discovery and RSSI proximity as LinkUp's universal fallback. Treat UWB as an optional, foreground, pairwise enhancement for a selected friend, and only start it when both devices report a compatible mode, the user has granted the relevant permission, and a fresh authenticated BLE out-of-band (OOB) exchange has completed.
 
----
+The older prerequisite reports concluded that ordinary Android-to-iPhone UWB was unsupported. That conclusion is now outdated: current Android documentation for the Android 16+ Ranging module explicitly documents UWB interoperability with iOS through a custom OOB flow configured to match Apple's Nearby Interaction Accessory Protocol, and provides Android/iOS sample apps. This is a supported interop route at the documented API/protocol level, but it is **not** Apple's native `NINearbyPeerConfiguration` flow, and it is not evidence that every UWB Android handset, Apple device, OS release, or LinkUp BLE handshake will interoperate. Validate the official samples on target devices before considering app adoption. [Android: Range between devices](https://developer.android.com/develop/connectivity/ranging), [Apple: Nearby Interaction](https://developer.apple.com/documentation/nearbyinteraction), [Apple: UWB Interoperability Specification](https://developer.apple.com/download/files/Nearby-Interaction-with-UWB-Interoperability-Specification-R3.pdf)
 
-## 1. Decision
+Do not treat RSSI, IMU-only extrapolation, or an expired UWB fix as map coordinates. Use IMU orientation only to smooth a short-lived display bearing anchored by a fresh UWB observation; fade or remove the arrow as the ranging data ages.
 
-1. **BLE stays the localization path that works on every phone.** The baseline for every pair of
-   phones (iPhone and Android, with or without UWB) is the existing BLE RSSI proximity radar
-   ("Very close / Close / Nearby / Far", always shown as an estimate). Opt-in encrypted GPS sharing
-   (`LOW-1`) can be added for outdoor distances.
-2. **UWB is an optional precision tier, and only for same-platform pairs.** It is used when both
-   phones support the *same* proven mode and the user has granted permission:
-   - iPhone ↔ iPhone: Apple Nearby Interaction (`NINearbyPeerConfiguration`).
-   - Android ↔ Android: `androidx.core.uwb` (API 31+) or `android.ranging` (API 36+).
-3. **iPhone ↔ Android UWB is not supported for ordinary apps. Do not build on it.**
-4. **IMU (CoreMotion / Android rotation-vector sensors) is used only to smooth the arrow.** It can
-   bridge 1 to 3 s gaps between real fixes. It never measures distance to a friend and never
-   tracks position.
-5. **Nothing here needs Airplane Mode.** LinkUp works with normal radios on. Airplane Mode only
-   matters as an edge case: on many Android phones it also turns UWB off, and Android may block UWB
-   until it knows the country it is in (section 5).
+## Compatibility matrix
 
-## 2. Standards compatibility vs. app/API interoperability
+| Pair/mode | Feasibility | What the evidence supports | LinkUp implication |
+|---|---|---|---|
+| Android ↔ Android, Jetpack UWB | **Supported on capable Android 12+ devices** using `androidx.core.uwb`; exchange session parameters over a secure OOB channel such as BLE. Device and API capabilities vary. | Android UWB developer guide describes the public Jetpack API, capability detection, OOB parameter exchange, and UWB ranging. | Candidate optional mode for compatible Android pairs. Runtime-check UWB feature, capability, availability, permission, and peer compatibility. |
+| iPhone ↔ iPhone, Nearby Interaction peer mode | **Supported** on compatible Apple UWB devices using `NINearbyPeerConfiguration` and exchanged `NIDiscoveryToken`s. | Apple's framework describes peer ranging with distance/direction, permission, lifecycle, and capability APIs. | Candidate optional mode; requires iOS Nearby Interaction permission and a token exchange over the existing authenticated connection. |
+| Android ↔ iPhone, native peer mode | **Not the same protocol as Android↔Android or Apple's NI peer-token mode.** Apple's peer configuration consumes Apple discovery tokens; Android does not create those tokens. | Apple's `NINearbyPeerConfiguration` is documented for Apple devices. | Do not negotiate this as a common mode. |
+| Android ↔ iPhone, NI accessory-compatible mode | **Documented as supported by Android Ranging API 36+ with custom OOB.** The Android app must use raw ranging parameters that match Apple's accessory protocol; the iPhone app uses Nearby Interaction accessory configuration. Google publishes sample apps for both ends. | Android docs specify the configuration ID, session-key fields, channel and preamble matching, and direct Android/iOS sample links. Apple's accessory protocol defines the data/configuration exchange. | This is the only currently documented ordinary-phone cross-platform UWB candidate found. It requires a distinct capability value and protocol path; validate supported hardware/OS combinations and security implications on real devices before product commitment. Do not equate it with generic FiRa compatibility. |
+| Phone ↔ dedicated UWB accessory/bridge | **Supported when the accessory implements the corresponding Apple NI accessory protocol or Android FiRa/UWB profile.** | Apple documents NI accessory configuration and an accessory protocol; Android supports FiRa-compliant UWB peers and partner SDKs. | Could support a festival-provided tag/beacon or bridge, but requires extra hardware and is not ordinary friend-phone ranging. Keep out of initial scope. |
+| Any supported phone ↔ BLE RSSI | **Broad fallback** wherever LinkUp BLE discovery works. | LinkUp already uses BLE. RSSI is noisy and does not provide precise coordinates or dependable direction. | Keep current radar proximity semantics and explicitly label estimates as approximate. |
 
-The two input reports agree on this distinction:
+Standards compliance alone does not establish app interoperability. Android-to-iPhone interoperability depends on the specified Nearby Interaction accessory-compatible configuration and OOB exchange. Apple's `NINearbyPeerConfiguration` token is not a generic FiRa credential. Apple also publishes a UWB interoperability specification for compatible UWB systems; that document defines a required subset/profile rather than making arbitrary UWB devices interoperable.
 
-| Layer | iPhone (U1/U2) | UWB Android flagships | Shared? |
-| --- | --- | --- | --- |
-| Radio physical layer | IEEE 802.15.4z HRP-UWB, channels 5/9 | IEEE 802.15.4z HRP-UWB, channels 5/9 | **Yes** (*standards compatibility*) |
-| Session setup exposed to apps | Opaque, Apple-generated `NIDiscoveryToken` (peer), or the MFi Nearby Interaction Accessory Protocol (accessories only) | FiRa UCI parameters via `androidx.core.uwb` / `android.ranging` (session id, channel, address, STS) | **No** |
-| Result for a third-party app | Can range with other Apple devices or certified accessories | Can range with other UWB Android phones or FiRa accessories | **No phone-to-phone path between the two** (*no app/API interoperability*) |
+## Platform requirements and limitations
 
-Both phones share the same radio standard. That does **not** let an iOS app and an Android app
-range with each other. Apple gives no way to pass FiRa parameters into a peer session, and Android
-cannot create or parse an `NIDiscoveryToken`.
+### Android
 
-## 3. Compatibility matrix
+- Android's Jetpack UWB API is available from Android 12 (API 31) on supported devices. Check `PackageManager.hasSystemFeature("android.hardware.uwb")`, query ranging capabilities/availability, and handle session failures. The vendor/model list is incomplete and changes; do not use a model allowlist as the runtime gate. [Android UWB guide](https://developer.android.com/develop/connectivity/uwb)
+- Android 16 (API 36) introduces `android.ranging`'s unified Ranging module and the public `android.permission.RANGING`. Android's current guide specifically places iOS UWB interop in **raw/custom OOB mode**. Android 12–15 Jetpack UWB support should not be assumed to provide that iOS interop path. [Ranging module guide](https://developer.android.com/develop/connectivity/ranging)
+- The classic Jetpack flow uses `UWB_RANGING`; BLE scan/connect permissions remain applicable to the OOB channel according to Android version and the app's existing BLE behavior. Request ranging permission only when the user invokes a UWB feature. The unified Ranging module uses `RANGING` for peer-to-peer ranging. Reconfirm exact permission behavior against the target SDK and Android releases during implementation.
+- Android documentation says a UWB session may continue at lower layers while backgrounded, but ranging reports may stop until the app returns foreground. The newer Ranging module permits background UWB only on supported devices and can restrict activity for system health/resource reasons. LinkUp should initially scope ranging to the visible Radar/friend-finding screen and stop it when that flow ends.
+- AoA/direction is not uniformly available from handset antennas. The Android UWB guide notes that most Android phones lack hardware AoA support. Its Jetpack sensor-fusion option uses ARCore camera-based odometry and requires camera plus UWB permission; this is a materially larger privacy and product decision than a gyro-only UI smoother.
+- Provisioned STS is supported on Android 14+ UWB devices and is more resistant to replay/relay than static STS per Android's documented comparison. The Android/iOS accessory-compatible example uses static STS IV fields. Treat its security profile as a design constraint; obtain a security review and do not claim replay/relay protection from a static session key.
 
-| Pair | UWB ranging possible? | Mechanism | Confidence | LinkUp behaviour |
-| --- | --- | --- | --- | --- |
-| **iPhone ↔ iPhone** (both U1/U2: iPhone 11 and later, except SE 2/3 and 16e) | Yes, foreground only (background only with a Live Activity on iOS 18.4+) | `NINearbyPeerConfiguration`; the `NIDiscoveryToken` is exchanged over LinkUp's BLE link | High (documented Apple API) | Precise tier is optional. Distance about 10–15 m (U1), up to about 60 m line of sight (U2 on both ends + iOS 17 Extended Distance). Direction only inside the antenna field of view. |
-| **Android ↔ Android** (both with `FEATURE_UWB`: e.g. Pixel 6–9 Pro, Galaxy S2x+/Ultra, Z Fold) | Yes, foreground only | `androidx.core.uwb` / `android.ranging`; FiRa parameters exchanged over BLE GATT; Controller/Controlee chosen by `user_id` order | Medium (documented API, but OEM differences in direction-of-arrival and the Airplane Mode switch; **no team device has UWB**) | Precise tier is optional; distance about 10–40 m line of sight, often 5–15 m in a dense crowd. |
-| **Android ↔ iPhone** | **No** | No supported phone-to-phone path (section 2). Making an Android phone pose as an Apple NI accessory is **unverified, undocumented and unsupported**. | High that it is unsupported | BLE RSSI (+ opt-in GPS). Never try UWB. |
-| **Phone ↔ UWB accessory / bridge** (e.g. Qorvo DWM3001C, NXP SR150 with both Apple NI-AP and FiRa firmware) | Yes, phone-to-tag (both OSes) | Apple NI Accessory Protocol (MFi) + FiRa UCI | Medium (vendor kits exist; not tested by us) | **Out of scope for v1** (needs extra hardware). Could be used later for stage beacons, not for finding friends. |
-| **Any phone without UWB** (iPhone SE 2/3, 16e, Galaxy A-series, base S2x, non-Pro Pixels; team phones A36 and S24 base) | No | none | High | BLE RSSI (+ opt-in GPS). |
-| **Fallback for all pairs** | n/a | BLE RSSI (smoothed, distance buckets) | High (already shipped) | Always available. Coarse estimate only. |
+### iOS
 
-## 4. Runtime capability negotiation (recommended)
+- Nearby Interaction is a public framework for compatible UWB Apple devices and accessories. The app supplies `NSNearbyInteractionUsageDescription`; users can deny authorization, so always retain BLE fallback. Query `NISession.deviceCapabilities` and token capabilities rather than assuming a model supports a requested range or direction feature. [Nearby Interaction overview](https://developer.apple.com/documentation/nearbyinteraction)
+- Apple peer ranging uses ephemeral `NIDiscoveryToken` values exchanged out of band and `NINearbyPeerConfiguration`. Accessory-compatible ranging uses `NINearbyAccessoryConfiguration` and a data link to exchange accessory configuration and Apple shareable configuration data. Apple's public accessory protocol specifies BLE GATT and session setup. [Initiating and maintaining a session](https://developer.apple.com/documentation/nearbyinteraction/initiating-and-maintaining-a-session), [Accessory protocol PDF](https://developer.apple.com/download/files/Nearby-Interaction-Accessory-Protocol-Specification-R4.pdf)
+- Direction may be unavailable because of device orientation, antenna field of view, or obstruction. Apple documents distance and direction availability at runtime; UI must not preserve a precise arrow when direction is unavailable.
+- Peer sessions are foreground-first. Apple documents background ranging for Bluetooth LE-paired and connected peers/accessories; iOS 18.4+ also permits supported sessions to continue when the app starts a Live Activity while entering background. This is unnecessary for LinkUp's initial interactive Radar flow.
+- Camera assistance can improve direction finding but requires camera access and adds an additional user-facing permission. Keep it optional and off unless a concrete UX benefit justifies the permission.
 
-UWB starts only when **every** condition below holds. Otherwise the pair stays on BLE.
+### Hardware, RF, and regional support
 
-1. **Same platform:** both peers advertise the same UWB mode (`apple-ni-peer` or `fira-unicast`).
-   Never mix the two.
-2. **Hardware present and enabled on both ends:**
-   - iOS: `NISession.deviceCapabilities.supportsPreciseDistanceMeasurement`; direction and
-     extended distance are optional extras.
-   - Android: API ≥ 31, `FEATURE_UWB`, the `UwbManager` / `RangingManager` reports UWB available,
-     and the UWB switch is on.
-3. **Permission granted on both ends**, asked only when the user opens the precise finder for a
-   friend:
-   - iOS: `NSNearbyInteractionUsageDescription`.
-   - Android: `UWB_RANGING` (API 31–35) or `RANGING` (API 36+).
-4. **Paired friends only, and both in the foreground** with the finder screen open. Stop on
-   background or after a 2–5 min timeout.
-5. **Session details are exchanged over the existing BLE link between paired friends:** the Apple
-   token, or the FiRa channel/address/session key with the Controller chosen by `user_id`. This
-   would be a **future protocol addition and needs its own spec task**. It is not part of this
-   research.
-6. **Any failure → fall back to BLE straight away:** an exception, invalidation, permission denial,
-   a country-code/regulatory block, or no fix for 3–5 s. Retry with backoff; never block the UI.
+UWB remains limited to specific phone SKUs and can be disabled or unavailable due to device settings, OS build, country/radio rules, or system resource policy. Apple says “iPhone 11 or later” in its overview, but that is not a guarantee every later model has every capability; Android's supported-device list is also vendor/SKU-specific. Inspect runtime capability results and test the actual regional SKUs. The current LinkUp fleet identified in the Android research (Galaxy A36 `SM-A366B` and base Galaxy S24 `SM-S921B`) does not provide a valid UWB test pair; treat that fleet note as model-specific and recheck hardware details before buying devices.
 
-## 5. Known limits
+Crowds, bodies, walls, phone orientation, and RF multipath can reduce range or hide angle updates. A UWB result is a measurement with uncertainty, not a guarantee of centimetre accuracy in a festival environment. Do not promise fixed ranges from lab or vendor figures. The Android Ranging module can expose distance standard deviation on API 36.1+ when available; use uncertainty data if the chosen API exposes it, and otherwise apply conservative freshness/quality rules.
 
-- **Hardware:**
-  - About 10–20% of Android phones have UWB (flagships only).
-  - Most iPhones since the iPhone 11 have UWB, except SE 2/3 and 16e.
-  - Direction-of-arrival only works inside about ±45–60° of the antenna boresight.
-- **OS / background:**
-  - iOS peer sessions pause in the background (iOS 18.4+ allows it with a Live Activity).
-  - Android UWB is meant for foreground use. Background ranging needs both
-    `isBackgroundRangingSupported` and a foreground service, and OEMs may still throttle it.
-- **Crowd / physics:** 6.5–8 GHz signals are heavily absorbed by bodies (about 10–25 dB per torso).
-  In a dense crowd, readings bounce off people, so distances read high and direction can be wrong.
-- **Region:**
-  - Channel 9 is the safest default worldwide. Channel 5 is restricted in Japan outdoors and not
-    allowed in China.
-  - Some countries disable UWB in firmware.
-  - Android may refuse to transmit UWB until it has a regulatory country code. This can happen on a
-    phone booted fresh in Airplane Mode.
-- **Airplane Mode:** on many Android phones it also turns UWB off. LinkUp does not need Airplane
-  Mode, so this only affects users who choose it.
-- **Battery:** active UWB ranging uses about 50–150 mW, far more than BLE scanning. Foreground use
-  only, with a timeout.
-- **Privacy / security:** only range with paired friends. A future Android implementation should
-  prefer provisioned-STS FiRa configurations (keys derived from the pairing secret) to block
-  distance spoofing.
+## IMU/compass fusion
 
-## 6. UI states: coarse vs. precise vs. stale
+Accelerometer and gyroscope measurements can estimate the **local phone's rotation** between fresh UWB direction updates. A compass/magnetometer can anchor heading to magnetic north, but nearby steel structures, speakers, magnets, and calibration state can corrupt it. Correctly transform between sensor/device, display, and world coordinate frames; account for portrait/landscape rotation and reject low-quality compass readings.
 
-| State | When | What the user sees |
-| --- | --- | --- |
-| **Coarse (BLE)** | Default for every pair; any fallback | Distance bucket from RSSI ("Very close / Close / Nearby / Far", "About N m"). No precise arrow; a compass arrow only if opt-in GPS gives a bearing. |
-| **Precise (UWB)** | Fresh fix (< 1 s) from a same-platform UWB session | "About N m" with a finer number, plus a direction arrow when direction is available. IMU only smooths the arrow's rotation. |
-| **Precise, direction lost** | Distance valid, direction `nil` / outside the antenna's view | Distance only, with a hint to "Point the top of your phone around". |
-| **Stale** | No UWB fix for 1–3 s | Last value dimmed / "updating…". The arrow is held using IMU yaw deltas only. |
-| **Expired → coarse** | No UWB fix for more than 3–5 s, or the session ended | Back to the BLE bucket. Never keep showing an old precise number. |
-| **Unavailable** | Different platforms, no hardware, permission denied, region-blocked | Coarse only. Optionally one line: "Precise finding works between two supported phones of the same kind." |
+For a brief display-only gap, a gyro-derived delta rotation may rotate the last valid peer bearing with the phone. This is a hypothesis to validate, not a peer-location measurement. It cannot determine peer distance, detect the peer's independent movement, or maintain a stable world position. Accelerometer-only dead reckoning drifts rapidly because bias is integrated twice. Expire the prediction quickly, mark it as stale/estimated, and fall back to BLE proximity. Do not paint extrapolated positions on a map.
 
-All distances stay estimates ("About …"), as `docs/design/terminology.md` requires.
+Android's documented Jetpack “sensor fusion” is specifically ARCore visual odometry plus ranging/AoA; it is not a generic inertial-only feature. It requires camera and UWB permissions. Treat that as a separate optional investigation, not a default dependency for smoothing.
 
-## 7. Test devices needed
+## Capability negotiation and UI behavior
 
-- **iPhone:**
-  - 2× U2 (iPhone 15/16 family) for extended distance and the Live Activity background path.
-  - 1× U1 (iPhone 11–14) to test mixed U1/U2 pairs.
-  - 1× without UWB (SE 2/3 or 16e) as a negative test.
-- **Android:**
-  - 1× Pixel 8 Pro / 9 Pro (reference UWB stack) and 1× Galaxy S24 Ultra / S25 Ultra (Samsung
-    implementation and quirks).
-  - Current team phones (Galaxy A36, Galaxy S24 base) have **no UWB**, so they are negative tests
-    only.
-- **Mixed pair** (any iPhone with UWB + any Android with UWB): verifies that LinkUp correctly
-  *refuses* UWB and stays on BLE.
-- **Accessory kits** (Qorvo DWM3001CDK, NXP SR150 EVK): only if the stage-beacon idea is pursued
-  later.
+1. Keep BLE discovery and authenticated peer identity as the entry point. User action selects one paired friend and starts a short foreground ranging session.
+2. Each side reports a local capability tuple over the existing authenticated BLE OOB connection: mode (`android-jetpack`, `apple-ni-peer`, `ni-accessory-compatible`, or none), hardware/API availability, supported measurements (distance, direction), and permission status. Do not change the BLE protocol without an approved spec change; this is a proposed design only.
+3. Select UWB only if both sides support the **same tested mode**, both authorize it, and session configuration can be safely exchanged. Prefer fresh per-session secrets and authenticated OOB. If the cross-platform accessory-compatible mode cannot meet LinkUp's security requirements, reject it at negotiation and use BLE.
+4. On unsupported hardware, denied permission, unavailable radio, failed negotiation, or ranging timeout, continue BLE discovery and show the existing approximate proximity/radar state.
+5. On a fresh valid UWB result, show a clear “more precise nearby estimate” state with a visible freshness/quality cue. If distance is available but direction is not, show distance only. Never fill missing values from RSSI or invent a compass bearing.
+6. When the latest fix becomes stale, fade the UWB marker/arrow, label the last observation as stale if retained, and switch the peer to coarse BLE proximity. When no BLE packets are recent, show “last seen” rather than a location.
 
-## 8. Phased implementation proposal
+## Suggested real-device test matrix
 
-| Phase | Scope | Exit criteria |
-| --- | --- | --- |
-| **0 (now)** | Keep the BLE RSSI radar as the default; finish opt-in GPS (`LOW-1`) as planned. No UWB code. | Already in progress / unchanged. |
-| **1: capability probe** | Read-only capability detection on both OSes (no ranging, no new permission prompt), shown on the Developer screen only. Report which team devices could do UWB. | A device survey from real phones. |
-| **2: protocol spec** | Spec task for a capability field and session exchange over BLE between paired friends (Apple token or FiRa params, Controller rule, provisioned STS). Fixtures for both OSes. | Spec reviewed by both platform owners; no wire change shipped before approval. |
-| **3: iPhone ↔ iPhone prototype** | `NINearbyPeerConfiguration` behind a debug flag, foreground only, with the UI states in section 6. | Measured accuracy and fallback on a U1/U2 pair, indoors and outdoors. |
-| **4: Android ↔ Android prototype** | `androidx.core.uwb` (API 31–35), and `android.ranging` on API 36+, behind a debug flag. | Same measurements on Pixel Pro + Galaxy Ultra, including the Airplane Mode switch and the country-code check. |
-| **5: release decision** | Ship the precise tier only if phases 3–4 show a clear win over BLE in crowd tests. | Product decision. Mixed pairs always stay on BLE. |
-| **Later / optional** | Dual-stack UWB stage beacons (accessory path). | Separate hardware project. |
+| Pair | Devices to source | What it establishes |
+|---|---|---|
+| Android ↔ Android | Google Pixel Pro UWB pair (for example Pixel 8 Pro/9 Pro, both confirmed `FEATURE_UWB`) | Jetpack Android 12–15 baseline; UWB ranging, permission denial, capability/availability behavior. |
+| Android ↔ Android, unified API | Two Android 16+ UWB devices from different OEMs, e.g. Pixel Pro plus Galaxy S24+/Ultra, subject to current API availability | Android Ranging module raw and default OOB differences, AoA variation, and vendor interoperability. |
+| iPhone ↔ iPhone | Two UWB iPhones from different generations (e.g. iPhone 12 and iPhone 15/16), current supported iOS | NI peer-token setup, device capability downgrade, direction-unavailable and range behavior. |
+| Android ↔ iPhone | Android 16+ UWB Pixel Pro or Galaxy Ultra/Plus plus a UWB-capable iPhone (e.g. iPhone 15/16); run Google's Android and Apple sample apps first | Exact supported Android Ranging raw mode ↔ `NINearbyAccessoryConfiguration` path; both role directions if supported; BLE OOB lifecycle; denied permission; static STS/security review; retry after loss. |
+| Missing UWB | LinkUp Galaxy A36/base Galaxy S24 and an iPhone SE/16e or other verified no-UWB model | Clear BLE-only fallback and no misleading precision. |
+| RF/environment | Same successful pairs in open LOS, phone pocket/body-blocked, indoor/wall-separated, busy RF/crowd-like setting, multiple orientations | Staleness, direction loss, uncertainty presentation, battery/session stop behavior. |
 
-## 9. Uncertainty and primary sources
+Record exact model/SKU, OS build, region, API, permission state, session mode, distances, direction availability, loss/recovery, and whether ranging remains active when backgrounded. A successful vendor sample does not count as LinkUp acceptance; later implementation acceptance needs app-to-app authenticated OOB and real-device tests.
 
-**Uncertainty:**
-- No Apple or Google documentation confirms supported direct ranging between a stock Android app
-  and a stock iOS app. The "Android phone emulates an Apple NI accessory" idea is unverified and
-  may break or be rejected by App Review.
-- Range and crowd numbers are estimates collected by the input reports, not LinkUp measurements.
-- Android OEM behaviour (Airplane Mode, background, direction-of-arrival conventions) must be
-  checked on each device.
+## Phased follow-up proposal
 
-**Primary sources** (as cited by the input reports; not re-checked while writing this synthesis):
-- Apple Nearby Interaction: https://developer.apple.com/documentation/nearbyinteraction
-  (and the `NINearbyPeerConfiguration` / `NINearbyAccessoryConfiguration` pages),
-  https://developer.apple.com/nearby-interaction/
-- Apple Core Motion `CMDeviceMotion`: https://developer.apple.com/documentation/coremotion/cmdevicemotion
-- Android UWB guide: https://developer.android.com/develop/connectivity/uwb
-- Jetpack `androidx.core.uwb`: https://developer.android.com/reference/kotlin/androidx/core/uwb/package-summary
-- Android 16 ranging module: https://developer.android.com/develop/connectivity/ranging
-- AOSP UWB HAL: https://source.android.com/docs/core/connect/uwb
-- Android permissions `UWB_RANGING` / `RANGING`: https://developer.android.com/reference/android/Manifest.permission#UWB_RANGING
-- FiRa specifications: https://www.firaconsortium.org/discover/specifications
-- FCC 47 CFR Part 15 Subpart F: https://www.ecfr.gov/current/title-47/chapter-I/subchapter-A/part-15/subpart-F
+1. **Verify docs and samples:** obtain the exact Android 16+ and iOS sample revisions; run the documented Android↔iPhone accessory-compatible sample on physical UWB devices. Confirm target OS and regional availability. No LinkUp protocol work yet.
+2. **Security and product decision:** review the static STS profile required by the documented cross-OS example, threat model, consent UX, and whether LinkUp will support cross-platform UWB despite this limitation. If the negotiation or authenticated OOB schema changes, submit a `SPEC_CHANGE` and wait for approval.
+3. **iOS-only prototype:** isolate Apple NI peer ranging behind runtime capability and permission gates; continue BLE fallback. Measure direction and stale handling on devices.
+4. **Android-only prototype:** add Android Jetpack UWB behind equivalent gates and test two Android vendors. Keep it foreground-only initially.
+5. **Cross-platform prototype:** only after phases 1–2 pass, implement the separate accessory-compatible mode and run the complete iOS↔Android device matrix. Do not infer this mode from generic FiRa support.
+6. **Optional presentation fusion:** after UWB quality and permissions are validated, test short gyro-based direction smoothing; keep ARCore/camera fusion as a separate opt-in decision.
+7. **Release gate:** preserve BLE-only operation on all unsupported/denied/failed paths; prove uncertainty, stale-state, and privacy behavior before making UWB visible in release UX.
+
+## Primary documentation
+
+- [Android UWB Jetpack guide](https://developer.android.com/develop/connectivity/uwb)
+- [Android Ranging module guide (includes Android↔iOS example)](https://developer.android.com/develop/connectivity/ranging)
+- [Android UWB API reference](https://developer.android.com/reference/kotlin/androidx/core/uwb/package-summary)
+- [Apple Nearby Interaction framework](https://developer.apple.com/documentation/nearbyinteraction)
+- [Apple Nearby Interaction peer configuration](https://developer.apple.com/documentation/nearbyinteraction/ninearbypeerconfiguration)
+- [Apple Nearby Interaction accessory configuration](https://developer.apple.com/documentation/nearbyinteraction/ninearbyaccessoryconfiguration)
+- [Apple Nearby Interaction accessory protocol, revision 4](https://developer.apple.com/download/files/Nearby-Interaction-Accessory-Protocol-Specification-R4.pdf)
+- [Apple UWB Interoperability Specification, revision 3](https://developer.apple.com/download/files/Nearby-Interaction-with-UWB-Interoperability-Specification-R3.pdf)
+- [Android motion sensors](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion)
+- [Apple Core Motion](https://developer.apple.com/documentation/coremotion)
+- [FiRa specifications](https://www.firaconsortium.org/discover/specifications)
