@@ -1,13 +1,16 @@
 package org.linkup.app.ble
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
@@ -15,9 +18,11 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import org.linkup.app.MainActivity
 import org.linkup.app.protocol.BcastKind
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.DropReason
+import org.linkup.app.protocol.Ed25519Crypto
 import org.linkup.app.protocol.FileSeenSetStore
 import org.linkup.app.protocol.FrameCodec
 import org.linkup.app.protocol.IdentityCodec
@@ -132,6 +137,8 @@ class LinkUpBleService : Service() {
     private val lastInteractionSequence = HashMap<Bytes8, Long>()
     private var nextInteractionSequence = 0L
     private val deliveredBroadcasts = ArrayList<DeliveredBroadcastItem>()
+    private val readBroadcastIds = HashSet<Bytes8>()
+    private var unlockedOrganizerSigningKey: Pair<Int, ByteArray>? = null
     private val transportLogs = ArrayDeque<String>()
 
     override fun onCreate() {
@@ -414,12 +421,76 @@ class LinkUpBleService : Service() {
     /** Demo helper: signs and injects a test organizer alert using RFC 8032 test key_id=1 (§7.2). */
     fun sendTestOrganizerAlert(alertText: String): LinkUpFrame {
         val testSeed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60".hexToBytes()
+        return originateAndRecordAlert(keyId = 1, seed32 = testSeed, alertText = alertText)
+    }
+
+    fun hasOrganizerSigningKey(): Boolean = synchronized(messagesLock) {
+        unlockedOrganizerSigningKey != null
+    }
+
+    fun unlockedOrganizerKeyLabel(): String? = synchronized(messagesLock) {
+        unlockedOrganizerSigningKey?.let { (kid, _) ->
+            orgKeyStore.get(kid)?.label ?: "Organizer #$kid"
+        }
+    }
+
+    fun hasDemoTestKey1(): Boolean = orgKeyStore.get(1) != null
+
+    /**
+     * Unlocks the organizer compose capability only if [seed32Hex] derives a public key
+     * present in [orgKeyStore] (LOW-5).
+     */
+    fun unlockOrganizerSigningKey(seed32Hex: String): String {
+        val cleaned = seed32Hex.trim().lowercase(Locale.US)
+        val seed32 = runCatching { cleaned.hexToBytes() }.getOrNull()
+        if (seed32 == null || seed32.size != 32) {
+            return "Error: enter a 64-char hex Ed25519 seed (32 bytes)."
+        }
+        val derivedPk = Ed25519Crypto.publicKeyFromSeed(seed32)
+        val matched = orgKeyStore.all().firstOrNull { it.publicKey.contentEquals(derivedPk) }
+            ?: return "Error: seed does not match any trusted key in org_keys."
+        synchronized(messagesLock) {
+            unlockedOrganizerSigningKey = matched.keyId to seed32
+        }
+        appendLog("Organizer compose unlocked for key #${matched.keyId} (${matched.label})")
+        notifyUi()
+        return "Unlocked ${matched.label} (#${matched.keyId})"
+    }
+
+    fun lockOrganizerSigningKey() {
+        synchronized(messagesLock) {
+            unlockedOrganizerSigningKey = null
+        }
+        notifyUi()
+    }
+
+    /** Signs & broadcasts a §5.3 ALERT BCAST using the unlocked organizer key (LOW-5). */
+    fun sendOrganizerAnnouncement(alertText: String): LinkUpFrame? {
+        val keyPair = synchronized(messagesLock) { unlockedOrganizerSigningKey } ?: return null
+        return originateAndRecordAlert(keyId = keyPair.first, seed32 = keyPair.second, alertText = alertText)
+    }
+
+    private fun originateAndRecordAlert(keyId: Int, seed32: ByteArray, alertText: String): LinkUpFrame {
         val frame = relayEngine.originateSignedBroadcast(
-            keyId = 1,
-            seed32 = testSeed,
+            keyId = keyId,
+            seed32 = seed32,
             kind = BcastKind.ALERT,
             bodyUtf8 = alertText,
         )
+        val label = orgKeyStore.get(keyId)?.label ?: "Organizer #$keyId"
+        synchronized(messagesLock) {
+            deliveredBroadcasts.add(
+                DeliveredBroadcastItem(
+                    msgId = frame.msgId,
+                    kind = BcastKind.ALERT,
+                    body = alertText,
+                    organizerLabel = label,
+                    hopTraceDisplay = "me ($label)",
+                    timestampMs = System.currentTimeMillis(),
+                )
+            )
+            readBroadcastIds.add(frame.msgId)
+        }
         notifyUi()
         return frame
     }
@@ -533,6 +604,28 @@ class LinkUpBleService : Service() {
         deliveredBroadcasts.toList()
     }
 
+    /** Verified organizer announcements (`BcastKind.ALERT`), newest first (LOW-5). */
+    fun getAnnouncementsSnapshot(): List<DeliveredBroadcastItem> = synchronized(messagesLock) {
+        deliveredBroadcasts.filter { it.kind == BcastKind.ALERT }.asReversed()
+    }
+
+    fun unreadAnnouncementsCount(): Int = synchronized(messagesLock) {
+        deliveredBroadcasts.count { it.kind == BcastKind.ALERT && !readBroadcastIds.contains(it.msgId) }
+    }
+
+    fun markAnnouncementsRead() {
+        val changed = synchronized(messagesLock) {
+            var updated = false
+            for (b in deliveredBroadcasts) {
+                if (b.kind == BcastKind.ALERT && readBroadcastIds.add(b.msgId)) {
+                    updated = true
+                }
+            }
+            updated
+        }
+        if (changed) notifyUi()
+    }
+
     fun getLogsSnapshot(): List<String> = synchronized(messagesLock) {
         transportLogs.toList()
     }
@@ -613,12 +706,28 @@ class LinkUpBleService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun postOfflineOrganizerNotification(label: String, body: String, hops: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_ANNOUNCEMENTS, true)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            alertNotificationId.get(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val note = Notification.Builder(this, CHANNEL_ORGANIZER)
-            .setContentTitle("\u2713 Verified Organizer ($label)")
+            .setContentTitle("\u2713 Announcement ($label)")
             .setContentText("$body · $hops hop(s) · 0 internet")
             .setStyle(Notification.BigTextStyle().bigText("$body\nVerified Ed25519 · $hops hop(s) · 0 internet"))
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .build()
         nm.notify(alertNotificationId.getAndIncrement(), note)
