@@ -28,6 +28,12 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 
+    sourceSets {
+        getByName("main") {
+            assets.srcDir(layout.buildDirectory.dir("generated/mapAssets"))
+        }
+    }
+
     packaging {
         resources {
             excludes += setOf(
@@ -42,7 +48,20 @@ android {
 dependencies {
     implementation("org.bouncycastle:bcprov-jdk18on:1.79")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("org.maplibre.gl:android-sdk:12.3.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+}
+
+val syncFestivalMapAsset by tasks.registering(Copy::class) {
+    val repoMapFile = rootProject.file("../fixtures/map/nibiru.geojson")
+    val sampleMapFile = file("src/main/map_sample/nibiru_sample.geojson")
+    from(if (repoMapFile.exists()) repoMapFile else sampleMapFile)
+    into(layout.buildDirectory.dir("generated/mapAssets/map"))
+    rename { "nibiru.geojson" }
+}
+
+tasks.named("preBuild") {
+    dependsOn(syncFestivalMapAsset)
 }
