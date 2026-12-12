@@ -1,0 +1,515 @@
+package org.linkup.app.map
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.util.AttributeSet
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.FillExtrusionLayer
+import org.maplibre.android.style.layers.FillLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+
+/**
+ * Isolated offline 3D festival map view (MAP-4 / MAP-v1 contract) for integration into Stages tab (MAP-5).
+ *
+ * - 100% offline: MapLibre.setConnected(false) + in-code blank Style v8 + bundled assets/map/nibiru.geojson.
+ * - 3D fill-extrusion by height_m with iOS-parity palette, lines for path/fence, offline badge/label bitmaps.
+ * - Own blue GPS dot via LocationManager (Airplane-Mode safe, works without permission).
+ * - Always-visible ODbL attribution bar from metadata.attribution.
+ */
+class FestivalMapView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0,
+) : FrameLayout(context, attrs, defStyleAttr) {
+
+    /** Invoked when the user taps a `kind == "stage"` polygon or label. */
+    var onStageTap: ((stageName: String) -> Unit)? = null
+
+    /** Invoked when the user taps any non-stage POI/structure feature. */
+    var onPoiTap: ((kind: String, name: String?) -> Unit)? = null
+
+    /**
+     * Optional callback if the host Activity wants to handle ACCESS_FINE_LOCATION request itself.
+     * If unset and context is an Activity, FestivalMapView requests ACCESS_FINE_LOCATION once on open.
+     */
+    var onLocationPermissionRequest: (() -> Unit)? = null
+
+    private val darkMode: Boolean =
+        (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private var mapView: MapView? = null
+    private var mapLibreMap: MapLibreMap? = null
+    private var ownLocationSource: GeoJsonSource? = null
+    private var mapDocument: MapV1Document? = null
+
+    private var is3D: Boolean = true
+    private var locationPermissionPrompted: Boolean = false
+    private var mapCreated: Boolean = false
+
+    private val toggle3DButton: TextView
+    private val recenterButton: TextView
+    private val locationButton: TextView
+    private val attributionView: TextView
+
+    private val gpsTracker = OfflineGpsTracker(context) { lon, lat ->
+        post { updateOwnLocationDot(lon, lat) }
+    }
+
+    init {
+        setBackgroundColor(Color.parseColor(MapPalette.backgroundHex(darkMode)))
+
+        // Initialize MapLibre in strict offline mode BEFORE constructing MapView
+        MapLibre.getInstance(context.applicationContext)
+        MapLibre.setConnected(false)
+
+        val parsed = runCatching {
+            val raw = context.assets.open(MapV1Parser.ASSET_PATH).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            MapV1Parser.parseAndValidate(raw)
+        }.getOrNull()
+        mapDocument = parsed
+
+        val mv = MapView(context)
+        mapView = mv
+        addView(mv, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        // Top-right floating pill controls: 3D/2D toggle + Recenter + Own GPS
+        val controlsCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+        }
+        toggle3DButton = buildControlPill("3D").apply {
+            contentDescription = "Toggle 3D and 2D map pitch"
+            setOnClickListener { set3DMode(!is3D) }
+        }
+        recenterButton = buildControlPill("\u2316").apply {
+            contentDescription = "Recenter festival map"
+            setOnClickListener { recenter() }
+        }
+        locationButton = buildControlPill("\u25CE").apply {
+            contentDescription = "Center on my GPS location"
+            setOnClickListener { centerOnOwnLocationOrRequestPermission() }
+        }
+        controlsCol.addView(toggle3DButton, marginBottomParams(dp(8)))
+        controlsCol.addView(recenterButton, marginBottomParams(dp(8)))
+        controlsCol.addView(locationButton, LinearLayout.LayoutParams(dp(44), dp(40)))
+
+        val controlsParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.TOP or Gravity.END
+            topMargin = dp(12)
+            marginEnd = dp(12)
+        }
+        addView(controlsCol, controlsParams)
+
+        // Bottom-start always-visible ODbL attribution bar (never obscured, zero network links)
+        attributionView = TextView(context).apply {
+            text = parsed?.metadata?.attribution ?: "\u00A9 OpenStreetMap contributors"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(if (darkMode) Color.parseColor("#D1D5DB") else Color.parseColor("#1F2937"))
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(if (darkMode) Color.argb(205, 17, 19, 24) else Color.argb(225, 255, 255, 255))
+                setStroke(dp(1), if (darkMode) Color.argb(45, 255, 255, 255) else Color.argb(35, 0, 0, 0))
+            }
+        }
+        val attrParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.BOTTOM or Gravity.START
+            bottomMargin = dp(10)
+            marginStart = dp(10)
+            marginEnd = dp(10)
+        }
+        addView(attributionView, attrParams)
+
+        mv.onCreate(null)
+        mapCreated = true
+        mv.getMapAsync { map -> bindMap(map) }
+    }
+
+    fun onStart() {
+        mapView?.onStart()
+        requestLocationPermissionOnceOnOpen()
+        gpsTracker.start()
+    }
+
+    fun onResume() {
+        mapView?.onResume()
+        gpsTracker.start()
+    }
+
+    fun onPause() {
+        gpsTracker.stop()
+        mapView?.onPause()
+    }
+
+    fun onStop() {
+        gpsTracker.stop()
+        mapView?.onStop()
+    }
+
+    fun onLowMemory() {
+        mapView?.onLowMemory()
+    }
+
+    fun onSaveInstanceState(outState: Bundle) {
+        mapView?.onSaveInstanceState(outState)
+    }
+
+    fun onDestroy() {
+        gpsTracker.stop()
+        if (mapCreated) {
+            mapView?.onDestroy()
+            mapCreated = false
+        }
+        mapLibreMap = null
+        ownLocationSource = null
+    }
+
+    /** Call from host Activity's onRequestPermissionsResult when ACCESS_FINE_LOCATION is granted. */
+    fun onLocationPermissionGranted() {
+        gpsTracker.start()
+    }
+
+    /** Toggles between 3D tilt (55°) and top-down 2D (0°). */
+    fun set3DMode(enabled: Boolean) {
+        is3D = enabled
+        toggle3DButton.text = if (is3D) "3D" else "2D"
+        val map = mapLibreMap ?: return
+        val current = map.cameraPosition
+        val next = CameraPosition.Builder(current)
+            .tilt(if (is3D) MapPalette.DEFAULT_PITCH_DEG else MapPalette.FLAT_PITCH_DEG)
+            .build()
+        map.animateCamera(CameraUpdateFactory.newCameraPosition(next), 350)
+    }
+
+    /** Recenters camera to MAP-v1 metadata center, bearing, zoom, and current 2D/3D pitch. */
+    fun recenter() {
+        val map = mapLibreMap ?: return
+        val meta = mapDocument?.metadata ?: return
+        val pos = CameraPosition.Builder()
+            .target(LatLng(meta.centerLat, meta.centerLon))
+            .zoom(meta.defaultZoom)
+            .bearing(meta.bearingDeg)
+            .tilt(if (is3D) MapPalette.DEFAULT_PITCH_DEG else MapPalette.FLAT_PITCH_DEG)
+            .build()
+        map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 400)
+    }
+
+    /** Animates camera to a named stage feature if present in MAP-v1 GeoJSON. */
+    fun focusStage(stageName: String) {
+        val map = mapLibreMap ?: return
+        val feat = mapDocument?.features?.firstOrNull { it.kind == "stage" && it.stage == stageName } ?: return
+        val pos = CameraPosition.Builder()
+            .target(LatLng(feat.anchorLat, feat.anchorLon))
+            .zoom(maxOf(map.cameraPosition.zoom, 17.2))
+            .tilt(if (is3D) MapPalette.DEFAULT_PITCH_DEG else MapPalette.FLAT_PITCH_DEG)
+            .build()
+        map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 400)
+    }
+
+    /** Returns the parsed MAP-v1 metadata (null only if asset load failed). */
+    fun metadata(): MapV1Metadata? = mapDocument?.metadata
+
+    private fun bindMap(map: MapLibreMap) {
+        mapLibreMap = map
+        map.uiSettings.apply {
+            isRotateGesturesEnabled = true
+            isTiltGesturesEnabled = true
+            isZoomGesturesEnabled = true
+            isScrollGesturesEnabled = true
+            isCompassEnabled = true
+            // Disable SDK default attribution/logo links (avoid offline browser popups); we render our own ODbL bar
+            isAttributionEnabled = false
+            isLogoEnabled = false
+        }
+
+        val doc = mapDocument ?: return
+        val meta = doc.metadata
+        attributionView.text = meta.attribution
+
+        // Initial camera from metadata + default 55° 3D tilt
+        map.cameraPosition = CameraPosition.Builder()
+            .target(LatLng(meta.centerLat, meta.centerLon))
+            .zoom(meta.defaultZoom)
+            .bearing(meta.bearingDeg)
+            .tilt(if (is3D) MapPalette.DEFAULT_PITCH_DEG else MapPalette.FLAT_PITCH_DEG)
+            .build()
+
+        val styleJson = MapStyleBuilder.buildOfflineBaseStyleJson(darkMode)
+        map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
+            populateOfflineStyle(style, doc)
+            gpsTracker.lastLon?.let { lon ->
+                gpsTracker.lastLat?.let { lat -> updateOwnLocationDot(lon, lat) }
+            }
+        }
+
+        map.addOnMapClickListener { latLng ->
+            val screenPt = map.projection.toScreenLocation(latLng)
+            val hits = map.queryRenderedFeatures(screenPt, *MapStyleBuilder.INTERACTIVE_LAYERS)
+            if (hits.isEmpty()) return@addOnMapClickListener false
+
+            // Prefer stage hits if overlapping labels/footprints
+            val preferred = hits.firstOrNull { it.getStringProperty("kind") == "stage" } ?: hits.first()
+            val kind = preferred.getStringProperty("kind") ?: return@addOnMapClickListener false
+            if (kind == "stage") {
+                val stageName = preferred.getStringProperty("stage")
+                    ?: preferred.getStringProperty("name")
+                    ?: return@addOnMapClickListener false
+                onStageTap?.invoke(stageName)
+            } else {
+                val name = if (preferred.hasProperty("name") && !preferred.getProperty("name").isJsonNull) {
+                    preferred.getStringProperty("name")
+                } else {
+                    null
+                }
+                onPoiTap?.invoke(kind, name)
+            }
+            true
+        }
+    }
+
+    private fun populateOfflineStyle(style: Style, doc: MapV1Document) {
+        val density = resources.displayMetrics.density
+
+        // 1. Register offline POI badge bitmaps & per-feature UTF-8 pill label bitmaps
+        val kindsNeeded = doc.features.map { it.kind }.toSet()
+        for (kind in kindsNeeded) {
+            style.addImage("poi_$kind", MapIconFactory.createPoiBadgeBitmap(kind, density))
+        }
+        for (feat in doc.features) {
+            val labelText = feat.name
+            if (!labelText.isNullOrEmpty() && feat.kind != "area" && feat.kind != "fence" && feat.kind != "path") {
+                style.addImage(
+                    "lbl_${feat.id}",
+                    MapIconFactory.createLabelPillBitmap(labelText, feat.kind, darkMode, density),
+                )
+            }
+        }
+
+        // 2. Add local GeoJSON sources (zero network)
+        style.addSource(GeoJsonSource(MapStyleBuilder.SOURCE_FESTIVAL, doc.normalizedGeoJson))
+        style.addSource(GeoJsonSource(MapStyleBuilder.SOURCE_ANCHORS, doc.anchorPointsGeoJson))
+        val locSrc = GeoJsonSource(
+            MapStyleBuilder.SOURCE_OWN_LOCATION,
+            MapStyleBuilder.buildOwnLocationGeoJson(gpsTracker.lastLon, gpsTracker.lastLat),
+        )
+        ownLocationSource = locSrc
+        style.addSource(locSrc)
+
+        // 3. Flat festival area / camping ground polygons
+        val areaLayer = FillLayer(MapStyleBuilder.LAYER_AREA_FILL, MapStyleBuilder.SOURCE_FESTIVAL).apply {
+            setFilter(
+                Expression.all(
+                    Expression.eq(Expression.geometryType(), Expression.literal("Polygon")),
+                    Expression.match(
+                        Expression.get("kind"),
+                        Expression.literal(false),
+                        Expression.stop("area", true),
+                        Expression.stop("camping", true),
+                    ),
+                )
+            )
+            setProperties(
+                PropertyFactory.fillColor(
+                    Expression.match(
+                        Expression.get("kind"),
+                        Expression.literal(MapPalette.areaHex(darkMode)),
+                        Expression.stop("camping", MapPalette.CAMPING_HEX),
+                        Expression.stop("area", MapPalette.areaHex(darkMode)),
+                    )
+                ),
+                PropertyFactory.fillOpacity(if (darkMode) 0.85f else 0.75f),
+            )
+        }
+        style.addLayer(areaLayer)
+
+        // 4. Solid walkway paths
+        val pathLayer = LineLayer(MapStyleBuilder.LAYER_PATH_LINE, MapStyleBuilder.SOURCE_FESTIVAL).apply {
+            setFilter(Expression.eq(Expression.get("kind"), Expression.literal("path")))
+            setProperties(
+                PropertyFactory.lineColor(MapPalette.PATH_HEX),
+                PropertyFactory.lineWidth(3.5f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            )
+        }
+        style.addLayer(pathLayer)
+
+        // 5. Dashed perimeter fence
+        val fenceLayer = LineLayer(MapStyleBuilder.LAYER_FENCE_LINE, MapStyleBuilder.SOURCE_FESTIVAL).apply {
+            setFilter(Expression.eq(Expression.get("kind"), Expression.literal("fence")))
+            setProperties(
+                PropertyFactory.lineColor(MapPalette.FENCE_HEX),
+                PropertyFactory.lineWidth(2.0f),
+                PropertyFactory.lineDasharray(arrayOf(2.5f, 2.0f)),
+            )
+        }
+        style.addLayer(fenceLayer)
+
+        // 6. 3D fill-extrusion structures colored by MAP-v1 palette, extruded by height_m
+        val colorExpr = Expression.match(
+            Expression.get("kind"),
+            Expression.literal(MapPalette.FALLBACK_HEX),
+            Expression.stop("stage", MapPalette.STAGE_HEX),
+            Expression.stop("tent", MapPalette.TENT_HEX),
+            Expression.stop("bar", MapPalette.BAR_HEX),
+            Expression.stop("food", MapPalette.FOOD_HEX),
+            Expression.stop("wc", MapPalette.WC_HEX),
+            Expression.stop("medical", MapPalette.MEDICAL_HEX),
+            Expression.stop("info", MapPalette.INFO_HEX),
+            Expression.stop("charging", MapPalette.CHARGING_HEX),
+            Expression.stop("water", MapPalette.WATER_HEX),
+            Expression.stop("entrance", MapPalette.ENTRANCE_HEX),
+            Expression.stop("exit", MapPalette.EXIT_HEX),
+        )
+        val extrusionLayer = FillExtrusionLayer(MapStyleBuilder.LAYER_BUILDINGS_3D, MapStyleBuilder.SOURCE_FESTIVAL).apply {
+            setFilter(
+                Expression.all(
+                    Expression.eq(Expression.geometryType(), Expression.literal("Polygon")),
+                    Expression.neq(Expression.get("kind"), Expression.literal("area")),
+                    Expression.neq(Expression.get("kind"), Expression.literal("camping")),
+                )
+            )
+            setProperties(
+                PropertyFactory.fillExtrusionColor(colorExpr),
+                PropertyFactory.fillExtrusionHeight(Expression.get("height_m")),
+                PropertyFactory.fillExtrusionBase(0f),
+                PropertyFactory.fillExtrusionOpacity(MapPalette.EXTRUSION_OPACITY),
+            )
+        }
+        style.addLayer(extrusionLayer)
+
+        // 7. Point POI circular badges
+        val poiLayer = SymbolLayer(MapStyleBuilder.LAYER_POI_BADGES, MapStyleBuilder.SOURCE_ANCHORS).apply {
+            setFilter(Expression.eq(Expression.get("has_badge"), Expression.literal(true)))
+            setProperties(
+                PropertyFactory.iconImage(Expression.get("icon_id")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER),
+            )
+        }
+        style.addLayer(poiLayer)
+
+        // 8. Feature name pill labels (stages prioritized & always visible)
+        val labelLayer = SymbolLayer(MapStyleBuilder.LAYER_LABELS, MapStyleBuilder.SOURCE_ANCHORS).apply {
+            setFilter(Expression.eq(Expression.get("has_label"), Expression.literal(true)))
+            setProperties(
+                PropertyFactory.iconImage(Expression.get("label_id")),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                PropertyFactory.iconOffset(arrayOf(0f, -18f)),
+                PropertyFactory.iconAllowOverlap(
+                    Expression.match(
+                        Expression.get("is_stage"),
+                        Expression.literal(false),
+                        Expression.stop(true, true),
+                    )
+                ),
+            )
+        }
+        style.addLayer(labelLayer)
+
+        // 9. Own GPS blue dot + soft translucent accuracy halo
+        val locHalo = CircleLayer(MapStyleBuilder.LAYER_OWN_LOCATION_HALO, MapStyleBuilder.SOURCE_OWN_LOCATION).apply {
+            setProperties(
+                PropertyFactory.circleColor(MapPalette.OWN_LOCATION_HEX),
+                PropertyFactory.circleOpacity(0.22f),
+                PropertyFactory.circleRadius(18f),
+                PropertyFactory.circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
+            )
+        }
+        val locDot = CircleLayer(MapStyleBuilder.LAYER_OWN_LOCATION_DOT, MapStyleBuilder.SOURCE_OWN_LOCATION).apply {
+            setProperties(
+                PropertyFactory.circleColor(MapPalette.OWN_LOCATION_HEX),
+                PropertyFactory.circleRadius(7f),
+                PropertyFactory.circleStrokeColor("#FFFFFF"),
+                PropertyFactory.circleStrokeWidth(2.5f),
+            )
+        }
+        style.addLayer(locHalo)
+        style.addLayer(locDot)
+    }
+
+    private fun updateOwnLocationDot(lon: Double, lat: Double) {
+        ownLocationSource?.setGeoJson(MapStyleBuilder.buildOwnLocationGeoJson(lon, lat))
+    }
+
+    private fun requestLocationPermissionOnceOnOpen() {
+        if (locationPermissionPrompted || gpsTracker.hasFineLocationPermission()) return
+        locationPermissionPrompted = true
+        val customHandler = onLocationPermissionRequest
+        if (customHandler != null) {
+            customHandler.invoke()
+            return
+        }
+        val act = context as? Activity ?: return
+        act.requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), REQ_CODE_MAP_LOCATION)
+    }
+
+    private fun centerOnOwnLocationOrRequestPermission() {
+        if (!gpsTracker.hasFineLocationPermission()) {
+            locationPermissionPrompted = false
+            requestLocationPermissionOnceOnOpen()
+            return
+        }
+        gpsTracker.start()
+        val lon = gpsTracker.lastLon
+        val lat = gpsTracker.lastLat
+        val map = mapLibreMap ?: return
+        if (lon != null && lat != null) {
+            val pos = CameraPosition.Builder(map.cameraPosition)
+                .target(LatLng(lat, lon))
+                .zoom(maxOf(map.cameraPosition.zoom, 17.0))
+                .build()
+            map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 350)
+        } else {
+            recenter()
+        }
+    }
+
+    private fun buildControlPill(label: String): TextView = TextView(context).apply {
+        text = label
+        gravity = Gravity.CENTER
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setTextColor(if (darkMode) Color.WHITE else Color.parseColor("#111318"))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(12).toFloat()
+            setColor(if (darkMode) Color.argb(220, 28, 32, 42) else Color.argb(235, 255, 255, 255))
+            setStroke(dp(1), if (darkMode) Color.argb(55, 255, 255, 255) else Color.argb(40, 0, 0, 0))
+        }
+    }
+
+    private fun marginBottomParams(bottomPx: Int): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(dp(44), dp(40)).apply { bottomMargin = bottomPx }
+
+    private fun dp(value: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+
+    companion object {
+        const val REQ_CODE_MAP_LOCATION = 4041
+    }
+}
