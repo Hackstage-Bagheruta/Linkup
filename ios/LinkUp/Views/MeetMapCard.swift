@@ -16,9 +16,11 @@ struct MeetMapCard: View {
     static let previewSize = CGSize(width: 232, height: 116)
 
     @State private var image: UIImage?
+    /// Resolved off the main thread (the first lookup decodes the bundled GeoJSON).
+    @State private var placeName: String?
 
     private var cacheKey: MeetMapSnapshotter.Key {
-        MeetMapSnapshotter.Key(messageId: messageId, isDark: colorScheme == .dark)
+        MeetMapSnapshotter.Key(messageId: messageId, isDark: colorScheme == .dark, scale: displayScale)
     }
 
     var body: some View {
@@ -42,7 +44,7 @@ struct MeetMapCard: View {
             )
             .allowsHitTesting(false)
             .accessibilityElement()
-            .accessibilityLabel("Map preview: \(MeetMapSnapshotter.shared.placeName(for: place))")
+            .accessibilityLabel("Map preview: \(placeName ?? "Meeting point")")
 
             Button {
                 appState.openOnMap(place)
@@ -53,6 +55,9 @@ struct MeetMapCard: View {
             .buttonStyle(.plain)
             .foregroundStyle(LUColor.accent)
             .accessibilityIdentifier("meet.openOnMap")
+        }
+        .task(id: place) {
+            placeName = await MeetMapSnapshotter.shared.placeName(for: place)
         }
         .task(id: cacheKey) {
             if let cached = MeetMapSnapshotter.shared.cached(cacheKey) {
@@ -79,12 +84,14 @@ final class MeetMapSnapshotter: @unchecked Sendable {
     struct Key: Hashable, Sendable {
         let messageId: Data
         let isDark: Bool
+        /// Display scale the image was rendered at (pixel size differs per screen).
+        let scale: CGFloat
     }
 
     /// Metres shown across the preview width.
     static let spanMeters: Double = 220
 
-    private let cache = NSCache<NSData, UIImage>()
+    private let cache = NSCache<NSString, UIImage>()
     private let queue = DispatchQueue(label: "org.linkup.meet-snapshot", qos: .userInitiated)
     private lazy var document: FestivalMapDocument? = try? FestivalMapDocument.loadBundled()
     private let documentLock = NSLock()
@@ -93,11 +100,12 @@ final class MeetMapSnapshotter: @unchecked Sendable {
         cache.countLimit = 200
     }
 
-    private func nsKey(_ key: Key) -> NSData {
-        var data = key.messageId
-        data.append(key.isDark ? 1 : 0)
-        return data as NSData
+    private func nsKey(_ key: Key) -> NSString {
+        "\(key.messageId.hexString)|\(key.isDark ? "dark" : "light")|\(key.scale)" as NSString
     }
+
+    /// Test hook: whether the last render ran on the main thread (must stay false).
+    private(set) var lastRenderWasOnMainThread: Bool?
 
     func cached(_ key: Key) -> UIImage? {
         cache.object(forKey: nsKey(key))
@@ -109,9 +117,14 @@ final class MeetMapSnapshotter: @unchecked Sendable {
         return document
     }
 
-    /// Feature name for a known POI id, "Meeting point" otherwise.
-    func placeName(for place: MeetLink.Place) -> String {
-        loadedDocument()?.feature(withId: place.poiId)?.displayName ?? "Meeting point"
+    /// Feature name for a known POI id, "Meeting point" otherwise. Resolved on the background queue.
+    func placeName(for place: MeetLink.Place) async -> String {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let name = self.loadedDocument()?.feature(withId: place.poiId)?.displayName ?? "Meeting point"
+                continuation.resume(returning: name)
+            }
+        }
     }
 
     func snapshot(key: Key, place: MeetLink.Place, size: CGSize, scale: CGFloat) async -> UIImage? {
@@ -125,6 +138,7 @@ final class MeetMapSnapshotter: @unchecked Sendable {
                     continuation.resume(returning: nil)
                     return
                 }
+                self.lastRenderWasOnMainThread = Thread.isMainThread
                 let image = Self.render(document: doc, place: place, size: size, scale: scale, isDark: key.isDark)
                 self.cache.setObject(image, forKey: self.nsKey(key))
                 continuation.resume(returning: image)
