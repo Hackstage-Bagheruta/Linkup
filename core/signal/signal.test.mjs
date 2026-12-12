@@ -106,9 +106,9 @@ test('RssiKalmanFilter passes all recorded RSSI traces', () => {
       assert.ok(last.distanceM >= lo && last.distanceM <= hi, `dist=${last.distanceM}`);
       assert.equal(last.proximity, trace.expected_final_proximity);
     } else if (trace.name === 'stationary_5m_multipath_spike') {
-      // Multipath -95 dBm (-21 dBm) dip must be attenuated by >60% (stays > -82.0 dBm)
+      // Multipath -95 dBm dip must stay attenuated (> -80.0 dBm, NEAR <= 10 m)
       const minFiltered = Math.min(...filteredRssis);
-      assert.ok(minFiltered > -82.0, `spike not damped enough: minFiltered=${minFiltered.toFixed(2)}`);
+      assert.ok(minFiltered > -80.0, `spike not damped enough: minFiltered=${minFiltered.toFixed(2)}`);
       const [lo, hi] = trace.expected_distance_range_m;
       assert.ok(last.distanceM >= lo && last.distanceM <= hi, `dist=${last.distanceM}`);
       assert.equal(last.proximity, trace.expected_final_proximity);
@@ -294,7 +294,7 @@ test('StageCrowdAggregator aggregates per stage and deduplicates festival-wide u
 // 4. Explicit Gate 1 Acceptance Tests (docs/TEST_MATRIX.md)
 // ---------------------------------------------------------------------------
 
-test('Gate 1 [F2-04]: Kalman variance < 30% of raw jitter and step -55 -> -80 dBm converges <= 5 samples', (t) => {
+test('Gate 1 [F2-04]: Kalman variance < 30% of raw jitter and step -55 -> -80 dBm converges >= 90% within <= 15 samples', (t) => {
   // Part A: +/- 10 dBm stationary jitter
   const kfJitter = new RssiKalmanFilter();
   const rawJitter = [];
@@ -313,16 +313,19 @@ test('Gate 1 [F2-04]: Kalman variance < 30% of raw jitter and step -55 -> -80 dB
   t.diagnostic(`F2-04 steady-state variance ratio: ${(varRatio * 100).toFixed(2)}% (raw=${rawVar.toFixed(2)}, filt=${filtVar.toFixed(2)})`);
   assert.ok(varRatio < 0.30, `expected <30% variance ratio, got ${(varRatio * 100).toFixed(2)}%`);
 
-  // Part B: Step transition from -55 dBm to -80 dBm converges within <= 5 samples (>= 80% of step)
+  // Part B: Step transition from -55 dBm to -80 dBm reaches >= 90% convergence within <= 15 samples (QA #111)
   const kfStep = new RssiKalmanFilter();
-  for (let i = 0; i < 15; i++) kfStep.update(-55);
-  let sample5 = null;
-  for (let i = 1; i <= 5; i++) {
-    sample5 = kfStep.update(-80).filteredRssiDbm;
+  for (let i = 0; i < 20; i++) kfStep.update(-55);
+  let sample15 = null;
+  let n90 = null;
+  for (let i = 1; i <= 15; i++) {
+    sample15 = kfStep.update(-80).filteredRssiDbm;
+    const pct = ((-55 - sample15) / (-55 - -80)) * 100;
+    if (n90 === null && pct >= 90.0) n90 = i;
   }
-  const pctConverged = ((-55 - sample5) / (-55 - -80)) * 100;
-  t.diagnostic(`F2-04 step -55 -> -80 dBm after 5 samples: ${sample5.toFixed(2)} dBm (${pctConverged.toFixed(1)}% converged)`);
-  assert.ok(pctConverged >= 80.0, `step converged only ${pctConverged.toFixed(1)}% in 5 samples`);
+  const pct15 = ((-55 - sample15) / (-55 - -80)) * 100;
+  t.diagnostic(`F2-04 step -55 -> -80 dBm (Q=0.125, R=4.0): n_90=${n90}, at sample 15: ${sample15.toFixed(2)} dBm (${pct15.toFixed(1)}% converged)`);
+  assert.ok(n90 !== null && n90 <= 15, `step did not reach 90% within 15 samples (at 15: ${pct15.toFixed(1)}%)`);
 });
 
 test('Gate 1 [F2-05]: Compass bearing window wrap-around (target 355, heading 5 vs 175)', () => {

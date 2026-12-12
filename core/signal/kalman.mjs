@@ -6,7 +6,7 @@
  */
 
 export const DEFAULT_KALMAN_CONFIG = Object.freeze({
-  processNoiseQ: 0.45,       // dBm^2 per step (or per second when dtSec is provided)
+  processNoiseQ: 0.125,      // dBm^2 per step (or per second when dtSec is provided)
   measurementNoiseR: 4.0,    // dBm^2 (typical BLE RSSI noise variance, sigma ~ 2 dBm)
   txPowerDbm: -59.0,         // calibrated RSSI at 1.0 m (dBm)
   pathLossExponent: 2.2,     // n: 2.0 free space, 2.2-2.5 outdoor festival crowd
