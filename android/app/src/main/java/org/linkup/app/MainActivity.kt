@@ -55,6 +55,7 @@ import org.linkup.app.ble.BluetoothEnableRoute
 import org.linkup.app.ble.BluetoothStatePolicy
 import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpUiListener
+import org.linkup.app.ble.QrImportOutcome
 import org.linkup.app.ble.FirstRunSequencer
 import org.linkup.app.ble.FirstRunStep
 import org.linkup.app.ble.LocalIdentityStore
@@ -88,6 +89,7 @@ import org.linkup.app.ui.MeetLinkCodec
 import org.linkup.app.ui.ParsedMeetLink
 import org.linkup.app.ui.PoiMeetingDraftController
 import org.linkup.app.ui.PoiMeetingStrings
+import org.linkup.app.ui.OrganizerKeyConfirmDialog
 import org.linkup.app.ui.PoiMeetingTarget
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
@@ -891,19 +893,54 @@ class MainActivity : Activity(), LinkUpUiListener {
         if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK) {
             val uri = data?.getStringExtra(QrScanActivity.EXTRA_QR_URI)?.trim()
             if (!uri.isNullOrEmpty()) {
-                val res = bleService?.importQrUri(uri) ?: "Error: Service not ready"
-                val isErr = res.startsWith("Error", ignoreCase = true)
-                val display = ReleaseWording.stripErrorPrefix(res)
-                lastQrStatus = display
-                lastQrStatusIsError = isErr
-                showInlineBanner(display, isErr)
-                renderState()
+                val res = bleService?.importQrUri(uri)
+                    ?: QrImportOutcome(ReleaseWording.SERVICE_NOT_READY_ERROR, isError = true)
+                applyQrImportOutcome(res)
             }
         }
     }
 
     override fun onStateChanged() {
         runOnUiThread { renderState() }
+    }
+
+    /**
+     * AUDIT-2 (e9d18722): routes an imported LinkUp link. Organizer keys are never applied straight
+     * away: the attendee first confirms the label + key fingerprint, and is warned when the import
+     * replaces the organizer already saved on this phone.
+     */
+    private fun applyQrImportOutcome(outcome: QrImportOutcome) {
+        val confirmation = outcome.orgKeyConfirmation
+        if (confirmation != null) {
+            OrganizerKeyConfirmDialog.show(
+                context = this,
+                themeResId = dialogTheme(),
+                title = confirmation.title,
+                message = confirmation.message,
+                confirmLabel = confirmation.confirmLabel,
+                isReplacement = confirmation.isReplacement,
+                onConfirm = {
+                    val confirmed = bleService?.confirmOrgKeyImport()
+                        ?: QrImportOutcome(ReleaseWording.SERVICE_NOT_READY_ERROR, isError = true)
+                    finishQrImport(confirmed)
+                },
+                onCancel = {
+                    bleService?.cancelOrgKeyImport()
+                    renderState()
+                },
+            )
+            return
+        }
+        finishQrImport(outcome)
+    }
+
+    private fun finishQrImport(outcome: QrImportOutcome) {
+        val display = ReleaseWording.stripErrorPrefix(outcome.message)
+        lastQrStatus = display
+        lastQrStatusIsError = outcome.isError
+        if (!outcome.isError) pairInput.text.clear()
+        showInlineBanner(display, outcome.isError)
+        renderState()
     }
 
     private fun showInlineBanner(message: String, isError: Boolean) {
@@ -4138,14 +4175,9 @@ class MainActivity : Activity(), LinkUpUiListener {
         importBtns.addView(pillButton(ReleaseWording.IMPORT_LINK, primary = true) {
             val uri = pairInput.text.toString().trim()
             if (uri.isNotEmpty()) {
-                val res = bleService?.importQrUri(uri) ?: "Error: Service not ready"
-                val isErr = res.startsWith("Error", ignoreCase = true)
-                val display = ReleaseWording.stripErrorPrefix(res)
-                lastQrStatus = display
-                lastQrStatusIsError = isErr
-                if (!isErr) pairInput.text.clear()
-                showInlineBanner(display, isErr)
-                renderState()
+                val res = bleService?.importQrUri(uri)
+                    ?: QrImportOutcome(ReleaseWording.SERVICE_NOT_READY_ERROR, isError = true)
+                applyQrImportOutcome(res)
             }
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
