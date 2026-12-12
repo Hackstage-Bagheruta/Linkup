@@ -1,13 +1,67 @@
 name: LinkUp
 options:
+  bundleIdPrefix: org.linkup
   deploymentTarget:
     iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
 targets:
   LinkUp:
     type: application
     platform: iOS
-    sources: [LinkUp]
+    sources:
+      - path: LinkUp
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.linkup.app
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: LinkUp/Info.plist
+      properties:
+        CFBundleDisplayName: LinkUp
+        NSBluetoothAlwaysUsageDescription: LinkUp uses Bluetooth to discover nearby friends, measure proximity, and relay festival messages offline.
+        NSCameraUsageDescription: LinkUp uses the camera to scan friend pairing and organizer key QR codes.
+        NSLocationWhenInUseUsageDescription: LinkUp uses compass heading to orient the offline friend radar.
+        UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: org.linkup.app
+            CFBundleURLSchemes:
+              - linkup
+    dependencies:
+      - target: LinkUpWidget
+        embed: true
+
+  LinkUpWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LinkUpWidget
+      - path: LinkUp/Models/SharedStageStore.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.linkup.app.widget
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: LinkUpWidget/Info.plist
+      properties:
+        CFBundleDisplayName: LinkUp Stages
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
+  LinkUpTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: LinkUpTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.linkup.app.tests
         GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: LinkUp
