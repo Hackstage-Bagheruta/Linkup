@@ -1,5 +1,6 @@
 {"v":1,"ts_ms":1797070000040,"dev":"cccccccccccccccc","os":"ios","ev":"adv_start","msg_id":null,"type":null,"hop":null,"src":null,"dst":null,"peer":null,"detail":{}}
 {"v":1,"ts_ms":1797070000080,"dev":"cccccccccccccccc","os":"ios","ev":"scan_start","msg_id":null,"type":null,"hop":null,"src":null,"dst":null,"peer":null,"detail":{}}
+{"v":1,"ts_ms":1797070000780,"dev":"cccccccccccccccc","os":"ios","ev":"peer_seen","msg_id":null,"type":null,"hop":null,"src":null,"dst":null,"peer":"bbbbbbbbbbbbbbbb","detail":{"rssi":-66}}
 {"v":1,"ts_ms":1797070001110,"dev":"cccccccccccccccc","os":"ios","ev":"rx_frame","msg_id":"1111111111111101","type":"MSG","hop":0,"src":"aaaaaaaaaaaaaaaa","dst":"cccccccccccccccc","peer":"aaaaaaaaaaaaaaaa","detail":{"bytes":84}}
 {"v":1,"ts_ms":1797070001130,"dev":"cccccccccccccccc","os":"ios","ev":"deliver","msg_id":"1111111111111101","type":"MSG","hop":0,"src":"aaaaaaaaaaaaaaaa","dst":"cccccccccccccccc","peer":"aaaaaaaaaaaaaaaa","detail":{"hop_trace":[]}}
 {"v":1,"ts_ms":1797070006220,"dev":"cccccccccccccccc","os":"ios","ev":"rx_frame","msg_id":"2222222222222202","type":"MSG","hop":1,"src":"aaaaaaaaaaaaaaaa","dst":"cccccccccccccccc","peer":"bbbbbbbbbbbbbbbb","detail":{"bytes":104}}

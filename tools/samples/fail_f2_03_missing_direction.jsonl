@@ -1,0 +1,3 @@
+{"v":1,"ts_ms":1797074977000,"dev":"339147686d1e4265","os":"android","ev":"scan_start","msg_id":null,"type":null,"hop":null,"src":null,"dst":null,"peer":null,"detail":{}}
+{"v":1,"ts_ms":1797074977100,"dev":"ae8fd35fde82a541","os":"ios","ev":"scan_start","msg_id":null,"type":null,"hop":null,"src":null,"dst":null,"peer":null,"detail":{}}
+{"v":1,"ts_ms":1797074978970,"dev":"339147686d1e4265","os":"android","ev":"peer_seen","msg_id":null,"type":null,"hop":null,"src":null,"dst":null,"peer":"ae8fd35fde82a541","detail":{"rssi":-60}}
