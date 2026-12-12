@@ -132,4 +132,37 @@ final class MeetLinkTests: XCTestCase {
         let name = await snapshotter.placeName(for: place)
         XCTAssertEqual(name, "Main Stage")
     }
+
+    /// MEET-2: tapping the card fires "Open on map" exactly once; a double tap is ignored, a later tap works.
+    func testOpenOnMapTriggerFiresOncePerTap() {
+        var trigger = OpenOnMapTrigger()
+        let t0 = Date(timeIntervalSince1970: 1_797_100_000)
+        var fired = 0
+        for offset in [0.0, 0.05, 0.3] where trigger.fire(now: t0.addingTimeInterval(offset)) {
+            fired += 1
+        }
+        XCTAssertEqual(fired, 1, "one tap (plus bounces/double tap) = one action")
+        XCTAssertTrue(trigger.fire(now: t0.addingTimeInterval(OpenOnMapTrigger.minInterval + 0.01)))
+    }
+
+    /// MEET-2: the card's action switches to Stages and requests the map focus once.
+    @MainActor
+    func testOpenOnMapActionFocusesMapOnce() throws {
+        let suite = "linkup.tests.meet2.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let appState = AppState(userDefaults: defaults, dedupStorageURL: nil, messageHistoryStorageURL: nil)
+        let place = try XCTUnwrap(MeetLink.parse("x\nlinkup://meet?poi=stage-main&lat=43.965850&lon=28.643050")).place
+
+        var trigger = OpenOnMapTrigger()
+        var requests: [MapFocusRequest] = []
+        let now = Date()
+        for offset in [0.0, 0.1] where trigger.fire(now: now.addingTimeInterval(offset)) {
+            appState.openOnMap(place)
+            requests.append(try XCTUnwrap(appState.mapFocusRequest))
+        }
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(appState.selectedTab, .stages)
+        XCTAssertEqual(appState.mapFocusRequest?.place, place)
+    }
 }

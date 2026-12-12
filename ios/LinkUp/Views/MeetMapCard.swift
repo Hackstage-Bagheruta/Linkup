@@ -23,39 +23,48 @@ struct MeetMapCard: View {
         MeetMapSnapshotter.Key(messageId: messageId, isDark: colorScheme == .dark, scale: displayScale)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack {
-                if let image = image ?? MeetMapSnapshotter.shared.cached(cacheKey) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                } else {
-                    Rectangle()
-                        .fill(LUColor.surface2)
-                        .overlay(ProgressView().controlSize(.small))
-                }
-            }
-            .frame(width: Self.previewSize.width, height: Self.previewSize.height)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(LUColor.glassStroke, lineWidth: 1)
-            )
-            .allowsHitTesting(false)
-            .accessibilityElement()
-            .accessibilityLabel("Map preview: \(placeName ?? "Meeting point")")
+    /// MEET-2: one tap = one "Open on map", whether on the preview or on the text button.
+    @State private var trigger = OpenOnMapTrigger()
 
-            Button {
+    var body: some View {
+        // MEET-2 (fd099427): the whole card (preview + "Open on map") is one button and one accessibility
+        // element, so a tap anywhere on it opens the map, and only once.
+        Button {
+            if trigger.fire(now: Date()) {
                 appState.openOnMap(place)
-            } label: {
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack {
+                    if let image = image ?? MeetMapSnapshotter.shared.cached(cacheKey) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .interpolation(.high)
+                    } else {
+                        Rectangle()
+                            .fill(LUColor.surface2)
+                            .overlay(ProgressView().controlSize(.small))
+                    }
+                }
+                .frame(width: Self.previewSize.width, height: Self.previewSize.height)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(LUColor.glassStroke, lineWidth: 1)
+                )
+
                 Label("Open on map", systemImage: "map")
                     .font(.footnote.weight(.semibold))
+                    .foregroundStyle(LUColor.accent)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(LUColor.accent)
-            .accessibilityIdentifier("meet.openOnMap")
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Map preview: \(placeName ?? "Meeting point")")
+        .accessibilityHint("Open on map")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("meet.openOnMap")
         .task(id: place) {
             placeName = await MeetMapSnapshotter.shared.placeName(for: place)
         }
@@ -71,6 +80,25 @@ struct MeetMapCard: View {
                 scale: displayScale
             )
         }
+    }
+}
+
+// MARK: - Single-fire guard
+
+/// MEET-2: a tap fires "Open on map" once; a second fire within `minInterval` (a double tap, or a tap that
+/// reaches both the card and an inner control) is ignored.
+struct OpenOnMapTrigger: Equatable {
+    static let minInterval: TimeInterval = 0.6
+
+    private(set) var lastFired: Date?
+
+    /// Returns true when the action should run now.
+    mutating func fire(now: Date) -> Bool {
+        if let lastFired, now.timeIntervalSince(lastFired) < Self.minInterval {
+            return false
+        }
+        lastFired = now
+        return true
     }
 }
 
