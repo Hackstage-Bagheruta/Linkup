@@ -147,7 +147,7 @@ public struct FestivalMapMetadata: Codable, Equatable, Sendable {
 
 public struct FestivalMapProperties: Codable, Equatable, Sendable {
     public let kind: FestivalFeatureKind
-    public let name: String
+    public let name: String?
     public let stage: String?
     public let heightM: Double?
 
@@ -278,12 +278,22 @@ public struct FestivalMapFeature: Identifiable, Codable, Equatable, Sendable {
         max(0.0, properties.heightM ?? properties.kind.defaultHeightMeters)
     }
 
+    public var displayName: String {
+        if let n = properties.name?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty {
+            return n
+        }
+        return properties.kind.displayTitle
+    }
+
     public var matchedStageName: String? {
         guard properties.kind == .stage else { return nil }
         if let explicit = properties.stage, !explicit.isEmpty {
             return explicit
         }
-        return properties.name
+        if let n = properties.name, !n.isEmpty {
+            return n
+        }
+        return nil
     }
 
     public var shouldDisplayLabelAnnotation: Bool {
@@ -291,7 +301,10 @@ public struct FestivalMapFeature: Identifiable, Codable, Equatable, Sendable {
         case .path, .fence, .area:
             return false
         default:
-            return !properties.name.isEmpty
+            guard let n = properties.name?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                return false
+            }
+            return !n.isEmpty
         }
     }
 }
@@ -443,7 +456,7 @@ public struct FestivalMapDocument: Codable, Equatable, Sendable {
                 properties: SanitizedProperties(
                     id: feature.id,
                     kind: feature.properties.kind.rawValue,
-                    name: feature.properties.name,
+                    name: feature.displayName,
                     stage: feature.properties.stage,
                     height_m: feature.resolvedHeightMeters
                 ),

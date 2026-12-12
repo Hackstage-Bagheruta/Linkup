@@ -203,4 +203,60 @@ final class FestivalMapTests: XCTestCase {
             )
         }
     }
+
+    // MARK: - 5. Optional Null / Missing Feature Name Fallback (MAP-v1 name: string|null)
+
+    func testDecodesNullAndMissingFeatureNameWithKindFallback() throws {
+        let nullNameJSON = """
+        {
+          "type": "FeatureCollection",
+          "metadata": {
+            "map_v": 1,
+            "venue": "NIBIRU",
+            "center": [28.642998, 43.964269],
+            "bearing_deg": 0,
+            "default_zoom": 16.5,
+            "attribution": "© OpenStreetMap contributors"
+          },
+          "features": [
+            {
+              "type": "Feature",
+              "id": "osm-node-null-name",
+              "properties": { "id": "osm-node-null-name", "kind": "entrance", "name": null, "height_m": 0 },
+              "geometry": { "type": "Point", "coordinates": [28.64097, 43.9613] }
+            },
+            {
+              "type": "Feature",
+              "id": "wc-omitted-name",
+              "properties": { "id": "wc-omitted-name", "kind": "wc" },
+              "geometry": { "type": "Point", "coordinates": [28.64175, 43.96585] }
+            }
+          ]
+        }
+        """
+        let doc = try FestivalMapDocument.decode(from: Data(nullNameJSON.utf8))
+        try doc.validate()
+        XCTAssertEqual(doc.features.count, 2)
+
+        let nullFeat = try XCTUnwrap(doc.feature(withId: "osm-node-null-name"))
+        XCTAssertNil(nullFeat.properties.name)
+        XCTAssertNil(nullFeat.properties.stage)
+        XCTAssertEqual(nullFeat.displayName, FestivalFeatureKind.entrance.displayTitle)
+        XCTAssertFalse(nullFeat.shouldDisplayLabelAnnotation)
+
+        let omittedFeat = try XCTUnwrap(doc.feature(withId: "wc-omitted-name"))
+        XCTAssertNil(omittedFeat.properties.name)
+        XCTAssertNil(omittedFeat.properties.stage)
+        XCTAssertEqual(omittedFeat.displayName, FestivalFeatureKind.wc.displayTitle)
+        XCTAssertFalse(omittedFeat.shouldDisplayLabelAnnotation)
+
+        let sanitized = try doc.sanitizedFeatureCollectionData()
+        let jsonObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: sanitized) as? [String: Any])
+        let feats = try XCTUnwrap(jsonObj["features"] as? [[String: Any]])
+        XCTAssertEqual(feats.count, 2)
+        for f in feats {
+            let props = try XCTUnwrap(f["properties"] as? [String: Any])
+            XCTAssertFalse((props["name"] as? String ?? "").isEmpty)
+        }
+    }
 }

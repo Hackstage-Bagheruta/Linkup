@@ -233,7 +233,7 @@ private struct MapFeatureDetailSheet: View {
                     } else {
                         StageCardView(
                             stage: StageUpdateRecord(
-                                stage: feature.matchedStageName ?? feature.properties.name,
+                                stage: feature.matchedStageName ?? feature.displayName,
                                 act: "Schedule pending",
                                 next: nil,
                                 queueMin: nil,
@@ -252,7 +252,7 @@ private struct MapFeatureDetailSheet: View {
                 Spacer()
             }
             .padding()
-            .navigationTitle(feature.properties.name)
+            .navigationTitle(feature.displayName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -274,7 +274,7 @@ private struct MapFeatureDetailSheet: View {
                 .background(tintColor, in: RoundedRectangle(cornerRadius: 12))
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(feature.properties.name)
+                Text(feature.displayName)
                     .font(.headline)
 
                 HStack(spacing: 8) {
@@ -309,7 +309,7 @@ private final class FestivalPointAnnotation: MLNPointAnnotation {
         self.feature = feature
         super.init()
         self.coordinate = coordinate
-        self.title = feature.properties.name
+        self.title = feature.displayName
     }
 
     required init?(coder: NSCoder) {
@@ -357,7 +357,7 @@ private final class FestivalAnnotationView: MLNAnnotationView {
         let tint = UIColor(hexString: kind.hexColor)
         containerView.backgroundColor = tint.withAlphaComponent(0.92)
         iconView.image = UIImage(systemName: kind.sfSymbol)
-        titleLabel.text = feature.properties.name
+        titleLabel.text = feature.displayName
 
         let iconSize: CGFloat = 13
         let hPad: CGFloat = 7
