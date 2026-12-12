@@ -229,10 +229,11 @@ ok "server, core, fixtures and runbook copied"
 
 say "static organizer desk (${SITE_DIR})"
 # organizer-web/index.html references styles.css and app.js RELATIVELY and app.js imports
-# ./domain.js + ./mock-service.js, so when index.html is the document of "/" the browser asks for
-# /styles.css, /app.js, /domain.js, /mock-service.js. Those files are therefore staged flat at the
+# ./domain.js + ./api.js + ./poll.js, so when index.html is the document of "/" the browser asks for
+# /styles.css, /app.js, /domain.js, /api.js, /poll.js. Those files are therefore staged flat at the
 # site root as well as under /organizer-web/ (the vhost whitelists exactly those flat names).
-for asset in index.html styles.css app.js domain.js mock-service.js; do
+# ORG-WEB: mock-service.js is gone, api.js and poll.js replace it.
+for asset in index.html styles.css app.js domain.js api.js poll.js; do
   if [ -f "${SRC_DIR}/organizer-web/${asset}" ]; then
     run install "${INSTALL_OWN[@]}" -m 644 "${SRC_DIR}/organizer-web/${asset}" "${SITE_DIR}/${asset}"
     run install "${INSTALL_OWN[@]}" -m 644 "${SRC_DIR}/organizer-web/${asset}" "${SITE_DIR}/organizer-web/${asset}"
