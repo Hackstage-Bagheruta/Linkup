@@ -14,8 +14,10 @@ Implements **BLE-SPEC v1.2** (`docs/SPEC.md`) for Android 8–15 (`minSdk 26`, `
 ## Build & Verify (JDK 17 + Android SDK 35)
 
 ```bash
-cd android
-gradle :app:testDebugUnitTest :app:assembleDebug
+# from the repo root; the committed wrapper (Gradle 8.9) is the same one CI uses
+./android/gradlew -p android :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+# optional: run the same suite against the release variant (BuildConfig.DEBUG = false)
+./android/gradlew -p android :app:testReleaseUnitTest
 ```
 
 Unit tests (`CanonicalFixturesTest`, `ProtocolEdgeCasesTest`) consume the canonical shared `fixtures/ble-v1.json` (`main @ d94b095`, LF SHA-256 `d86220f3...`) directly — verifying all 27 frame vectors, the `forged_then_real` dedup-poisoning sequence, MTU-23 chunk reassembly/re-chunking, `IDENTITY` round-trip, `widget-seed.json`, and 3-phone `A → B → C` store-and-forward + `RECEIPT`.
