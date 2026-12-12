@@ -62,6 +62,15 @@ public final class LocationSharingEngine {
     public private(set) var lastTxAt: [Data: UInt32] = [:]
     public private(set) var lastCoordsTxAt: [Data: UInt32] = [:]
 
+    #if DEBUG
+    /// UI-test fixture only (`-LinkUpUITestRadar6`): seed a received fix without crypto. Not in Release.
+    func debugSetReceivedFix(for peerId: Data, _ fix: Radar3.ReceivedFix) {
+        var e = entries[peerId] ?? Radar3.ReceiverEntry()
+        e.fix = fix
+        entries[peerId] = e
+    }
+    #endif
+
     /// Persisted key-fingerprint monotonic sequence counters (`txSeqByKeyFp`, `rxSeqByKeyFp`).
     private var sequenceSnapshot: LocSequenceSnapshot
     /// Throttles persisted `rx_seq` writes to at most one per 10 s (SPEC §7.3 review nit).
