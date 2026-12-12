@@ -40,3 +40,13 @@ jobs:
         run: |
           xcodegen generate
           xcodebuild -project LinkUp.xcodeproj -scheme LinkUp -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
+
+      - name: Run iOS tests when present
+        working-directory: ios
+        run: |
+          if xcodebuild -list -json -project LinkUp.xcodeproj | python3 -c 'import json,sys; sys.exit(0 if "LinkUpTests" in json.load(sys.stdin)["project"]["targets"] else 1)'; then
+            simulator_id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(device["udid"] for runtime,devices in d["devices"].items() if "iOS" in runtime for device in devices if device["isAvailable"] and "iPhone" in device["name"]))')
+            xcodebuild -project LinkUp.xcodeproj -scheme LinkUp -destination "platform=iOS Simulator,id=$simulator_id" CODE_SIGNING_ALLOWED=NO test
+          else
+            echo "LinkUpTests target is not present"
+          fi
