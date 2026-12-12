@@ -1,7 +1,7 @@
 # Transport efficiency: relay selection, phone radios and extra hardware
 
 **Scope:** research and proposal only. No app code, protocol or manifest changes are made here.
-**Baseline audited:** `origin/main @ bd687c2` (BLE-SPEC v1.3).
+**Baseline audited:** `origin/main @ bd687c2` (BLE-SPEC v1.3). All `file:line` references are **frozen at bd687c2**: later commits may shift them. The `RelayEngine.swift/.kt` references were re-checked against a later `main` for TE-0 (`core/relay/engine.mjs` header lists the current lines).
 **Checked:** 2026-12-12. Platform support changes often. Every claim marked *uncertain* needs a check on real devices before anyone builds on it.
 **Evidence tags:** **[code]** read in this repo · **[doc]** official platform, standard or regulator source · **[forum]** developer reports (anecdotal) · **[calc]** arithmetic in this document, not a measurement · **[opinion]** engineering judgement.
 
@@ -11,10 +11,10 @@
 
 1. **LinkUp has no relay selection today. Every phone relays everything it is allowed to.** Every LinkUp phone that receives a `MSG`, `RECEIPT` or `BCAST` not addressed to it re-queues the frame if `hop_count < max_hops`. It then pushes the frame to every peer it later connects to, until the frame expires (1 h for `MSG`) or a `RECEIPT` removes it. Peers to connect to are picked in scan-callback order or map-insertion order. RSSI, density and battery play no part. This is 2-hop epidemic flooding. It works for a demo with 3–10 phones. In a dense crowd it spends most of the radio budget on redundant GATT connections. **[code]**
 2. **The bottleneck is connections, not bytes.** Each delivery is a full GATT connection: connect, discover services, read `IDENTITY` (for unknown peers), negotiate MTU, write chunks with response, disconnect. Each phone has at most 4 outbound slots. Phones also connect to every *unknown* LinkUp peripheral just to learn its `user_id`. Android address rotation repeats this roughly every 15 min. With n LinkUp phones in range, identity reads alone cost on the order of n connections per phone, and about n² across the neighbourhood. **[code] [calc]**
-3. **The biggest real-world loss is iOS in the background, not packet loss on the air.** A backgrounded iPhone moves its service UUID to Apple's "overflow area", which Android scanners cannot match by UUID. The protocol is push-only (the sender is always the central), so a pocketed iPhone can still *send* but is hard to *reach*. **[doc] [code]**
+3. **The biggest real-world loss is iOS in the background, not packet loss on the air** **[opinion]**. A backgrounded iPhone moves its service UUID to Apple's "overflow area", which Android scanners cannot match by UUID. The protocol is push-only (the sender is always the central), so a pocketed iPhone can still *send* but is hard to *reach*. **[doc] [code]**
 4. **Quick wins that keep the wire format (§4):** local relay policy only. Count duplicates and stop pushing once neighbours already have the frame. Give each relay a copy budget (spray-and-wait style) that shrinks as the HLL crowd estimate grows. Rank connection targets: destination first, then RSSI. Give own messages separate queue room from relayed ones. Purge stage updates that a newer one has replaced. Rate-limit identity-read connections when density is high. These need a short SPEC note (§6.2 currently says to write *every* eligible frame), but no byte on the air changes.
 5. **Protocol changes worth making (§5), in order:** (a) a short rotating token in the advertisement or scan response, so phones stop connecting just to read `IDENTITY`; (b) a **bidirectional session**: a new `SUMMARY` characteristic (Bloom/GCS filter of held `msg_id`s) and an `OUTBOX` notify path. One connection then exchanges what each side lacks, in both directions. This also lets a backgrounded iPhone *pull* its messages when it connects out. (c) For `MSG`/`RECEIPT` only, a copy-count field in the currently reserved header byte. All three can be additive and backward-compatible.
-6. **Other phone radios: none is a cross-platform win today.** Wi-Fi Aware arrived in iOS 26, but it needs system pairing first. Developers report that the iPhone↔Android data path is not reliably working. **[doc] [forum]** Multipeer Connectivity is Apple-only and stops in the background. UWB has no app data channel. iOS NFC cannot do peer-to-peer outside an EEA entitlement. Audio modems manage about 8–16 B/s in a loud field. Coded PHY (long range) is not available to iOS apps. **BLE stays the only universal transport.** Wi-Fi Aware is worth a time-boxed interop spike, Android↔Android first.
+6. **Other phone radios: none is a cross-platform win today.** Wi-Fi Aware arrived in iOS 26, but it needs system pairing first. Developers report that the iPhone↔Android data path is not reliably working. **[doc] [forum]** Multipeer Connectivity is Apple-only and stops in the background. UWB has no app data channel. iOS NFC cannot do peer-to-peer outside an EEA entitlement. Audio modems manage about 8–16 B/s in a loud field *(uncertain: a single source, not measured here)*. Coded PHY (long range) is not available to iOS apps. **BLE stays the only universal transport.** Wi-Fi Aware is worth a time-boxed interop spike, Android↔Android first.
 7. **Best option besides Bluetooth: organizer-placed fixed relay posts.** These are mains- or battery-powered boxes at stages, towers and bars. Each has a BLE front end that speaks the *existing* LinkUp GATT protocol to phones, plus a backhaul between posts: the organizer's wired or Wi-Fi production network where it exists, LoRa at 869.4–869.65 MHz (500 mW e.r.p., ≤10 % duty cycle, license-exempt in the EU) where it does not. Phone → post A → post B → phone uses exactly the 2 relays v1 allows, so phones need **no wire change**. LoRa capacity is small (§6.3), so LoRa should carry organizer broadcasts and rate-limited long-distance friend traffic only.
 
 ---
@@ -82,6 +82,8 @@ Impact and effort are relative **[opinion]**. "Wire change" means bytes on the a
 | 8 | **BLE 5 extended advertising for connectionless `BCAST`** from Android phones and organizer beacons | Medium for broadcasts | M | Android ext-adv capable devices; iOS scanning only, inconsistent | **Yes** (new advert format) | iOS cannot *send* extended adverts. iOS reception of extended adverts reported inconsistent *(uncertain)*. |
 | 9 | L2CAP CoC for bulk transfer | Low for 280-byte chat | M | iOS 11+, Android 10+ (API 29) | Yes (new channel) | Secure iOS↔Android channels reported failing. Insecure channels worked in one report [P6]. |
 | — | FEC / network coding | **Not recommended now** | — | — | — | Losses come from missed contacts and disconnects, not bit errors. ATT write-with-response already retransmits. Frames are ≤ 3 chunks at MTU 185. |
+
+**`LOG-v1` counters (rec. 0) and compatibility.** The counters are additive. Records keep `"v": 1`, new fields go into `detail` as new keys, and new events get new `ev` names. Gate 2 consumers keep working: `tools/gate2_check.py` rejects only `v != 1` and ignores unknown `ev` values and extra `detail` keys. No existing event, field or meaning changes. The exact counter set is in `docs/spec/LOG-v1-relay-counters.md` (TE-0).
 
 ---
 
@@ -190,7 +192,17 @@ New characteristics in the `LINKUP` service. Absent on old peers → v1.3 behavi
 
 **How it plugs in, with no phone change:**
 - A post is just another LinkUp peer with its own `user_id`. Phone → post A → (backhaul) → post B → phone uses Hop Trace `[A, B]`, which is exactly `max_hops = 2`. A phone→phone→post leg would not fit, so posts should take frames at `hop_count 0`.
-- Posts can *originate* organizer `BCAST` frames directly, signed upstream with the organizer key (§7). That gives stage updates and alerts instant site-wide reach.
+- **Worked example** (`max_hops = 2`, relay rules of §2.2):
+
+  | Step | Holder | `hop_count` | Hop Trace | Why |
+  |---|---|---|---|---|
+  | P originates `MSG` for Q | P | 0 | `[]` | |
+  | P → post A (GATT) | A | 0 → relays as 1 | `[A]` | A ≠ dst, 0 < 2, A ∉ trace |
+  | A → post B (backhaul) | B | 1 → relays as 2 | `[A, B]` | 1 < 2, B ∉ trace |
+  | B → Q (GATT) | Q | 2 | `[A, B]` | hop 2 is offered **only to `dst_id`** = Q, so B pushes it to Q and no one else |
+
+  If P's frame first reaches a phone R and then post A, A receives it at `hop_count 1` with trace `[R]` and relays it as hop 2 `[R, A]`. Post B can then no longer relay it (2 = `max_hops`), so the backhaul leg is lost. That is why posts should prefer frames at `hop_count 0`.
+- Posts can inject organizer `BCAST` frames for instant site-wide reach, but **posts never sign or re-sign `BCAST`**. They hold no organizer private key. A post only injects frames already signed upstream by the organizer tool (§7), and forwards relayed `BCAST` bytes unchanged apart from the `hop_count` / Hop Trace update every relay makes, which the signature does not cover (`hop_count` is zeroed and the Hop Trace excluded, `SPEC.md:287-288`). A compromised post can therefore drop or delay announcements but cannot forge or alter them.
 - To route, posts learn "which post has seen `user_id` X recently" from the connections and `IDENTITY` reads they serve. This is a simple location table shared over the backhaul, so a `MSG` for X is sent only to the posts near X, not flooded.
 - Optional SPEC note: a `is_post` flag (§5.1) so phones prefer posts as relays.
 
@@ -249,7 +261,7 @@ Users pair a pocket LoRa node to their phone over BLE. This is technically prove
 | Google Nearby Connections | iOS library exists; offline iOS↔Android limited to slow BLE per maintainers' discussion [P14] | Yes | Slow (BLE) | — | No advantage over our own BLE stack |
 | UWB | Nearby Interaction: ranging only, no app data channel | Ranging only | No data | Foreground | Localization only (see `docs/research/uwb-localization.md`) |
 | NFC | No P2P with Core NFC; EEA HCE needs an entitlement [P15] | HCE/reader | No practical P2P | Tap only | At most tap-to-pair, which QR already covers |
-| Audio / ultrasound modem | Mic + speaker | Mic + speaker | Yes (foreground) | Mic in background restricted | About 8–16 B/s [P16]; unusable near stages |
+| Audio / ultrasound modem | Mic + speaker | Mic + speaker | Yes (foreground) | Mic in background restricted | About 8–16 B/s [P16] *(uncertain)*; unusable near stages |
 
 ---
 
