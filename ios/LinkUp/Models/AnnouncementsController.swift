@@ -193,17 +193,26 @@ public enum OrganizerComposeError: LocalizedError, Equatable, Sendable {
 }
 
 public enum OrganizerAnnouncementSigner {
-    /// RFC 8032 test vector #1 seed matching bundled `org_keys.json` `key_id=1` (same as Android LOW-5).
+#if DEBUG
+    /// RFC 8032 test vector #1 seed matching the debug-only bundled `org_keys.json` `key_id=1`
+    /// (same as Android LOW-5). Compiled out of release builds by AUDIT-1.
     public static let demoTestKey1SeedHex = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
     public static let demoTestKey1PublicKeyHex = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+#endif
 
-    /// Returns true only when bundled/loaded `keyStore` contains the RFC 8032 Demo Test Key #1.
+    /// Returns true only in debug builds when the loaded `keyStore` contains the RFC 8032 Demo
+    /// Test Key #1. Release always returns false and ships neither the seed nor the public key.
     public static func hasDemoTestKey1(in keyStore: OrganizerKeyStore) -> Bool {
+#if DEBUG
         guard let key1 = keyStore.key(for: 1),
               let expectedPk = Data(hexString: demoTestKey1PublicKeyHex) else {
             return false
         }
         return key1.publicKey == expectedPk
+#else
+        _ = keyStore
+        return false
+#endif
     }
 
     /// Unlocks organizer compose only if `seedHex` derives a public key present in `keyStore`.
