@@ -248,9 +248,9 @@ Targeted physical-device checklist for `SM-S921B` (S24) + iPhone pair on `main @
 | **S24-05** | `MEET-2` mini-map tap (`fd099427`) | Send or receive a `"Meet here"` message in chat; tap directly on the mini-map preview (not the `"Open on map"` button). | Tapping anywhere on the meeting card / mini-map opens the full Map focused on that POI/coordinate. | |
 | **S24-06** | Bluetooth-off warning & `ACTION_STATE_CHANGED` (`63b7243d`) | Toggle Bluetooth OFF via Quick Settings while Radar/Messages is open, tap warning/Settings, then toggle Bluetooth ON; watch `adb logcat`. | Persistent `"Bluetooth is off. Turn it on to find friends and send nearby messages."` warning appears, Settings/enable prompt opens, and warning clears when BT turns ON. Confirm whether `ACTION_STATE_CHANGED` delivers live with `RECEIVER_NOT_EXPORTED` on Android 17. | |
 
-### 9.1 RADAR-3 Android LOC & r5 Radar Plot (`feat/android-radar3-loc @ 61a2d3d`)
+### 9.1 RADAR-3 Android LOC & r5 Radar Plot (main `a8a4ab6`, RADAR-3 Android merged)
 
-Targeted physical rows for `task:932ebc1a` (`feat/android-radar3-loc @ 61a2d3d`, based on `main @ 5aeaa6b`). Use the S24 (`SM-S921B`) + iPhone pair, mutually paired via LOW-2 `v=2` QR or SAS so both sides have an authenticated `xpk`, in strict Airplane Mode + BT ON, clock delta `< 5 s`. Enable **Share My Position** and grant **FINE** location on both unless a row says otherwise. Android evidence: `adb logcat -s LinkUpBle` (`TX LOC` / `RX LOC`) and the LOG-v1 JSONL `relay_stats` record. Coordinates must never appear in any log. Spec: `docs/spec/RADAR-3.md` §2–§7.
+Targeted physical rows for `task:932ebc1a` (main `a8a4ab6`, RADAR-3 Android merged). Use the S24 (`SM-S921B`) + iPhone pair, mutually paired via LOW-2 `v=2` QR or SAS so both sides have an authenticated `xpk`, in strict Airplane Mode + BT ON, clock delta `< 5 s`. Enable **Share My Position** and grant **FINE** location on both unless a row says otherwise. Android evidence: `adb logcat -s LinkUpBle` (`TX LOC` / `RX LOC`) and the LOG-v1 JSONL `relay_stats` record. Coordinates must never appear in any log. Spec: `docs/spec/RADAR-3.md` §2–§7. Rows **S24-LOC-03/04** cover r5 (combined-accuracy wedge/ring).
 
 | ID | Feature / Task | Test Steps | Expected Result | S24 Result (`PASS/FAIL` + Notes) |
 |---|---|---|---|---|
