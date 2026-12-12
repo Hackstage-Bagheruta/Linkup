@@ -1,0 +1,436 @@
+package org.linkup.app.ble
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Binder
+import android.os.Build
+import android.os.IBinder
+import org.linkup.app.protocol.BcastKind
+import org.linkup.app.protocol.BleSpec
+import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.FrameCodec
+import org.linkup.app.protocol.FrameType
+import org.linkup.app.protocol.IdentityCodec
+import org.linkup.app.protocol.LinkUpFrame
+import org.linkup.app.protocol.OrgKeyStore
+import org.linkup.app.protocol.OrganizerKey
+import org.linkup.app.protocol.QrParseResult
+import org.linkup.app.protocol.QrPayload
+import org.linkup.app.protocol.QrPayloadCodec
+import org.linkup.app.protocol.ReceiveOutcome
+import org.linkup.app.protocol.RelayEngine
+import org.linkup.app.protocol.RelayEventListener
+import org.linkup.app.protocol.StageUpdate
+import org.linkup.app.protocol.hexToBytes
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+data class DeliveredMessageItem(
+    val msgId: Bytes8,
+    val text: String,
+    val hopTraceDisplay: String,
+    val timestampMs: Long,
+    val isOutgoing: Boolean,
+    var deliveredTrace: String? = null,
+)
+
+data class DeliveredBroadcastItem(
+    val msgId: Bytes8,
+    val kind: BcastKind,
+    val body: String,
+    val organizerLabel: String,
+    val hopTraceDisplay: String,
+    val timestampMs: Long,
+)
+
+interface LinkUpUiListener {
+    fun onStateChanged()
+}
+
+/**
+ * Foreground Service keeping Android BLE Peripheral + Central + 1-2 hop Relay alive
+ * in Airplane Mode (Bluetooth ON, zero internet).
+ */
+class LinkUpBleService : Service() {
+    inner class LocalBinder : Binder() {
+        val service: LinkUpBleService get() = this@LinkUpBleService
+    }
+
+    private val binder = LocalBinder()
+    private val workerExecutor = Executors.newSingleThreadExecutor()
+    private val listeners = CopyOnWriteArrayList<LinkUpUiListener>()
+    private val alertNotificationId = AtomicInteger(2000)
+
+    lateinit var identityStore: LocalIdentityStore
+        private set
+    lateinit var ownUserId: Bytes8
+        private set
+    lateinit var orgKeyStore: OrgKeyStore
+        private set
+    lateinit var peerRegistry: PeerSessionRegistry
+        private set
+    lateinit var relayEngine: RelayEngine
+        private set
+
+    private var gattServer: LinkUpGattServer? = null
+    private var gattClient: LinkUpGattClient? = null
+
+    @Volatile
+    var isTransportRunning: Boolean = false
+        private set
+
+    private val messagesLock = Any()
+    private val deliveredMessages = ArrayList<DeliveredMessageItem>()
+    private val deliveredBroadcasts = ArrayList<DeliveredBroadcastItem>()
+    private val transportLogs = ArrayDeque<String>()
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannels()
+
+        identityStore = LocalIdentityStore(this)
+        ownUserId = identityStore.getOrCreateUserId()
+        orgKeyStore = loadPreloadedOrgKeys()
+        peerRegistry = PeerSessionRegistry()
+
+        relayEngine = RelayEngine(
+            ownUserId = ownUserId,
+            orgKeyStore = orgKeyStore,
+            listener = object : RelayEventListener {
+                override fun onMessageDelivered(frame: LinkUpFrame) {
+                    val trace = FrameCodec.formatHopTrace(frame, ownUserId) { peerRegistry.resolveDisplayName(it) }
+                    val text = frame.msgText ?: ""
+                    synchronized(messagesLock) {
+                        deliveredMessages.add(
+                            DeliveredMessageItem(
+                                msgId = frame.msgId,
+                                text = text,
+                                hopTraceDisplay = trace,
+                                timestampMs = System.currentTimeMillis(),
+                                isOutgoing = false,
+                            )
+                        )
+                    }
+                    appendLog("RX MSG DELIVERED [$trace]: \"$text\"")
+                }
+
+                override fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8) {
+                    val trace = FrameCodec.formatHopTrace(receiptFrame, ownUserId) { peerRegistry.resolveDisplayName(it) }
+                    synchronized(messagesLock) {
+                        deliveredMessages.firstOrNull { it.msgId == ackedMsgId }?.deliveredTrace = trace
+                    }
+                    appendLog("RX RECEIPT for msg=${ackedMsgId.shortHex()} via [$trace]")
+                }
+
+                override fun onBroadcastDelivered(frame: LinkUpFrame, key: OrganizerKey, stageUpdate: StageUpdate?) {
+                    val trace = FrameCodec.formatHopTrace(frame, ownUserId) { peerRegistry.resolveDisplayName(it) }
+                    val kind = frame.bcastKind ?: return
+                    val body = frame.bcastBodyText ?: ""
+                    synchronized(messagesLock) {
+                        deliveredBroadcasts.add(
+                            DeliveredBroadcastItem(
+                                msgId = frame.msgId,
+                                kind = kind,
+                                body = body,
+                                organizerLabel = key.label,
+                                hopTraceDisplay = trace,
+                                timestampMs = System.currentTimeMillis(),
+                            )
+                        )
+                    }
+                    appendLog("RX VERIFIED BCAST (${key.label}) [$trace]: $body")
+                    if (kind == BcastKind.ALERT) {
+                        postOfflineOrganizerNotification(key.label, body, frame.hopCount)
+                    }
+                }
+
+                override fun onFrameQueued(frame: LinkUpFrame, isOriginated: Boolean) {
+                    val tag = if (isOriginated) "ORIGINATED" else "RELAY_QUEUED"
+                    appendLog("$tag ${frame.type} msg=${frame.msgId.shortHex()} hop=${frame.hopCount}/${frame.maxHops}")
+                    gattClient?.nudgeKnownPeers()
+                }
+            },
+        )
+
+        val btManager = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        gattServer = LinkUpGattServer(
+            context = this,
+            bluetoothManager = btManager,
+            identityBytesProvider = {
+                IdentityCodec.encode(ownUserId, identityStore.getDisplayName())
+            },
+            workerExecutor = workerExecutor,
+            onFrameReassembled = { fromAddress, frameBytes ->
+                handleIncomingFrame(fromAddress, frameBytes)
+            },
+            onLog = { appendLog(it) },
+        )
+
+        gattClient = LinkUpGattClient(
+            context = this,
+            bluetoothManager = btManager,
+            relayEngine = relayEngine,
+            peerRegistry = peerRegistry,
+            onPeerUpdated = { notifyUi() },
+            onLog = { appendLog(it) },
+        )
+
+        appendLog("Service initialized: user_id=${ownUserId.toHex()} (${identityStore.getDisplayName()})")
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForegroundCompat()
+        if (!isTransportRunning) {
+            startBleTransport()
+        }
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder = binder
+
+    override fun onDestroy() {
+        stopBleTransport()
+        gattClient?.shutdown()
+        workerExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    fun addListener(listener: LinkUpUiListener) {
+        listeners.addIfAbsent(listener)
+    }
+
+    fun removeListener(listener: LinkUpUiListener) {
+        listeners.remove(listener)
+    }
+
+    fun startBleTransport(): Boolean {
+        if (!BlePermissions.hasAllBlePermissions(this)) {
+            appendLog("Cannot start BLE: missing runtime permissions")
+            return false
+        }
+        startForegroundCompat()
+        val srvOk = gattServer?.start() ?: false
+        val cliOk = gattClient?.startScanning() ?: false
+        isTransportRunning = srvOk || cliOk
+        notifyUi()
+        return isTransportRunning
+    }
+
+    fun stopBleTransport() {
+        gattClient?.stopScanning()
+        gattServer?.stop()
+        isTransportRunning = false
+        appendLog("BLE transport stopped")
+        notifyUi()
+    }
+
+    fun ownPairQrUri(): String =
+        QrPayloadCodec.encodeFriendPair(ownUserId, identityStore.getDisplayName())
+
+    fun updateDisplayName(name: String) {
+        val clean = identityStore.setDisplayName(name)
+        appendLog("Display name updated: $clean")
+        notifyUi()
+    }
+
+    fun importQrUri(uri: String): String {
+        return when (val res = QrPayloadCodec.parse(uri)) {
+            is QrParseResult.Error -> {
+                appendLog("QR reject: ${res.message}")
+                "Error: ${res.message}"
+            }
+            is QrParseResult.Ok -> when (val p = res.payload) {
+                is QrPayload.FriendPair -> {
+                    peerRegistry.pairFriend(p.userId, p.displayName)
+                    appendLog("Paired friend: ${p.displayName} (${p.userId.toHex()})")
+                    notifyUi()
+                    "Paired ${p.displayName} (${p.userId.shortHex()})"
+                }
+                is QrPayload.OrgKey -> {
+                    val ok = orgKeyStore.addOrReplace(OrganizerKey(p.keyId, p.publicKey, p.label))
+                    val msg = if (ok) "Added organizer key #${p.keyId} (${p.label})" else "Key store full (max 8)"
+                    appendLog(msg)
+                    notifyUi()
+                    msg
+                }
+            }
+        }
+    }
+
+    fun pairFriendHex(userIdHex: String, name: String): String {
+        val uid = runCatching { Bytes8.fromHex(userIdHex.trim().lowercase(Locale.US)) }.getOrNull()
+            ?: return "Invalid 16-char hex user_id"
+        if (!uid.isValidUserId()) return "Reserved user_id rejected"
+        peerRegistry.pairFriend(uid, name.trim().ifBlank { uid.shortHex() })
+        appendLog("Paired friend: $name (${uid.toHex()})")
+        notifyUi()
+        return "Paired ${uid.shortHex()}"
+    }
+
+    fun sendMessage(dstUserId: Bytes8, text: String): LinkUpFrame {
+        val frame = relayEngine.originateMessage(dstUserId = dstUserId, text = text, needsReceipt = true)
+        val dstLabel = peerRegistry.resolveDisplayName(dstUserId) ?: dstUserId.shortHex()
+        synchronized(messagesLock) {
+            deliveredMessages.add(
+                DeliveredMessageItem(
+                    msgId = frame.msgId,
+                    text = text,
+                    hopTraceDisplay = "me \u2192 $dstLabel",
+                    timestampMs = System.currentTimeMillis(),
+                    isOutgoing = true,
+                )
+            )
+        }
+        notifyUi()
+        return frame
+    }
+
+    /** Demo helper: signs and injects a test organizer alert using RFC 8032 test key_id=1 (§7.2). */
+    fun sendTestOrganizerAlert(alertText: String): LinkUpFrame {
+        val testSeed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60".hexToBytes()
+        val frame = relayEngine.originateSignedBroadcast(
+            keyId = 1,
+            seed32 = testSeed,
+            kind = BcastKind.ALERT,
+            bodyUtf8 = alertText,
+        )
+        notifyUi()
+        return frame
+    }
+
+    fun setDemoBlockedPeer(userId: Bytes8, blocked: Boolean) {
+        peerRegistry.setBlocked(userId, blocked)
+        appendLog("Demo obstacle ${if (blocked) "ENABLED" else "DISABLED"} for peer ${userId.shortHex()}")
+        notifyUi()
+    }
+
+    fun getMessagesSnapshot(): List<DeliveredMessageItem> = synchronized(messagesLock) {
+        deliveredMessages.toList()
+    }
+
+    fun getBroadcastsSnapshot(): List<DeliveredBroadcastItem> = synchronized(messagesLock) {
+        deliveredBroadcasts.toList()
+    }
+
+    fun getLogsSnapshot(): List<String> = synchronized(messagesLock) {
+        transportLogs.toList()
+    }
+
+    private fun handleIncomingFrame(fromAddress: String, frameBytes: ByteArray) {
+        // Optional Demo Obstacle Filter for 2m judging table A -> B -> C proof
+        val senderPeerId = peerRegistry.userIdForAddress(fromAddress)
+        if (senderPeerId != null && peerRegistry.isBlocked(senderPeerId)) {
+            appendLog("Demo obstacle dropped direct RX from ${senderPeerId.shortHex()}")
+            return
+        }
+
+        val outcome = relayEngine.onReceiveRaw(frameBytes)
+        when (outcome) {
+            is ReceiveOutcome.Drop -> {
+                appendLog("RX DROP (${outcome.wireLabel}) from $fromAddress (${frameBytes.size} B)")
+            }
+            is ReceiveOutcome.Relay -> {
+                val f = outcome.relayedFrame
+                appendLog("RX RELAY msg=${f.msgId.shortHex()} type=${f.type} hop=${f.hopCount}/${f.maxHops}")
+            }
+            is ReceiveOutcome.Deliver -> {
+                appendLog("RX DELIVER msg=${outcome.frame.msgId.shortHex()} type=${outcome.frame.type}")
+            }
+            is ReceiveOutcome.DeliverAndRelay -> {
+                val f = outcome.relayedFrame
+                appendLog("RX DELIVER+RELAY msg=${f.msgId.shortHex()} hop=${f.hopCount}/${f.maxHops}")
+            }
+        }
+        notifyUi()
+    }
+
+    private fun loadPreloadedOrgKeys(): OrgKeyStore {
+        return try {
+            val json = assets.open("org_keys.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            OrgKeyStore.fromJson(json)
+        } catch (e: Exception) {
+            appendLog("Failed reading org_keys.json: ${e.message}")
+            OrgKeyStore()
+        }
+    }
+
+    private fun startForegroundCompat() {
+        val notification = Notification.Builder(this, CHANNEL_TRANSPORT)
+            .setContentTitle("LinkUp Offline BLE Active")
+            .setContentText("ID ${ownUserId.shortHex()} · 0 internet · 1-2 hop relay ready")
+            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setOngoing(true)
+            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID_FOREGROUND,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID_FOREGROUND, notification)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun postOfflineOrganizerNotification(label: String, body: String, hops: Int) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val note = Notification.Builder(this, CHANNEL_ORGANIZER)
+            .setContentTitle("\u2713 Verified Organizer ($label)")
+            .setContentText("$body · $hops hop(s) · 0 internet")
+            .setStyle(Notification.BigTextStyle().bigText("$body\nVerified Ed25519 · $hops hop(s) · 0 internet"))
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(alertNotificationId.getAndIncrement(), note)
+    }
+
+    private fun createNotificationChannels() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val transportChannel = NotificationChannel(
+            CHANNEL_TRANSPORT,
+            "LinkUp BLE Transport",
+            NotificationManager.IMPORTANCE_LOW,
+        )
+        val orgChannel = NotificationChannel(
+            CHANNEL_ORGANIZER,
+            "Verified Organizer Alerts",
+            NotificationManager.IMPORTANCE_HIGH,
+        )
+        nm.createNotificationChannel(transportChannel)
+        nm.createNotificationChannel(orgChannel)
+    }
+
+    private fun appendLog(line: String) {
+        val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        synchronized(messagesLock) {
+            if (transportLogs.size >= 120) transportLogs.removeFirst()
+            transportLogs.addLast("[$ts] $line")
+        }
+        notifyUi()
+    }
+
+    private fun notifyUi() {
+        for (l in listeners) {
+            l.onStateChanged()
+        }
+    }
+
+    companion object {
+        private const val CHANNEL_TRANSPORT = "linkup_ble_transport"
+        private const val CHANNEL_ORGANIZER = "linkup_organizer_alerts"
+        private const val NOTIFICATION_ID_FOREGROUND = 1001
+    }
+}
