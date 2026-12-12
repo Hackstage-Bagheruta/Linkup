@@ -382,4 +382,15 @@ final class Radar3VectorTests: XCTestCase {
         // max_hops = 0: never offered to anyone but the destination.
         XCTAssertTrue(relay.eligibleFrames(for: Data(hexString: "c3c3c3c3c3c3c3c3")!, now: UInt64(now + 5)).isEmpty)
     }
+
+    func testBackgroundLocationWindowGate() {
+        let w = Radar3.backgroundLocationWindow
+        XCTAssertTrue(w(true, true, [nil, 12]))
+        XCTAssertTrue(w(true, true, [60]))
+        XCTAssertFalse(w(true, true, [60.5]), "friend last seen > 60 s ago")
+        XCTAssertFalse(w(true, true, [nil]), "no friend seen")
+        XCTAssertFalse(w(true, true, []), "no keyed friend")
+        XCTAssertFalse(w(false, true, [1]), "sharing OFF")
+        XCTAssertFalse(w(true, false, [1]), "no Always grant")
+    }
 }

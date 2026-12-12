@@ -102,6 +102,14 @@ Vectors: `quantize`.
   (`authorizationStatus == .authorizedAlways`); the app never requests "Always" automatically. The prompt text in §3
   and Settings explain that background sharing needs "Always" in iOS Settings. Without it, a backgrounded iPhone
   sends nothing (`reason: background`); its friends keep its last fix for 45 s.
+- **iOS background location window (human-lead decision, r4):** the app declares `UIBackgroundModes: location` and
+  `NSLocationAlwaysAndWhenInUseUsageDescription` ("…so friends nearby can find you on the radar while LinkUp is in
+  the background"). Background location updates run **only while all of these hold**: sharing toggle ON, "Always"
+  already granted, and at least one keyed friend seen over BLE ≤ 60 s ago (iOS `Radar3.backgroundLocationWindow`). Inside the
+  window: `allowsBackgroundLocationUpdates = true`, `showsBackgroundLocationIndicator = true`,
+  `kCLLocationAccuracyNearestTenMeters`, `distanceFilter` 5 m. Outside it: `allowsBackgroundLocationUpdates = false`
+  and, in the background, location updates are stopped (no permanent background GPS). Re-evaluated on every tick,
+  on app foreground/background, and on toggle change.
 - **Android:** the BLE foreground service is already running, so proximity sending continues in the background with
   `ACCESS_FINE_LOCATION` (and `ACCESS_BACKGROUND_LOCATION` only if the app already has it; never requested for this).
 
@@ -310,6 +318,8 @@ Per friend per tick. Reference: `netDecision`; vectors: `decision`.
 
 ## Changelog
 
+- 2026-12-12 r4: §3.1 iOS background location window (`UIBackgroundModes: location`, gated; human-lead
+  decision via alex-claude). No wire change.
 - 2026-12-12 r3: #4230 SPEC_CHANGE automatic proximity trigger (nearby = seen ≤ 60 s, 30 s cadence radar closed,
   5 s radar open / FLAG_REQ), background rules §3.1, receiver TTL 45 s, stop window 45 s, toggle renamed.
 - 2026-12-12 r2: review fixes #4213 (foreground-only NET, NET FLAG_STOP 120 s, last_net_mid, NET local rx age).

@@ -23,22 +23,80 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
         manager.distanceFilter = 5
     }
 
+    private var running = false
+    private var locationRunning = false
+    private var headingRunning = false
+    /// RADAR-3 §3.1: true only inside the background location window.
+    private(set) var backgroundWindowOpen = false
+
     func start() {
+        guard !running else { return }
+        running = true
         if manager.authorizationStatus == .notDetermined {
             manager.requestWhenInUseAuthorization()
         }
-        if CLLocationManager.headingAvailable() {
-            manager.startUpdatingHeading()
-        }
+        startHeading()
         // CAL-3: with When-In-Use permission, fixes place the phone inside a stage polygon. No permission →
         // no fixes → crowd shown as "Near you" without a stage. LOW-6: the Report button and the 50 m prompt
         // need fixes too, also on devices without a compass (so location no longer waits for heading).
-        manager.startUpdatingLocation()
+        startLocation()
     }
 
     func stop() {
+        running = false
+        setBackgroundWindow(false, inForeground: true)
         manager.stopUpdatingHeading()
+        headingRunning = false
         manager.stopUpdatingLocation()
+        locationRunning = false
+    }
+
+    /// RADAR-3 §3.1 (human-lead decision): background GPS only inside the window (sharing ON + "Always" +
+    /// a keyed friend seen ≤ 60 s). `allowsBackgroundLocationUpdates` is true only inside it, so the app keeps
+    /// receiving fixes when it goes to the background; outside it, background updates are stopped.
+    /// Never requests "Always".
+    func setBackgroundWindow(_ open: Bool, inForeground: Bool) {
+        let allowed = open && hasAlwaysAuthorization
+        if allowed != backgroundWindowOpen {
+            backgroundWindowOpen = allowed
+            if allowed {
+                manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+                manager.distanceFilter = 5
+                manager.pausesLocationUpdatesAutomatically = false
+                manager.showsBackgroundLocationIndicator = true
+                manager.allowsBackgroundLocationUpdates = true
+            } else {
+                manager.allowsBackgroundLocationUpdates = false
+                manager.showsBackgroundLocationIndicator = false
+                manager.pausesLocationUpdatesAutomatically = true
+            }
+        }
+        guard running else { return }
+        if inForeground {
+            startHeading()
+            startLocation()
+        } else {
+            // No compass in the background; GPS only inside the window.
+            if headingRunning { manager.stopUpdatingHeading(); headingRunning = false }
+            if allowed {
+                startLocation()
+            } else if locationRunning {
+                manager.stopUpdatingLocation()
+                locationRunning = false
+            }
+        }
+    }
+
+    private func startHeading() {
+        guard !headingRunning, CLLocationManager.headingAvailable() else { return }
+        manager.startUpdatingHeading()
+        headingRunning = true
+    }
+
+    private func startLocation() {
+        guard !locationRunning else { return }
+        manager.startUpdatingLocation()
+        locationRunning = true
     }
 
     /// RADAR-3 §3.1: proximity sharing in the background only with an existing "Always" grant (never requested).
@@ -205,6 +263,7 @@ final class AppState: ObservableObject {
             userDefaults.set(shareLocationNearby, forKey: DefaultsKey.shareLocationNearby)
             if oldValue && !shareLocationNearby { sendRadar3Stops() }
             if !oldValue && shareLocationNearby { radar3Tick() }
+            refreshRadar3BackgroundLocation()
         }
     }
     /// RADAR-3 §3: one-time prompt the first time the radar opens with sharing OFF and a keyed friend.
@@ -593,6 +652,7 @@ final class AppState: ObservableObject {
         // iOS only delivers scan results for service-UUID scans in the background (LOW-9).
         bleManager.setBackgroundScanMode(!active)
         if active { refreshAnnouncementNotificationStatus() }
+        refreshRadar3BackgroundLocation()
     }
 
     /// The scene phase is not reported on a background relaunch, so the app state is checked as well.
@@ -860,6 +920,18 @@ final class AppState: ObservableObject {
             originateLoc(frame)
         }
         refreshRadar3Sources(now: now)
+        refreshRadar3BackgroundLocation(now: now)
+    }
+
+    /// RADAR-3 §3.1: opens / closes the iOS background location window (no permanent background GPS).
+    private func refreshRadar3BackgroundLocation(now: Date = Date()) {
+        let open = Radar3.backgroundLocationWindow(
+            sharingEnabled: shareLocationNearby,
+            alwaysGranted: headingMonitor.hasAlwaysAuthorization,
+            keyedFriendSeenAgo: pairedFriends.filter { $0.x25519PublicKey != nil }.map { radar3SeenAgo($0.id, now: now) }
+        )
+        // Only a real background state stops GPS (a brief `.inactive`, e.g. a pulled-down banner, does not).
+        headingMonitor.setBackgroundWindow(open, inForeground: UIApplication.shared.applicationState != .background)
     }
 
     private func originateLoc(_ frame: LinkUpFrame) {

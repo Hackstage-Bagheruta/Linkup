@@ -273,4 +273,17 @@ public enum Radar3 {
         let d = rssiDistanceMeters.flatMap { $0.isFinite ? max(0, $0) : nil } ?? 0
         return Selection(kind: .rssi, source: .rssiOnly(distanceMeters: d), ageSec: nil)
     }
+
+    // MARK: - iOS background location window (§3.1, human-lead decision)
+
+    /// Background GPS runs only while ALL hold: sharing ON, "Always" already granted, and at least one keyed
+    /// friend seen over BLE ≤ `proximityWindowSec` ago. Outside this window there is no background GPS at all.
+    public static func backgroundLocationWindow(
+        sharingEnabled: Bool,
+        alwaysGranted: Bool,
+        keyedFriendSeenAgo: [Double?]
+    ) -> Bool {
+        guard sharingEnabled, alwaysGranted else { return false }
+        return keyedFriendSeenAgo.contains { ($0 ?? .infinity) <= proximityWindowSec }
+    }
 }
