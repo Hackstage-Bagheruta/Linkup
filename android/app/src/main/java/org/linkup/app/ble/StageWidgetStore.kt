@@ -4,15 +4,19 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.StageUpdateParser
+import org.linkup.app.signal.CrowdCalibration
 import org.linkup.app.signal.CrowdLevel
+import org.linkup.app.signal.PeopleEstimate
 import org.linkup.app.signal.StageCrowdAggregator
+import org.linkup.app.signal.WindowedStageCrowdAggregator
 
 /**
  * Offline Attendee Widget & Stage Card store:
  * - Cold-starts from bundled assets/widget-seed.json (TEST_MATRIX F5-01)
  * - Merges signed STAGE_UPDATE BCASTs using newest created_at per stage (F5-02)
  * - Isolates stages & preserves optional fields gracefully (F5-03)
- * - Keeps on-device HyperLogLog passive count NEXT TO organizer crowd 0..4 (F3-05, never overwrites)
+ * - Keeps on-device time-windowed HyperLogLog passive count (CAL-1: 8x15s ring + people range)
+ *   NEXT TO organizer crowd 0..4 (F3-05, never overwrites)
  */
 data class StageCardState(
     val stage: String,
@@ -23,10 +27,20 @@ data class StageCardState(
     val createdAt: Long = 0L,
     val localHllCount: Int = 0,
     val localHllLevel: CrowdLevel = CrowdLevel.LOW,
+    val peopleEstimate: PeopleEstimate = PeopleEstimate(
+        deviceCount = 0,
+        activeForegroundSec = 0.0,
+        available = false,
+        peopleLow = null,
+        peopleMid = null,
+        peopleHigh = null,
+        displayText = CrowdCalibration.UNAVAILABLE_LABEL,
+    ),
 )
 
 class StageWidgetStore(
     val crowdAggregator: StageCrowdAggregator = StageCrowdAggregator(),
+    val windowedAggregator: WindowedStageCrowdAggregator = WindowedStageCrowdAggregator(),
 ) {
     private val stages = LinkedHashMap<String, StageCardState>()
 
@@ -73,22 +87,34 @@ class StageWidgetStore(
     }
 
     @Synchronized
-    fun observePassiveDevice(stageName: String, bleAddress: String) {
+    fun setForegroundScanning(active: Boolean, nowSec: Double = System.currentTimeMillis() / 1000.0) {
+        windowedAggregator.setForegroundScanning(active, nowSec)
+    }
+
+    @Synchronized
+    fun observePassiveDevice(
+        stageName: String,
+        bleAddress: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ) {
         crowdAggregator.observe(stageName, bleAddress)
+        windowedAggregator.observe(stageName, bleAddress, nowSec)
     }
 
     @Synchronized
     fun resetPassiveCrowd() {
         crowdAggregator.resetAll()
+        windowedAggregator.resetAll()
     }
 
     @Synchronized
-    fun snapshot(): List<StageCardState> {
+    fun snapshot(nowSec: Long = System.currentTimeMillis() / 1000L): List<StageCardState> {
         return stages.values.map { card ->
-            val est = crowdAggregator.estimateStage(card.stage)
+            val (est, people) = windowedAggregator.estimateStage(card.stage, nowSec)
             card.copy(
                 localHllCount = est.estimatedCount,
                 localHllLevel = est.crowdLevel,
+                peopleEstimate = people,
             )
         }
     }
@@ -97,9 +123,9 @@ class StageWidgetStore(
     fun stageNames(): List<String> = stages.keys.toList()
 
     @Synchronized
-    fun toWidgetSummaryJson(): String {
+    fun toWidgetSummaryJson(nowSec: Long = System.currentTimeMillis() / 1000L): String {
         val arr = JSONArray()
-        for (card in snapshot()) {
+        for (card in snapshot(nowSec)) {
             val o = JSONObject()
             o.put("stage", card.stage)
             o.put("act", card.act)
@@ -108,6 +134,7 @@ class StageWidgetStore(
             if (card.organizerCrowd != null) o.put("crowd", card.organizerCrowd)
             o.put("hll_count", card.localHllCount)
             o.put("hll_level", card.localHllLevel.name)
+            o.put("people_range", card.peopleEstimate.displayText)
             arr.put(o)
         }
         return JSONObject().put("stages", arr).toString()

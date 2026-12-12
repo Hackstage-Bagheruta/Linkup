@@ -201,6 +201,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var logsView: TextView
 
     // Conversation navigation & full-page view state managed by conversationNav
+    private var activityStarted: Boolean = false
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -208,6 +209,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             bleService = svc
             bound = true
             svc.addListener(this@MainActivity)
+            svc.setAppForeground(activityStarted)
             renderState()
             if (pendingOpenAnnouncements) {
                 pendingOpenAnnouncements = false
@@ -261,6 +263,8 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     override fun onStart() {
         super.onStart()
+        activityStarted = true
+        bleService?.setAppForeground(true)
         festivalMapView?.let {
             if (!mapLifecycleStarted) {
                 it.onStart()
@@ -293,6 +297,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     override fun onStop() {
+        activityStarted = false
+        bleService?.setAppForeground(false)
         festivalMapView?.let {
             if (mapLifecycleStarted) {
                 it.onStop()
@@ -835,9 +841,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             bleStatusPill.background = rounded(withAlpha(orange, 0.16f), 20)
         }
 
-        val totalCrowd = svc.crowdTotalEstimate()
-        nearbyHllPill.text = "~${totalCrowd.estimatedCount} nearby"
-        stagesHllHeaderChip.text = "Passive HLL: ~${totalCrowd.estimatedCount}"
+        val peopleCrowd = svc.crowdPeopleEstimate()
+        nearbyHllPill.text = peopleCrowd.displayText
+        stagesHllHeaderChip.text = peopleCrowd.displayText
 
         val ownName = svc.identityStore.getDisplayName()
         meNameView.text = "Me: $ownName"
@@ -1282,7 +1288,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         bottomRow.addView(meterRow)
 
         bottomRow.addView(TextView(this).apply {
-            text = "~${card.localHllCount} HLL"
+            text = card.peopleEstimate.displayText
             setTextColor(accent)
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
@@ -1802,7 +1808,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         stagesHllHeaderChip = TextView(this@MainActivity).apply {
-            text = "Passive HLL: ~0"
+            text = "\u2014"
             setTextColor(accent)
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
