@@ -15,9 +15,11 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
@@ -41,8 +43,11 @@ import android.widget.Toast
 import org.linkup.app.ble.BlePermissions
 import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpUiListener
+import org.linkup.app.ble.FirstRunSequencer
+import org.linkup.app.ble.FirstRunStep
 import org.linkup.app.ble.MessageDeliveryStatus
 import org.linkup.app.ble.MessageStatusMachine
+import org.linkup.app.ble.NotificationPolicy
 import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.ble.StageCardState
 import org.linkup.app.debug.DeveloperTools
@@ -78,6 +83,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var stagesMapMode = false
     private var currentHeadingDeg = 0.0
     private var notificationsAskedOnce = false
+    private var notifExplainerShowing = false
+    private var bluetoothRequestedThisSession = false
     private var lastQrUriRendered: String? = null
     private var lastQrStatus: String = ""
     private var lastQrStatusIsError: Boolean = false
@@ -145,6 +152,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var radarPeersContainer: LinearLayout
 
     // Tab 1: Conversations
+    private lateinit var notificationsOffBanner: LinearLayout
     private lateinit var pairedFriendsCard: LinearLayout
     private lateinit var messagesEmptyCard: LinearLayout
     private lateinit var noConversationsCard: LinearLayout
@@ -210,6 +218,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 pendingOpenAnnouncements = false
                 openAnnouncementsFromNotification()
             }
+            svc.setActiveChatPeer(conversationNav.openPeerId())
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -254,6 +263,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         val intent = Intent(this, LinkUpBleService::class.java)
         bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        advanceFirstRun()
     }
 
     override fun onStart() {
@@ -278,9 +288,11 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
         }
         renderState()
+        bleService?.setActiveChatPeer(conversationNav.openPeerId())
     }
 
     override fun onPause() {
+        bleService?.setActiveChatPeer(null)
         compassTracker.stop()
         festivalMapView?.let {
             if (mapLifecycleResumed) {
@@ -377,24 +389,92 @@ class MainActivity : Activity(), LinkUpUiListener {
         super.onDestroy()
     }
 
+    private fun isPostNotificationsGranted(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasPromptedNotificationsOnce(): Boolean =
+        getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_NOTIF_PROMPTED_ONCE, false)
+
+    private fun markNotificationsPromptedOnce() {
+        getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_NOTIF_PROMPTED_ONCE, true)
+            .apply()
+    }
+
+    /** Until LOW-8 (username onboarding) lands on main, USERNAME counts as done once a display name is stored. */
+    private fun hasStoredUsername(): Boolean =
+        !getSharedPreferences("linkup_identity", Context.MODE_PRIVATE).getString("display_name", null).isNullOrBlank()
+
+    private fun areAppNotificationsEnabled(): Boolean =
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
+
+    /**
+     * NOTIF-1 first-run sequencer: username -> notifications card -> POST_NOTIFICATIONS -> Bluetooth.
+     * Each step starts only after the previous one finished, so prompts never overlap.
+     */
+    private fun advanceFirstRun() {
+        if (notifExplainerShowing) return
+        val step = FirstRunSequencer.nextStep(
+            hasUsername = hasStoredUsername(),
+            sdkInt = Build.VERSION.SDK_INT,
+            isNotificationPermissionGranted = isPostNotificationsGranted(),
+            notificationsAlreadyPrompted = hasPromptedNotificationsOnce(),
+            hasBluetoothPermissions = BlePermissions.hasAllBlePermissions(this),
+            bluetoothRequestedThisSession = bluetoothRequestedThisSession,
+        )
+        when (step) {
+            FirstRunStep.USERNAME -> Unit // username onboarding (LOW-8) calls advanceFirstRun() after save
+            FirstRunStep.NOTIFICATIONS -> showFirstLaunchNotificationExplainer()
+            FirstRunStep.BLUETOOTH -> {
+                bluetoothRequestedThisSession = true
+                startBleService()
+            }
+            FirstRunStep.DONE -> Unit
+        }
+    }
+
+    private fun showFirstLaunchNotificationExplainer() {
+        if (notifExplainerShowing) return
+        notifExplainerShowing = true
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle("Stay in the loop")
+            .setMessage(
+                "Get notified when friends message you \u2014 even without signal.\n\n" +
+                    "Works while the app is closed as long as Bluetooth is active (not after Force stop)."
+            )
+            .setCancelable(false)
+            .setPositiveButton("Allow notifications") { _, _ ->
+                notifExplainerShowing = false
+                markNotificationsPromptedOnce()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF_PERM)
+                } else {
+                    advanceFirstRun()
+                }
+            }
+            .setNegativeButton("Not now") { _, _ ->
+                notifExplainerShowing = false
+                markNotificationsPromptedOnce()
+                renderState()
+                advanceFirstRun()
+            }
+            .show()
+    }
+
+    private fun openAppNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        runCatching { startActivity(intent) }
+    }
+
     private fun startBleService() {
         val missingBle = BlePermissions.missingBlePermissions(this)
         if (missingBle.isNotEmpty()) {
-            val ask = if (!notificationsAskedOnce) {
-                notificationsAskedOnce = true
-                BlePermissions.missingPermissions(this, includeOptionalNotifications = true)
-            } else {
-                missingBle
-            }
-            requestPermissions(ask.toTypedArray(), REQ_BLE_PERMS)
+            requestPermissions(missingBle.toTypedArray(), REQ_BLE_PERMS)
             return
-        }
-        if (!notificationsAskedOnce) {
-            notificationsAskedOnce = true
-            val missingOpt = BlePermissions.missingPermissions(this, includeOptionalNotifications = true)
-            if (missingOpt.isNotEmpty()) {
-                requestPermissions(missingOpt.toTypedArray(), REQ_BLE_PERMS)
-            }
         }
         val intent = Intent(this, LinkUpBleService::class.java)
         startForegroundService(intent)
@@ -412,6 +492,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             val intent = Intent(this, LinkUpBleService::class.java)
             startForegroundService(intent)
             bleService?.startBleTransport()
+        } else if (requestCode == REQ_NOTIF_PERM) {
+            // Notifications step finished (granted or denied) -> continue with Bluetooth.
+            advanceFirstRun()
         } else if (requestCode == FestivalMapView.REQ_CODE_MAP_LOCATION &&
             grantResults.isNotEmpty() &&
             grantResults[0] == PackageManager.PERMISSION_GRANTED
@@ -893,6 +976,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         // Tab 2: Stages & Alerts
         renderStagesTab(svc)
 
+
         val pairUri = svc.ownPairQrUri()
         qrUriView.text = pairUri
         qrUriView.visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
@@ -1026,6 +1110,18 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     private fun renderMessagesTab(svc: LinkUpBleService, pairedLive: List<PeerSnapshot>) {
+        notificationsOffBanner.visibility = if (
+            NotificationPolicy.shouldShowNotificationsOffBanner(
+                sdkInt = Build.VERSION.SDK_INT,
+                isPermissionGranted = isPostNotificationsGranted(),
+                isMuted = svc.isNotificationsMuted(),
+                areNotificationsEnabled = areAppNotificationsEnabled(),
+            )
+        ) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
         pairedFriendsCard.removeAllViews()
         friendsWithoutMsgsCard.removeAllViews()
         val partitioned = svc.getPartitionedConversations()
@@ -1687,6 +1783,41 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         addView(sectionLabel(ConversationNavController.SECTION_LABEL_RECENT_CONVERSATIONS))
 
+        notificationsOffBanner = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(surface, 14, withAlpha(red, 0.45f))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(10) }
+            setOnClickListener {
+                val svc = bleService
+                if (svc != null && svc.isNotificationsMuted()) {
+                    svc.setNotificationsMuted(false)
+                }
+                if (!isPostNotificationsGranted()) {
+                    openAppNotificationSettings()
+                }
+                renderState()
+            }
+        }
+        notificationsOffBanner.addView(TextView(this@MainActivity).apply {
+            text = "Notifications are off \u00B7 Turn on"
+            setTextColor(red)
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        notificationsOffBanner.addView(TextView(this@MainActivity).apply {
+            text = "\u203A"
+            setTextColor(red)
+            textSize = 18f
+        })
+        addView(notificationsOffBanner)
+
         // Empty state card matching iOS MessagesView
         messagesEmptyCard = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
@@ -1864,6 +1995,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             setPadding(dp(4), dp(8), dp(4), dp(14))
         })
     }
+
 
     private fun openAnnouncementsFromNotification() {
         selectTab(2)
@@ -2211,6 +2343,25 @@ class MainActivity : Activity(), LinkUpUiListener {
         showSheet(ReleaseWording.PAIR_SHEET_TITLE, pairingSheetView)
     }
 
+    private fun openBatteryOptimizationSettings() {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+            val direct = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            val appDetails = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null),
+            )
+            val chosen = if (direct.resolveActivity(packageManager) != null) direct else appDetails
+            runCatching { startActivity(chosen) }
+        } else {
+            Toast.makeText(
+                this,
+                "Battery optimization already unrestricted for LinkUp.",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
     private fun showSheet(title: String, panel: View) {
         (panel.parent as? ViewGroup)?.removeView(panel)
         val scroll = ScrollView(this).apply {
@@ -2432,6 +2583,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         val currentScrollY = if (activeTab == ConversationNavController.TAB_CONVERSATIONS) mainScrollView.scrollY else 0
         conversationNav.openConversation(recipient, friendName, currentScrollY)
+        bleService?.setActiveChatPeer(recipient)
         activeTab = ConversationNavController.TAB_CONVERSATIONS
         lastRenderedConversationKey = null
         lastRenderedConversationMsgCount = -1
@@ -2454,6 +2606,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun closeConversationPage() {
         val closed = conversationNav.closeConversation()
         if (!closed.wasOpen) return
+        bleService?.setActiveChatPeer(null)
         lastRenderedConversationKey = null
         lastRenderedConversationMsgCount = -1
         activeTab = ConversationNavController.TAB_CONVERSATIONS
@@ -2836,6 +2989,60 @@ class MainActivity : Activity(), LinkUpUiListener {
             })
         }
 
+        // Offline Notifications & Background Battery Optimization (LOW-9)
+        panel.addView(sectionLabel("Notifications & Background"))
+        val notifRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        lateinit var hidePreviewBtn: Button
+        hidePreviewBtn = pillButton(
+            if (svc?.isHideNotificationPreview() == true) "Hide Previews: ON" else "Hide Previews: OFF",
+            primary = false,
+        ) {
+            val s = bleService ?: return@pillButton
+            val next = !s.isHideNotificationPreview()
+            s.setHideNotificationPreview(next)
+            hidePreviewBtn.text = if (next) "Hide Previews: ON" else "Hide Previews: OFF"
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        }
+        lateinit var muteNotifBtn: Button
+        muteNotifBtn = pillButton(
+            if (svc?.isNotificationsMuted() == true) "Mute Alerts: ON" else "Mute Alerts: OFF",
+            primary = false,
+        ) {
+            val s = bleService ?: return@pillButton
+            val next = !s.isNotificationsMuted()
+            s.setNotificationsMuted(next)
+            muteNotifBtn.text = if (next) "Mute Alerts: ON" else "Mute Alerts: OFF"
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        notifRow.addView(hidePreviewBtn)
+        notifRow.addView(muteNotifBtn)
+        panel.addView(notifRow)
+
+        panel.addView(pillButton("Disable Battery Optimization", primary = false) {
+            openBatteryOptimizationSettings()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(4) }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Samsung/Android may sleep background apps; set LinkUp battery to Unrestricted so messages arrive when closed."
+            setTextColor(secondary)
+            textSize = 11f
+            setPadding(dp(4), 0, dp(4), dp(12))
+        })
+
         showSheet(ReleaseWording.SETTINGS_TITLE, panel)
     }
 
@@ -3076,6 +3283,9 @@ class MainActivity : Activity(), LinkUpUiListener {
     companion object {
         private const val REQ_BLE_PERMS = 101
         private const val REQ_QR_SCAN = 102
+        private const val REQ_NOTIF_PERM = 103
+        private const val NOTIF_PREFS_NAME = "linkup_notification_prefs"
+        private const val KEY_NOTIF_PROMPTED_ONCE = "notif_prompted_once"
         const val EXTRA_OPEN_ANNOUNCEMENTS = "org.linkup.app.OPEN_ANNOUNCEMENTS"
         const val EXTRA_OPEN_CONVERSATION_PEER_HEX = "org.linkup.app.EXTRA_OPEN_CONVERSATION_PEER_HEX"
         const val EXTRA_OPEN_CONVERSATION_NAME = "org.linkup.app.EXTRA_OPEN_CONVERSATION_NAME"

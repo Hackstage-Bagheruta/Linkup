@@ -196,6 +196,8 @@ class LinkUpBleService : Service() {
     private val deliveredBroadcasts = ArrayList<DeliveredBroadcastItem>()
     private val readBroadcastIds = HashSet<Bytes8>()
     private var unlockedOrganizerSigningKey: Pair<Int, ByteArray>? = null
+    @Volatile
+    private var activeChatPeerId: Bytes8? = null
     private val transportLogs = ArrayDeque<String>()
 
     override fun onCreate() {
@@ -239,7 +241,18 @@ class LinkUpBleService : Service() {
                             peerUserId = frame.srcId,
                         )
                     )
-                    appendLog("RX MSG DELIVERED [$trace]: \"$text\"")
+                    appendLog("RX MSG DELIVERED msg=${frame.msgId.shortHex()} from=${frame.srcId.shortHex()} hop=${frame.hopCount}")
+                    if (NotificationPolicy.shouldNotifyIncomingMessage(
+                            senderId = frame.srcId,
+                            ownUserId = ownUserId,
+                            activeChatPeerId = activeChatPeerId,
+                            isMuted = isNotificationsMuted(),
+                            isDuplicate = false,
+                            isPaired = peerRegistry.isPaired(frame.srcId),
+                        )
+                    ) {
+                        postOfflineMessageNotification(frame.srcId, text)
+                    }
                 }
 
                 override fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean) {
@@ -270,14 +283,16 @@ class LinkUpBleService : Service() {
                             )
                         )
                     }
-                    appendLog("RX VERIFIED BCAST (${key.label}) [$trace]: $body")
+                    appendLog("RX VERIFIED BCAST (${key.label}) msg=${frame.msgId.shortHex()} hop=${frame.hopCount}")
                     if (stageUpdate != null) {
                         val applied = stageWidgetStore.applySignedStageUpdate(stageUpdate)
                         if (applied) {
                             persistAndRefreshWidget()
                         }
                     }
-                    if (kind == BcastKind.ALERT) {
+                    if (kind == BcastKind.ALERT &&
+                        NotificationPolicy.shouldNotifyBroadcast(isMuted = isNotificationsMuted(), isDuplicate = false)
+                    ) {
                         postOfflineOrganizerNotification(key.label, body, frame.hopCount)
                     }
                 }
@@ -941,6 +956,26 @@ class LinkUpBleService : Service() {
         }
     }
 
+    fun setActiveChatPeer(peerId: Bytes8?) {
+        activeChatPeerId = peerId
+    }
+
+    fun isHideNotificationPreview(): Boolean =
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_HIDE_PREVIEW, false)
+
+    fun setHideNotificationPreview(hide: Boolean) {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_HIDE_PREVIEW, hide).apply()
+        notifyUi()
+    }
+
+    fun isNotificationsMuted(): Boolean =
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_MUTED, false)
+
+    fun setNotificationsMuted(muted: Boolean) {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_MUTED, muted).apply()
+        notifyUi()
+    }
+
     private fun startForegroundCompat() {
         val notification = Notification.Builder(this, CHANNEL_TRANSPORT)
             .setContentTitle(ReleaseWording.FGS_TITLE)
@@ -965,12 +1000,47 @@ class LinkUpBleService : Service() {
     }
 
     @SuppressLint("MissingPermission")
+    private fun postOfflineMessageNotification(senderId: Bytes8, rawText: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val senderName = peerRegistry.resolveDisplayName(senderId) ?: senderId.shortHex()
+        val preview = NotificationPolicy.formatMessagePreview(rawText, isHideNotificationPreview())
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_CONVERSATION_PEER_HEX, senderId.toHex())
+            putExtra(MainActivity.EXTRA_OPEN_CONVERSATION_NAME, senderName)
+        }
+        val reqCode = senderId.toHex().hashCode()
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            reqCode,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val note = Notification.Builder(this, CHANNEL_MESSAGES)
+            .setContentTitle(senderName)
+            .setContentText(preview)
+            .setStyle(Notification.BigTextStyle().bigText(preview))
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setGroup("linkup_msg_${senderId.toHex()}")
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(alertNotificationId.getAndIncrement(), note)
+    }
+
+    @SuppressLint("MissingPermission")
     private fun postOfflineOrganizerNotification(label: String, body: String, hops: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             return
         }
+        val preview = NotificationPolicy.formatMessagePreview(body, isHideNotificationPreview())
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_OPEN_ANNOUNCEMENTS, true)
@@ -984,8 +1054,8 @@ class LinkUpBleService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val note = Notification.Builder(this, CHANNEL_ORGANIZER)
             .setContentTitle("\u2713 Announcement")
-            .setContentText("$body \u00B7 ${ReleaseWording.ANNOUNCEMENT_NOTIF_FOOTER}")
-            .setStyle(Notification.BigTextStyle().bigText("$body\n${ReleaseWording.ANNOUNCEMENT_NOTIF_FOOTER}"))
+            .setContentText("$preview \u00B7 ${ReleaseWording.ANNOUNCEMENT_NOTIF_FOOTER}")
+            .setStyle(Notification.BigTextStyle().bigText("$preview\n${ReleaseWording.ANNOUNCEMENT_NOTIF_FOOTER}"))
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
@@ -1000,12 +1070,18 @@ class LinkUpBleService : Service() {
             ReleaseWording.FGS_CHANNEL_NAME,
             NotificationManager.IMPORTANCE_LOW,
         )
+        val messagesChannel = NotificationChannel(
+            CHANNEL_MESSAGES,
+            "Messages",
+            NotificationManager.IMPORTANCE_HIGH,
+        )
         val orgChannel = NotificationChannel(
             CHANNEL_ORGANIZER,
             "Official Announcements",
             NotificationManager.IMPORTANCE_HIGH,
         )
         nm.createNotificationChannel(transportChannel)
+        nm.createNotificationChannel(messagesChannel)
         nm.createNotificationChannel(orgChannel)
     }
 
@@ -1032,8 +1108,13 @@ class LinkUpBleService : Service() {
         private const val CROWD_REFRESH_MS = 2_000L
         private const val WIDGET_RELOAD_MIN_MS = 60_000L
         private const val NEARBY_SCOPE = "nearby"
+        private const val PREFS_NAME = "linkup_notification_prefs"
+        private const val KEY_HIDE_PREVIEW = "hide_preview"
+        private const val KEY_MUTED = "muted"
         private const val CHANNEL_TRANSPORT = "linkup_ble_transport"
+        private const val CHANNEL_MESSAGES = "linkup_messages"
         private const val CHANNEL_ORGANIZER = "linkup_organizer_alerts"
         private const val NOTIFICATION_ID_FOREGROUND = 1001
+        const val EXTRA_OPEN_CHAT_PEER_HEX = "org.linkup.app.OPEN_CHAT_PEER_HEX"
     }
 }
