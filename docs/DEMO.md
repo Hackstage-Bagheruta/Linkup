@@ -48,7 +48,7 @@ Complete every box in order before stepping on stage (`TEST_MATRIX.md` §2):
 |---|---|---|
 | **T-15 min** | **Pre-Airplane-Mode Clock Sync** (while still online) | Enable Automatic Network Time on A, B, C, and Spare D. Compare wall-clock seconds side-by-side: delta **`< 5 s`** across all phones (>59× safety margin inside `±300 s` protocol skew window, `SPEC.md` §6.1, §11.3). |
 | **T-13 min** | **Strict Airplane Mode + BT ON** | Enable **Airplane Mode** on A, B, C, Spare D (Cellular OFF, Wi-Fi OFF, Mobile Data OFF). Turn **Bluetooth ON** only. Disable AirDrop, Nearby Share, and Personal Hotspot to reduce 2.4 GHz clutter. |
-| **T-11 min** | **Permissions & Foreground Screen-Awake** | Verify Android `BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`, Location, Compass, Camera; iOS Bluetooth, Location/Heading, Camera. Set **Auto-Lock = Never** (or max 30 min) and Brightness = `85–100%` on all phones. **All apps stay in foreground** (v1 discovery is foreground-only; iOS background moves UUID to Apple overflow area, `SPEC.md` §3.1). |
+| **T-11 min** | **First-Launch Username, Permissions & Foreground Screen-Awake** | Complete `LOW-8` username onboarding (`Alex` on A, `Relay-B` on B, `Mia` on C). Verify Android `BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`, Location, Camera, `POST_NOTIFICATIONS`; iOS Bluetooth, Camera, and Notifications (open **Stages → Announcements** once at T-11 min to grant notification alerts cleanly before going on stage). Set **Auto-Lock = Never** (or max 30 min) and Brightness = `85–100%` on all phones. **All apps stay in foreground** (v1 discovery is foreground-only; iOS background moves UUID to Apple overflow area, `SPEC.md` §3.1). |
 | **T-9 min** | **Identity, Organizer Key & Widget Seed Audit** | Confirm unique 8-byte `user_id` per phone (never `00..00` or `ff..ff`), clean display names (`Alex` on A, `Relay-B` on B, `Mia` on C), bundled `fixtures/widget-seed.json` (`Main Stage` / `Signal Coast` / `12 min` / `crowd 3`; `Garden Stage` / `Night Bloom` / `3 min` / `crowd 1`), and preloaded `org_keys.json` with test **`key_id = 1`**:<br>• `pk`: `d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a`<br>• `org_src_id` (`SHA-256(pk)[0..8]`): `21fe31dfa154a261` |
 | **T-7 min** | **Clean State + Android GATT 133 Smoke Check** | Run a 1-message smoke write `A (Android) ↔ C (iOS)` to confirm `LINKUP` service discovery (`6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a00`), MTU negotiation (`W = min(mtu - 3, 512)` on Android `TRANSPORT_LE`; `.withoutResponse` sizing on iOS, `SPEC.md` §3.3), and zero `GATT_ERROR (133)`. If 133 occurs: wait 10 s cooldown, or toggle **BT OFF → 5 s → BT ON** once and re-verify. |
 | **T-4 min** | **Reset Demo Queues & Calibrate Compass** | Clear dedup sets, outbound relay queues, and chat history on A, B, C. Reset A↔C pairing (keep backup pre-paired toggle armed). Confirm B is **unpaired** with both A and C. Perform a 2-second figure-8 magnetometer calibration on Phone C away from stage speakers. |
@@ -102,8 +102,8 @@ Complete every box in order before stepping on stage (`TEST_MATRIX.md` §2):
 #### Beat 2 — `0:20–0:45` (`25 s`): Offline QR Pairing (`F2`) & Unpaired Relay Proof
 - **Actions:**
   - `0:20`: Phone A displays its `linkup://pair?v=1&id=<16-hex>&n=Alex` QR code (`SPEC.md` §8.1).
-  - `0:24`: Phone C scans Phone A's QR (and A scans C, or mutual pair completes). `"Alex"` appears immediately in C's Friend List.
-  - `0:35`: Phone B Handler steps forward holding **Phone B**; Phone C Handler opens the Compose / Friend List screen to prove Phone B is **not** paired and **not** listed as a friend.
+  - `0:24`: Phone C scans Phone A's QR (and A scans C, or mutual pair completes). `"Alex"` appears immediately in C's **Conversations** tab (`Recent Conversations`).
+  - `0:35`: Phone B Handler steps forward holding **Phone B**; Phone C Handler shows the **Conversations** tab to prove Phone B is **not** paired and **not** listed as a friend.
 - **Speaker Script:**
   > "First, instant offline friend pairing. Alex on Android and Mia on iOS scan a signed-free local URI — `linkup://pair` — exchanging their 8-byte IDs with zero servers. Notice Phone B in the middle: **intentionally unpaired** — it's a complete stranger in the crowd and doesn't appear in either friend list."
 - **On-Screen Proof:** Paired friend `"Alex"` visible on C; Phone B absent from friend list / MSG recipient picker (`F2-01`, `F2-06`).
@@ -112,14 +112,15 @@ Complete every box in order before stepping on stage (`TEST_MATRIX.md` §2):
 #### Beat 3 — `0:45–1:30` (`45 s`): 1-Hop Store-and-Forward Relay `A → B → C` + Visible Hop Trace + `RECEIPT` (`F1`)
 - **Actions:**
   - `0:45`: Phone A Handler stands at Stage Left (out of C's range / ready with Faraday pouch). Phone B stands `< 1 m` from A.
-  - `0:48`: Phone A sends `MSG` to Mia (`C`): `"Meet at Main Stage!"` (`flags = NEEDS_RECEIPT`, `max_hops = 2`).
-  - `0:54`: Phone B receives the frame over `LINKUP` GATT `INBOX`, increments `hop_count` `0 → 1`, inserts its 8-byte `user_id` at offset 38 (`+8 B`), and queues it for forwarding. Phone A goes into Faraday pouch (or stays isolated at Stage Left).
+  - `0:48`: Phone A opens **Conversations → Mia** and sends `MSG`: `"Meet at Main Stage!"` (`flags = NEEDS_RECEIPT`, `max_hops = 2`). Bubble shows **`Sending…`**.
+  - `0:54`: Phone B receives the frame over `LINKUP` GATT `INBOX`, increments `hop_count` `0 → 1`, inserts its 8-byte `user_id` at offset 38 (`+8 B`), and queues it for forwarding; Phone A's bubble transitions **`Sending… → Sent`** on last-chunk hand-off (`MSG-STATUS`). Phone A goes into Faraday pouch (or stays isolated at Stage Left).
   - `1:00`: Phone B Handler **physically walks** across stage to Phone C (`< 1 m`).
   - `1:08`: Phone C receives `"Meet at Main Stage!"` within `<= 10 s`, displays the visible **Hop Trace** (`Alex → Relay-B → me` or `Alex → <4B hex> → me`), and automatically emits a `RECEIPT` (`type = 0x02`, new random `msg_id`, 8-byte payload = original `msg_id`).
-  - `1:20`: Phone B walks 2 steps back (or flashes its Relay Queue HUD) showing `RECEIPT` received and original `MSG` pruned from outbound queue.
+  - `1:20`: Phone B walks 2 steps back (or returns to A) so `RECEIPT` prunes the relay queue and transitions A's outgoing bubble to **`✓ Delivered`**.
 - **Speaker Script:**
   > "Now Alex and Mia are separated across the venue. Alex sends *'Meet at Main Stage!'* on Android. Unpaired stranger Phone B passes by, picks up the packet automatically — incrementing `hop_count` from 0 to 1 and stamping its ID in the 8-byte Hop Trace — then walks across the festival to Mia's iPhone. Boom: Mia receives the message in Airplane Mode, sees the exact path **Alex → Relay-B → me**, and her iPhone auto-emits an 8-byte delivery `RECEIPT` that prunes the relay queues. Hard-capped at **2 relays max** — so we never suffer mesh broadcast storms."
 - **On-Screen Proof:**
+  - Phone A: live `MSG-STATUS` progression **`Sending… → Sent → Delivered`** (`489508d2`).
   - Phone B: `hop_count = 1`, frame queued → then pruned on `RECEIPT`.
   - Phone C: exact UTF-8 message + visible Hop Trace `Alex → Relay-B → me`.
 - **Spec Ref:** `SPEC.md` §3.3, §4, §5.3, §6.1–§6.3, §9.1–§9.3, §9.7; `TEST_MATRIX.md` `F1-02`, `F1-04`, `F1-05`, `F1-06`.
@@ -136,10 +137,10 @@ Complete every box in order before stepping on stage (`TEST_MATRIX.md` §2):
 
 #### Beat 5 — `1:55–2:20` (`25 s`): Signed Organizer Broadcast (`F4`) + Forgery Drop Security Demo
 - **Actions:**
-  - `1:55`: Phone A Handler switches to **Organizer Console** (preloaded RFC 8032 test key `key_id = 1`, `org_src_id = 21fe31dfa154a261`).
-  - `1:58`: **Security proof first (or side-by-side):** Phone A taps **"Send Forged Broadcast"** (same `msg_id`, 1 flipped byte / invalid Ed25519 signature). Phone C's security log/toast registers `DROP: invalid Ed25519 signature` — **zero banner displayed, not relayed, dedup NOT poisoned**.
-  - `2:05`: Phone A taps **"Send Signed Update"** — authentic Ed25519-signed `ALERT` (`"Main stage delayed 15 min"`, `kind = 0x01`) or `STAGE_UPDATE` JSON (`kind = 0x02`, e.g., `Main Stage` queue `12 → 20 min`, `crowd: 4`). Frame propagates via Phone B (`hop_count 0 → 1`) to Phone C.
-  - `2:12`: Phone C verifies `src_id == SHA-256(pk)[0..8]` and Ed25519 signature (zeroing `hop_count` and excluding Hop Trace from signed bytes), flashes the **Verified Organizer Banner**, and applies the update.
+  - `1:55`: Phone A Handler opens **Stages → Announcements → Organizer Compose** (key-gated via masked Ed25519 signing seed matched against preloaded `org_keys.json` `key_id = 1`, `org_src_id = 21fe31dfa154a261`).
+  - `1:58`: **Security proof first (or side-by-side):** Phone A triggers a forged broadcast (same `msg_id`, 1 flipped byte / invalid Ed25519 signature). Phone C drops it cleanly (`DROP: bad_signature`) — **zero notification, unread badge stays `0`, not relayed, dedup NOT poisoned**.
+  - `2:05`: Phone A taps **"Sign & Broadcast Alert"** — authentic Ed25519-signed `ALERT` (`"Main stage delayed 15 min"`, `kind = 0x01`) or `STAGE_UPDATE` JSON (`kind = 0x02`, e.g., `Main Stage` queue `12 → 20 min`, `crowd: 4`). Frame propagates via Phone B (`hop_count 0 → 1`) to Phone C.
+  - `2:12`: Phone C verifies `src_id == SHA-256(pk)[0..8]` and Ed25519 signature (zeroing `hop_count` and excluding Hop Trace from signed bytes), fires an **offline local alert notification**, increments the neon **`1 NEW`** badge on **Stages → Announcements**, and opens the dedicated **Announcements** screen showing the verified alert (marking it read on open).
 - **Speaker Script:**
   > "What stops a prankster from faking an evacuation alert? Only organizer broadcasts are **Ed25519-signed** against preloaded `org_keys.json`. First we inject a forged alert with a single flipped byte — Mia's iPhone drops it instantly, never displays it, never relays it, and critically **never adds its ID to the dedup set**, preventing dedup poisoning. Now the authentic signed organizer broadcast propagates through Phone B — preserving the exact 64-byte signature across hops — and verifies on Mia's phone in milliseconds."
 - **On-Screen Proof:** Forged packet cleanly dropped (`NEG-07`, `NEG-16`) followed by verified Organizer Alert / Stage Update banner on C (`F4-01`, `F4-03`).
