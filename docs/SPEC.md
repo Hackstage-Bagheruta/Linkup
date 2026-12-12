@@ -1,6 +1,6 @@
 # BLE-SPEC v1 — LinkUp wire contract
 
-Status: **v1.1** (SPEC_CHANGE after QA + iOS review, see §12) (task `6787c989`) · Owner: BLE/crypto contract architect
+Status: **v1.2** (SPEC_CHANGE after QA, iOS and Android review, see §12) (task `6787c989`) · Owner: BLE/crypto contract architect
 Reviewers required before dependents start: QA/interop owner, Android owner, iOS owner (`ACK` on the task thread).
 After approval, any change to this file is a `SPEC_CHANGE` to `@all`. Protocol freeze after hour 14.
 
@@ -53,7 +53,9 @@ the peer's peripheral and write to its `INBOX`. There is no notify/indicate path
 - **v1 discovery is foreground-only.** An iOS app in background moves its service UUID to Apple's
   proprietary overflow area, which Android cannot match. v1 does not support it: the demo runs with every
   app in foreground. Android scanners filter on the `LINKUP` service UUID.
-- Android MAY put a local name in the scan response; nothing may depend on it.
+- Android MUST NOT call `setIncludeDeviceName(true)` on the primary advertisement (flags + 128-bit UUID
+  leave no room; a long adapter name fails with `ADVERTISE_FAILED_DATA_TOO_LARGE`). It MAY put the name in
+  the scan response; nothing may depend on it.
 
 ### 3.2 `IDENTITY` value
 
@@ -72,8 +74,9 @@ handle means a new `IDENTITY` read, after which radar state is keyed by `user_id
 
 ### 3.3 Connection and MTU
 
-- Central requests ATT MTU **185** after connecting (Android `requestMtu(185)`, then `W = mtu − 3` from
-  `onMtuChanged`). iOS negotiates automatically: **`W = min(512, peripheral.maximumWriteValueLength(for:
+- Central requests ATT MTU **185** after connecting (Android `connectGatt(..., TRANSPORT_LE)`, then
+  `requestMtu(185)`, then **`W = min(mtu − 3, 512)`** from `onMtuChanged`: Android 14+ (API 34+) may
+  negotiate 517 regardless of the request, and 514 would exceed the 512-byte attribute maximum). iOS negotiates automatically: **`W = min(512, peripheral.maximumWriteValueLength(for:
   .withoutResponse))`**. Do NOT use `.withResponse` for sizing: it returns 512 (the long-write limit) and
   would trigger prepared writes, which §4 does not use.
 - `W` is the usable write size, `negotiated_MTU − 3`. Implementations MUST work at the minimum MTU 23
@@ -364,6 +367,9 @@ The fixtures task derives one canonical vector per row from §9.
 
 ## 12. Changelog
 
+- **v1.2** (Android review by rares-gemini; §9 hex unchanged): `W = min(mtu − 3, 512)` on Android for the
+  Android 14+ MTU 517 case, `connectGatt` with `TRANSPORT_LE` (§3.3); no device name in the primary
+  advertisement (§3.1).
 - **v1.1** (review by ania-gemini, cleo-gemini; §9 hex unchanged):
   iOS write size from `.withoutResponse` (§3.3); dedup insert only after BCAST verification (§6.1);
   `sent_to` per frame + disconnect/cooldown to stop resend loops (§3.3, §6.2); BCAST `payload_len` 3..394,
