@@ -219,7 +219,7 @@ When online, a client posts the frames it originates and the frames it receives 
 | `constants`, `categories` | Every constant in this document. |
 | `keys` | Test key derivation (`seed = SHA-256("linkup-low6-test-" + label)`); the organizer test key `key_id 1` from SPEC §7.2. |
 | `frames` | REPORT (hop 0, 1, 2), VOTE Yes/No and RESOLVE: hex plus expected decode. |
-| `decode_errors` | Payload byte flipped (signature), REPORT with `key_id 1`, altered `src_id`, all-`00`/all-`ff` `src_id`, kind `0x06`, `ver 2`, category 10 and 255, out of bounds, wrong TTL, vote value 2, VOTE TTL > 1 h, RESOLVE with an unknown `key_id` or `key_id 0`. |
+| `decode_errors` | Payload byte flipped (signature), REPORT with `key_id 1`, altered `src_id`, all-`00`/all-`ff` `src_id`, unassigned kind `0x07` (`0x06` is HEATMAP since v1.6), `ver 2`, category 10 and 255, out of bounds, wrong TTL, vote value 2, VOTE TTL > 1 h, RESOLVE with an unknown `key_id` or `key_id 0`. |
 | `scenarios` | Each step lists the frame, `now`, the apply result and the state: Medical escalates at 3; Long queue at 25; duplicate voter and own vote ignored; expiry when `no > yes + 1`; TTL expiry; vote before report; organizer resolve; rate limit (4th rejected, accepted again after 600 s); duplicate relayed report. |
 | `prompt`, `rate_limit` | The 50 m rule (49 m yes, 51 m no) and its exclusions; sender rate-limit windows. |
 | `server` | POST / GET example bodies, consistent with the frames. |

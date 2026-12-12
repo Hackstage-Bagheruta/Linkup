@@ -73,6 +73,11 @@ struct FestivalMapView: View {
     @State private var selectedIssueReport: IssueReportSelection?
     @State private var showingOrganizerReports = false
 
+    /// HEAT-2: the heatmap exists for Nibiru only (VENUE-HALO: hidden when the venue has no heatmap).
+    private var showsHeatmap: Bool {
+        appState.showsHeatmapLayer && appState.heatZones != nil && appState.activeVenueHasHeatmap
+    }
+
     var body: some View {
         ZStack {
             if let document {
@@ -86,6 +91,8 @@ struct FestivalMapView: View {
                     userCoordinate: locationController.lastCoordinate,
                     focusRequest: appState.mapFocusRequest,
                     issueReports: appState.issueReportPins,
+                    heatZones: appState.heatZones?.zones ?? [],
+                    heatmapLevels: showsHeatmap ? appState.heatmapZoneLevels : [],
                     onSelectFeature: { feature in
                         selectedFeature = feature
                     },
@@ -123,8 +130,12 @@ struct FestivalMapView: View {
         }
         .onAppear {
             if document == nil && loadError == nil {
-                loadMapDocument()
+                loadMapDocument(for: appState.activeVenue)
             }
+        }
+        .onChange(of: appState.activeVenue.id) { _ in
+            selectedFeature = nil
+            loadMapDocument(for: appState.activeVenue)
         }
         .onDisappear {
             locationController.stopUpdating()
@@ -201,12 +212,47 @@ struct FestivalMapView: View {
     private func floatingControlsOverlay(for document: FestivalMapDocument) -> some View {
         VStack {
             HStack(alignment: .top) {
-                Label(document.metadata.venue, systemImage: "map.fill")
+                Menu {
+                    Button {
+                        appState.selectManualVenue(nil)
+                    } label: {
+                        if appState.manualVenueId == nil {
+                            Label("Auto (GPS)", systemImage: "checkmark")
+                        } else {
+                            Label("Auto (GPS)", systemImage: "location")
+                        }
+                    }
+                    Divider()
+                    ForEach(appState.venueCatalog.venues) { venue in
+                        Button {
+                            appState.selectManualVenue(venue.id)
+                        } label: {
+                            if appState.manualVenueId == venue.id {
+                                Label(venue.name, systemImage: "checkmark")
+                            } else {
+                                Text(venue.name)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "map.fill")
+                        Text(appState.activeVenue.name)
+                        if appState.activeVenueSelection.mode == .autoGPS {
+                            Image(systemName: "location.fill")
+                                .font(.caption2)
+                        }
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(.ultraThinMaterial, in: Capsule())
                     .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
+                }
+                .accessibilityIdentifier("map.venuePicker")
 
                 Spacer()
 
@@ -244,6 +290,10 @@ struct FestivalMapView: View {
                             .background(.ultraThinMaterial, in: Circle())
                     }
                     .accessibilityLabel("Show my location")
+
+                    if appState.heatZones != nil, appState.activeVenueHasHeatmap {
+                        HeatmapToggleButton(isOn: $appState.showsHeatmapLayer)
+                    }
                 }
                 .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
             }
@@ -252,7 +302,11 @@ struct FestivalMapView: View {
 
             Spacer()
 
-            HStack {
+            HStack(alignment: .bottom) {
+                if showsHeatmap {
+                    HeatmapLegend(updatedAt: appState.heatmapUpdatedAt)
+                        .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
+                }
                 Spacer()
                 issueReportControls
             }
@@ -273,10 +327,11 @@ struct FestivalMapView: View {
         }
     }
 
-    private func loadMapDocument() {
+    private func loadMapDocument(for venue: VenueEntry) {
         do {
-            let loaded = try FestivalMapDocument.loadBundled()
+            let loaded = try FestivalMapDocument.loadBundled(geojsonFilename: venue.geojson)
             try loaded.validate()
+            loadError = nil
             document = loaded
         } catch {
             loadError = error.localizedDescription
@@ -809,6 +864,9 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
     let userCoordinate: CLLocationCoordinate2D?
     let focusRequest: MapFocusRequest?
     let issueReports: [IssueReportPin]
+    /// HEAT-2: zone polygons and their levels; an empty `heatmapLevels` hides the layer.
+    let heatZones: [HeatZone]
+    let heatmapLevels: [HeatmapZoneLevel]
     let onSelectFeature: (FestivalMapFeature) -> Void
     let onSelectIssueReport: (Data) -> Void
     let onFocusApplied: (UUID) -> Void
@@ -848,6 +906,10 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         let coordinator = context.coordinator
         mapView.showsUserLocation = showsUserLocation
 
+        if coordinator.document != document {
+            coordinator.updateDocument(document, on: mapView, is3D: is3D)
+        }
+
         if coordinator.currentIsDarkMode != isDarkMode {
             coordinator.currentIsDarkMode = isDarkMode
             coordinator.updateBackgroundColor(on: mapView, isDarkMode: isDarkMode)
@@ -866,6 +928,9 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         // LOW-6: orange report dots.
         coordinator.onSelectIssueReport = onSelectIssueReport
         coordinator.syncIssueReports(issueReports, on: mapView)
+
+        // HEAT-2: crowd heatmap fill (applied now, or once the style finished loading).
+        coordinator.syncHeatmap(zones: heatZones, levels: heatmapLevels, on: mapView)
 
         // MEET-1: "Open on map" focus (applied now, or once the style finished loading).
         coordinator.onFocusApplied = onFocusApplied
@@ -912,7 +977,7 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, MLNMapViewDelegate {
-        let document: FestivalMapDocument
+        var document: FestivalMapDocument
         let onSelectFeature: (FestivalMapFeature) -> Void
         weak var mapView: MLNMapView?
         var currentIs3D: Bool = true
@@ -924,9 +989,13 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         var onFocusApplied: ((UUID) -> Void)?
         var onSelectIssueReport: ((Data) -> Void)?
         private var issueReportAnnotations: [Data: IssueReportAnnotation] = [:]
+        private var venueAnnotations: [FestivalPointAnnotation] = []
         private var focusAnnotation: MeetFocusAnnotation?
         private var interactiveLayerIds: Set<String> = []
         private var didConfigureLayers: Bool = false
+        private var heatmapZones: [HeatZone] = []
+        private var heatmapLevels: [HeatmapZoneLevel] = []
+        private var appliedHeatmapLevels: [HeatmapZoneLevel]?
 
         init(document: FestivalMapDocument, onSelectFeature: @escaping (FestivalMapFeature) -> Void) {
             self.document = document
@@ -997,6 +1066,7 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
                     return FestivalPointAnnotation(feature: feature, coordinate: coord)
                 }
                 if !annotations.isEmpty {
+                    venueAnnotations = annotations
                     mapView.addAnnotations(annotations)
                 }
             } catch {
@@ -1005,6 +1075,72 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
 
             recenterToVenue(on: mapView, is3D: currentIs3D, animated: false)
             applyPendingFocusIfReady(on: mapView, is3D: currentIs3D)
+            applyHeatmap(on: mapView)
+        }
+
+        static let heatmapSourceId = "heatmap-zones"
+        static let heatmapFillLayerId = "heatmap-fill"
+
+        /// HEAT-2: keeps the requested zones/levels and applies them when the style is ready.
+        func syncHeatmap(zones: [HeatZone], levels: [HeatmapZoneLevel], on mapView: MLNMapView) {
+            heatmapZones = zones
+            heatmapLevels = levels
+            applyHeatmap(on: mapView)
+        }
+
+        /// One semi-transparent fill layer above the map layers (annotations stay on top).
+        private func applyHeatmap(on mapView: MLNMapView) {
+            guard didConfigureLayers, let style = mapView.style, appliedHeatmapLevels != heatmapLevels else { return }
+            appliedHeatmapLevels = heatmapLevels
+            let shape = MLNShapeCollectionFeature(shapes: HeatmapStyle.features(zones: heatmapZones, levels: heatmapLevels))
+            if let source = style.source(withIdentifier: Self.heatmapSourceId) as? MLNShapeSource {
+                source.shape = shape
+            } else {
+                let source = MLNShapeSource(identifier: Self.heatmapSourceId, shape: shape, options: nil)
+                style.addSource(source)
+                let fill = MLNFillStyleLayer(identifier: Self.heatmapFillLayerId, source: source)
+                fill.fillColor = HeatmapStyle.fillColorExpression
+                fill.fillOpacity = HeatmapStyle.fillOpacityExpression
+                fill.fillOutlineColor = HeatmapStyle.fillColorExpression
+                // On top of the extrusions: below them the "area" blocks hide most zones. Semi-transparent,
+                // so buildings and paths stay readable.
+                style.addLayer(fill)
+            }
+            style.layer(withIdentifier: Self.heatmapFillLayerId)?.isVisible = !heatmapLevels.isEmpty
+        }
+
+        /// VENUE-HALO: reload GeoJSON shape source, POI label annotations, and camera when switching venues.
+        func updateDocument(_ newDocument: FestivalMapDocument, on mapView: MLNMapView, is3D: Bool) {
+            document = newDocument
+            guard didConfigureLayers, let style = mapView.style else { return }
+
+            do {
+                let sanitized = try newDocument.sanitizedFeatureCollectionData()
+                let shape = try MLNShape(data: sanitized, encoding: String.Encoding.utf8.rawValue)
+                if let source = style.source(withIdentifier: "festival-map") as? MLNShapeSource {
+                    source.shape = shape
+                }
+            } catch {
+                // Keep existing source cleanly if GeoJSON serialization fails.
+            }
+
+            if !venueAnnotations.isEmpty {
+                mapView.removeAnnotations(venueAnnotations)
+                venueAnnotations.removeAll()
+            }
+            let annotations: [FestivalPointAnnotation] = newDocument.features.compactMap { feature in
+                guard feature.shouldDisplayLabelAnnotation,
+                      let coord = feature.geometry.centroidCoordinate else {
+                    return nil
+                }
+                return FestivalPointAnnotation(feature: feature, coordinate: coord)
+            }
+            if !annotations.isEmpty {
+                venueAnnotations = annotations
+                mapView.addAnnotations(annotations)
+            }
+
+            recenterToVenue(on: mapView, is3D: is3D, animated: true)
         }
 
         /// MEET-1: fly to the place, zoomed in, with a pin (named after the POI when it is on the map).

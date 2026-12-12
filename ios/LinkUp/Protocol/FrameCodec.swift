@@ -26,6 +26,8 @@ public enum BroadcastKind: UInt8, Equatable, Hashable, Sendable {
     case issueReport = 0x03
     case issueVote = 0x04
     case issueResolve = 0x05
+    /// HEAT-0 (BLE-SPEC v1.6 proposal, docs/spec/HEAT.md §5): crowd heatmap per zone, org/server key 1..8.
+    case heatmap = 0x06
 
     /// LOW-6 kinds. Their key_id / length / content rules are checked in `IssueReportCodec` at the §6.1
     /// verify step, so a malformed one is dropped (as `broadcast_kind`) without being relayed or deduped.
@@ -630,6 +632,10 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
 
             case .issueReport, .issueVote, .issueResolve:
                 // LOW-6: fixed-size binary payloads, validated by IssueReportCodec (verify step).
+                break
+
+            case .heatmap:
+                // HEAT-0: packed binary payload, validated by HeatmapCodec (verify step).
                 break
             }
         }

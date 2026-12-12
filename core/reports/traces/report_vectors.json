@@ -251,8 +251,8 @@
       }
     },
     {
-      "id": "report_unknown_kind_6",
-      "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00060101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+      "id": "report_unknown_kind_7",
+      "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00070101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
       "expected": {
         "ok": false,
         "reason": "unknown_kind"
