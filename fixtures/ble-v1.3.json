@@ -260,6 +260,23 @@
       "token_already_used": true,
       "frame_hex": "01050000000050010203040506076b1d0860003ca1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b200563d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6aafd3a20a8c4c83e65754e88d508b4ff605416c657821f72067b840e87e62080574374a375bb638ea46a017fcf913086450c1bf9525aa63a24f93a74f22d85b32c000d14a23a3bfcd37bf4c969fa29c6dd659ed28310e",
       "expected": "drop:used_token"
+    },
+    {
+      "id": "friend_req_concurrent_prompt",
+      "now_unix_sec": 1797064801,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "prompt_already_active": true,
+      "frame_hex": "01050000000050010203040506076b1d0860003ca1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b200563d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6aafd3a20a8c4c83e65754e88d508b4ff605416c657821f72067b840e87e62080574374a375bb638ea46a017fcf913086450c1bf9525aa63a24f93a74f22d85b32c000d14a23a3bfcd37bf4c969fa29c6dd659ed28310e",
+      "expected": "drop:prompt_busy"
+    },
+    {
+      "id": "friend_req_key_mismatch",
+      "now_unix_sec": 1797064801,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "existing_friend_ik_hex": "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+      "existing_friend_xpk_hex": "7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13",
+      "frame_hex": "01050000000050010203040506076b1d0860003ca1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b200563d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6aafd3a20a8c4c83e65754e88d508b4ff605416c657821f72067b840e87e62080574374a375bb638ea46a017fcf913086450c1bf9525aa63a24f93a74f22d85b32c000d14a23a3bfcd37bf4c969fa29c6dd659ed28310e",
+      "expected": "drop:key_mismatch"
     }
   ],
   "friend_ack_vectors": [
@@ -316,6 +333,7 @@
       "now_unix_sec": 1797064806,
       "receiver_id": "b2b2b2b2b2b2b2b2",
       "pending_req_msg_id": "5001020304050607",
+      "b_user_confirmed": true,
       "expected": "deliver",
       "signer_ik_hex": "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
       "req_msg_id_hex": "5001020304050607",
@@ -325,10 +343,20 @@
       "frame_hex": "01070000000070010203040506076b1d0866001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2001850010203040506074f5c8e091484ddb3ede657aef3ce0135ea2af0b6bf75c9bf55583b0a37a665b7591575272f7936603ee37a656a718d7d76fe9ff358924990e84494890b013e0224e3b4a92d533575db14828d6b4dd100"
     },
     {
+      "id": "friend_confirm_before_b_user_confirms",
+      "now_unix_sec": 1797064804,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "pending_req_msg_id": "5001020304050607",
+      "b_user_confirmed": false,
+      "frame_hex": "01070000000070010203040506076b1d0866001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2001850010203040506074f5c8e091484ddb3ede657aef3ce0135ea2af0b6bf75c9bf55583b0a37a665b7591575272f7936603ee37a656a718d7d76fe9ff358924990e84494890b013e0224e3b4a92d533575db14828d6b4dd100",
+      "expected": "hold:pending_confirm"
+    },
+    {
       "id": "friend_confirm_forged_signer",
       "now_unix_sec": 1797064806,
       "receiver_id": "b2b2b2b2b2b2b2b2",
       "pending_req_msg_id": "5001020304050607",
+      "b_user_confirmed": true,
       "frame_hex": "01070000000070020203040506086b1d0866001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b200185001020304050607effffc8f1cfad4da2ea36b2a0687fc2eb6a432a3022432c01efe12220fc3ef5fd154b50c94646708d6d12005770e40900c55b1988ee034f528d5af3aea693c49c2a86b20d93b925a1a515aaeb7513400",
       "expected": "drop:bad_signature"
     },
@@ -337,6 +365,7 @@
       "now_unix_sec": 1797064806,
       "receiver_id": "b2b2b2b2b2b2b2b2",
       "pending_req_msg_id": "5001020304050607",
+      "b_user_confirmed": true,
       "frame_hex": "01070000000070030203040506096b1d0866001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b200185001020304050607bada17a20494a0e09fb31ceacbd92016013f66fa31f2d109c149c1c856fa90e1cd4166289769f6c38f6a83f6ab68e01d3183104d7674cc8fda2b4764316d5eea641d9c4e80b7181b552ca3c2ae2b2d08",
       "expected": "drop:bad_confirm_proof"
     },
@@ -345,6 +374,7 @@
       "now_unix_sec": 1797064806,
       "receiver_id": "b2b2b2b2b2b2b2b2",
       "pending_req_msg_id": "5001020304050607",
+      "b_user_confirmed": true,
       "frame_hex": "010700000100700402030405060a6b1d0866001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b200185001020304050607a473b3f037ac20532e5042ffd7e6202280ad6ab7b08c355aa2f0337c62f74fc5e3a76af215b99e59d1136ceeb24fecec2dea3e69aeb786a2b24c2a7596c988394f94ac1f816cdfd874cea4f9fdcd5108",
       "expected": "drop:max_hops"
     }

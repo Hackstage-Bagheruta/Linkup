@@ -474,6 +474,8 @@ def vectors() -> dict:
             {"id": "friend_req_expired_token_valid_header", "now_unix_sec": T0 + 10, "receiver_id": ID_B.hex(), "token_expires_unix_sec": T0 + 5, "frame_hex": freq_valid["frame_hex"], "expected": "drop:expired_token"},
             {"id": "friend_req_expired_header", "now_unix_sec": T0 + 61, "receiver_id": ID_B.hex(), "token_expires_unix_sec": T0 + 600, "frame_hex": freq_valid["frame_hex"], "expected": "drop:expired"},
             {"id": "friend_req_replayed_used_token", "now_unix_sec": T0 + 5, "receiver_id": ID_B.hex(), "token_already_used": True, "frame_hex": freq_valid["frame_hex"], "expected": "drop:used_token"},
+            {"id": "friend_req_concurrent_prompt", "now_unix_sec": T0 + 1, "receiver_id": ID_B.hex(), "prompt_already_active": True, "frame_hex": freq_valid["frame_hex"], "expected": "drop:prompt_busy"},
+            {"id": "friend_req_key_mismatch", "now_unix_sec": T0 + 1, "receiver_id": ID_B.hex(), "existing_friend_ik_hex": ed_pub_atk.hex(), "existing_friend_xpk_hex": pub_atk.hex(), "frame_hex": freq_valid["frame_hex"], "expected": "drop:key_mismatch"},
         ],
         "friend_ack_vectors": [
             {"id": "friend_ack_valid_direct", "now_unix_sec": T0 + 2, "receiver_id": ID_A.hex(), "pending_req_msg_id": req_msg_id.hex(), "expected": "deliver", **fack_valid},
@@ -483,10 +485,11 @@ def vectors() -> dict:
             {"id": "friend_ack_wrong_req_id", "now_unix_sec": T0 + 2, "receiver_id": ID_A.hex(), "pending_req_msg_id": req_msg_id.hex(), "frame_hex": fack_wrong_req_id, "expected": "drop:unknown_req"},
         ],
         "friend_confirm_vectors": [
-            {"id": "friend_confirm_valid_direct", "now_unix_sec": T0 + 6, "receiver_id": ID_B.hex(), "pending_req_msg_id": req_msg_id.hex(), "expected": "deliver", **fconf_valid},
-            {"id": "friend_confirm_forged_signer", "now_unix_sec": T0 + 6, "receiver_id": ID_B.hex(), "pending_req_msg_id": req_msg_id.hex(), "frame_hex": fconf_forged_signer, "expected": "drop:bad_signature"},
-            {"id": "friend_confirm_bad_proof", "now_unix_sec": T0 + 6, "receiver_id": ID_B.hex(), "pending_req_msg_id": req_msg_id.hex(), "frame_hex": fconf_bad_proof, "expected": "drop:bad_confirm_proof"},
-            {"id": "friend_confirm_max_hops_1", "now_unix_sec": T0 + 6, "receiver_id": ID_B.hex(), "pending_req_msg_id": req_msg_id.hex(), "frame_hex": fconf_max_hops_1, "expected": "drop:max_hops"},
+            {"id": "friend_confirm_valid_direct", "now_unix_sec": T0 + 6, "receiver_id": ID_B.hex(), "pending_req_msg_id": req_msg_id.hex(), "b_user_confirmed": True, "expected": "deliver", **fconf_valid},
+            {"id": "friend_confirm_before_b_user_confirms", "now_unix_sec": T0 + 4, "receiver_id": ID_B.hex(), "pending_req_msg_id": req_msg_id.hex(), "b_user_confirmed": False, "frame_hex": fconf_valid["frame_hex"], "expected": "hold:pending_confirm"},
+            {"id": "friend_confirm_forged_signer", "now_unix_sec": T0 + 6, "receiver_id": ID_B.hex(), "pending_req_msg_id": req_msg_id.hex(), "b_user_confirmed": True, "frame_hex": fconf_forged_signer, "expected": "drop:bad_signature"},
+            {"id": "friend_confirm_bad_proof", "now_unix_sec": T0 + 6, "receiver_id": ID_B.hex(), "pending_req_msg_id": req_msg_id.hex(), "b_user_confirmed": True, "frame_hex": fconf_bad_proof, "expected": "drop:bad_confirm_proof"},
+            {"id": "friend_confirm_max_hops_1", "now_unix_sec": T0 + 6, "receiver_id": ID_B.hex(), "pending_req_msg_id": req_msg_id.hex(), "b_user_confirmed": True, "frame_hex": fconf_max_hops_1, "expected": "drop:max_hops"},
         ],
         "bearing_math_vectors": [
             {"id": "due_north_facing_east", **bearing_and_distance(43.94200, 28.63100, 43.94300, 28.63100, 90.0)},

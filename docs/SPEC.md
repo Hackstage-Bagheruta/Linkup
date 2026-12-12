@@ -208,10 +208,18 @@ Ed25519 signature by `A.ik` (total length **`126`** bytes):
 | 0 | 8 | `bytes[8]` | `req_msg_id` — `msg_id` of A's original `FRIEND_REQ` |
 | 8 | 16 | `bytes[16]` | `confirm_proof` — **MANDATORY** `HMAC-SHA256(key = t, msg = "linkup-fconf-v1" \|\| src_id \|\| dst_id \|\| req_msg_id \|\| nonce_B \|\| msg_id)[0..16]` |
 
-**No auto-add & mutual consistency:** A persists B only after verifying `FRIEND_ACK` + user SAS confirmation
-+ queuing `FRIEND_CONFIRM` (timeout **60 s measured from `FRIEND_ACK` receipt**; initial `FRIEND_ACK` wait
-timeout 30 s → `"The other person needs to update or scan your QR."`). B persists A only after BOTH user
-SAS confirmation on B AND receiving/verifying `FRIEND_CONFIRM` (`0x07`) from A.
+**No auto-add, out-of-order confirm & mutual consistency:**
+- On A tapping Confirm, A enters `"Pending — waiting for <B's name> to confirm..."` (NOT `"Added"` yet) and
+  re-sends `FRIEND_CONFIRM` (`0x07`, fresh `msg_id` + `confirm_proof` + signature) every **2 s** until A
+  receives a direct `RECEIPT` (`0x02`, `max_hops = 0`, `payload = confirm_msg_id`) from B, or until the
+  **60 s timeout measured from `FRIEND_ACK`** expires (initial `FRIEND_ACK` wait timeout 30 s → `"The other
+  person needs to update or scan your QR."`). A persists B ONLY on receiving B's `RECEIPT`.
+- On B, if a valid `FRIEND_CONFIRM` arrives **before** B's user taps Confirm while the SAS prompt is open,
+  B MUST hold it in `pending_confirm` (do NOT drop it). As soon as B's user taps Confirm (and a valid
+  `FRIEND_CONFIRM` is held or arrives), B persists A, consumes token `t`, and sends `RECEIPT` (`0x02`,
+  `max_hops = 0`) for that `confirm_msg_id` (and re-sends `RECEIPT` if A retries `FRIEND_CONFIRM` within
+  the 60 s window). If B's **60 s timeout measured from sending `FRIEND_ACK`** expires without both confirms,
+  B discards `pending_confirm`, closes the prompt, and consumes token `t`.
 
 ### 5.4 Stage update JSON (BCAST kind `0x02`, feeds the attendee widget)
 
@@ -236,16 +244,18 @@ never replaces it). Unknown keys ignored. The newest `created_at` per `stage` wi
    - **BCAST:** verify `key_id`, `src_id` and the Ed25519 signature (§7.1). Invalid → drop, do not relay, do **not** insert `msg_id`.
    - **FRIEND_REQ (v1.3):** verify `max_hops == 0`, `hop_count == 0`, `dst_id == own user_id`, `name_len` in `1..32`, Ed25519 signature under `sender_ik`, mandatory `qr_proof` matching an active, non-expired, unused local QR token `t`, no other active pairing prompt open (rate limit: 1 prompt at a time), and if `src_id` is already paired with different `ik`/`xpk`, reject + log `drop:key_mismatch` (§7.4). Invalid → drop, do **not** insert `msg_id`.
    - **FRIEND_ACK (v1.3):** verify `max_hops == 0`, `hop_count == 0`, `dst_id == own user_id`, `payload_len == 40`, `req_msg_id` matches an active pending outbound `FRIEND_REQ` to `src_id`, Ed25519 signature under `B.ik` from the scanned QR, AND mandatory `ack_proof` under `t` from the scanned QR (§7.4). Invalid → drop, do **not** insert `msg_id`.
-   - **FRIEND_CONFIRM (v1.3):** verify `max_hops == 0`, `hop_count == 0`, `dst_id == own user_id`, `payload_len == 24`, `req_msg_id` matches B's active SAS-confirmed pairing with `src_id`, Ed25519 signature under `A.ik` from `FRIEND_REQ`, AND mandatory `confirm_proof` under `t` + `nonce_B` (§7.4). Invalid → drop, do **not** insert `msg_id`.
+   - **FRIEND_CONFIRM (v1.3):** verify `max_hops == 0`, `hop_count == 0`, `dst_id == own user_id`, `payload_len == 24`, `req_msg_id` matches B's active SAS prompt (either awaiting B's user confirm or already confirmed by B) with `src_id`, Ed25519 signature under `A.ik` from `FRIEND_REQ`, AND mandatory `confirm_proof` under `t` + `nonce_B` (§7.4). Invalid → drop, do **not** insert `msg_id`.
    - **LOC (v1.3):** verify `max_hops == 0`, `hop_count == 0`, `ttl_sec` in `1..60`, `dst_id == own user_id`, `src_id` is a paired friend with an authenticated `pk` (§7.3), AES-256-GCM tag valid, and `seq > persisted_last_rx_seq[fp_recv]`. Invalid → drop silently, do **not** relay, do **not** insert `msg_id`.
 5. **Dedup & replay-cache insert:** only now add `msg_id` to the seen-set (persisted across restarts & friend deletions until `created_at + ttl_sec + 300`; cap 4096, evict earliest-expiring first). Every frame a device originates is inserted when created.
 6. **Deliver** if `dst_id == own user_id` (MSG/RECEIPT/LOC/FRIEND_REQ/FRIEND_ACK/FRIEND_CONFIRM) or `dst_id == BROADCAST_ID` (BCAST).
    For MSG with `NEEDS_RECEIPT`, emit a RECEIPT. A BCAST is both delivered and relayed. For valid LOC, persist
    `last_rx_seq[fp_recv] = seq` and update in-memory peer location (or erase immediately if `FLAG_STOP` is set);
    NEVER write coordinates to disk or logs. For valid `FRIEND_REQ`, send `FRIEND_ACK` with `nonce_B` and display
-   the 6-digit SAS prompt (1 prompt per token; consume `t` on Accept, Decline, or timeout). For valid `FRIEND_ACK`,
-   display the 6-digit SAS on A (60 s timeout from `FRIEND_ACK`); on A confirm, send `FRIEND_CONFIRM` and persist B.
-   For valid `FRIEND_CONFIRM`, if B also confirmed the SAS, persist A.
+   the 6-digit SAS prompt (60 s timeout from `FRIEND_ACK`; 1 prompt per token; consume `t` on Confirm, Decline,
+   or timeout). For valid `FRIEND_ACK`, display the 6-digit SAS on A (60 s timeout from `FRIEND_ACK`); on A
+   confirm, show `"Pending"` and send `FRIEND_CONFIRM` every 2 s until B's `RECEIPT` (`0x02`, `max_hops = 0`)
+   arrives, then persist B. For valid `FRIEND_CONFIRM`, if B's prompt is still open, hold as `pending_confirm`;
+   once B's user also confirms, persist A, consume `t`, and emit `RECEIPT` (`0x02`, `max_hops = 0`).
 7. **Relay** if `type` is in `{MSG, RECEIPT, BCAST}`, `dst_id != own user_id`, and `hop_count < max_hops`:
    - insert own `user_id` at offset `38 + 8·hop_count` (end of the current trace), then `hop_count += 1`;
    - do not change anything else (the BCAST signature stays valid, §7.1);
@@ -365,15 +375,22 @@ seen via `IDENTITY`, otherwise the first 4 bytes in hex. Example: `Alex → b2b2
   - `FRIEND_REQ` (`0x05`): `qr_proof = HMAC-SHA256(key = t, msg = "linkup-freq-v1" || A.user_id || A.ik || A.xpk || req_msg_id)[0..16]`.
   - `FRIEND_ACK` (`0x06`): `ack_proof = HMAC-SHA256(key = t, msg = "linkup-fack-v1" || B.user_id || A.user_id || req_msg_id || nonce_B || ack_msg_id)[0..16]`.
   - `FRIEND_CONFIRM` (`0x07`): `confirm_proof = HMAC-SHA256(key = t, msg = "linkup-fconf-v1" || A.user_id || B.user_id || req_msg_id || nonce_B || confirm_msg_id)[0..16]`.
-- **Confirmation UX, spam & key-overwrite protection:**
-  - Rate limit: B allows **at most 1 active pairing prompt** at a time (concurrent `FRIEND_REQ`s are dropped).
-  - Existing-friend protection: if `src_id` is already a paired friend with **different** `ik` or `xpk`, B
-    MUST reject and log `drop:key_mismatch` (never silently overwrite keys).
-  - B displays `"<name> (fp xxxxxxxx) wants to add you. Is the code on both phones 123456?"` where
-    `xxxxxxxx = SHA-256(A.ik)[0..4]` (≥ 32 bits, 8 lowercase hex chars).
-  - A displays `"Verify code 123456 on <B's name>'s phone"` with a **60 s timeout measured from `FRIEND_ACK`**;
-    on confirm, A sends `FRIEND_CONFIRM` (`0x07`) and persists B. B persists A ONLY after both B's user
-    confirm AND receiving/verifying `FRIEND_CONFIRM` (`0x07`).
+- **Confirmation UX, spam, out-of-order confirm & key-overwrite protection:**
+  - Rate limit: B allows **at most 1 active pairing prompt** at a time (concurrent `FRIEND_REQ`s are dropped
+    with `drop:prompt_busy`).
+  - Existing-friend protection & recovery: if `src_id` is already a paired friend with **different** `ik` or
+    `xpk`, B MUST reject and log `drop:key_mismatch` (never silently overwrite; recovery: delete the friend
+    and re-pair, or scan their new `v=2` QR directly). A legacy `v=1` friend (stored with no `ik`/`xpk`)
+    who sends a valid `FRIEND_REQ` is treated as a **key upgrade ONLY after completing the full 6-digit SAS
+    prompt and `FRIEND_CONFIRM`**.
+  - B displays `"<name> (fp xxxxxxxx) wants to add you. Compare the code with the phone of the person in front of you: 123456"`
+    where `xxxxxxxx = SHA-256(A.ik)[0..4]` (≥ 32 bits, 8 lowercase hex chars), with a **60 s timeout measured
+    from sending `FRIEND_ACK`** (on timeout: close prompt, discard `pending_confirm`, consume `t`).
+  - A displays `"Compare the code with the phone of the person in front of you: 123456"` with a **60 s
+    timeout measured from `FRIEND_ACK`**; on A confirm, A shows `"Pending"` (not `"Added"`) and re-sends
+    `FRIEND_CONFIRM` (`0x07`) every 2 s until B replies with `RECEIPT` (`0x02`, `max_hops = 0`). If
+    `FRIEND_CONFIRM` reaches B before B taps Confirm, B holds it as `pending_confirm` and immediately
+    persists A + sends `RECEIPT` once B confirms. A persists B ONLY upon receiving that `RECEIPT`.
 
 ## 8. QR payloads
 

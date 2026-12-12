@@ -52,7 +52,17 @@ def evaluate_loc(frame: bytes, now: int, rx_id: bytes, rx_priv: bytes, tx_pub: b
     return "deliver"
 
 
-def evaluate_friend_req(frame: bytes, now: int, rx_id: bytes, active_token: bytes, token_expires: int, token_used: bool = False) -> str:
+def evaluate_friend_req(
+    frame: bytes,
+    now: int,
+    rx_id: bytes,
+    active_token: bytes,
+    token_expires: int,
+    token_used: bool = False,
+    prompt_already_active: bool = False,
+    existing_friend_ik: bytes | None = None,
+    existing_friend_xpk: bytes | None = None,
+) -> str:
     if len(frame) < 38 + 82 + 64 or frame[0] != 0x01 or frame[1] != 0x05:
         return "drop:length_mismatch"
     hop_count, max_hops = frame[3], frame[4]
@@ -82,6 +92,10 @@ def evaluate_friend_req(frame: bytes, now: int, rx_id: bytes, active_token: byte
     expected_proof = hmac.new(active_token, b"linkup-freq-v1" + src_id + sender_ik + sender_xpk + msg_id, hashlib.sha256).digest()[:16]
     if not hmac.compare_digest(qr_proof, expected_proof):
         return "drop:bad_qr_proof"
+    if prompt_already_active:
+        return "drop:prompt_busy"
+    if (existing_friend_ik is not None and existing_friend_ik != sender_ik) or (existing_friend_xpk is not None and existing_friend_xpk != sender_xpk):
+        return "drop:key_mismatch"
     return "deliver"
 
 
@@ -110,7 +124,7 @@ def evaluate_friend_ack(frame: bytes, rx_id: bytes, peer_ik_from_qr: bytes, qr_t
     return "deliver"
 
 
-def evaluate_friend_confirm(frame: bytes, rx_id: bytes, sender_ik: bytes, qr_token: bytes, nonce_b: bytes, pending_req_msg_id: bytes) -> str:
+def evaluate_friend_confirm(frame: bytes, rx_id: bytes, sender_ik: bytes, qr_token: bytes, nonce_b: bytes, pending_req_msg_id: bytes, b_user_confirmed: bool = True) -> str:
     if len(frame) != 126 or frame[0] != 0x01 or frame[1] != 0x07:
         return "drop:length_mismatch"
     hop_count, max_hops = frame[3], frame[4]
@@ -132,7 +146,7 @@ def evaluate_friend_confirm(frame: bytes, rx_id: bytes, sender_ik: bytes, qr_tok
     expected_proof = hmac.new(qr_token, b"linkup-fconf-v1" + src_id + dst_id + req_msg_id + nonce_b + confirm_msg_id, hashlib.sha256).digest()[:16]
     if not hmac.compare_digest(confirm_proof, expected_proof):
         return "drop:bad_confirm_proof"
-    return "deliver"
+    return "deliver" if b_user_confirmed else "hold:pending_confirm"
 
 
 class BleV13VectorTests(unittest.TestCase):
@@ -180,6 +194,9 @@ class BleV13VectorTests(unittest.TestCase):
                 token_b,
                 vec.get("token_expires_unix_sec", default_exp),
                 token_used=vec.get("token_already_used", False),
+                prompt_already_active=vec.get("prompt_already_active", False),
+                existing_friend_ik=bytes.fromhex(vec["existing_friend_ik_hex"]) if "existing_friend_ik_hex" in vec else None,
+                existing_friend_xpk=bytes.fromhex(vec["existing_friend_xpk_hex"]) if "existing_friend_xpk_hex" in vec else None,
             )
             self.assertEqual(got, vec["expected"], f"FRIEND_REQ vector {vec['id']} mismatch")
 
@@ -208,6 +225,7 @@ class BleV13VectorTests(unittest.TestCase):
                 token_b,
                 nonce_b,
                 bytes.fromhex(vec["pending_req_msg_id"]),
+                b_user_confirmed=vec.get("b_user_confirmed", True),
             )
             self.assertEqual(got, vec["expected"], f"FRIEND_CONFIRM vector {vec['id']} mismatch")
 
