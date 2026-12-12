@@ -2,6 +2,7 @@ package org.linkup.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -42,6 +43,8 @@ import org.linkup.app.ble.BlePermissions
 import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpLogFileProvider
 import org.linkup.app.ble.LinkUpUiListener
+import org.linkup.app.ble.FirstRunSequencer
+import org.linkup.app.ble.FirstRunStep
 import org.linkup.app.ble.NotificationPolicy
 import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.ble.StageCardState
@@ -74,6 +77,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var currentHeadingDeg = 0.0
     private var notificationsAskedOnce = false
     private var notifExplainerShowing = false
+    private var bluetoothRequestedThisSession = false
     private var lastQrUriRendered: String? = null
     private var lastQrStatus: String = ""
     private var lastQrStatusIsError: Boolean = false
@@ -259,7 +263,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         val intent = Intent(this, LinkUpBleService::class.java)
         bindService(intent, connection, Context.BIND_AUTO_CREATE)
-        maybeShowFirstLaunchNotificationExplainer()
+        advanceFirstRun()
     }
 
     override fun onStart() {
@@ -395,14 +399,40 @@ class MainActivity : Activity(), LinkUpUiListener {
             .apply()
     }
 
-    private fun maybeShowFirstLaunchNotificationExplainer() {
+    /** Until LOW-8 (username onboarding) lands on main, USERNAME counts as done once a display name is stored. */
+    private fun hasStoredUsername(): Boolean =
+        !getSharedPreferences("linkup_identity", Context.MODE_PRIVATE).getString("display_name", null).isNullOrBlank()
+
+    private fun areAppNotificationsEnabled(): Boolean =
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
+
+    /**
+     * NOTIF-1 first-run sequencer: username -> notifications card -> POST_NOTIFICATIONS -> Bluetooth.
+     * Each step starts only after the previous one finished, so prompts never overlap.
+     */
+    private fun advanceFirstRun() {
         if (notifExplainerShowing) return
-        val shouldPrompt = NotificationPolicy.shouldPromptNotificationsAtLaunch(
+        val step = FirstRunSequencer.nextStep(
+            hasUsername = hasStoredUsername(),
             sdkInt = Build.VERSION.SDK_INT,
-            isPermissionGranted = isPostNotificationsGranted(),
-            alreadyPrompted = hasPromptedNotificationsOnce(),
+            isNotificationPermissionGranted = isPostNotificationsGranted(),
+            notificationsAlreadyPrompted = hasPromptedNotificationsOnce(),
+            hasBluetoothPermissions = BlePermissions.hasAllBlePermissions(this),
+            bluetoothRequestedThisSession = bluetoothRequestedThisSession,
         )
-        if (!shouldPrompt) return
+        when (step) {
+            FirstRunStep.USERNAME -> Unit // username onboarding (LOW-8) calls advanceFirstRun() after save
+            FirstRunStep.NOTIFICATIONS -> showFirstLaunchNotificationExplainer()
+            FirstRunStep.BLUETOOTH -> {
+                bluetoothRequestedThisSession = true
+                startBleService()
+            }
+            FirstRunStep.DONE -> Unit
+        }
+    }
+
+    private fun showFirstLaunchNotificationExplainer() {
+        if (notifExplainerShowing) return
         notifExplainerShowing = true
         AlertDialog.Builder(this, dialogTheme())
             .setTitle("Stay in the loop")
@@ -416,12 +446,15 @@ class MainActivity : Activity(), LinkUpUiListener {
                 markNotificationsPromptedOnce()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF_PERM)
+                } else {
+                    advanceFirstRun()
                 }
             }
             .setNegativeButton("Not now") { _, _ ->
                 notifExplainerShowing = false
                 markNotificationsPromptedOnce()
                 renderState()
+                advanceFirstRun()
             }
             .show()
     }
@@ -455,6 +488,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             val intent = Intent(this, LinkUpBleService::class.java)
             startForegroundService(intent)
             bleService?.startBleTransport()
+        } else if (requestCode == REQ_NOTIF_PERM) {
+            // Notifications step finished (granted or denied) -> continue with Bluetooth.
+            advanceFirstRun()
         } else if (requestCode == FestivalMapView.REQ_CODE_MAP_LOCATION &&
             grantResults.isNotEmpty() &&
             grantResults[0] == PackageManager.PERMISSION_GRANTED
@@ -867,6 +903,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 sdkInt = Build.VERSION.SDK_INT,
                 isPermissionGranted = isPostNotificationsGranted(),
                 isMuted = svc.isNotificationsMuted(),
+                areNotificationsEnabled = areAppNotificationsEnabled(),
             )
         ) {
             View.VISIBLE
