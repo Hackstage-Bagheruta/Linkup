@@ -146,7 +146,9 @@ class LinkUpBleService : Service() {
         identityStore = LocalIdentityStore(this)
         ownUserId = identityStore.getOrCreateUserId()
         orgKeyStore = loadPreloadedOrgKeys()
-        peerRegistry = PeerSessionRegistry()
+        peerRegistry = PeerSessionRegistry(
+            friendStore = PairedFriendStore(File(filesDir, "friends/paired_v1.dat")),
+        )
         stageWidgetStore = StageWidgetStore(StageCrowdAggregator())
         logV1 = LogV1Logger(
             ownUserId = ownUserId,
@@ -408,6 +410,26 @@ class LinkUpBleService : Service() {
         )
         notifyUi()
         return frame
+    }
+
+    /**
+     * LOW-3 (edc5db89): Remove paired friend identity and local pairing keys from this phone.
+     * Deletes local message history ONLY when [deleteMessages] is true.
+     * Keeps the §6.1 persisted dedup set intact so old messages never replay.
+     */
+    fun removeFriend(peerUserId: Bytes8, deleteMessages: Boolean): FriendRemovalResult {
+        val result = FriendDeletionCoordinator.removeFriend(
+            peerRegistry = peerRegistry,
+            conversationStore = conversationStore,
+            peerUserId = peerUserId,
+            deleteMessages = deleteMessages,
+        )
+        appendLog(
+            "Removed friend ${peerUserId.shortHex()} (existed=${result.friendRemoved}, " +
+                "deleteMessages=$deleteMessages, deletedMsgs=${result.deletedMessagesCount})",
+        )
+        notifyUi()
+        return result
     }
 
     /**

@@ -695,9 +695,14 @@ class MainActivity : Activity(), LinkUpUiListener {
             qrStatusView.visibility = View.GONE
         }
 
-        // Refresh dedicated full-page conversation view if open (preserves history & draft)
+        // Refresh dedicated full-page conversation view if open (auto-closes if friend removed)
         if (conversationNav.isConversationOpen()) {
-            renderOpenConversationPage(svc, pairedLive)
+            val openPeer = conversationNav.openPeerId()
+            if (openPeer != null && !svc.peerRegistry.isPaired(openPeer)) {
+                closeConversationPage()
+            } else {
+                renderOpenConversationPage(svc, pairedLive)
+            }
         }
     }
 
@@ -1919,28 +1924,26 @@ class MainActivity : Activity(), LinkUpUiListener {
         titleCol.addView(conversationSubtitleView)
         header.addView(titleCol)
 
-        val deleteConvBtn = Button(this).apply {
-            text = "Delete"
+        val moreConvBtn = Button(this).apply {
+            text = "\u22EF"
             isAllCaps = false
-            textSize = 13f
+            textSize = 18f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(red)
-            background = rounded(withAlpha(red, 0.14f), 16)
+            setTextColor(textColor)
+            background = rounded(surface, 16, dividerColor)
             stateListAnimator = null
+            minWidth = dp(38)
+            minimumWidth = dp(38)
             minHeight = dp(34)
             minimumHeight = dp(34)
-            setPadding(dp(12), dp(4), dp(12), dp(4))
+            setPadding(dp(10), dp(2), dp(10), dp(2))
             setOnClickListener {
                 val peer = conversationNav.openPeerId() ?: return@setOnClickListener
                 val name = conversationTitleView.text?.toString()?.takeIf { it.isNotBlank() } ?: peer.shortHex()
-                confirmDeleteConversation(peer, name) {
-                    bleService?.let { svc ->
-                        renderOpenConversationPage(svc, svc.peerRegistry.snapshots().filter { it.isPaired }, forceScrollBottom = false)
-                    }
-                }
+                showFriendRowActions(peer, name)
             }
         }
-        header.addView(deleteConvBtn)
+        header.addView(moreConvBtn)
         page.addView(header)
 
         page.addView(View(this).apply {
@@ -2234,7 +2237,32 @@ class MainActivity : Activity(), LinkUpUiListener {
             title = friendName,
             actions = listOf(
                 "Delete conversation" to { confirmDeleteConversation(peerId, friendName) },
+                "Remove friend" to { confirmRemoveFriend(peerId, friendName) },
             ),
+        )
+    }
+
+    private fun confirmRemoveFriend(peerId: Bytes8, friendName: String) {
+        DestructiveConfirmDialog.showRemoveFriendConfirm(
+            context = this,
+            themeResId = dialogTheme(),
+            friendName = friendName,
+            onRemoveAndDeleteMessages = {
+                bleService?.removeFriend(peerId, deleteMessages = true)
+                if (conversationNav.openPeerId() == peerId) {
+                    closeConversationPage()
+                }
+                renderState()
+                Toast.makeText(this, "Removed $friendName and deleted messages", Toast.LENGTH_SHORT).show()
+            },
+            onRemoveKeepMessages = {
+                bleService?.removeFriend(peerId, deleteMessages = false)
+                if (conversationNav.openPeerId() == peerId) {
+                    closeConversationPage()
+                }
+                renderState()
+                Toast.makeText(this, "Removed $friendName (messages kept)", Toast.LENGTH_SHORT).show()
+            },
         )
     }
 
