@@ -57,8 +57,11 @@ public final class LinkUpBLEManager: NSObject,
     /// Invoked on `bleQueue` when RSSI is observed for a LinkUp peer whose `IDENTITY` is known.
     public var onPeerRSSI: ((_ peer: PeerIdentity, _ rssi: Int, _ peripheralId: UUID) -> Void)?
 
-    /// Invoked on `bleQueue` for every discovered BLE peripheral (including non-LinkUp devices when
-    /// `passiveCrowdScanEnabled` is `true`) to feed `HyperLogLogEstimator`.
+    /// Invoked on `bleQueue` for EVERY discovered BLE peripheral (including non-LinkUp devices
+    /// in foreground scan mode) to feed `HyperLogLogCrowdEstimator` (`TEST_MATRIX F3-03`).
+    public var onPassiveDeviceObserved: ((_ deviceIdentifier: String, _ rssi: Int) -> Void)?
+
+    /// Legacy UUID-typed passive BLE observation hook (invoked alongside `onPassiveDeviceObserved`).
     public var onPassiveBLEDevice: ((_ peripheralId: UUID, _ rssi: Int) -> Void)?
 
     /// Diagnostic log hook.
@@ -80,7 +83,9 @@ public final class LinkUpBLEManager: NSObject,
     private var peripheralManager: CBPeripheralManager!
 
     private var isRunning: Bool = false
-    private var passiveCrowdScanEnabled: Bool = false
+    /// `false` (default, foreground) scans with `withServices: nil` so HLL counts non-LinkUp BLE adverts.
+    /// `true` (background) scans with `withServices: [BLEConstants.serviceUUID]` per iOS CoreBluetooth rules.
+    private var isBackgroundScanMode: Bool = false
     private var serviceAdded: Bool = false
 
     private var localIdentity: PeerIdentity
@@ -199,17 +204,22 @@ public final class LinkUpBLEManager: NSObject,
         }
     }
 
-    /// Enables or disables passive scanning for non-LinkUp BLE peripherals to feed `HyperLogLogEstimator`.
-    /// When `false` (default), scanning filters strictly on `BLEConstants.serviceUUID`.
-    public func setPassiveCrowdScanEnabled(_ enabled: Bool) {
+    /// Switches between foreground passive crowd scanning (`withServices: nil`, default) and
+    /// background LinkUp-only scanning (`withServices: [BLEConstants.serviceUUID]`).
+    public func setBackgroundScanMode(_ isBackground: Bool) {
         bleQueue.async { [weak self] in
-            guard let self, self.passiveCrowdScanEnabled != enabled else { return }
-            self.passiveCrowdScanEnabled = enabled
+            guard let self, self.isBackgroundScanMode != isBackground else { return }
+            self.isBackgroundScanMode = isBackground
             if self.isRunning, self.centralManager.state == .poweredOn {
                 self.centralManager.stopScan()
                 self.ensureCentralScanning()
             }
         }
+    }
+
+    /// Backwards-compatible wrapper for `setBackgroundScanMode(_:)`.
+    public func setPassiveCrowdScanEnabled(_ enabled: Bool) {
+        setBackgroundScanMode(!enabled)
     }
 
     /// Signals that a new outbound frame has been enqueued (for a specific `peerUserId`, or `nil` for
@@ -359,13 +369,15 @@ public final class LinkUpBLEManager: NSObject,
 
     private func ensureCentralScanning() {
         guard isRunning, centralManager.state == .poweredOn else { return }
-        let serviceFilter: [CBUUID]? = passiveCrowdScanEnabled ? nil : [BLEConstants.serviceUUID]
+        // Foreground default uses `withServices: nil` so passive HLL observes all nearby BLE devices
+        // (including non-LinkUp adverts); background mode filters on `LINKUP` per iOS CoreBluetooth rules.
+        let serviceFilter: [CBUUID]? = isBackgroundScanMode ? [BLEConstants.serviceUUID] : nil
         centralManager.scanForPeripherals(
             withServices: serviceFilter,
             options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
         )
         publishState(isScanning: true)
-        log("Started central scan (passiveCrowdScan=\(passiveCrowdScanEnabled))")
+        log("Started central scan (backgroundMode=\(isBackgroundScanMode))")
     }
 
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -389,21 +401,28 @@ public final class LinkUpBLEManager: NSObject,
         advertisementData: [String: Any],
         rssi RSSI: NSNumber
     ) {
-        let rssiValue = RSSI.intValue
-        // CoreBluetooth reports 127 when RSSI is unavailable.
-        guard rssiValue != 127 else { return }
-
         let peripheralId = peripheral.identifier
+        let rssiValue = RSSI.intValue
+
+        // 1. ALWAYS feed passive HLL crowd estimator for ALL BLE adverts (including non-LinkUp devices).
+        onPassiveDeviceObserved?(peripheralId.uuidString, rssiValue)
         onPassiveBLEDevice?(peripheralId, rssiValue)
 
-        // When passive crowd scanning is enabled (withServices: nil), filter non-LinkUp peripherals here.
-        if passiveCrowdScanEnabled {
+        // 2. In foreground unfiltered scan mode, drop non-LinkUp peripherals immediately (never connect).
+        if !isBackgroundScanMode {
             let advertisedUUIDs = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
-            guard advertisedUUIDs.contains(BLEConstants.serviceUUID) else {
+            let overflowUUIDs = advertisementData[CBAdvertisementDataOverflowServiceUUIDsKey] as? [CBUUID] ?? []
+            let isLinkUpPeer = advertisedUUIDs.contains(BLEConstants.serviceUUID)
+                || overflowUUIDs.contains(BLEConstants.serviceUUID)
+            guard isLinkUpPeer else {
                 return
             }
         }
 
+        // CoreBluetooth reports 127 when RSSI is unavailable.
+        guard rssiValue != 127 else { return }
+
+        // 3. Proceed with LinkUp peer discovery / RSSI / connect flow.
         peripheralsById[peripheralId] = peripheral
         latestRSSIByPeripheralId[peripheralId] = rssiValue
 
