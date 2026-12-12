@@ -1,0 +1,842 @@
+{
+  "spec": "docs/spec/RADAR-3.md §NET (NET-LOC 7bab3c55)",
+  "generator": "node core/netloc/gen_netloc.mjs",
+  "keys": "x25519_a / x25519_b from fixtures/ble-v1.3.json test_keys; src/dst ids a1.. / b2..",
+  "constants": {
+    "version": 1,
+    "hkdfInfoPrefix": "linkup-netloc-v1",
+    "mailboxLabel": "mbox",
+    "epochSec": 900,
+    "epochGraceSec": 120,
+    "headerTtlSec": 60,
+    "putIntervalSec": 15,
+    "getIntervalSec": 15,
+    "reqPollIntervalSec": 60,
+    "reqWindowSec": 60,
+    "serverTtlSec": 120,
+    "skewSec": 300,
+    "nonceLen": 12,
+    "ctLen": 32
+  },
+  "mailboxes": [
+    {
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "unix": 1797065099,
+      "mailbox_key_hex": "a9d38aa8d2e8ff579f6323a2c9a4405c4c783163af22678de160cb38bcd09051",
+      "epoch": 1996738,
+      "mailbox": "7b883e118da5fb93cd5f3a4cf00d8e36"
+    },
+    {
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "unix": 1797065100,
+      "mailbox_key_hex": "a9d38aa8d2e8ff579f6323a2c9a4405c4c783163af22678de160cb38bcd09051",
+      "epoch": 1996739,
+      "mailbox": "872c0a743cb0e2a915f1433dc1d620c5"
+    },
+    {
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "unix": 1797065999,
+      "mailbox_key_hex": "a9d38aa8d2e8ff579f6323a2c9a4405c4c783163af22678de160cb38bcd09051",
+      "epoch": 1996739,
+      "mailbox": "872c0a743cb0e2a915f1433dc1d620c5"
+    },
+    {
+      "src_id": "b2b2b2b2b2b2b2b2",
+      "dst_id": "a1a1a1a1a1a1a1a1",
+      "unix": 1797065099,
+      "mailbox_key_hex": "c2e828f5d5b4c53dc15cfe9fc916ca8a5c2705b9acd7b6e1644d2e88123a0808",
+      "epoch": 1996738,
+      "mailbox": "d927809fb26fb3a02cece69a8c3b2ad7"
+    },
+    {
+      "src_id": "b2b2b2b2b2b2b2b2",
+      "dst_id": "a1a1a1a1a1a1a1a1",
+      "unix": 1797065100,
+      "mailbox_key_hex": "c2e828f5d5b4c53dc15cfe9fc916ca8a5c2705b9acd7b6e1644d2e88123a0808",
+      "epoch": 1996739,
+      "mailbox": "be9b8134f18f0c07f3e920b42853bbfb"
+    },
+    {
+      "src_id": "b2b2b2b2b2b2b2b2",
+      "dst_id": "a1a1a1a1a1a1a1a1",
+      "unix": 1797065999,
+      "mailbox_key_hex": "c2e828f5d5b4c53dc15cfe9fc916ca8a5c2705b9acd7b6e1644d2e88123a0808",
+      "epoch": 1996739,
+      "mailbox": "be9b8134f18f0c07f3e920b42853bbfb"
+    }
+  ],
+  "reader_epochs": [
+    {
+      "now": 1797065099,
+      "expected": [
+        1996738
+      ]
+    },
+    {
+      "now": 1797065100,
+      "expected": [
+        1996739,
+        1996738
+      ]
+    },
+    {
+      "now": 1797065219,
+      "expected": [
+        1996739,
+        1996738
+      ]
+    },
+    {
+      "now": 1797065220,
+      "expected": [
+        1996739
+      ]
+    },
+    {
+      "now": 1797065999,
+      "expected": [
+        1996739
+      ]
+    }
+  ],
+  "put": [
+    {
+      "id": "a_radar_open_coords_req",
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "fields": {
+        "latE7": 439658500,
+        "lonE7": 286430500,
+        "accuracyDm": 48,
+        "seq": 11,
+        "flags": 2
+      },
+      "expected": {
+        "path": "/loc/872c0a743cb0e2a915f1433dc1d620c5",
+        "body": {
+          "v": 1,
+          "mid": "6a01020304050607",
+          "ts": 1797065130,
+          "n": "YGFiY2RlZmdoaWpr",
+          "c": "RgGXfnizDS-rzWvcZS8YLErCJ4iOae7qJT5puGbpG-c"
+        }
+      }
+    },
+    {
+      "id": "b_answers_coords",
+      "src_id": "b2b2b2b2b2b2b2b2",
+      "dst_id": "a1a1a1a1a1a1a1a1",
+      "fields": {
+        "latE7": 439670000,
+        "lonE7": 286450000,
+        "accuracyDm": 80,
+        "seq": 5,
+        "flags": 0
+      },
+      "expected": {
+        "path": "/loc/be9b8134f18f0c07f3e920b42853bbfb",
+        "body": {
+          "v": 1,
+          "mid": "6b01020304050607",
+          "ts": 1797065141,
+          "n": "cHFyc3R1dnd4eXp7",
+          "c": "ftSvNjXxqP7nPagmx2YZoujlK9SjoT03qAo9JXb14PM"
+        }
+      }
+    },
+    {
+      "id": "a_req_nofix",
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "fields": {
+        "latE7": 0,
+        "lonE7": 0,
+        "accuracyDm": 0,
+        "seq": 12,
+        "flags": 6
+      },
+      "expected": {
+        "path": "/loc/2f542f2951304573635e22b6c95f04f1",
+        "body": {
+          "v": 1,
+          "mid": "6c01020304050607",
+          "ts": 1797066005,
+          "n": "gIGCg4SFhoeIiYqL",
+          "c": "ccdkP-7qJ_eqTRcZLY0RSRFSioVti-UU1Q3eT2_BUm4"
+        }
+      }
+    },
+    {
+      "id": "b_stop",
+      "src_id": "b2b2b2b2b2b2b2b2",
+      "dst_id": "a1a1a1a1a1a1a1a1",
+      "fields": {
+        "latE7": 0,
+        "lonE7": 0,
+        "accuracyDm": 0,
+        "seq": 6,
+        "flags": 1
+      },
+      "expected": {
+        "path": "/loc/4758ddc9f58292f1e74e426757be611c",
+        "body": {
+          "v": 1,
+          "mid": "6d01020304050607",
+          "ts": 1797066050,
+          "n": "kJGSk5SVlpeYmZqb",
+          "c": "emxzlhCM3ddJ762Pt1YdWRRgLIPpEAoUxhxWa5oqvHU"
+        }
+      }
+    }
+  ],
+  "open": [
+    {
+      "id": "ok",
+      "body": {
+        "v": 1,
+        "mid": "6a01020304050607",
+        "ts": 1797065130,
+        "n": "YGFiY2RlZmdoaWpr",
+        "c": "RgGXfnizDS-rzWvcZS8YLErCJ4iOae7qJT5puGbpG-c"
+      },
+      "now": 1797065140,
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "expected": {
+        "ok": true,
+        "value": {
+          "latE7": 439658500,
+          "lonE7": 286430500,
+          "accuracyDm": 48,
+          "seq": 11,
+          "flags": 2
+        }
+      }
+    },
+    {
+      "id": "ok_skew_edge_old",
+      "body": {
+        "v": 1,
+        "mid": "6a01020304050607",
+        "ts": 1797065130,
+        "n": "YGFiY2RlZmdoaWpr",
+        "c": "RgGXfnizDS-rzWvcZS8YLErCJ4iOae7qJT5puGbpG-c"
+      },
+      "now": 1797065490,
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "expected": {
+        "ok": true,
+        "value": {
+          "latE7": 439658500,
+          "lonE7": 286430500,
+          "accuracyDm": 48,
+          "seq": 11,
+          "flags": 2
+        }
+      }
+    },
+    {
+      "id": "stale_beyond_skew",
+      "body": {
+        "v": 1,
+        "mid": "6a01020304050607",
+        "ts": 1797065130,
+        "n": "YGFiY2RlZmdoaWpr",
+        "c": "RgGXfnizDS-rzWvcZS8YLErCJ4iOae7qJT5puGbpG-c"
+      },
+      "now": 1797065491,
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "expected": {
+        "ok": false,
+        "error": "stale"
+      }
+    },
+    {
+      "id": "future_beyond_skew",
+      "body": {
+        "v": 1,
+        "mid": "6a01020304050607",
+        "ts": 1797065130,
+        "n": "YGFiY2RlZmdoaWpr",
+        "c": "RgGXfnizDS-rzWvcZS8YLErCJ4iOae7qJT5puGbpG-c"
+      },
+      "now": 1797064829,
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "expected": {
+        "ok": false,
+        "error": "stale"
+      }
+    },
+    {
+      "id": "flipped_ciphertext",
+      "body": {
+        "v": 1,
+        "mid": "6a01020304050607",
+        "ts": 1797065130,
+        "n": "YGFiY2RlZmdoaWpr",
+        "c": "RwGXfnizDS-rzWvcZS8YLErCJ4iOae7qJT5puGbpG-c"
+      },
+      "now": 1797065140,
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "expected": {
+        "ok": false,
+        "error": "aead"
+      }
+    },
+    {
+      "id": "mid_changed_aad",
+      "body": {
+        "v": 1,
+        "mid": "6a01020304050608",
+        "ts": 1797065130,
+        "n": "YGFiY2RlZmdoaWpr",
+        "c": "RgGXfnizDS-rzWvcZS8YLErCJ4iOae7qJT5puGbpG-c"
+      },
+      "now": 1797065140,
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "expected": {
+        "ok": false,
+        "error": "aead"
+      }
+    },
+    {
+      "id": "ts_changed_aad",
+      "body": {
+        "v": 1,
+        "mid": "6a01020304050607",
+        "ts": 1797065131,
+        "n": "YGFiY2RlZmdoaWpr",
+        "c": "RgGXfnizDS-rzWvcZS8YLErCJ4iOae7qJT5puGbpG-c"
+      },
+      "now": 1797065140,
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "expected": {
+        "ok": false,
+        "error": "aead"
+      }
+    },
+    {
+      "id": "wrong_direction_ids",
+      "body": {
+        "v": 1,
+        "mid": "6a01020304050607",
+        "ts": 1797065130,
+        "n": "YGFiY2RlZmdoaWpr",
+        "c": "RgGXfnizDS-rzWvcZS8YLErCJ4iOae7qJT5puGbpG-c"
+      },
+      "now": 1797065140,
+      "src_id": "b2b2b2b2b2b2b2b2",
+      "dst_id": "a1a1a1a1a1a1a1a1",
+      "expected": {
+        "ok": false,
+        "error": "aead"
+      }
+    },
+    {
+      "id": "extra_key",
+      "body": {
+        "v": 1,
+        "mid": "6a01020304050607",
+        "ts": 1797065130,
+        "n": "YGFiY2RlZmdoaWpr",
+        "c": "RgGXfnizDS-rzWvcZS8YLErCJ4iOae7qJT5puGbpG-c",
+        "uid": "a1a1a1a1a1a1a1a1"
+      },
+      "now": 1797065140,
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "expected": {
+        "ok": false,
+        "error": "body_keys"
+      }
+    },
+    {
+      "id": "bad_version",
+      "body": {
+        "v": 2,
+        "mid": "6a01020304050607",
+        "ts": 1797065130,
+        "n": "YGFiY2RlZmdoaWpr",
+        "c": "RgGXfnizDS-rzWvcZS8YLErCJ4iOae7qJT5puGbpG-c"
+      },
+      "now": 1797065140,
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "expected": {
+        "ok": false,
+        "error": "version"
+      }
+    },
+    {
+      "id": "short_nonce",
+      "body": {
+        "v": 1,
+        "mid": "6a01020304050607",
+        "ts": 1797065130,
+        "n": "YGFiY2RlZmdo",
+        "c": "RgGXfnizDS-rzWvcZS8YLErCJ4iOae7qJT5puGbpG-c"
+      },
+      "now": 1797065140,
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "expected": {
+        "ok": false,
+        "error": "nonce"
+      }
+    },
+    {
+      "id": "padded_base64",
+      "body": {
+        "v": 1,
+        "mid": "6a01020304050607",
+        "ts": 1797065130,
+        "n": "YGFiY2RlZmdoaWpr=",
+        "c": "RgGXfnizDS-rzWvcZS8YLErCJ4iOae7qJT5puGbpG-c"
+      },
+      "now": 1797065140,
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "expected": {
+        "ok": false,
+        "error": "nonce"
+      }
+    },
+    {
+      "id": "uppercase_mid",
+      "body": {
+        "v": 1,
+        "mid": "6A01020304050607",
+        "ts": 1797065130,
+        "n": "YGFiY2RlZmdoaWpr",
+        "c": "RgGXfnizDS-rzWvcZS8YLErCJ4iOae7qJT5puGbpG-c"
+      },
+      "now": 1797065140,
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "expected": {
+        "ok": false,
+        "error": "mid"
+      }
+    }
+  ],
+  "paths": [
+    {
+      "path": "/loc/7b883e118da5fb93cd5f3a4cf00d8e36",
+      "valid": true
+    },
+    {
+      "path": "/loc/7B883E118DA5FB93CD5F3A4CF00D8E36",
+      "valid": false
+    },
+    {
+      "path": "/loc/b883e118da5fb93cd5f3a4cf00d8e36",
+      "valid": false
+    },
+    {
+      "path": "/loc/a1a1a1a1a1a1a1a1",
+      "valid": false
+    },
+    {
+      "path": "/loc/7b883e118da5fb93cd5f3a4cf00d8e36/x",
+      "valid": false
+    }
+  ],
+  "decision": [
+    {
+      "id": "radar_open_put_coords_req_and_get",
+      "input": {
+        "now": 1000,
+        "netEnabled": true,
+        "online": true,
+        "friendHasKey": true,
+        "friendInBle": false,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "netReqUntil": null,
+        "ownFix": {
+          "age": 3,
+          "accuracyM": 6
+        },
+        "lastPutAt": null,
+        "lastGetAt": null
+      },
+      "expected": {
+        "put": {
+          "flags": 2,
+          "coords": true
+        },
+        "get": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "id": "build_switch_off",
+      "input": {
+        "now": 1000,
+        "netEnabled": false,
+        "online": true,
+        "friendHasKey": true,
+        "friendInBle": false,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "netReqUntil": null,
+        "ownFix": {
+          "age": 3,
+          "accuracyM": 6
+        },
+        "lastPutAt": null,
+        "lastGetAt": null
+      },
+      "expected": {
+        "put": null,
+        "get": false,
+        "reason": "net_disabled"
+      }
+    },
+    {
+      "id": "offline",
+      "input": {
+        "now": 1000,
+        "netEnabled": true,
+        "online": false,
+        "friendHasKey": true,
+        "friendInBle": false,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "netReqUntil": null,
+        "ownFix": {
+          "age": 3,
+          "accuracyM": 6
+        },
+        "lastPutAt": null,
+        "lastGetAt": null
+      },
+      "expected": {
+        "put": null,
+        "get": false,
+        "reason": "offline"
+      }
+    },
+    {
+      "id": "legacy_friend_no_key",
+      "input": {
+        "now": 1000,
+        "netEnabled": true,
+        "online": true,
+        "friendHasKey": false,
+        "friendInBle": false,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "netReqUntil": null,
+        "ownFix": {
+          "age": 3,
+          "accuracyM": 6
+        },
+        "lastPutAt": null,
+        "lastGetAt": null
+      },
+      "expected": {
+        "put": null,
+        "get": false,
+        "reason": "no_key"
+      }
+    },
+    {
+      "id": "friend_in_ble_range_uses_ble_only",
+      "input": {
+        "now": 1000,
+        "netEnabled": true,
+        "online": true,
+        "friendHasKey": true,
+        "friendInBle": true,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "netReqUntil": null,
+        "ownFix": {
+          "age": 3,
+          "accuracyM": 6
+        },
+        "lastPutAt": null,
+        "lastGetAt": null
+      },
+      "expected": {
+        "put": null,
+        "get": false,
+        "reason": "ble_in_range"
+      }
+    },
+    {
+      "id": "put_rate_14s",
+      "input": {
+        "now": 1000,
+        "netEnabled": true,
+        "online": true,
+        "friendHasKey": true,
+        "friendInBle": false,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "netReqUntil": null,
+        "ownFix": {
+          "age": 3,
+          "accuracyM": 6
+        },
+        "lastPutAt": 986,
+        "lastGetAt": 986
+      },
+      "expected": {
+        "put": null,
+        "get": false,
+        "reason": "not_due"
+      }
+    },
+    {
+      "id": "put_and_get_after_15s",
+      "input": {
+        "now": 1000,
+        "netEnabled": true,
+        "online": true,
+        "friendHasKey": true,
+        "friendInBle": false,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "netReqUntil": null,
+        "ownFix": {
+          "age": 3,
+          "accuracyM": 6
+        },
+        "lastPutAt": 985,
+        "lastGetAt": 985
+      },
+      "expected": {
+        "put": {
+          "flags": 2,
+          "coords": true
+        },
+        "get": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "id": "radar_open_sharing_off_req_only",
+      "input": {
+        "now": 1000,
+        "netEnabled": true,
+        "online": true,
+        "friendHasKey": true,
+        "friendInBle": false,
+        "sharingEnabled": false,
+        "radarOpen": true,
+        "netReqUntil": null,
+        "ownFix": {
+          "age": 3,
+          "accuracyM": 6
+        },
+        "lastPutAt": null,
+        "lastGetAt": null
+      },
+      "expected": {
+        "put": {
+          "flags": 6,
+          "coords": false
+        },
+        "get": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "id": "radar_closed_answer_req",
+      "input": {
+        "now": 1000,
+        "netEnabled": true,
+        "online": true,
+        "friendHasKey": true,
+        "friendInBle": false,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "netReqUntil": 1030,
+        "ownFix": {
+          "age": 3,
+          "accuracyM": 6
+        },
+        "lastPutAt": null,
+        "lastGetAt": 990
+      },
+      "expected": {
+        "put": {
+          "flags": 0,
+          "coords": true
+        },
+        "get": false,
+        "reason": "ok"
+      }
+    },
+    {
+      "id": "radar_closed_req_poll_60s",
+      "input": {
+        "now": 1000,
+        "netEnabled": true,
+        "online": true,
+        "friendHasKey": true,
+        "friendInBle": false,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "netReqUntil": null,
+        "ownFix": {
+          "age": 3,
+          "accuracyM": 6
+        },
+        "lastPutAt": null,
+        "lastGetAt": 940
+      },
+      "expected": {
+        "put": null,
+        "get": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "id": "radar_closed_req_poll_59s",
+      "input": {
+        "now": 1000,
+        "netEnabled": true,
+        "online": true,
+        "friendHasKey": true,
+        "friendInBle": false,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "netReqUntil": null,
+        "ownFix": {
+          "age": 3,
+          "accuracyM": 6
+        },
+        "lastPutAt": null,
+        "lastGetAt": 941
+      },
+      "expected": {
+        "put": null,
+        "get": false,
+        "reason": "not_due"
+      }
+    },
+    {
+      "id": "radar_closed_sharing_off_idle",
+      "input": {
+        "now": 1000,
+        "netEnabled": true,
+        "online": true,
+        "friendHasKey": true,
+        "friendInBle": false,
+        "sharingEnabled": false,
+        "radarOpen": false,
+        "netReqUntil": null,
+        "ownFix": {
+          "age": 3,
+          "accuracyM": 6
+        },
+        "lastPutAt": null,
+        "lastGetAt": null
+      },
+      "expected": {
+        "put": null,
+        "get": false,
+        "reason": "idle"
+      }
+    },
+    {
+      "id": "radar_closed_answer_req_no_fix",
+      "input": {
+        "now": 1000,
+        "netEnabled": true,
+        "online": true,
+        "friendHasKey": true,
+        "friendInBle": false,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "netReqUntil": 1030,
+        "ownFix": null,
+        "lastPutAt": null,
+        "lastGetAt": 990
+      },
+      "expected": {
+        "put": null,
+        "get": false,
+        "reason": "not_due"
+      }
+    }
+  ],
+  "receiver": [
+    {
+      "id": "req_window_60s_then_stop",
+      "steps": [
+        {
+          "now": 200,
+          "created_at": 195,
+          "rx": {
+            "latE7": 439670000,
+            "lonE7": 286450000,
+            "accuracyDm": 80,
+            "seq": 1,
+            "flags": 2
+          },
+          "expected": {
+            "net_fix": {
+              "lat": 43.967,
+              "lon": 28.645,
+              "accuracyM": 8,
+              "createdAt": 195
+            },
+            "answer_req": true
+          }
+        },
+        {
+          "now": 259,
+          "expected": {
+            "net_fix": {
+              "lat": 43.967,
+              "lon": 28.645,
+              "accuracyM": 8,
+              "createdAt": 195
+            },
+            "answer_req": true
+          }
+        },
+        {
+          "now": 260,
+          "expected": {
+            "net_fix": {
+              "lat": 43.967,
+              "lon": 28.645,
+              "accuracyM": 8,
+              "createdAt": 195
+            },
+            "answer_req": false
+          }
+        },
+        {
+          "now": 261,
+          "created_at": 258,
+          "rx": {
+            "latE7": 0,
+            "lonE7": 0,
+            "accuracyDm": 0,
+            "seq": 2,
+            "flags": 1
+          },
+          "expected": {
+            "net_fix": null,
+            "answer_req": false
+          }
+        }
+      ]
+    }
+  ]
+}

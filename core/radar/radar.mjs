@@ -1,0 +1,317 @@
+/**
+ * RADAR-3 reference implementation (docs/spec/RADAR-3.md): friend GPS direction on the radar,
+ * carried in the existing SPEC v1.3 `LOC` (0x04) frame, end-to-end encrypted between paired friends.
+ *
+ * Pure functions only; zero dependencies (node:crypto for X25519 / HKDF / AES-256-GCM).
+ * iOS and Android must reproduce core/radar/traces/radar3_vectors.json exactly.
+ */
+
+import crypto from 'node:crypto';
+
+export const RADAR3 = Object.freeze({
+  frameType: 0x04,
+  headerLen: 38,
+  plaintextLen: 16,
+  payloadLen: 44,
+  ttlSec: 30, // LOC header ttl_sec used by RADAR-3 senders (SPEC allows 1..60)
+  minTxIntervalSec: 5, // at most one LOC per friend per 5 s
+  reqWindowSec: 30, // after a FLAG_REQ, answer for 30 s
+  cacheTtlSec: 30, // received fix kept in RAM for 30 s (local receive clock)
+  ownFixMaxAgeSec: 10, // own GPS fix must be at most 10 s old to be sent or used
+  stopWindowSec: 30, // on toggle OFF, send FLAG_STOP to friends that got coordinates in the last 30 s
+  netFixMaxAgeSec: 60, // NET-LOC: a mailbox fix is shown while created_at is at most 60 s old
+  flagStop: 0x01,
+  flagReq: 0x02,
+  flagNoFix: 0x04,
+  knownFlagsMask: 0x07,
+  hkdfInfoPrefix: 'linkup-loc-v1',
+});
+
+// ---------------------------------------------------------------------------------------------
+// Numbers
+
+/** Half away from zero, like Swift `.rounded()` and Kotlin `Math.round` on |x|. */
+export function roundHalfAway(x) {
+  return Math.sign(x) * Math.floor(Math.abs(x) + 0.5);
+}
+
+/** Degrees → `1e-7` deg, quantized to the nearest 100 (≈ 1.1 m), SPEC §5.3. */
+export function quantizeE7(deg) {
+  if (!Number.isFinite(deg)) throw new RangeError('coordinate not finite');
+  const e7 = roundHalfAway(deg * 1e7);
+  const q = roundHalfAway(e7 / 100) * 100;
+  return q === 0 ? 0 : q; // no -0
+}
+
+/** Metres → decimetres: `0` when unknown (not finite or ≤ 0), else clamped to `1..65535`. */
+export function accuracyDm(meters) {
+  if (!Number.isFinite(meters) || meters <= 0) return 0;
+  return Math.max(1, Math.min(65535, roundHalfAway(meters * 10)));
+}
+
+// ---------------------------------------------------------------------------------------------
+// LOC plaintext (16 bytes, big-endian, SPEC §5.3 + RADAR-3 §3 flags)
+
+/**
+ * @param {{latE7:number, lonE7:number, accuracyDm:number, seq:number, flags:number}} p
+ * @returns {Buffer}
+ */
+export function encodePlaintext(p) {
+  const err = validatePlaintextFields(p);
+  if (err) throw new RangeError(err);
+  const b = Buffer.alloc(RADAR3.plaintextLen);
+  b.writeInt32BE(p.latE7, 0);
+  b.writeInt32BE(p.lonE7, 4);
+  b.writeUInt16BE(p.accuracyDm, 8);
+  b.writeUInt32BE(p.seq, 10);
+  b.writeUInt8(p.flags, 14);
+  b.writeUInt8(0, 15);
+  return b;
+}
+
+/** @returns {{ok:true, value:object}|{ok:false, error:string}} */
+export function decodePlaintext(buf) {
+  if (buf.length !== RADAR3.plaintextLen) return { ok: false, error: 'plaintext_len' };
+  const p = {
+    latE7: buf.readInt32BE(0),
+    lonE7: buf.readInt32BE(4),
+    accuracyDm: buf.readUInt16BE(8),
+    seq: buf.readUInt32BE(10),
+    flags: buf.readUInt8(14),
+  };
+  const err = validatePlaintextFields(p);
+  return err ? { ok: false, error: err } : { ok: true, value: p };
+}
+
+function validatePlaintextFields(p) {
+  const { latE7, lonE7, accuracyDm: acc, seq, flags } = p;
+  if (!Number.isInteger(flags) || flags < 0 || flags > 255) return 'flags_range';
+  if ((flags & ~RADAR3.knownFlagsMask) !== 0) return 'unknown_flag';
+  if (!Number.isInteger(seq) || seq < 1 || seq > 0xffffffff) return 'seq_range';
+  if (!Number.isInteger(acc) || acc < 0 || acc > 65535) return 'accuracy_range';
+  if (!Number.isInteger(latE7) || !Number.isInteger(lonE7)) return 'coord_type';
+  const stop = (flags & RADAR3.flagStop) !== 0;
+  const noFix = (flags & RADAR3.flagNoFix) !== 0;
+  if (stop && flags !== RADAR3.flagStop) return 'stop_not_alone';
+  if (stop || noFix) {
+    if (latE7 !== 0 || lonE7 !== 0 || acc !== 0) return 'coords_with_stop_or_nofix';
+    return null;
+  }
+  if (latE7 < -900000000 || latE7 > 900000000) return 'lat_range';
+  if (lonE7 < -1800000000 || lonE7 > 1800000000) return 'lon_range';
+  if (acc === 0) return 'accuracy_zero';
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Crypto (SPEC §7.3, unchanged)
+
+function x25519Priv(privHex) {
+  const d = Buffer.from(privHex, 'hex');
+  // Derive the public key by importing as JWK requires x; use PKCS8 DER instead.
+  const pkcs8 = Buffer.concat([Buffer.from('302e020100300506032b656e04220420', 'hex'), d]);
+  return crypto.createPrivateKey({ key: pkcs8, format: 'der', type: 'pkcs8' });
+}
+
+function x25519Pub(pubHex) {
+  const spki = Buffer.concat([Buffer.from('302a300506032b656e032100', 'hex'), Buffer.from(pubHex, 'hex')]);
+  return crypto.createPublicKey({ key: spki, format: 'der', type: 'spki' });
+}
+
+export function x25519PublicHex(privHex) {
+  const pub = crypto.createPublicKey(x25519Priv(privHex)).export({ format: 'der', type: 'spki' });
+  return pub.subarray(pub.length - 32).toString('hex');
+}
+
+export function x25519Shared(myPrivHex, peerPubHex) {
+  const s = crypto.diffieHellman({ privateKey: x25519Priv(myPrivHex), publicKey: x25519Pub(peerPubHex) });
+  if (s.every((v) => v === 0)) throw new RangeError('all-zero shared secret');
+  return s;
+}
+
+/** Directional key for frames src → dst. Returns {key, fp, salt, info}. */
+export function deriveLocKey(shared, srcIdHex, dstIdHex) {
+  const src = Buffer.from(srcIdHex, 'hex');
+  const dst = Buffer.from(dstIdHex, 'hex');
+  const [lo, hi] = Buffer.compare(src, dst) <= 0 ? [src, dst] : [dst, src];
+  const salt = Buffer.concat([lo, hi]);
+  const info = Buffer.concat([Buffer.from(RADAR3.hkdfInfoPrefix, 'ascii'), src, dst]);
+  const key = Buffer.from(crypto.hkdfSync('sha256', shared, salt, info, 32));
+  const fp = crypto.createHash('sha256').update(key).digest().subarray(0, 8);
+  return { key, fp, salt, info };
+}
+
+/** 38-byte LOC header (the AAD). */
+export function locHeader({ msgIdHex, createdAt, ttlSec = RADAR3.ttlSec, srcIdHex, dstIdHex }) {
+  const h = Buffer.alloc(RADAR3.headerLen);
+  h.writeUInt8(1, 0); // version
+  h.writeUInt8(RADAR3.frameType, 1);
+  h.writeUInt8(0, 2); // flags
+  h.writeUInt8(0, 3); // hop_count
+  h.writeUInt8(0, 4); // max_hops
+  h.writeUInt8(0, 5); // reserved
+  Buffer.from(msgIdHex, 'hex').copy(h, 6);
+  h.writeUInt32BE(createdAt, 14);
+  h.writeUInt16BE(ttlSec, 18);
+  Buffer.from(srcIdHex, 'hex').copy(h, 20);
+  Buffer.from(dstIdHex, 'hex').copy(h, 28);
+  h.writeUInt16BE(RADAR3.payloadLen, 36);
+  return h;
+}
+
+export function sealLoc({ key, header, plaintext, nonce }) {
+  const c = crypto.createCipheriv('aes-256-gcm', key, nonce);
+  c.setAAD(header);
+  const ct = Buffer.concat([c.update(plaintext), c.final()]);
+  const tag = c.getAuthTag();
+  return { ciphertext: ct, tag, frame: Buffer.concat([header, nonce, ct, tag]) };
+}
+
+/** @returns {{ok:true, plaintext:Buffer}|{ok:false, error:string}} */
+export function openLoc({ key, frame }) {
+  if (frame.length !== RADAR3.headerLen + RADAR3.payloadLen) return { ok: false, error: 'frame_len' };
+  const header = frame.subarray(0, RADAR3.headerLen);
+  const nonce = frame.subarray(38, 50);
+  const ct = frame.subarray(50, 66);
+  const tag = frame.subarray(66, 82);
+  try {
+    const d = crypto.createDecipheriv('aes-256-gcm', key, nonce);
+    d.setAAD(header);
+    d.setAuthTag(tag);
+    return { ok: true, plaintext: Buffer.concat([d.update(ct), d.final()]) };
+  } catch {
+    return { ok: false, error: 'aead' };
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sender policy (RADAR-3 §4). Pure decision per friend per tick.
+
+/**
+ * @param {object} s
+ * @param {number} s.now                 seconds
+ * @param {boolean} s.sharingEnabled     Settings toggle "Share my position with friends on the radar"
+ * @param {boolean} s.radarOpen          radar screen visible on THIS phone (foreground)
+ * @param {boolean} s.friendHasKey       friend paired with an authenticated xpk (LOW-2 v=2 / SAS)
+ * @param {boolean} s.friendInRange      friend's IDENTITY seen in the 60 s BLE window
+ * @param {number|null} s.lastTxAt       last LOC we sent to this friend (any flags)
+ * @param {number|null} s.reqUntil       friend's FLAG_REQ answer window end
+ * @param {{age:number, accuracyM:number}|null} s.ownFix
+ * @returns {{send:false, reason:string}|{send:true, flags:number, coords:boolean}}
+ */
+export function senderDecision(s) {
+  if (!s.friendHasKey) return { send: false, reason: 'no_key' };
+  if (!s.friendInRange) return { send: false, reason: 'out_of_range' };
+  const requested = s.reqUntil != null && s.now < s.reqUntil;
+  if (!s.radarOpen && !requested) return { send: false, reason: 'idle' };
+  if (s.lastTxAt != null && s.now - s.lastTxAt < RADAR3.minTxIntervalSec) return { send: false, reason: 'rate' };
+  const fixOk =
+    s.ownFix != null &&
+    s.ownFix.age >= 0 &&
+    s.ownFix.age <= RADAR3.ownFixMaxAgeSec &&
+    Number.isFinite(s.ownFix.accuracyM) &&
+    s.ownFix.accuracyM > 0;
+  const reqFlag = s.radarOpen ? RADAR3.flagReq : 0;
+  if (s.sharingEnabled && fixOk) return { send: true, flags: reqFlag, coords: true };
+  if (s.radarOpen) return { send: true, flags: RADAR3.flagReq | RADAR3.flagNoFix, coords: false };
+  return { send: false, reason: s.sharingEnabled ? 'no_fix' : 'sharing_off' };
+}
+
+/** On sharing toggle ON → OFF: friends that must get one FLAG_STOP now. */
+export function stopTargets({ now, friends }) {
+  return friends
+    .filter(
+      (f) =>
+        f.hasKey && f.inRange && f.lastCoordsTxAt != null && now - f.lastCoordsTxAt <= RADAR3.stopWindowSec,
+    )
+    .map((f) => f.id);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Receiver cache (RADAR-3 §5). RAM only, local receive clock.
+
+/**
+ * Applies one decrypted, replay-checked plaintext. Returns the new per-friend entry.
+ * entry = {fix: {lat, lon, accuracyM, rxAt}|null, reqUntil: number|null}
+ */
+export function applyReceived(entry, p, now) {
+  const e = { fix: entry?.fix ?? null, reqUntil: entry?.reqUntil ?? null };
+  if (p.flags === RADAR3.flagStop) return { fix: null, reqUntil: null };
+  if ((p.flags & RADAR3.flagReq) !== 0) e.reqUntil = now + RADAR3.reqWindowSec;
+  if ((p.flags & RADAR3.flagNoFix) === 0) {
+    e.fix = { lat: p.latE7 / 1e7, lon: p.lonE7 / 1e7, accuracyM: p.accuracyDm / 10, rxAt: now };
+  }
+  return e;
+}
+
+export function cachedFix(entry, now) {
+  const f = entry?.fix;
+  if (!f) return null;
+  return now - f.rxAt <= RADAR3.cacheTtlSec ? f : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Radar plot (parity with iOS RadarDirectionMath.evaluate on main)
+
+const R = 6371000;
+const rad = (d) => (d * Math.PI) / 180;
+
+export function normalizeDegrees(d) {
+  if (!Number.isFinite(d)) return 0;
+  const rem = d % 360;
+  const pos = rem < 0 ? rem + 360 : rem;
+  return pos >= 360 || pos === 0 ? 0 : pos;
+}
+
+export function haversineMeters(lat1, lon1, lat2, lon2) {
+  const dPhi = rad(lat2 - lat1);
+  const dLam = rad(lon2 - lon1);
+  const a = Math.sin(dPhi / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLam / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(Math.max(0, a)), Math.sqrt(Math.max(0, 1 - a)));
+}
+
+export function initialBearingDegrees(lat1, lon1, lat2, lon2) {
+  const p1 = rad(lat1);
+  const p2 = rad(lat2);
+  const dl = rad(lon2 - lon1);
+  const y = Math.sin(dl) * Math.cos(p2);
+  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+  return normalizeDegrees((Math.atan2(y, x) * 180) / Math.PI);
+}
+
+export function isGpsReliable(selfAcc, peerAcc, dist) {
+  if (![selfAcc, peerAcc, dist].every(Number.isFinite)) return false;
+  if (selfAcc <= 0 || peerAcc <= 0 || dist <= 0) return false;
+  return selfAcc * 2 < dist && peerAcc * 2 < dist;
+}
+
+/**
+ * Chooses the radar direction source for one friend:
+ * fresh UWB > BLE GPS (both fixes fresh) > NET GPS (NET-LOC §NET, created_at age ≤ 60 s) > RSSI ring.
+ * `netFix` = {lat, lon, accuracyM, createdAt} from the friend's mailbox, or null.
+ * @returns {{kind:'bearing', source:'uwb'|'gps'|'net', absolute:number, relative:number, distance:number, ageSec?:number}
+ *          |{kind:'ring', source:'gps'|'net'|'rssi', distance:number, ageSec?:number}}
+ */
+export function radarPlot({ now, headingDeg, uwb, ownFix, entry, netFix = null, rssiDistanceM }) {
+  if (uwb && Number.isFinite(uwb.bearingDeg) && Number.isFinite(uwb.distanceM) && uwb.distanceM >= 0) {
+    const absolute = normalizeDegrees(uwb.bearingDeg);
+    return { kind: 'bearing', source: 'uwb', absolute, relative: normalizeDegrees(absolute - headingDeg), distance: uwb.distanceM };
+  }
+  const ownOk = ownFix && ownFix.age >= 0 && ownFix.age <= RADAR3.ownFixMaxAgeSec;
+  const gpsPlot = (peer, source, extra) => {
+    const distance = haversineMeters(ownFix.lat, ownFix.lon, peer.lat, peer.lon);
+    if (!isGpsReliable(ownFix.accuracyM, peer.accuracyM, distance)) {
+      return { kind: 'ring', source, distance: Number.isFinite(distance) ? Math.max(0, distance) : 0, ...extra };
+    }
+    const absolute = initialBearingDegrees(ownFix.lat, ownFix.lon, peer.lat, peer.lon);
+    return { kind: 'bearing', source, absolute, relative: normalizeDegrees(absolute - headingDeg), distance, ...extra };
+  };
+  const peer = cachedFix(entry, now);
+  if (peer && ownOk) return gpsPlot(peer, 'gps', {});
+  if (netFix && ownOk) {
+    const ageSec = Math.max(0, now - netFix.createdAt);
+    if (ageSec <= RADAR3.netFixMaxAgeSec) return gpsPlot(netFix, 'net', { ageSec });
+  }
+  const d = Number.isFinite(rssiDistanceM) ? Math.max(0, rssiDistanceM) : 0;
+  return { kind: 'ring', source: 'rssi', distance: d };
+}

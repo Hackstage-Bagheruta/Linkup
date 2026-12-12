@@ -1,0 +1,1142 @@
+{
+  "spec": "docs/spec/RADAR-3.md (SPEC v1.3.1 LOC flags)",
+  "generator": "node core/radar/gen_radar3.mjs",
+  "keys": "x25519_a / x25519_b from fixtures/ble-v1.3.json test_keys; src/dst ids a1.. / b2..",
+  "float_tolerance": 0.000001,
+  "constants": {
+    "frameType": 4,
+    "headerLen": 38,
+    "plaintextLen": 16,
+    "payloadLen": 44,
+    "ttlSec": 30,
+    "minTxIntervalSec": 5,
+    "reqWindowSec": 30,
+    "cacheTtlSec": 30,
+    "ownFixMaxAgeSec": 10,
+    "stopWindowSec": 30,
+    "netFixMaxAgeSec": 60,
+    "flagStop": 1,
+    "flagReq": 2,
+    "flagNoFix": 4,
+    "knownFlagsMask": 7,
+    "hkdfInfoPrefix": "linkup-loc-v1"
+  },
+  "quantize": [
+    {
+      "input": {
+        "deg": 43.96585,
+        "accM": 4.25
+      },
+      "expected": {
+        "e7": 439658500,
+        "accuracy_dm": 43
+      }
+    },
+    {
+      "input": {
+        "deg": 28.64305,
+        "accM": 0.04
+      },
+      "expected": {
+        "e7": 286430500,
+        "accuracy_dm": 1
+      }
+    },
+    {
+      "input": {
+        "deg": -33.85678449,
+        "accM": 12.35
+      },
+      "expected": {
+        "e7": -338567800,
+        "accuracy_dm": 124
+      }
+    },
+    {
+      "input": {
+        "deg": 43.000005,
+        "accM": 6553.6
+      },
+      "expected": {
+        "e7": 430000100,
+        "accuracy_dm": 65535
+      }
+    },
+    {
+      "input": {
+        "deg": -43.000005,
+        "accM": 0
+      },
+      "expected": {
+        "e7": -430000100,
+        "accuracy_dm": 0
+      }
+    },
+    {
+      "input": {
+        "deg": 0.000004,
+        "accM": -1
+      },
+      "expected": {
+        "e7": 0,
+        "accuracy_dm": 0
+      }
+    }
+  ],
+  "plaintext": [
+    {
+      "id": "coords_answer",
+      "fields": {
+        "latE7": 439658500,
+        "lonE7": 286430500,
+        "accuracyDm": 42,
+        "seq": 7,
+        "flags": 0
+      },
+      "plaintext_hex": "1a34a80411129524002a000000070000"
+    },
+    {
+      "id": "coords_with_req",
+      "fields": {
+        "latE7": 439658500,
+        "lonE7": 286430500,
+        "accuracyDm": 42,
+        "seq": 8,
+        "flags": 2
+      },
+      "plaintext_hex": "1a34a80411129524002a000000080200"
+    },
+    {
+      "id": "req_nofix",
+      "fields": {
+        "latE7": 0,
+        "lonE7": 0,
+        "accuracyDm": 0,
+        "seq": 9,
+        "flags": 6
+      },
+      "plaintext_hex": "00000000000000000000000000090600"
+    },
+    {
+      "id": "stop",
+      "fields": {
+        "latE7": 0,
+        "lonE7": 0,
+        "accuracyDm": 0,
+        "seq": 10,
+        "flags": 1
+      },
+      "plaintext_hex": "000000000000000000000000000a0100"
+    },
+    {
+      "id": "negative_coords",
+      "fields": {
+        "latE7": -338567800,
+        "lonE7": -1512152900,
+        "accuracyDm": 65535,
+        "seq": 4294967295,
+        "flags": 0
+      },
+      "plaintext_hex": "ebd1dd88a5de60bcffffffffffff0000"
+    }
+  ],
+  "plaintext_errors": [
+    {
+      "id": "unknown_flag_bit3",
+      "plaintext_hex": "1a34a80411129524002a000000070800",
+      "expected_error": "unknown_flag"
+    },
+    {
+      "id": "stop_with_req",
+      "plaintext_hex": "00000000000000000000000000010300",
+      "expected_error": "stop_not_alone"
+    },
+    {
+      "id": "nofix_with_coords",
+      "plaintext_hex": "1a34a80411129524002a000000070400",
+      "expected_error": "coords_with_stop_or_nofix"
+    },
+    {
+      "id": "stop_with_coords",
+      "plaintext_hex": "1a34a80411129524002a000000070100",
+      "expected_error": "coords_with_stop_or_nofix"
+    },
+    {
+      "id": "coords_accuracy_zero",
+      "plaintext_hex": "1a34a804111295240000000000070000",
+      "expected_error": "accuracy_zero"
+    },
+    {
+      "id": "seq_zero",
+      "plaintext_hex": "1a34a80411129524002a000000000000",
+      "expected_error": "seq_range"
+    },
+    {
+      "id": "lat_out_of_range",
+      "plaintext_hex": "35a4e96411129524002a000000070000",
+      "expected_error": "lat_range"
+    },
+    {
+      "id": "lon_out_of_range",
+      "plaintext_hex": "1a34a80494b62d9c002a000000070000",
+      "expected_error": "lon_range"
+    }
+  ],
+  "aead": [
+    {
+      "id": "a_radar_open_coords_req",
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "derived_key_hex": "2ccbd0853897a44344d3dda67376e9634e245ae3e29c7dc5df8b730e8eb9a2f0",
+      "key_fingerprint_hex": "054751660c7a9c53",
+      "nonce_hex": "101112131415161718191a1b",
+      "plaintext_hex": "1a34a80411129524002a000000020200",
+      "frame_hex": "01040000000052010203040506076b1d0860001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002c101112131415161718191a1bff52b29663929dcd7d9bbc5cc8fcdbf3ce23c6de16074fe53f1a96e9d3320bcf",
+      "fields": {
+        "msg_id": "5201020304050607",
+        "created_at": 1797064800,
+        "ttl_sec": 30,
+        "latE7": 439658500,
+        "lonE7": 286430500,
+        "accuracyDm": 42,
+        "seq": 2,
+        "flags": 2
+      }
+    },
+    {
+      "id": "b_answers_coords",
+      "src_id": "b2b2b2b2b2b2b2b2",
+      "dst_id": "a1a1a1a1a1a1a1a1",
+      "derived_key_hex": "f0370bba25a277f0a15156eac877659626d3d5588b9ab32b502dd6a713b8a42b",
+      "key_fingerprint_hex": "f946a66b607708d4",
+      "nonce_hex": "202122232425262728292a2b",
+      "plaintext_hex": "1a34b6dc1112a9d8003d000000020000",
+      "frame_hex": "01040000000053010203040506076b1d0861001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a1002c202122232425262728292a2b24a161aa4ae0cdc0eff76fe52a0f4a7b5393af0f947f927906dda379e7c1fb6e",
+      "fields": {
+        "msg_id": "5301020304050607",
+        "created_at": 1797064801,
+        "ttl_sec": 30,
+        "latE7": 439662300,
+        "lonE7": 286435800,
+        "accuracyDm": 61,
+        "seq": 2,
+        "flags": 0
+      }
+    },
+    {
+      "id": "a_radar_open_nofix",
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "derived_key_hex": "2ccbd0853897a44344d3dda67376e9634e245ae3e29c7dc5df8b730e8eb9a2f0",
+      "key_fingerprint_hex": "054751660c7a9c53",
+      "nonce_hex": "303132333435363738393a3b",
+      "plaintext_hex": "00000000000000000000000000030600",
+      "frame_hex": "01040000000054010203040506076b1d0865001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002c303132333435363738393a3b2b88b6df87ff4d5820090bb4deeb17779e6631c8f3df30006ff7d67607a6972f",
+      "fields": {
+        "msg_id": "5401020304050607",
+        "created_at": 1797064805,
+        "ttl_sec": 30,
+        "latE7": 0,
+        "lonE7": 0,
+        "accuracyDm": 0,
+        "seq": 3,
+        "flags": 6
+      }
+    },
+    {
+      "id": "b_toggle_off_stop",
+      "src_id": "b2b2b2b2b2b2b2b2",
+      "dst_id": "a1a1a1a1a1a1a1a1",
+      "derived_key_hex": "f0370bba25a277f0a15156eac877659626d3d5588b9ab32b502dd6a713b8a42b",
+      "key_fingerprint_hex": "f946a66b607708d4",
+      "nonce_hex": "404142434445464748494a4b",
+      "plaintext_hex": "00000000000000000000000000030100",
+      "frame_hex": "01040000000055010203040506076b1d0869001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a1002c404142434445464748494a4b04ffe6de91099708d5cb09dbd34f961a4fd36beb0dc8c2509f4744318dd34660",
+      "fields": {
+        "msg_id": "5501020304050607",
+        "created_at": 1797064809,
+        "ttl_sec": 30,
+        "latE7": 0,
+        "lonE7": 0,
+        "accuracyDm": 0,
+        "seq": 3,
+        "flags": 1
+      }
+    }
+  ],
+  "aead_drop": [
+    {
+      "id": "unknown_flag_after_decrypt",
+      "src_id": "a1a1a1a1a1a1a1a1",
+      "dst_id": "b2b2b2b2b2b2b2b2",
+      "frame_hex": "01040000000056010203040506076b1d086a001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002c505152535455565758595a5b921a07ea46fce16113a4e543832be699c77eab5a8e988de3b41c52b4081d545d",
+      "expected_error": "unknown_flag",
+      "advance_seq": false
+    }
+  ],
+  "sender": [
+    {
+      "id": "radar_open_sharing_fix",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "friendHasKey": true,
+        "friendInRange": true,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": true,
+        "flags": 2,
+        "coords": true
+      }
+    },
+    {
+      "id": "no_key_legacy_friend",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "friendHasKey": false,
+        "friendInRange": true,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": false,
+        "reason": "no_key"
+      }
+    },
+    {
+      "id": "out_of_range",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "friendHasKey": true,
+        "friendInRange": false,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": false,
+        "reason": "out_of_range"
+      }
+    },
+    {
+      "id": "idle_radar_closed_no_req",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "friendHasKey": true,
+        "friendInRange": true,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": false,
+        "reason": "idle"
+      }
+    },
+    {
+      "id": "rate_4s_after_last",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "friendHasKey": true,
+        "friendInRange": true,
+        "lastTxAt": 996,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": false,
+        "reason": "rate"
+      }
+    },
+    {
+      "id": "rate_ok_5s_after_last",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "friendHasKey": true,
+        "friendInRange": true,
+        "lastTxAt": 995,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": true,
+        "flags": 2,
+        "coords": true
+      }
+    },
+    {
+      "id": "answer_req_radar_closed",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "friendHasKey": true,
+        "friendInRange": true,
+        "lastTxAt": null,
+        "reqUntil": 1010,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": true,
+        "flags": 0,
+        "coords": true
+      }
+    },
+    {
+      "id": "req_window_expired",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "friendHasKey": true,
+        "friendInRange": true,
+        "lastTxAt": null,
+        "reqUntil": 1000,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": false,
+        "reason": "idle"
+      }
+    },
+    {
+      "id": "radar_open_sharing_off_sends_req_only",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": false,
+        "radarOpen": true,
+        "friendHasKey": true,
+        "friendInRange": true,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": true,
+        "flags": 6,
+        "coords": false
+      }
+    },
+    {
+      "id": "radar_open_stale_fix_sends_req_only",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "friendHasKey": true,
+        "friendInRange": true,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 11,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": true,
+        "flags": 6,
+        "coords": false
+      }
+    },
+    {
+      "id": "radar_open_no_fix_sends_req_only",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "friendHasKey": true,
+        "friendInRange": true,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": null
+      },
+      "expected": {
+        "send": true,
+        "flags": 6,
+        "coords": false
+      }
+    },
+    {
+      "id": "answer_req_sharing_off",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": false,
+        "radarOpen": false,
+        "friendHasKey": true,
+        "friendInRange": true,
+        "lastTxAt": null,
+        "reqUntil": 1010,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": false,
+        "reason": "sharing_off"
+      }
+    },
+    {
+      "id": "answer_req_no_fix",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "friendHasKey": true,
+        "friendInRange": true,
+        "lastTxAt": null,
+        "reqUntil": 1010,
+        "ownFix": {
+          "age": 30,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": false,
+        "reason": "no_fix"
+      }
+    }
+  ],
+  "stop": [
+    {
+      "id": "toggle_off",
+      "input": {
+        "now": 2000,
+        "friends": [
+          {
+            "id": "b2b2b2b2b2b2b2b2",
+            "hasKey": true,
+            "inRange": true,
+            "lastCoordsTxAt": 1990
+          },
+          {
+            "id": "c3c3c3c3c3c3c3c3",
+            "hasKey": true,
+            "inRange": true,
+            "lastCoordsTxAt": 1969
+          },
+          {
+            "id": "d4d4d4d4d4d4d4d4",
+            "hasKey": true,
+            "inRange": false,
+            "lastCoordsTxAt": 1999
+          },
+          {
+            "id": "e5e5e5e5e5e5e5e5",
+            "hasKey": true,
+            "inRange": true,
+            "lastCoordsTxAt": null
+          },
+          {
+            "id": "f6f6f6f6f6f6f6f6",
+            "hasKey": true,
+            "inRange": true,
+            "lastCoordsTxAt": 1970
+          }
+        ]
+      },
+      "expected": [
+        "b2b2b2b2b2b2b2b2",
+        "f6f6f6f6f6f6f6f6"
+      ]
+    }
+  ],
+  "receiver": [
+    {
+      "id": "ttl_30s_local_clock",
+      "steps": [
+        {
+          "now": 100,
+          "rx": {
+            "latE7": 439662300,
+            "lonE7": 286435800,
+            "accuracyDm": 61,
+            "seq": 1,
+            "flags": 2
+          },
+          "expected": {
+            "has_fix": true,
+            "fix": {
+              "lat": 43.96623,
+              "lon": 28.64358,
+              "accuracy_m": 6.1,
+              "rx_at": 100
+            },
+            "answer_req": true
+          }
+        },
+        {
+          "now": 129,
+          "expected": {
+            "has_fix": true,
+            "fix": {
+              "lat": 43.96623,
+              "lon": 28.64358,
+              "accuracy_m": 6.1,
+              "rx_at": 100
+            },
+            "answer_req": true
+          }
+        },
+        {
+          "now": 130,
+          "expected": {
+            "has_fix": true,
+            "fix": {
+              "lat": 43.96623,
+              "lon": 28.64358,
+              "accuracy_m": 6.1,
+              "rx_at": 100
+            },
+            "answer_req": false
+          }
+        },
+        {
+          "now": 131,
+          "expected": {
+            "has_fix": false,
+            "fix": null,
+            "answer_req": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "nofix_keeps_previous_fix_sets_req",
+      "steps": [
+        {
+          "now": 100,
+          "rx": {
+            "latE7": 439662300,
+            "lonE7": 286435800,
+            "accuracyDm": 61,
+            "seq": 1,
+            "flags": 0
+          },
+          "expected": {
+            "has_fix": true,
+            "fix": {
+              "lat": 43.96623,
+              "lon": 28.64358,
+              "accuracy_m": 6.1,
+              "rx_at": 100
+            },
+            "answer_req": false
+          }
+        },
+        {
+          "now": 110,
+          "rx": {
+            "latE7": 0,
+            "lonE7": 0,
+            "accuracyDm": 0,
+            "seq": 2,
+            "flags": 6
+          },
+          "expected": {
+            "has_fix": true,
+            "fix": {
+              "lat": 43.96623,
+              "lon": 28.64358,
+              "accuracy_m": 6.1,
+              "rx_at": 100
+            },
+            "answer_req": true
+          }
+        },
+        {
+          "now": 131,
+          "expected": {
+            "has_fix": false,
+            "fix": null,
+            "answer_req": true
+          }
+        },
+        {
+          "now": 139,
+          "expected": {
+            "has_fix": false,
+            "fix": null,
+            "answer_req": true
+          }
+        },
+        {
+          "now": 140,
+          "expected": {
+            "has_fix": false,
+            "fix": null,
+            "answer_req": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "stop_erases_now",
+      "steps": [
+        {
+          "now": 100,
+          "rx": {
+            "latE7": 439662300,
+            "lonE7": 286435800,
+            "accuracyDm": 61,
+            "seq": 1,
+            "flags": 2
+          },
+          "expected": {
+            "has_fix": true,
+            "fix": {
+              "lat": 43.96623,
+              "lon": 28.64358,
+              "accuracy_m": 6.1,
+              "rx_at": 100
+            },
+            "answer_req": true
+          }
+        },
+        {
+          "now": 101,
+          "rx": {
+            "latE7": 0,
+            "lonE7": 0,
+            "accuracyDm": 0,
+            "seq": 2,
+            "flags": 1
+          },
+          "expected": {
+            "has_fix": false,
+            "fix": null,
+            "answer_req": false
+          }
+        },
+        {
+          "now": 102,
+          "rx": {
+            "latE7": 439662300,
+            "lonE7": 286435800,
+            "accuracyDm": 61,
+            "seq": 3,
+            "flags": 0
+          },
+          "expected": {
+            "has_fix": true,
+            "fix": {
+              "lat": 43.96623,
+              "lon": 28.64358,
+              "accuracy_m": 6.1,
+              "rx_at": 102
+            },
+            "answer_req": false
+          }
+        }
+      ]
+    }
+  ],
+  "plot": [
+    {
+      "id": "gps_reliable_heading_up",
+      "input": {
+        "now": 105,
+        "headingDeg": 90,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "entry": {
+          "fix": {
+            "lat": 43.96623,
+            "lon": 28.64358,
+            "accuracyM": 6.1,
+            "rxAt": 100
+          },
+          "reqUntil": null
+        },
+        "rssiDistanceM": 12
+      },
+      "expected": {
+        "kind": "bearing",
+        "source": "gps",
+        "absolute": 45.11029232990416,
+        "relative": 315.11029232990415,
+        "distance": 59.871836481063426
+      }
+    },
+    {
+      "id": "gps_unreliable_own_accuracy",
+      "input": {
+        "now": 105,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 31,
+          "age": 1
+        },
+        "entry": {
+          "fix": {
+            "lat": 43.96623,
+            "lon": 28.64358,
+            "accuracyM": 6.1,
+            "rxAt": 100
+          },
+          "reqUntil": null
+        },
+        "rssiDistanceM": 12
+      },
+      "expected": {
+        "kind": "ring",
+        "source": "gps",
+        "distance": 59.871836481063426
+      }
+    },
+    {
+      "id": "gps_unreliable_peer_accuracy",
+      "input": {
+        "now": 105,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "entry": {
+          "fix": {
+            "lat": 43.96623,
+            "lon": 28.64358,
+            "accuracyM": 40,
+            "rxAt": 100
+          },
+          "reqUntil": null
+        },
+        "rssiDistanceM": 12
+      },
+      "expected": {
+        "kind": "ring",
+        "source": "gps",
+        "distance": 59.871836481063426
+      }
+    },
+    {
+      "id": "peer_fix_expired_rssi_ring",
+      "input": {
+        "now": 131,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "entry": {
+          "fix": {
+            "lat": 43.96623,
+            "lon": 28.64358,
+            "accuracyM": 6.1,
+            "rxAt": 100
+          },
+          "reqUntil": null
+        },
+        "rssiDistanceM": 12
+      },
+      "expected": {
+        "kind": "ring",
+        "source": "rssi",
+        "distance": 12
+      }
+    },
+    {
+      "id": "own_fix_stale_rssi_ring",
+      "input": {
+        "now": 105,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 11
+        },
+        "entry": {
+          "fix": {
+            "lat": 43.96623,
+            "lon": 28.64358,
+            "accuracyM": 6.1,
+            "rxAt": 100
+          },
+          "reqUntil": null
+        },
+        "rssiDistanceM": 12
+      },
+      "expected": {
+        "kind": "ring",
+        "source": "rssi",
+        "distance": 12
+      }
+    },
+    {
+      "id": "uwb_wins_over_gps",
+      "input": {
+        "now": 105,
+        "headingDeg": 350,
+        "uwb": {
+          "bearingDeg": 10,
+          "distanceM": 3.5
+        },
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "entry": {
+          "fix": {
+            "lat": 43.96623,
+            "lon": 28.64358,
+            "accuracyM": 6.1,
+            "rxAt": 100
+          },
+          "reqUntil": null
+        },
+        "rssiDistanceM": 12
+      },
+      "expected": {
+        "kind": "bearing",
+        "source": "uwb",
+        "absolute": 10,
+        "relative": 20,
+        "distance": 3.5
+      }
+    },
+    {
+      "id": "no_gps_no_uwb",
+      "input": {
+        "now": 105,
+        "headingDeg": 0,
+        "ownFix": null,
+        "entry": null,
+        "rssiDistanceM": 7.25
+      },
+      "expected": {
+        "kind": "ring",
+        "source": "rssi",
+        "distance": 7.25
+      }
+    },
+    {
+      "id": "ble_gps_wins_over_net",
+      "input": {
+        "now": 105,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "entry": {
+          "fix": {
+            "lat": 43.96623,
+            "lon": 28.64358,
+            "accuracyM": 6.1,
+            "rxAt": 100
+          },
+          "reqUntil": null
+        },
+        "netFix": {
+          "lat": 43.967,
+          "lon": 28.645,
+          "accuracyM": 8,
+          "createdAt": 104
+        },
+        "rssiDistanceM": 12
+      },
+      "expected": {
+        "kind": "bearing",
+        "source": "gps",
+        "absolute": 45.11029232990416,
+        "relative": 45.11029232990416,
+        "distance": 59.871836481063426
+      }
+    },
+    {
+      "id": "net_fix_when_no_ble_fix",
+      "input": {
+        "now": 105,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "entry": null,
+        "netFix": {
+          "lat": 43.967,
+          "lon": 28.645,
+          "accuracyM": 8,
+          "createdAt": 80
+        },
+        "rssiDistanceM": null
+      },
+      "expected": {
+        "kind": "bearing",
+        "source": "net",
+        "absolute": 50.66893680813873,
+        "relative": 50.66893680813873,
+        "distance": 201.76072038163807,
+        "ageSec": 25
+      }
+    },
+    {
+      "id": "net_fix_age_60_shown",
+      "input": {
+        "now": 140,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "entry": null,
+        "netFix": {
+          "lat": 43.967,
+          "lon": 28.645,
+          "accuracyM": 8,
+          "createdAt": 80
+        },
+        "rssiDistanceM": null
+      },
+      "expected": {
+        "kind": "bearing",
+        "source": "net",
+        "absolute": 50.66893680813873,
+        "relative": 50.66893680813873,
+        "distance": 201.76072038163807,
+        "ageSec": 60
+      }
+    },
+    {
+      "id": "net_fix_age_61_dropped",
+      "input": {
+        "now": 141,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "entry": null,
+        "netFix": {
+          "lat": 43.967,
+          "lon": 28.645,
+          "accuracyM": 8,
+          "createdAt": 80
+        },
+        "rssiDistanceM": null
+      },
+      "expected": {
+        "kind": "ring",
+        "source": "rssi",
+        "distance": 0
+      }
+    },
+    {
+      "id": "net_fix_unreliable_ring",
+      "input": {
+        "now": 105,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 120,
+          "age": 1
+        },
+        "entry": null,
+        "netFix": {
+          "lat": 43.967,
+          "lon": 28.645,
+          "accuracyM": 8,
+          "createdAt": 100
+        },
+        "rssiDistanceM": null
+      },
+      "expected": {
+        "kind": "ring",
+        "source": "net",
+        "distance": 201.76072038163807,
+        "ageSec": 5
+      }
+    },
+    {
+      "id": "net_fix_needs_own_fix",
+      "input": {
+        "now": 105,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 12
+        },
+        "entry": null,
+        "netFix": {
+          "lat": 43.967,
+          "lon": 28.645,
+          "accuracyM": 8,
+          "createdAt": 100
+        },
+        "rssiDistanceM": null
+      },
+      "expected": {
+        "kind": "ring",
+        "source": "rssi",
+        "distance": 0
+      }
+    }
+  ]
+}
