@@ -17,8 +17,82 @@ Open <http://localhost:4173/organizer-web/>. The map fixture is fetched by a rel
 Requires Node.js with built-in `node:test` support (no npm install):
 
 ```sh
-node --test organizer-web/domain.test.js
+node --test organizer-web/domain.test.js organizer-web/embeddings.test.js
 ```
+
+## Embeddings (semantic search foundation)
+
+`organizer-web/embeddings.js` is a local-only provider layer. No UI is wired to
+it yet, and it performs no network I/O; the neural model is supplied by the
+caller through a `loader()` so a bundled or cached build can be used.
+
+```js
+import { createModelEmbeddingProvider, createReportSearch } from "./embeddings.js";
+
+const provider = createModelEmbeddingProvider({
+  reports,
+  loader: async () => {
+    // Import a local Transformers.js/ONNX pipeline and adapt it:
+    // return { embed: async (texts) => Float32Array[] };
+  },
+});
+const search = createReportSearch({ provider, reports });
+await search.warm();
+const hits = await search.search("crowd packed near the stage", 5);
+// [{ id, score, backend: "embedding" | "keyword" }, ...]
+```
+
+Providers:
+
+- `createHashedEmbeddingProvider({ reports, dim })` — deterministic, offline
+  fallback: word + char n-gram TF-IDF hashed into 384 dimensions, L2-normalized,
+  cosine-ranked. No downloads, no dependencies. It handles spelling/morphology,
+  not synonymy.
+- `createModelEmbeddingProvider({ loader, modelId, reports })` — lazy neural
+  provider. `available` is false until `load()`/`embed()` succeeds; `loadMs`
+  records load time. If the loader or inference fails, `embed()` returns the
+  hashed vectors and `fallbackReason` explains why.
+- `createReportSearch({ provider, reports })` — exposes `search(query, k)`
+  returning `{ id, score, backend }`, plus `warm()`, `mode` (`"embedding"` or
+  `"keyword"`), `model`, `buildMs`, and `fallbackReason`. If embeddings are
+  unavailable, search returns BM25 keyword hits with `backend: "keyword"`.
+  Callers should intersect results with the existing status/category filters in
+  `domain.js`; this layer does not replace them.
+
+Recommended model: **`Xenova/all-MiniLM-L6-v2`**, Apache-2.0, 384 dimensions,
+**23.0 MB** quantized ONNX plus a ~0.7 MB tokenizer, run through
+`@xenova/transformers` 2.17.2 (Transformers.js/ONNX Runtime). The model must be
+bundled or cached locally; `embeddings.js` never downloads it. License and
+provenance details are in [`docs/EMBEDDINGS.md`](../docs/EMBEDDINGS.md).
+
+Measured locally (Node 24.18, Windows + WSL2, 28-report fixture corpus, 19
+labelled queries, k=3, warm process):
+
+| Provider | recall@3 | MRR | Fit / model load | Index build | Query p50 | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Keyword BM25 (reference) | 0.5877 | 0.6842 | — | — | — | — |
+| Hashed n-gram, 384-d | 0.5965 | 0.6491 | 7.5 ms fit | 8.5 ms | 0.051 ms | 45.4 MiB |
+| MiniLM-L6-v2, quantized | 0.8333 | 0.9386 | 377 ms load | 521 ms (incl. load) | 2.32 ms | 187.5 MiB |
+
+The corpus is small and synthetic, so treat these as indicative. The hashed
+provider is a deterministic fallback; the neural model is the recommended
+semantic path. Memory numbers include the Node/ONNX runtime.
+
+Reproduce with:
+
+```sh
+node organizer-web/embeddings.bench.mjs
+node organizer-web/embeddings.bench.mjs --neural   # uses experiments/embeddings/.cache
+```
+
+The `--neural` run reads the research cache under
+`experiments/embeddings/.cache/` (gitignored) and disables remote model
+downloads. If the cache is absent it prints `SKIP neural` and exits 0.
+
+Privacy: only organizer-authored aggregate text (category, area, summary) is
+embedded. No reporter identity, private conversation, or exact location is sent
+anywhere; vectors and model files stay local. Do not sync the vector index or
+send it over BLE.
 
 ## Prototype behavior
 
