@@ -407,7 +407,9 @@ struct StageCardView: View {
 
                 // Per-stage estimate only when there is one; the section chip covers "no data".
                 if let range = displayedRange {
-                    Label(ReleaseWording.peopleRange(range), systemImage: "person.3")
+                    // Range only next to the people icon ("800–2,000"), as in the widget; the full sentence
+                    // is in the header chip and the accessibility label.
+                    Label(range, systemImage: "person.3")
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
