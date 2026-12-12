@@ -48,7 +48,7 @@ struct IssueReportPickerSheet: View {
                             HStack(spacing: 12) {
                                 IssueReportIcon(category: category, size: 34)
                                 Text(category.label)
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(Color(uiColor: .label))
                                 Spacer()
                                 if selected == category {
                                     Image(systemName: "checkmark")

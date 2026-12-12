@@ -24,13 +24,15 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     }
 
     func start() {
-        guard CLLocationManager.headingAvailable() else { return }
         if manager.authorizationStatus == .notDetermined {
             manager.requestWhenInUseAuthorization()
         }
-        manager.startUpdatingHeading()
+        if CLLocationManager.headingAvailable() {
+            manager.startUpdatingHeading()
+        }
         // CAL-3: with When-In-Use permission, fixes place the phone inside a stage polygon. No permission →
-        // no fixes → crowd shown as "Near you" without a stage.
+        // no fixes → crowd shown as "Near you" without a stage. LOW-6: the Report button and the 50 m prompt
+        // need fixes too, also on devices without a compass (so location no longer waits for heading).
         manager.startUpdatingLocation()
     }
 

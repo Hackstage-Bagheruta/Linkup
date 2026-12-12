@@ -1080,6 +1080,14 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         @objc func handleMapTap(_ recognizer: UITapGestureRecognizer) {
             guard recognizer.state == .ended, let mapView else { return }
             let point = recognizer.location(in: mapView)
+            // LOW-6: a report dot sits above the stage/POI layers, so it wins the tap.
+            for annotation in issueReportAnnotations.values {
+                if let view = mapView.view(for: annotation), !view.isHidden,
+                   view.convert(view.bounds, to: mapView).insetBy(dx: -6, dy: -6).contains(point) {
+                    onSelectIssueReport?(annotation.pin.id)
+                    return
+                }
+            }
             let hitFeatures = mapView.visibleFeatures(at: point, styleLayerIdentifiers: interactiveLayerIds)
             for hit in hitFeatures {
                 if let featureId = hit.attribute(forKey: "id") as? String,
