@@ -216,30 +216,48 @@ class RadarCanvasView(context: Context) : View(context) {
         canvas.drawPath(selfArrow, selfPaint)
         canvas.restore()
 
-        var unknownDirectionCount = 0
-        for (peer in pairedPeers) {
-            if (peer.proximity == ProximityBucket.OUT_OF_RANGE) continue
+        val reliablePeers = pairedPeers.filter {
+            it.proximity != ProximityBucket.OUT_OF_RANGE && it.directionReliable && it.bearingDeg != null
+        }
+        for (peer in reliablePeers) {
             val normDist = RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm)
-            val bearing = peer.bearingDeg
-            if (peer.directionReliable && bearing != null) {
-                val relDeg = RadarHeading.relativeBearingDeg(bearing, headingDeg, headingUp)
-                val rad = Math.toRadians(relDeg - 90.0)
-                val px = cx + (maxR * normDist * cos(rad)).toFloat()
-                val py = cy + (maxR * normDist * sin(rad)).toFloat()
+            val bearing = peer.bearingDeg ?: continue
+            val relDeg = RadarHeading.relativeBearingDeg(bearing, headingDeg, headingUp)
+            val rad = Math.toRadians(relDeg - 90.0)
+            val px = cx + (maxR * normDist * cos(rad)).toFloat()
+            val py = cy + (maxR * normDist * sin(rad)).toFloat()
 
-                blipPaint.color = if (peer.isPaired) violet else orange
-                canvas.drawCircle(px, py, 5.5f * density, blipPaint)
-                canvas.drawCircle(px, py, 5.5f * density, blipStrokePaint)
+            blipPaint.color = if (peer.isPaired) violet else orange
+            canvas.drawCircle(px, py, 5.5f * density, blipPaint)
+            canvas.drawCircle(px, py, 5.5f * density, blipStrokePaint)
 
-                drawPeerPill(canvas, px, py, "${peer.displayName} \u00B7 ${peer.proximityLabel}")
-            } else {
-                // No reliable bearing: show only the distance ring. Never invent an azimuth.
-                unknownDirectionCount++
-                canvas.drawCircle(cx, cy, maxR * normDist, unknownRingPaint)
-            }
+            drawPeerPill(canvas, px, py, "${peer.displayName} \u00B7 ${peer.proximityLabel}")
         }
 
-        if (unknownDirectionCount > 0) {
+        // RADAR-1b: unknown-direction friends are still visible: a dot + "?" + name on their
+        // distance ring, in evenly spread STABLE slots (not a bearing, not derived from user id).
+        val unknownPeers = pairedPeers
+            .filter { it.proximity != ProximityBucket.OUT_OF_RANGE && !(it.directionReliable && it.bearingDeg != null) }
+            .sortedBy { it.displayName.lowercase() }
+        val slots = RadarHeading.unknownDirectionSlotAngles(unknownPeers.size)
+        for ((index, peer) in unknownPeers.withIndex()) {
+            val normDist = RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm)
+            val ringRadius = (maxR * normDist).toFloat()
+            canvas.drawCircle(cx, cy, ringRadius, unknownRingPaint)
+
+            val rad = Math.toRadians(slots[index] - 90.0)
+            val px = cx + (ringRadius * cos(rad)).toFloat()
+            val py = cy + (ringRadius * sin(rad)).toFloat()
+
+            blipPaint.color = if (peer.isPaired) violet else orange
+            canvas.drawCircle(px, py, 6f * density, blipPaint)
+            canvas.drawCircle(px, py, 6f * density, blipStrokePaint)
+            canvas.drawText("?", px, py + 3.5f * density, blipTextPaint)
+
+            drawPeerPill(canvas, px, py, "${peer.displayName} \u00B7 ${peer.proximityLabel} \u00B7 ?")
+        }
+
+        if (unknownPeers.isNotEmpty()) {
             val label = ReleaseWording.DIRECTION_UNKNOWN
             val y = cy + maxR - 5f * density
             canvas.drawText(label, cx, y, unknownFooterPaint)

@@ -46,6 +46,43 @@ class Radar1DirectionTest {
     }
 
     @Test
+    fun everyGpsAccuracyIsValidatedOnItsOwnSide() {
+        // A good value on one phone must not hide a bad value on the other.
+        assertFalse(
+            "negative self accuracy",
+            DirectionReliability.isReliable(estimate(DirectionSource.GPS, selfAcc = -1.0, peerAcc = 5.0)),
+        )
+        assertFalse(
+            "negative peer accuracy",
+            DirectionReliability.isReliable(estimate(DirectionSource.GPS, selfAcc = 5.0, peerAcc = -1.0)),
+        )
+        assertFalse(
+            "NaN self accuracy",
+            DirectionReliability.isReliable(estimate(DirectionSource.GPS, selfAcc = Double.NaN, peerAcc = 5.0)),
+        )
+        assertFalse(
+            "NaN peer accuracy",
+            DirectionReliability.isReliable(estimate(DirectionSource.GPS, selfAcc = 5.0, peerAcc = Double.NaN)),
+        )
+        assertFalse(
+            "zero accuracy is not a valid fix",
+            DirectionReliability.isReliable(estimate(DirectionSource.GPS, selfAcc = 0.0, peerAcc = 5.0)),
+        )
+    }
+
+    @Test
+    fun unknownDirectionSlotsAreEvenlySpreadAndStartAtBottom() {
+        assertEquals(emptyList<Double>(), RadarHeading.unknownDirectionSlotAngles(0))
+        assertEquals(listOf(90.0), RadarHeading.unknownDirectionSlotAngles(1))
+        assertEquals(listOf(90.0, 180.0, 270.0, 0.0), RadarHeading.unknownDirectionSlotAngles(4))
+        // Stable for the same count (not derived from userId or a bearing).
+        assertEquals(
+            RadarHeading.unknownDirectionSlotAngles(3),
+            RadarHeading.unknownDirectionSlotAngles(3),
+        )
+    }
+
+    @Test
     fun headingSmoothingWrapsAcross359To0() {
         val next = CompassMath.circularEmaStepDeg(359.0, 1.0, 0.25)
         // Short way across north: 359.5, not the long way through 180.

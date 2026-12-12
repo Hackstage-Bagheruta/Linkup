@@ -32,10 +32,15 @@ object DirectionReliability {
         return when (estimate.source) {
             DirectionSource.UWB -> true
             DirectionSource.GPS -> {
-                val accuracy = max(estimate.selfAccuracyM, estimate.peerAccuracyM)
-                accuracy.isFinite() &&
-                    accuracy >= 0.0 &&
-                    accuracy * GPS_ACCURACY_FACTOR < estimate.distanceM
+                // Validate EACH side: a negative or NaN accuracy on one phone must not be
+                // hidden by a good value from the other side.
+                val self = estimate.selfAccuracyM
+                val peer = estimate.peerAccuracyM
+                if (!self.isFinite() || !peer.isFinite() || self <= 0.0 || peer <= 0.0) {
+                    false
+                } else {
+                    max(self, peer) * GPS_ACCURACY_FACTOR < estimate.distanceM
+                }
             }
         }
     }
@@ -67,5 +72,17 @@ object RadarHeading {
         CompassMath.shortestSignedAngleDiffDeg(headingDeg, bearingDeg)
     } else {
         CompassMath.normalizeAngleDeg(bearingDeg)
+    }
+
+    /**
+     * RADAR-1b: unknown-direction friends still need a visible dot + name + "?".
+     * Spread them evenly on their distance ring, starting at the bottom (90 deg, away
+     * from the forward cone). Slot order is stable for a given list; it is NOT a bearing
+     * and does not use the user id.
+     */
+    fun unknownDirectionSlotAngles(count: Int): List<Double> {
+        if (count <= 0) return emptyList()
+        val step = 360.0 / count
+        return (0 until count).map { CompassMath.normalizeAngleDeg(90.0 + step * it) }
     }
 }
