@@ -169,7 +169,7 @@ struct RadarView: View {
     /// RADAR-4: dots, dashed rings, RADAR-1b slots and the "?" hint all come from paired friends only.
     private var plotEntries: RadarPlotEntries {
         RadarPlotEntries.make(
-            peers: appState.discoveredPeers,
+            peers: appState.radarPeers,
             isPaired: { appState.isPaired($0) },
             plot: { peer in
                 RadarDirectionMath.evaluate(
@@ -366,7 +366,8 @@ struct RadarView: View {
                             let approximate = RadarDirectionMath.approximateUncertaintyDegrees(
                                 for: appState.directionSource(for: peer)
                             ) != nil
-                            let label = approximate ? Radar3Wording.approximatePrefix + name : name
+                            let base = approximate ? Radar3Wording.approximatePrefix + name : name
+                            let label = appState.radar3NetAgeSec[peer.userId].map { base + " · " + Radar3Wording.viaInternetAge($0) } ?? base
                             reliablePeerBlip(peer: peer, label: label, isPaired: true)
                                 .offset(x: point.x, y: point.y)
                         }
@@ -716,6 +717,9 @@ enum Radar3Wording {
     /// r5: shown before the name of a friend whose direction is approximate (uncertainty wedge).
     static let approximatePrefix = "~ "
     /// r5: sharing ON without "Always" (never requested automatically).
+    /// NET-LOC (§6): a friend drawn from the internet mailbox.
+    static let viaInternet = "via internet"
+    static func viaInternetAge(_ seconds: UInt32) -> String { "via internet · \(seconds) s" }
     static let alwaysHint = "To stay visible with the screen off: Settings > Location > Always"
     static func hintText(_ hint: Radar3.RadarHint) -> String {
         switch hint {

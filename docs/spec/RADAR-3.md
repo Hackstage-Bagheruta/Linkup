@@ -319,6 +319,17 @@ Per friend per tick. Reference: `netDecision`; vectors: `decision`.
      `now − created_at ≤ 60` and `now − rx_at ≤ 60`, so a sender clock up to +300 s ahead cannot keep a fix on
      screen longer than 60 s (`plot` vectors `net_fix_future_skew_*`); §6 precedence, label "via internet · N s".
 
+### NET.4.1 iOS implementation (task `7bab3c55`)
+
+- `ios/LinkUp/Signal/NetLoc.swift`: mailbox derivation, body shape check, `seal`/`open`, `netDecision`,
+  `netStopTargets`, `applyNet` (passes every `netloc_vectors.json` set: `NetLocVectorTests`).
+- `LocationSharingEngine`: `makeNetPut` / `makeNetStop` / `handleNetBody` / `netReaderPaths` share `K_send` and the
+  persisted `seq` counters with BLE; `last_net_mid` skip; NET fixes in RAM only (`netEntries`).
+- `NetLocClient`: ephemeral `URLSession` (no cookies, no cache), `NWPathMonitor` for `online`. Enabled only when
+  `NetLoc.netLocEnabled` (false) **and** the Info key `LinkUpNetLocBaseURL` (empty in `project.yml`) is set.
+- Radar: a friend drawn from a NET fix (not in BLE range) appears on the radar only, labelled "via internet · N s".
+  `relay_stats` gains `net_tx` / `net_rx` / `net_drop` (counts only).
+
 ### NET.5 What NET-LOC does not do
 
 - No server-side friend list, push, accounts, or location history.
