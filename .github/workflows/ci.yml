@@ -12,6 +12,10 @@ jobs:
       - run: python3 docs/spec_examples.py
       - run: python3 fixtures/generate.py --check
       - run: python3 fixtures/test_vectors.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test core/signal/signal.test.mjs
 
   android:
     runs-on: ubuntu-latest
