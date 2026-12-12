@@ -89,7 +89,7 @@ class LogV1Test {
                 idB,
             )
 
-            // Emit all 14 canonical LOG-v1 events
+            // Emit all 14 canonical LOG-v1 events plus TE-0 addendum relay_stats
             logger.advStart()
             logger.scanStart()
             logger.peerSeen(idB, -64)
@@ -104,9 +104,10 @@ class LogV1Test {
             logger.receiptRx(receipt, msg.msgId, queuePruned = true, peerId = idB)
             logger.bcastVerify(bcast, ok = true, keyId = 1, peerId = idB)
             logger.hllEstimate("Main Stage", 42)
+            logger.relayStats(mapOf("policy" to "baseline", "tx_frames" to 3))
 
             val lines = store.readAllLines()
-            assertEquals("Expected all 14 canonical events", LogV1Event.entries.size, lines.size)
+            assertEquals("Expected all canonical + addendum events", LogV1Event.entries.size, lines.size)
 
             val seenEvents = LinkedHashSet<String>()
             for ((idx, line) in lines.withIndex()) {
@@ -159,6 +160,10 @@ class LogV1Test {
                     "hll_estimate" -> {
                         assertEquals("Main Stage", detail.getString("stage"))
                         assertEquals(42, detail.getInt("est"))
+                    }
+                    "relay_stats" -> {
+                        assertEquals("baseline", detail.getString("policy"))
+                        assertEquals(3, detail.getInt("tx_frames"))
                     }
                 }
             }

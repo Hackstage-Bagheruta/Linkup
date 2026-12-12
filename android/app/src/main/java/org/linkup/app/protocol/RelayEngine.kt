@@ -17,11 +17,15 @@ sealed class ReceiveOutcome {
         val frame: LinkUpFrame,
         val emittedReceipt: LinkUpFrame? = null,
         val parsedStageUpdate: StageUpdate? = null,
+        val receiptRttMs: Long? = null,
     ) : ReceiveOutcome() {
         override val wireLabel: String = "deliver"
     }
 
-    data class Relay(val relayedFrame: LinkUpFrame) : ReceiveOutcome() {
+    data class Relay(
+        val relayedFrame: LinkUpFrame,
+        val enqueueDetail: Map<String, Any> = emptyMap(),
+    ) : ReceiveOutcome() {
         override val wireLabel: String = "relay"
     }
 
@@ -29,11 +33,16 @@ sealed class ReceiveOutcome {
         val deliveredFrame: LinkUpFrame,
         val relayedFrame: LinkUpFrame,
         val parsedStageUpdate: StageUpdate? = null,
+        val enqueueDetail: Map<String, Any> = emptyMap(),
+        val receiptRttMs: Long? = null,
     ) : ReceiveOutcome() {
         override val wireLabel: String = "deliver_and_relay"
     }
 
-    data class Drop(val reason: DropReason) : ReceiveOutcome() {
+    data class Drop(
+        val reason: DropReason,
+        val detail: Map<String, Any> = emptyMap(),
+    ) : ReceiveOutcome() {
         override val wireLabel: String = "drop:${reason.wireName}"
     }
 }
@@ -42,6 +51,16 @@ data class QueuedFrame(
     val frame: LinkUpFrame,
     val encodedBytes: ByteArray,
     val sentTo: MutableSet<Bytes8> = LinkedHashSet(),
+    /** TE-1 local policy state (never on the air): true if this phone originated the frame. */
+    val isOwn: Boolean = false,
+    /** Unix seconds when the frame entered this queue (LOG-v1 `q_age_ms`). */
+    val enqueuedAtSec: Long = 0L,
+    /** Duplicate receptions of this `msg_id` while queued (§4.1 suppression counter). */
+    var dupCount: Int = 0,
+    /** Peers other than `dst_id` this frame has been handed to (§4.2 copy budget). */
+    var nonDstSends: Int = 0,
+    /** [RelayPolicy.supersedeKey], computed once at enqueue. */
+    val supersedeKey: String? = null,
 ) {
     val msgId: Bytes8 get() = frame.msgId
     val expiresAt: Long get() = frame.expiresAt
@@ -50,6 +69,14 @@ data class QueuedFrame(
 interface RelayEventListener {
     fun onMessageDelivered(frame: LinkUpFrame) {}
     fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean = false) {}
+    fun onReceiptDelivered(
+        receiptFrame: LinkUpFrame,
+        ackedMsgId: Bytes8,
+        queuePruned: Boolean,
+        rttMs: Long?,
+    ) {
+        onReceiptDelivered(receiptFrame, ackedMsgId, queuePruned)
+    }
     fun onBroadcastVerifyResult(frame: LinkUpFrame, ok: Boolean, keyId: Int, reason: DropReason? = null) {}
     fun onBroadcastDelivered(frame: LinkUpFrame, key: OrganizerKey, stageUpdate: StageUpdate?) {}
     fun onReportFrameDelivered(frame: LinkUpFrame) {}
@@ -63,6 +90,8 @@ class RelayEngine(
     private val random: SecureRandom = SecureRandom(),
     private val listener: RelayEventListener? = null,
     private val seenPersistence: SeenSetPersistence? = null,
+    policy: RelayPolicy = RelayPolicy.BASELINE,
+    private val densityProvider: (() -> Int)? = null,
 ) {
     // msg_id -> seenExpiryUnixSec (created_at + ttl_sec + 300)
     private val seenSet = LinkedHashMap<Bytes8, Long>()
@@ -72,6 +101,21 @@ class RelayEngine(
 
     // Latest stage updates keyed by stage name (§5.4: newest created_at per stage wins)
     private val latestStageUpdates = LinkedHashMap<String, StageUpdate>()
+
+    // TE-1 local relay policy state (guarded by `@Synchronized`)
+    private var activePolicy: RelayPolicy = policy
+    private var localDensity: Int = 0
+    private var rxFramesCount: Int = 0
+    private var rxDupCount: Int = 0
+    private var evictedOwnCount: Int = 0
+    private var evictedRelayedCount: Int = 0
+    private var policyDroppedCount: Int = 0
+    private var policyRefusedCount: Int = 0
+    private var receiptPurgesCount: Int = 0
+    // Duplicate receptions per msg_id (LOG-v1 `dup_count`), bounded like seenSet
+    private val dupReceptionsByMsgId = HashMap<Bytes8, Int>()
+    // Origination time (unix sec) of own MSGs awaiting a RECEIPT (LOG-v1 `rtt_ms`), bounded
+    private val ownMsgOriginatedAtSec = HashMap<Bytes8, Long>()
 
     init {
         require(ownUserId.isValidUserId()) { "Invalid ownUserId: $ownUserId" }
@@ -127,7 +171,10 @@ class RelayEngine(
             signature = null,
         )
         insertSeenLocked(frame.msgId, frame.expiresAt + BleSpec.CLOCK_SKEW_SEC)
-        enqueueLocked(frame, isOriginated = true)
+        if (needsReceipt) {
+            recordOwnMsgOriginatedLocked(frame.msgId, nowSec)
+        }
+        enqueueLocked(frame, isOriginated = true, nowSec = nowSec)
         return frame
     }
 
@@ -181,7 +228,7 @@ class RelayEngine(
         val sig = Ed25519Crypto.sign(seed32, FrameCodec.signedBytes(unsigned))
         val signed = unsigned.copy(signature = sig)
         insertSeenLocked(signed.msgId, signed.expiresAt + BleSpec.CLOCK_SKEW_SEC)
-        enqueueLocked(signed, isOriginated = true)
+        enqueueLocked(signed, isOriginated = true, nowSec = nowSec)
         return signed
     }
 
@@ -189,13 +236,70 @@ class RelayEngine(
      * Enqueues a pre-signed BCAST frame (e.g. LOW-6 REPORT/VOTE/RESOLVE) for BLE broadcast relay.
      */
     @Synchronized
-    fun enqueueSignedBroadcast(signed: LinkUpFrame): LinkUpFrame {
+    fun enqueueSignedBroadcast(signed: LinkUpFrame, nowSec: Long = clockSec()): LinkUpFrame {
         require(signed.type == FrameType.BCAST && signed.signature != null) {
             "Expected signed BCAST frame"
         }
         insertSeenLocked(signed.msgId, signed.expiresAt + BleSpec.CLOCK_SKEW_SEC)
-        enqueueLocked(signed, isOriginated = true)
+        enqueueLocked(signed, isOriginated = true, nowSec = nowSec)
         return signed
+    }
+
+    /**
+     * Originate a pre-built [LinkUpFrame] (helper for tests and TE-1 policy replays).
+     */
+    @Synchronized
+    fun originateFrame(frame: LinkUpFrame, nowSec: Long = clockSec()): LinkUpFrame {
+        insertSeenLocked(frame.msgId, frame.expiresAt + BleSpec.CLOCK_SKEW_SEC)
+        if (frame.type == FrameType.MSG && frame.needsReceipt) {
+            recordOwnMsgOriginatedLocked(frame.msgId, nowSec)
+        }
+        enqueueLocked(frame, isOriginated = true, nowSec = nowSec)
+        return frame
+    }
+
+    // --- TE-1 Policy & Stats API ---
+
+    @Synchronized
+    fun relayPolicy(): RelayPolicy = activePolicy
+
+    @Synchronized
+    fun setRelayPolicy(newPolicy: RelayPolicy) {
+        activePolicy = newPolicy
+    }
+
+    /** Updates the density input of the copy budget (distinct LinkUp peers nearby). */
+    @Synchronized
+    fun setLocalDensity(value: Int) {
+        localDensity = maxOf(0, value)
+    }
+
+    @Synchronized
+    fun statsSnapshot(): RelayEngineStats = RelayEngineStats(
+        policy = activePolicy.name,
+        rxFrames = rxFramesCount,
+        rxDup = rxDupCount,
+        queueLen = outboundQueue.size,
+        evictedOwn = evictedOwnCount,
+        evictedRelayed = evictedRelayedCount,
+        policyDropped = policyDroppedCount,
+        policyRefused = policyRefusedCount,
+        receiptPurges = receiptPurgesCount,
+    )
+
+    @Synchronized
+    fun queuedFramesSnapshot(): List<QueuedFrame> = outboundQueue.values.toList()
+
+    /** LOG-v1 `tx_done` detail for a frame just handed to a peer (call after [markSentTo]). */
+    @Synchronized
+    fun txDoneDetail(msgId: Bytes8, nowSec: Long = clockSec()): Map<String, Any> {
+        val entry = outboundQueue[msgId] ?: return emptyMap()
+        val ageSec = if (nowSec >= entry.enqueuedAtSec) nowSec - entry.enqueuedAtSec else 0L
+        return linkedMapOf(
+            "sent_count" to entry.sentTo.size,
+            "own" to entry.isOwn,
+            "q_age_ms" to (ageSec * 1000L),
+        )
     }
 
     /**
@@ -220,8 +324,10 @@ class RelayEngine(
 
         // Step 3: Dedup check — DO NOT insert yet (§6.1 step 3)
         pruneSeenLocked(nowSec)
+        rxFramesCount += 1
         if (seenSet.containsKey(frame.msgId)) {
-            return ReceiveOutcome.Drop(DropReason.DUPLICATE)
+            val dupDetail = recordDuplicateLocked(frame.msgId)
+            return ReceiveOutcome.Drop(DropReason.DUPLICATE, detail = dupDetail)
         }
 
         // Step 4: BCAST verify BEFORE display, relay, or dedup insert (§6.1 step 4)
@@ -246,8 +352,21 @@ class RelayEngine(
         // §6.2 + TEST_MATRIX F1-05: Any node (originator or relay) seeing a valid RECEIPT
         // prunes the acknowledged MSG from its outbound queue.
         var receiptPrunedQueue = false
+        var receiptRttMs: Long? = null
         if (frame.type == FrameType.RECEIPT) {
-            receiptPrunedQueue = frame.receiptAckMsgId?.let { outboundQueue.remove(it) != null } ?: false
+            val ackedId = frame.receiptAckMsgId
+            if (ackedId != null) {
+                if (outboundQueue.remove(ackedId) != null) {
+                    receiptPrunedQueue = true
+                    receiptPurgesCount += 1
+                }
+                if (frame.dstId == ownUserId) {
+                    val sentAt = ownMsgOriginatedAtSec.remove(ackedId)
+                    if (sentAt != null) {
+                        receiptRttMs = (if (nowSec >= sentAt) nowSec - sentAt else 0L) * 1000L
+                    }
+                }
+            }
         }
 
         // Step 6: Deliver if dst_id == ownUserId (MSG/RECEIPT) or dst_id == BROADCAST_ID (BCAST)
@@ -268,7 +387,7 @@ class RelayEngine(
                 FrameType.RECEIPT -> {
                     val ackedId = frame.receiptAckMsgId
                     if (ackedId != null) {
-                        listener?.onReceiptDelivered(frame, ackedId, receiptPrunedQueue)
+                        listener?.onReceiptDelivered(frame, ackedId, receiptPrunedQueue, receiptRttMs)
                     }
                 }
                 FrameType.BCAST -> {
@@ -302,15 +421,27 @@ class RelayEngine(
             !frame.hopTrace.contains(ownUserId)
 
         var relayedFrame: LinkUpFrame? = null
+        var enqueueDetail: Map<String, Any> = emptyMap()
         if (canRelay) {
             relayedFrame = if (locallyFetched) frame else FrameCodec.withRelayHop(frame, ownUserId)
-            enqueueLocked(relayedFrame, isOriginated = locallyFetched)
+            enqueueDetail = enqueueLocked(relayedFrame, isOriginated = locallyFetched, nowSec = nowSec).toLogDetail()
         }
 
         return when {
-            isForMe && relayedFrame != null -> ReceiveOutcome.DeliverAndRelay(frame, relayedFrame, parsedStageUpdate)
-            isForMe -> ReceiveOutcome.Deliver(frame, emittedReceipt, parsedStageUpdate)
-            relayedFrame != null -> ReceiveOutcome.Relay(relayedFrame)
+            isForMe && relayedFrame != null -> ReceiveOutcome.DeliverAndRelay(
+                deliveredFrame = frame,
+                relayedFrame = relayedFrame,
+                parsedStageUpdate = parsedStageUpdate,
+                enqueueDetail = enqueueDetail,
+                receiptRttMs = receiptRttMs,
+            )
+            isForMe -> ReceiveOutcome.Deliver(
+                frame = frame,
+                emittedReceipt = emittedReceipt,
+                parsedStageUpdate = parsedStageUpdate,
+                receiptRttMs = receiptRttMs,
+            )
+            relayedFrame != null -> ReceiveOutcome.Relay(relayedFrame, enqueueDetail = enqueueDetail)
             else -> ReceiveOutcome.Drop(DropReason.HOP_COUNT)
         }
     }
@@ -342,7 +473,11 @@ class RelayEngine(
      */
     @Synchronized
     fun markSentTo(msgId: Bytes8, peerId: Bytes8) {
-        outboundQueue[msgId]?.sentTo?.add(peerId)
+        val entry = outboundQueue[msgId] ?: return
+        val inserted = entry.sentTo.add(peerId)
+        if (inserted && entry.frame.dstId != peerId) {
+            entry.nonDstSends += 1
+        }
     }
 
     @Synchronized
@@ -366,12 +501,26 @@ class RelayEngine(
     @Synchronized
     fun stageUpdates(): Map<String, StageUpdate> = LinkedHashMap(latestStageUpdates)
 
+    private fun currentDensityLocked(): Int =
+        maxOf(0, densityProvider?.invoke() ?: localDensity)
+
     private fun isEligibleForPeer(entry: QueuedFrame, peerId: Bytes8): Boolean {
         val f = entry.frame
         if (entry.sentTo.contains(peerId)) return false
         if (f.srcId == peerId) return false
         if (f.hopTrace.contains(peerId)) return false
         if (f.hopCount >= f.maxHops && f.type != FrameType.BCAST && f.dstId != peerId) {
+            return false
+        }
+        if (activePolicy.enabled && !activePolicy.mayOffer(
+                frame = f,
+                isOwn = entry.isOwn,
+                toPeerId = peerId,
+                dupCount = entry.dupCount,
+                nonDstSends = entry.nonDstSends,
+                density = currentDensityLocked(),
+            )
+        ) {
             return false
         }
         return true
@@ -394,27 +543,178 @@ class RelayEngine(
             signature = null,
         )
         insertSeenLocked(receipt.msgId, receipt.expiresAt + BleSpec.CLOCK_SKEW_SEC)
-        enqueueLocked(receipt, isOriginated = true)
+        enqueueLocked(receipt, isOriginated = true, nowSec = nowSec)
         return receipt
     }
 
-    private fun enqueueLocked(frame: LinkUpFrame, isOriginated: Boolean) {
-        if (outboundQueue.containsKey(frame.msgId)) return
-        if (frame.bcastKind == BcastKind.HEATMAP) {
+    private data class EnqueueResult(
+        val queueLen: Int = 0,
+        val evictedOwn: Boolean? = null,
+        val policyDrop: String? = null,
+    ) {
+        fun toLogDetail(): Map<String, Any> {
+            val detail = LinkedHashMap<String, Any>()
+            detail["queue_len"] = queueLen
+            if (evictedOwn != null) detail["evicted_own"] = evictedOwn
+            if (policyDrop != null) detail["policy_drop"] = policyDrop
+            return detail
+        }
+    }
+
+    private fun enqueueLocked(frame: LinkUpFrame, isOriginated: Boolean, nowSec: Long): EnqueueResult {
+        if (nowSec <= frame.expiresAt) {
+            pruneOutboundLocked(nowSec)
+        }
+        if (outboundQueue.containsKey(frame.msgId)) {
+            return EnqueueResult(queueLen = outboundQueue.size)
+        }
+
+        val isOwn = isOriginated || frame.srcId == ownUserId
+        val supersedeKey = RelayPolicy.supersedeKey(frame)
+        var policyDrop: String? = null
+        var evictedOwn: Boolean? = null
+
+        // TE-1 §4.3: a newer STAGE_UPDATE or HEATMAP replaces older queued ones; an older one is not queued.
+        // HEAT-3 baseline invariant: always supersede older queued HEATMAP BCASTs even when TE-1 flag is OFF.
+        if (activePolicy.supersede && supersedeKey != null) {
+            val hasNewer = outboundQueue.values.any {
+                it.supersedeKey == supersedeKey && it.frame.createdAt > frame.createdAt
+            }
+            if (hasNewer) {
+                policyRefusedCount += 1
+                return EnqueueResult(queueLen = outboundQueue.size, policyDrop = "refused")
+            }
+            var removed = 0
+            val it = outboundQueue.entries.iterator()
+            while (it.hasNext()) {
+                val entry = it.next().value
+                if (entry.supersedeKey == supersedeKey && entry.frame.createdAt < frame.createdAt) {
+                    it.remove()
+                    removed += 1
+                }
+            }
+            if (removed > 0) {
+                policyDroppedCount += removed
+                policyDrop = "superseded"
+            }
+        } else if (frame.bcastKind == BcastKind.HEATMAP) {
             val existing = outboundQueue.values.filter { it.frame.bcastKind == BcastKind.HEATMAP }
-            if (existing.any { it.frame.createdAt >= frame.createdAt }) return
+            if (existing.any { it.frame.createdAt >= frame.createdAt }) {
+                return EnqueueResult(queueLen = outboundQueue.size)
+            }
             existing.forEach { outboundQueue.remove(it.msgId) }
         }
-        if (outboundQueue.size >= BleSpec.OUTBOUND_QUEUE_CAP) {
-            // §6.2: when full drop the frame expiring soonest
-            val soonest = outboundQueue.values.minByOrNull { it.expiresAt }
-            if (soonest != null) {
-                outboundQueue.remove(soonest.msgId)
+
+        // TE-1 §4.4: per-source cap on relay copies (the soonest-expiring copy from that source makes room).
+        val cap = activePolicy.perSourceCap
+        if (cap != null && !isOwn) {
+            val sameSource = outboundQueue.values.filter { !it.isOwn && it.frame.srcId == frame.srcId }
+            if (sameSource.size >= cap) {
+                val victim = sameSource.minByOrNull { it.expiresAt }
+                if (victim != null) {
+                    outboundQueue.remove(victim.msgId)
+                    policyDroppedCount += 1
+                    policyDrop = policyDrop ?: "source_cap"
+                }
             }
         }
+
+        if (outboundQueue.size >= BleSpec.OUTBOUND_QUEUE_CAP) {
+            val victimKey: Bytes8? = if (activePolicy.classEviction) {
+                val candidate = classEvictionVictimKeyLocked(incomingIsOwn = isOwn)
+                if (candidate == null) {
+                    // Never evict an own frame for a relayed one: refuse the relayed frame instead.
+                    policyRefusedCount += 1
+                    return EnqueueResult(queueLen = outboundQueue.size, policyDrop = "refused")
+                }
+                candidate
+            } else {
+                // §6.2 baseline: when full drop the frame expiring soonest
+                outboundQueue.values.minByOrNull { it.expiresAt }?.msgId
+            }
+            if (victimKey != null) {
+                val victim = outboundQueue.remove(victimKey)
+                if (victim != null) {
+                    if (victim.isOwn) evictedOwnCount += 1 else evictedRelayedCount += 1
+                    evictedOwn = victim.isOwn
+                }
+            }
+        }
+
         val encoded = FrameCodec.encode(frame)
-        outboundQueue[frame.msgId] = QueuedFrame(frame = frame, encodedBytes = encoded)
+        outboundQueue[frame.msgId] = QueuedFrame(
+            frame = frame,
+            encodedBytes = encoded,
+            isOwn = isOwn,
+            enqueuedAtSec = nowSec,
+            supersedeKey = supersedeKey,
+        )
         listener?.onFrameQueued(frame, isOriginated)
+        return EnqueueResult(queueLen = outboundQueue.size, evictedOwn = evictedOwn, policyDrop = policyDrop)
+    }
+
+    /**
+     * TE-1 §4.4 victim: lowest eviction class, then the source holding the most entries, then soonest expiry.
+     * Returns null when the only candidates are own frames and the incoming frame is relayed.
+     */
+    private fun classEvictionVictimKeyLocked(incomingIsOwn: Boolean): Bytes8? {
+        val perSource = HashMap<Bytes8, Int>()
+        for (entry in outboundQueue.values) {
+            if (!entry.isOwn) {
+                perSource[entry.frame.srcId] = (perSource[entry.frame.srcId] ?: 0) + 1
+            }
+        }
+        var bestKey: Bytes8? = null
+        var bestCls = Int.MAX_VALUE
+        var bestCount = Int.MIN_VALUE
+        var bestExpiresAt = Long.MAX_VALUE
+        for ((key, entry) in outboundQueue) {
+            val cls = RelayPolicy.evictionClass(entry.frame, entry.isOwn)
+            val count = if (entry.isOwn) 0 else (perSource[entry.frame.srcId] ?: 0)
+            val isBetter = if (bestKey == null) {
+                true
+            } else if (cls != bestCls) {
+                cls < bestCls
+            } else if (count != bestCount) {
+                count > bestCount
+            } else {
+                entry.expiresAt < bestExpiresAt
+            }
+            if (isBetter) {
+                bestKey = key
+                bestCls = cls
+                bestCount = count
+                bestExpiresAt = entry.expiresAt
+            }
+        }
+        if (bestKey == null) return null
+        if (bestCls == 2 && !incomingIsOwn) return null
+        return bestKey
+    }
+
+    /** Counts a duplicate reception (LOG-v1 `dup_count` / `queued`, §4.1 counter on the queued copy). */
+    private fun recordDuplicateLocked(msgId: Bytes8): Map<String, Any> {
+        rxDupCount += 1
+        if (!dupReceptionsByMsgId.containsKey(msgId) && dupReceptionsByMsgId.size >= BleSpec.SEEN_SET_CAP) {
+            dupReceptionsByMsgId.clear()
+        }
+        val count = (dupReceptionsByMsgId[msgId] ?: 0) + 1
+        dupReceptionsByMsgId[msgId] = count
+        val queuedEntry = outboundQueue[msgId]
+        val queued = if (queuedEntry != null) {
+            queuedEntry.dupCount += 1
+            true
+        } else {
+            false
+        }
+        return linkedMapOf("dup_count" to count, "queued" to queued)
+    }
+
+    private fun recordOwnMsgOriginatedLocked(msgId: Bytes8, nowSec: Long) {
+        if (ownMsgOriginatedAtSec.size >= BleSpec.OUTBOUND_QUEUE_CAP * 4) {
+            ownMsgOriginatedAtSec.clear()
+        }
+        ownMsgOriginatedAtSec[msgId] = nowSec
     }
 
     private fun insertSeenLocked(msgId: Bytes8, expiresAtSec: Long, persist: Boolean = true) {

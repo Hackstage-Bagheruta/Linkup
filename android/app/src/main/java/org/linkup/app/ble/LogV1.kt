@@ -32,6 +32,7 @@ enum class LogV1Event(val wireName: String) {
     RECEIPT_RX("receipt_rx"),
     BCAST_VERIFY("bcast_verify"),
     HLL_ESTIMATE("hll_estimate"),
+    RELAY_STATS("relay_stats"),
 }
 
 data class LogV1Record(
@@ -231,8 +232,16 @@ class LogV1Logger(
     fun gattConnect(peerId: Bytes8?, mtu: Int, usableWriteSize: Int): LogV1Record =
         emit(LogV1Event.GATT_CONNECT, peer = peerId, detail = mapOf("mtu" to mtu, "w" to usableWriteSize))
 
-    fun gattDisconnect(peerId: Bytes8?, reason: String): LogV1Record =
-        emit(LogV1Event.GATT_DISCONNECT, peer = peerId, detail = mapOf("reason" to reason))
+    fun gattDisconnect(
+        peerId: Bytes8?,
+        reason: String,
+        extra: Map<String, Any?> = emptyMap(),
+    ): LogV1Record =
+        emit(
+            LogV1Event.GATT_DISCONNECT,
+            peer = peerId,
+            detail = mergeDetail(mapOf("reason" to reason), extra),
+        )
 
     fun txFrame(frame: LinkUpFrame, peerId: Bytes8, chunks: Int): LogV1Record =
         emit(
@@ -246,7 +255,11 @@ class LogV1Logger(
             detail = mapOf("chunks" to chunks),
         )
 
-    fun txDone(frame: LinkUpFrame, peerId: Bytes8): LogV1Record =
+    fun txDone(
+        frame: LinkUpFrame,
+        peerId: Bytes8,
+        extra: Map<String, Any?> = emptyMap(),
+    ): LogV1Record =
         emit(
             LogV1Event.TX_DONE,
             msgId = frame.msgId,
@@ -255,6 +268,7 @@ class LogV1Logger(
             src = frame.srcId,
             dst = frame.dstId,
             peer = peerId,
+            detail = extra,
         )
 
     fun rxFrame(rawBytes: ByteArray, peerId: Bytes8?): LogV1Record {
@@ -271,7 +285,12 @@ class LogV1Logger(
         )
     }
 
-    fun drop(rawBytes: ByteArray, reason: String, peerId: Bytes8?): LogV1Record {
+    fun drop(
+        rawBytes: ByteArray,
+        reason: String,
+        peerId: Bytes8?,
+        extra: Map<String, Any?> = emptyMap(),
+    ): LogV1Record {
         val meta = extractHeaderHints(rawBytes)
         return emit(
             LogV1Event.DROP,
@@ -281,7 +300,7 @@ class LogV1Logger(
             src = meta.src,
             dst = meta.dst,
             peer = peerId,
-            detail = mapOf("reason" to reason),
+            detail = mergeDetail(mapOf("reason" to reason), extra),
         )
     }
 
@@ -297,7 +316,11 @@ class LogV1Logger(
             detail = mapOf("hop_trace" to frame.hopTrace.map { it.toHex() }),
         )
 
-    fun relayEnqueue(relayedFrame: LinkUpFrame, peerId: Bytes8?): LogV1Record =
+    fun relayEnqueue(
+        relayedFrame: LinkUpFrame,
+        peerId: Bytes8?,
+        extra: Map<String, Any?> = emptyMap(),
+    ): LogV1Record =
         emit(
             LogV1Event.RELAY_ENQUEUE,
             msgId = relayedFrame.msgId,
@@ -306,13 +329,22 @@ class LogV1Logger(
             src = relayedFrame.srcId,
             dst = relayedFrame.dstId,
             peer = peerId,
-            detail = mapOf(
-                "hop_trace" to relayedFrame.hopTrace.map { it.toHex() },
-                "max_hops" to relayedFrame.maxHops,
+            detail = mergeDetail(
+                mapOf(
+                    "hop_trace" to relayedFrame.hopTrace.map { it.toHex() },
+                    "max_hops" to relayedFrame.maxHops,
+                ),
+                extra,
             ),
         )
 
-    fun receiptRx(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean, peerId: Bytes8?): LogV1Record =
+    fun receiptRx(
+        receiptFrame: LinkUpFrame,
+        ackedMsgId: Bytes8,
+        queuePruned: Boolean,
+        peerId: Bytes8?,
+        extra: Map<String, Any?> = emptyMap(),
+    ): LogV1Record =
         emit(
             LogV1Event.RECEIPT_RX,
             msgId = receiptFrame.msgId,
@@ -321,10 +353,14 @@ class LogV1Logger(
             src = receiptFrame.srcId,
             dst = receiptFrame.dstId,
             peer = peerId,
-            detail = mapOf(
-                "acked_msg_id" to ackedMsgId.toHex(),
-                "queue_pruned" to queuePruned,
-                "hop_trace" to receiptFrame.hopTrace.map { it.toHex() },
+            detail = mergeDetail(
+                mapOf(
+                    "acked_msg_id" to ackedMsgId.toHex(),
+                    "ack_msg_id" to ackedMsgId.toHex(),
+                    "queue_pruned" to queuePruned,
+                    "hop_trace" to receiptFrame.hopTrace.map { it.toHex() },
+                ),
+                extra,
             ),
         )
 
@@ -347,6 +383,23 @@ class LogV1Logger(
 
     fun hllEstimate(stage: String, est: Int): LogV1Record =
         emit(LogV1Event.HLL_ESTIMATE, detail = mapOf("stage" to stage, "est" to est))
+
+    /** TE-0 addendum `relay_stats`: cumulative relay counters, written every 60 s while transport runs. */
+    fun relayStats(detail: Map<String, Any?>): LogV1Record =
+        emit(LogV1Event.RELAY_STATS, detail = detail)
+
+    /** Keeps all canonical keys in [base] intact while adding non-colliding keys from [extra]. */
+    private fun mergeDetail(base: Map<String, Any?>, extra: Map<String, Any?>): Map<String, Any?> {
+        if (extra.isEmpty()) return base
+        val merged = LinkedHashMap<String, Any?>(base.size + extra.size)
+        merged.putAll(base)
+        for ((k, v) in extra) {
+            if (!merged.containsKey(k)) {
+                merged[k] = v
+            }
+        }
+        return merged
+    }
 
     private data class HeaderHints(
         val msgId: Bytes8? = null,
