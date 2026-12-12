@@ -15,6 +15,27 @@ object NotificationPolicy {
 
     const val HIDDEN_PREVIEW_TEXT = "New message"
     const val MAX_PREVIEW_CHARS = 120
+    const val ANDROID_TIRAMISU_API = 33
+
+    fun shouldPromptNotificationsAtLaunch(
+        sdkInt: Int,
+        isPermissionGranted: Boolean,
+        alreadyPrompted: Boolean,
+    ): Boolean {
+        if (sdkInt < ANDROID_TIRAMISU_API) return false
+        if (isPermissionGranted) return false
+        if (alreadyPrompted) return false
+        return true
+    }
+
+    fun shouldShowNotificationsOffBanner(
+        sdkInt: Int,
+        isPermissionGranted: Boolean,
+        isMuted: Boolean,
+    ): Boolean {
+        if (isMuted) return true
+        return sdkInt >= ANDROID_TIRAMISU_API && !isPermissionGranted
+    }
 
     fun shouldNotifyIncomingMessage(
         senderId: Bytes8,

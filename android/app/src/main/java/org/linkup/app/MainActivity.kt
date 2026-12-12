@@ -42,6 +42,7 @@ import org.linkup.app.ble.BlePermissions
 import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpLogFileProvider
 import org.linkup.app.ble.LinkUpUiListener
+import org.linkup.app.ble.NotificationPolicy
 import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.ble.StageCardState
 import org.linkup.app.map.FestivalMapView
@@ -72,6 +73,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var stagesMapMode = false
     private var currentHeadingDeg = 0.0
     private var notificationsAskedOnce = false
+    private var notifExplainerShowing = false
     private var lastQrUriRendered: String? = null
     private var lastQrStatus: String = ""
     private var lastQrStatusIsError: Boolean = false
@@ -138,6 +140,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var radarPeersContainer: LinearLayout
 
     // Tab 1: Conversations
+    private lateinit var notificationsOffBanner: LinearLayout
     private lateinit var pairedFriendsCard: LinearLayout
     private lateinit var messagesEmptyCard: LinearLayout
     private val conversationNav = ConversationNavController()
@@ -256,6 +259,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         val intent = Intent(this, LinkUpBleService::class.java)
         bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        maybeShowFirstLaunchNotificationExplainer()
     }
 
     override fun onStart() {
@@ -377,24 +381,63 @@ class MainActivity : Activity(), LinkUpUiListener {
         super.onDestroy()
     }
 
+    private fun isPostNotificationsGranted(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasPromptedNotificationsOnce(): Boolean =
+        getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_NOTIF_PROMPTED_ONCE, false)
+
+    private fun markNotificationsPromptedOnce() {
+        getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_NOTIF_PROMPTED_ONCE, true)
+            .apply()
+    }
+
+    private fun maybeShowFirstLaunchNotificationExplainer() {
+        if (notifExplainerShowing) return
+        val shouldPrompt = NotificationPolicy.shouldPromptNotificationsAtLaunch(
+            sdkInt = Build.VERSION.SDK_INT,
+            isPermissionGranted = isPostNotificationsGranted(),
+            alreadyPrompted = hasPromptedNotificationsOnce(),
+        )
+        if (!shouldPrompt) return
+        notifExplainerShowing = true
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle("Stay in the loop")
+            .setMessage(
+                "Get notified when friends message you \u2014 even without signal.\n\n" +
+                    "Works while the app is closed as long as Bluetooth is active (not after Force stop)."
+            )
+            .setCancelable(false)
+            .setPositiveButton("Allow notifications") { _, _ ->
+                notifExplainerShowing = false
+                markNotificationsPromptedOnce()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF_PERM)
+                }
+            }
+            .setNegativeButton("Not now") { _, _ ->
+                notifExplainerShowing = false
+                markNotificationsPromptedOnce()
+                renderState()
+            }
+            .show()
+    }
+
+    private fun openAppNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        runCatching { startActivity(intent) }
+    }
+
     private fun startBleService() {
         val missingBle = BlePermissions.missingBlePermissions(this)
         if (missingBle.isNotEmpty()) {
-            val ask = if (!notificationsAskedOnce) {
-                notificationsAskedOnce = true
-                BlePermissions.missingPermissions(this, includeOptionalNotifications = true)
-            } else {
-                missingBle
-            }
-            requestPermissions(ask.toTypedArray(), REQ_BLE_PERMS)
+            requestPermissions(missingBle.toTypedArray(), REQ_BLE_PERMS)
             return
-        }
-        if (!notificationsAskedOnce) {
-            notificationsAskedOnce = true
-            val missingOpt = BlePermissions.missingPermissions(this, includeOptionalNotifications = true)
-            if (missingOpt.isNotEmpty()) {
-                requestPermissions(missingOpt.toTypedArray(), REQ_BLE_PERMS)
-            }
         }
         val intent = Intent(this, LinkUpBleService::class.java)
         startForegroundService(intent)
@@ -819,6 +862,17 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     private fun renderMessagesTab(svc: LinkUpBleService, pairedLive: List<PeerSnapshot>) {
+        notificationsOffBanner.visibility = if (
+            NotificationPolicy.shouldShowNotificationsOffBanner(
+                sdkInt = Build.VERSION.SDK_INT,
+                isPermissionGranted = isPostNotificationsGranted(),
+                isMuted = svc.isNotificationsMuted(),
+            )
+        ) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
         pairedFriendsCard.removeAllViews()
         val entries = svc.getSortedPairedFriends()
         val selectedPeerHex = conversationNav.snapshot().lastSelectedPeerHex
@@ -1368,6 +1422,41 @@ class MainActivity : Activity(), LinkUpUiListener {
         orientation = LinearLayout.VERTICAL
 
         addView(sectionLabel(ConversationNavController.SECTION_LABEL_RECENT_CONVERSATIONS))
+
+        notificationsOffBanner = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(surface, 14, withAlpha(red, 0.45f))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(10) }
+            setOnClickListener {
+                val svc = bleService
+                if (svc != null && svc.isNotificationsMuted()) {
+                    svc.setNotificationsMuted(false)
+                }
+                if (!isPostNotificationsGranted()) {
+                    openAppNotificationSettings()
+                }
+                renderState()
+            }
+        }
+        notificationsOffBanner.addView(TextView(this@MainActivity).apply {
+            text = "Notifications are off \u00B7 Turn on"
+            setTextColor(red)
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        notificationsOffBanner.addView(TextView(this@MainActivity).apply {
+            text = "\u203A"
+            setTextColor(red)
+            textSize = 18f
+        })
+        addView(notificationsOffBanner)
 
         // Empty state card matching iOS MessagesView
         messagesEmptyCard = LinearLayout(this@MainActivity).apply {
@@ -2843,6 +2932,9 @@ class MainActivity : Activity(), LinkUpUiListener {
     companion object {
         private const val REQ_BLE_PERMS = 101
         private const val REQ_QR_SCAN = 102
+        private const val REQ_NOTIF_PERM = 103
+        private const val NOTIF_PREFS_NAME = "linkup_notification_prefs"
+        private const val KEY_NOTIF_PROMPTED_ONCE = "notif_prompted_once"
         const val EXTRA_OPEN_ANNOUNCEMENTS = "org.linkup.app.OPEN_ANNOUNCEMENTS"
         const val EXTRA_OPEN_CONVERSATION_PEER_HEX = "org.linkup.app.EXTRA_OPEN_CONVERSATION_PEER_HEX"
         const val EXTRA_OPEN_CONVERSATION_NAME = "org.linkup.app.EXTRA_OPEN_CONVERSATION_NAME"

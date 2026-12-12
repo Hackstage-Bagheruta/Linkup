@@ -85,6 +85,63 @@ class NotificationPolicyTest {
     }
 
     @Test
+    fun promptsOnceAtLaunchOnlyOnApi33PlusWhenNotGranted() {
+        assertFalse(
+            NotificationPolicy.shouldPromptNotificationsAtLaunch(
+                sdkInt = 32,
+                isPermissionGranted = false,
+                alreadyPrompted = false,
+            )
+        )
+        assertTrue(
+            NotificationPolicy.shouldPromptNotificationsAtLaunch(
+                sdkInt = 33,
+                isPermissionGranted = false,
+                alreadyPrompted = false,
+            )
+        )
+        assertFalse(
+            NotificationPolicy.shouldPromptNotificationsAtLaunch(
+                sdkInt = 33,
+                isPermissionGranted = false,
+                alreadyPrompted = true,
+            )
+        )
+        assertFalse(
+            NotificationPolicy.shouldPromptNotificationsAtLaunch(
+                sdkInt = 34,
+                isPermissionGranted = true,
+                alreadyPrompted = false,
+            )
+        )
+    }
+
+    @Test
+    fun showsNotificationsOffBannerWhenDeniedOrMuted() {
+        assertFalse(
+            NotificationPolicy.shouldShowNotificationsOffBanner(
+                sdkInt = 34,
+                isPermissionGranted = true,
+                isMuted = false,
+            )
+        )
+        assertTrue(
+            NotificationPolicy.shouldShowNotificationsOffBanner(
+                sdkInt = 34,
+                isPermissionGranted = false,
+                isMuted = false,
+            )
+        )
+        assertTrue(
+            NotificationPolicy.shouldShowNotificationsOffBanner(
+                sdkInt = 32,
+                isPermissionGranted = true,
+                isMuted = true,
+            )
+        )
+    }
+
+    @Test
     fun respectsHidePreviewAndWhitespaceFormatting() {
         assertEquals(
             NotificationPolicy.HIDDEN_PREVIEW_TEXT,
