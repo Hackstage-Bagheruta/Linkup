@@ -137,7 +137,21 @@ No branch merges as "interop verified" until **both** gates pass in order (`agen
 
 ---
 
-### 5.6 Negative, Boundary & Security Test Cases — Complete `BLE-SPEC v1.2 §10` + Link/Header Guards (22 cases)
+### 5.6 Feature F6 — Festival Map (5 cases)
+
+Prep rows for **MAP-6** (`task:b567e133`): execute all five rows on **1 iOS + 1 Android** phone in strict Airplane Mode and fill the `PASS/FAIL` column with screenshots (+ `LOG-v1` / Airplane Mode confirmation for `F6-01`).
+
+| Test ID | Feature | Topology / Preconditions | Exact Steps | Spec Ref / Fixture Ref | Pass Criteria | Fail Criteria | Evidence Required | PASS/FAIL |
+|---|---|---|---|---|---|---|---|---|
+| **F6-01** | F6: Offline Map Open in Airplane Mode (Zero Network) | 1 iOS + 1 Android phone, fresh app launch in strict Airplane Mode (Cellular OFF, Wi-Fi OFF, Mobile Data OFF). Bundled `fixtures/map/nibiru.geojson` (`MAP-v1`, 137 features). | 1. Confirm Airplane Mode icon is visible in the OS status bar with no network active.<br>2. Open LinkUp → **Stages** tab → open the **Map** view on both iOS and Android.<br>3. Pan and zoom across the Nibiru venue polygon, paths, stages, and POIs for `15 s`.<br>4. Export/inspect `LOG-v1` (or platform log) to confirm zero tile/network requests. | `fixtures/map/nibiru.geojson` (`MAP-v1`); `docs/MAP_SOURCES.md` | Map opens and renders the bundled Nibiru venue, paths, stages, and POIs smoothly within `<= 2 s` on both iOS and Android in Airplane Mode with zero tile or HTTP network requests and no crash. | Map shows blank/error state, attempts remote tile/style/font fetches, hangs on a network spinner, or crashes in Airplane Mode. | Screenshots on iOS + Android (with Airplane Mode visible in status bar) + `LOG-v1` or Airplane Mode confirmation of no network/tile requests. | |
+| **F6-02** | F6: 3D Extrusions & 3D/2D Toggle | 1 iOS + 1 Android phone in strict Airplane Mode, Map view open at default Nibiru camera (`default_zoom = 16.5`, initial pitched 3D view). | 1. Inspect venue structures with `height_m > 0` (`stage` `8 m`, `tent` `4–10 m`, `bar`/`food` `3 m`) in initial 3D view.<br>2. Pan/rotate slightly to confirm 3D extruded geometry.<br>3. Tap the **`3D` / `2D`** toggle to switch to flat top-down 2D (`pitch = 0°`), then tap again to return to 3D. | `fixtures/map/nibiru.geojson` (`height_m`); `tools/map/build_map.py` | 3D fill-extrusions are clearly visible for stages, tents, bars, and food courts; tapping `3D`/`2D` cleanly toggles between pitched 3D and flat 2D (and back) on both iOS and Android without layer glitches or crashes. | Structures render flat in 3D mode, extrusions are invisible/corrupted, or the `3D`/`2D` toggle fails to change pitch or crashes. | Screenshots on iOS + Android showing 3D extruded view and flat 2D view after toggling. | |
+| **F6-03** | F6: Tap Main Stage → `widget-seed` Card | 1 iOS + 1 Android phone in strict Airplane Mode, seeded from bundled `fixtures/widget-seed.json` (`"Main Stage"`: act `"Signal Coast"`, `queue_min: 12`, `crowd: 3`), Map view open. | 1. Locate **`Main Stage`** (`id: "stage-main"`, `properties.stage: "Main Stage"`) on the map.<br>2. Tap **`Main Stage`** on both iOS and Android.<br>3. Verify the opened card/sheet content matches `"Main Stage"` from `fixtures/widget-seed.json` (or latest verified signed `STAGE_UPDATE` if applied). | `fixtures/map/nibiru.geojson` (`stage-main`); `fixtures/widget-seed.json` (`"Main Stage"`) | Tapping `Main Stage` opens the `"Main Stage"` card/sheet populated from `widget-seed.json` (`"Main Stage"`, act `"Signal Coast"`, `12 min` queue, crowd `3`) identically on both iOS and Android. | Tap is ignored, opens wrong stage or blank card, mismatches `widget-seed.json` data, or crashes. | Screenshots on iOS + Android showing the opened `"Main Stage"` card over the map. | |
+| **F6-04** | F6: Own Location Dot & Denied-Permission Resilience | 1 iOS + 1 Android phone in strict Airplane Mode (test near window/outdoors for offline GPS fix). | 1. **With permission:** Grant When-In-Use / Fine Location permission, tap the own-location button, and wait for a GPS fix; verify only own blue location dot appears (no friend pins).<br>2. **Permission denied:** Deny/revoke Location permission in OS Settings, reopen Map view, pan/zoom, toggle `3D`/`2D`, and tap `Main Stage`. | `fixtures/map/nibiru.geojson`; `docs/MAP_SOURCES.md` (own GPS only; no friends on map) | Own blue GPS location dot appears when location permission is granted (with zero friend pins on map); when location permission is denied, the map remains fully functional (render, pan/zoom, `3D`/`2D`, stage tap) with no crash or repeated prompt loop. | Blue dot never renders with permission + GPS fix, friend locations appear on map, or denying permission blocks/blanks the map, loops prompts, or crashes. | Screenshots on iOS + Android showing (a) own blue location dot with permission granted and (b) working map with location permission denied. | |
+| **F6-05** | F6: Always-Visible OpenStreetMap Attribution | 1 iOS + 1 Android phone in strict Airplane Mode, Map view open (check both 3D and 2D views). | 1. Inspect the map attribution overlay (`metadata.attribution` = `"© OpenStreetMap contributors"`).<br>2. Pan, zoom, and toggle `3D`/`2D` while checking that the attribution stays visible and unobstructed by OS bars or floating controls. | `fixtures/map/nibiru.geojson` (`metadata.attribution`); `docs/MAP_SOURCES.md` §3 (ODbL 1.0) | `"© OpenStreetMap contributors"` (or `"(c) OpenStreetMap contributors"`) attribution is always visible, legible, and unobstructed in both 3D and 2D views on both iOS and Android. | Attribution is missing, clipped under system/nav bars, obscured by controls, illegible, or disappears during pan/zoom/toggle. | Screenshots on iOS + Android clearly showing the unobstructed `"© OpenStreetMap contributors"` attribution on the map. | |
+
+---
+
+### 5.7 Negative, Boundary & Security Test Cases — Complete `BLE-SPEC v1.2 §10` + Link/Header Guards (22 cases)
 
 Every row below MUST pass in **Gate 1** on **both** `android/` and `ios/` against `fixtures/ble-v1.json` (`a2bc7749` @ `d94b095`); critical security rows (`NEG-07`, `NEG-16`, `NEG-17`, `NEG-18`) MUST also be verified over live BLE in **Gate 2**.
 
@@ -177,8 +191,9 @@ Every row below MUST pass in **Gate 1** on **both** `android/` and `ios/` agains
 | **F3** | Passive Crowd Sensing (HyperLogLog + Non-LinkUp BLE) | `F3-01` – `F3-05` | 5 |
 | **F4** | Signed Organizer Broadcasts (Ed25519 + Dedup + Expiry + Key Preload) | `F4-01` – `F4-06` | 6 |
 | **F5** | Attendee Widget (Offline Seed + `STAGE_UPDATE` + Sensor-Lag Fallback) | `F5-01` – `F5-04` | 4 |
+| **F6** | Festival Map (Offline Airplane Mode, 3D/2D, Stage Card, Own GPS, OSM Attribution) | `F6-01` – `F6-05` | 5 |
 | **NEG** | All 16 `BLE-SPEC v1.2 §10` Negative Cases + 6 Link/Header Security Guards | `NEG-01` – `NEG-22` | 22 |
-| **Total** | **Full LinkUp v1 Airplane-Mode Interop & QA Suite** | | **53** |
+| **Total** | **Full LinkUp v1 Airplane-Mode Interop & QA Suite** | | **58** |
 
 ---
 
@@ -189,6 +204,7 @@ Every row below MUST pass in **Gate 1** on **both** `android/` and `ios/` agains
   - `docs/SPEC.md`: `cc603bd` (BLE-SPEC v1.2, merged `main @ d94b095`)
   - `fixtures/`: `2a25260` (merged `main @ d94b095`)
   - `core/signal/`: `78d1a9e` (merged `05486c5` — `node --test` 10/10, HLL `p=11` / `2048 B` / `2.20%` err)
+  - `fixtures/map/nibiru.geojson`: `467cf36` (`MAP-v1`, 137 features, `54,584 B`)
   - `android/`: `_______`
   - `ios/`: `_______`
 - **Physical Test Fleet (Airplane Mode, BT ON, Clock Delta `< 5 s`):**
@@ -198,4 +214,5 @@ Every row below MUST pass in **Gate 1** on **both** `android/` and `ios/` agains
   - Phone D (optional 2-hop): `<Model / OS / user_id prefix>`
 - **Gate 1 Result:** `PASS / FAIL` (Android vectors: `__/53`, iOS vectors: `__/53`, `core/signal` HLL 10k error: `__%`)
 - **Gate 2 Result:** `PASS / FAIL` (Timed 3-min stage rehearsal duration: `__:__`)
+- **MAP-6 Result (`F6-01`–`F6-05`):** `PASS / FAIL` (iOS: `__/5`, Android: `__/5`)
 - **Sign-Off:** QA/Interop Lead (`ania-gemini`): `[ ]` · Human Lead: `[ ]`
