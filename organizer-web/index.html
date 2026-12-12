@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080908">
+  <title>LinkUp · Organizer desk</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="LinkUp organizer desk"><span class="brand-mark">L</span><span>LINKUP <small>ORGANIZER DESK</small></span></a>
+    <div class="event-label"><span class="live-dot"></span> BEACH, PLEASE! <span class="divider">/</span> LOCAL PROTOTYPE</div>
+    <div class="top-actions"><span class="offline-chip">● LOCAL DEMO</span><button class="icon-button" id="reset-demo" title="Reset demo data" aria-label="Reset demo data">↻</button></div>
+  </header>
+  <main>
+    <section class="intro"><div><p class="eyebrow">FIELD OPERATIONS <span>·</span> DEMO SNAPSHOT</p><h1>REPORT <em>DESK</em></h1><p class="subhead">Review nearby crowd and safety reports. Locations are approximate and reports are aggregated.</p></div><div class="summary" id="summary"></div></section>
+    <section class="workspace">
+      <div class="left-column">
+        <div class="section-head"><div><span class="section-index">01</span><h2>REPORT MAP</h2></div><div class="map-legend"><span><i class="dot open"></i> Open</span><span><i class="dot done"></i> Resolved</span></div></div>
+        <div class="map-card">
+          <div class="map-note"><b>APPROXIMATE AREAS</b><span>Local map data · no network tiles</span></div>
+          <svg id="festival-map" viewBox="0 0 900 600" role="img" aria-label="Approximate report map"></svg>
+          <div class="map-attribution">© OpenStreetMap contributors · Nibiru Park local map</div>
+          <div class="map-zoom"><button id="zoom-in" aria-label="Zoom in">+</button><button id="zoom-out" aria-label="Zoom out">−</button></div>
+        </div>
+        <div class="map-foot"><span>● <b id="mapped-count">0</b> reports shown</span><span>Markers represent general areas, not exact reporter locations.</span></div>
+        <section class="announcement-card">
+          <div class="section-head compact"><div><span class="section-index">03</span><h2>ANNOUNCEMENT</h2></div><span class="mock-label">MOCK GATEWAY</span></div>
+          <p class="helper">Prepare an organizer message for review. This prototype does not deliver messages to attendees.</p>
+          <form id="announcement-form">
+            <label class="field-label" for="announcement-kind">MESSAGE TYPE</label>
+            <select id="announcement-kind"><option value="alert">Festival alert</option><option value="stage">Stage update</option></select>
+            <div id="alert-fields"><label class="field-label" for="announcement-text">MESSAGE <span id="char-count">0 / 200</span></label><textarea id="announcement-text" maxlength="200" placeholder="e.g. Water point near Main Stage is temporarily closed"></textarea></div>
+            <div id="stage-fields" hidden><label class="field-label" for="stage-name">STAGE</label><select id="stage-name"><option>Main Stage</option><option>Garden Stage</option></select><div class="field-row"><div><label class="field-label" for="stage-act">NOW PLAYING</label><input id="stage-act" maxlength="48" placeholder="Artist or event"></div><div><label class="field-label" for="stage-crowd">CROWD LEVEL</label><select id="stage-crowd"><option value="0">Quiet</option><option value="1">Easy</option><option value="2" selected>Busy</option><option value="3">Crowded</option><option value="4">Packed</option></select></div></div></div>
+            <div class="announcement-actions"><button class="primary-button" type="submit">PREVIEW ANNOUNCEMENT <span>↗</span></button><span id="announce-status" aria-live="polite"></span></div>
+          </form>
+          <div id="announcement-preview" class="preview" hidden></div>
+        </section>
+      </div>
+      <div class="right-column">
+        <div class="section-head"><div><span class="section-index">02</span><h2>INCOMING REPORTS</h2></div><button id="clear-filters" class="text-button">CLEAR FILTERS</button></div>
+        <div class="filters"><label class="searchbox"><span>⌕</span><input id="search" type="search" placeholder="Search reports" aria-label="Search reports"></label><select id="status-filter" aria-label="Filter by status"><option value="all">All status</option><option value="open">Open</option><option value="resolved">Resolved</option></select><select id="category-filter" aria-label="Filter by category"><option value="all">All categories</option></select></div>
+        <div id="report-list" class="report-list" aria-live="polite"></div>
+        <div id="report-detail" class="detail-card" hidden></div>
+      </div>
+    </section>
+  </main>
+  <footer><span>LINKUP ORGANIZER PROTOTYPE</span><span>Aggregate sample reports · state saved only in this browser</span></footer>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
