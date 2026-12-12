@@ -51,6 +51,10 @@ enum ReleaseWording {
 
     static let stagesFooter = "Crowd level from the organizers and nearby phones."
 
+    // MARK: Radar
+
+    static let directionUnknownHint = "Direction unknown — move apart or go outdoors"
+
     // MARK: Status
 
     static let worksOffline = "Works offline · Bluetooth on"
