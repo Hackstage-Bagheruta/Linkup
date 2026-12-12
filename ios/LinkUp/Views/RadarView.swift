@@ -4,6 +4,7 @@ struct RadarView: View {
     @EnvironmentObject private var appState: AppState
     @State private var showingScannerSheet = false
     @State private var showingSettings = false
+    @State private var orientationMode: RadarOrientationMode = .headingUp
     private let maxRadarDistance: Double = 25.0
 
     var body: some View {
@@ -144,97 +145,205 @@ struct RadarView: View {
 
     // MARK: - Concentric Proximity Radar
 
-    private var radarScope: some View {
-        GeometryReader { proxy in
-            let size = min(proxy.size.width, 300)
-            let radius = size / 2
-
-            ZStack {
-                // Concentric distance rings (5m, 12m, 25m)
-                ForEach([0.33, 0.66, 1.0], id: \.self) { fraction in
-                    Circle()
-                        .stroke(LUColor.accent.opacity(fraction == 1.0 ? 0.55 : 0.32), lineWidth: 1)
-                        .frame(width: size * fraction, height: size * fraction)
-                }
-
-                // Crosshair axes rotated by device compass heading
-                ZStack {
-                    Rectangle()
-                        .fill(LUColor.accent.opacity(0.16))
-                        .frame(width: 1, height: size)
-                    Rectangle()
-                        .fill(LUColor.accent.opacity(0.16))
-                        .frame(width: size, height: 1)
-
-                    Text("N")
-                        .font(.caption2.bold())
-                        .foregroundStyle(LUColor.accent)
-                        .offset(y: -radius + 10)
-                    Text("S")
-                        .font(.caption2.bold())
-                        .foregroundStyle(LUColor.textTertiary)
-                        .offset(y: radius - 10)
-                    Text("E")
-                        .font(.caption2.bold())
-                        .foregroundStyle(LUColor.textTertiary)
-                        .offset(x: radius - 10)
-                    Text("W")
-                        .font(.caption2.bold())
-                        .foregroundStyle(LUColor.textTertiary)
-                        .offset(x: -radius + 10)
-                }
-                .rotationEffect(.degrees(-appState.headingDegrees))
-                .animation(.easeOut(duration: 0.2), value: appState.headingDegrees)
-
-                // Ring distance labels
-                Text("5m")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(LUColor.textTertiary)
-                    .offset(x: 16, y: -radius * 0.33)
-                Text("12m")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(LUColor.textTertiary)
-                    .offset(x: 18, y: -radius * 0.66)
-                Text("25m")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(LUColor.textTertiary)
-                    .offset(x: 18, y: -radius + 22)
-
-                // Center dot (me)
-                Circle()
-                    .fill(LUColor.accent)
-                    .frame(width: 12, height: 12)
-                    .overlay(Circle().stroke(LUColor.background, lineWidth: 2))
-                    .shadow(color: LUColor.accent.opacity(0.8), radius: 6)
-
-                // Discovered peer blips
-                ForEach(appState.discoveredPeers) { peer in
-                    let point = radarOffset(for: peer, maxRadius: radius - 18)
-                    let isPaired = appState.isPaired(peer.userId)
-                    let label = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
-                    VStack(spacing: 2) {
-                        // REDESIGN-2: paired friends (people) are violet on the green radar.
-                        Circle()
-                            .fill(isPaired ? LUColor.violet : LUColor.textSecondary)
-                            .frame(width: 11, height: 11)
-                            .overlay(Circle().stroke(LUColor.background, lineWidth: 1.5))
-                            // REDESIGN-3: one glow per screen (the green centre dot), so friend blips get none.
-                        Text(label)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(LUColor.textPrimary)
-                            .lineLimit(1)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(LUColor.surface1.opacity(0.9), in: Capsule())
-                    }
-                    .offset(x: point.x, y: point.y)
-                }
+    private var hasDistanceRingOnlyPeers: Bool {
+        appState.discoveredPeers.contains { peer in
+            if case .distanceRingOnly = RadarDirectionMath.evaluate(
+                source: appState.directionSource(for: peer),
+                deviceHeadingDegrees: appState.headingDegrees
+            ) {
+                return true
             }
-            .frame(width: size, height: size)
-            .frame(maxWidth: .infinity)
+            return false
         }
-        .frame(height: 300)
-        .padding(.vertical, 6)
+    }
+
+    private var orientationTogglePill: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                orientationMode = orientationMode == .headingUp ? .northUp : .headingUp
+            }
+        } label: {
+            Label(
+                orientationMode == .headingUp ? "Heading up" : "North up",
+                systemImage: orientationMode == .headingUp ? "location.north.line.fill" : "safari.fill"
+            )
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(LUColor.textPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(LUColor.glassFill, in: Capsule())
+            .overlay(Capsule().strokeBorder(LUColor.glassStroke, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            orientationMode == .headingUp
+                ? "Radar orientation: Heading up"
+                : "Radar orientation: North up"
+        )
+        .accessibilityHint("Switch between Heading up and North up")
+    }
+
+    private var radarScope: some View {
+        let compassRotation = orientationMode == .headingUp ? -appState.headingDegrees : 0.0
+        let coneRotation = orientationMode == .headingUp ? 0.0 : appState.headingDegrees
+
+        return VStack(spacing: 6) {
+            HStack {
+                Spacer()
+                orientationTogglePill
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+
+            GeometryReader { proxy in
+                let size = min(proxy.size.width, 300)
+                let radius = size / 2
+                let maxPlotRadius = radius - 18
+                let coneDiameter = size * 0.62
+
+                ZStack {
+                    // Concentric distance rings (5m, 12m, 25m)
+                    ForEach([0.33, 0.66, 1.0], id: \.self) { fraction in
+                        Circle()
+                            .stroke(LUColor.accent.opacity(fraction == 1.0 ? 0.55 : 0.32), lineWidth: 1)
+                            .frame(width: size * fraction, height: size * fraction)
+                    }
+
+                    // Crosshair axes rotated by device compass heading in Heading-up mode (fixed North in North-up mode)
+                    ZStack {
+                        Rectangle()
+                            .fill(LUColor.accent.opacity(0.16))
+                            .frame(width: 1, height: size)
+                        Rectangle()
+                            .fill(LUColor.accent.opacity(0.16))
+                            .frame(width: size, height: 1)
+
+                        Text("N")
+                            .font(.caption2.bold())
+                            .foregroundStyle(LUColor.accent)
+                            .offset(y: -radius + 10)
+                        Text("S")
+                            .font(.caption2.bold())
+                            .foregroundStyle(LUColor.textTertiary)
+                            .offset(y: radius - 10)
+                        Text("E")
+                            .font(.caption2.bold())
+                            .foregroundStyle(LUColor.textTertiary)
+                            .offset(x: radius - 10)
+                        Text("W")
+                            .font(.caption2.bold())
+                            .foregroundStyle(LUColor.textTertiary)
+                            .offset(x: -radius + 10)
+                    }
+                    .rotationEffect(.degrees(compassRotation))
+
+                    // Ring distance labels
+                    Text("5m")
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(LUColor.textTertiary)
+                        .offset(x: 16, y: -radius * 0.33)
+                    Text("12m")
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(LUColor.textTertiary)
+                        .offset(x: 18, y: -radius * 0.66)
+                    Text("25m")
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(LUColor.textTertiary)
+                        .offset(x: 18, y: -radius + 22)
+
+                    // Find-My-style heading cone on "Me" dot (width reflects compass accuracy)
+                    HeadingConeShape(spreadDegrees: appState.headingConeSpreadDegrees)
+                        .fill(
+                            RadialGradient(
+                                colors: [LUColor.accent.opacity(0.45), LUColor.accent.opacity(0.0)],
+                                center: .center,
+                                startRadius: 4,
+                                endRadius: coneDiameter / 2
+                            )
+                        )
+                        .frame(width: coneDiameter, height: coneDiameter)
+                        .rotationEffect(.degrees(coneRotation))
+                        .animation(.easeOut(duration: 0.2), value: appState.headingConeSpreadDegrees)
+                        .allowsHitTesting(false)
+
+                    // Center dot (me)
+                    Circle()
+                        .fill(LUColor.accent)
+                        .frame(width: 12, height: 12)
+                        .overlay(Circle().stroke(LUColor.background, lineWidth: 2))
+                        .shadow(color: LUColor.accent.opacity(0.8), radius: 6)
+
+                    // Discovered peers: honest bearing only (UWB or reliable GPS), otherwise distance ring only
+                    ForEach(appState.discoveredPeers) { peer in
+                        let plot = RadarDirectionMath.evaluate(
+                            source: appState.directionSource(for: peer),
+                            deviceHeadingDegrees: appState.headingDegrees
+                        )
+                        let isPaired = appState.isPaired(peer.userId)
+                        let label = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
+
+                        switch plot {
+                        case .reliableBearing:
+                            if let point = RadarDirectionMath.radarPoint(
+                                for: plot,
+                                orientationMode: orientationMode,
+                                deviceHeadingDegrees: appState.headingDegrees,
+                                maxDistance: maxRadarDistance,
+                                maxRadius: maxPlotRadius
+                            ) {
+                                VStack(spacing: 2) {
+                                    // REDESIGN-2: paired friends (people) are violet on the green radar.
+                                    Circle()
+                                        .fill(isPaired ? LUColor.violet : LUColor.textSecondary)
+                                        .frame(width: 11, height: 11)
+                                        .overlay(Circle().stroke(LUColor.background, lineWidth: 1.5))
+                                        // REDESIGN-3: one glow per screen (the green centre dot), so friend blips get none.
+                                    Text(label)
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(LUColor.textPrimary)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 1)
+                                        .background(LUColor.surface1.opacity(0.9), in: Capsule())
+                                }
+                                .offset(x: point.x, y: point.y)
+                            }
+
+                        case let .distanceRingOnly(distanceMeters):
+                            let ringR = RadarDirectionMath.ringRadius(
+                                distanceMeters: distanceMeters,
+                                maxDistance: maxRadarDistance,
+                                maxRadius: maxPlotRadius
+                            )
+                            Circle()
+                                .stroke(
+                                    isPaired ? LUColor.violet.opacity(0.55) : LUColor.textSecondary.opacity(0.35),
+                                    style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
+                                )
+                                .frame(width: ringR * 2, height: ringR * 2)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                }
+                .frame(width: size, height: size)
+                .frame(maxWidth: .infinity)
+            }
+            .frame(height: 300)
+
+            if hasDistanceRingOnlyPeers {
+                HStack(spacing: 6) {
+                    Image(systemName: "circle.dashed")
+                        .font(.caption2)
+                        .foregroundStyle(LUColor.textSecondary)
+                    Text(ReleaseWording.directionUnknownHint)
+                        .font(.caption2)
+                        .foregroundStyle(LUColor.textSecondary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            }
+        }
+        .padding(.bottom, 6)
         .background(LUColor.background, in: RoundedRectangle(cornerRadius: LURadius.card, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: LURadius.card, style: .continuous)
@@ -355,25 +464,37 @@ struct RadarView: View {
 
     // MARK: - Helpers
 
-    private func radarOffset(for peer: RadarPeer, maxRadius: CGFloat) -> CGPoint {
-        let clamped = min(max(peer.estimatedMeters, 0.5), maxRadarDistance)
-        let normalized = CGFloat(clamped / maxRadarDistance)
-        let r = max(22, normalized * maxRadius)
-
-        // Deterministic base bearing from userId, adjusted by live compass heading
-        let hashByte = peer.userId.first ?? 0
-        let baseDegrees = Double(hashByte) / 255.0 * 360.0
-        let relativeRadians = (baseDegrees - appState.headingDegrees) * .pi / 180.0
-        return CGPoint(
-            x: r * CGFloat(sin(relativeRadians)),
-            y: -r * CGFloat(cos(relativeRadians))
-        )
-    }
-
     private func cardinalDirection(for degrees: Double) -> String {
         let directions = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
-        let normalized = (degrees.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
+        let normalized = RadarDirectionMath.normalizeDegrees(degrees)
         let idx = Int((normalized + 22.5) / 45.0) % 8
         return directions[idx]
+    }
+}
+
+/// Find-My-style wedge radiating straight up from the center; caller rotates for North-up mode.
+private struct HeadingConeShape: Shape {
+    var spreadDegrees: Double
+
+    var animatableData: Double {
+        get { spreadDegrees }
+        set { spreadDegrees = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = min(rect.width, rect.height) / 2
+        let halfSpread = max(10, min(170, spreadDegrees)) / 2
+        var path = Path()
+        path.move(to: center)
+        path.addArc(
+            center: center,
+            radius: radius,
+            startAngle: .degrees(-90 - halfSpread),
+            endAngle: .degrees(-90 + halfSpread),
+            clockwise: false
+        )
+        path.closeSubpath()
+        return path
     }
 }
