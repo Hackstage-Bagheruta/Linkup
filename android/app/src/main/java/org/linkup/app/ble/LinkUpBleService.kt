@@ -80,7 +80,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicInteger
 
 data class DeliveredMessageItem(
@@ -328,10 +330,11 @@ class LinkUpBleService : Service() {
             }
             org.linkup.app.protocol.HeatmapUplink.sign(zone!!, level!!, bucket, now, reportKeyStore.getOrCreateSeed32())
         }.getOrNull() else null
-        workerExecutor.execute {
+        val accepted = workerExecutor.executeSafe {
             try { heatmapSyncCoordinator.run(now, sharing, uplink) { acceptHeatmapFromSync(it) } }
             finally { heatmapSyncRunning.set(false) }
         }
+        if (!accepted) heatmapSyncRunning.set(false)
     }
 
     fun heatmapSnapshot(nowSec: Long = System.currentTimeMillis() / 1000L): org.linkup.app.protocol.HeatmapSnapshot? {
@@ -991,7 +994,7 @@ class LinkUpBleService : Service() {
                 locSharing.makeNetStopRequest(peerId, xpk, nowSec)
             }
             if (stopReqs.isNotEmpty()) {
-                workerExecutor.execute {
+                workerExecutor.executeSafe {
                     for (req in stopReqs) netLocClient.putMailbox(req)
                 }
             }
@@ -1019,7 +1022,7 @@ class LinkUpBleService : Service() {
             NetLocProtocol.OwnFix(ageSec = it.age.toDouble(), accuracyM = it.accuracyM)
         }
 
-        workerExecutor.execute {
+        val accepted = workerExecutor.executeSafe {
             try {
                 var gotUpdate = false
                 for (snap in snapshots) {
@@ -1095,6 +1098,7 @@ class LinkUpBleService : Service() {
                 netSyncRunning.set(false)
             }
         }
+        if (!accepted) netSyncRunning.set(false)
     }
 
     /** RADAR-3 §4: evaluated per paired friend on every 1 s tick (rate-limited inside Radar3). */
@@ -1271,7 +1275,7 @@ class LinkUpBleService : Service() {
             gattClient?.nudgeKnownPeers()
             if (netLocClient.isEnabled()) {
                 locSharing.makeNetStopRequest(peerUserId, xpk, nowSec)?.let { req ->
-                    workerExecutor.execute { netLocClient.putMailbox(req) }
+                    workerExecutor.executeSafe { netLocClient.putMailbox(req) }
                 }
             }
         }
@@ -2059,5 +2063,18 @@ class LinkUpBleService : Service() {
             }
             return types
         }
+    }
+}
+
+/**
+ * AUDIT-6: guards late BLE/NET callbacks after `onDestroy()` calls `workerExecutor.shutdownNow()`.
+ */
+internal fun ExecutorService.executeSafe(task: Runnable): Boolean {
+    if (isShutdown || isTerminated) return false
+    return try {
+        execute(task)
+        true
+    } catch (_: RejectedExecutionException) {
+        false
     }
 }

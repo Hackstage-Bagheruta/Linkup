@@ -84,3 +84,32 @@ object IosOverflowArea {
         return FilterData(data, mask)
     }
 }
+
+/**
+ * AUDIT-6: bounds GATT probes to unverified Apple overflow-area candidates so rotating iOS RPAs
+ * in a crowd cannot exhaust BLE connection slots or identity-connect budget when LINKUP_BIT is null.
+ */
+class IosOverflowProbeLimiter(
+    private val maxProbesPerMinute: Int = DEFAULT_MAX_PROBES_PER_MINUTE,
+    private val maxConcurrentProbes: Int = DEFAULT_MAX_CONCURRENT_PROBES,
+    private val windowMs: Long = WINDOW_MS,
+) {
+    private val recentProbeTimestampsMs = ArrayDeque<Long>()
+
+    @Synchronized
+    fun tryAcquire(nowMs: Long, activeOverflowCount: Int): Boolean {
+        if (activeOverflowCount >= maxConcurrentProbes) return false
+        while (recentProbeTimestampsMs.isNotEmpty() && nowMs - recentProbeTimestampsMs.first() >= windowMs) {
+            recentProbeTimestampsMs.removeFirst()
+        }
+        if (recentProbeTimestampsMs.size >= maxProbesPerMinute) return false
+        recentProbeTimestampsMs.addLast(nowMs)
+        return true
+    }
+
+    companion object {
+        const val DEFAULT_MAX_PROBES_PER_MINUTE = 6
+        const val DEFAULT_MAX_CONCURRENT_PROBES = 1
+        const val WINDOW_MS = 60_000L
+    }
+}
