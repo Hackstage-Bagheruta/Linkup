@@ -47,6 +47,8 @@ import org.linkup.app.protocol.Bytes8
 import org.linkup.app.ui.AnnouncementsNavController
 import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.DestructiveConfirmDialog
+import org.linkup.app.ui.PoiMeetingDraftController
+import org.linkup.app.ui.PoiMeetingStrings
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
 import org.linkup.app.ui.RadarCanvasView
@@ -519,7 +521,17 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         cardContainer.addView(buildStageCardItemView(card, clickable = false))
         wrapper.addView(cardContainer)
-        AlertDialog.Builder(this, dialogTheme())
+        var sheetDialog: AlertDialog? = null
+        wrapper.addView(pillButton(PoiMeetingStrings.ACTION_MEET_HERE, primary = true) {
+            sheetDialog?.dismiss()
+            showPoiMeetingComposerDialog(card.stage)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(12) }
+        })
+        sheetDialog = AlertDialog.Builder(this, dialogTheme())
             .setTitle(card.stage)
             .setView(wrapper)
             .setPositiveButton("Done", null)
@@ -575,11 +587,183 @@ class MainActivity : Activity(), LinkUpUiListener {
         card.addView(textCol)
         wrapper.addView(card)
 
-        AlertDialog.Builder(this, dialogTheme())
+        var poiDialog: AlertDialog? = null
+        wrapper.addView(pillButton(PoiMeetingStrings.ACTION_MEET_HERE, primary = true) {
+            poiDialog?.dismiss()
+            showPoiMeetingComposerDialog(displayTitle)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(12) }
+        })
+
+        poiDialog = AlertDialog.Builder(this, dialogTheme())
             .setTitle(displayTitle)
             .setView(wrapper)
             .setPositiveButton("Done", null)
             .show()
+    }
+
+    /**
+     * e3fb4c89: Festival POI meeting-point message composer.
+     * Uses existing paired friends and existing LinkUpBleService.sendMessage — zero GPS,
+     * zero backend, zero wire changes, explicit recipient & confirmation gate.
+     */
+    private fun showPoiMeetingComposerDialog(poiName: String) {
+        val svc = bleService
+        val friends = svc?.getSortedPairedFriends().orEmpty()
+        val controller = PoiMeetingDraftController(poiName)
+
+        val scroll = ScrollView(this)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(canvasColor)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        scroll.addView(body)
+
+        val errorView = TextView(this).apply {
+            setTextColor(red)
+            textSize = 12f
+            setPadding(0, 0, 0, dp(8))
+            visibility = View.GONE
+        }
+        body.addView(errorView)
+
+        if (friends.isEmpty()) {
+            val emptyBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(surface, 14)
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }
+            emptyBox.addView(TextView(this).apply {
+                text = PoiMeetingStrings.NO_FRIENDS_TITLE
+                setTextColor(textColor)
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+            })
+            emptyBox.addView(TextView(this).apply {
+                text = PoiMeetingStrings.NO_FRIENDS_DETAIL
+                setTextColor(secondary)
+                textSize = 13f
+                setPadding(0, dp(6), 0, 0)
+            })
+            body.addView(emptyBox)
+            AlertDialog.Builder(this, dialogTheme())
+                .setTitle(poiName)
+                .setView(scroll)
+                .setNegativeButton(PoiMeetingStrings.CANCEL) { _, _ -> controller.cancelDraft() }
+                .show()
+            return
+        }
+
+        body.addView(sectionLabel("Choose a friend"))
+        val friendButtons = ArrayList<Pair<Bytes8, Button>>()
+        val friendsList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surface, 14)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        fun refreshFriendSelection() {
+            for ((uid, btn) in friendButtons) {
+                val selected = controller.selectedFriendId == uid
+                btn.background = rounded(if (selected) withAlpha(accent, 0.2f) else Color.TRANSPARENT, 10, if (selected) accent else null)
+                btn.setTextColor(if (selected) accent else textColor)
+            }
+        }
+        for (f in friends) {
+            val btn = Button(this).apply {
+                text = f.displayName
+                isAllCaps = false
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textColor)
+                background = rounded(Color.TRANSPARENT, 10)
+                stateListAnimator = null
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setOnClickListener {
+                    controller.selectedFriendId = f.userId
+                    errorView.visibility = View.GONE
+                    refreshFriendSelection()
+                }
+            }
+            friendButtons.add(f.userId to btn)
+            friendsList.addView(btn)
+        }
+        body.addView(friendsList)
+
+        body.addView(sectionLabel("Message"))
+        val input = styledEditText("Meet at $poiName?").apply {
+            setText(controller.messageText)
+            setSelection(text.length)
+        }
+        val counter = TextView(this).apply {
+            text = "${controller.trimmedUtf8ByteCount}/280"
+            setTextColor(secondary)
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+            gravity = Gravity.END
+            setPadding(0, 0, dp(4), dp(4))
+        }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                controller.messageText = s?.toString().orEmpty()
+                val bytes = controller.trimmedUtf8ByteCount
+                counter.text = "$bytes/280"
+                counter.setTextColor(if (bytes > 280) red else secondary)
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+        body.addView(input)
+        body.addView(counter)
+
+        val composerDialog = AlertDialog.Builder(this, dialogTheme())
+            .setTitle(poiName)
+            .setView(scroll)
+            .setNegativeButton(PoiMeetingStrings.CANCEL) { _, _ -> controller.cancelDraft() }
+            .setPositiveButton(PoiMeetingStrings.CONFIRM_SEND, null)
+            .create()
+
+        composerDialog.setOnShowListener {
+            composerDialog.getButton(DialogInterface.BUTTON_POSITIVE)?.setOnClickListener {
+                val liveFriends = bleService?.getSortedPairedFriends().orEmpty()
+                if (!controller.requestConfirmation(liveFriends)) {
+                    errorView.text = controller.errorMessage ?: PoiMeetingStrings.CHOOSE_FRIEND_ERROR
+                    errorView.visibility = View.VISIBLE
+                    return@setOnClickListener
+                }
+                errorView.visibility = View.GONE
+                val target = controller.selectedFriend(liveFriends) ?: return@setOnClickListener
+                AlertDialog.Builder(this, dialogTheme())
+                    .setTitle(PoiMeetingStrings.CONFIRM_TITLE)
+                    .setMessage("To ${target.displayName}:\n\n${controller.trimmedMessage}")
+                    .setNegativeButton(PoiMeetingStrings.CANCEL) { _, _ ->
+                        controller.cancelConfirmation()
+                    }
+                    .setPositiveButton(PoiMeetingStrings.CONFIRM_SEND) { _, _ ->
+                        val ok = controller.confirmAndSend(liveFriends) { friend, text ->
+                            val currentSvc = bleService ?: return@confirmAndSend false
+                            runCatching {
+                                currentSvc.sendMessage(friend.userId, text)
+                                true
+                            }.getOrDefault(false)
+                        }
+                        if (ok) {
+                            composerDialog.dismiss()
+                            renderState()
+                            showInlineBanner("Sent to ${target.displayName}", isError = false)
+                        } else {
+                            errorView.text = controller.errorMessage ?: "Couldn't send message. Please try again."
+                            errorView.visibility = View.VISIBLE
+                        }
+                    }
+                    .show()
+            }
+        }
+        composerDialog.show()
     }
 
     private fun cardinalDirection(deg: Double): String {
