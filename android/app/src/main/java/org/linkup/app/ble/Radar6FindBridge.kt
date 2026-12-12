@@ -1,6 +1,7 @@
 package org.linkup.app.ble
 
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.LocFuse
 import org.linkup.app.protocol.Radar6
 import org.linkup.app.protocol.Radar6FindController
 import org.linkup.app.protocol.Radar6Plot
@@ -27,10 +28,8 @@ data class Radar6Point(
     val labelKind: String,
     val clamped: Boolean,
     val rangeM: Int,
-    /** LOC-FUSE: methods that make up the fix, e.g. "GPS · NET · RSSI" (empty = none named). */
-    val sources: String = "",
-    /** LOC-FUSE: the methods do not corroborate each other -> present the fix as imprecise. */
-    val conflict: Boolean = false,
+    /** LOC-FUSE: methods that make up the fix, e.g. ["ble", "net"] (empty = none named). */
+    val sources: List<String> = emptyList(),
 )
 
 data class Radar6ListEntry(
@@ -39,8 +38,7 @@ data class Radar6ListEntry(
     val rssiDistanceM: Double?,
     val label: String,
     /** LOC-FUSE: methods that were consulted (empty when the friend has no usable method). */
-    val sources: String = "",
-    val conflict: Boolean = false,
+    val sources: List<String> = emptyList(),
 )
 
 data class Radar6FindSnapshot(
@@ -57,10 +55,10 @@ data class Radar6FindSnapshot(
     val sessionCount: Int,
     /** Latest filtered BLE RSSI (dBm) for the found friend; feeds the body-turn estimate. */
     val rssiDbm: Int? = null,
-    /** LOC-FUSE: methods behind the fix, e.g. "GPS · NET · RSSI". */
-    val sources: String = "",
-    /** LOC-FUSE: methods disagree -> the UI shows the imprecise-location hint. */
-    val conflict: Boolean = false,
+    /** LOC-FUSE: methods behind the fix, e.g. ["ble", "net", "rssi"]. */
+    val sources: List<String> = emptyList(),
+    /** LOC-FUSE: methods disagree (or RSSI alone) -> the UI shows the imprecise-location hint. */
+    val imprecise: Boolean = false,
 )
 
 data class Radar6RadarData(
@@ -84,15 +82,47 @@ interface Radar6FindBridge {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Pure mapping helpers (no Android, no service): shared by the Activity and Radar6UiMappingTest.
+// Pure mapping + LOC-FUSE selection helpers (no Android, no service): shared by the Activity,
+// Radar6UiMappingTest and LocFuseWiringTest.
+
+/**
+ * The friend's methods in canonical display order — BLE ("GPS"), then NET, then the finder-side
+ * RSSI estimate. Null entries are simply absent, so the list is also the "what did we consult"
+ * answer when nothing fused.
+ */
+fun collectLocFuseSources(
+    ble: LocFuse.Source?,
+    net: LocFuse.Source?,
+    rssi: LocFuse.Source?,
+): List<LocFuse.Source> = listOfNotNull(ble, net, rssi)
+
+/** Method keys behind the fix: the fused `used` set when it exists, else the consulted methods. */
+fun locFuseMethodKeys(fused: LocFuse.Fused?, consulted: List<LocFuse.Source>): List<String> =
+    fused?.used ?: consulted.map { it.source }
+
+/**
+ * LOC-FUSE §4: the fix is imprecise when the methods contradict each other (`conflict`) or when
+ * RSSI is the only method — a grid posterior is a 5–25 m guess, never a "here he is" dot.
+ */
+fun locFuseImprecise(fused: LocFuse.Fused?): Boolean =
+    fused != null && (fused.conflict || fused.used == listOf(LocFuse.SOURCE_RSSI))
+
+/** Card badge text: `GPS · NET · RSSI` (unknown future methods fall back to upper-case). */
+fun locFuseSourcesLabel(sources: List<String>): String = sources.joinToString(" · ") {
+    when (it) {
+        LocFuse.SOURCE_BLE -> "GPS"
+        LocFuse.SOURCE_NET -> "NET"
+        LocFuse.SOURCE_RSSI -> "RSSI"
+        else -> it.uppercase()
+    }
+}
 
 /** r6 model point -> UI DTO. [name] comes from the peer registry; range falls back to the radar zoom. */
 fun Radar6Plot.Point.toRadar6Point(
     peerIdHex: String,
     name: String,
     fallbackRangeM: Int = Radar6.RANGES_M.first(),
-    sources: String = "",
-    conflict: Boolean = false,
+    sources: List<String> = emptyList(),
 ): Radar6Point = Radar6Point(
     peerIdHex = peerIdHex,
     name = name,
@@ -105,15 +135,13 @@ fun Radar6Plot.Point.toRadar6Point(
     clamped = clamped,
     rangeM = rangeM ?: fallbackRangeM,
     sources = sources,
-    conflict = conflict,
 )
 
 /** r6 list entry -> UI DTO (no direction, so no bearing/halo). */
 fun Radar6Plot.ListEntry.toRadar6ListEntry(
     peerIdHex: String,
     name: String,
-    sources: String = "",
-    conflict: Boolean = false,
+    sources: List<String> = emptyList(),
 ): Radar6ListEntry =
     Radar6ListEntry(
         peerIdHex = peerIdHex,
@@ -121,7 +149,6 @@ fun Radar6Plot.ListEntry.toRadar6ListEntry(
         rssiDistanceM = distanceM,
         label = label,
         sources = sources,
-        conflict = conflict,
     )
 
 /** Maps the per-peer model points keyed by userId hex into display order (closest first). */
