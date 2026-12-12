@@ -376,6 +376,22 @@ public struct FestivalMapDocument: Codable, Equatable, Sendable {
         return try decode(from: data)
     }
 
+    /// Loads a specific bundled venue GeoJSON file (e.g. `"halo.geojson"` or `"nibiru.geojson"`).
+    /// Falls back to `loadBundled(bundle:)` only when `"nibiru.geojson"` is requested.
+    public static func loadBundled(geojsonFilename: String, bundle: Bundle = .main) throws -> FestivalMapDocument {
+        let fileURL = URL(fileURLWithPath: geojsonFilename)
+        let stem = fileURL.deletingPathExtension().lastPathComponent
+        let ext = fileURL.pathExtension.isEmpty ? "geojson" : fileURL.pathExtension
+        if !stem.isEmpty, let url = bundle.url(forResource: stem, withExtension: ext) {
+            let data = try Data(contentsOf: url)
+            return try decode(from: data)
+        }
+        if geojsonFilename == "nibiru.geojson" {
+            return try loadBundled(bundle: bundle)
+        }
+        throw FestivalMapError.bundledResourceMissing
+    }
+
     /// Validates all MAP-v1 structural, geometric, attribution, and stage-name invariants.
     public func validate(againstStageNames validStageNames: Set<String>? = nil) throws {
         guard type == "FeatureCollection" else {

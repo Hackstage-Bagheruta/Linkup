@@ -200,6 +200,33 @@ struct RadarView: View {
                 let radius = size / 2
                 let maxPlotRadius = radius - 18
                 let coneDiameter = size * 0.62
+                let evaluatedPeers: [(peer: RadarPeer, plot: RadarFriendPlot)] = appState.discoveredPeers.map { peer in
+                    (
+                        peer: peer,
+                        plot: RadarDirectionMath.evaluate(
+                            source: appState.directionSource(for: peer),
+                            deviceHeadingDegrees: appState.headingDegrees
+                        )
+                    )
+                }
+                let ringOnlyEntries: [(peer: RadarPeer, distanceMeters: Double)] = evaluatedPeers
+                    .compactMap { entry in
+                        guard case let .distanceRingOnly(distanceMeters) = entry.plot else { return nil }
+                        return (peer: entry.peer, distanceMeters: distanceMeters)
+                    }
+                    .sorted { lhs, rhs in
+                        let lhsPaired = appState.isPaired(lhs.peer.userId)
+                        let rhsPaired = appState.isPaired(rhs.peer.userId)
+                        if lhsPaired != rhsPaired {
+                            return lhsPaired
+                        }
+                        let lhsName = lhs.peer.displayName.lowercased()
+                        let rhsName = rhs.peer.displayName.lowercased()
+                        if lhsName != rhsName {
+                            return lhsName < rhsName
+                        }
+                        return lhs.peer.userId.hexString < rhs.peer.userId.hexString
+                    }
 
                 ZStack {
                     // Concentric distance rings (5m, 12m, 25m)
@@ -273,55 +300,55 @@ struct RadarView: View {
                         .overlay(Circle().stroke(LUColor.background, lineWidth: 2))
                         .shadow(color: LUColor.accent.opacity(0.8), radius: 6)
 
-                    // Discovered peers: honest bearing only (UWB or reliable GPS), otherwise distance ring only
-                    ForEach(appState.discoveredPeers) { peer in
-                        let plot = RadarDirectionMath.evaluate(
-                            source: appState.directionSource(for: peer),
-                            deviceHeadingDegrees: appState.headingDegrees
+                    // 1. Dashed distance rings behind all dots (for .distanceRingOnly peers)
+                    ForEach(ringOnlyEntries, id: \.peer.id) { entry in
+                        let isPaired = appState.isPaired(entry.peer.userId)
+                        let ringR = RadarDirectionMath.ringRadius(
+                            distanceMeters: entry.distanceMeters,
+                            maxDistance: maxRadarDistance,
+                            maxRadius: maxPlotRadius
                         )
+                        Circle()
+                            .stroke(
+                                isPaired ? LUColor.violet.opacity(0.55) : LUColor.textSecondary.opacity(0.35),
+                                style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
+                            )
+                            .frame(width: ringR * 2, height: ringR * 2)
+                            .allowsHitTesting(false)
+                    }
+
+                    // 2. Ring-only dots at deterministic, evenly spread slots (no invented bearing, not compass-rotated)
+                    ForEach(Array(ringOnlyEntries.enumerated()), id: \.element.peer.id) { slotIndex, entry in
+                        let peer = entry.peer
                         let isPaired = appState.isPaired(peer.userId)
                         let label = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
+                        let point = RadarDirectionMath.unknownDirectionSlotPoint(
+                            slotIndex: slotIndex,
+                            totalCount: ringOnlyEntries.count,
+                            distanceMeters: entry.distanceMeters,
+                            maxDistance: maxRadarDistance,
+                            maxRadius: maxPlotRadius
+                        )
+                        ringOnlyPeerBlip(peer: peer, label: label, isPaired: isPaired)
+                            .offset(x: point.x, y: point.y)
+                    }
 
-                        switch plot {
-                        case .reliableBearing:
-                            if let point = RadarDirectionMath.radarPoint(
-                                for: plot,
-                                orientationMode: orientationMode,
-                                deviceHeadingDegrees: appState.headingDegrees,
-                                maxDistance: maxRadarDistance,
-                                maxRadius: maxPlotRadius
-                            ) {
-                                VStack(spacing: 2) {
-                                    // REDESIGN-2: paired friends (people) are violet on the green radar.
-                                    Circle()
-                                        .fill(isPaired ? LUColor.violet : LUColor.textSecondary)
-                                        .frame(width: 11, height: 11)
-                                        .overlay(Circle().stroke(LUColor.background, lineWidth: 1.5))
-                                        // REDESIGN-3: one glow per screen (the green centre dot), so friend blips get none.
-                                    Text(label)
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(LUColor.textPrimary)
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 4)
-                                        .padding(.vertical, 1)
-                                        .background(LUColor.surface1.opacity(0.9), in: Capsule())
-                                }
+                    // 3. Reliable-bearing blips (UWB or reliable GPS)
+                    ForEach(evaluatedPeers, id: \.peer.id) { entry in
+                        let peer = entry.peer
+                        let plot = entry.plot
+                        if case .reliableBearing = plot,
+                           let point = RadarDirectionMath.radarPoint(
+                               for: plot,
+                               orientationMode: orientationMode,
+                               deviceHeadingDegrees: appState.headingDegrees,
+                               maxDistance: maxRadarDistance,
+                               maxRadius: maxPlotRadius
+                           ) {
+                            let isPaired = appState.isPaired(peer.userId)
+                            let label = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
+                            reliablePeerBlip(peer: peer, label: label, isPaired: isPaired)
                                 .offset(x: point.x, y: point.y)
-                            }
-
-                        case let .distanceRingOnly(distanceMeters):
-                            let ringR = RadarDirectionMath.ringRadius(
-                                distanceMeters: distanceMeters,
-                                maxDistance: maxRadarDistance,
-                                maxRadius: maxPlotRadius
-                            )
-                            Circle()
-                                .stroke(
-                                    isPaired ? LUColor.violet.opacity(0.55) : LUColor.textSecondary.opacity(0.35),
-                                    style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
-                                )
-                                .frame(width: ringR * 2, height: ringR * 2)
-                                .allowsHitTesting(false)
                         }
                     }
                 }
@@ -462,7 +489,83 @@ struct RadarView: View {
         .accessibilityElement(children: .combine)
     }
 
-    // MARK: - Helpers
+    // MARK: - Radar Blips & Helpers
+
+    private func openChatIfPaired(_ peer: RadarPeer) {
+        guard appState.isPaired(peer.userId) else { return }
+        appState.pendingOpenChatFriendId = peer.userId
+        appState.selectedTab = .conversations
+    }
+
+    @ViewBuilder
+    private func reliablePeerBlip(peer: RadarPeer, label: String, isPaired: Bool) -> some View {
+        let content = VStack(spacing: 2) {
+            // REDESIGN-2: paired friends (people) are violet on the green radar.
+            Circle()
+                .fill(isPaired ? LUColor.violet : LUColor.textSecondary)
+                .frame(width: 11, height: 11)
+                .overlay(Circle().stroke(LUColor.background, lineWidth: 1.5))
+                // REDESIGN-3: one glow per screen (the green centre dot), so friend blips get none.
+            Text(label)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(LUColor.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(LUColor.surface1.opacity(0.9), in: Capsule())
+        }
+
+        if isPaired {
+            Button {
+                openChatIfPaired(peer)
+            } label: {
+                content
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .accessibilityHint("Open chat")
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private func ringOnlyPeerBlip(peer: RadarPeer, label: String, isPaired: Bool) -> some View {
+        let tint = isPaired ? LUColor.violet : LUColor.textSecondary
+        let content = VStack(spacing: 2) {
+            ZStack {
+                Circle()
+                    .fill(LUColor.background)
+                    .frame(width: 16, height: 16)
+                Circle()
+                    .stroke(tint, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                    .frame(width: 16, height: 16)
+                Text("?")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(tint)
+            }
+            Text(label)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(LUColor.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(LUColor.surface1.opacity(0.9), in: Capsule())
+        }
+
+        if isPaired {
+            Button {
+                openChatIfPaired(peer)
+            } label: {
+                content
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(label), direction unknown")
+            .accessibilityHint("Open chat")
+        } else {
+            content
+        }
+    }
 
     private func cardinalDirection(for degrees: Double) -> String {
         let directions = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]

@@ -273,6 +273,23 @@ never replaces it). Unknown keys ignored. The newest `created_at` per `stage` wi
   write response for the frame's **last chunk** arrives.
 - A frame stays queued (another peer may be a better path) until it expires or, for MSG, until its RECEIPT
   is seen. `sent_to` prevents resending it to the same peer, so the queue for a peer does drain.
+- **Local relay policy (TE-1, informative).** Relayed frames MAY be limited by local policy. Examples:
+  - suppressing a relay copy after duplicate receptions;
+  - a density-dependent copy budget;
+  - purging a STAGE_UPDATE or HEATMAP superseded by a newer one from the same signer;
+  - per-source queue quotas;
+  - never evicting an own frame for a relayed one;
+  - ranking connection targets.
+
+  Such a policy MUST NOT:
+  - change any byte on the air;
+  - stop offering a queued frame to its `dst_id`;
+  - stop offering a frame this phone originated to any eligible peer.
+
+  Queue rules may still drop a superseded frame or one over a quota.
+
+  Phones with and without a local policy interoperate unchanged. Defaults and evidence:
+  `docs/research/relay-sim-results.md`; iOS: `RelayPolicy.swift`.
 
 ### 6.3 Hop Trace display
 

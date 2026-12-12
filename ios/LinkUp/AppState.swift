@@ -162,6 +162,11 @@ final class AppState: ObservableObject {
     @Published var organizerAlerts: [OrganizerBroadcast] = []
     @Published var stages: [StageUpdateRecord] = []
     @Published var stagesNavigationPath: [StagesDestination] = []
+    /// VENUE-HALO: multi-venue catalog & active venue selection (manual override or GPS auto-select).
+    @Published private(set) var venueCatalog: VenueCatalogDocument
+    @Published var manualVenueId: String? = nil
+    @Published private(set) var activeVenueSelection: VenueSelection
+    private var lastVenueGPSFix: (lat: Double, lon: Double)?
     /// MEET-1: set by "Open on map"; the Stages map consumes it (camera + pin) and clears it.
     @Published var mapFocusRequest: MapFocusRequest?
     @Published private(set) var readAnnouncementIds: Set<Data> = []
@@ -172,6 +177,18 @@ final class AppState: ObservableObject {
     @Published private(set) var issueReportAvailability: IssueReportAvailability = .noFix
     /// LOW-6 §5: "Is this still valid?" for a report within 50 m, asked once per report.
     @Published private(set) var issueReportPrompt: IssueReportPin?
+    /// HEAT-2: "Share crowd data" (docs/spec/HEAT.md §2 rule 1). Default OFF (opt-in, HEAT.md §8.2 proposal).
+    @Published var shareCrowdData: Bool {
+        didSet { userDefaults.set(shareCrowdData, forKey: DefaultsKey.shareCrowdData) }
+    }
+    /// HEAT-2: heatmap layer on the map (on/off button), on by default.
+    @Published var showsHeatmapLayer: Bool {
+        didSet { userDefaults.set(showsHeatmapLayer, forKey: DefaultsKey.showsHeatmapLayer) }
+    }
+    /// HEAT-2: one row per heat zone (organizer level > snapshot level > unknown).
+    @Published private(set) var heatmapZoneLevels: [HeatmapZoneLevel] = []
+    /// HEAT-2: newest `updated_at` / `snapshot_at` behind the levels shown, nil with nothing to show.
+    @Published private(set) var heatmapUpdatedAt: Date?
     @Published private(set) var announcementNotificationStatus: AnnouncementNotificationAuthStatus = .notDetermined
     /// False until the system notification status was read once (the first-run step waits for it).
     @Published private(set) var notificationStatusKnown = false
@@ -211,6 +228,9 @@ final class AppState: ObservableObject {
     let calibrationLog = CalibrationLogFile()
     #endif
     private var crowdRefreshTimer: Timer?
+    /// TE-1 / LOG-v1 relay counters: `relay_stats` every 60 s while the transport runs.
+    private var relayStatsTimer: Timer?
+    static let relayStatsIntervalSec: TimeInterval = 60
     private var lastCrowdTick: Date?
     private var lastCrowdWidgetReload: Date = .distantPast
     private var stageCrowdAggregator = StageCrowdAggregator()
@@ -244,6 +264,15 @@ final class AppState: ObservableObject {
     /// Verified REPORT/VOTE/RESOLVE frames in arrival order (hex, expires_at), replayed on launch.
     private var storedIssueReportFrames: [(hex: String, expiresAt: UInt32)] = []
     private static let maxStoredIssueReportFrames = 1_024
+    // HEAT-2 crowd heatmap (docs/spec/HEAT.md)
+    /// Fixed Nibiru zones (fixtures/map/heat_zones.json), nil if the resource is missing.
+    let heatZones: HeatZonesDocument?
+    private var heatmapStore = HeatmapClientStore()
+    /// POST /crowd + GET /heatmap. nil in the app until hosting exists (HeatmapSyncSettings.isEnabled).
+    private let heatmapSync: HeatmapSyncService?
+    private var lastCrowdUplinkAt: UInt64?
+    private var lastHeatmapFetchAt: UInt64?
+    private var heatmapSyncInFlight = false
     /// A location fix older than this no longer places the phone at a stage.
     private static let maxLocationAgeSec: TimeInterval = 120
 
@@ -274,6 +303,8 @@ final class AppState: ObservableObject {
         static let ownIssueReportTimes = "linkup.ownIssueReportTimes.v1"
         static let votedIssueReportIds = "linkup.votedIssueReportIds.v1"
         static let promptedIssueReportIds = "linkup.promptedIssueReportIds.v1"
+        static let shareCrowdData = "linkup.shareCrowdData.v1"
+        static let showsHeatmapLayer = "linkup.showsHeatmapLayer.v1"
     }
 
     init(
@@ -283,8 +314,13 @@ final class AppState: ObservableObject {
         announcementNotificationClient: AnnouncementNotificationClient? = nil,
         messageNotificationPoster: MessageNotificationPosting? = nil,
         forceQuitNotificationScheduler: ForceQuitNotificationScheduling? = nil,
-        anonymousReportKeyStore: AnonymousReportKeyStoring? = nil
+        anonymousReportKeyStore: AnonymousReportKeyStoring? = nil,
+        venueCatalog: VenueCatalogDocument = VenueCatalogDocument.loadBundled(),
+        heatmapSyncService: HeatmapSyncService? = nil,
+        heatZones: HeatZonesDocument? = nil
     ) {
+        self.venueCatalog = venueCatalog
+        self.activeVenueSelection = VenueSelector.selectVenue(venueCatalog)
         self.userDefaults = userDefaults
         let underTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         self.autoStartsTransport = !underTests
@@ -315,6 +351,10 @@ final class AppState: ObservableObject {
         self.forceQuitNotifications = ForceQuitNotificationCoordinator(scheduler: forceQuitScheduler)
         self.notificationStepDone = userDefaults.bool(forKey: DefaultsKey.notificationStepDone)
         self.hideMessagePreviews = userDefaults.bool(forKey: DefaultsKey.hideMessagePreviews)
+        self.shareCrowdData = userDefaults.bool(forKey: DefaultsKey.shareCrowdData)
+        self.showsHeatmapLayer = userDefaults.object(forKey: DefaultsKey.showsHeatmapLayer) as? Bool ?? true
+        self.heatZones = heatZones ?? HeatZonesDocument.loadBundled()
+        self.heatmapSync = heatmapSyncService
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
         let showOnboarding = UsernameOnboardingPolicy.shouldShowOnboarding(
@@ -497,6 +537,33 @@ final class AppState: ObservableObject {
         mapFocusRequest = MapFocusRequest(place: place)
     }
 
+    // MARK: - Multi-Venue Selection (VENUE-HALO)
+
+    var activeVenue: VenueEntry { activeVenueSelection.venue }
+    var activeVenueHasHeatmap: Bool { activeVenueSelection.hasHeatmap }
+    var activeVenueStages: [String] { activeVenueSelection.stages }
+
+    func selectManualVenue(_ venueId: String?) {
+        manualVenueId = venueId
+        recomputeVenueSelection()
+    }
+
+    func updateVenueSelectionForGPS(lat: Double, lon: Double) {
+        lastVenueGPSFix = (lat: lat, lon: lon)
+        recomputeVenueSelection()
+    }
+
+    private func recomputeVenueSelection() {
+        let updated = VenueSelector.selectVenue(
+            venueCatalog,
+            gpsFix: lastVenueGPSFix,
+            manualVenueId: manualVenueId
+        )
+        if updated != activeVenueSelection {
+            activeVenueSelection = updated
+        }
+    }
+
     private func notifyIncomingMessage(_ message: ChatMessage, isNew: Bool) {
         let input = MessageNotificationPolicy.Input(
             msgIdHex: message.id.hexString,
@@ -538,6 +605,7 @@ final class AppState: ObservableObject {
         headingMonitor.start()
         refreshAnnouncementNotificationStatus()
         startCrowdRefresh()
+        startRelayStats()
     }
 
     func stop() {
@@ -547,6 +615,8 @@ final class AppState: ObservableObject {
         headingMonitor.stop()
         crowdRefreshTimer?.invalidate()
         crowdRefreshTimer = nil
+        relayStatsTimer?.invalidate()
+        relayStatsTimer = nil
         lastCrowdTick = nil
     }
 
@@ -672,6 +742,11 @@ final class AppState: ObservableObject {
         }
 
         let engine = self.relayEngine
+        // TE-1 local relay policy: baseline unless `linkup.te1RelayPolicy.v1` is set (no wire change).
+        let relayPolicy = RelayPolicy.fromDefaults(userDefaults)
+        engine.setRelayPolicy(relayPolicy)
+        bleManager.setRelayPolicy(relayPolicy)
+
         bleManager.eligibleFramesProvider = { peerUserId in
             let now = UInt64(Date().timeIntervalSince1970)
             return engine.eligibleFrames(for: peerUserId, now: now).compactMap { frame in
@@ -686,6 +761,14 @@ final class AppState: ObservableObject {
                     dstId: frame.dstId
                 )
             }
+        }
+
+        bleManager.txDoneDetailProvider = { msgId, _ in
+            engine.txDoneDetail(msgId: msgId, now: UInt64(Date().timeIntervalSince1970))
+        }
+
+        bleManager.onLinkUpDensityChanged = { density in
+            engine.setLocalDensity(density)
         }
 
         bleManager.onFrameDeliveredToPeer = { [weak self] msgId, peerUserId in
@@ -714,6 +797,10 @@ final class AppState: ObservableObject {
         headingMonitor.onLocationUpdate = { [weak self] location in
             Task { @MainActor in
                 self?.handleLocationFix(location)
+                self?.updateVenueSelectionForGPS(
+                    lat: location.coordinate.latitude,
+                    lon: location.coordinate.longitude
+                )
             }
         }
 
@@ -848,6 +935,42 @@ final class AppState: ObservableObject {
     private static let maxCreditedScanGapSec: TimeInterval = 5
     private static let crowdWidgetReloadMinIntervalSec: TimeInterval = 60
 
+    private func startRelayStats() {
+        relayStatsTimer?.invalidate()
+        relayStatsTimer = Timer.scheduledTimer(withTimeInterval: Self.relayStatsIntervalSec, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.logRelayStats()
+            }
+        }
+    }
+
+    /// Writes one LOG-v1 `relay_stats` record (cumulative counters, TE-0 addendum).
+    func logRelayStats() {
+        eventLogger.logRelayStats(Self.relayStatsDetail(
+            engine: relayEngine.statsSnapshot(),
+            transport: bleManager.relayTransportCountersSnapshot()
+        ))
+    }
+
+    static func relayStatsDetail(engine: RelayEngineStats, transport: RelayTransportCounters) -> [String: LogDetailValue] {
+        [
+            "policy": .string(engine.policy),
+            "tx_frames": .int(transport.txFrames),
+            "rx_frames": .int(engine.rxFrames),
+            "rx_dup": .int(engine.rxDup),
+            "connects": .int(transport.connects),
+            "identity_connects": .int(transport.identityConnects),
+            "connect_failures": .int(transport.connectFailures),
+            "queue_len": .int(engine.queueLen),
+            "evicted_own": .int(engine.evictedOwn),
+            "evicted_relayed": .int(engine.evictedRelayed),
+            "policy_dropped": .int(engine.policyDropped),
+            "policy_refused": .int(engine.policyRefused),
+            "receipt_purges": .int(engine.receiptPurges),
+            "density": .int(transport.density),
+        ]
+    }
+
     private func startCrowdRefresh() {
         crowdRefreshTimer?.invalidate()
         lastCrowdTick = Date()
@@ -855,6 +978,7 @@ final class AppState: ObservableObject {
             Task { @MainActor in
                 self?.refreshCrowdDisplay()
                 self?.refreshIssueReports()
+                self?.refreshHeatmap()
             }
         }
     }
@@ -1064,8 +1188,102 @@ final class AppState: ObservableObject {
                 guard case let .success(event) = IssueReportCodec.decode(frame: frame, keyStore: keyStore) else { return }
                 applyIssueReportEvent(event, frame: frame)
                 refreshIssueReports(now: Date(timeIntervalSince1970: TimeInterval(now ?? UInt64(Date().timeIntervalSince1970))))
+
+            case .heatmap:
+                // Verified at the §6.1 verify step (and relayed by the engine); the store adds the HEAT §5.5
+                // future_timestamp / expired / newer-than-latest rules.
+                guard let raw = try? frame.encode() else { return }
+                let t = now ?? UInt64(Date().timeIntervalSince1970)
+                applyHeatmapFrame(raw, nowSec: t)
             }
         }
+    }
+
+    // MARK: - HEAT-2 Crowd Heatmap (docs/spec/HEAT.md)
+
+    /// 2 s tick: organizer stage levels, the map rows, then (only with a sync service) uplink / GET.
+    func refreshHeatmap(now: Date = Date()) {
+        updateHeatmapLayer(nowSec: UInt64(now.timeIntervalSince1970))
+        guard heatmapSync != nil, !heatmapSyncInFlight else { return }
+        heatmapSyncInFlight = true
+        Task { @MainActor [weak self] in
+            await self?.runHeatmapSync(now: now)
+            self?.heatmapSyncInFlight = false
+        }
+    }
+
+    /// Applies a BLE or GET /heatmap frame (same decode path) and refreshes the map rows.
+    @discardableResult
+    func applyHeatmapFrame(_ raw: Data, nowSec: UInt64) -> HeatmapClientStore.ApplyResult {
+        let result = heatmapStore.apply(rawFrame: raw, keyStore: keyStore, nowSec: nowSec)
+        updateHeatmapLayer(nowSec: nowSec)
+        return result
+    }
+
+    /// Whether this phone may send a crowd report now (HEAT.md §2 rules 1–4 + the 60 s throttle).
+    func crowdUplinkPlan(now: Date) -> Result<HeatmapUplinkRules.Plan, HeatmapUplinkRules.Blocked> {
+        let fix = lastLocation.map {
+            HeatmapUplinkRules.Fix(
+                lat: $0.coordinate.latitude,
+                lon: $0.coordinate.longitude,
+                accuracyM: $0.horizontalAccuracy,
+                timestampSec: $0.timestamp.timeIntervalSince1970
+            )
+        }
+        return HeatmapUplinkRules.plan(
+            sharingEnabled: shareCrowdData,
+            crowd: crowdDisplay,
+            crowdLevel: localCrowdLevel,
+            fix: fix,
+            zones: heatZones?.zones ?? [],
+            lastUploadAt: lastCrowdUplinkAt,
+            nowSec: UInt64(now.timeIntervalSince1970)
+        )
+    }
+
+    /// One sync round: POST /crowd when the plan allows, GET /heatmap every re-emit period (90 s). A newer
+    /// verified GET frame is also queued for BLE unchanged (hop 0, same signature), HEAT.md §6.
+    func runHeatmapSync(now: Date) async {
+        guard let heatmapSync else { return }
+        let t = UInt64(now.timeIntervalSince1970)
+        if case let .success(plan) = crowdUplinkPlan(now: now),
+           let uplink = try? CrowdUplink.signed(plan, key: anonymousReportKeyStore.loadOrCreate()) {
+            // Counted as an attempt either way, so a failing server is not hit every tick.
+            lastCrowdUplinkAt = t
+            _ = try? await heatmapSync.postCrowd(uplink)
+        }
+        // Symmetric window: a clock set back by more than the re-emit period must not block GET until it catches up.
+        if let last = lastHeatmapFetchAt, (t > last ? t - last : last - t) < UInt64(HeatConstants.reemitSec) { return }
+        lastHeatmapFetchAt = t
+        guard let response = try? await heatmapSync.fetchHeatmap(), let raw = response.frameData else { return }
+        if case .applied = applyHeatmapFrame(raw, nowSec: t), let frame = try? LinkUpFrame.decode(raw) {
+            relayEngine.originate(frame, now: t)
+            bleManager.notifyNewEligibleFrame(for: nil)
+        }
+    }
+
+    /// Fresh organizer STAGE_UPDATE crowd levels win on stage zones (HEAT.md §5.5); then one row per zone.
+    private func updateHeatmapLayer(nowSec: UInt64) {
+        guard let zones = heatZones?.zones else { return }
+        for zone in zones {
+            guard let stage = zone.stage,
+                  let record = stages.first(where: { $0.stage == stage }),
+                  let crowd = record.crowd, let updatedAt = record.updatedAt else { continue }
+            heatmapStore.recordOrganizerStageLevel(
+                zoneId: zone.id, level: UInt8(CrowdScale.clampedLevel(crowd)), updatedAt: updatedAt
+            )
+        }
+        var newest: UInt32?
+        let rows = zones.map { zone -> HeatmapZoneLevel in
+            let effective = heatmapStore.effectiveLevel(zoneId: zone.id, nowSec: nowSec)
+            if effective.level != nil, let at = effective.updatedAt {
+                newest = max(newest ?? at, at)
+            }
+            return HeatmapZoneLevel(id: zone.id, level: effective.level, source: effective.source)
+        }
+        if rows != heatmapZoneLevels { heatmapZoneLevels = rows }
+        let updated = newest.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+        if updated != heatmapUpdatedAt { heatmapUpdatedAt = updated }
     }
 
     // MARK: - LOW-6 Issue Reports (docs/spec/LOW-6.md)
