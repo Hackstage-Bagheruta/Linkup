@@ -8,16 +8,28 @@ public struct PairedFriend: Identifiable, Codable, Equatable, Hashable, Sendable
     public var displayName: String
     /// Timestamp when the friend was paired.
     public let pairedAt: Date
+    /// Optional 32-byte Ed25519 identity public key (`ik`, SPEC v1.3 §7.3/§7.4). `nil` for legacy v1 pairs.
+    public var ed25519PublicKey: Data?
+    /// Optional 32-byte X25519 location public key (`pk`, SPEC v1.3 §7.3). `nil` for legacy v1 pairs.
+    public var x25519PublicKey: Data?
 
     /// Lowercase 16-character hex representation of `id`.
     public var idHex: String {
         id.map { String(format: "%02x", $0) }.joined()
     }
 
-    public init(id: Data, displayName: String, pairedAt: Date = Date()) {
+    public init(
+        id: Data,
+        displayName: String,
+        pairedAt: Date = Date(),
+        ed25519PublicKey: Data? = nil,
+        x25519PublicKey: Data? = nil
+    ) {
         self.id = id
         self.displayName = displayName
         self.pairedAt = pairedAt
+        self.ed25519PublicKey = ed25519PublicKey
+        self.x25519PublicKey = x25519PublicKey
     }
 }
 
