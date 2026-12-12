@@ -39,7 +39,9 @@ final class OutboundAsymmetryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: logURL) }
 
         let (manager, logger) = try makeManager(logURL: logURL)
-        manager.connectWatchdogTimeoutSeconds = 0.08
+        // Long enough that the real timer never fires during the test; the watchdog is fired
+        // explicitly below (a 0.08 s timer raced the session-count assertion on slow simulators).
+        manager.connectWatchdogTimeoutSeconds = 600
 
         let peerId = try XCTUnwrap(Data(hexString: "b2b2b2b2b2b2b2b2"))
         let peerIdentity = try PeerIdentity(userId: peerId, displayName: "PeerB")
@@ -63,11 +65,12 @@ final class OutboundAsymmetryTests: XCTestCase {
         manager.registerKnownPeerForTesting(peripheralId: peripheralId, identity: peerIdentity)
         manager.notifyNewEligibleFrame(for: nil)
 
-        wait(for: [connectedExp], timeout: 1.0)
+        wait(for: [connectedExp], timeout: 5.0)
         XCTAssertEqual(manager.activeSessionCountForTesting(), 1)
 
-        // Watchdog fires after 0.08 s -> cancels connection & frees activeSessions slot
-        wait(for: [cancelledExp], timeout: 1.0)
+        // Watchdog fires -> cancels connection & frees activeSessions slot
+        XCTAssertTrue(manager.fireConnectWatchdogForTesting(peripheralId: peripheralId), "connect must schedule a watchdog")
+        wait(for: [cancelledExp], timeout: 5.0)
         manager.flushBleQueueForTesting()
         XCTAssertEqual(manager.activeSessionCountForTesting(), 0)
 
@@ -93,7 +96,7 @@ final class OutboundAsymmetryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: logURL) }
 
         let (manager, _) = try makeManager(logURL: logURL)
-        manager.connectWatchdogTimeoutSeconds = 5.0
+        manager.connectWatchdogTimeoutSeconds = 600
 
         let peerId = try XCTUnwrap(Data(hexString: "c3c3c3c3c3c3c3c3"))
         let peerIdentity = try PeerIdentity(userId: peerId, displayName: "PeerC")
@@ -116,7 +119,7 @@ final class OutboundAsymmetryTests: XCTestCase {
 
         manager.registerKnownPeerForTesting(peripheralId: peripheralId, identity: peerIdentity)
         manager.notifyNewEligibleFrame(for: nil)
-        wait(for: [firstConnect], timeout: 1.0)
+        wait(for: [firstConnect], timeout: 5.0)
 
         // Connect fails transiently before transfer starts -> cooldownBypass MUST still be set
         manager.triggerFailToConnectForTesting(peripheralId: peripheralId, error: nil)
@@ -125,7 +128,7 @@ final class OutboundAsymmetryTests: XCTestCase {
 
         // Immediate retry trigger must NOT be trapped behind the 10 s cooldown
         manager.triggerTransferCheck()
-        wait(for: [secondConnect], timeout: 1.0)
+        wait(for: [secondConnect], timeout: 5.0)
         XCTAssertEqual(connectAttempts, 2)
     }
 
@@ -137,7 +140,7 @@ final class OutboundAsymmetryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: logURL) }
 
         let (manager, _) = try makeManager(logURL: logURL)
-        manager.connectWatchdogTimeoutSeconds = 5.0
+        manager.connectWatchdogTimeoutSeconds = 600
         manager.postDisconnectRedrainDelay = 0.05
 
         let peerId = try XCTUnwrap(Data(hexString: "d4d4d4d4d4d4d4d4"))
@@ -163,7 +166,7 @@ final class OutboundAsymmetryTests: XCTestCase {
 
         manager.registerKnownPeerForTesting(peripheralId: peripheralId, identity: peerIdentity)
         manager.notifyNewEligibleFrame(for: nil)
-        wait(for: [initialConnect], timeout: 1.0)
+        wait(for: [initialConnect], timeout: 5.0)
 
         // Frame 1 finished transferring; session is disconnecting while user sends Frame 2
         manager.simulateConnectedAndTransferredForTesting(
@@ -178,7 +181,7 @@ final class OutboundAsymmetryTests: XCTestCase {
 
         // Now didDisconnectPeripheral arrives -> must auto-schedule re-drain after 0.05 s
         manager.triggerDisconnectForTesting(peripheralId: peripheralId, error: nil)
-        wait(for: [redrainConnect], timeout: 1.0)
+        wait(for: [redrainConnect], timeout: 5.0)
         XCTAssertEqual(connectCount, 2)
     }
 
@@ -190,7 +193,7 @@ final class OutboundAsymmetryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: logURL) }
 
         let (manager, _) = try makeManager(logURL: logURL)
-        manager.connectWatchdogTimeoutSeconds = 5.0
+        manager.connectWatchdogTimeoutSeconds = 600
 
         let directPeerId = try XCTUnwrap(Data(hexString: "b2b2b2b2b2b2b2b2"))
         let relayPeerId = try XCTUnwrap(Data(hexString: "e5e5e5e5e5e5e5e5"))
@@ -216,7 +219,7 @@ final class OutboundAsymmetryTests: XCTestCase {
             XCTAssertTrue(manager.staleBondPeerIds.contains(directPeerId))
             warnExp.fulfill()
         }
-        wait(for: [warnExp], timeout: 1.0)
+        wait(for: [warnExp], timeout: 5.0)
 
         // Sending a new message calls notifyNewEligibleFrame(for: nil) -> direct peer stays backed off,
         // but relay peer IS woken immediately!
@@ -231,7 +234,7 @@ final class OutboundAsymmetryTests: XCTestCase {
         }
 
         manager.notifyNewEligibleFrame(for: nil)
-        wait(for: [relayConnectedExp], timeout: 1.0)
+        wait(for: [relayConnectedExp], timeout: 5.0)
 
         // Clearing stale-bond backoff (e.g. after Forget Device + successful didConnect) clears UI warning
         manager.clearStaleBondBackoff(for: directPeripheralId)
@@ -241,6 +244,6 @@ final class OutboundAsymmetryTests: XCTestCase {
             XCTAssertFalse(manager.staleBondPeerIds.contains(directPeerId))
             clearExp.fulfill()
         }
-        wait(for: [clearExp], timeout: 1.0)
+        wait(for: [clearExp], timeout: 5.0)
     }
 }
