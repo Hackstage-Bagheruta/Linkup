@@ -14,7 +14,7 @@ struct BroadcastsView: View {
     @State private var showingScannerSheet = false
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $appState.stagesNavigationPath) {
             VStack(spacing: 0) {
                 UpNextTicker(items: tickerItems)
                     .padding(.horizontal)
@@ -71,6 +71,13 @@ struct BroadcastsView: View {
                     .environmentObject(appState)
                     .luSheetChrome()
             }
+            .navigationDestination(for: StagesDestination.self) { destination in
+                switch destination {
+                case .announcements:
+                    AnnouncementsView()
+                        .environmentObject(appState)
+                }
+            }
         }
     }
 
@@ -106,12 +113,89 @@ struct BroadcastsView: View {
                         .glassCard(padding: 12)
                 }
 
+                announcementsEntryCard
                 stagesSection
-                alertsSection
             }
             .padding(.horizontal)
             .padding(.vertical, LUSpacing.s)
         }
+    }
+
+    // MARK: - Dedicated Announcements Entry Card (LOW-5)
+
+    private var announcementsEntryCard: some View {
+        NavigationLink(value: StagesDestination.announcements) {
+            HStack(spacing: 12) {
+                Image(systemName: "megaphone.fill")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(appState.unreadAnnouncementsCount > 0 ? LUColor.alert : LUColor.accent)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        (appState.unreadAnnouncementsCount > 0 ? LUColor.alertSoft : LUColor.accentSoft),
+                        in: Circle()
+                    )
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text("Announcements")
+                            .font(LUFont.cardTitle)
+                            .textCase(.uppercase)
+                            .foregroundStyle(LUColor.textPrimary)
+
+                        if appState.unreadAnnouncementsCount > 0 {
+                            Text("\(appState.unreadAnnouncementsCount) NEW")
+                                .font(LUFont.chip)
+                                .textCase(.uppercase)
+                                .foregroundStyle(LUColor.onAccent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(LUColor.accent, in: Capsule())
+                        } else if !appState.organizerAlerts.isEmpty {
+                            Text("\(appState.organizerAlerts.count)")
+                                .luChip()
+                        }
+                    }
+
+                    if let latest = appState.organizerAlerts.first {
+                        Text(latest.text)
+                            .font(LUFont.secondary)
+                            .foregroundStyle(LUColor.textSecondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+
+                        Text("\(appState.organizerLabel(for: latest.keyId)) · \(latest.createdAt.formatted(date: .omitted, time: .shortened))")
+                            .font(LUFont.mono)
+                            .foregroundStyle(LUColor.textTertiary)
+                    } else {
+                        Text("Verified organizer alerts & compose")
+                            .font(LUFont.secondary)
+                            .foregroundStyle(LUColor.textSecondary)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(LUColor.textTertiary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassCard(padding: 14)
+            .overlay(alignment: .leading) {
+                if appState.unreadAnnouncementsCount > 0 {
+                    Capsule()
+                        .fill(LUColor.alert)
+                        .frame(width: 3)
+                        .padding(.vertical, 16)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            appState.unreadAnnouncementsCount > 0
+                ? "Announcements, \(appState.unreadAnnouncementsCount) unread"
+                : "Announcements"
+        )
     }
 
     // MARK: - Stages Section (§5.4)
@@ -145,67 +229,6 @@ struct BroadcastsView: View {
             Text("Organizer crowd level (0–4) is shown alongside the on-device HyperLogLog passive Bluetooth count.")
                 .font(.caption)
                 .foregroundStyle(LUColor.textTertiary)
-        }
-    }
-
-    // MARK: - Signed Organizer Alerts Feed
-
-    private var alertsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            LUHeading(lead: "Signed", highlight: "Organizer", trail: "Broadcasts")
-
-            if appState.organizerAlerts.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("No verified broadcasts received yet.")
-                        .font(.subheadline)
-                        .foregroundStyle(LUColor.textSecondary)
-                    Text("Ed25519-signed organizer alerts will appear here and relay up to 2 hops.")
-                        .font(.caption)
-                        .foregroundStyle(LUColor.textTertiary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .glassCard()
-            } else {
-                ForEach(appState.organizerAlerts) { alert in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 6) {
-                            Label("Ed25519 Verified", systemImage: "checkmark.seal.fill")
-                                .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
-
-                            Text("\(appState.organizerLabel(for: alert.keyId)) (#\(alert.keyId))")
-                                .font(.caption2)
-                                .foregroundStyle(LUColor.textSecondary)
-                                .lineLimit(1)
-
-                            Spacer()
-
-                            Text(alert.createdAt, style: .time)
-                                .font(.caption2)
-                                .foregroundStyle(LUColor.textSecondary)
-                        }
-
-                        Text(alert.text)
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(LUColor.textPrimary)
-
-                        Label(
-                            appState.formatOrganizerHopTrace(keyId: alert.keyId, hopTrace: alert.hopTrace),
-                            systemImage: "point.topleft.down.curvedto.point.bottomright.up"
-                        )
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(LUColor.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .glassCard()
-                    .overlay(alignment: .leading) {
-                        // Organizer alerts are the one place coral is used on this tab.
-                        Capsule()
-                            .fill(LUColor.alert)
-                            .frame(width: 3)
-                            .padding(.vertical, 18)
-                    }
-                }
-            }
         }
     }
 }
