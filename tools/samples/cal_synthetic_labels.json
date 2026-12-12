@@ -1,0 +1,380 @@
+{
+ "p_det": 0.9,
+ "segments": [
+  {
+   "distance_m": 1.0,
+   "end_ms": 1797064860000,
+   "placement": "hand",
+   "rx": "*",
+   "start_ms": 1797064800000,
+   "tx_id": "b2b2b2b2b2b2b2b2",
+   "tx_platform": "ios",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 1.0,
+   "end_ms": 1797064860000,
+   "placement": "hand",
+   "rx": "*",
+   "start_ms": 1797064800000,
+   "tx_id": "d4d4d4d4d4d4d4d4",
+   "tx_platform": "android",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 2.0,
+   "end_ms": 1797064920000,
+   "placement": "hand",
+   "rx": "*",
+   "start_ms": 1797064860000,
+   "tx_id": "b2b2b2b2b2b2b2b2",
+   "tx_platform": "ios",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 2.0,
+   "end_ms": 1797064920000,
+   "placement": "hand",
+   "rx": "*",
+   "start_ms": 1797064860000,
+   "tx_id": "d4d4d4d4d4d4d4d4",
+   "tx_platform": "android",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 5.0,
+   "end_ms": 1797064980000,
+   "placement": "hand",
+   "rx": "*",
+   "start_ms": 1797064920000,
+   "tx_id": "b2b2b2b2b2b2b2b2",
+   "tx_platform": "ios",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 5.0,
+   "end_ms": 1797064980000,
+   "placement": "hand",
+   "rx": "*",
+   "start_ms": 1797064920000,
+   "tx_id": "d4d4d4d4d4d4d4d4",
+   "tx_platform": "android",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 10.0,
+   "end_ms": 1797065040000,
+   "placement": "hand",
+   "rx": "*",
+   "start_ms": 1797064980000,
+   "tx_id": "b2b2b2b2b2b2b2b2",
+   "tx_platform": "ios",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 10.0,
+   "end_ms": 1797065040000,
+   "placement": "hand",
+   "rx": "*",
+   "start_ms": 1797064980000,
+   "tx_id": "d4d4d4d4d4d4d4d4",
+   "tx_platform": "android",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 20.0,
+   "end_ms": 1797065100000,
+   "placement": "hand",
+   "rx": "*",
+   "start_ms": 1797065040000,
+   "tx_id": "b2b2b2b2b2b2b2b2",
+   "tx_platform": "ios",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 20.0,
+   "end_ms": 1797065100000,
+   "placement": "hand",
+   "rx": "*",
+   "start_ms": 1797065040000,
+   "tx_id": "d4d4d4d4d4d4d4d4",
+   "tx_platform": "android",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 1.0,
+   "end_ms": 1797065160000,
+   "placement": "pocket",
+   "rx": "*",
+   "start_ms": 1797065100000,
+   "tx_id": "b2b2b2b2b2b2b2b2",
+   "tx_platform": "ios",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 1.0,
+   "end_ms": 1797065160000,
+   "placement": "pocket",
+   "rx": "*",
+   "start_ms": 1797065100000,
+   "tx_id": "d4d4d4d4d4d4d4d4",
+   "tx_platform": "android",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 2.0,
+   "end_ms": 1797065220000,
+   "placement": "pocket",
+   "rx": "*",
+   "start_ms": 1797065160000,
+   "tx_id": "b2b2b2b2b2b2b2b2",
+   "tx_platform": "ios",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 2.0,
+   "end_ms": 1797065220000,
+   "placement": "pocket",
+   "rx": "*",
+   "start_ms": 1797065160000,
+   "tx_id": "d4d4d4d4d4d4d4d4",
+   "tx_platform": "android",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 5.0,
+   "end_ms": 1797065280000,
+   "placement": "pocket",
+   "rx": "*",
+   "start_ms": 1797065220000,
+   "tx_id": "b2b2b2b2b2b2b2b2",
+   "tx_platform": "ios",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 5.0,
+   "end_ms": 1797065280000,
+   "placement": "pocket",
+   "rx": "*",
+   "start_ms": 1797065220000,
+   "tx_id": "d4d4d4d4d4d4d4d4",
+   "tx_platform": "android",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 10.0,
+   "end_ms": 1797065340000,
+   "placement": "pocket",
+   "rx": "*",
+   "start_ms": 1797065280000,
+   "tx_id": "b2b2b2b2b2b2b2b2",
+   "tx_platform": "ios",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 10.0,
+   "end_ms": 1797065340000,
+   "placement": "pocket",
+   "rx": "*",
+   "start_ms": 1797065280000,
+   "tx_id": "d4d4d4d4d4d4d4d4",
+   "tx_platform": "android",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 20.0,
+   "end_ms": 1797065400000,
+   "placement": "pocket",
+   "rx": "*",
+   "start_ms": 1797065340000,
+   "tx_id": "b2b2b2b2b2b2b2b2",
+   "tx_platform": "ios",
+   "type": "rssi"
+  },
+  {
+   "distance_m": 20.0,
+   "end_ms": 1797065400000,
+   "placement": "pocket",
+   "rx": "*",
+   "start_ms": 1797065340000,
+   "tx_id": "d4d4d4d4d4d4d4d4",
+   "tx_platform": "android",
+   "type": "rssi"
+  },
+  {
+   "end_ms": 1797066000000,
+   "rx": "*",
+   "start_ms": 1797065400000,
+   "type": "static"
+  },
+  {
+   "end_ms": 1797066240000,
+   "people": 10,
+   "rx": "*",
+   "start_ms": 1797066000000,
+   "type": "count"
+  },
+  {
+   "end_ms": 1797066480000,
+   "people": 20,
+   "rx": "*",
+   "start_ms": 1797066240000,
+   "type": "count"
+  },
+  {
+   "end_ms": 1797066720000,
+   "people": 40,
+   "rx": "*",
+   "start_ms": 1797066480000,
+   "type": "count"
+  },
+  {
+   "density": 0.5,
+   "end_ms": 1797066960000,
+   "rx": "*",
+   "start_ms": 1797066720000,
+   "type": "density"
+  },
+  {
+   "density": 1.0,
+   "end_ms": 1797067200000,
+   "rx": "*",
+   "start_ms": 1797066960000,
+   "type": "density"
+  },
+  {
+   "density": 2.0,
+   "end_ms": 1797067440000,
+   "rx": "*",
+   "start_ms": 1797067200000,
+   "type": "density"
+  },
+  {
+   "density": 3.0,
+   "end_ms": 1797067680000,
+   "rx": "*",
+   "start_ms": 1797067440000,
+   "type": "density"
+  },
+  {
+   "density": 4.0,
+   "end_ms": 1797067920000,
+   "rx": "*",
+   "start_ms": 1797067680000,
+   "type": "density"
+  },
+  {
+   "end_ms": 1797068520000,
+   "level": 1,
+   "rx": "*",
+   "source": "cctv",
+   "start_ms": 1797067920000,
+   "type": "level"
+  },
+  {
+   "end_ms": 1797069120000,
+   "level": 0,
+   "rx": "*",
+   "source": "cctv",
+   "start_ms": 1797068520000,
+   "type": "level"
+  },
+  {
+   "end_ms": 1797069720000,
+   "level": 0,
+   "rx": "*",
+   "source": "cctv",
+   "start_ms": 1797069120000,
+   "type": "level"
+  },
+  {
+   "end_ms": 1797070320000,
+   "level": 0,
+   "rx": "*",
+   "source": "cctv",
+   "start_ms": 1797069720000,
+   "type": "level"
+  },
+  {
+   "end_ms": 1797070920000,
+   "level": 0,
+   "rx": "*",
+   "source": "cctv",
+   "start_ms": 1797070320000,
+   "type": "level"
+  },
+  {
+   "end_ms": 1797071520000,
+   "level": 1,
+   "rx": "*",
+   "source": "cctv",
+   "start_ms": 1797070920000,
+   "type": "level"
+  },
+  {
+   "end_ms": 1797072120000,
+   "level": 2,
+   "rx": "*",
+   "source": "cctv",
+   "start_ms": 1797071520000,
+   "type": "level"
+  },
+  {
+   "end_ms": 1797072720000,
+   "level": 3,
+   "rx": "*",
+   "source": "cctv",
+   "start_ms": 1797072120000,
+   "type": "level"
+  },
+  {
+   "end_ms": 1797073320000,
+   "level": 4,
+   "rx": "*",
+   "source": "cctv",
+   "start_ms": 1797072720000,
+   "type": "level"
+  },
+  {
+   "end_ms": 1797073920000,
+   "level": 3,
+   "rx": "*",
+   "source": "cctv",
+   "start_ms": 1797073320000,
+   "type": "level"
+  },
+  {
+   "end_ms": 1797074520000,
+   "level": 3,
+   "rx": "*",
+   "source": "cctv",
+   "start_ms": 1797073920000,
+   "type": "level"
+  },
+  {
+   "end_ms": 1797075120000,
+   "level": 3,
+   "rx": "*",
+   "source": "cctv",
+   "start_ms": 1797074520000,
+   "type": "level"
+  }
+ ],
+ "synthetic_truth": {
+  "a": 0.62,
+  "close_ring_intercept": 8.0,
+  "close_ring_per_p_m2": 27.0,
+  "n_static": 15.0,
+  "p_det": 0.9,
+  "path_loss_n": 2.3,
+  "pocket_offset_db": -8.0,
+  "sigma_db": 3.0,
+  "tx_power_1m_dbm": {
+   "android->android": -57.0,
+   "android->ios": -56.0,
+   "ios->android": -61.0,
+   "ios->ios": -60.0
+  }
+ },
+ "v": 1
+}

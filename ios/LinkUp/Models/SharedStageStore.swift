@@ -14,8 +14,12 @@ public struct StageUpdateRecord: Codable, Identifiable, Equatable, Sendable {
     public let crowd: Int?
     /// Origin `created_at` Unix timestamp (seconds) from the winning `BCAST kind=0x02` frame.
     public let updatedAt: UInt32?
-    /// On-device HyperLogLog passive BLE crowd estimate, displayed alongside `crowd`.
+    /// On-device passive BLE device count (CAL-1 2-minute window). Developer detail only: release screens
+    /// never show a single people number (CAL-1), they show `peopleRange`.
     public let hllCount: Int?
+    /// CAL-1 precomputed people range, e.g. "800–2,000" (nil = not enough data). Written by the app,
+    /// read by the widget, so the widget never needs the crowd model. Never taken from wire payloads.
+    public let peopleRange: String?
 
     public var id: String { stage }
 
@@ -27,6 +31,7 @@ public struct StageUpdateRecord: Codable, Identifiable, Equatable, Sendable {
         case crowd
         case updatedAt = "updated_at"
         case hllCount = "hll_count"
+        case peopleRange = "people_range"
     }
 
     public init(
@@ -36,7 +41,8 @@ public struct StageUpdateRecord: Codable, Identifiable, Equatable, Sendable {
         queueMin: Int? = nil,
         crowd: Int? = nil,
         updatedAt: UInt32? = nil,
-        hllCount: Int? = nil
+        hllCount: Int? = nil,
+        peopleRange: String? = nil
     ) {
         self.stage = stage
         self.act = act
@@ -45,6 +51,7 @@ public struct StageUpdateRecord: Codable, Identifiable, Equatable, Sendable {
         self.crowd = crowd
         self.updatedAt = updatedAt
         self.hllCount = hllCount
+        self.peopleRange = peopleRange
     }
 
     /// Validates and decodes a `BCAST kind=0x02` JSON payload per `SPEC.md §5.4`.
@@ -73,8 +80,8 @@ public struct StageUpdateRecord: Codable, Identifiable, Equatable, Sendable {
         )
     }
 
-    /// Returns a copy with updated `hllCount`, leaving the organizer's `crowd` untouched.
-    public func withHLLCount(_ count: Int?) -> StageUpdateRecord {
+    /// Returns a copy with updated local crowd fields, leaving the organizer's `crowd` untouched.
+    public func withHLLCount(_ count: Int?, peopleRange: String? = nil) -> StageUpdateRecord {
         StageUpdateRecord(
             stage: stage,
             act: act,
@@ -82,7 +89,8 @@ public struct StageUpdateRecord: Codable, Identifiable, Equatable, Sendable {
             queueMin: queueMin,
             crowd: crowd,
             updatedAt: updatedAt,
-            hllCount: count
+            hllCount: count,
+            peopleRange: peopleRange
         )
     }
 }
@@ -176,7 +184,8 @@ public final class SharedStageStore {
                 queueMin: incoming.queueMin,
                 crowd: incoming.crowd,
                 updatedAt: createdAt,
-                hllCount: existing.hllCount
+                hllCount: existing.hllCount,
+                peopleRange: existing.peopleRange
             )
         } else {
             stages.append(
@@ -214,12 +223,12 @@ public final class SharedStageStore {
 
     /// Updates only the on-device HyperLogLog count for a stage without modifying organizer `crowd`.
     @discardableResult
-    public func updateHLLCount(_ count: Int, forStage stage: String) -> [StageUpdateRecord] {
+    public func updateHLLCount(_ count: Int, peopleRange: String? = nil, forStage stage: String) -> [StageUpdateRecord] {
         var stages = loadStages()
         guard let index = stages.firstIndex(where: { $0.stage == stage }) else {
             return stages
         }
-        stages[index] = stages[index].withHLLCount(max(0, count))
+        stages[index] = stages[index].withHLLCount(max(0, count), peopleRange: peopleRange)
         saveStages(stages)
         return stages
     }

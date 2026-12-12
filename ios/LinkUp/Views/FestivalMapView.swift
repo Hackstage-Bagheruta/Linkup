@@ -226,7 +226,7 @@ private struct MapFeatureDetailSheet: View {
                     if let stage = matchedStage {
                         StageCardView(
                             stage: stage,
-                            fallbackHLLCount: appState.hllCrowdCount,
+                            fallbackPeopleRange: appState.crowdDisplay.rangeText,
                             showVerifiedBadge: stage.updatedAt != nil
                         )
                         .padding()
@@ -240,7 +240,7 @@ private struct MapFeatureDetailSheet: View {
                                 queueMin: nil,
                                 crowd: nil
                             ),
-                            fallbackHLLCount: appState.hllCrowdCount,
+                            fallbackPeopleRange: appState.crowdDisplay.rangeText,
                             showVerifiedBadge: false
                         )
                         .padding()

@@ -4,7 +4,8 @@ import WidgetKit
 struct StageTimelineEntry: TimelineEntry {
     let date: Date
     let stages: [StageUpdateRecord]
-    let hllCount: Int?
+    /// CAL-1 precomputed people range ("800–2,000"), written by the app; nil = not enough data.
+    let peopleRange: String?
 }
 
 struct StageTimelineProvider: TimelineProvider {
@@ -14,7 +15,7 @@ struct StageTimelineProvider: TimelineProvider {
         StageTimelineEntry(
             date: Date(),
             stages: SharedStageStore.fallbackSeedStages,
-            hllCount: 42
+            peopleRange: "800–2,000"
         )
     }
 
@@ -30,8 +31,8 @@ struct StageTimelineProvider: TimelineProvider {
 
     private func loadEntry() -> StageTimelineEntry {
         let stages = store.loadStages()
-        let hll = stages.compactMap(\.hllCount).max()
-        return StageTimelineEntry(date: Date(), stages: stages, hllCount: hll)
+        let range = stages.compactMap(\.peopleRange).first
+        return StageTimelineEntry(date: Date(), stages: stages, peopleRange: range)
     }
 }
 
@@ -60,10 +61,12 @@ struct LinkUpWidgetEntryView: View {
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.tint)
                 Spacer()
-                if let hll = entry.stages.first?.hllCount ?? entry.hllCount {
-                    Label("About \(hll)", systemImage: "person.3.fill")
-                        .accessibilityLabel(ReleaseWording.peopleAround(hll))
+                if let range = entry.stages.first?.peopleRange ?? entry.peopleRange {
+                    Label(range, systemImage: "person.3.fill")
+                        .accessibilityLabel(ReleaseWording.peopleRange(range))
                         .font(.caption2.monospacedDigit().weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .foregroundStyle(.blue)
                 }
             }
@@ -111,9 +114,11 @@ struct LinkUpWidgetEntryView: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.tint)
                 Spacer()
-                if let hll = entry.hllCount {
-                    Label("~\(hll) nearby", systemImage: "person.3.fill")
+                if let range = entry.peopleRange {
+                    Label(ReleaseWording.peopleRange(range), systemImage: "person.3.fill")
                         .font(.caption2.monospacedDigit().weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .foregroundStyle(.blue)
                 }
             }

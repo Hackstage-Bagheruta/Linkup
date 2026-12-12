@@ -12,11 +12,15 @@ import WidgetKit
 private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     var onHeadingUpdate: ((Double) -> Void)?
+    /// CAL-3: location fixes for the offline stage geofence (stays on the device).
+    var onLocationUpdate: ((CLLocation) -> Void)?
 
     override init() {
         super.init()
         manager.delegate = self
         manager.headingFilter = 2
+        manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+        manager.distanceFilter = 5
     }
 
     func start() {
@@ -25,10 +29,18 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
             manager.requestWhenInUseAuthorization()
         }
         manager.startUpdatingHeading()
+        // CAL-3: with When-In-Use permission, fixes place the phone inside a stage polygon. No permission →
+        // no fixes → crowd shown as "Near you" without a stage.
+        manager.startUpdatingLocation()
     }
 
     func stop() {
         manager.stopUpdatingHeading()
+        manager.stopUpdatingLocation()
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        if let last = locations.last { onLocationUpdate?(last) }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
@@ -110,7 +122,22 @@ final class AppState: ObservableObject {
     @Published var headingDegrees: Double = 0
     @Published var discoveredPeers: [RadarPeer] = []
     @Published var peerHopTraces: [Data: [Data]] = [:]
+    /// CAL-1: devices seen in the last 2-minute window (not cumulative).
     @Published var hllCrowdCount: Int = 0
+    /// CAL-1: what the UI shows for "people around now" ("—" until enough foreground scanning / devices).
+    @Published private(set) var crowdDisplay: CrowdDisplay = .insufficient(devices: 0)
+    /// Range last written to the shared stage store (widget), so it is only rewritten on change.
+    private var storedPeopleRange: String?
+
+    /// CAL-1 crowd chip text for release screens: the people range, "—" with too little data,
+    /// or "Crowd estimate unavailable" with Bluetooth off. Never a single people number.
+    var crowdChipText: String {
+        ReleaseWording.peopleRange(crowdDisplay.rangeText, bluetoothOn: blePoweredOn)
+    }
+    /// CAL-3: local crowd level 0…4 from the close ring (after hysteresis), `nil` without enough data.
+    @Published private(set) var localCrowdLevel: Int?
+    /// CAL-3: stage whose polygon contains the latest location fix; `nil` → "Near you".
+    @Published private(set) var crowdStageName: String?
 
     // Messaging & Pairing
     @Published var pairedFriends: [PairedFriend] = []
@@ -159,10 +186,35 @@ final class AppState: ObservableObject {
     let relayEngine: RelayEngine
     let bleManager: LinkUpBLEManager
     let stageStore: SharedStageStore
-    private var hllEstimator = HyperLogLogCrowdEstimator()
+    /// CAL-1: ring of 8 × 15 s sketches; replaces the cumulative sketch that never forgot rotated addresses.
+    private var windowedCrowd = WindowedCrowdEstimator()
+    #if DEBUG
+    /// CAL-4: per-15 s calibration records (DEBUG builds only), see docs/CALIBRATION_PLAN.md.
+    private var calibrationRecorder = CalibrationRecorder()
+    let calibrationLog = CalibrationLogFile()
+    #endif
+    private var crowdRefreshTimer: Timer?
+    private var lastCrowdTick: Date?
+    private var lastCrowdWidgetReload: Date = .distantPast
     private var stageCrowdAggregator = StageCrowdAggregator()
     /// CAL-2: per-peer p75 prefilter + dtSec Kalman + RSSI bands.
     private var rssiTrackersByPeer: [Data: Cal2RssiTracker] = [:]
+    /// Bucket of the last batcher drain (see ingestFinishedBucketAdverts).
+    private var lastAdvertFlushEpoch: Int64?
+    /// CAL-3: adverts are collected on the BLE queue and drained by the 2 s refresh (no Task per advert).
+    /// DEBUG keeps raw samples so the CAL-4 calibration log still sees every advert.
+    #if DEBUG
+    private let advertBatcher = PassiveAdvertBatcher(keepsSamples: true)
+    #else
+    private let advertBatcher = PassiveAdvertBatcher()
+    #endif
+    /// CAL-3: same 2-minute ring, fed only with close-ring adverts (≥ −70 dBm after the offset).
+    private var closeRingCrowd = WindowedCrowdEstimator()
+    private var crowdLevelHysteresis = CrowdLevelHysteresis()
+    private let stageGeofence = StageGeofence.bundled
+    private var lastLocation: CLLocation?
+    /// A location fix older than this no longer places the phone at a stage.
+    private static let maxLocationAgeSec: TimeInterval = 120
 
     private let userDefaults: UserDefaults
     private let announcementNotificationClient: AnnouncementNotificationClient
@@ -410,6 +462,7 @@ final class AppState: ObservableObject {
         bleManager.start()
         headingMonitor.start()
         refreshAnnouncementNotificationStatus()
+        startCrowdRefresh()
     }
 
     func stop() {
@@ -417,6 +470,9 @@ final class AppState: ObservableObject {
         started = false
         bleManager.stop()
         headingMonitor.stop()
+        crowdRefreshTimer?.invalidate()
+        crowdRefreshTimer = nil
+        lastCrowdTick = nil
     }
 
     /// Validates and applies a new display name. The BLE manager re-encodes IDENTITY immediately and the
@@ -536,9 +592,14 @@ final class AppState: ObservableObject {
             }
         }
 
-        bleManager.onPassiveDeviceObserved = { [weak self] deviceIdentifier, _ in
+        // CAL-3: runs on the BLE queue for every advert; only a locked dictionary write, no main-actor hop.
+        bleManager.onPassiveDeviceObserved = { [advertBatcher] deviceIdentifier, rssi in
+            advertBatcher.record(deviceId: deviceIdentifier, rssi: rssi, at: Date().timeIntervalSince1970)
+        }
+
+        headingMonitor.onLocationUpdate = { [weak self] location in
             Task { @MainActor in
-                self?.recordPassiveCrowdObservation(deviceIdentifier)
+                self?.lastLocation = location
             }
         }
 
@@ -556,6 +617,28 @@ final class AppState: ObservableObject {
         }
 
         let now = Date()
+        #if DEBUG
+        let t = now.timeIntervalSince1970
+        // CAL-3 batching: the finished bucket's ambient adverts may still be in the batcher; feed them
+        // before this peer advert rolls the bucket (only on the first peer advert of a new bucket).
+        if windowedCrowd.epoch(of: t) != lastAdvertFlushEpoch {
+            let current = ingestFinishedBucketAdverts(now: t, stage: crowdStageName)
+            // CAL-4 ordering: credit scan time up to the bucket boundary before the roll.
+            let boundary = Double(windowedCrowd.epoch(of: t)) * windowedCrowd.constants.bucketSec
+            if let last = lastCrowdTick, isScanningInForeground {
+                let from = max(last.timeIntervalSince1970, t - Self.maxCreditedScanGapSec)
+                if from < boundary {
+                    windowedCrowd.recordScanInterval(from: from, to: boundary)
+                    lastCrowdTick = Date(timeIntervalSince1970: boundary)
+                }
+            }
+            rollCalibrationBucketIfNeeded(now: t)
+            ingestAdvertBatch(current, stage: crowdStageName)
+        }
+        rollCalibrationBucketIfNeeded(now: t)
+        calibrationRecorder.observePeer(idHex: EventLogger.hex16(userId), rssi: rssi, at: t)
+        #endif
+
         var tracker = rssiTrackersByPeer[userId] ?? Cal2RssiTracker()
         let reading = tracker.update(rawRssiDbm: Double(rssi), at: now.timeIntervalSince1970)
         rssiTrackersByPeer[userId] = tracker
@@ -588,22 +671,168 @@ final class AppState: ObservableObject {
         discoveredPeers.sort { $0.smoothedRSSI > $1.smoothedRSSI }
     }
 
-    private func recordPassiveCrowdObservation(_ deviceIdentifier: String) {
-        hllEstimator.observe(address: deviceIdentifier)
-        let primaryStage = stages.first?.stage
-        if let primaryStage {
-            stageCrowdAggregator.observe(stageId: primaryStage, deviceAddress: deviceIdentifier)
+    /// CAL-3: stage the phone is in, from the latest fresh location fix and the map's stage polygons.
+    private func geofencedStageName(now: Date) -> String? {
+        guard let location = lastLocation,
+              now.timeIntervalSince(location.timestamp) <= Self.maxLocationAgeSec,
+              let stageGeofence else { return nil }
+        return stageGeofence.stageName(at: location.coordinate)
+    }
+
+    /// Drains the batcher and feeds adverts from finished buckets first, oldest bucket first. In DEBUG each
+    /// bucket is rolled (CAL-4) only after all its adverts are in and before a newer bucket reaches the
+    /// estimator. Returns the current bucket's adverts for the caller to feed after its own roll.
+    private func ingestFinishedBucketAdverts(now t: Double, stage: String?) -> [PassiveAdvertBatcher.Advert] {
+        let currentEpoch = windowedCrowd.epoch(of: t)
+        lastAdvertFlushEpoch = currentEpoch
+        let batch = advertBatcher.drain()
+        let olderByEpoch = Dictionary(grouping: batch.filter { $0.epoch < currentEpoch }, by: \.epoch)
+        for epoch in olderByEpoch.keys.sorted() {
+            #if DEBUG
+            rollCalibrationBucketIfNeeded(now: Double(epoch) * windowedCrowd.constants.bucketSec)
+            #endif
+            ingestAdvertBatch(olderByEpoch[epoch] ?? [], stage: stage)
         }
-        let estimate = hllEstimator.estimatedCount
-        if estimate != hllCrowdCount {
-            hllCrowdCount = estimate
-            eventLogger.logHLLEstimate(stage: primaryStage ?? "nearby", estimate: estimate)
-            if let primaryStage {
-                stages = stageStore.updateHLLCount(estimate, forStage: primaryStage)
+        return batch.filter { $0.epoch >= currentEpoch }
+    }
+
+    /// Feeds one drained batch into the crowd estimators.
+    private func ingestAdvertBatch(_ batch: [PassiveAdvertBatcher.Advert], stage: String?) {
+        for advert in batch {
+            #if DEBUG
+            // CAL-4: the recorder still sees every advert (raw samples, at most 16 per device per bucket).
+            for rssi in advert.samples {
+                calibrationRecorder.observeAmbient(address: advert.deviceId, rssi: rssi, at: advert.seenAt)
             }
+            #endif
+            windowedCrowd.observe(address: advert.deviceId, at: advert.seenAt)
+            if CrowdLevelModel.isInCloseRing(rssi: advert.rssi) {
+                closeRingCrowd.observe(address: advert.deviceId, at: advert.seenAt)
+            }
+            if let stage {
+                stageCrowdAggregator.observe(stageId: stage, deviceAddress: advert.deviceId)
+            }
+        }
+    }
+
+    /// CAL-3: the level to show for where the phone is. The organizer level of the geofenced stage wins while
+    /// fresh (< 15 min); otherwise the local close-ring level.
+    var fusedCrowdLevel: FusedCrowdLevel? {
+        let organizer = crowdStageName.flatMap { name in stages.first { $0.stage == name } }
+        return FusedCrowdLevel.fuse(
+            organizerLevel: organizer?.crowd,
+            organizerUpdatedAt: organizer?.updatedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) },
+            localLevel: localCrowdLevel,
+            now: Date()
+        )
+    }
+
+    // MARK: - CAL-1 Crowd Window Refresh
+
+    private static let crowdRefreshIntervalSec: TimeInterval = 2
+    /// Longest gap credited as scanning per tick, so time spent suspended is never counted.
+    private static let maxCreditedScanGapSec: TimeInterval = 5
+    private static let crowdWidgetReloadMinIntervalSec: TimeInterval = 60
+
+    private func startCrowdRefresh() {
+        crowdRefreshTimer?.invalidate()
+        lastCrowdTick = Date()
+        crowdRefreshTimer = Timer.scheduledTimer(withTimeInterval: Self.crowdRefreshIntervalSec, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshCrowdDisplay()
+            }
+        }
+    }
+
+    /// Foreground accounting: only active, unfiltered scanning counts (iOS background scans are filtered).
+    private var isScanningInForeground: Bool {
+        bleManager.isScanning && UIApplication.shared.applicationState == .active
+    }
+
+    func refreshCrowdDisplay(now: Date = Date()) {
+        let t = now.timeIntervalSince1970
+        // CAL-3: geofenced stage (nil = "Near you") replaces stages.first.
+        let stage = geofencedStageName(now: now)
+        if stage != crowdStageName {
+            crowdStageName = stage
+        }
+        let currentBucketAdverts = ingestFinishedBucketAdverts(now: t, stage: stage)
+
+        var creditFrom: Double? = nil
+        if let last = lastCrowdTick, isScanningInForeground {
+            creditFrom = max(last.timeIntervalSince1970, t - Self.maxCreditedScanGapSec)
+        }
+        #if DEBUG
+        // CAL-4: credit scan time up to the bucket boundary first, so the finished bucket's fg_sec is complete.
+        let boundary = Double(windowedCrowd.epoch(of: t)) * windowedCrowd.constants.bucketSec
+        if let from = creditFrom, from < boundary {
+            windowedCrowd.recordScanInterval(from: from, to: boundary)
+            creditFrom = boundary
+        }
+        rollCalibrationBucketIfNeeded(now: t)
+        #endif
+        if let from = creditFrom {
+            windowedCrowd.recordScanInterval(from: from, to: t)
+        }
+        lastCrowdTick = now
+
+        ingestAdvertBatch(currentBucketAdverts, stage: stage)
+
+        let display = windowedCrowd.display(at: t)
+        if display != crowdDisplay {
+            crowdDisplay = display
+        }
+        // Same minimum-data rule as the people range: no level while the display shows "—".
+        let rawLevel: Int? = display.text == nil
+            ? nil
+            : CrowdLevelModel.level(closeRingCount: Int(closeRingCrowd.estimate(at: t).rounded()))
+        let level = crowdLevelHysteresis.update(rawLevel: rawLevel, epoch: windowedCrowd.epoch(of: t))
+        if level != localCrowdLevel {
+            localCrowdLevel = level
+        }
+
+        let devices = display.devices
+        let range = display.rangeText
+        guard devices != hllCrowdCount || range != storedPeopleRange else { return }
+        if devices != hllCrowdCount {
+            hllCrowdCount = devices
+            eventLogger.logHLLEstimate(stage: stage ?? "nearby", estimate: devices)
+        }
+        storedPeopleRange = range
+        // CAL-3: only the geofenced stage gets the count (no fix → "near you", no stage).
+        if let stage {
+            stages = stageStore.updateHLLCount(devices, peopleRange: range, forStage: stage)
+        }
+        if now.timeIntervalSince(lastCrowdWidgetReload) >= Self.crowdWidgetReloadMinIntervalSec {
+            lastCrowdWidgetReload = now
             WidgetCenter.shared.reloadAllTimelines()
         }
     }
+
+    #if DEBUG
+    /// Writes the finished bucket before `t` reaches the estimator, so the oldest slot is still intact.
+    private func rollCalibrationBucketIfNeeded(now t: Double) {
+        guard let finished = calibrationRecorder.rollIfNeeded(now: t) else { return }
+        let atEnd = finished.endSec - 0.001
+        let record = CalibrationWindowRecord(
+            v: 1,
+            kind: "cal_window",
+            os: "ios",
+            model: CalibrationLogFile.hardwareModel,
+            dev: eventLogger.deviceIdHex,
+            bucketStartMs: Int64(finished.startSec * 1000),
+            tsMs: Int64(finished.endSec * 1000),
+            nWindow: (windowedCrowd.estimate(at: atEnd) * 100).rounded() / 100,
+            closeRingN: finished.closeRingN,
+            closeRingDbm: calibrationRecorder.closeRingDbm,
+            fgSec: (windowedCrowd.foregroundSec(at: atEnd) * 10).rounded() / 10,
+            bucketDevices: finished.bucketDevices,
+            droppedDevices: finished.droppedDevices,
+            peers: finished.peers
+        )
+        calibrationLog.append(record)
+    }
+    #endif
 
     // MARK: - LOG-v1 Export & Clear
 
