@@ -9,10 +9,29 @@ public struct OutboundWireFrame: Equatable, Sendable {
     public let msgId: Data
     /// Serialized frame bytes (`<= 512` bytes) ready for chunking per `SPEC.md §4`.
     public let wireData: Data
+    /// Optional frame metadata for `LOG-v1` `tx_frame` / `tx_done` telemetry.
+    public let type: String?
+    public let hop: Int?
+    public let maxHops: Int?
+    public let srcId: Data?
+    public let dstId: Data?
 
-    public init(msgId: Data, wireData: Data) {
+    public init(
+        msgId: Data,
+        wireData: Data,
+        type: String? = nil,
+        hop: Int? = nil,
+        maxHops: Int? = nil,
+        srcId: Data? = nil,
+        dstId: Data? = nil
+    ) {
         self.msgId = msgId
         self.wireData = wireData
+        self.type = type
+        self.hop = hop
+        self.maxHops = maxHops
+        self.srcId = srcId
+        self.dstId = dstId
     }
 }
 
@@ -78,6 +97,7 @@ public final class LinkUpBLEManager: NSObject,
     // MARK: - Private BLE State (accessed exclusively on `bleQueue`)
 
     private let bleQueue = DispatchQueue(label: "org.linkup.ble.transport", qos: .userInitiated)
+    private let eventLogger: EventLogger?
 
     private var centralManager: CBCentralManager!
     private var peripheralManager: CBPeripheralManager!
@@ -117,11 +137,17 @@ public final class LinkUpBLEManager: NSObject,
     private var cooldownBypassUserIds: Set<Data> = []
     /// Short retry backoff for unknown peripherals whose `IDENTITY` could not be read.
     private var lastAttemptByUnknownPeripheralId: [UUID: Date] = [:]
+    /// Per-peripheral throttle timestamp for `peer_seen` LOG-v1 events (max 1 Hz per peer).
+    private var lastPeerSeenLogByPeripheralId: [UUID: Date] = [:]
 
     // MARK: - Session Types
 
     private struct OutboundFrameTask {
         let msgId: Data
+        let type: String?
+        let hop: Int?
+        let srcId: Data?
+        let dstId: Data?
         let chunks: [Data]
         var nextChunkIndex: Int = 0
     }
@@ -134,6 +160,7 @@ public final class LinkUpBLEManager: NSObject,
         var writeSize: Int = LinkUpBLEManager.minWriteSizeBytes
         var pendingFrames: [OutboundFrameTask] = []
         var isWriting: Bool = false
+        var loggedConnect: Bool = false
 
         init(peripheral: CBPeripheral, identity: PeerIdentity?) {
             self.peripheral = peripheral
@@ -143,9 +170,10 @@ public final class LinkUpBLEManager: NSObject,
 
     // MARK: - Initialization
 
-    public init(localIdentity: PeerIdentity) {
+    public init(localIdentity: PeerIdentity, eventLogger: EventLogger? = nil) {
         self.localIdentity = localIdentity
         self.localIdentityData = IdentityCodec.encode(localIdentity)
+        self.eventLogger = eventLogger
         super.init()
 
         self.centralManager = CBCentralManager(
@@ -316,6 +344,7 @@ public final class LinkUpBLEManager: NSObject,
             return
         }
         publishState(isAdvertising: true)
+        eventLogger?.logAdvStart()
         log("Started advertising LINKUP service")
     }
 
@@ -353,9 +382,21 @@ public final class LinkUpBLEManager: NSObject,
             let centralId = request.central.identifier
             if let completeFrame = chunkReassembler.ingest(chunk: chunk, from: centralId, now: now) {
                 if completeFrame.count <= Self.maxFrameBytes {
+                    let decoded = try? LinkUpFrame.decode(completeFrame)
+                    let peerId = identityByPeripheralId[centralId]?.userId
+                    eventLogger?.logRxFrame(
+                        byteCount: completeFrame.count,
+                        frame: decoded,
+                        peerId: peerId
+                    )
                     log("Reassembled \(completeFrame.count) B frame from central \(centralId.uuidString.prefix(8))")
                     onFrameReceived?(completeFrame, centralId)
                 } else {
+                    eventLogger?.logDrop(
+                        reason: DropReason.oversized.rawValue,
+                        frame: nil,
+                        peerId: identityByPeripheralId[centralId]?.userId
+                    )
                     log("Dropped oversized reassembled frame (\(completeFrame.count) B)")
                 }
             }
@@ -377,6 +418,7 @@ public final class LinkUpBLEManager: NSObject,
             options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
         )
         publishState(isScanning: true)
+        eventLogger?.logScanStart()
         log("Started central scan (backgroundMode=\(isBackgroundScanMode))")
     }
 
@@ -426,6 +468,13 @@ public final class LinkUpBLEManager: NSObject,
         peripheralsById[peripheralId] = peripheral
         latestRSSIByPeripheralId[peripheralId] = rssiValue
 
+        let now = Date()
+        let lastPeerLog = lastPeerSeenLogByPeripheralId[peripheralId]
+        if lastPeerLog == nil || now.timeIntervalSince(lastPeerLog!) >= 1.0 {
+            lastPeerSeenLogByPeripheralId[peripheralId] = now
+            eventLogger?.logPeerSeen(peerId: identityByPeripheralId[peripheralId]?.userId, rssi: rssiValue)
+        }
+
         if let identity = identityByPeripheralId[peripheralId] {
             latestPeripheralIdByUserId[identity.userId] = peripheralId
             onPeerRSSI?(identity, rssiValue, peripheralId)
@@ -462,6 +511,10 @@ public final class LinkUpBLEManager: NSObject,
             lastAttemptByUnknownPeripheralId[peripheralId] = Date()
         }
         publishState(connectedCount: activeSessions.count)
+        eventLogger?.logGattDisconnect(
+            peerId: session?.identity?.userId,
+            reason: error?.localizedDescription ?? "connect_failed"
+        )
         log("Failed to connect to \(peripheralId.uuidString.prefix(8)): \(error?.localizedDescription ?? "unknown")")
     }
 
@@ -478,6 +531,10 @@ public final class LinkUpBLEManager: NSObject,
             lastAttemptByUnknownPeripheralId[peripheralId] = Date()
         }
         publishState(connectedCount: activeSessions.count)
+        eventLogger?.logGattDisconnect(
+            peerId: session?.identity?.userId,
+            reason: error?.localizedDescription ?? "normal"
+        )
         log("Disconnected from \(peripheralId.uuidString.prefix(8))\(error.map { " (\($0.localizedDescription))" } ?? "")")
     }
 
@@ -530,6 +587,14 @@ public final class LinkUpBLEManager: NSObject,
             }
             peripheral.readValue(for: identityChar)
         } else {
+            if !session.loggedConnect {
+                session.loggedConnect = true
+                eventLogger?.logGattConnect(
+                    peerId: session.identity?.userId,
+                    mtu: session.writeSize + 3,
+                    writeSize: session.writeSize
+                )
+            }
             startOutboundTransferOrDisconnect(for: session)
         }
     }
@@ -577,6 +642,15 @@ public final class LinkUpBLEManager: NSObject,
             onPeerRSSI?(identity, rssi, peripheral.identifier)
         }
 
+        if !session.loggedConnect {
+            session.loggedConnect = true
+            eventLogger?.logGattConnect(
+                peerId: identity.userId,
+                mtu: session.writeSize + 3,
+                writeSize: session.writeSize
+            )
+        }
+
         log("Identified peer '\(identity.displayName)' (W=\(session.writeSize) B)")
         startOutboundTransferOrDisconnect(for: session)
     }
@@ -612,6 +686,14 @@ public final class LinkUpBLEManager: NSObject,
         if session.pendingFrames[0].nextChunkIndex >= session.pendingFrames[0].chunks.count {
             let completed = session.pendingFrames.removeFirst()
             // SPEC.md §6.2: mark `sent_to` only when the write response for the frame's LAST chunk arrives.
+            eventLogger?.logTxDone(
+                msgId: completed.msgId,
+                type: completed.type,
+                hop: completed.hop,
+                srcId: completed.srcId,
+                dstId: completed.dstId,
+                peerId: identity.userId
+            )
             onFrameDeliveredToPeer?(completed.msgId, identity.userId)
             log("Delivered frame \(completed.msgId.prefix(4).map { String(format: "%02x", $0) }.joined()) to '\(identity.displayName)'")
         }
@@ -722,7 +804,34 @@ public final class LinkUpBLEManager: NSObject,
                 maxWriteSize: session.writeSize
             )
             guard !chunks.isEmpty else { continue }
-            tasks.append(OutboundFrameTask(msgId: frame.msgId, chunks: chunks))
+            let decoded: LinkUpFrame? = (frame.type == nil || frame.maxHops == nil)
+                ? (try? LinkUpFrame.decode(frame.wireData))
+                : nil
+            let frameType = frame.type ?? decoded.map { EventLogger.frameTypeName($0.type) }
+            let frameHop = frame.hop ?? decoded.map { Int($0.hopCount) }
+            let frameMaxHops = frame.maxHops ?? decoded.map { Int($0.maxHops) }
+            let frameSrc = frame.srcId ?? decoded?.srcId
+            let frameDst = frame.dstId ?? decoded?.dstId
+            eventLogger?.logTxFrame(
+                msgId: frame.msgId,
+                type: frameType,
+                hop: frameHop,
+                srcId: frameSrc,
+                dstId: frameDst,
+                peerId: identity.userId,
+                chunks: chunks.count,
+                maxHops: frameMaxHops
+            )
+            tasks.append(
+                OutboundFrameTask(
+                    msgId: frame.msgId,
+                    type: frameType,
+                    hop: frameHop,
+                    srcId: frameSrc,
+                    dstId: frameDst,
+                    chunks: chunks
+                )
+            )
         }
 
         guard !tasks.isEmpty else {
