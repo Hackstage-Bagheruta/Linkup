@@ -200,10 +200,23 @@ public final class LocationSharingEngine {
         }
 
         // Persisted key-fingerprint monotonic sequence replay protection (§7.3)
-        let lastRxSeq = sequenceSnapshot.rxSeqByKeyFp[keyFpHex] ?? 0
-        guard plaintext.seq > lastRxSeq else {
+        guard acceptRxSeq(plaintext, keyFpHex: keyFpHex, now: now) else {
             return .drop(.replaySeq)
         }
+
+        let entry = Radar3.applyReceived(entries[frame.srcId], plaintext, now: now)
+        if entry == Radar3.ReceiverEntry() {
+            entries.removeValue(forKey: frame.srcId)
+        } else {
+            entries[frame.srcId] = entry
+        }
+        return .accepted(peerId: frame.srcId, plaintext: plaintext, entry: entry)
+    }
+
+    /// `seq > last_rx_seq[fp_recv]` (shared by BLE and NET), then advances and persists it.
+    private func acceptRxSeq(_ plaintext: LocPlaintext, keyFpHex: String, now: UInt32) -> Bool {
+        let lastRxSeq = sequenceSnapshot.rxSeqByKeyFp[keyFpHex] ?? 0
+        guard plaintext.seq > lastRxSeq else { return false }
         sequenceSnapshot.rxSeqByKeyFp[keyFpHex] = plaintext.seq
         // Batch the persisted rx_seq update: one write per 10 s survives a restart without a disk-write loop.
         // A STOP (revocation) always persists immediately, as does the first frame after launch.
@@ -214,14 +227,128 @@ public final class LocationSharingEngine {
             persistSequenceSnapshot()
             lastRxSeqPersistAt = now
         }
+        return true
+    }
 
-        let entry = Radar3.applyReceived(entries[frame.srcId], plaintext, now: now)
-        if entry == Radar3.ReceiverEntry() {
-            entries.removeValue(forKey: frame.srcId)
-        } else {
-            entries[frame.srcId] = entry
+    /// Increments and persists `next_tx_seq[fp_send]` BEFORE transmitting (SPEC §7.3; shared by BLE and NET).
+    private func nextTxSeq(keyFpHex: String) -> UInt32 {
+        let next = (sequenceSnapshot.txSeqByKeyFp[keyFpHex] ?? 0) &+ 1
+        sequenceSnapshot.txSeqByKeyFp[keyFpHex] = next
+        persistSequenceSnapshot()
+        return next
+    }
+
+    // MARK: NET-LOC (docs/spec/RADAR-3.md §NET): same plaintext, same K_send, same seq counters
+
+    /// RAM-only per-friend NET receiver state (`netFix`, `netReqUntil`).
+    public private(set) var netEntries: [Data: NetLoc.Entry] = [:]
+    public private(set) var lastNetPutAt: [Data: UInt32] = [:]
+    public private(set) var lastNetCoordsPutAt: [Data: UInt32] = [:]
+    public private(set) var lastNetGetAt: [Data: UInt32] = [:]
+    /// §NET.4 rule 6: `mid` of the last body read per friend; an unchanged one is skipped before opening.
+    private var lastNetMid: [Data: String] = [:]
+
+    private func keys(peerXpk: Data, srcId: Data, dstId: Data) -> (key: SymmetricKey, fpHex: String, mailboxKey: SymmetricKey)? {
+        guard let peer = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: peerXpk),
+              let (key, fp) = try? PairingCrypto.deriveLocKey(
+                myPrivateKey: deviceKeys.x25519PrivateKey, peerPublicKey: peer, srcId: srcId, dstId: dstId
+              ),
+              let mbox = try? NetLoc.mailboxKey(
+                myPrivateKey: deviceKeys.x25519PrivateKey, peerPublicKey: peer, srcId: srcId, dstId: dstId
+              ) else {
+            return nil
         }
-        return .accepted(peerId: frame.srcId, plaintext: plaintext, entry: entry)
+        return (key, fp.hexString, mbox)
+    }
+
+    /// Writer: PUT path + body for one NET `LOC` to `peerId` (coordinates quantized like BLE).
+    public func makeNetPut(
+        to peerId: Data,
+        peerXpk: Data,
+        flags: UInt8,
+        coords: (latitude: Double, longitude: Double, accuracyMeters: Double)?,
+        now: UInt32
+    ) -> (path: String, body: NetLoc.Body)? {
+        var latE7: Int32 = 0
+        var lonE7: Int32 = 0
+        var accDm: UInt16 = 0
+        if let c = coords {
+            guard c.latitude.isFinite, c.longitude.isFinite, abs(c.latitude) <= 90, abs(c.longitude) <= 180 else {
+                return nil
+            }
+            latE7 = Radar3.quantizeE7(c.latitude)
+            lonE7 = Radar3.quantizeE7(c.longitude)
+            accDm = Radar3.accuracyDm(c.accuracyMeters)
+        }
+        guard let k = keys(peerXpk: peerXpk, srcId: ownId, dstId: peerId) else { return nil }
+        let plaintext = LocPlaintext(
+            latE7: latE7, lonE7: lonE7, accuracyDm: accDm, seq: nextTxSeq(keyFpHex: k.fpHex), locFlags: flags
+        )
+        guard let put = try? NetLoc.seal(
+            key: k.key,
+            mailboxKey: k.mailboxKey,
+            mid: randomBytesProvider(BLEConstants.msgIdLength),
+            createdAt: now,
+            srcId: ownId,
+            dstId: peerId,
+            plaintext: plaintext
+        ) else {
+            return nil
+        }
+        lastNetPutAt[peerId] = now
+        if flags == LocPlaintext.flagStop {
+            lastNetCoordsPutAt.removeValue(forKey: peerId)
+        } else if coords != nil {
+            lastNetCoordsPutAt[peerId] = now
+        }
+        return put
+    }
+
+    /// NET `FLAG_STOP` (toggle OFF): overwrites the mailbox blob at once.
+    public func makeNetStop(to peerId: Data, peerXpk: Data, now: UInt32) -> (path: String, body: NetLoc.Body)? {
+        makeNetPut(to: peerId, peerXpk: peerXpk, flags: LocPlaintext.flagStop, coords: nil, now: now)
+    }
+
+    /// Reader: the friend → me mailbox paths to GET now (current epoch, plus the previous one in the grace period).
+    public func netReaderPaths(from peerId: Data, peerXpk: Data, now: UInt32) -> [String] {
+        guard let k = keys(peerXpk: peerXpk, srcId: peerId, dstId: ownId) else { return [] }
+        return NetLoc.readerEpochs(now: now).map { "/loc/" + NetLoc.mailboxId(k.mailboxKey, epoch: $0) }
+    }
+
+    public func markNetGet(_ peerId: Data, now: UInt32) {
+        lastNetGetAt[peerId] = now
+    }
+
+    /// Reader: one GET body from `peerId`. Unchanged `mid` → skipped before opening; then AEAD, v1.3.1 flags,
+    /// the shared seq replay check, and `NetLoc.applyNet` into RAM.
+    public func handleNetBody(
+        _ body: NetLoc.Body,
+        from peerId: Data,
+        senderXpk: Data?,
+        now: UInt32
+    ) -> Result<LocPlaintext, NetLocError> {
+        guard lastNetMid[peerId] != body.mid else { return .failure(.unchangedMid) }
+        guard let xpk = senderXpk, let k = keys(peerXpk: xpk, srcId: peerId, dstId: ownId) else {
+            return .failure(.unauthorizedPeer)
+        }
+        lastNetMid[peerId] = body.mid
+        switch NetLoc.open(key: k.key, body: body, srcId: peerId, dstId: ownId, now: now) {
+        case let .failure(e):
+            return .failure(e)
+        case let .success(p):
+            guard acceptRxSeq(p, keyFpHex: k.fpHex, now: now) else { return .failure(.replaySeq) }
+            let entry = NetLoc.applyNet(netEntries[peerId], p, createdAt: body.ts, now: now)
+            if entry == NetLoc.Entry() {
+                netEntries.removeValue(forKey: peerId)
+            } else {
+                netEntries[peerId] = entry
+            }
+            return .success(p)
+        }
+    }
+
+    public func netEntry(for peerId: Data) -> NetLoc.Entry? {
+        netEntries[peerId]
     }
 
     // MARK: RAM state
@@ -235,6 +362,13 @@ public final class LocationSharingEngine {
         entries = entries.filter { _, e in
             Radar3.cachedFix(e, now: now) != nil || Radar3.answersRequest(e, now: now)
         }
+        netEntries = netEntries.filter { _, e in
+            let fixLive = e.netFix.map { f in
+                (now <= f.createdAt || now - f.createdAt <= Radar3.netFixMaxAgeSec)
+                    && (f.rxAt.map { now <= $0 || now - $0 <= Radar3.netFixMaxAgeSec } ?? true)
+            } ?? false
+            return fixLive || (e.netReqUntil.map { now < $0 } ?? false)
+        }
     }
 
     /// Friend removed: forget everything about them (RAM only; seq counters stay with the key fingerprint).
@@ -242,10 +376,16 @@ public final class LocationSharingEngine {
         entries.removeValue(forKey: peerId)
         lastTxAt.removeValue(forKey: peerId)
         lastCoordsTxAt.removeValue(forKey: peerId)
+        netEntries.removeValue(forKey: peerId)
+        lastNetPutAt.removeValue(forKey: peerId)
+        lastNetCoordsPutAt.removeValue(forKey: peerId)
+        lastNetGetAt.removeValue(forKey: peerId)
+        lastNetMid.removeValue(forKey: peerId)
     }
 
     public func clearAllReceived() {
         entries.removeAll()
+        netEntries.removeAll()
     }
 
     // MARK: - Private Helpers
@@ -269,11 +409,7 @@ public final class LocationSharingEngine {
             return nil
         }
 
-        let fpHex = fp.hexString
-        let nextSeq = (sequenceSnapshot.txSeqByKeyFp[fpHex] ?? 0) &+ 1
-        // Persist incremented next_tx_seq BEFORE transmitting (SPEC §7.3)
-        sequenceSnapshot.txSeqByKeyFp[fpHex] = nextSeq
-        persistSequenceSnapshot()
+        let nextSeq = nextTxSeq(keyFpHex: fp.hexString)
 
         let msgId = randomBytesProvider(BLEConstants.msgIdLength)
         let placeholder = LinkUpFrame(

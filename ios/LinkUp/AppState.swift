@@ -270,7 +270,10 @@ final class AppState: ObservableObject {
     @Published var shareLocationNearby: Bool {
         didSet {
             userDefaults.set(shareLocationNearby, forKey: DefaultsKey.shareLocationNearby)
-            if oldValue && !shareLocationNearby { sendRadar3Stops() }
+            if oldValue && !shareLocationNearby {
+                sendRadar3Stops()
+                sendRadar3NetStops()
+            }
             if !oldValue && shareLocationNearby { radar3Tick() }
             refreshRadar3BackgroundLocation()
         }
@@ -337,6 +340,16 @@ final class AppState: ObservableObject {
     private(set) var radar3LocTx = 0
     private(set) var radar3LocRx = 0
     private(set) var radar3LocDrop = 0
+    /// NET-LOC (§NET) counters for relay_stats (never coordinates, mailbox ids or bodies).
+    private(set) var radar3NetTx = 0
+    private(set) var radar3NetRx = 0
+    private(set) var radar3NetDrop = 0
+    /// NET-LOC: friends currently drawn from a mailbox fix → its age in seconds ("via internet · N s").
+    @Published private(set) var radar3NetAgeSec: [Data: UInt32] = [:]
+    /// NET-LOC transport; OFF unless `NetLoc.netLocEnabled` and `LinkUpNetLocBaseURL` is set (both off by default).
+    private let netLocClient = NetLocClient(
+        baseURLString: Bundle.main.object(forInfoDictionaryKey: NetLocClient.baseURLInfoKey) as? String
+    )
     /// #4569: why no LOC was sent (cumulative friend-ticks per reason; never coordinates).
     private(set) var radar3SkipCounts: [String: Int] = [:]
     static let relayStatsIntervalSec: TimeInterval = 60
@@ -936,8 +949,113 @@ final class AppState: ObservableObject {
             }
             originateLoc(frame)
         }
+        radar3NetTick(now: now, own: own, foreground: foreground)
         refreshRadar3Sources(now: now)
         refreshRadar3BackgroundLocation(now: now)
+    }
+
+    // MARK: - NET-LOC (docs/spec/RADAR-3.md §NET): the same LOC ciphertext through a blind mailbox
+
+    /// `NetLoc.netDecision` per keyed friend: PUT our sealed `LOC` and/or GET the friend's mailbox.
+    private func radar3NetTick(now: Date, own: Radar3.OwnPosition?, foreground: Bool) {
+        guard netLocClient.isEnabled else { return }
+        let ts = UInt32(now.timeIntervalSince1970)
+        let online = netLocClient.isOnline
+        for friend in pairedFriends {
+            guard let xpk = friend.x25519PublicKey else { continue }
+            let decision = NetLoc.netDecision(NetLoc.DecisionInput(
+                now: ts,
+                netEnabled: true,
+                online: online,
+                appForeground: foreground,
+                friendHasKey: true,
+                friendInBle: (radar3SeenAgo(friend.id, now: now) ?? .infinity) <= Radar3.proximityWindowSec,
+                sharingEnabled: shareLocationNearby,
+                radarOpen: isRadarVisible && foreground,
+                netReqUntil: locationSharing.netEntry(for: friend.id)?.netReqUntil,
+                ownFix: own.map { Radar3.OwnFixState(ageSec: $0.ageSec, accuracyMeters: $0.accuracyMeters) },
+                lastPutAt: locationSharing.lastNetPutAt[friend.id],
+                lastGetAt: locationSharing.lastNetGetAt[friend.id]
+            ))
+            if let put = decision.put {
+                let position = put.coords
+                    ? own.map { (latitude: $0.latitude, longitude: $0.longitude, accuracyMeters: $0.accuracyMeters) }
+                    : nil
+                if let p = locationSharing.makeNetPut(to: friend.id, peerXpk: xpk, flags: put.flags, coords: position, now: ts) {
+                    netLocClient.put(path: p.path, body: p.body)
+                    radar3NetTx += 1
+                }
+            }
+            if decision.get {
+                locationSharing.markNetGet(friend.id, now: ts)
+                let friendId = friend.id
+                for path in locationSharing.netReaderPaths(from: friendId, peerXpk: xpk, now: ts) {
+                    netLocClient.get(path: path) { [weak self] data in
+                        guard let data else { return }
+                        Task { @MainActor in self?.handleNetBody(data, from: friendId) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func handleNetBody(_ data: Data, from friendId: Data, now: Date = Date()) {
+        let ts = UInt32(now.timeIntervalSince1970)
+        guard case let .success(body) = NetLoc.parseBody(json: data) else {
+            radar3NetDrop += 1
+            return
+        }
+        let xpk = pairedFriends.first(where: { $0.id == friendId })?.x25519PublicKey
+        switch locationSharing.handleNetBody(body, from: friendId, senderXpk: xpk, now: ts) {
+        case let .success(p):
+            radar3NetRx += 1
+            if p.isRequest {
+                radar3Tick() // answer right away (the NET put is still rate-limited to 15 s)
+            } else {
+                refreshRadar3Sources(now: now)
+            }
+        case .failure(.unchangedMid):
+            break // §NET.4 rule 6: same blob polled again, not a drop
+        case .failure:
+            radar3NetDrop += 1
+        }
+    }
+
+    /// Toggle ON → OFF: one NET `FLAG_STOP` to every mailbox that got our coordinates in the last 120 s.
+    private func sendRadar3NetStops(now: Date = Date()) {
+        guard netLocClient.isEnabled else { return }
+        let ts = UInt32(now.timeIntervalSince1970)
+        let candidates = pairedFriends.map {
+            NetLoc.StopCandidate(
+                id: $0.id,
+                hasKey: $0.x25519PublicKey != nil,
+                lastCoordsPutAt: locationSharing.lastNetCoordsPutAt[$0.id]
+            )
+        }
+        for id in NetLoc.netStopTargets(now: ts, friends: candidates) {
+            guard let xpk = pairedFriends.first(where: { $0.id == id })?.x25519PublicKey,
+                  let stop = locationSharing.makeNetStop(to: id, peerXpk: xpk, now: ts) else { continue }
+            netLocClient.put(path: stop.path, body: stop.body)
+            radar3NetTx += 1
+        }
+    }
+
+    /// Radar peers: BLE-discovered peers plus paired friends drawn only from a NET fix (not in BLE range).
+    var radarPeers: [RadarPeer] {
+        let bleIds = Set(discoveredPeers.map(\.userId))
+        let netOnly = pairedFriends.compactMap { f -> RadarPeer? in
+            guard !bleIds.contains(f.id), radar3NetAgeSec[f.id] != nil else { return nil }
+            return RadarPeer(
+                userId: f.id,
+                displayName: f.displayName,
+                rawRSSI: 0,
+                smoothedRSSI: -200,
+                estimatedMeters: 0,
+                peripheralId: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
+                proximityText: Radar3Wording.viaInternet
+            )
+        }
+        return discoveredPeers + netOnly
     }
 
     /// RADAR-3 §3.1: opens / closes the iOS background location window (no permanent background GPS).
@@ -1042,14 +1160,16 @@ final class AppState: ObservableObject {
                 uwb: nil,
                 own: own,
                 entry: locationSharing.entry(for: friend.id),
-                netFix: nil,
+                netFix: locationSharing.netEntry(for: friend.id)?.netFix,
                 rssiDistanceMeters: nil
             )
-            if selection.kind == .gps {
+            if selection.kind == .gps || selection.kind == .net {
                 if current != selection.source { radarDirectionSources[friend.id] = selection.source }
             } else if case .gps = current {
                 radarDirectionSources.removeValue(forKey: friend.id)
             }
+            let netAge = selection.kind == .net ? selection.ageSec : nil
+            if radar3NetAgeSec[friend.id] != netAge { radar3NetAgeSec[friend.id] = netAge }
         }
     }
 
@@ -1308,6 +1428,9 @@ final class AppState: ObservableObject {
             "loc_tx": .int(radar3LocTx),
             "loc_rx": .int(radar3LocRx),
             "loc_drop": .int(radar3LocDrop),
+            "net_tx": .int(radar3NetTx),
+            "net_rx": .int(radar3NetRx),
+            "net_drop": .int(radar3NetDrop),
         ]
         for key in ["loc_skip_nokey", "loc_skip_nofix", "loc_skip_toggle", "loc_skip_notnearby",
                     "loc_skip_background", "loc_skip_buildfail"] {

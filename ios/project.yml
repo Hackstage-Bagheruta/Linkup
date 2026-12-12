@@ -34,6 +34,8 @@ targets:
         NSCameraUsageDescription: LinkUp uses the camera offline to scan friend pairing and festival organizer QR codes.
         NSLocationWhenInUseUsageDescription: LinkUp uses compass heading and location to orient the friend radar and show your position on the offline festival map.
         UILaunchScreen: {}
+        # NET-LOC (docs/spec/RADAR-3.md §NET): mailbox server base URL. Empty = NET-LOC off (no host chosen).
+        LinkUpNetLocBaseURL: ""
         NSLocationAlwaysAndWhenInUseUsageDescription: LinkUp uses your location in the background only while sharing with friends nearby is on, so friends nearby can find you on the radar while LinkUp is in the background. Never shown on a map, never stored.
         UIBackgroundModes:
           - bluetooth-central
