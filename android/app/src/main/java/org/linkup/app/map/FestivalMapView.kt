@@ -1,6 +1,5 @@
 package org.linkup.app.map
 
-import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
@@ -10,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.location.Location
 import android.os.Bundle
 import android.util.AttributeSet
 import android.util.TypedValue
@@ -21,6 +21,8 @@ import android.widget.PopupMenu
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
+import org.linkup.app.ble.LocationPermissionCompat
+import org.linkup.app.ble.SharedLocationController
 import org.linkup.app.protocol.ReportCategory
 import org.linkup.app.protocol.ReportConstants
 import org.linkup.app.protocol.ReportProtocol
@@ -138,12 +140,34 @@ class FestivalMapView @JvmOverloads constructor(
     private val reportButton: TextView
     private val attributionView: TextView
 
+    private var sharedLocation: SharedLocationController? = null
+
+    private val sharedLocationListener: (Location) -> Unit = { loc ->
+        post { handleLocationFix(loc.longitude, loc.latitude) }
+    }
+
     private val gpsTracker = OfflineGpsTracker(context) { lon, lat ->
-        post {
-            updateOwnLocationDot(lon, lat)
-            updateGpsFixForVenueSelection(lat, lon)
-            updateReportButtonState()
-            onGpsFixChanged?.invoke(lat, lon)
+        post { handleLocationFix(lon, lat) }
+    }
+
+    private fun handleLocationFix(lon: Double, lat: Double) {
+        updateOwnLocationDot(lon, lat)
+        updateGpsFixForVenueSelection(lat, lon)
+        updateReportButtonState()
+        onGpsFixChanged?.invoke(lat, lon)
+    }
+
+    /**
+     * AUDIT-4: attaches the single service-owned [SharedLocationController] shared with Radar so
+     * Map does not open a duplicate [android.location.LocationManager] registration.
+     */
+    fun bindSharedLocationSource(controller: SharedLocationController?) {
+        if (sharedLocation === controller) return
+        sharedLocation?.removeListener(sharedLocationListener)
+        sharedLocation = controller
+        if (controller != null) {
+            gpsTracker.stop()
+            controller.addListener(sharedLocationListener)
         }
     }
 
@@ -268,22 +292,30 @@ class FestivalMapView @JvmOverloads constructor(
         removeCallbacks(heatRefresh)
         post(heatRefresh)
         requestLocationPermissionOnceOnOpen()
-        gpsTracker.start()
+        if (sharedLocation == null) {
+            gpsTracker.start()
+        }
     }
 
     fun onResume() {
         mapView?.onResume()
-        gpsTracker.start()
+        if (sharedLocation == null) {
+            gpsTracker.start()
+        }
     }
 
     fun onPause() {
-        gpsTracker.stop()
+        if (sharedLocation == null) {
+            gpsTracker.stop()
+        }
         mapView?.onPause()
     }
 
     fun onStop() {
         removeCallbacks(heatRefresh)
-        gpsTracker.stop()
+        if (sharedLocation == null) {
+            gpsTracker.stop()
+        }
         mapView?.onStop()
     }
 
@@ -296,6 +328,8 @@ class FestivalMapView @JvmOverloads constructor(
     }
 
     fun onDestroy() {
+        sharedLocation?.removeListener(sharedLocationListener)
+        sharedLocation = null
         gpsTracker.stop()
         if (mapCreated) {
             mapView?.onDestroy()
@@ -425,9 +459,10 @@ class FestivalMapView @JvmOverloads constructor(
 
     /** LOW-6 §5: returns `(lat, lon)` if GPS fix is <= 2 min old and inside festival bounds. */
     fun currentFreshFix(nowMs: Long = System.currentTimeMillis()): Pair<Double, Double>? {
-        val lat = gpsTracker.lastLat ?: return null
-        val lon = gpsTracker.lastLon ?: return null
-        val fixTime = gpsTracker.lastFixTimeMs ?: return null
+        val shared = sharedLocation
+        val lat = (if (shared != null) shared.lastLat else gpsTracker.lastLat) ?: return null
+        val lon = (if (shared != null) shared.lastLon else gpsTracker.lastLon) ?: return null
+        val fixTime = (if (shared != null) shared.lastFixTimeMs else gpsTracker.lastFixTimeMs) ?: return null
         if (nowMs - fixTime > ReportConstants.FRESH_GPS_MAX_AGE_MS) return null
         if (!ReportProtocol.inBounds(lat, lon)) return null
         return lat to lon
@@ -491,9 +526,14 @@ class FestivalMapView @JvmOverloads constructor(
         }
     }
 
-    /** Call from host Activity's onRequestPermissionsResult when ACCESS_FINE_LOCATION is granted. */
+    /** Call from host Activity's onRequestPermissionsResult when location permission is granted. */
     fun onLocationPermissionGranted() {
-        gpsTracker.start()
+        val shared = sharedLocation
+        if (shared != null) {
+            shared.refresh()
+        } else {
+            gpsTracker.start()
+        }
     }
 
     /** Toggles between 3D tilt (55°) and top-down 2D (0°). */
@@ -892,7 +932,7 @@ class FestivalMapView @JvmOverloads constructor(
     }
 
     private fun requestLocationPermissionOnceOnOpen() {
-        if (locationPermissionPrompted || gpsTracker.hasFineLocationPermission()) return
+        if (locationPermissionPrompted || LocationPermissionCompat.hasAnyLocationPermission(context)) return
         locationPermissionPrompted = true
         val customHandler = onLocationPermissionRequest
         if (customHandler != null) {
@@ -900,18 +940,23 @@ class FestivalMapView @JvmOverloads constructor(
             return
         }
         val act = context as? Activity ?: return
-        act.requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), REQ_CODE_MAP_LOCATION)
+        LocationPermissionCompat.requestMapLocationPermissions(act, REQ_CODE_MAP_LOCATION)
     }
 
     private fun centerOnOwnLocationOrRequestPermission() {
-        if (!gpsTracker.hasFineLocationPermission()) {
+        if (!LocationPermissionCompat.hasAnyLocationPermission(context)) {
             locationPermissionPrompted = false
             requestLocationPermissionOnceOnOpen()
             return
         }
-        gpsTracker.start()
-        val lon = gpsTracker.lastLon
-        val lat = gpsTracker.lastLat
+        val shared = sharedLocation
+        if (shared != null) {
+            shared.refresh()
+        } else {
+            gpsTracker.start()
+        }
+        val lon = if (shared != null) shared.lastLon else gpsTracker.lastLon
+        val lat = if (shared != null) shared.lastLat else gpsTracker.lastLat
         val map = mapLibreMap ?: return
         if (lon != null && lat != null) {
             val pos = CameraPosition.Builder(map.cameraPosition)
