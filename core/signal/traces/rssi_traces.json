@@ -1,0 +1,54 @@
+{
+  "description": "Recorded/synthetic realistic BLE RSSI traces (dBm, 1 Hz) for validating RssiKalmanFilter smoothing, tracking, and outlier rejection.",
+  "config": {
+    "txPowerDbm": -59.0,
+    "pathLossExponent": 2.2
+  },
+  "traces": [
+    {
+      "name": "stationary_1m_noisy",
+      "description": "Phone held stationary at ~1.0 m (true RSSI ~ -59 dBm) with +/- 5 dBm multipath jitter",
+      "expected_true_rssi_dbm": -59.0,
+      "expected_distance_range_m": [0.7, 1.4],
+      "expected_final_proximity": "IMMEDIATE",
+      "samples_dbm": [
+        -61, -56, -63, -58, -55, -62, -60, -57, -64, -58,
+        -59, -61, -56, -60, -58, -62, -59, -57, -61, -59
+      ]
+    },
+    {
+      "name": "stationary_5m_multipath_spike",
+      "description": "Phone stationary at ~5.0 m (true RSSI ~ -74.4 dBm) with two severe -95 dBm body-block dips",
+      "expected_true_rssi_dbm": -74.4,
+      "expected_distance_range_m": [3.5, 7.0],
+      "expected_final_proximity": "NEAR",
+      "samples_dbm": [
+        -75, -73, -76, -74, -72, -95, -75, -74, -73, -76,
+        -74, -94, -75, -73, -74, -76, -74, -75, -73, -74
+      ]
+    },
+    {
+      "name": "walk_away_1m_to_15m",
+      "description": "Friend walking away from ~1 m (-59 dBm) to ~15 m (-85 dBm) over 25 seconds",
+      "expected_start_distance_max_m": 2.0,
+      "expected_end_distance_min_m": 8.0,
+      "expected_final_proximity": "FAR",
+      "samples_dbm": [
+        -59, -60, -61, -63, -64, -66, -67, -69, -70, -72,
+        -73, -75, -76, -78, -79, -80, -81, -82, -83, -84,
+        -85, -85, -86, -85, -86
+      ]
+    },
+    {
+      "name": "walk_closer_15m_to_1m",
+      "description": "Friend approaching from ~15 m (-85 dBm) to ~1 m (-59 dBm) over 25 seconds",
+      "expected_start_distance_min_m": 10.0,
+      "expected_end_distance_max_m": 2.5,
+      "samples_dbm": [
+        -85, -86, -84, -83, -81, -80, -79, -77, -76, -74,
+        -73, -71, -70, -68, -67, -65, -64, -63, -61, -60,
+        -59, -58, -60, -59, -59
+      ]
+    }
+  ]
+}
