@@ -82,7 +82,7 @@ final class LogV1Tests: XCTestCase {
             signature: Data(repeating: 0xaa, count: 64)
         )
 
-        // Emit all 14 LOG-v1 events
+        // Emit all 14 LOG-v1 events plus the TE-0 addendum's relay_stats
         logger.logAdvStart(nowMs: ts)
         logger.logScanStart(nowMs: ts + 1)
         logger.logPeerSeen(peerId: peerId, rssi: -64, nowMs: ts + 2)
@@ -115,11 +115,12 @@ final class LogV1Tests: XCTestCase {
         logger.logReceiptRx(frame: receiptFrame, peerId: peerId, nowMs: ts + 11)
         logger.logBcastVerify(frame: bcastFrame, ok: true, keyId: 1, peerId: peerId, nowMs: ts + 12)
         logger.logHLLEstimate(stage: "Main Stage", estimate: 142, nowMs: ts + 13)
-        logger.logPairingPrompt(state: "shown", peerId: peerId, reqMsgId: msgId, nowMs: ts + 14)
+        logger.logRelayStats(["policy": .string("baseline"), "tx_frames": .int(3)], nowMs: ts + 14)
+        logger.logPairingPrompt(state: "shown", peerId: peerId, reqMsgId: msgId, nowMs: ts + 15)
         logger.flush()
 
         let lines = try readJSONLines(from: url)
-        XCTAssertEqual(lines.count, 15)
+        XCTAssertEqual(lines.count, 16)
 
         let expectedEventNames = LogEventName.allCases.map(\.rawValue)
         XCTAssertEqual(lines.compactMap { $0["ev"] as? String }, expectedEventNames)

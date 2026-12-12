@@ -137,6 +137,19 @@ class OutboundRetryPolicy(
         return earliest
     }
 
+    /**
+     * cefc2ff4: an iOS overflow advert matched but GATT discovery found no SERVICE_LINKUP.
+     * That is an unrelated Apple app, not a LinkUp iPhone; do not retry the same address for
+     * 10 minutes. The overflow filter is a broad hint (128 bits are shared by all apps).
+     */
+    @Synchronized
+    fun recordOverflowMiss(address: String, nowMs: Long): Long {
+        val until = nowMs + OVERFLOW_MISS_BACKOFF_MS
+        val prev = failedAddressUntilMs[address] ?: 0L
+        failedAddressUntilMs[address] = maxOf(prev, until)
+        return OVERFLOW_MISS_BACKOFF_MS
+    }
+
     @Synchronized
     fun clearAll() {
         failedAddressUntilMs.clear()
@@ -148,6 +161,7 @@ class OutboundRetryPolicy(
         const val DEFAULT_RETRY_TIMER_PAD_MS = 200L
         const val DEFAULT_REDRAIN_DELAY_MS = 250L
         const val DEFAULT_STALE_RPA_MAX_AGE_MS = 60_000L
+        const val OVERFLOW_MISS_BACKOFF_MS = 10 * 60 * 1000L
 
         fun shouldRefreshGattCache(reason: String): Boolean =
             reason == "missing_linkup_chars" ||

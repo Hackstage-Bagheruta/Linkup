@@ -51,6 +51,8 @@ struct LinkUpApp: App {
                         // BUG d8aae86b: one app-wide LOW-2 SAS presenter above every sheet and tab.
                         PairingOverlayController.shared.attach(appState)
                     }
+                    // LOW-6: "Is this still valid?" within 50 m of a report, on any tab.
+                    .modifier(IssueReportPromptModifier())
                 }
             }
             .tint(LUColor.accent)

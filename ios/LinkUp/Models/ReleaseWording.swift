@@ -28,11 +28,13 @@ enum ReleaseWording {
     static let crowdEstimateDisclaimer =
         "An approximate estimate based on phones detected nearby, not a count of people."
 
-    /// "About 12 people around"; clear states when there is no data or Bluetooth is unavailable.
-    static func peopleAround(_ count: Int?, bluetoothOn: Bool = true) -> String {
+    /// CAL-1 people range: "About 800–2,000 people around" from the precomputed range "800–2,000".
+    /// nil range → "—" (not enough data yet); Bluetooth off → "Crowd estimate unavailable".
+    /// Release screens never show a single people number.
+    static func peopleRange(_ range: String?, bluetoothOn: Bool = true) -> String {
         guard bluetoothOn else { return "Crowd estimate unavailable" }
-        guard let count, count > 0 else { return "No one detected yet" }
-        return "About \(count) people around"
+        guard let range, !range.isEmpty else { return "—" }
+        return "About \(range) people around"
     }
 
     // MARK: Stages
@@ -49,9 +51,22 @@ enum ReleaseWording {
 
     static let stagesFooter = "Crowd level from the organizers and nearby phones."
 
+    // MARK: Radar
+
+    static let directionUnknownHint = "Direction unknown — move apart or go outdoors"
+
     // MARK: Status
 
     static let worksOffline = "Works offline · Bluetooth on"
     static let officialBadge = "Official"
     static let fromOrganizers = "From the organizers"
+
+    // MARK: Force-quit (NOTIF-2)
+
+    static let forceQuitNotificationTitle = "LinkUp"
+    static let forceQuitNotificationBody =
+        "LinkUp is closed — you won't get messages from friends nearby. Tap to reopen."
+    /// Shown in the notifications onboarding step and in Settings.
+    static let keepInBackgroundTip =
+        "Keep LinkUp in the background — don't swipe it away from the app switcher. If you do, messages wait until you open it again."
 }

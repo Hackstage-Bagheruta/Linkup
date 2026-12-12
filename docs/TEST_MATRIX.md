@@ -216,3 +216,19 @@ Every row below MUST pass in **Gate 1** on **both** `android/` and `ios/` agains
 - **Gate 2 Result:** `PASS / FAIL` (Timed 3-min stage rehearsal duration: `__:__`)
 - **MAP-6 Result (`F6-01`–`F6-05`):** `PASS / FAIL` (iOS: `__/5`, Android: `__/5`)
 - **Sign-Off:** QA/Interop Lead (`ania-gemini`): `[ ]` · Human Lead: `[ ]`
+
+---
+
+## 8. Background & Closed-App Notifications (`LOW-9`, `task:b491a7dd`)
+
+Offline local notification scenarios (no internet/push; `POST_NOTIFICATIONS` granted on Android 13+, `UNUserNotificationCenter` authorized on iOS). Android tested with `START_STICKY` `connectedDevice` foreground service (`"LinkUp is active offline"` persistent notification, `RECEIVE_BOOT_COMPLETED` not enabled).
+
+| Scenario | App State | Expected Behavior (`<= 30 s` nearby) | Android Result (Models) | iOS Result |
+|---|---|---|---|---|
+| **BG-01** | App in background (home screen / other app) | System notification (banner + sound) on `Messages` / `Announcements` channel; tap opens friend chat / Announcements. | | |
+| **BG-02** | App closed / swiped away from recents (iOS: system-killed, not force-quit) | Android `START_STICKY` foreground service keeps BLE alive -> notification within `<= 30 s`. iOS: best-effort via CoreBluetooth state restoration (`iOS -> iOS`); `Android -> locked iOS` requires foreground iOS relay or app reopen. | | |
+| **BG-03** | Screen locked (`keyguard` active) | Lock-screen notification appears with sender name + preview (or `"New offline message"` when Hide Preview enabled). | | |
+| **BG-04** | Active chat already open with sender | Notification suppressed (`activeChatPeerId == senderId`). | | |
+| **BG-05** | Duplicate frame (`§6.1` dedup) or own message | Notification suppressed; zero message content written to `LOG-v1` / `logcat`. | | |
+| **BG-06** | Notifications muted / Hide Preview toggled | Muted suppresses all; Hide Preview shows `"New offline message"` without leaking text. | | |
+| **BG-07** | Battery optimization prompt (Samsung / OEM) | Hint + Battery Optimization settings link accessible in app; verified `SM-S921B` (Android 17). | | |

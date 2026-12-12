@@ -1,0 +1,1286 @@
+{
+  "spec": "docs/spec/LOW-6.md",
+  "constants": {
+    "frameVersion": 1,
+    "typeBcast": 3,
+    "kindReport": 3,
+    "kindVote": 4,
+    "kindResolve": 5,
+    "selfSignedKeyId": 0,
+    "payloadVersion": 1,
+    "reportPayloadLen": 44,
+    "votePayloadLen": 44,
+    "resolvePayloadLen": 11,
+    "signatureLen": 64,
+    "maxHops": 2,
+    "resolveTtlSec": 21600,
+    "maxVoteTtlSec": 3600,
+    "bbox": {
+      "minLat": 43.945,
+      "maxLat": 43.985,
+      "minLon": 28.61,
+      "maxLon": 28.665
+    },
+    "rateLimitReports": 3,
+    "rateLimitWindowSec": 600,
+    "promptRadiusM": 50,
+    "earthRadiusM": 6371008.8,
+    "maxPendingVotes": 1024,
+    "broadcastId": "ffffffffffffffff"
+  },
+  "categories": [
+    {
+      "code": 0,
+      "id": "overcrowding",
+      "threshold": 10,
+      "ttlSec": 1800
+    },
+    {
+      "code": 1,
+      "id": "medical",
+      "threshold": 3,
+      "ttlSec": 1800
+    },
+    {
+      "code": 2,
+      "id": "fight",
+      "threshold": 3,
+      "ttlSec": 1200
+    },
+    {
+      "code": 3,
+      "id": "lost_person",
+      "threshold": 3,
+      "ttlSec": 3600
+    },
+    {
+      "code": 4,
+      "id": "fire_smoke",
+      "threshold": 3,
+      "ttlSec": 1800
+    },
+    {
+      "code": 5,
+      "id": "blocked_exit",
+      "threshold": 10,
+      "ttlSec": 3600
+    },
+    {
+      "code": 6,
+      "id": "toilets_unusable",
+      "threshold": 25,
+      "ttlSec": 10800
+    },
+    {
+      "code": 7,
+      "id": "no_water",
+      "threshold": 25,
+      "ttlSec": 10800
+    },
+    {
+      "code": 8,
+      "id": "spill_flooding",
+      "threshold": 25,
+      "ttlSec": 7200
+    },
+    {
+      "code": 9,
+      "id": "long_queue",
+      "threshold": 25,
+      "ttlSec": 1800
+    }
+  ],
+  "keys": {
+    "org_key_id_1_pk": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+    "org_key_id_1_src_id": "21fe31dfa154a261",
+    "reporter_a": {
+      "seed": "17e94fdb99ebc269e5c550ac04ac44403fc61ce7cd4fd7137a268171f9da9f84",
+      "pk": "bbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12",
+      "src_id": "976b1f341cbdd4ff"
+    },
+    "seed_rule": "seed = SHA-256(\"linkup-low6-test-\" + label); msg_id = SHA-256(\"msg-\" + label)[0..8]"
+  },
+  "frames": [
+    {
+      "id": "report_medical_main_stage",
+      "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+      "bytes": 146,
+      "expected": {
+        "ok": true,
+        "kind": "report",
+        "msgId": "bf01a55f0f3e164a",
+        "createdAt": 1797100000,
+        "ttlSec": 1800,
+        "srcId": "976b1f341cbdd4ff",
+        "hopCount": 0,
+        "category": 1,
+        "latE6": 43965850,
+        "lonE6": 28643050
+      }
+    },
+    {
+      "id": "report_relayed_hop1",
+      "frame": "010300010200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002cb2b2b2b2b2b2b2b200030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+      "bytes": 154,
+      "expected": {
+        "ok": true,
+        "kind": "report",
+        "msgId": "bf01a55f0f3e164a",
+        "createdAt": 1797100000,
+        "ttlSec": 1800,
+        "srcId": "976b1f341cbdd4ff",
+        "hopCount": 1,
+        "category": 1,
+        "latE6": 43965850,
+        "lonE6": 28643050
+      }
+    },
+    {
+      "id": "report_relayed_hop2",
+      "frame": "010300020200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002cb2b2b2b2b2b2b2b2c3c3c3c3c3c3c3c300030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+      "bytes": 162,
+      "expected": {
+        "ok": true,
+        "kind": "report",
+        "msgId": "bf01a55f0f3e164a",
+        "createdAt": 1797100000,
+        "ttlSec": 1800,
+        "srcId": "976b1f341cbdd4ff",
+        "hopCount": 2,
+        "category": 1,
+        "latE6": 43965850,
+        "lonE6": 28643050
+      }
+    },
+    {
+      "id": "vote_yes",
+      "frame": "01030000020092e69036fb61cc6c6b1d921c06cc3088cc1fa5d75757ffffffffffffffff002c00040101bf01a55f0f3e164a3795413a77b9876817f5e361df6793d143349f35dcefa0438ea6eff9c630093fe8babaa9960b3391db5dc92f644dd5f84b2c7c166bcb308c0cdd7b4a04d25a793db52067bc7fc8ba5a85c254ef1ce4faa5b86da6d052b66c846a6d15b3f6050c",
+      "bytes": 146,
+      "expected": {
+        "ok": true,
+        "kind": "vote",
+        "msgId": "92e69036fb61cc6c",
+        "createdAt": 1797100060,
+        "ttlSec": 1740,
+        "srcId": "3088cc1fa5d75757",
+        "hopCount": 0,
+        "yes": true,
+        "reportId": "bf01a55f0f3e164a"
+      }
+    },
+    {
+      "id": "vote_no",
+      "frame": "0103000002007a5be79b00f238696b1d923a06ae21633b98328e6d9fffffffffffffffff002c00040100bf01a55f0f3e164aecf8020cce156d792d5bbde3595bff6c55796db8ecd79c3b933c2d31e54287efd6aeabf341f8a4135c442ba6a4b9b105832b7e30ccbf57396d06dae375867547f14f1bfc2a127e144a11e70e0cc4dfa0380e7ef46267a7746248f3c0e9ce050d",
+      "bytes": 146,
+      "expected": {
+        "ok": true,
+        "kind": "vote",
+        "msgId": "7a5be79b00f23869",
+        "createdAt": 1797100090,
+        "ttlSec": 1710,
+        "srcId": "21633b98328e6d9f",
+        "hopCount": 0,
+        "yes": false,
+        "reportId": "bf01a55f0f3e164a"
+      }
+    },
+    {
+      "id": "resolve_by_test_org_key_1",
+      "frame": "0103000002005bc1737149c69b3e6b1d930c546021fe31dfa154a261ffffffffffffffff000b010501bf01a55f0f3e164a26ef894db94950df9a3ff429bc564e4080aafe11243857fdaef52e3c8c9067a9074f5c924ef7b5a3e4c04d97e7a62a3c16afbf9ce451094957d6330b1ecfd004",
+      "bytes": 113,
+      "expected": {
+        "ok": true,
+        "kind": "resolve",
+        "msgId": "5bc1737149c69b3e",
+        "createdAt": 1797100300,
+        "ttlSec": 21600,
+        "srcId": "21fe31dfa154a261",
+        "hopCount": 0,
+        "keyId": 1,
+        "reportId": "bf01a55f0f3e164a"
+      }
+    }
+  ],
+  "decode_errors": [
+    {
+      "id": "report_payload_byte_flipped",
+      "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00030101039edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+      "expected": {
+        "ok": false,
+        "reason": "signature"
+      }
+    },
+    {
+      "id": "report_key_id_1",
+      "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c01030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+      "expected": {
+        "ok": false,
+        "reason": "key_id"
+      }
+    },
+    {
+      "id": "report_src_id_altered",
+      "frame": "010300000200bf01a55f0f3e164a6b1d91e00708006b1f341cbdd4ffffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+      "expected": {
+        "ok": false,
+        "reason": "src_id"
+      }
+    },
+    {
+      "id": "report_src_id_all_00",
+      "frame": "010300000200bf01a55f0f3e164a6b1d91e007080000000000000000ffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+      "expected": {
+        "ok": false,
+        "reason": "src_id_reserved"
+      }
+    },
+    {
+      "id": "report_src_id_all_ff",
+      "frame": "010300000200bf01a55f0f3e164a6b1d91e00708ffffffffffffffffffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+      "expected": {
+        "ok": false,
+        "reason": "src_id_reserved"
+      }
+    },
+    {
+      "id": "vote_src_id_all_ff",
+      "frame": "01030000020092e69036fb61cc6c6b1d921c06ccffffffffffffffffffffffffffffffff002c00040101bf01a55f0f3e164a3795413a77b9876817f5e361df6793d143349f35dcefa0438ea6eff9c630093fe8babaa9960b3391db5dc92f644dd5f84b2c7c166bcb308c0cdd7b4a04d25a793db52067bc7fc8ba5a85c254ef1ce4faa5b86da6d052b66c846a6d15b3f6050c",
+      "expected": {
+        "ok": false,
+        "reason": "src_id_reserved"
+      }
+    },
+    {
+      "id": "report_unknown_kind_7",
+      "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00070101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+      "expected": {
+        "ok": false,
+        "reason": "unknown_kind"
+      }
+    },
+    {
+      "id": "report_payload_version_2",
+      "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00030201029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+      "expected": {
+        "ok": false,
+        "reason": "payload_version"
+      }
+    },
+    {
+      "id": "report_category_10",
+      "frame": "0103000002000d654fb5045092c86b1d91e00708976b1f341cbdd4ffffffffffffffffff002c0003010a029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12cac8d81a9c49a8bafae107293d00e5c113501af331caf26b986f0af70680111ce919bad23a04b61e3fbe93eaa5860fbd7324db55c315425e4913420044ad8e01",
+      "expected": {
+        "ok": false,
+        "reason": "category"
+      }
+    },
+    {
+      "id": "report_category_255",
+      "frame": "0103000002000d654fb5045092c86b1d91e00708976b1f341cbdd4ffffffffffffffffff002c000301ff029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12b342bafd37c42ab897e97717db318ba83a03c94964f0e24a1215340e8cdeb66e2ff119c04d44758c9d5ac5b7c385df3a0053d8c73e2c0a60be2401a75f086507",
+      "expected": {
+        "ok": false,
+        "reason": "category"
+      }
+    },
+    {
+      "id": "report_outside_bbox",
+      "frame": "0103000002000d654fb5045092c86b1d91e00708976b1f341cbdd4ffffffffffffffffff002c0003010102a5e630018e4ae4bbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12861ce73bff9dc15653d258f7270264478932afdd50e817f15285dc4b31bb704efc7d5569e48c0bf398339e7dedb3a9582b20291265d03d283c467a4d8f31d40e",
+      "expected": {
+        "ok": false,
+        "reason": "out_of_bounds"
+      }
+    },
+    {
+      "id": "report_wrong_ttl",
+      "frame": "0103000002000d654fb5045092c86b1d91e00e10976b1f341cbdd4ffffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee124d914a14d3a1bfa16dec76de12a7ddfda1df4a7e6979b332a93d33c13a5e70b1985bfb7db52fe3a82697a868e3a980892866309304f049d2270b53e7c3a1a60a",
+      "expected": {
+        "ok": false,
+        "reason": "ttl"
+      }
+    },
+    {
+      "id": "vote_value_2",
+      "frame": "0103000002006a3b2dd64dfee4026b1d91e002583088cc1fa5d75757ffffffffffffffff002c00040102bf01a55f0f3e164a3795413a77b9876817f5e361df6793d143349f35dcefa0438ea6eff9c630093fc56a213b936450a3b9bcddaa02bb5c9a2cec243c8a27c15c5c358140cfd68b0a145072087c5744c4af0355c0d23a8f299df06deb9ba00cca5fc1d871684b9d06",
+      "expected": {
+        "ok": false,
+        "reason": "vote_value"
+      }
+    },
+    {
+      "id": "vote_ttl_over_1h",
+      "frame": "010300000200fac2e0d5ccadd34d6b1d91e00e113088cc1fa5d75757ffffffffffffffff002c00040101bf01a55f0f3e164a3795413a77b9876817f5e361df6793d143349f35dcefa0438ea6eff9c630093fcb9740742788c0b7810c1624230ded258b0f6be1f5e2888d38e5c523f689a6d3423c0d19c4a5ee922cc7da2ad6eddec18bdf3dfdd649c5b40a28a1019a385d09",
+      "expected": {
+        "ok": false,
+        "reason": "ttl"
+      }
+    },
+    {
+      "id": "resolve_unknown_key_2",
+      "frame": "0103000002005bc1737149c69b3e6b1d930c546021fe31dfa154a261ffffffffffffffff000b020501bf01a55f0f3e164a26ef894db94950df9a3ff429bc564e4080aafe11243857fdaef52e3c8c9067a9074f5c924ef7b5a3e4c04d97e7a62a3c16afbf9ce451094957d6330b1ecfd004",
+      "expected": {
+        "ok": false,
+        "reason": "unknown_key"
+      }
+    },
+    {
+      "id": "resolve_self_signed_key_0",
+      "frame": "0103000002005bc1737149c69b3e6b1d930c546021fe31dfa154a261ffffffffffffffff000b000501bf01a55f0f3e164a26ef894db94950df9a3ff429bc564e4080aafe11243857fdaef52e3c8c9067a9074f5c924ef7b5a3e4c04d97e7a62a3c16afbf9ce451094957d6330b1ecfd004",
+      "expected": {
+        "ok": false,
+        "reason": "unknown_key"
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "medical_escalates_at_3_yes",
+      "report_id": "bf01a55f0f3e164a",
+      "steps": [
+        {
+          "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+          "now": 1797100000,
+          "expected": {
+            "result": "accepted",
+            "state": {
+              "yes": 0,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200444ec2350c99dd0e6b1d91ea0258cfb2f093fe6839f4ffffffffffffffff002c00040101bf01a55f0f3e164ab507aa07f23356bde70cc120786bb674316ba65e351a88218d9332c25c341ca3b6c7a78e1c21b8fbcd7120343823fff20bc0fa21dedeeb665ccc8e371cf5bb6cfb92ab8b2c4248e3250366c18fd24c2489e5d3d2f3bdedc806c26f039c74610e",
+          "now": 1797100010,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 1,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "0103000002000055cdeedb583a0d6b1d91f40258a63b5be3a3aa7a79ffffffffffffffff002c00040101bf01a55f0f3e164a8fa7514a4284da9fd4e0fd407c57b04cb2c827b628ddfa088e3d881753e1add99bc7586e652b1b30195fe19ab0579c3c28a80eaf49efef98c1c59c2e3e3445ade5d0730f90bec641f57302884af00de4019523f65180bb2fd019f423a9d75501",
+          "now": 1797100020,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 2,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200fb2a455b8810da316b1d91fe0258c98cc26332482ab6ffffffffffffffff002c00040101bf01a55f0f3e164aa5310629c7eb1d8b9c5c578dd62a93dad888e41699977b3dd85f246aa1092892518cbbfb8d33cc16839fb98fe1dbc743b20ec31f8ed84e66cf92d78b211acea992007f42f688ac8b822cd37550930da0d4f557d590fbdd911631d6dac5b71a0a",
+          "now": 1797100030,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 3,
+              "no": 0,
+              "status": "escalated"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "long_queue_needs_25_yes",
+      "report_id": "3c84937cd0b1d28a",
+      "steps": [
+        {
+          "frame": "0103000002003c84937cd0b1d28a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00030109029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12035790fd5150747a2d6acb3677daf2b8f9a2460c5a2e4e19903f3891e50c53b21ca35522173944b78e1f0746e00c05a6c5cd90189ba7134608885d8a7678130e",
+          "now": 1797100000,
+          "expected": {
+            "result": "accepted",
+            "state": {
+              "yes": 0,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "0103000002003e0f35f02d86c58c6b1d91ea0258c4a924fdbf1d1698ffffffffffffffff002c000401013c84937cd0b1d28ac7a8f9d0f79b003ca530a14cdc6ea2d2211349a968d12d7ff52afdaa10a4ea9ebd8328ffe8400ec929a3d01557f761543e7ffd4d1d8273a81dc426dd6bba9442ae10ed7081684d41fcd7ed2204efad522fefb228b50cfad672526cbd6c6aa700",
+          "now": 1797100010,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 1,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "0103000002007b6318998cfe15986b1d91eb02582d6899a38c78dd46ffffffffffffffff002c000401013c84937cd0b1d28a27b302e9cff6d2fbd614c53dc5fd577aabd9e762bc6d74e7e9f140ff6f2591fcddd2263121bd0a346c7d28ab7688f148ece78e88ca48e0fcb808a5b652baffe19248dfc091d87cea51ed3f88b577876efb57ced88016fede2570795c64b60c02",
+          "now": 1797100011,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 2,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200f5e66b489e7e87796b1d91ec0258e975c1d1ca576925ffffffffffffffff002c000401013c84937cd0b1d28a8ac8054428bceb4f563e23b46e07b5793ec48cfc06ae2ec1973470816315b923e9ebcf1d7d3a36ac047c9cafeb944e61466416f57d2484aa7b673cb460e750fd6cdfe84cc952564e781d1603eeaf07a40d5b4ad7a7e45254f0e02054d582ab0c",
+          "now": 1797100012,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 3,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "0103000002004f29a4c4db90002d6b1d91ed02589536f9321acc2b51ffffffffffffffff002c000401013c84937cd0b1d28a751802249e678e930ae712dc0f4e14b0534a05eb008d304da7e4017f75fbc3ef781b276dae677e207940204f626c21f757c43f17ac22fc625ff38c616b790bcd3343ff945ce7df8d7d4a6ffbe79dd076cc62b6c300579cc4de04c05bd85f3008",
+          "now": 1797100013,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 4,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "0103000002009a1d19bb763538186b1d91ee02587ba945d0bd13c4feffffffffffffffff002c000401013c84937cd0b1d28a8b90ff26ed5ed14c551a7e789859815322c441bdbe99269bdd9e3c50dbbee18c8e9f9bee7bd0d9b648fdd3e3eda32a597cae6bc115a07031f55a32370b6e5f444af1c58e23eae1f72e51a44cf881d1c068c1b50d4df9ddd258346b0f4004ef0e",
+          "now": 1797100014,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 5,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "01030000020057ecf0f880952ee76b1d91ef025818ac584089f970b8ffffffffffffffff002c000401013c84937cd0b1d28a7ec83f6f6f86a111ef1893e052ae1b00c233143251a263be0c0488a3fc7c3b927a5e889e88b88d69f1f8c07af1dd9d7504464a0fff97f08388efdd1ddcf9cff81ea5e323f810ff56f081a7c2a171eeff79260c1c029e769a1627c8fc1997450b",
+          "now": 1797100015,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 6,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "01030000020072860de8d1eaca696b1d91f00258b631eb29b2209395ffffffffffffffff002c000401013c84937cd0b1d28aaf2074474042b1844dda2e4a2c263576bde36f4ad6b47e8c3fa2a2ad814aef4fa5b62ca0f2f3296c35695fbbd7314d7c0487cb36cd683184e62aff40d3766afd5237a286522f947ebd0bc29d00402d66995fa8e66c7edceb62439eb610f4a000",
+          "now": 1797100016,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 7,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200698db8e3499e7b6f6b1d91f1025873440710266c40bbffffffffffffffff002c000401013c84937cd0b1d28ae2fc6460193b28f971df660b7e3ebfa6ecdd96ae0e0c05315cea805d45d94dedcd78e521e0e050435ebdec3d350e967fe38d37bd61afb130aa742ce69764e2cd02632f646a0de3b3ca2d3ac79ac65a7ec0cf03f12b2063eb60bf798151020907",
+          "now": 1797100017,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 8,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200d7d4ffb2a81a3f0f6b1d91f2025818687380c7b82970ffffffffffffffff002c000401013c84937cd0b1d28a41525d160aeb30cf80e0bce02ab3ff3818226118d9b9fa9fb9b20313ffbdd9a78063729e569870beb09c0a7a2d4c775a01a0968c5b375f3917b56c2a1e859ba46f6762d9dbd8d63b7a31701d9824929a9886c7f6681326d061d46d011be23502",
+          "now": 1797100018,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 9,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200db3e9127028020c86b1d91f30258aa1f6e43a93aacefffffffffffffffff002c000401013c84937cd0b1d28a8b9b96468b41ae76df426e04dd72aa6a9477328595b13ae2bfbfe594550b1048620e1f94c2c1d898acb873b0c9e5a7b8330f595234166a0dc08f8378c65ad0a4d93ecaf6d760cd419d4b24addc65d4f8bdc4ccdc22693e874f782a247ea28208",
+          "now": 1797100019,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 10,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "0103000002008b075ed9ef7bea6e6b1d91f40258a9295128ebd1b0b6ffffffffffffffff002c000401013c84937cd0b1d28a36f2a55cf1b1030b417bdc95a0aa8ce9f21ad9a7af5e599f1a5968f07a5407e2dac0ff7cc35e994b9d997a4ac499250383af0d03a4ba4aea18adeae5fb3dff8fde624c13d80940c84be2b965b323a955d07622e884135ede7cbf3804f6a01701",
+          "now": 1797100020,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 11,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200bb260c71bde9c29f6b1d91f50258a55083790bf6d920ffffffffffffffff002c000401013c84937cd0b1d28ab29e06e2da938f2b5a7e138334aae4242ddafe29a9953250eaeebc190ee5383028955456639f3b2b939cfd7c98f11dc2a851ecd42212408bb7427dcb6ce33f810e2ed660cbe1d98d930366f4e58d287db315274ccd5dd49b77b80348683ba502",
+          "now": 1797100021,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 12,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200eb014886839e26486b1d91f602587f846709b3c4d937ffffffffffffffff002c000401013c84937cd0b1d28a623a70020bc30123731da8245e657fcbcc7f689b44db6e885045585aa6877d322d40cd72505ba574d0e60df35cd7f155ba0008f3140fd123394796b73e6eee9c969879ef64aca350f039bbde1129b22eca4dd8cd506d83605ddd08364972410e",
+          "now": 1797100022,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 13,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200a1a83cb64c28f9866b1d91f702587b47db3f58a6e795ffffffffffffffff002c000401013c84937cd0b1d28a0c8cb9b8e39b87fa5cf90ccebf91c04290ce566a2fe1186947c2c26b644804170d0be60c5a3fdd6366418431c98befe1557c228814039b5a34aff3a2e3571fc6950bb475251904702d1437e55b2198aa635a2c9ba510fc99bfbd9d52eead6909",
+          "now": 1797100023,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 14,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200e86c90930d863c716b1d91f802585a46393efc7f470dffffffffffffffff002c000401013c84937cd0b1d28a61db082b7d5a7956eae4bcfd003bf840a9ee309dda4aee4a30664c993de5c66ced115437808bbf23ee4a33cdb25da0b1f7b4ff59ab8d345e0091bf2f1bb81bee782380ab9c53eff2512d1c4ecf56fcd60ae25b908f3da87ec1158f5c0a3c1903",
+          "now": 1797100024,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 15,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "0103000002006cabf3369ffcc4ad6b1d91f9025862ea7e7ae541a30cffffffffffffffff002c000401013c84937cd0b1d28ac0157415f049d2924fccf2230d6fe5aefad771138bca7f6a7eb2061e20b1a9ba8c822828d30b08f6b719472194fb856914ad83b4a8b3bf7832558614ed350c1adfd765f9211483a328afaccb0ac0835af0e106784d9a4081dc63ee8efa175d07",
+          "now": 1797100025,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 16,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200c7f8e7246faee5956b1d91fa0258824842cde4703443ffffffffffffffff002c000401013c84937cd0b1d28a40d785ed41f2ae0aed75086bfe51de53f935054f417cebcf268020a9b59704414ab0aae1cb3e67fa52d43d27378df8e520b8bcf3f38cfc5d0d6fc7d3bdf87e3337171c9f6ab9f2fef3dddd14b69d6b5494dab669857b3d9aa04364c1a0aafd08",
+          "now": 1797100026,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 17,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200f1bf6ac0c1f710486b1d91fb0258f5cd387efd9c5ab2ffffffffffffffff002c000401013c84937cd0b1d28a9e8d5c078623d078367f4cd72060e9762e4eee761b1bfe697b0107f18e89a5d77a6cda68fb651d771a4ced948d09dc164f1e78398c9d587ffa3f33856af999d049916b02a9f95b4b3f99f8487fd09c21e7de0143bba0bfa012c0fca691cae70d",
+          "now": 1797100027,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 18,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "01030000020052115e569684b92f6b1d91fc0258718fd4270711575fffffffffffffffff002c000401013c84937cd0b1d28aadaaf0e2611555600c87835e3fa313c95d551943339ab98409f5c86df9105efe14544d2fdd41372a4f677201f432050a4746f670219d00ee1e32468dd337a9098b6b57bc1d13e1aa0e6bef83909fa64d769ee51be40b4e5b7e74acf36a388c0f",
+          "now": 1797100028,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 19,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "0103000002008e4bdf2a00c15c396b1d91fd02588b192786bb98c335ffffffffffffffff002c000401013c84937cd0b1d28a2c56c64ff3897b7c02021bd455e3177a50727b852a9318adaf8e9ae5606feb10ab8beae09bed775c9313f6d33104336d836f24e69a917b8e34c66842393d71519289a5c5b3cabd2394d401f52469193613ae050f8a729d69e3505238cf40c201",
+          "now": 1797100029,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 20,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200ad7cab925129ae936b1d91fe0258a79ec9f7d6258bdaffffffffffffffff002c000401013c84937cd0b1d28a4874463c94d0d2323b4b7005ba39720950d3e7c1a728319b88c076152d628dc8693a1f814f91464333331f669370413bb6aaa1daba7578883e57ca46cfc1960ae72f4f51bdfcdc62d1e0186ee0f57f403bef14e44ee88641a778859bdf5a0f0f",
+          "now": 1797100030,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 21,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "01030000020096244142410571d76b1d91ff0258f0655b363746ae2affffffffffffffff002c000401013c84937cd0b1d28afad1fb7268fe00992dbe3f920b3c021817c566b5ce0b49dd565faea0c651ff1726b84402551d6193e8477b5ba8c767af73cafdd7f57a39e6f49cf7c61b425a145663ed1c0d7b0990c8f875100d4bc5b98bf480c64acf9617e15d6b4e7293ba0f",
+          "now": 1797100031,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 22,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200e8de8a8c97bb86a86b1d920002585f50f8ca2bf8ea46ffffffffffffffff002c000401013c84937cd0b1d28a452aa246af514f5d916cd3731610b199e4b904c5ac4c01acaa235d94813041e059286c14f72eb27505f5c9db9b42ad820f32be0c8a461371092d6ef05f5bf6b10ad26d971698fb8df428bee39b5e985498b5cae8be3e067015e1f86f791e2209",
+          "now": 1797100032,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 23,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "0103000002000088ff9dcb7be56b6b1d92010258bb7b4531ca306c86ffffffffffffffff002c000401013c84937cd0b1d28af5540ecd249aad0b5b71f37f2f9a3abb2e1a6915b8246eebc5769115cc62732d7c7a46909e27cc7fa16515e455c1478d8dde38a28a33d84646fb320d857fa42b10eae18f46f5f59c7f1df500f3f2d48878cbb35ac70348a9a64185d286ad380f",
+          "now": 1797100033,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 24,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "01030000020064efaa6628d139756b1d920202589444381627863da3ffffffffffffffff002c000401013c84937cd0b1d28a1f7c2791f7d96d6c4aaaea76d5f2ecfc5f3a55cc07cefb6043de64ff9739969cbce50f540ad9137d9d9f9a9785998c2028e0037b8cd051c57bba40730d54739d933d233bf54f6a733037d592ea5ab6005e4acdbeb9d387a7cce5eda339a6b90f",
+          "now": 1797100034,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 25,
+              "no": 0,
+              "status": "escalated"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "duplicate_voter_and_own_vote_ignored",
+      "report_id": "bf01a55f0f3e164a",
+      "steps": [
+        {
+          "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+          "now": 1797100000,
+          "expected": {
+            "result": "accepted",
+            "state": {
+              "yes": 0,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200444ec2350c99dd0e6b1d91ea0258cfb2f093fe6839f4ffffffffffffffff002c00040101bf01a55f0f3e164ab507aa07f23356bde70cc120786bb674316ba65e351a88218d9332c25c341ca3b6c7a78e1c21b8fbcd7120343823fff20bc0fa21dedeeb665ccc8e371cf5bb6cfb92ab8b2c4248e3250366c18fd24c2489e5d3d2f3bdedc806c26f039c74610e",
+          "now": 1797100010,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 1,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200555f00f4121c3a626b1d91f40258cfb2f093fe6839f4ffffffffffffffff002c00040100bf01a55f0f3e164ab507aa07f23356bde70cc120786bb674316ba65e351a88218d9332c25c341ca3deab843bab0e57b63933ca199d41b7414e4e5e7c2a93cdcf3540d947312ae980b6591ae454e2b132100a67eddb99fb7845578339465389cb8a0d4d14ab77eb04",
+          "now": 1797100020,
+          "expected": {
+            "result": "duplicate_voter",
+            "state": {
+              "yes": 1,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200703870be7f3cac906b1d91fe0258976b1f341cbdd4ffffffffffffffffff002c00040101bf01a55f0f3e164abbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12d4ba2fb76316e8f9a6d682213fed4cd0cc5c3bf30be7526fd2410d8916a068ddcb7f1e41514f8426eff48555ec405ceeb5e41af2cc38f39a23de9861523ddc09",
+          "now": 1797100030,
+          "expected": {
+            "result": "own_report",
+            "state": {
+              "yes": 1,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "expires_when_no_exceeds_yes_plus_reporter",
+      "report_id": "bf01a55f0f3e164a",
+      "steps": [
+        {
+          "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+          "now": 1797100000,
+          "expected": {
+            "result": "accepted",
+            "state": {
+              "yes": 0,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200444ec2350c99dd0e6b1d91ea0258cfb2f093fe6839f4ffffffffffffffff002c00040100bf01a55f0f3e164ab507aa07f23356bde70cc120786bb674316ba65e351a88218d9332c25c341ca358a337a45b54ba47d2d92d4d6e18759805c4ec0212abed3ee33fcab894d6a63988e6e32040ef0a03ef22afb4ba5bb8a3b6bf5154b8165eeea42e8315c1397401",
+          "now": 1797100010,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 0,
+              "no": 1,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "0103000002000055cdeedb583a0d6b1d91f40258a63b5be3a3aa7a79ffffffffffffffff002c00040101bf01a55f0f3e164a8fa7514a4284da9fd4e0fd407c57b04cb2c827b628ddfa088e3d881753e1add99bc7586e652b1b30195fe19ab0579c3c28a80eaf49efef98c1c59c2e3e3445ade5d0730f90bec641f57302884af00de4019523f65180bb2fd019f423a9d75501",
+          "now": 1797100020,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 1,
+              "no": 1,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200fb2a455b8810da316b1d91fe0258c98cc26332482ab6ffffffffffffffff002c00040100bf01a55f0f3e164aa5310629c7eb1d8b9c5c578dd62a93dad888e41699977b3dd85f246aa1092892e6f9456dd16ca0e8f8ff004e6b23cb86f01a44ebbcf4d7b38580b253c326fd1cc1d4f7da5d8d07789a40085ac72d82bda7f3ad2479ede1827857323a76e04e07",
+          "now": 1797100030,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 1,
+              "no": 2,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300000200e85808ff748f83226b1d92080258567efc9bc73dcf64ffffffffffffffff002c00040100bf01a55f0f3e164a6a3545cfa75bf172ba3e25fd7de5225e8b1e7ebd59ff272a2d82982f974a8da010d411a87ac3480a6737d90961ff59d2294ce093cfc70429f5f4a79a05876f57b761cd26d6b24282644493957fe8e6a2529df69d66bc07dca9b73acd70203505",
+          "now": 1797100040,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 1,
+              "no": 3,
+              "status": "expired"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "expires_after_category_ttl",
+      "report_id": "bf01a55f0f3e164a",
+      "steps": [
+        {
+          "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+          "now": 1797100000,
+          "expected": {
+            "result": "accepted",
+            "state": {
+              "yes": 0,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "0103000002007e4c057455aa8bf66b1d98e70001cfb2f093fe6839f4ffffffffffffffff002c00040101bf01a55f0f3e164ab507aa07f23356bde70cc120786bb674316ba65e351a88218d9332c25c341ca36545b7155fa8153e45e83eb3335ac672c7637250e42d74c6413896ab6645b26d37fbd86b174fb44f6ff1d5571a6b0471dd1604e132c66d2fccdc60cd7d7e3505",
+          "now": 1797101799,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 1,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "01030000020051fe7d2421df32146b1d98e70001a63b5be3a3aa7a79ffffffffffffffff002c00040101bf01a55f0f3e164a8fa7514a4284da9fd4e0fd407c57b04cb2c827b628ddfa088e3d881753e1add98230cf3de7f345233b5882c0881e7e054df6ef5dc06b6af422cc31f47ad187eb69185ceabd0c61228558115bfa56868094142bc2e3a0f8d1125d565c43ae180e",
+          "now": 1797101800,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 2,
+              "no": 0,
+              "status": "expired"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "vote_before_report_is_buffered",
+      "report_id": "bf01a55f0f3e164a",
+      "steps": [
+        {
+          "frame": "010300000200ae63dbebda9345f26b1d91e50258cfb2f093fe6839f4ffffffffffffffff002c00040101bf01a55f0f3e164ab507aa07f23356bde70cc120786bb674316ba65e351a88218d9332c25c341ca34c44d272c5278bec0ec088f904c11a712fe2e00d5e3fc8e423c152d1c1eeed962d75fe7c9d8c8da02021892108626bbf62df78dc2f2d96ed6c5b627703dd920c",
+          "now": 1797100005,
+          "expected": {
+            "result": "pending",
+            "state": null
+          }
+        },
+        {
+          "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+          "now": 1797100006,
+          "expected": {
+            "result": "accepted",
+            "state": {
+              "yes": 1,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "resolved_by_organizer",
+      "report_id": "bf01a55f0f3e164a",
+      "steps": [
+        {
+          "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+          "now": 1797100000,
+          "expected": {
+            "result": "accepted",
+            "state": {
+              "yes": 0,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "0103000002005bc1737149c69b3e6b1d930c546021fe31dfa154a261ffffffffffffffff000b010501bf01a55f0f3e164a26ef894db94950df9a3ff429bc564e4080aafe11243857fdaef52e3c8c9067a9074f5c924ef7b5a3e4c04d97e7a62a3c16afbf9ce451094957d6330b1ecfd004",
+          "now": 1797100300,
+          "expected": {
+            "result": "resolved",
+            "state": {
+              "yes": 0,
+              "no": 0,
+              "status": "resolved"
+            }
+          }
+        },
+        {
+          "frame": "010300000200354b734971cc53116b1d93160258cfb2f093fe6839f4ffffffffffffffff002c00040101bf01a55f0f3e164ab507aa07f23356bde70cc120786bb674316ba65e351a88218d9332c25c341ca3f47279ee5a08cfe0b3e9c32fb47023ea2714f4308191b7df4b80083b5240f14413f57a4bbad4c12622716bef18c084b111fd61c05645b3ad8eaa9d994e579708",
+          "now": 1797100310,
+          "expected": {
+            "result": "counted",
+            "state": {
+              "yes": 1,
+              "no": 0,
+              "status": "resolved"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rate_limit_3_reports_per_10_min",
+      "report_id": "f7f090710e5f4034",
+      "steps": [
+        {
+          "frame": "010300000200d6478011c4f74ca96b1d91e01c20976b1f341cbdd4ffffffffffffffffff002c00030108029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee1211e708f40292c0c525e86abb7cd58203cfec69129c9afdf8c92e6b63b9b51750ccb11b83781839a94b011351cd1eacfbe8a873789072c3e5b3d6e85b518b7b06",
+          "now": 1797100000,
+          "expected": {
+            "result": "accepted",
+            "state": null
+          }
+        },
+        {
+          "frame": "01030000020045e5ff9a6b8fc3f16b1d92441c20976b1f341cbdd4ffffffffffffffffff002c00030108029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12f54b047a4cdb826c355951d5c8562d7806f5cc99eac6e6c36d088905ddd79ce1113fc6846179bd1ec117e3c2114a8e90c477227e9d9dfe30a9b77c754e1eea09",
+          "now": 1797100100,
+          "expected": {
+            "result": "accepted",
+            "state": null
+          }
+        },
+        {
+          "frame": "0103000002008e66f46590a341646b1d92a81c20976b1f341cbdd4ffffffffffffffffff002c00030108029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee122c8f0a65b46888607921e5b70dda2b495e18c30dc9175c8f7420a6c348d406ac2828e150024d092f3383494335799dad32c43198ce911554ee31ceb35350350f",
+          "now": 1797100200,
+          "expected": {
+            "result": "accepted",
+            "state": null
+          }
+        },
+        {
+          "frame": "010300000200f7f090710e5f40346b1d930c1c20976b1f341cbdd4ffffffffffffffffff002c00030108029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12a73a9040207a25a873fe6c3bef5f0ce45365b530cb503790c7ec6dec9ff058b439e7f1c8a8f654e2d89eb03319a3f8b8d2a7b5a0c5dedd950a3483b6f01e2d0c",
+          "now": 1797100300,
+          "expected": {
+            "result": "rate_limited",
+            "state": null
+          }
+        },
+        {
+          "frame": "01030000020001898166a9a043a36b1d94381c20976b1f341cbdd4ffffffffffffffffff002c00030108029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee121f54d4d7dff4af850ecce679ceee150353f4d913aa5a4a783fd297713122c0dcf7388500dab3fcdba261ac93122098a84b881e4838ff7645981792bd9234c901",
+          "now": 1797100600,
+          "expected": {
+            "result": "accepted",
+            "state": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "rate_limit_symmetric_out_of_order",
+      "report_id": "19bc2b9b5f991422",
+      "steps": [
+        {
+          "frame": "01030000020051f9460833fdbf526b1d930c1c20976b1f341cbdd4ffffffffffffffffff002c00030108029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee124bab25df50d0e47d17d2aa2f8885f0c9341705514b65db1d7d9602ed47fba3a79481e5d96bcd8d16f0aca0286382bdce365bf8ae1fb2799550c831b1675d250b",
+          "now": 1797100300,
+          "expected": {
+            "result": "accepted",
+            "state": null
+          }
+        },
+        {
+          "frame": "01030000020024dbc45730e5de0f6b1d92a81c20976b1f341cbdd4ffffffffffffffffff002c00030108029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee1267d3fec34db4a205c6bfdeca4e5281f3c1295e2cac19ff3b753b2c574396d5ed01804bbaba8f9107f651930944a80f58d7af8a878d8e5a9417840bdb8eddd50a",
+          "now": 1797100300,
+          "expected": {
+            "result": "accepted",
+            "state": null
+          }
+        },
+        {
+          "frame": "010300000200dc25bdd0cdc098aa6b1d92441c20976b1f341cbdd4ffffffffffffffffff002c00030108029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee126d16a4fad64829679bc24d44e0708276ec5c505e31cfe615c2e3bc748ab85f8b936d3c4e95f7e85d968774ba8d1b9478b9a46aa3ba79c5ebbbb71e01c1f5df0d",
+          "now": 1797100300,
+          "expected": {
+            "result": "accepted",
+            "state": null
+          }
+        },
+        {
+          "frame": "01030000020019bc2b9b5f9914226b1d91e01c20976b1f341cbdd4ffffffffffffffffff002c00030108029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12193f7533b3b1d3380d755cc4009b6c8193763f5fe68331ee98d135191b3228d6cf0c644110263b428eb65614e718e7f56ad86a83d534b6bd879e993ae8087003",
+          "now": 1797100300,
+          "expected": {
+            "result": "rate_limited",
+            "state": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "duplicate_report_ignored",
+      "report_id": "bf01a55f0f3e164a",
+      "steps": [
+        {
+          "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+          "now": 1797100000,
+          "expected": {
+            "result": "accepted",
+            "state": {
+              "yes": 0,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        },
+        {
+          "frame": "010300010200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002cb2b2b2b2b2b2b2b200030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+          "now": 1797100001,
+          "expected": {
+            "result": "duplicate",
+            "state": {
+              "yes": 0,
+              "no": 0,
+              "status": "active"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "prompt": [
+    {
+      "id": "within_49m",
+      "user": {
+        "lat": 43.966290666979155,
+        "lon": 28.64305
+      },
+      "report": {
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "input": {
+        "status": "active",
+        "distance": 49,
+        "isOwnReport": false,
+        "alreadyVoted": false,
+        "alreadyPrompted": false
+      },
+      "expected": true
+    },
+    {
+      "id": "at_51m",
+      "user": {
+        "lat": 43.96630865338646,
+        "lon": 28.64305
+      },
+      "report": {
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "input": {
+        "status": "active",
+        "distance": 51,
+        "isOwnReport": false,
+        "alreadyVoted": false,
+        "alreadyPrompted": false
+      },
+      "expected": false
+    },
+    {
+      "id": "own_report",
+      "user": {
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "report": {
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "input": {
+        "status": "active",
+        "distance": 0,
+        "isOwnReport": true,
+        "alreadyVoted": false,
+        "alreadyPrompted": false
+      },
+      "expected": false
+    },
+    {
+      "id": "already_voted",
+      "user": {
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "report": {
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "input": {
+        "status": "active",
+        "distance": 0,
+        "isOwnReport": false,
+        "alreadyVoted": true,
+        "alreadyPrompted": false
+      },
+      "expected": false
+    },
+    {
+      "id": "already_prompted",
+      "user": {
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "report": {
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "input": {
+        "status": "active",
+        "distance": 0,
+        "isOwnReport": false,
+        "alreadyVoted": false,
+        "alreadyPrompted": true
+      },
+      "expected": false
+    },
+    {
+      "id": "escalated_still_prompts",
+      "user": {
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "report": {
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "input": {
+        "status": "escalated",
+        "distance": 0,
+        "isOwnReport": false,
+        "alreadyVoted": false,
+        "alreadyPrompted": false
+      },
+      "expected": true
+    },
+    {
+      "id": "resolved_never",
+      "user": {
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "report": {
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "input": {
+        "status": "resolved",
+        "distance": 0,
+        "isOwnReport": false,
+        "alreadyVoted": false,
+        "alreadyPrompted": false
+      },
+      "expected": false
+    },
+    {
+      "id": "expired_never",
+      "user": {
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "report": {
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "input": {
+        "status": "expired",
+        "distance": 0,
+        "isOwnReport": false,
+        "alreadyVoted": false,
+        "alreadyPrompted": false
+      },
+      "expected": false
+    }
+  ],
+  "rate_limit": [
+    {
+      "id": "none_sent",
+      "own_report_times": [],
+      "now": 1797100000,
+      "expected": true
+    },
+    {
+      "id": "two_in_window",
+      "own_report_times": [
+        1797099500,
+        1797099900
+      ],
+      "now": 1797100000,
+      "expected": true
+    },
+    {
+      "id": "three_in_window",
+      "own_report_times": [
+        1797099500,
+        1797099700,
+        1797099999
+      ],
+      "now": 1797100000,
+      "expected": false
+    },
+    {
+      "id": "oldest_left_window",
+      "own_report_times": [
+        1797099400,
+        1797099700,
+        1797099999
+      ],
+      "now": 1797100000,
+      "expected": true
+    },
+    {
+      "id": "symmetric_future_times_count",
+      "own_report_times": [
+        1797100010,
+        1797100020,
+        1797100599
+      ],
+      "now": 1797100000,
+      "expected": false
+    }
+  ],
+  "server": {
+    "post_frame_request": {
+      "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d"
+    },
+    "post_frame_response": {
+      "accepted": true,
+      "msg_id": "bf01a55f0f3e164a"
+    },
+    "get_active_request": {
+      "since": 1797100000
+    },
+    "get_active_response": {
+      "server_time": 1797100120,
+      "reports": [
+        {
+          "report_id": "bf01a55f0f3e164a",
+          "category": 1,
+          "lat": "43.965850",
+          "lon": "28.643050",
+          "created_at": 1797100000,
+          "expires_at": 1797101800,
+          "yes": 1,
+          "no": 1,
+          "status": "active"
+        }
+      ],
+      "frames": [
+        "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+        "01030000020092e69036fb61cc6c6b1d921c06cc3088cc1fa5d75757ffffffffffffffff002c00040101bf01a55f0f3e164a3795413a77b9876817f5e361df6793d143349f35dcefa0438ea6eff9c630093fe8babaa9960b3391db5dc92f644dd5f84b2c7c166bcb308c0cdd7b4a04d25a793db52067bc7fc8ba5a85c254ef1ce4faa5b86da6d052b66c846a6d15b3f6050c",
+        "0103000002007a5be79b00f238696b1d923a06ae21633b98328e6d9fffffffffffffffff002c00040100bf01a55f0f3e164aecf8020cce156d792d5bbde3595bff6c55796db8ecd79c3b933c2d31e54287efd6aeabf341f8a4135c442ba6a4b9b105832b7e30ccbf57396d06dae375867547f14f1bfc2a127e144a11e70e0cc4dfa0380e7ef46267a7746248f3c0e9ce050d"
+      ]
+    }
+  }
+}

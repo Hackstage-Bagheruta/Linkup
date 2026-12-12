@@ -14,6 +14,7 @@ import org.linkup.app.signal.CompassMath
 class CompassSensorTracker(
     context: Context,
     private val onHeadingChanged: (headingDeg: Double) -> Unit,
+    private val onSensorAccuracyChanged: (sensorAccuracy: Int) -> Unit = {},
 ) : SensorEventListener {
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val rotationSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
@@ -65,7 +66,12 @@ class CompassSensorTracker(
         }
     }
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+        // RADAR-1: the radar cone widens when the compass is less accurate.
+        when (sensor?.type) {
+            Sensor.TYPE_ROTATION_VECTOR, Sensor.TYPE_MAGNETIC_FIELD -> onSensorAccuracyChanged(accuracy)
+        }
+    }
 
     private fun computeFromAccelMag(): Double? {
         val a = lastAccel ?: return null

@@ -52,6 +52,7 @@ interface RelayEventListener {
     fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean = false) {}
     fun onBroadcastVerifyResult(frame: LinkUpFrame, ok: Boolean, keyId: Int, reason: DropReason? = null) {}
     fun onBroadcastDelivered(frame: LinkUpFrame, key: OrganizerKey, stageUpdate: StageUpdate?) {}
+    fun onReportFrameDelivered(frame: LinkUpFrame) {}
     fun onFrameQueued(frame: LinkUpFrame, isOriginated: Boolean) {}
 }
 
@@ -151,6 +152,7 @@ class RelayEngine(
         val maxBody = when (kind) {
             BcastKind.ALERT -> BleSpec.BCAST_ALERT_BODY_MAX
             BcastKind.STAGE_UPDATE -> BleSpec.BCAST_STAGE_JSON_MAX
+            else -> throw IllegalArgumentException("Use enqueueSignedBroadcast for $kind")
         }
         require(bodyBytes.size in 1..maxBody) { "BCAST body must be 1..$maxBody bytes" }
 
@@ -184,10 +186,23 @@ class RelayEngine(
     }
 
     /**
+     * Enqueues a pre-signed BCAST frame (e.g. LOW-6 REPORT/VOTE/RESOLVE) for BLE broadcast relay.
+     */
+    @Synchronized
+    fun enqueueSignedBroadcast(signed: LinkUpFrame): LinkUpFrame {
+        require(signed.type == FrameType.BCAST && signed.signature != null) {
+            "Expected signed BCAST frame"
+        }
+        insertSeenLocked(signed.msgId, signed.expiresAt + BleSpec.CLOCK_SKEW_SEC)
+        enqueueLocked(signed, isOriginated = true)
+        return signed
+    }
+
+    /**
      * Exact §6.1 receive pipeline on raw reassembled bytes.
      */
     @Synchronized
-    fun onReceiveRaw(rawFrame: ByteArray, nowSec: Long = clockSec()): ReceiveOutcome {
+    fun onReceiveRaw(rawFrame: ByteArray, nowSec: Long = clockSec(), locallyFetched: Boolean = false): ReceiveOutcome {
         // Step 1: Validate header and lengths (§5)
         val frame = when (val decoded = FrameCodec.decode(rawFrame)) {
             is FrameDecodeResult.Ok -> decoded.frame
@@ -198,7 +213,8 @@ class RelayEngine(
         if (nowSec > frame.expiresAt) {
             return ReceiveOutcome.Drop(DropReason.EXPIRED)
         }
-        if (frame.createdAt > nowSec + BleSpec.CLOCK_SKEW_SEC) {
+        val allowedSkew = if (frame.bcastKind == BcastKind.HEATMAP) 60L else BleSpec.CLOCK_SKEW_SEC
+        if (frame.createdAt > nowSec + allowedSkew) {
             return ReceiveOutcome.Drop(DropReason.CLOCK_SKEW)
         }
 
@@ -256,20 +272,25 @@ class RelayEngine(
                     }
                 }
                 FrameType.BCAST -> {
-                    if (frame.bcastKind == BcastKind.STAGE_UPDATE) {
-                        val body = frame.bcastBodyText
-                        if (body != null) {
-                            val parsed = StageUpdateParser.parse(body, frame.createdAt)
-                            if (parsed != null) {
-                                parsedStageUpdate = parsed
-                                val cur = latestStageUpdates[parsed.stage]
-                                if (cur == null || parsed.createdAt >= cur.createdAt) {
-                                    latestStageUpdates[parsed.stage] = parsed
+                    val bKind = frame.bcastKind
+                    if (bKind != null && bKind.isReportFamily) {
+                        listener?.onReportFrameDelivered(frame)
+                    } else {
+                        if (bKind == BcastKind.STAGE_UPDATE) {
+                            val body = frame.bcastBodyText
+                            if (body != null) {
+                                val parsed = StageUpdateParser.parse(body, frame.createdAt)
+                                if (parsed != null) {
+                                    parsedStageUpdate = parsed
+                                    val cur = latestStageUpdates[parsed.stage]
+                                    if (cur == null || parsed.createdAt >= cur.createdAt) {
+                                        latestStageUpdates[parsed.stage] = parsed
+                                    }
                                 }
                             }
                         }
+                        listener?.onBroadcastDelivered(frame, verifiedOrgKey!!, parsedStageUpdate)
                     }
-                    listener?.onBroadcastDelivered(frame, verifiedOrgKey!!, parsedStageUpdate)
                 }
             }
         }
@@ -282,8 +303,8 @@ class RelayEngine(
 
         var relayedFrame: LinkUpFrame? = null
         if (canRelay) {
-            relayedFrame = FrameCodec.withRelayHop(frame, ownUserId)
-            enqueueLocked(relayedFrame, isOriginated = false)
+            relayedFrame = if (locallyFetched) frame else FrameCodec.withRelayHop(frame, ownUserId)
+            enqueueLocked(relayedFrame, isOriginated = locallyFetched)
         }
 
         return when {
@@ -379,6 +400,11 @@ class RelayEngine(
 
     private fun enqueueLocked(frame: LinkUpFrame, isOriginated: Boolean) {
         if (outboundQueue.containsKey(frame.msgId)) return
+        if (frame.bcastKind == BcastKind.HEATMAP) {
+            val existing = outboundQueue.values.filter { it.frame.bcastKind == BcastKind.HEATMAP }
+            if (existing.any { it.frame.createdAt >= frame.createdAt }) return
+            existing.forEach { outboundQueue.remove(it.msgId) }
+        }
         if (outboundQueue.size >= BleSpec.OUTBOUND_QUEUE_CAP) {
             // §6.2: when full drop the frame expiring soonest
             val soonest = outboundQueue.values.minByOrNull { it.expiresAt }

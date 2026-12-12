@@ -4,9 +4,10 @@ import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.PeerIdentity
 import org.linkup.app.signal.Cal2RssiTracker
+import org.linkup.app.signal.DirectionEstimate
+import org.linkup.app.signal.DirectionReliability
 import org.linkup.app.signal.ProximityBucket
 import org.linkup.app.signal.RssiBandClassifier
-import org.linkup.app.signal.SignalKalman
 
 /**
  * Tracks discovered BLE peers keyed by stable [Bytes8] user_id across RPA MAC rotations (§3.2),
@@ -27,7 +28,9 @@ data class PeerSnapshot(
     val filteredRssiDbm: Double,
     val distanceM: Double,
     val proximity: ProximityBucket,
-    val bearingDeg: Double,
+    /** RADAR-1: null when no reliable bearing exists; never a made-up azimuth. */
+    val bearingDeg: Double?,
+    val directionReliable: Boolean,
     val lastSeenMs: Long,
     val isPaired: Boolean,
     val proximityLabel: String = RssiBandClassifier.formatDisplay(proximity, distanceM),
@@ -46,7 +49,7 @@ class PeerSessionRegistry(
         var cooldownUntilMs: Long = 0L,
         var hasNewEligibleFrame: Boolean = true,
         val rssiTracker: Cal2RssiTracker = Cal2RssiTracker(),
-        var bearingDeg: Double = defaultBearingFor(userId),
+        var direction: DirectionEstimate? = null,
     ) {
         fun recordRssi(rssi: Int, nowMs: Long) {
             lastRssi = rssi
@@ -108,9 +111,19 @@ class PeerSessionRegistry(
         return uid
     }
 
+    /**
+     * RADAR-1: feeds a measured direction (UWB now/future, GPS when both accuracies allow).
+     * The reliability gate is evaluated against the live distance when snapshots are built.
+     */
     @Synchronized
-    fun setPeerBearingDeg(userId: Bytes8, bearingDeg: Double) {
-        peers[userId]?.bearingDeg = bearingDeg
+    fun setPeerDirection(userId: Bytes8, estimate: DirectionEstimate) {
+        peers[userId]?.direction = estimate
+    }
+
+    /** Clears a previously reliable direction when the source goes away or becomes stale. */
+    @Synchronized
+    fun clearPeerDirection(userId: Bytes8) {
+        peers[userId]?.direction = null
     }
 
     /** §3.3: 10 s cooldown after draining a peer unless a new eligible frame arrives. */
@@ -218,6 +231,11 @@ class PeerSessionRegistry(
             val dist = it.rssiTracker.distanceMeters()
             val prox = it.rssiTracker.bandAt(nowSec)
             val label = RssiBandClassifier.formatDisplay(prox, dist)
+            // RADAR-1: only publish a bearing when the source is reliable at the live distance.
+            val direction = it.direction
+            val reliable = direction?.let { estimate ->
+                DirectionReliability.isReliable(estimate.copy(distanceM = dist))
+            } == true
             PeerSnapshot(
                 userId = it.userId,
                 displayName = pairedFriends[it.userId] ?: it.displayName,
@@ -226,7 +244,8 @@ class PeerSessionRegistry(
                 filteredRssiDbm = filtRssi,
                 distanceM = dist,
                 proximity = prox,
-                bearingDeg = it.bearingDeg,
+                bearingDeg = if (reliable) direction?.bearingDeg else null,
+                directionReliable = reliable,
                 lastSeenMs = it.lastSeenMs,
                 isPaired = pairedFriends.containsKey(it.userId),
                 proximityLabel = label,
@@ -234,12 +253,4 @@ class PeerSessionRegistry(
         }
     }
 
-    companion object {
-        /** Deterministic fallback azimuth for indoor BLE demo where AoA is unavailable. */
-        private fun defaultBearingFor(userId: Bytes8): Double {
-            val b = userId.bytes
-            val v = ((b[0].toInt() and 0xFF) shl 8) or (b[1].toInt() and 0xFF)
-            return (v % 360).toDouble()
-        }
-    }
 }

@@ -51,6 +51,18 @@ public struct FrameFlags: OptionSet, Equatable, Hashable, Sendable {
 public enum BroadcastKind: UInt8, Equatable, Hashable, Sendable {
     case alert = 0x01
     case stageUpdate = 0x02
+    /// LOW-6 (BLE-SPEC v1.4, docs/spec/LOW-6.md §2): map issue reports.
+    case issueReport = 0x03
+    case issueVote = 0x04
+    case issueResolve = 0x05
+    /// HEAT-0 (BLE-SPEC v1.6 proposal, docs/spec/HEAT.md §5): crowd heatmap per zone, org/server key 1..8.
+    case heatmap = 0x06
+
+    /// LOW-6 kinds. Their key_id / length / content rules are checked in `IssueReportCodec` at the §6.1
+    /// verify step, so a malformed one is dropped (as `broadcast_kind`) without being relayed or deduped.
+    public var isIssueReportKind: Bool {
+        self == .issueReport || self == .issueVote || self == .issueResolve
+    }
 }
 
 // MARK: - Stage Update & Widget Seed (§5.4)
@@ -834,6 +846,14 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
                 guard String(data: bodyData, encoding: .utf8) != nil else {
                     throw FrameValidationError.invalidUTF8Payload
                 }
+
+            case .issueReport, .issueVote, .issueResolve:
+                // LOW-6: fixed-size binary payloads, validated by IssueReportCodec (verify step).
+                break
+
+            case .heatmap:
+                // HEAT-0: packed binary payload, validated by HeatmapCodec (verify step).
+                break
             }
 
         case .loc:

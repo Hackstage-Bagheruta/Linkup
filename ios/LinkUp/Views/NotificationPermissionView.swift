@@ -24,7 +24,7 @@ struct NotificationPermissionView: View {
                     .foregroundStyle(LUColor.textSecondary)
 
                 Label(
-                    "Keep LinkUp open in the background. If you swipe it away from the app switcher, iPhone stops delivering messages until you open it again.",
+                    ReleaseWording.keepInBackgroundTip,
                     systemImage: "info.circle"
                 )
                 .font(.footnote)

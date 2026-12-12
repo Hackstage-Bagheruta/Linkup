@@ -32,7 +32,12 @@ class ReleaseWordingTest {
         val allStrings = listOf(
             ReleaseWording.BLE_ACTIVE,
             ReleaseWording.BLE_PAUSED,
+            ReleaseWording.PERMISSIONS_NEEDED,
+            ReleaseWording.BLUETOOTH_OFF_PILL,
+            ReleaseWording.BLUETOOTH_OFF_WARNING,
+            ReleaseWording.BLUETOOTH_OFF_ACTION,
             ReleaseWording.BLUETOOTH_STATUS_ON,
+            ReleaseWording.BLUETOOTH_STATUS_OFF,
             ReleaseWording.BLUETOOTH_STATUS_PAUSED,
             ReleaseWording.CONNECTED_DIRECTLY,
             ReleaseWording.SETTINGS_TITLE,
@@ -50,6 +55,12 @@ class ReleaseWordingTest {
             ReleaseWording.INVITE_LINK_COPIED,
             ReleaseWording.MY_DISPLAY_NAME,
             ReleaseWording.CHOOSE_SHORTER_NAME,
+            ReleaseWording.DISPLAY_NAME_SYNC_NOTE,
+            ReleaseWording.ONBOARDING_NAV_TITLE,
+            ReleaseWording.ONBOARDING_HEADING,
+            ReleaseWording.ONBOARDING_HINT,
+            ReleaseWording.ONBOARDING_CONTINUE,
+            ReleaseWording.shorterNamePreview("Ana"),
             ReleaseWording.IMPORT_LINK_SECTION,
             ReleaseWording.PASTE_INVITE_HINT,
             ReleaseWording.PASTE_LINK,
@@ -126,6 +137,40 @@ class ReleaseWordingTest {
         assertEquals(
             ReleaseWording.INVALID_LINK_ERROR,
             ReleaseWording.stripErrorPrefix("Error: ${ReleaseWording.INVALID_LINK_ERROR}"),
+        )
+    }
+
+    @Test
+    fun radarStatusPillDistinguishesMissingPermissionsFromBluetoothPaused() {
+        assertEquals(
+            ReleaseWording.RadarPillState.ACTIVE,
+            ReleaseWording.radarStatusState(isTransportRunning = true, hasBlePermissions = true),
+        )
+        assertEquals(
+            ReleaseWording.BLE_ACTIVE,
+            ReleaseWording.radarStatusText(isTransportRunning = true, hasBlePermissions = true),
+        )
+
+        assertEquals(
+            ReleaseWording.RadarPillState.PERMISSIONS_NEEDED,
+            ReleaseWording.radarStatusState(isTransportRunning = false, hasBlePermissions = false),
+        )
+        assertEquals(
+            ReleaseWording.PERMISSIONS_NEEDED,
+            ReleaseWording.radarStatusText(isTransportRunning = false, hasBlePermissions = false),
+        )
+        assertFalse(
+            ReleaseWording.radarStatusText(isTransportRunning = false, hasBlePermissions = false)
+                .contains("Bluetooth paused", ignoreCase = true),
+        )
+
+        assertEquals(
+            ReleaseWording.RadarPillState.BLUETOOTH_PAUSED,
+            ReleaseWording.radarStatusState(isTransportRunning = false, hasBlePermissions = true),
+        )
+        assertEquals(
+            ReleaseWording.BLE_PAUSED,
+            ReleaseWording.radarStatusText(isTransportRunning = false, hasBlePermissions = true),
         )
     }
 }

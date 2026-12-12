@@ -18,6 +18,13 @@ struct MessagesView: View {
                     emptyState
                 } else {
                     List {
+                        if appState.bluetoothAvailability.showsPersistentWarning {
+                            Section {
+                                BluetoothStatusBanner(availability: appState.bluetoothAvailability, compact: true)
+                            }
+                            .listRowBackground(LUColor.alertSoft)
+                        }
+
                         if appState.showsNotificationsOffBanner {
                             Section {
                                 NotificationsOffBanner()
@@ -238,6 +245,11 @@ struct MessagesView: View {
 
     private var emptyState: some View {
         VStack(spacing: 16) {
+            if appState.bluetoothAvailability.showsPersistentWarning {
+                BluetoothStatusBanner(availability: appState.bluetoothAvailability)
+                    .padding(.horizontal, 16)
+            }
+
             Image(systemName: "qrcode.viewfinder")
                 .font(.system(size: 48))
                 .foregroundStyle(LUColor.violet)
@@ -317,7 +329,7 @@ struct MessagesView: View {
                                 .foregroundStyle(FriendChatView.statusColor(state))
                                 .accessibilityLabel(state.title)
                         }
-                        Text(last.text)
+                        Text(MeetLink.previewText(last.text))
                             .font(.subheadline)
                             .foregroundStyle(LUColor.textSecondary)
                             .lineLimit(1)
@@ -352,6 +364,14 @@ private struct FriendChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if appState.bluetoothAvailability.showsPersistentWarning {
+                BluetoothStatusBanner(availability: appState.bluetoothAvailability, compact: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(LUColor.alertSoft)
+                Divider()
+            }
+
             if appState.hasStaleBondWarning || appState.staleBondPeerIds.contains(friend.id) {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -437,8 +457,7 @@ private struct FriendChatView: View {
             if message.isOutgoing { Spacer(minLength: 40) }
 
             VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
-                Text(message.text)
-                    .font(.body)
+                bubbleContent(message)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     // REDESIGN-3: own bubble = surface2 + 1pt green hairline; incoming = surface1.
@@ -467,6 +486,23 @@ private struct FriendChatView: View {
             }
 
             if !message.isOutgoing { Spacer(minLength: 40) }
+        }
+    }
+
+    /// MEET-1: a valid "Meet here" link line becomes a map card at the top; the link line is hidden.
+    @ViewBuilder
+    private func bubbleContent(_ message: ChatMessage) -> some View {
+        if let meet = MeetLink.parse(message.text) {
+            VStack(alignment: .leading, spacing: 8) {
+                MeetMapCard(messageId: message.id, place: meet.place)
+                if !meet.sentence.isEmpty {
+                    Text(meet.sentence)
+                        .font(.body)
+                }
+            }
+        } else {
+            Text(message.text)
+                .font(.body)
         }
     }
 

@@ -269,6 +269,18 @@ class OutboundRetryPolicyTest {
     }
 
     @Test
+    fun overflowMissBacksOffTenMinutes() {
+        val policy = OutboundRetryPolicy()
+        val now = 1_000_000L
+        val addr = "CC:00:00:00:00:01"
+
+        assertEquals(10 * 60 * 1000L, policy.recordOverflowMiss(addr, now))
+        assertTrue(policy.isAddressBackedOff(addr, now + 1))
+        assertTrue(policy.isAddressBackedOff(addr, now + 599_999))
+        assertFalse(policy.isAddressBackedOff(addr, now + 600_000))
+    }
+
+    @Test
     fun gattCacheRefreshAndErrorReasonClassification() {
         assertTrue(OutboundRetryPolicy.shouldRefreshGattCache("missing_linkup_chars"))
         assertTrue(OutboundRetryPolicy.shouldRefreshGattCache("discover_failed_133"))

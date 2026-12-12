@@ -1,0 +1,151 @@
+{
+  "venues_v": 1,
+  "generated_by": "core/map/gen_venues.mjs",
+  "cases": [
+    {
+      "name": "no_gps_no_manual_defaults_to_nibiru",
+      "input": {
+        "gpsFix": null,
+        "manualVenueId": null
+      },
+      "expected": {
+        "venueId": "nibiru",
+        "mode": "default",
+        "hasHeatmap": true,
+        "stages": [
+          "Garden Stage",
+          "Main Stage"
+        ]
+      }
+    },
+    {
+      "name": "gps_inside_nibiru_selects_nibiru",
+      "input": {
+        "gpsFix": {
+          "lat": 43.964269,
+          "lon": 28.642998
+        },
+        "manualVenueId": null
+      },
+      "expected": {
+        "venueId": "nibiru",
+        "mode": "auto_gps",
+        "hasHeatmap": true,
+        "stages": [
+          "Garden Stage",
+          "Main Stage"
+        ]
+      }
+    },
+    {
+      "name": "gps_inside_halo_selects_halo_with_heatmap_off",
+      "input": {
+        "gpsFix": {
+          "lat": 44.4752,
+          "lon": 26.069
+        },
+        "manualVenueId": null
+      },
+      "expected": {
+        "venueId": "halo",
+        "mode": "auto_gps",
+        "hasHeatmap": false,
+        "stages": [
+          "Main Stage"
+        ]
+      }
+    },
+    {
+      "name": "gps_near_halo_within_500m_margin_selects_halo",
+      "input": {
+        "gpsFix": {
+          "lat": 44.4772,
+          "lon": 26.070999999999998
+        },
+        "manualVenueId": null
+      },
+      "expected": {
+        "venueId": "halo",
+        "mode": "auto_gps",
+        "hasHeatmap": false,
+        "stages": [
+          "Main Stage"
+        ]
+      }
+    },
+    {
+      "name": "gps_outside_all_venues_falls_back_to_nibiru",
+      "input": {
+        "gpsFix": {
+          "lat": 45.75,
+          "lon": 21.23
+        },
+        "manualVenueId": null
+      },
+      "expected": {
+        "venueId": "nibiru",
+        "mode": "default",
+        "hasHeatmap": true,
+        "stages": [
+          "Garden Stage",
+          "Main Stage"
+        ]
+      }
+    },
+    {
+      "name": "manual_halo_overrides_nibiru_gps",
+      "input": {
+        "gpsFix": {
+          "lat": 43.964269,
+          "lon": 28.642998
+        },
+        "manualVenueId": "halo"
+      },
+      "expected": {
+        "venueId": "halo",
+        "mode": "manual",
+        "hasHeatmap": false,
+        "stages": [
+          "Main Stage"
+        ]
+      }
+    },
+    {
+      "name": "manual_nibiru_overrides_halo_gps",
+      "input": {
+        "gpsFix": {
+          "lat": 44.4752,
+          "lon": 26.069
+        },
+        "manualVenueId": "nibiru"
+      },
+      "expected": {
+        "venueId": "nibiru",
+        "mode": "manual",
+        "hasHeatmap": true,
+        "stages": [
+          "Garden Stage",
+          "Main Stage"
+        ]
+      }
+    },
+    {
+      "name": "unknown_manual_id_falls_back_to_gps",
+      "input": {
+        "gpsFix": {
+          "lat": 44.4752,
+          "lon": 26.069
+        },
+        "manualVenueId": "unknown-venue"
+      },
+      "expected": {
+        "venueId": "halo",
+        "mode": "auto_gps",
+        "hasHeatmap": false,
+        "stages": [
+          "Main Stage"
+        ]
+      }
+    }
+  ]
+}

@@ -2,7 +2,8 @@ import Foundation
 
 // MARK: - LOG-v1 Event Names & Detail Values
 
-/// Exact 14 event names defined by the LinkUp `LOG-v1` Gate 2 evidence schema.
+/// The 14 event names of the LinkUp `LOG-v1` Gate 2 evidence schema, plus `relay_stats` from the additive TE-0
+/// relay-counters addendum (`docs/spec/LOG-v1-relay-counters.md`; Gate 2 tooling ignores unknown events).
 public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
     case advStart = "adv_start"
     case scanStart = "scan_start"
@@ -18,6 +19,7 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     case receiptRx = "receipt_rx"
     case bcastVerify = "bcast_verify"
     case hllEstimate = "hll_estimate"
+    case relayStats = "relay_stats"
     /// BUG d8aae86b: LOW-2 responder SAS prompt lifecycle (shown / confirmed / declined / timeout).
     case pairingPrompt = "pairing_prompt"
 }
@@ -269,13 +271,18 @@ public final class EventLogger {
         ))
     }
 
-    public func logGattDisconnect(peerId: Data?, reason: String, nowMs: Int64? = nil) {
+    public func logGattDisconnect(
+        peerId: Data?,
+        reason: String,
+        extra: [String: LogDetailValue] = [:],
+        nowMs: Int64? = nil
+    ) {
         log(LogEventRecord(
             tsMs: nowMs ?? Self.currentTimeMillis(),
             dev: deviceIdHex,
             ev: .gattDisconnect,
             peer: peerId.map(Self.hex16),
-            detail: ["reason": .string(reason)]
+            detail: Self.merged(["reason": .string(reason)], extra)
         ))
     }
 
@@ -315,6 +322,7 @@ public final class EventLogger {
         srcId: Data?,
         dstId: Data?,
         peerId: Data,
+        extra: [String: LogDetailValue] = [:],
         nowMs: Int64? = nil
     ) {
         log(LogEventRecord(
@@ -327,7 +335,7 @@ public final class EventLogger {
             src: srcId.map(Self.hex16),
             dst: dstId.map(Self.hex16),
             peer: Self.hex16(peerId),
-            detail: [:]
+            detail: extra
         ))
     }
 
@@ -355,6 +363,7 @@ public final class EventLogger {
         reason: String,
         frame: LinkUpFrame? = nil,
         peerId: Data? = nil,
+        extra: [String: LogDetailValue] = [:],
         nowMs: Int64? = nil
     ) {
         log(LogEventRecord(
@@ -367,7 +376,7 @@ public final class EventLogger {
             src: frame.map { Self.hex16($0.srcId) },
             dst: frame.map { Self.hex16($0.dstId) },
             peer: peerId.map(Self.hex16),
-            detail: ["reason": .string(reason)]
+            detail: Self.merged(["reason": .string(reason)], extra)
         ))
     }
 
@@ -394,6 +403,7 @@ public final class EventLogger {
     public func logRelayEnqueue(
         frame: LinkUpFrame,
         peerId: Data? = nil,
+        extra: [String: LogDetailValue] = [:],
         nowMs: Int64? = nil
     ) {
         log(LogEventRecord(
@@ -406,20 +416,24 @@ public final class EventLogger {
             src: Self.hex16(frame.srcId),
             dst: Self.hex16(frame.dstId),
             peer: peerId.map(Self.hex16),
-            detail: ["max_hops": .int(Int(frame.maxHops))]
+            detail: Self.merged(["max_hops": .int(Int(frame.maxHops))], extra)
         ))
     }
 
     public func logReceiptRx(
         frame: LinkUpFrame,
         peerId: Data? = nil,
+        extra: [String: LogDetailValue] = [:],
         nowMs: Int64? = nil
     ) {
         var detail: [String: LogDetailValue] = [:]
         if let acked = frame.receiptAcknowledgedMsgId {
             detail["acked_msg_id"] = .string(Self.hex16(acked))
+            // LOG-v1 relay-counters addendum name for the same value.
+            detail["ack_msg_id"] = .string(Self.hex16(acked))
             detail["queue_pruned"] = .bool(true)
         }
+        detail = Self.merged(detail, extra)
         log(LogEventRecord(
             tsMs: nowMs ?? Self.currentTimeMillis(),
             dev: deviceIdHex,
@@ -464,6 +478,16 @@ public final class EventLogger {
         ))
     }
 
+    /// TE-0 addendum `relay_stats`: cumulative relay counters, written every 60 s while the transport runs.
+    public func logRelayStats(_ detail: [String: LogDetailValue], nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .relayStats,
+            detail: detail
+        ))
+    }
+
     /// LOW-2 responder prompt lifecycle. `state` is one of shown, confirmed, declined, timeout.
     public func logPairingPrompt(state: String, peerId: Data?, reqMsgId: Data?, nowMs: Int64? = nil) {
         log(LogEventRecord(
@@ -477,6 +501,11 @@ public final class EventLogger {
     }
 
     // MARK: - Formatting Helpers
+
+    /// `base` with `extra` added; keys already in `base` are kept (the v1 keys never change meaning).
+    static func merged(_ base: [String: LogDetailValue], _ extra: [String: LogDetailValue]) -> [String: LogDetailValue] {
+        base.merging(extra) { original, _ in original }
+    }
 
     public static func frameTypeName(_ type: FrameType) -> String {
         switch type {

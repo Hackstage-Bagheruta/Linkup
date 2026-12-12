@@ -1,5 +1,9 @@
 # LinkUp
 
+## Organizer web prototype
+
+Run the local organizer dashboard with `python3 -m http.server 4173` from the repository root, then open <http://localhost:4173/organizer-web/>. See [organizer-web/README.md](organizer-web/README.md) for prototype scope and tests.
+
 Offline Festival Companion — Android & iOS BLE 1–2 hop store-and-forward messaging, friend radar, passive crowd sensing, and signed organizer broadcasts in strict Airplane Mode (Bluetooth ON).
 
 ## Feature Status

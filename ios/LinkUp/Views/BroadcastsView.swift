@@ -71,6 +71,13 @@ struct BroadcastsView: View {
                     .environmentObject(appState)
                     .luSheetChrome()
             }
+            // MEET-1 "Open on map": show the map; FestivalMapView focuses the camera and clears the request.
+            .onAppear {
+                if appState.mapFocusRequest != nil { viewMode = .map }
+            }
+            .onChange(of: appState.mapFocusRequest) { request in
+                if request != nil { viewMode = .map }
+            }
             .navigationDestination(for: StagesDestination.self) { destination in
                 switch destination {
                 case .announcements:
@@ -207,15 +214,12 @@ struct BroadcastsView: View {
             HStack(alignment: .firstTextBaseline) {
                 LUHeading(lead: "", highlight: "Live", trail: "Stages")
                 Spacer()
-                Label(
-                    ReleaseWording.peopleAround(appState.hllCrowdCount, bluetoothOn: appState.blePoweredOn),
-                    systemImage: "person.3.fill"
-                )
-                .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
-                .accessibilityLabel(
-                    "\(ReleaseWording.crowdEstimateTitle): "
-                        + ReleaseWording.peopleAround(appState.hllCrowdCount, bluetoothOn: appState.blePoweredOn)
-                )
+                // CAL-1: the same range as the Radar chip; never a single people number.
+                Label(appState.crowdChipText, systemImage: "person.3.fill")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
+                    .accessibilityLabel("\(ReleaseWording.crowdEstimateTitle): \(appState.crowdChipText)")
             }
 
             if appState.stages.isEmpty {
@@ -228,7 +232,7 @@ struct BroadcastsView: View {
                 ForEach(Array(appState.stages.enumerated()), id: \.element.id) { index, stage in
                     let card = StageCardView(
                         stage: stage,
-                        fallbackHLLCount: appState.hllCrowdCount,
+                        fallbackPeopleRange: appState.crowdDisplay.rangeText,
                         showVerifiedBadge: stage.updatedAt != nil
                     )
                     .glassCard()
@@ -355,11 +359,12 @@ private struct TickerRowWidthKey: PreferenceKey {
 
 struct StageCardView: View {
     let stage: StageUpdateRecord
-    let fallbackHLLCount: Int
+    /// CAL-1 range from the live app state, used when the stored stage record has none.
+    let fallbackPeopleRange: String?
     var showVerifiedBadge: Bool = false
 
-    private var displayedHLL: Int {
-        stage.hllCount ?? fallbackHLLCount
+    private var displayedRange: String? {
+        stage.peopleRange ?? fallbackPeopleRange
     }
 
     var body: some View {
@@ -408,11 +413,15 @@ struct StageCardView: View {
                 Spacer()
 
                 // Per-stage estimate only when there is one; the section chip covers "no data".
-                if displayedHLL > 0 {
-                    Label(ReleaseWording.peopleAround(displayedHLL), systemImage: "person.3")
+                if let range = displayedRange {
+                    // Range only next to the people icon ("800–2,000"), as in the widget; the full sentence
+                    // is in the header chip and the accessibility label.
+                    Label(range, systemImage: "person.3")
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .luChip()
-                        .accessibilityLabel("\(ReleaseWording.crowdEstimateTitle): \(ReleaseWording.peopleAround(displayedHLL))")
+                        .accessibilityLabel("\(ReleaseWording.crowdEstimateTitle): \(ReleaseWording.peopleRange(range))")
                 }
             }
         }
