@@ -115,12 +115,12 @@ final class Radar6VectorTests: XCTestCase {
                     let s = Radar6.screenRadius(distanceM: plot.distanceM, rangeM: range, maxRadius: 100)
                     XCTAssertEqual(s.clamped, expected["clamped"] as? Bool, id)
                     let shown = num(expected["distanceM"]) ?? .nan
-                    // `shown` is the vector's 9 dp-rounded distance (RADAR-6d rounds the generator inputs so
-                    // libm drift stays out of the JSON), so this ratio carries two error sources amplified by
-                    // 100/range: the rounding itself and the ~3e-7 m cross-platform drift of the
-                    // haversine/dest round trip, which the drift of one distance comparison cannot see. At
-                    // range 25 that is ×4 and the 1e-6 used for the plain doubles is too tight; 1e-5 still
-                    // pins the rim to 4e-4 px on a 100 px radar.
+                    // `shown` is the vector's rounded distance (RADAR-6d rounds the generator inputs so libm
+                    // drift stays out of the JSON), so this ratio mixes that rounding with the port's
+                    // full-precision distance, amplified by 100/range. At range 25 (×4) the worst case over
+                    // the 40 plot vectors is 1.4e-6 px — above the 1e-6 used for the plain doubles by
+                    // construction, not by drift — so the rim gets 1e-5, which still pins it to 4e-4 px on a
+                    // 100 px radar and would catch any change in the clamp or the scale.
                     XCTAssertEqual(s.radius, shown / range * 100, accuracy: 1e-5, id)
                 } else {
                     XCTAssertEqual(expected["clamped"] as? Bool, false, id)
