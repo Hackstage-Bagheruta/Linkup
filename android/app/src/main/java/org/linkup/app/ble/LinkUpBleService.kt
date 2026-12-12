@@ -675,6 +675,16 @@ class LinkUpBleService : Service() {
         )
     }
 
+    /** BUG bed618ec: Active conversations (>= 1 msg) separated from paired friends with no messages. */
+    fun getPartitionedConversations(): PartitionedConversationList {
+        val friends = peerRegistry.pairedFriendRecords()
+        return ConversationSorter.partitionConversationsAndFriends(
+            friends = friends,
+            messages = conversationStore.snapshot(),
+            interactionSequenceByPeerId = conversationStore.interactionSequences(),
+        )
+    }
+
     fun getMessagesForPeer(peerUserId: Bytes8, friendName: String): List<DeliveredMessageItem> =
         conversationStore.messagesForPeer(peerUserId, friendName)
 

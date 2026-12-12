@@ -141,6 +141,9 @@ class MainActivity : Activity(), LinkUpUiListener {
     // Tab 1: Conversations
     private lateinit var pairedFriendsCard: LinearLayout
     private lateinit var messagesEmptyCard: LinearLayout
+    private lateinit var noConversationsCard: LinearLayout
+    private lateinit var friendsSectionLabel: TextView
+    private lateinit var friendsWithoutMsgsCard: LinearLayout
     private val conversationNav = ConversationNavController()
 
     // Dedicated full-page conversation screen (P1 2a70c643 — never a modal/popup)
@@ -996,15 +999,29 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     private fun renderMessagesTab(svc: LinkUpBleService, pairedLive: List<PeerSnapshot>) {
         pairedFriendsCard.removeAllViews()
-        val entries = svc.getSortedPairedFriends()
+        friendsWithoutMsgsCard.removeAllViews()
+        val partitioned = svc.getPartitionedConversations()
+        val conversations = partitioned.conversationRows
+        val friendsOnly = partitioned.friendsWithoutMessages
         val selectedPeerHex = conversationNav.snapshot().lastSelectedPeerHex
-        if (entries.isEmpty()) {
+
+        if (conversations.isEmpty() && friendsOnly.isEmpty()) {
             messagesEmptyCard.visibility = View.VISIBLE
+            noConversationsCard.visibility = View.GONE
+            pairedFriendsCard.visibility = View.GONE
+            friendsSectionLabel.visibility = View.GONE
+            friendsWithoutMsgsCard.visibility = View.GONE
+            return
+        }
+
+        messagesEmptyCard.visibility = View.GONE
+        if (conversations.isEmpty()) {
+            noConversationsCard.visibility = View.VISIBLE
             pairedFriendsCard.visibility = View.GONE
         } else {
-            messagesEmptyCard.visibility = View.GONE
+            noConversationsCard.visibility = View.GONE
             pairedFriendsCard.visibility = View.VISIBLE
-            entries.forEachIndexed { idx, friend ->
+            conversations.forEachIndexed { idx, friend ->
                 val uid = friend.userId
                 val name = friend.displayName
                 val nearby = pairedLive.firstOrNull { it.userId == uid }
@@ -1077,8 +1094,93 @@ class MainActivity : Activity(), LinkUpUiListener {
                 row.addView(chevron)
                 pairedFriendsCard.addView(row)
 
-                if (idx < entries.lastIndex) {
+                if (idx < conversations.lastIndex) {
                     pairedFriendsCard.addView(View(this).apply {
+                        setBackgroundColor(dividerColor)
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            dp(1),
+                        ).apply { marginStart = dp(16) }
+                    })
+                }
+            }
+        }
+
+        if (friendsOnly.isEmpty()) {
+            friendsSectionLabel.visibility = View.GONE
+            friendsWithoutMsgsCard.visibility = View.GONE
+        } else {
+            friendsSectionLabel.visibility = View.VISIBLE
+            friendsWithoutMsgsCard.visibility = View.VISIBLE
+            friendsOnly.forEachIndexed { idx, friend ->
+                val uid = friend.userId
+                val name = friend.displayName
+                val nearby = pairedLive.firstOrNull { it.userId == uid }
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(16), dp(14), dp(16), dp(14))
+                    isClickable = true
+                    isFocusable = true
+                    isLongClickable = true
+                    setOnClickListener { openConversationPage(uid, name) }
+                    setOnLongClickListener {
+                        showFriendOnlyRowActions(uid, name)
+                        true
+                    }
+                }
+                val textCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val topRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                topRow.addView(TextView(this).apply {
+                    text = name
+                    setTextColor(textColor)
+                    textSize = 16f
+                    setTypeface(null, Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                if (nearby != null) {
+                    topRow.addView(TextView(this).apply {
+                        text = "${"%.1f".format(nearby.distanceM)} m"
+                        setTextColor(green)
+                        textSize = 11f
+                        setTypeface(null, Typeface.BOLD)
+                        background = rounded(withAlpha(green, 0.16f), 10)
+                        setPadding(dp(7), dp(2), dp(7), dp(2))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply { marginStart = dp(8) }
+                    })
+                }
+                textCol.addView(topRow)
+                textCol.addView(TextView(this).apply {
+                    text = "Tap to start a chat"
+                    setTextColor(secondary)
+                    textSize = 13f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(3), dp(8), 0)
+                })
+
+                val chevron = TextView(this).apply {
+                    text = "\u203A"
+                    setTextColor(secondary)
+                    textSize = 20f
+                }
+                row.addView(textCol)
+                row.addView(chevron)
+                friendsWithoutMsgsCard.addView(row)
+
+                if (idx < friendsOnly.lastIndex) {
+                    friendsWithoutMsgsCard.addView(View(this).apply {
                         setBackgroundColor(dividerColor)
                         layoutParams = LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1580,12 +1682,50 @@ class MainActivity : Activity(), LinkUpUiListener {
         messagesEmptyCard.addView(ctaRow)
         addView(messagesEmptyCard)
 
-        // Grouped recent conversations card ordered by latest sent/received message
+        // Empty conversations card when friends exist but all conversations are empty/deleted (BUG bed618ec)
+        noConversationsCard = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = rounded(surface, 14)
+            setPadding(dp(18), dp(20), dp(18), dp(20))
+            visibility = View.GONE
+        }
+        noConversationsCard.addView(TextView(this@MainActivity).apply {
+            text = "No conversations yet"
+            setTextColor(textColor)
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        })
+        noConversationsCard.addView(TextView(this@MainActivity).apply {
+            text = "Tap a friend below to start a chat."
+            setTextColor(secondary)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, 0)
+        })
+        addView(noConversationsCard)
+
+        // Grouped recent conversations card ordered by latest sent/received message (>= 1 msg only)
         pairedFriendsCard = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(surface, 14)
         }
         addView(pairedFriendsCard)
+
+        // Paired friends with no messages yet (kept visible after deleting a conversation)
+        friendsSectionLabel = sectionLabel("Friends").apply {
+            visibility = View.GONE
+            setPadding(dp(4), dp(18), dp(4), dp(8))
+        }
+        addView(friendsSectionLabel)
+
+        friendsWithoutMsgsCard = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surface, 14)
+            visibility = View.GONE
+        }
+        addView(friendsWithoutMsgsCard)
     }
 
     private fun buildStagesTab(): LinearLayout = LinearLayout(this).apply {
@@ -2126,7 +2266,12 @@ class MainActivity : Activity(), LinkUpUiListener {
             setOnClickListener {
                 val peer = conversationNav.openPeerId() ?: return@setOnClickListener
                 val name = conversationTitleView.text?.toString()?.takeIf { it.isNotBlank() } ?: peer.shortHex()
-                showFriendRowActions(peer, name)
+                val hasMsgs = bleService?.getMessagesForPeer(peer, name)?.isNotEmpty() == true
+                if (hasMsgs) {
+                    showFriendRowActions(peer, name)
+                } else {
+                    showFriendOnlyRowActions(peer, name)
+                }
             }
         }
         header.addView(moreConvBtn)
@@ -2428,6 +2573,17 @@ class MainActivity : Activity(), LinkUpUiListener {
         )
     }
 
+    private fun showFriendOnlyRowActions(peerId: Bytes8, friendName: String) {
+        DestructiveConfirmDialog.showRowActions(
+            context = this,
+            themeResId = dialogTheme(),
+            title = friendName,
+            actions = listOf(
+                "Remove friend" to { confirmRemoveFriend(peerId, friendName) },
+            ),
+        )
+    }
+
     private fun confirmRemoveFriend(peerId: Bytes8, friendName: String) {
         DestructiveConfirmDialog.showRemoveFriendConfirm(
             context = this,
@@ -2465,6 +2621,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             confirmLabel = "Delete conversation",
         ) { _ ->
             bleService?.deleteConversation(peerId)
+            if (conversationNav.openPeerId() == peerId) {
+                closeConversationPage()
+            }
             onDeleted?.invoke()
             renderState()
             Toast.makeText(this, "Conversation with $friendName deleted", Toast.LENGTH_SHORT).show()
