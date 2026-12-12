@@ -154,8 +154,9 @@ public final class DeviceKeyStore: @unchecked Sendable {
             edKey = loaded
         } else {
             let created = Curve25519.Signing.PrivateKey()
-            if !writeKeychainData(created.rawRepresentation, service: service, account: ed25519Account) {
-                NSLog("[LinkUp][Keychain] Failed to persist Ed25519 identity key; keeping in memory for this session.")
+            let status = writeKeychainData(created.rawRepresentation, service: service, account: ed25519Account)
+            if status != errSecSuccess {
+                NSLog("[LinkUp][Keychain] Failed to persist Ed25519 identity key (status=%d); keeping in memory for this session.", Int(status))
             }
             edKey = created
         }
@@ -166,8 +167,9 @@ public final class DeviceKeyStore: @unchecked Sendable {
             xKey = loaded
         } else {
             let created = Curve25519.KeyAgreement.PrivateKey()
-            if !writeKeychainData(created.rawRepresentation, service: service, account: x25519Account) {
-                NSLog("[LinkUp][Keychain] Failed to persist X25519 location key; keeping in memory for this session.")
+            let status = writeKeychainData(created.rawRepresentation, service: service, account: x25519Account)
+            if status != errSecSuccess {
+                NSLog("[LinkUp][Keychain] Failed to persist X25519 location key (status=%d); keeping in memory for this session.", Int(status))
             }
             xKey = created
         }
