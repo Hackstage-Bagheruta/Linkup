@@ -10,7 +10,8 @@ final class Radar6UITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-LinkUpUITestRadar6"]
+        // Argument-domain default: the RADAR-3 share prompt is already answered, so no alert covers the radar.
+        app.launchArguments = ["-LinkUpUITestRadar6", "-linkup.radar3.promptSeen.v1", "YES"]
         app.launch()
     }
 
