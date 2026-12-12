@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
@@ -24,6 +25,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -33,6 +35,9 @@ import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpLogFileProvider
 import org.linkup.app.ble.LinkUpUiListener
 import org.linkup.app.ble.PeerSnapshot
+import org.linkup.app.ble.StageCardState
+import org.linkup.app.map.FestivalMapView
+import org.linkup.app.map.MapPalette
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.QrCodeRenderer
@@ -51,6 +56,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var bleService: LinkUpBleService? = null
     private var bound = false
     private var activeTab = 0
+    private var stagesMapMode = false
     private var currentHeadingDeg = 0.0
     private var notificationsAskedOnce = false
     private var lastQrUriRendered: String? = null
@@ -120,7 +126,15 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var recentMessagesSection: LinearLayout
     private lateinit var recentMessagesContainer: LinearLayout
 
-    // Tab 2: Stages & Alerts
+    // Tab 2: Stages & Alerts (List | Map segmented control)
+    private lateinit var mainScrollView: ScrollView
+    private lateinit var stagesSegmentBar: LinearLayout
+    private lateinit var segListBtn: Button
+    private lateinit var segMapBtn: Button
+    private lateinit var mapHostContainer: FrameLayout
+    private var festivalMapView: FestivalMapView? = null
+    private var mapLifecycleStarted = false
+    private var mapLifecycleResumed = false
     private lateinit var stagesHllHeaderChip: TextView
     private lateinit var stageCardsContainer: LinearLayout
     private lateinit var broadcastsContainer: LinearLayout
@@ -200,18 +214,64 @@ class MainActivity : Activity(), LinkUpUiListener {
         bindService(intent, connection, Context.BIND_AUTO_CREATE)
     }
 
+    override fun onStart() {
+        super.onStart()
+        festivalMapView?.let {
+            if (!mapLifecycleStarted) {
+                it.onStart()
+                mapLifecycleStarted = true
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         compassTracker.start()
+        festivalMapView?.let {
+            if (!mapLifecycleResumed) {
+                it.onResume()
+                mapLifecycleResumed = true
+            }
+        }
         renderState()
     }
 
     override fun onPause() {
         compassTracker.stop()
+        festivalMapView?.let {
+            if (mapLifecycleResumed) {
+                it.onPause()
+                mapLifecycleResumed = false
+            }
+        }
         super.onPause()
     }
 
+    override fun onStop() {
+        festivalMapView?.let {
+            if (mapLifecycleStarted) {
+                it.onStop()
+                mapLifecycleStarted = false
+            }
+        }
+        super.onStop()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        festivalMapView?.onLowMemory()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        festivalMapView?.onSaveInstanceState(outState)
+    }
+
     override fun onDestroy() {
+        festivalMapView?.onDestroy()
+        festivalMapView = null
+        mapLifecycleStarted = false
+        mapLifecycleResumed = false
         if (bound) {
             bleService?.removeListener(this)
             unbindService(connection)
@@ -255,6 +315,11 @@ class MainActivity : Activity(), LinkUpUiListener {
             val intent = Intent(this, LinkUpBleService::class.java)
             startForegroundService(intent)
             bleService?.startBleTransport()
+        } else if (requestCode == FestivalMapView.REQ_CODE_MAP_LOCATION &&
+            grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        ) {
+            festivalMapView?.onLocationPermissionGranted()
         }
         renderState()
     }
@@ -304,6 +369,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             else -> "Stages & Alerts"
         }
         compassChipView.visibility = if (idx == 0) View.VISIBLE else View.GONE
+        stagesSegmentBar.visibility = if (idx == 2) View.VISIBLE else View.GONE
+        updateStagesViewport()
         tabContainers.forEachIndexed { i, v ->
             v.visibility = if (i == idx) View.VISIBLE else View.GONE
         }
@@ -316,6 +383,134 @@ class MainActivity : Activity(), LinkUpUiListener {
             btn.compoundDrawables.filterNotNull().forEach { it.mutate().setTint(tint) }
         }
         renderState()
+    }
+
+    private fun setStagesMapMode(showMap: Boolean) {
+        stagesMapMode = showMap
+        if (showMap) {
+            ensureFestivalMapViewCreated()
+        }
+        updateStagesViewport()
+    }
+
+    private fun updateStagesViewport() {
+        val showingMap = activeTab == 2 && stagesMapMode
+        appTitle.textSize = if (showingMap) 20f else 32f
+        mainScrollView.visibility = if (showingMap) View.GONE else View.VISIBLE
+        mapHostContainer.visibility = if (showingMap) View.VISIBLE else View.GONE
+
+        segListBtn.background = rounded(if (!stagesMapMode) elevatedSurface else Color.TRANSPARENT, 10)
+        segListBtn.setTextColor(if (!stagesMapMode) textColor else secondary)
+        segMapBtn.background = rounded(if (stagesMapMode) elevatedSurface else Color.TRANSPARENT, 10)
+        segMapBtn.setTextColor(if (stagesMapMode) textColor else secondary)
+    }
+
+    private fun ensureFestivalMapViewCreated() {
+        if (festivalMapView != null) return
+        val mv = FestivalMapView(this).apply {
+            onStageTap = { stageName -> showStageCardSheet(stageName) }
+            onPoiTap = { kind, name -> showPoiSheet(kind, name) }
+        }
+        mapHostContainer.removeAllViews()
+        mapHostContainer.addView(
+            mv,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        festivalMapView = mv
+        mv.onStart()
+        mapLifecycleStarted = true
+        mv.onResume()
+        mapLifecycleResumed = true
+    }
+
+    private fun showStageCardSheet(stageName: String) {
+        val svc = bleService
+        val card = svc?.stageCardsSnapshot()?.firstOrNull {
+            it.stage.equals(stageName, ignoreCase = true)
+        } ?: StageCardState(
+            stage = stageName,
+            act = "Schedule pending",
+            next = null,
+            queueMin = null,
+            organizerCrowd = null,
+            localHllCount = svc?.crowdTotalEstimate()?.estimatedCount ?: 0,
+            createdAt = 0L,
+        )
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(canvasColor)
+            setPadding(dp(16), dp(10), dp(16), dp(12))
+        }
+        val cardContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surface, 16)
+        }
+        cardContainer.addView(buildStageCardItemView(card, clickable = false))
+        wrapper.addView(cardContainer)
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle(card.stage)
+            .setView(wrapper)
+            .setPositiveButton("Done", null)
+            .show()
+    }
+
+    private fun showPoiSheet(kind: String, name: String?) {
+        val displayTitle = name?.takeIf { it.isNotBlank() } ?: MapPalette.humanKindLabel(kind)
+        val kindColor = Color.parseColor(MapPalette.hexForKind(kind, night))
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(canvasColor)
+            setPadding(dp(16), dp(10), dp(16), dp(12))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(surface, 16)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+        }
+        val badge = TextView(this).apply {
+            text = MapPalette.shortGlyphForKind(kind)
+            gravity = Gravity.CENTER
+            setTextColor(if (kind == "charging" || kind == "info") Color.BLACK else Color.WHITE)
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            background = rounded(kindColor, 12)
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(14) }
+        }
+        val textCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        textCol.addView(TextView(this).apply {
+            text = displayTitle
+            setTextColor(textColor)
+            textSize = 17f
+            setTypeface(null, Typeface.BOLD)
+        })
+        textCol.addView(TextView(this).apply {
+            text = MapPalette.humanKindLabel(kind)
+            setTextColor(kindColor)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            background = rounded(withAlpha(kindColor, 0.16f), 10)
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(6) }
+        })
+        card.addView(badge)
+        card.addView(textCol)
+        wrapper.addView(card)
+
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle(displayTitle)
+            .setView(wrapper)
+            .setPositiveButton("Done", null)
+            .show()
     }
 
     private fun cardinalDirection(deg: Double): String {
@@ -619,123 +814,127 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
     }
 
+    private fun buildStageCardItemView(card: StageCardState, clickable: Boolean): LinearLayout {
+        val item = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            if (clickable) {
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { bleService?.setActiveStage(card.stage) }
+            }
+        }
+
+        // Row 1: Stage title + queue minutes
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topRow.addView(TextView(this).apply {
+            text = card.stage
+            setTextColor(textColor)
+            textSize = 17f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        card.queueMin?.let { q ->
+            topRow.addView(TextView(this).apply {
+                text = "\u25F7 ${q}m queue"
+                setTextColor(if (q >= 15) orange else secondary)
+                textSize = 12f
+            })
+        }
+        item.addView(topRow)
+
+        // Row 2: Now / Next
+        item.addView(TextView(this).apply {
+            text = "Now: ${card.act}"
+            setTextColor(textColor)
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(4), 0, 0)
+        })
+        card.next?.let { nxt ->
+            item.addView(TextView(this).apply {
+                text = "Next: $nxt"
+                setTextColor(secondary)
+                textSize = 12f
+                setPadding(0, dp(2), 0, 0)
+            })
+        }
+
+        // Row 3: 4-segment crowd meter + Org label on left, blue HLL pill on right (matches iOS stages.png)
+        val bottomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        val crowdLevel = (card.organizerCrowd ?: 0).coerceIn(0, 4)
+        val crowdBarColor = when (crowdLevel) {
+            0, 1 -> green
+            2 -> yellow
+            3 -> orange
+            else -> red
+        }
+        val crowdWord = when (crowdLevel) {
+            0 -> "Quiet"
+            1 -> "Light"
+            2 -> "Moderate"
+            3 -> "Busy"
+            else -> "Packed"
+        }
+        val meterRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        for (seg in 1..4) {
+            meterRow.addView(View(this).apply {
+                val segColor = if (seg <= crowdLevel) crowdBarColor else withAlpha(secondary, 0.25f)
+                background = rounded(segColor, 2)
+                layoutParams = LinearLayout.LayoutParams(dp(10), dp(8)).apply { marginEnd = dp(4) }
+            })
+        }
+        meterRow.addView(TextView(this).apply {
+            text = if (card.organizerCrowd != null) "Org: $crowdWord ($crowdLevel/4)" else "Org: \u2014"
+            setTextColor(secondary)
+            textSize = 11f
+            setPadding(dp(4), 0, 0, 0)
+        })
+        bottomRow.addView(meterRow)
+
+        bottomRow.addView(TextView(this).apply {
+            text = "~${card.localHllCount} HLL"
+            setTextColor(accent)
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            background = rounded(withAlpha(accent, 0.14f), 12)
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+        })
+        item.addView(bottomRow)
+
+        if (card.createdAt > 0) {
+            item.addView(TextView(this).apply {
+                text = "\u2713 Ed25519 Verified"
+                setTextColor(green)
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                background = rounded(withAlpha(green, 0.16f), 10)
+                setPadding(dp(8), dp(2), dp(8), dp(2))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(8) }
+            })
+        }
+        return item
+    }
+
     private fun renderStagesTab(svc: LinkUpBleService) {
         stageCardsContainer.removeAllViews()
         val cards = svc.stageCardsSnapshot()
         cards.forEachIndexed { idx, card ->
-            val isActive = card.stage == svc.activeStageName
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(14), dp(16), dp(14))
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { svc.setActiveStage(card.stage) }
-            }
-
-            // Row 1: Stage title + queue minutes
-            val topRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            topRow.addView(TextView(this).apply {
-                text = if (isActive) "${card.stage}" else card.stage
-                setTextColor(textColor)
-                textSize = 17f
-                setTypeface(null, Typeface.BOLD)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            card.queueMin?.let { q ->
-                topRow.addView(TextView(this).apply {
-                    text = "\u25F7 ${q}m queue"
-                    setTextColor(if (q >= 15) orange else secondary)
-                    textSize = 12f
-                })
-            }
-            item.addView(topRow)
-
-            // Row 2: Now / Next
-            item.addView(TextView(this).apply {
-                text = "Now: ${card.act}"
-                setTextColor(textColor)
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
-                setPadding(0, dp(4), 0, 0)
-            })
-            card.next?.let { nxt ->
-                item.addView(TextView(this).apply {
-                    text = "Next: $nxt"
-                    setTextColor(secondary)
-                    textSize = 12f
-                    setPadding(0, dp(2), 0, 0)
-                })
-            }
-
-            // Row 3: 4-segment crowd meter + Org label on left, blue HLL pill on right (matches iOS stages.png)
-            val bottomRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(10), 0, 0)
-            }
-            val crowdLevel = (card.organizerCrowd ?: 0).coerceIn(0, 4)
-            val crowdBarColor = when (crowdLevel) {
-                0, 1 -> green
-                2 -> yellow
-                3 -> orange
-                else -> red
-            }
-            val crowdWord = when (crowdLevel) {
-                0 -> "Quiet"
-                1 -> "Light"
-                2 -> "Moderate"
-                3 -> "Busy"
-                else -> "Packed"
-            }
-            val meterRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            for (seg in 1..4) {
-                meterRow.addView(View(this).apply {
-                    val segColor = if (seg <= crowdLevel) crowdBarColor else withAlpha(secondary, 0.25f)
-                    background = rounded(segColor, 2)
-                    layoutParams = LinearLayout.LayoutParams(dp(10), dp(8)).apply { marginEnd = dp(4) }
-                })
-            }
-            meterRow.addView(TextView(this).apply {
-                text = if (card.organizerCrowd != null) "Org: $crowdWord ($crowdLevel/4)" else "Org: \u2014"
-                setTextColor(secondary)
-                textSize = 11f
-                setPadding(dp(4), 0, 0, 0)
-            })
-            bottomRow.addView(meterRow)
-
-            bottomRow.addView(TextView(this).apply {
-                text = "~${card.localHllCount} HLL"
-                setTextColor(accent)
-                textSize = 11f
-                setTypeface(null, Typeface.BOLD)
-                background = rounded(withAlpha(accent, 0.14f), 12)
-                setPadding(dp(9), dp(3), dp(9), dp(3))
-            })
-            item.addView(bottomRow)
-
-            if (card.createdAt > 0) {
-                item.addView(TextView(this).apply {
-                    text = "\u2713 Ed25519 Verified"
-                    setTextColor(green)
-                    textSize = 11f
-                    setTypeface(null, Typeface.BOLD)
-                    background = rounded(withAlpha(green, 0.16f), 10)
-                    setPadding(dp(8), dp(2), dp(8), dp(2))
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply { topMargin = dp(8) }
-                })
-            }
-
-            stageCardsContainer.addView(item)
+            stageCardsContainer.addView(buildStageCardItemView(card, clickable = true))
             if (idx < cards.lastIndex) {
                 stageCardsContainer.addView(View(this).apply {
                     setBackgroundColor(dividerColor)
@@ -883,8 +1082,53 @@ class MainActivity : Activity(), LinkUpUiListener {
         topHeader.addView(inlineBannerView)
         outer.addView(topHeader)
 
+        // Stages segmented control ("List | Map") matching iOS BroadcastsView — sits inside inset root above viewport
+        stagesSegmentBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(canvasColor)
+            setPadding(dp(16), dp(2), dp(16), dp(8))
+            visibility = View.GONE
+        }
+        val segmentPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(surface, 12)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        segListBtn = Button(this).apply {
+            text = "List"
+            isAllCaps = false
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            stateListAnimator = null
+            minHeight = dp(34)
+            minimumHeight = dp(34)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { setStagesMapMode(false) }
+        }
+        segMapBtn = Button(this).apply {
+            text = "Map"
+            isAllCaps = false
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            stateListAnimator = null
+            minHeight = dp(34)
+            minimumHeight = dp(34)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { setStagesMapMode(true) }
+        }
+        segmentPill.addView(segListBtn)
+        segmentPill.addView(segMapBtn)
+        stagesSegmentBar.addView(segmentPill)
+        outer.addView(stagesSegmentBar)
+
         // Scrollable tab content
-        val scroll = ScrollView(this).apply {
+        mainScrollView = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
@@ -901,8 +1145,19 @@ class MainActivity : Activity(), LinkUpUiListener {
         val t2 = buildStagesTab()
         tabContainers = listOf(t0, t1, t2)
         tabContainers.forEach { bodyHost.addView(it) }
-        scroll.addView(bodyHost)
-        outer.addView(scroll)
+        mainScrollView.addView(bodyHost)
+        outer.addView(mainScrollView)
+
+        // Full-height Map host container inside WindowInsets root (above bottom 3-tab bar, below List|Map bar)
+        mapHostContainer = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+            visibility = View.GONE
+        }
+        outer.addView(mapHostContainer)
 
         // Floating iOS-style 3-tab bottom bar (exact order: Radar / Messages / Stages)
         val navWrapper = LinearLayout(this).apply {
