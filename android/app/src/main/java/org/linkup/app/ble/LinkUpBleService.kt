@@ -27,6 +27,9 @@ import org.linkup.app.protocol.RelayEngine
 import org.linkup.app.protocol.RelayEventListener
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.hexToBytes
+import org.linkup.app.signal.StageCrowdAggregator
+import org.linkup.app.signal.TotalCrowdEstimate
+import org.linkup.app.widget.LinkUpAppWidgetProvider
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -80,6 +83,15 @@ class LinkUpBleService : Service() {
         private set
     lateinit var relayEngine: RelayEngine
         private set
+    lateinit var stageWidgetStore: StageWidgetStore
+        private set
+
+    @Volatile
+    var activeStageName: String = "Main Stage"
+        private set
+
+    @Volatile
+    private var lastAmbientRefreshMs: Long = 0L
 
     private var gattServer: LinkUpGattServer? = null
     private var gattClient: LinkUpGattClient? = null
@@ -101,6 +113,8 @@ class LinkUpBleService : Service() {
         ownUserId = identityStore.getOrCreateUserId()
         orgKeyStore = loadPreloadedOrgKeys()
         peerRegistry = PeerSessionRegistry()
+        stageWidgetStore = StageWidgetStore(StageCrowdAggregator())
+        loadWidgetSeed()
 
         relayEngine = RelayEngine(
             ownUserId = ownUserId,
@@ -148,6 +162,12 @@ class LinkUpBleService : Service() {
                         )
                     }
                     appendLog("RX VERIFIED BCAST (${key.label}) [$trace]: $body")
+                    if (stageUpdate != null) {
+                        val applied = stageWidgetStore.applySignedStageUpdate(stageUpdate)
+                        if (applied) {
+                            persistAndRefreshWidget()
+                        }
+                    }
                     if (kind == BcastKind.ALERT) {
                         postOfflineOrganizerNotification(key.label, body, frame.hopCount)
                     }
@@ -181,9 +201,19 @@ class LinkUpBleService : Service() {
             relayEngine = relayEngine,
             peerRegistry = peerRegistry,
             onPeerUpdated = { notifyUi() },
+            onAmbientBleSeen = { address, _ ->
+                stageWidgetStore.observePassiveDevice(activeStageName, address)
+                val now = System.currentTimeMillis()
+                if (now - lastAmbientRefreshMs >= 1_500L) {
+                    lastAmbientRefreshMs = now
+                    persistAndRefreshWidget()
+                    notifyUi()
+                }
+            },
             onLog = { appendLog(it) },
         )
 
+        persistAndRefreshWidget()
         appendLog("Service initialized: user_id=${ownUserId.toHex()} (${identityStore.getDisplayName()})")
     }
 
@@ -311,6 +341,69 @@ class LinkUpBleService : Service() {
         peerRegistry.setBlocked(userId, blocked)
         appendLog("Demo obstacle ${if (blocked) "ENABLED" else "DISABLED"} for peer ${userId.shortHex()}")
         notifyUi()
+    }
+
+    fun setActiveStage(stageName: String) {
+        if (stageName.isBlank()) return
+        activeStageName = stageName
+        appendLog("Active HLL stage set: $stageName")
+        notifyUi()
+    }
+
+    fun resetPassiveCrowdCounter() {
+        stageWidgetStore.resetPassiveCrowd()
+        persistAndRefreshWidget()
+        appendLog("Passive HLL crowd counter reset (0 devices)")
+        notifyUi()
+    }
+
+    fun crowdTotalEstimate(): TotalCrowdEstimate =
+        stageWidgetStore.crowdAggregator.estimateTotalUnique()
+
+    fun stageCardsSnapshot(): List<StageCardState> =
+        stageWidgetStore.snapshot()
+
+    /** Demo helper: signs & injects a §5.4 STAGE_UPDATE BCAST using test key_id=1. */
+    fun sendTestStageUpdate(stage: String, act: String, queueMin: Int, crowd: Int): LinkUpFrame {
+        val testSeed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60".hexToBytes()
+        val json = """{"stage":"${escapeJson(stage)}","act":"${escapeJson(act)}","queue_min":$queueMin,"crowd":$crowd}"""
+        val frame = relayEngine.originateSignedBroadcast(
+            keyId = 1,
+            seed32 = testSeed,
+            kind = BcastKind.STAGE_UPDATE,
+            bodyUtf8 = json,
+        )
+        stageWidgetStore.applySignedStageUpdate(
+            StageUpdate(stage = stage, act = act, queueMin = queueMin, crowd = crowd, createdAt = frame.createdAt)
+        )
+        persistAndRefreshWidget()
+        notifyUi()
+        return frame
+    }
+
+    private fun escapeJson(s: String): String =
+        s.replace("\\", "\\\\").replace("\"", "\\\"")
+
+    private fun loadWidgetSeed() {
+        try {
+            val json = assets.open("widget-seed.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            stageWidgetStore.loadSeedJson(json)
+            stageWidgetStore.stageNames().firstOrNull()?.let { activeStageName = it }
+        } catch (e: Exception) {
+            appendLog("Failed reading widget-seed.json: ${e.message}")
+        }
+    }
+
+    private fun persistAndRefreshWidget() {
+        try {
+            val summary = stageWidgetStore.toWidgetSummaryJson()
+            getSharedPreferences(LinkUpAppWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(LinkUpAppWidgetProvider.KEY_STAGES_JSON, summary)
+                .apply()
+            LinkUpAppWidgetProvider.requestUpdate(this)
+        } catch (_: Exception) {
+        }
     }
 
     fun getMessagesSnapshot(): List<DeliveredMessageItem> = synchronized(messagesLock) {

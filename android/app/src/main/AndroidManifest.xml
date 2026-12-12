@@ -3,6 +3,9 @@
     <uses-feature
         android:name="android.hardware.bluetooth_le"
         android:required="true" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
 
     <!-- Legacy Bluetooth permissions (Android 8-11 / API 26-30) -->
     <uses-permission
@@ -17,10 +20,13 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
-    <!-- Required for BLE scan results on API <= 30 and full RSSI discovery -->
+    <!-- Required for BLE scan results on API <= 30 and full RSSI / ambient HLL discovery -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
-    <!-- Android 13+ (API 33+) offline organizer broadcast notifications -->
+    <!-- Camera for offline QR pairing (linkup://pair & linkup://org) -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- Optional Android 13+ (API 33+) offline organizer broadcast notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Foreground service for reliable Airplane-Mode BLE operation (Android 14+ typed) -->
@@ -40,9 +46,24 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.QrScanActivity"
+            android:exported="false" />
+
         <service
             android:name=".ble.LinkUpBleService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <receiver
+            android:name=".widget.LinkUpAppWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/linkup_widget_info" />
+        </receiver>
     </application>
 </manifest>

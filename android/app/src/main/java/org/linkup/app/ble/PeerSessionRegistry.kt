@@ -3,16 +3,24 @@ package org.linkup.app.ble
 import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.PeerIdentity
+import org.linkup.app.signal.ProximityBucket
+import org.linkup.app.signal.RssiKalmanFilter
+import org.linkup.app.signal.SignalKalman
 
 /**
  * Tracks discovered BLE peers keyed by stable [Bytes8] user_id across RPA MAC rotations (§3.2),
- * paired friends (§8.1), 10 s reconnect cooldowns (§3.3), and optional Demo Obstacle Filter.
+ * per-peer 1D Kalman RSSI filtering (core/signal Q=0.125 R=4.0), paired friends (§8.1),
+ * 10 s reconnect cooldowns (§3.3), and optional Demo Obstacle Filter.
  */
 data class PeerSnapshot(
     val userId: Bytes8,
     val displayName: String,
     val latestAddress: String,
     val lastRssi: Int,
+    val filteredRssiDbm: Double,
+    val distanceM: Double,
+    val proximity: ProximityBucket,
+    val bearingDeg: Double,
     val lastSeenMs: Long,
     val isPaired: Boolean,
 )
@@ -28,7 +36,27 @@ class PeerSessionRegistry(
         var lastSeenMs: Long,
         var cooldownUntilMs: Long = 0L,
         var hasNewEligibleFrame: Boolean = true,
-    )
+        val kalman: RssiKalmanFilter = RssiKalmanFilter(),
+        var lastKalmanUpdateMs: Long? = null,
+        var bearingDeg: Double = defaultBearingFor(userId),
+    ) {
+        fun recordRssi(rssi: Int, nowMs: Long) {
+            lastRssi = rssi
+            lastSeenMs = nowMs
+            val clamped = rssi.toDouble().coerceIn(
+                kalman.config.minValidRssiDbm,
+                kalman.config.maxValidRssiDbm,
+            )
+            val prevMs = lastKalmanUpdateMs
+            val dtSec = if (prevMs != null && nowMs > prevMs) {
+                ((nowMs - prevMs) / 1000.0).coerceAtLeast(0.05)
+            } else {
+                null
+            }
+            kalman.update(clamped, dtSec)
+            lastKalmanUpdateMs = nowMs
+        }
+    }
 
     private val addressToUserId = HashMap<String, Bytes8>()
     private val peers = LinkedHashMap<Bytes8, PeerRecord>()
@@ -44,7 +72,7 @@ class PeerSessionRegistry(
         addressToUserId[address] = identity.userId
         val existing = peers[identity.userId]
         if (existing == null) {
-            peers[identity.userId] = PeerRecord(
+            val rec = PeerRecord(
                 userId = identity.userId,
                 displayName = identity.displayName,
                 latestAddress = address,
@@ -53,11 +81,12 @@ class PeerSessionRegistry(
                 cooldownUntilMs = 0L,
                 hasNewEligibleFrame = true,
             )
+            rec.recordRssi(rssi, now)
+            peers[identity.userId] = rec
         } else {
             existing.displayName = identity.displayName
             existing.latestAddress = address
-            existing.lastRssi = rssi
-            existing.lastSeenMs = now
+            existing.recordRssi(rssi, now)
         }
     }
 
@@ -67,10 +96,14 @@ class PeerSessionRegistry(
         val uid = addressToUserId[address] ?: return null
         peers[uid]?.let {
             it.latestAddress = address
-            it.lastRssi = rssi
-            it.lastSeenMs = now
+            it.recordRssi(rssi, now)
         }
         return uid
+    }
+
+    @Synchronized
+    fun setPeerBearingDeg(userId: Bytes8, bearingDeg: Double) {
+        peers[userId]?.bearingDeg = bearingDeg
     }
 
     /** §3.3: 10 s cooldown after draining a peer unless a new eligible frame arrives. */
@@ -136,13 +169,30 @@ class PeerSessionRegistry(
 
     @Synchronized
     fun snapshots(): List<PeerSnapshot> = peers.values.map {
+        val st = it.kalman.state()
+        val filtRssi = st?.filteredRssiDbm ?: it.lastRssi.toDouble()
+        val dist = st?.distanceM ?: SignalKalman.rssiToDistanceMeters(filtRssi)
+        val prox = st?.proximity ?: SignalKalman.distanceToProximityBucket(dist)
         PeerSnapshot(
             userId = it.userId,
             displayName = pairedFriends[it.userId] ?: it.displayName,
             latestAddress = it.latestAddress,
             lastRssi = it.lastRssi,
+            filteredRssiDbm = filtRssi,
+            distanceM = dist,
+            proximity = prox,
+            bearingDeg = it.bearingDeg,
             lastSeenMs = it.lastSeenMs,
             isPaired = pairedFriends.containsKey(it.userId),
         )
+    }
+
+    companion object {
+        /** Deterministic fallback azimuth for indoor BLE demo where AoA is unavailable. */
+        private fun defaultBearingFor(userId: Bytes8): Double {
+            val b = userId.bytes
+            val v = ((b[0].toInt() and 0xFF) shl 8) or (b[1].toInt() and 0xFF)
+            return (v % 360).toDouble()
+        }
     }
 }

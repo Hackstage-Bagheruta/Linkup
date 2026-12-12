@@ -41,6 +41,7 @@ class LinkUpGattClient(
     private val relayEngine: RelayEngine,
     private val peerRegistry: PeerSessionRegistry,
     private val onPeerUpdated: () -> Unit,
+    private val onAmbientBleSeen: (address: String, rssi: Int) -> Unit = { _, _ -> },
     private val onLog: (String) -> Unit,
 ) {
     private val handlerThread = HandlerThread("LinkUpBleClient").apply { start() }
@@ -69,6 +70,31 @@ class LinkUpGattClient(
             onLog("BLE scan FAILED errorCode=$errorCode")
         }
     }
+
+    /**
+     * Secondary passive foreground scanner (empty ScanFilter list, TEST_MATRIX F3-03)
+     * counting nearby non-LinkUp BLE devices (watches, earbuds, bystander phones) into HyperLogLog.
+     * Never opens GATT connections to non-LinkUp devices.
+     */
+    private val ambientScanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val addr = result.device?.address ?: return
+            onAmbientBleSeen(addr, result.rssi)
+        }
+
+        override fun onBatchScanResults(results: MutableList<ScanResult>) {
+            for (r in results) {
+                val addr = r.device?.address ?: continue
+                onAmbientBleSeen(addr, r.rssi)
+            }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            onLog("Passive ambient HLL scan unavailable errorCode=$errorCode (LinkUp scan unaffected)")
+        }
+    }
+    @Volatile
+    private var isAmbientScanning: Boolean = false
 
     @SuppressLint("MissingPermission")
     fun startScanning(): Boolean {
@@ -104,15 +130,33 @@ class LinkUpGattClient(
         leScanner.startScan(listOf(filter), settings, scanCallback)
         isScanning = true
         onLog("BLE scanning started (ScanFilter SERVICE_LINKUP)")
+
+        // Start passive unfiltered HLL crowd scan (TEST_MATRIX F3-03) without impacting LinkUp scan
+        try {
+            val ambientSettings = ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
+                .build()
+            leScanner.startScan(emptyList(), ambientSettings, ambientScanCallback)
+            isAmbientScanning = true
+            onLog("Passive ambient BLE HLL scan started (non-LinkUp crowd sensing active)")
+        } catch (e: Exception) {
+            isAmbientScanning = false
+            onLog("Passive ambient HLL scan skipped: ${e.message}")
+        }
         return true
     }
 
     @SuppressLint("MissingPermission")
     fun stopScanning() {
         isScanning = false
+        val wasAmbient = isAmbientScanning
+        isAmbientScanning = false
         try {
             if (BlePermissions.hasScan(context)) {
                 scanner?.stopScan(scanCallback)
+                if (wasAmbient) {
+                    scanner?.stopScan(ambientScanCallback)
+                }
             }
         } catch (_: SecurityException) {
         }
@@ -159,6 +203,7 @@ class LinkUpGattClient(
         val device = result.device ?: return
         val addr = device.address ?: return
         val rssi = result.rssi
+        onAmbientBleSeen(addr, rssi)
 
         handler.post {
             val cachedUserId = peerRegistry.onScanSeen(addr, rssi)
