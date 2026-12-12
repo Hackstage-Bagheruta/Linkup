@@ -267,6 +267,7 @@ class LinkUpGattClient(
     private val activeSessions = ConcurrentHashMap<String, OutboundSession>()
     private val retryPolicy = OutboundRetryPolicy()
     private val connectionController = RelayConnectionController(relayPolicy)
+    private val overflowProbeLimiter = IosOverflowProbeLimiter()
     private val lastPeerSeenLogMs = HashMap<Bytes8, Long>()
     private val frameSeqCounter = AtomicInteger(0)
 
@@ -583,6 +584,10 @@ class LinkUpGattClient(
 
             if (cachedUserId == null) {
                 if (retryPolicy.isAddressBackedOff(addr, now)) return@post
+                if (overflowCandidate) {
+                    val activeOverflowCount = activeSessions.values.count { it.overflowCandidate }
+                    if (!overflowProbeLimiter.tryAcquire(now, activeOverflowCount)) return@post
+                }
                 if (!connectionController.tryAcquireIdentityConnect(now)) return@post
                 // Unknown MAC (new peer or RPA rotation): connect once to read IDENTITY + drain if eligible.
                 startOutboundSession(device, rssi, knownUserId = null, overflowCandidate = overflowCandidate)
