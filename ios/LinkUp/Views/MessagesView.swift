@@ -34,6 +34,26 @@ struct MessagesView: View {
                             .listRowBackground(LUColor.surface1)
                         }
 
+                        if let pairingBanner = appState.pairingStatusBanner,
+                           pairingBanner != appState.statusBanner {
+                            Section {
+                                Label(pairingBanner, systemImage: "person.2.wave.2.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.blue)
+                            }
+                        }
+
+                        if let responder = appState.activeResponderPrompt, responder.userConfirmed {
+                            Section {
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text("Waiting for \(responder.peerDisplayName) to confirm…")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+
                         if appState.hasStaleBondWarning {
                             Section {
                                 Label(
@@ -46,7 +66,15 @@ struct MessagesView: View {
                             .listRowBackground(LUColor.surface1)
                         }
 
-                        if let error = appState.errorMessage {
+                        if let pairingBanner = appState.pairingStatusBanner {
+                Label(pairingBanner, systemImage: "person.2.wave.2.fill")
+                    .font(.caption)
+                    .foregroundStyle(.blue)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+            }
+
+            if let error = appState.errorMessage {
                             Section {
                                 Label(error, systemImage: "exclamationmark.triangle.fill")
                                     .font(.caption)
@@ -199,6 +227,20 @@ struct MessagesView: View {
                 QRPairingSheet()
                     .environmentObject(appState)
             }
+            .sheet(
+                isPresented: Binding(
+                    get: { appState.activeInitiatorPairing != nil },
+                    set: { if !$0 { appState.cancelInitiatorPairing() } }
+                )
+            ) {
+                if let session = appState.activeInitiatorPairing {
+                    InitiatorPairingSheet(session: session)
+                        .environmentObject(appState)
+                        .presentationDetents([.medium])
+                        .presentationDragIndicator(.visible)
+                }
+            }
+            .responderPairingPromptAlert(appState: appState)
         }
     }
 
@@ -219,6 +261,14 @@ struct MessagesView: View {
                 .foregroundStyle(LUColor.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
+
+            if let pairingBanner = appState.pairingStatusBanner {
+                Label(pairingBanner, systemImage: "person.2.wave.2.fill")
+                    .font(.caption)
+                    .foregroundStyle(.blue)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+            }
 
             if let error = appState.errorMessage {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -646,6 +696,121 @@ private struct FriendAvatar: View {
     }
 }
 
+// MARK: - LOW-2 v1.3 Mutual Pairing SAS Views
+
+private struct ResponderPairingPromptModifier: ViewModifier {
+    @ObservedObject var appState: AppState
+
+    func body(content: Content) -> some View {
+        let pendingPrompt: InboundPairingPrompt? = {
+            guard let prompt = appState.activeResponderPrompt, !prompt.userConfirmed else {
+                return nil
+            }
+            return prompt
+        }()
+
+        content.alert(
+            "Add Friend?",
+            isPresented: Binding(
+                get: { pendingPrompt != nil },
+                set: { if !$0 { appState.declineResponderSAS() } }
+            ),
+            presenting: pendingPrompt
+        ) { _ in
+            Button("Codes Match") {
+                appState.confirmResponderSAS()
+            }
+            Button("Decline", role: .cancel) {
+                appState.declineResponderSAS()
+            }
+        } message: { prompt in
+            Text(
+                "\(prompt.peerDisplayName) (fp \(prompt.peerFingerprint8)) wants to add you.\nCompare the code with the phone of the person in front of you:\n\n\(prompt.sasCode)"
+            )
+        }
+    }
+}
+
+private extension View {
+    func responderPairingPromptAlert(appState: AppState) -> some View {
+        modifier(ResponderPairingPromptModifier(appState: appState))
+    }
+}
+
+private struct InitiatorPairingSheet: View {
+    @EnvironmentObject private var appState: AppState
+    let session: OutboundPairingSession
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                if let sasCode = session.sasCode {
+                    if session.userConfirmed {
+                        ProgressView()
+                            .scaleEffect(1.2)
+                        Text("Pending — waiting for \(session.peerDisplayName) to confirm…")
+                            .font(.headline)
+                            .multilineTextAlignment(.center)
+                        Text(sasCode)
+                            .font(.system(size: 32, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Image(systemName: "person.2.badge.key.fill")
+                            .font(.system(size: 36))
+                            .foregroundStyle(.tint)
+                        Text("Compare the code with the phone of the person in front of you:")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Text(sasCode)
+                            .font(.system(size: 40, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 10)
+                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                        Text("\(session.peerDisplayName) · fp \(session.peerFingerprint8)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+
+                        HStack(spacing: 12) {
+                            Button("Cancel", role: .cancel) {
+                                appState.cancelInitiatorPairing()
+                            }
+                            .buttonStyle(.bordered)
+
+                            Button {
+                                appState.confirmInitiatorSAS()
+                            } label: {
+                                Label("Codes Match", systemImage: "checkmark.circle.fill")
+                                    .fontWeight(.semibold)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                } else {
+                    ProgressView()
+                        .scaleEffect(1.2)
+                    Text("Connecting to \(session.peerDisplayName)…")
+                        .font(.headline)
+                    Text("Waiting for \(session.peerDisplayName)'s phone to respond over Bluetooth.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+
+                if session.sasCode == nil || session.userConfirmed {
+                    Button("Cancel", role: .cancel) {
+                        appState.cancelInitiatorPairing()
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .padding(24)
+            .navigationTitle("Add \(session.peerDisplayName)")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
 // MARK: - QR Pairing & URI Import Sheet
 
 struct QRPairingSheet: View {
@@ -657,6 +822,11 @@ struct QRPairingSheet: View {
     @State private var feedbackMessage: String?
     @State private var isFeedbackError: Bool = false
     @State private var showingScanner: Bool = false
+    @State private var useLegacyV1QR: Bool = false
+
+    private var activeQRURI: String {
+        useLegacyV1QR ? appState.ownPairingURI : appState.ownPairingV2URI
+    }
 
     private var nameByteCount: Int { UsernameValidator.byteCount(nameInput) }
 
@@ -678,7 +848,7 @@ struct QRPairingSheet: View {
             Form {
                 Section("Show this code to a friend") {
                     VStack(spacing: 12) {
-                        if let qrImage = generateQRCode(from: appState.ownPairingURI) {
+                        if let qrImage = generateQRCode(from: activeQRURI) {
                             // Quiet zone stays white for scanners; pink corner brackets mark the QR (REDESIGN-3).
                             Image(uiImage: qrImage)
                                 .interpolation(.none)
@@ -696,7 +866,7 @@ struct QRPairingSheet: View {
 
                         #if DEBUG
                         // 30f6662a: the raw pairing URI is a developer detail; release shows only the QR + copy button.
-                        Text(appState.ownPairingURI)
+                        Text(activeQRURI)
                             .font(.caption2.monospaced())
                             .foregroundStyle(LUColor.textSecondary)
                             .multilineTextAlignment(.center)
@@ -704,7 +874,7 @@ struct QRPairingSheet: View {
                         #endif
 
                         Button {
-                            UIPasteboard.general.string = appState.ownPairingURI
+                            UIPasteboard.general.string = activeQRURI
                             feedbackMessage = "Invite link copied."
                             isFeedbackError = false
                         } label: {
@@ -714,6 +884,9 @@ struct QRPairingSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
+
+                    Toggle("Older version (v1 QR)", isOn: $useLegacyV1QR)
+                        .font(.subheadline)
                 }
 
                 Section {
@@ -825,11 +998,13 @@ struct QRPairingSheet: View {
             }
             .onAppear {
                 nameInput = appState.displayName
+                appState.refreshPairingV2Token()
             }
             .sheet(isPresented: $showingScanner) {
                 QRScannerView()
                     .environmentObject(appState)
             }
+            .responderPairingPromptAlert(appState: appState)
         }
     }
 

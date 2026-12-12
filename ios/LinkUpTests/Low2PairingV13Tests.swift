@@ -688,4 +688,111 @@ final class Low2PairingV13Tests: XCTestCase {
         }
         XCTAssertEqual(upgradedOnA.ed25519PublicKey, keysB.ed25519PublicKeyData)
     }
+
+    // MARK: - 9. End-to-End AppState LOW-2 Integration Tests (Workstream B)
+
+    @MainActor
+    func testAppStateEndToEndMutualPairingV2WithSASAndKeyPersistence() throws {
+        let suiteA = "org.linkup.tests.low2.appA.\(UUID().uuidString)"
+        let suiteB = "org.linkup.tests.low2.appB.\(UUID().uuidString)"
+        let defaultsA = try XCTUnwrap(UserDefaults(suiteName: suiteA))
+        let defaultsB = try XCTUnwrap(UserDefaults(suiteName: suiteB))
+        defer {
+            defaultsA.removePersistentDomain(forName: suiteA)
+            defaultsB.removePersistentDomain(forName: suiteB)
+        }
+
+        let appA = AppState(userDefaults: defaultsA, deviceKeyStore: DeviceKeyStore())
+        let appB = AppState(userDefaults: defaultsB, deviceKeyStore: DeviceKeyStore())
+        _ = appA.updateDisplayName("Alex")
+        _ = appB.updateDisplayName("Bella")
+
+        let now = UInt64(Date().timeIntervalSince1970)
+
+        // 1. B shows v=2 QR, A scans it -> sends FRIEND_REQ (0x05)
+        appB.refreshPairingV2Token()
+        let qrV2 = appB.ownPairingV2URI
+        let scanResult = appA.handleScannedQRURI(qrV2)
+        guard case .success(.pairingRequested(let peerName)) = scanResult else {
+            return XCTFail("Expected .pairingRequested, got \(scanResult)")
+        }
+        XCTAssertEqual(peerName, "Bella")
+        XCTAssertNotNil(appA.activeInitiatorPairing)
+        XCTAssertFalse(appA.isPaired(appB.ownUserId), "A must not persist B before mutual confirmation")
+
+        let reqFrame = try XCTUnwrap(
+            appA.relayEngine.eligibleFrames(for: appB.ownUserId, now: now).first { $0.type == .friendReq }
+        )
+
+        // 2. B receives FRIEND_REQ -> opens SAS prompt & queues FRIEND_ACK (0x06)
+        appB.handleIncomingRawFrame(try reqFrame.encode(), fromPeerId: appA.ownUserId)
+        let promptB = try XCTUnwrap(appB.activeResponderPrompt)
+        XCTAssertEqual(promptB.peerDisplayName, "Alex")
+
+        let ackFrame = try XCTUnwrap(
+            appB.relayEngine.eligibleFrames(for: appA.ownUserId, now: now).first { $0.type == .friendAck }
+        )
+
+        // 3. A receives FRIEND_ACK -> displays matching 6-digit SAS
+        appA.handleIncomingRawFrame(try ackFrame.encode(), fromPeerId: appB.ownUserId)
+        let sessionA = try XCTUnwrap(appA.activeInitiatorPairing)
+        XCTAssertEqual(sessionA.sasCode, promptB.sasCode)
+
+        // 4. A confirms FIRST (out-of-order) -> sends FRIEND_CONFIRM (0x07), held on B until B confirms
+        appA.confirmInitiatorSAS()
+        XCTAssertEqual(appA.activeInitiatorPairing?.userConfirmed, true)
+        let confirmFrame = try XCTUnwrap(
+            appA.relayEngine.eligibleFrames(for: appB.ownUserId, now: now).first { $0.type == .friendConfirm }
+        )
+        appB.handleIncomingRawFrame(try confirmFrame.encode(), fromPeerId: appA.ownUserId)
+        XCTAssertNotNil(appB.activeResponderPrompt, "B must hold FRIEND_CONFIRM until user taps Confirm")
+        XCTAssertFalse(appB.isPaired(appA.ownUserId))
+
+        // 5. B confirms -> persists A with keys & emits direct RECEIPT (0x02)
+        appB.confirmResponderSAS()
+        XCTAssertNil(appB.activeResponderPrompt)
+        let friendAOnB = try XCTUnwrap(appB.pairedFriends.first { $0.id == appA.ownUserId })
+        XCTAssertEqual(friendAOnB.displayName, "Alex")
+        XCTAssertEqual(friendAOnB.ed25519PublicKey, appA.pairingEngine.deviceKeys.ed25519PublicKeyData)
+        XCTAssertEqual(friendAOnB.x25519PublicKey, appA.pairingEngine.deviceKeys.x25519PublicKeyData)
+
+        let receiptFrame = try XCTUnwrap(
+            appB.relayEngine.eligibleFrames(for: appA.ownUserId, now: now).first { $0.type == .receipt }
+        )
+
+        // 6. A receives RECEIPT -> persists B with keys & clears pending state
+        appA.handleIncomingRawFrame(try receiptFrame.encode(), fromPeerId: appB.ownUserId)
+        XCTAssertNil(appA.activeInitiatorPairing)
+        XCTAssertEqual(appA.pairingStatusBanner, "Added Bella")
+        let friendBOnA = try XCTUnwrap(appA.pairedFriends.first { $0.id == appB.ownUserId })
+        XCTAssertEqual(friendBOnA.displayName, "Bella")
+        XCTAssertEqual(friendBOnA.ed25519PublicKey, appB.pairingEngine.deviceKeys.ed25519PublicKeyData)
+        XCTAssertEqual(friendBOnA.x25519PublicKey, appB.pairingEngine.deviceKeys.x25519PublicKeyData)
+    }
+
+    @MainActor
+    func testAppStateOutboundAckTimeoutSetsUpdateHintBanner() throws {
+        let suiteA = "org.linkup.tests.low2.timeoutA.\(UUID().uuidString)"
+        let suiteB = "org.linkup.tests.low2.timeoutB.\(UUID().uuidString)"
+        let defaultsA = try XCTUnwrap(UserDefaults(suiteName: suiteA))
+        let defaultsB = try XCTUnwrap(UserDefaults(suiteName: suiteB))
+        defer {
+            defaultsA.removePersistentDomain(forName: suiteA)
+            defaultsB.removePersistentDomain(forName: suiteB)
+        }
+
+        let appA = AppState(userDefaults: defaultsA, deviceKeyStore: DeviceKeyStore())
+        let appB = AppState(userDefaults: defaultsB, deviceKeyStore: DeviceKeyStore())
+        _ = appA.updateDisplayName("Alex")
+        _ = appB.updateDisplayName("Bella")
+
+        let qrV2 = appB.ownPairingV2URI
+        _ = appA.handleScannedQRURI(qrV2)
+        let createdAt = try XCTUnwrap(appA.activeInitiatorPairing?.createdAt)
+
+        // Advance past 30 s FRIEND_ACK timeout
+        appA.tickPairing(now: createdAt &+ 31)
+        XCTAssertNil(appA.activeInitiatorPairing)
+        XCTAssertEqual(appA.pairingStatusBanner, "The other person needs to update or scan your QR.")
+    }
 }

@@ -41,12 +41,15 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
 
 enum QRScanSuccess: Equatable, Sendable {
     case pairedFriend(PairedFriend)
+    case pairingRequested(peerDisplayName: String)
     case addedOrganizerKey(keyId: UInt8, label: String)
 
     var message: String {
         switch self {
         case .pairedFriend(let friend):
             return "Added \(friend.displayName) as a friend."
+        case .pairingRequested(let peerDisplayName):
+            return "Sending friend request to \(peerDisplayName)…"
         case let .addedOrganizerKey(_, label):
             // 30f6662a: no key number on release screens.
             return "Added organizer: \(label)."
@@ -121,6 +124,13 @@ final class AppState: ObservableObject {
     private var nextInteractionSequence: UInt64 = 0
     /// LOW-7: persisted local message history (separate from friendships and the §6.1 dedup set).
     private let conversationHistory: ConversationHistoryStore
+    /// LOW-2: active inbound SAS prompt on responder (Phone B).
+    @Published var activeResponderPrompt: InboundPairingPrompt?
+    /// LOW-2: active outbound pairing session on initiator (Phone A).
+    @Published var activeInitiatorPairing: OutboundPairingSession?
+    /// LOW-2: pairing completion / timeout / key-mismatch feedback banner.
+    @Published var pairingStatusBanner: String?
+    private var pairingTimer: Timer?
 
     // Organizer Broadcasts & Stages
     @Published var organizerAlerts: [OrganizerBroadcast] = []
@@ -156,6 +166,7 @@ final class AppState: ObservableObject {
     // Core subsystems
     let eventLogger: EventLogger
     let keyStore: OrganizerKeyStore
+    let pairingEngine: PairingEngine
     let relayEngine: RelayEngine
     let bleManager: LinkUpBLEManager
     let stageStore: SharedStageStore
@@ -191,6 +202,8 @@ final class AppState: ObservableObject {
         userDefaults: UserDefaults = .standard,
         dedupStorageURL: URL? = nil,
         messageHistoryStorageURL: URL? = nil,
+        consumedTokensStorageURL: URL? = nil,
+        deviceKeyStore: DeviceKeyStore? = nil,
         announcementNotificationClient: AnnouncementNotificationClient? = nil,
         messageNotificationPoster: MessageNotificationPosting? = nil
     ) {
@@ -245,13 +258,45 @@ final class AppState: ObservableObject {
             resolvedDedupURL = nil
         }
 
-        self.relayEngine = RelayEngine(
+        let resolvedDeviceKeys: DeviceKeyStore
+        if let deviceKeyStore {
+            resolvedDeviceKeys = deviceKeyStore
+        } else if userDefaults === UserDefaults.standard
+            && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            resolvedDeviceKeys = DeviceKeyStore.loadOrCreateFromKeychain()
+        } else {
+            resolvedDeviceKeys = DeviceKeyStore()
+        }
+
+        let resolvedConsumedTokensURL: URL?
+        if let consumedTokensStorageURL {
+            resolvedConsumedTokensURL = consumedTokensStorageURL
+        } else if userDefaults === UserDefaults.standard {
+            resolvedConsumedTokensURL = Self.defaultConsumedTokensStorageURL()
+        } else {
+            resolvedConsumedTokensURL = nil
+        }
+
+        let nowSec = UInt64(Date().timeIntervalSince1970)
+        let pairing = PairingEngine(
+            ownId: storedUserId,
+            deviceKeys: resolvedDeviceKeys,
+            consumedTokensStorageURL: resolvedConsumedTokensURL,
+            initialNow: UInt32(nowSec)
+        )
+        self.pairingEngine = pairing
+
+        let relay = RelayEngine(
             ownUserId: storedUserId,
             keyStore: loadedKeyStore,
             eventLogger: logger,
             dedupStorageURL: resolvedDedupURL,
-            initialNow: UInt64(Date().timeIntervalSince1970)
+            initialNow: nowSec
         )
+        relay.pairingSignerPublicKeyProvider = { frame in
+            pairing.expectedSignerPublicKey(for: frame)
+        }
+        self.relayEngine = relay
         let localIdentity = (try? PeerIdentity(userId: storedUserId, displayName: storedName))
             ?? (try! PeerIdentity(userId: storedUserId, displayName: "FestivalGoer"))
         self.bleManager = LinkUpBLEManager(localIdentity: localIdentity, eventLogger: logger)
@@ -415,6 +460,8 @@ final class AppState: ObservableObject {
     func stop() {
         guard started else { return }
         started = false
+        pairingTimer?.invalidate()
+        pairingTimer = nil
         bleManager.stop()
         headingMonitor.stop()
     }
@@ -672,6 +719,20 @@ final class AppState: ObservableObject {
             }
 
         case .receipt:
+            if case let .completed(peer) = pairingEngine.handleIncomingReceipt(frame) {
+                let friend = addOrUpdateFriend(
+                    userId: peer.userId,
+                    name: peer.displayName,
+                    ed25519PublicKey: peer.ed25519PublicKey,
+                    x25519PublicKey: peer.x25519PublicKey
+                )
+                activeInitiatorPairing = nil
+                updatePairingTimerState()
+                let notice = "Added \(friend.displayName)"
+                pairingStatusBanner = notice
+                statusBanner = notice
+                return
+            }
             guard let ackedMsgId = frame.receiptAcknowledgedMsgId else { return }
             // MSG-STATUS: the first RECEIPT wins; a duplicate one changes nothing.
             if let idx = messages.firstIndex(where: { $0.id == ackedMsgId }), !messages[idx].delivered {
@@ -714,6 +775,63 @@ final class AppState: ObservableObject {
                     stages = updated
                     WidgetCenter.shared.reloadAllTimelines()
                 }
+            }
+
+        case .loc:
+            // Handled by LOW-1 (live encrypted location display).
+            break
+
+        case .friendReq:
+            let existingKeys: (ik: Data?, xpk: Data?)? = pairedFriends
+                .first(where: { $0.id == frame.srcId })
+                .map { (ik: $0.ed25519PublicKey, xpk: $0.x25519PublicKey) }
+            let ts = now.map(UInt32.init) ?? UInt32(Date().timeIntervalSince1970)
+            switch pairingEngine.handleIncomingFriendReq(frame, existingFriendKeys: existingKeys, now: ts) {
+            case let .promptAndSendAck(prompt, ackFrame):
+                relayEngine.originate(ackFrame, now: UInt64(ackFrame.createdAt))
+                bleManager.notifyNewEligibleFrame(for: frame.srcId)
+                activeResponderPrompt = prompt
+                pairingStatusBanner = nil
+                updatePairingTimerState()
+            case .drop(.keyMismatch):
+                eventLogger.logDrop(reason: PairingDropReason.keyMismatch.rawValue, frame: frame, peerId: frame.srcId)
+                let peerName = resolveDisplayName(for: frame.srcId)
+                pairingStatusBanner = "Security check failed: \(peerName)'s device keys changed. Remove the friend and re-pair or scan their new QR."
+            case .drop(let reason):
+                eventLogger.logDrop(reason: reason.rawValue, frame: frame, peerId: frame.srcId)
+            }
+
+        case .friendAck:
+            let ts = now.map(UInt32.init) ?? UInt32(Date().timeIntervalSince1970)
+            switch pairingEngine.handleIncomingFriendAck(frame, now: ts) {
+            case .showSAS(let session):
+                activeInitiatorPairing = session
+                updatePairingTimerState()
+            case .drop(let reason):
+                eventLogger.logDrop(reason: reason.rawValue, frame: frame, peerId: frame.srcId)
+            }
+
+        case .friendConfirm:
+            let ts = now.map(UInt32.init) ?? UInt32(Date().timeIntervalSince1970)
+            switch pairingEngine.handleIncomingFriendConfirm(frame, now: ts) {
+            case .heldPendingConfirm:
+                activeResponderPrompt = pairingEngine.activeInboundPrompt
+            case let .completed(peer, receiptFrame):
+                let friend = addOrUpdateFriend(
+                    userId: peer.userId,
+                    name: peer.displayName,
+                    ed25519PublicKey: peer.ed25519PublicKey,
+                    x25519PublicKey: peer.x25519PublicKey
+                )
+                relayEngine.originate(receiptFrame, now: UInt64(receiptFrame.createdAt))
+                bleManager.notifyNewEligibleFrame(for: frame.srcId)
+                activeResponderPrompt = nil
+                updatePairingTimerState()
+                let notice = "Added \(friend.displayName)"
+                pairingStatusBanner = notice
+                statusBanner = notice
+            case .drop(let reason):
+                eventLogger.logDrop(reason: reason.rawValue, frame: frame, peerId: frame.srcId)
             }
         }
     }
@@ -992,10 +1110,103 @@ final class AppState: ObservableObject {
         return nodes.joined(separator: " → ")
     }
 
-    // MARK: - QR URIs (SPEC §8)
+    // MARK: - QR URIs & v1.3 Mutual Pairing (SPEC §7.4, §8)
 
     var ownPairingURI: String {
         QRPayload.pair(userId: ownUserId, displayName: displayName).encodeURI()
+    }
+
+    var ownPairingV2URI: String {
+        pairingEngine.buildPairV2URI(displayName: displayName)
+    }
+
+    func refreshPairingV2Token(now: UInt32? = nil) {
+        pairingEngine.issueQRToken(now: now)
+        objectWillChange.send()
+    }
+
+    func confirmInitiatorSAS(now: UInt32? = nil) {
+        guard let confirmFrame = try? pairingEngine.confirmOnInitiator(now: now) else { return }
+        relayEngine.originate(confirmFrame, now: UInt64(confirmFrame.createdAt))
+        bleManager.notifyNewEligibleFrame(for: confirmFrame.dstId)
+        activeInitiatorPairing = pairingEngine.outboundSession
+        updatePairingTimerState()
+    }
+
+    func cancelInitiatorPairing() {
+        pairingEngine.cancelOutboundPairing()
+        activeInitiatorPairing = nil
+        updatePairingTimerState()
+    }
+
+    func confirmResponderSAS(now: UInt32? = nil) {
+        switch pairingEngine.confirmOnResponder(now: now) {
+        case let .completed(peer, receiptFrame):
+            let friend = addOrUpdateFriend(
+                userId: peer.userId,
+                name: peer.displayName,
+                ed25519PublicKey: peer.ed25519PublicKey,
+                x25519PublicKey: peer.x25519PublicKey
+            )
+            relayEngine.originate(receiptFrame, now: UInt64(receiptFrame.createdAt))
+            bleManager.notifyNewEligibleFrame(for: peer.userId)
+            activeResponderPrompt = nil
+            updatePairingTimerState()
+            let notice = "Added \(friend.displayName)"
+            pairingStatusBanner = notice
+            statusBanner = notice
+        case .waitingForInitiatorConfirm:
+            activeResponderPrompt = pairingEngine.activeInboundPrompt
+            updatePairingTimerState()
+        case .noActivePrompt:
+            activeResponderPrompt = nil
+            updatePairingTimerState()
+        }
+    }
+
+    func declineResponderSAS(now: UInt32? = nil) {
+        pairingEngine.declineOnResponder(now: now)
+        activeResponderPrompt = nil
+        updatePairingTimerState()
+    }
+
+    func tickPairing(now: UInt32? = nil) {
+        let ts = now ?? UInt32(Date().timeIntervalSince1970)
+        let timeouts = pairingEngine.tickTimeouts(now: ts)
+        for event in timeouts {
+            switch event {
+            case .outboundAckTimeout:
+                pairingStatusBanner = "The other person needs to update or scan your QR."
+            case .outboundSASTimeout(let peerDisplayName):
+                pairingStatusBanner = "Pairing with \(peerDisplayName) timed out. Scan their QR again."
+            case .inboundPromptTimeout(let peerDisplayName):
+                pairingStatusBanner = "Friend request from \(peerDisplayName) timed out."
+            }
+        }
+
+        if let retryConfirm = try? pairingEngine.buildRetryConfirmIfDue(now: ts) {
+            relayEngine.originate(retryConfirm, now: UInt64(retryConfirm.createdAt))
+            bleManager.notifyNewEligibleFrame(for: retryConfirm.dstId)
+        }
+
+        activeInitiatorPairing = pairingEngine.outboundSession
+        activeResponderPrompt = pairingEngine.activeInboundPrompt
+        updatePairingTimerState()
+    }
+
+    private func updatePairingTimerState() {
+        let needsTimer = (activeInitiatorPairing != nil || activeResponderPrompt != nil)
+        if needsTimer {
+            guard pairingTimer == nil else { return }
+            pairingTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    self?.tickPairing()
+                }
+            }
+        } else {
+            pairingTimer?.invalidate()
+            pairingTimer = nil
+        }
     }
 
     @discardableResult
@@ -1015,6 +1226,29 @@ final class AppState: ObservableObject {
             case let .pair(userId, friendName):
                 let friend = addOrUpdateFriend(userId: userId, name: friendName)
                 let success = QRScanSuccess.pairedFriend(friend)
+                statusBanner = success.message
+                return .success(success)
+
+            case let .pairV2(userId, friendName, xpk, ik, token):
+                guard userId != ownUserId else {
+                    let message = "That's your own LinkUp QR code."
+                    errorMessage = message
+                    return .failure(QRScanError(message: message))
+                }
+                let (reqFrame, pending) = try pairingEngine.startOutboundPairing(
+                    peerUserId: userId,
+                    peerDisplayName: friendName,
+                    peerX25519PublicKey: xpk,
+                    peerEd25519PublicKey: ik,
+                    token: token,
+                    ownName: displayName
+                )
+                relayEngine.originate(reqFrame, now: UInt64(reqFrame.createdAt))
+                bleManager.notifyNewEligibleFrame(for: userId)
+                activeInitiatorPairing = pending
+                pairingStatusBanner = nil
+                updatePairingTimerState()
+                let success = QRScanSuccess.pairingRequested(peerDisplayName: friendName)
                 statusBanner = success.message
                 return .success(success)
 
@@ -1067,13 +1301,30 @@ final class AppState: ObservableObject {
     }
 
     @discardableResult
-    private func addOrUpdateFriend(userId: Data, name: String) -> PairedFriend {
+    private func addOrUpdateFriend(
+        userId: Data,
+        name: String,
+        ed25519PublicKey: Data? = nil,
+        x25519PublicKey: Data? = nil
+    ) -> PairedFriend {
         let friend: PairedFriend
         if let idx = pairedFriends.firstIndex(where: { $0.id == userId }) {
             pairedFriends[idx].displayName = name
+            if let ed25519PublicKey {
+                pairedFriends[idx].ed25519PublicKey = ed25519PublicKey
+            }
+            if let x25519PublicKey {
+                pairedFriends[idx].x25519PublicKey = x25519PublicKey
+            }
             friend = pairedFriends[idx]
         } else {
-            let newFriend = PairedFriend(id: userId, displayName: name, pairedAt: Date())
+            let newFriend = PairedFriend(
+                id: userId,
+                displayName: name,
+                pairedAt: Date(),
+                ed25519PublicKey: ed25519PublicKey,
+                x25519PublicKey: x25519PublicKey
+            )
             pairedFriends.append(newFriend)
             friend = newFriend
         }
@@ -1102,6 +1353,12 @@ final class AppState: ObservableObject {
         defaultDedupStorageURL()?
             .deletingLastPathComponent()
             .appendingPathComponent("message-history-v1.json")
+    }
+
+    private static func defaultConsumedTokensStorageURL() -> URL? {
+        defaultDedupStorageURL()?
+            .deletingLastPathComponent()
+            .appendingPathComponent("pairing-consumed-tokens-v1.json")
     }
 
     private static func loadOrCreateUserId(from defaults: UserDefaults) -> Data {
