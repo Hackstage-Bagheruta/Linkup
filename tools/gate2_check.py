@@ -774,36 +774,39 @@ def _check_clock_skew(records: List[LogRecord], max_skew_ms: int) -> CheckResult
     worst_neg_skew_ms = 0
     worst_neg_desc: Optional[str] = None
     pair_count = 0
+    skipped_tx = 0
 
     for msg_id, txs in tx_by_msg.items():
         rxs = rx_by_msg.get(msg_id)
         if not rxs:
             continue
-        # Prefer direct peer-matched (tx.peer == rx.dev or rx.peer == tx.dev) pairs when present,
-        # otherwise compare earliest cross-device tx vs rx for the same msg_id.
-        direct_pairs: List[Tuple[LogRecord, LogRecord]] = []
+        # Pair each tx with the rx of the SAME hop on a directly linked device
+        # (tx.peer == rx.dev or rx.peer == tx.dev), choosing the rx closest in
+        # time. A relayed re-send of the same msg_id at another hop is a
+        # different frame and must not be compared (issue #782: hop=1 tx was
+        # paired with the earlier hop=0 rx, reporting a -1174 s false skew).
+        pairs: List[Tuple[LogRecord, LogRecord]] = []
         for tx in txs:
+            best: Optional[LogRecord] = None
             for rx in rxs:
                 if tx.dev == rx.dev:
                     continue
-                if (tx.peer and tx.peer == rx.dev) or (rx.peer and rx.peer == tx.dev):
-                    direct_pairs.append((tx, rx))
-
-        pairs = direct_pairs
-        if not pairs:
-            # Fallback: pair each receiving device's earliest rx with sending device's earliest tx
-            earliest_tx_by_dev: Dict[str, LogRecord] = {}
-            for tx in txs:
-                if tx.dev not in earliest_tx_by_dev or tx.ts_ms < earliest_tx_by_dev[tx.dev].ts_ms:
-                    earliest_tx_by_dev[tx.dev] = tx
-            earliest_rx_by_dev: Dict[str, LogRecord] = {}
-            for rx in rxs:
-                if rx.dev not in earliest_rx_by_dev or rx.ts_ms < earliest_rx_by_dev[rx.dev].ts_ms:
-                    earliest_rx_by_dev[rx.dev] = rx
-            for tx in earliest_tx_by_dev.values():
-                for rx in earliest_rx_by_dev.values():
-                    if tx.dev != rx.dev:
-                        pairs.append((tx, rx))
+                if tx.hop is not None and rx.hop is not None and tx.hop != rx.hop:
+                    continue
+                # Direct link, with no contradiction: each side's peer (when
+                # logged) must name the other device, and at least one must.
+                if tx.peer and tx.peer != rx.dev:
+                    continue
+                if rx.peer and rx.peer != tx.dev:
+                    continue
+                if not tx.peer and not rx.peer:
+                    continue
+                if best is None or abs(rx.ts_ms - tx.ts_ms) < abs(best.ts_ms - tx.ts_ms):
+                    best = rx
+            if best is None:
+                skipped_tx += 1
+            else:
+                pairs.append((tx, best))
 
         for tx, rx in pairs:
             pair_count += 1
@@ -827,7 +830,10 @@ def _check_clock_skew(records: List[LogRecord], max_skew_ms: int) -> CheckResult
             row_id="CLOCK-SKEW",
             title=f"Clock skew report (max cross-device rx/tx delta <= {max_skew_ms} ms)",
             passed=True,
-            evidence=["No cross-device tx/rx msg_id pairs observed to measure clock skew."],
+            evidence=[
+                "No cross-device tx/rx msg_id pairs observed to measure clock skew."
+                + (f" ({skipped_tx} tx event(s) had no same-hop direct-link rx)" if skipped_tx else "")
+            ],
         )
 
     evidence = [
@@ -835,6 +841,8 @@ def _check_clock_skew(records: List[LogRecord], max_skew_ms: int) -> CheckResult
         f"across {pair_count} cross-device pair(s) (limit {max_skew_ms} ms)",
         f"worst pair: {worst_desc}",
     ]
+    if skipped_tx:
+        evidence.append(f"skipped {skipped_tx} tx event(s) with no same-hop direct-link rx")
     if worst_neg_desc:
         evidence.append(worst_neg_desc)
 

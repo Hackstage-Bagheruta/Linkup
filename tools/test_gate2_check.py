@@ -138,11 +138,23 @@ class Gate2CheckTests(unittest.TestCase):
         self.assertFalse(by_row["F4-04"].passed)
         self.assertIn("duplicate deliver", " ".join(by_row["F4-04"].evidence))
 
+    def test_clock_skew_ignores_relay_rehop_of_same_msg_id(self):
+        # Regression #782: B re-sends msg at hop=1 ~1174 s after receiving it at
+        # hop=0; the hop=1 tx must pair with C's hop=1 rx, not A->B's hop=0 rx.
+        path = SAMPLES_DIR / "pass_clock_skew_relay_rehop.jsonl"
+        records = gate2_check.load_jsonl_files([path])
+        results = gate2_check.analyze_records(records)
+        row = {r.row_id: r for r in results}["CLOCK-SKEW"]
+        text = " ".join(row.evidence)
+        self.assertTrue(row.passed, text)
+        self.assertIn("max |rx - tx| delta = 349 ms", text)
+        self.assertNotIn("causal inversion", text)
+
     def test_fail_clock_skew_and_cli_exit_code_1(self):
         path = SAMPLES_DIR / "fail_clock_skew.jsonl"
         by_row = self._run_file(path)
         self.assertFalse(by_row["CLOCK-SKEW"].passed)
-        self.assertIn("8520 ms", " ".join(by_row["CLOCK-SKEW"].evidence))
+        self.assertIn("8500 ms", " ".join(by_row["CLOCK-SKEW"].evidence))
 
         out = io.StringIO()
         with redirect_stdout(out):
