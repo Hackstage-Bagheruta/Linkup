@@ -22,6 +22,7 @@
 
     <!-- Required for BLE scan results on API <= 30 and full RSSI / ambient HLL discovery -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- RADAR-3 §3.1: Android 12+ requires requesting COARSE together with FINE -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <!-- Camera for offline QR pairing (linkup://pair & linkup://org) -->
@@ -33,6 +34,8 @@
     <!-- Foreground service for reliable Airplane-Mode BLE operation (Android 14+ typed) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- RADAR-3 §3.1: active only while "Share my position" is ON and FINE_LOCATION is granted -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
     <application
         android:allowBackup="false"
@@ -56,7 +59,7 @@
         <service
             android:name=".ble.LinkUpBleService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|location" />
 
         <receiver
             android:name=".widget.LinkUpAppWidgetProvider"

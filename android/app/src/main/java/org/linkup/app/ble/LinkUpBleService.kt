@@ -7,6 +7,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.ForegroundServiceStartNotAllowedException
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
@@ -247,24 +248,26 @@ class LinkUpBleService : Service() {
 
     private val pairingTickRunnable = object : Runnable {
         override fun run() {
-            if (listeners.isEmpty()) return
             val nowMs = System.currentTimeMillis()
             val nowSec = nowMs / 1000L
             var changed = false
-            pairingEngine.nextConfirmRetryIfDue(nowMs)?.let { retryFrame ->
-                relayEngine.enqueueDirectFrame(retryFrame)
-                gattClient?.nudgeKnownPeers()
-                changed = true
-            }
-            val timeouts = pairingEngine.tickTimeouts(nowSec)
-            if (timeouts.isNotEmpty()) {
-                synchronized(messagesLock) {
-                    pendingPairingNotice = timeouts.last().message to true
+            if (listeners.isNotEmpty()) {
+                pairingEngine.nextConfirmRetryIfDue(nowMs)?.let { retryFrame ->
+                    relayEngine.enqueueDirectFrame(retryFrame)
+                    gattClient?.nudgeKnownPeers()
+                    changed = true
                 }
-                appendLog("Pairing timeout: ${timeouts.last().message}")
-                changed = true
+                val timeouts = pairingEngine.tickTimeouts(nowSec)
+                if (timeouts.isNotEmpty()) {
+                    synchronized(messagesLock) {
+                        pendingPairingNotice = timeouts.last().message to true
+                    }
+                    appendLog("Pairing timeout: ${timeouts.last().message}")
+                    changed = true
+                }
             }
-            // RADAR-3 §4: per-friend LOC sender policy on the 1 s tick (rate-limited inside Radar3).
+            // RADAR-3 §4: per-friend LOC sender policy on the 1 s tick, with or WITHOUT a UI
+            // listener, so proximity sharing keeps working while the screen is off (§3.1).
             runLocationSharingTick(nowSec)
             if (changed) notifyUi()
             mainHandler.postDelayed(this, PAIRING_TICK_MS)
@@ -601,7 +604,11 @@ class LinkUpBleService : Service() {
         if (listeners.isEmpty()) {
             mainHandler.removeCallbacks(autoStartPollRunnable)
             mainHandler.removeCallbacks(expirySweepRunnable)
-            mainHandler.removeCallbacks(pairingTickRunnable)
+            // RADAR-3 §3.1: keep the LOC proximity tick alive while transport + sharing are ON,
+            // even with no bound UI (screen off / app in background).
+            if (!(isTransportRunning && isLocationSharingEnabled())) {
+                mainHandler.removeCallbacks(pairingTickRunnable)
+            }
         }
     }
 
@@ -642,6 +649,7 @@ class LinkUpBleService : Service() {
             mainHandler.postDelayed(crowdRefreshRunnable, CROWD_REFRESH_MS)
             mainHandler.removeCallbacks(relayStatsRunnable)
             mainHandler.postDelayed(relayStatsRunnable, RELAY_STATS_INTERVAL_MS)
+            ensureTickScheduled()
         }
         appendLog("BLE transport start: srv=$srvOk cli=$cliOk running=$isTransportRunning")
         notifyUi()
@@ -656,6 +664,7 @@ class LinkUpBleService : Service() {
         isTransportRunning = false
         mainHandler.removeCallbacks(crowdRefreshRunnable)
         mainHandler.removeCallbacks(relayStatsRunnable)
+        mainHandler.removeCallbacks(pairingTickRunnable)
         stopLocationUpdatesIfRegistered()
         syncForegroundScanAccounting()
         appendLog("BLE transport stopped")
@@ -807,26 +816,34 @@ class LinkUpBleService : Service() {
     private fun handleIncomingLoc(frame: LinkUpFrame) {
         val peerXpk = peerRegistry.friendKeysFor(frame.srcId)?.x25519Pub
         if (peerXpk == null) {
-            appendLog("drop:no_key LOC from ${frame.srcId.shortHex()}")
+            // §7: no ids/coordinates in LOC logs; still counted in loc_drop.
+            locSharing.noteDrop()
+            appendLog("drop:no_key LOC (unpaired sender)")
             return
         }
         val nowSec = System.currentTimeMillis() / 1000L
         when (val outcome = locSharing.handleIncoming(frame, peerXpk, nowSec)) {
             is LocationSharingEngine.ReceiveOutcome.Accepted -> {
-                // No coordinates in logs (§7): only the fact and the flags.
+                // No coordinates or ids in logs (§7): only the flags.
                 appendLog(
-                    "RX LOC from ${frame.srcId.shortHex()} " +
-                        "req=${outcome.plaintext.isRequest} nofix=${outcome.plaintext.isNoFix}",
+                    "RX LOC req=${outcome.plaintext.isRequest} nofix=${outcome.plaintext.isNoFix}",
                 )
                 notifyUi()
             }
             is LocationSharingEngine.ReceiveOutcome.Dropped -> {
-                appendLog("drop:${outcome.reason.wireName} LOC from ${frame.srcId.shortHex()}")
+                appendLog("drop:${outcome.reason.wireName} LOC")
             }
         }
     }
 
     // --- RADAR-3 §4 sender + public radar API ---
+
+    /** RADAR-3 §3.1: keep the 1 s tick alive while a UI is bound, or while sharing is ON in the background. */
+    private fun ensureTickScheduled() {
+        if (listeners.isEmpty() && !(isTransportRunning && isLocationSharingEnabled())) return
+        mainHandler.removeCallbacks(pairingTickRunnable)
+        mainHandler.postDelayed(pairingTickRunnable, PAIRING_TICK_MS)
+    }
 
     /** Radar tab visible: 5 s cadence + FLAG_REQ; closing it falls back to the 30 s proximity cadence. */
     fun setRadarOpen(open: Boolean) {
@@ -861,9 +878,15 @@ class LinkUpBleService : Service() {
             .edit().putBoolean(KEY_SHARE_POSITION, enabled).apply()
         if (enabled) {
             refreshLocationUpdates()
+            // Take the location FGS type while this phone shares its position (background TX).
+            startForegroundCompat()
+            ensureTickScheduled()
             runLocationSharingTick(System.currentTimeMillis() / 1000L)
         } else if (wasEnabled) {
             sendLocationSharingStops()
+            // Demote back to connectedDevice-only once sharing is OFF.
+            startForegroundCompat()
+            if (listeners.isEmpty()) mainHandler.removeCallbacks(pairingTickRunnable)
         }
         notifyUi()
     }
@@ -960,7 +983,8 @@ class LinkUpBleService : Service() {
             locLastTxAtSec[snap.userId] = nowSec
             if (decision.coords) locLastCoordsTxAtSec[snap.userId] = nowSec
             sentAny = true
-            appendLog("TX LOC -> ${snap.userId.shortHex()} flags=${decision.flags} coords=${decision.coords}")
+            // §7: no ids/coordinates in logs.
+            appendLog("TX LOC flags=${decision.flags} coords=${decision.coords}")
         }
         if (sentAny) gattClient?.nudgeKnownPeers()
     }
@@ -968,6 +992,11 @@ class LinkUpBleService : Service() {
     fun setAppForeground(inForeground: Boolean) {
         appInForeground = inForeground
         syncForegroundScanAccounting()
+        // RADAR-3 §3.1: promote to the location FGS type only while the UI is visible, so a
+        // background process restart can never trigger an Android 14 SecurityException.
+        if (inForeground && isTransportRunning && isLocationSharingEnabled()) {
+            startForegroundCompat()
+        }
     }
 
     private fun syncForegroundScanAccounting() {
@@ -1670,11 +1699,28 @@ class LinkUpBleService : Service() {
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID_FOREGROUND,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
-                )
+                val types = foregroundServiceTypes()
+                try {
+                    startForeground(NOTIFICATION_ID_FOREGROUND, notification, types)
+                } catch (e: Exception) {
+                    // Android 14+ throws SecurityException when the while-in-use location permission
+                    // is not available AT THIS MOMENT (e.g. a START_STICKY restart without the UI),
+                    // and API 31+ can throw ForegroundServiceStartNotAllowedException. Fall back to
+                    // connectedDevice so the transport always keeps a valid FGS; background TX then
+                    // stays gated until the user opens the app again.
+                    val refused = types != ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE &&
+                        (e is SecurityException ||
+                            e is IllegalStateException ||
+                            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                e is ForegroundServiceStartNotAllowedException))
+                    if (!refused) throw e
+                    Log.w(LOG_TAG, "location FGS type refused: ${e.javaClass.simpleName}")
+                    startForeground(
+                        NOTIFICATION_ID_FOREGROUND,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                    )
+                }
             } else {
                 startForeground(NOTIFICATION_ID_FOREGROUND, notification)
             }
@@ -1682,6 +1728,19 @@ class LinkUpBleService : Service() {
             Log.w(LOG_TAG, "startForeground deferred: ${e.javaClass.simpleName}: ${e.message}")
         }
     }
+
+    /**
+     * RADAR-3 §3.1: the location FGS type is requested only while the UI is in the foreground,
+     * "Share my position" is ON and FINE_LOCATION is granted (Android 14 allows it with
+     * while-in-use permission; "Always" is never requested). Otherwise connectedDevice-only.
+     */
+    private fun foregroundServiceTypes(): Int =
+        resolveForegroundServiceTypes(
+            sharingEnabled = isLocationSharingEnabled(),
+            fineLocationGranted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED,
+            appForeground = appInForeground,
+        )
 
     @SuppressLint("MissingPermission")
     private fun postOfflineMessageNotification(senderId: Bytes8, rawText: String) {
@@ -1821,5 +1880,18 @@ class LinkUpBleService : Service() {
         private const val CHANNEL_ORGANIZER = "linkup_organizer_alerts"
         private const val NOTIFICATION_ID_FOREGROUND = 1001
         const val EXTRA_OPEN_CHAT_PEER_HEX = "org.linkup.app.OPEN_CHAT_PEER_HEX"
+
+        /** Pure, unit-testable FGS type decision (RADAR-3 §3.1). */
+        internal fun resolveForegroundServiceTypes(
+            sharingEnabled: Boolean,
+            fineLocationGranted: Boolean,
+            appForeground: Boolean,
+        ): Int {
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (sharingEnabled && fineLocationGranted && appForeground) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            }
+            return types
+        }
     }
 }

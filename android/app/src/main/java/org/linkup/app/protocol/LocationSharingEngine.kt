@@ -133,10 +133,15 @@ class LocationSharingEngine(
     @Synchronized
     fun entry(peerId: Bytes8): Radar3.ReceivedEntry? = entries[peerId]
 
+    /** §7: a LOC rejected before decryption (no paired xpk) still counts as `loc_drop`. */
+    @Synchronized
+    fun noteDrop() {
+        locDropCount += 1
+    }
+
     /** Drops fixes older than the 45 s receiver TTL (they are never shown anyway). */
     @Synchronized
-    fun pruneExpired(nowSec: Long) {
-        val stale = entries.filterValues { e ->
+    fun pruneExpired(nowSec: Long) {        val stale = entries.filterValues { e ->
             e.reqUntil?.let { nowSec >= it } != false &&
                 (e.fix == null || nowSec - e.fix.rxAt > Radar3.CACHE_TTL_SEC)
         }.keys
