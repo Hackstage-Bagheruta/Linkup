@@ -202,6 +202,18 @@ sealed class FriendConfirmOutcome {
         override val wireLabel: String = "hold:pending_confirm"
     }
 
+    /**
+     * Idempotent retransmission: this transcript already finalized. iOS retries with FRESH
+     * CONFIRM msg_ids, so the receipt must ACK that retry (`payload = confirm2.msgId`).
+     * The service sends it without persisting, notifying or resetting the sequence.
+     */
+    data class AlreadyFinalized(
+        val reqMsgId: Bytes8,
+        val receiptFrame: LinkUpFrame,
+    ) : FriendConfirmOutcome() {
+        override val wireLabel: String = "noop:already_finalized"
+    }
+
     data class Drop(val reason: DropReason) : FriendConfirmOutcome() {
         override val wireLabel: String = "drop:${reason.wireName}"
     }
@@ -715,6 +727,17 @@ class PairingEngine(
             return FriendConfirmOutcome.Drop(DropReason.BAD_CONFIRM_PROOF)
         }
 
+        // A retransmitted FRIEND_CONFIRM for an already-finalized transcript must be a no-op:
+        // do not re-save the friend, re-notify the UI or reset sequence state. iOS retries with a
+        // FRESH msg_id, so ACK that retry (SPEC §5.3): direct RECEIPT 0x02, max_hops = 0,
+        // payload = frame.msgId.
+        if (session.finalized) {
+            return FriendConfirmOutcome.AlreadyFinalized(
+                reqMsgId,
+                buildReceiptLocked(session, frame.msgId, nowSec, explicitReceiptMsgId),
+            )
+        }
+
         // If B's user hasn't tapped Confirm yet, hold valid FRIEND_CONFIRM as pending_confirm!
         if (!session.userConfirmed) {
             session.pendingConfirmMsgId = frame.msgId
@@ -924,21 +947,7 @@ class PairingEngine(
         session.finalized = true
         session.pendingConfirmMsgId = null
         replayStore.markTokenConsumed(session.qrToken16, session.tokenExpiresAtSec, nowSec)
-        val receipt = LinkUpFrame(
-            type = FrameType.RECEIPT,
-            flags = 0x00,
-            hopCount = 0,
-            maxHops = 0,
-            reserved = 0x00,
-            msgId = receiptMsgId,
-            createdAt = nowSec,
-            ttlSec = BleSpec.DEFAULT_FRIEND_CONFIRM_TTL_SEC,
-            srcId = ownUserId,
-            dstId = session.peerUserId,
-            hopTrace = emptyList(),
-            payload = confirmMsgId.bytes,
-            signature = null,
-        )
+        val receipt = buildReceiptLocked(session, confirmMsgId, nowSec, receiptMsgId)
         val friend = PairingFinalizedFriend(
             userId = session.peerUserId,
             displayName = session.peerDisplayName,
@@ -947,6 +956,28 @@ class PairingEngine(
         )
         return FriendConfirmOutcome.Completed(friend, receipt)
     }
+
+    /** Direct RECEIPT (0x02, max_hops = 0) that ACKs [confirmMsgId] (SPEC §5.3). */
+    private fun buildReceiptLocked(
+        session: ResponderSession,
+        confirmMsgId: Bytes8,
+        nowSec: Long,
+        receiptMsgId: Bytes8,
+    ): LinkUpFrame = LinkUpFrame(
+        type = FrameType.RECEIPT,
+        flags = 0x00,
+        hopCount = 0,
+        maxHops = 0,
+        reserved = 0x00,
+        msgId = receiptMsgId,
+        createdAt = nowSec,
+        ttlSec = BleSpec.DEFAULT_FRIEND_CONFIRM_TTL_SEC,
+        srcId = ownUserId,
+        dstId = session.peerUserId,
+        hopTrace = emptyList(),
+        payload = confirmMsgId.bytes,
+        signature = null,
+    )
 
     private fun consumeResponderSessionLocked(nowSec: Long) {
         responderSession?.let { r ->

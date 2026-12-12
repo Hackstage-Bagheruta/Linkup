@@ -760,6 +760,14 @@ class LinkUpBleService : Service() {
                     is FriendConfirmOutcome.HeldPendingConfirm -> {
                         appendLog("Held FRIEND_CONFIRM in pending_confirm for ${frame.srcId.shortHex()}")
                     }
+                    is FriendConfirmOutcome.AlreadyFinalized -> {
+                        // Idempotent: iOS retries FRIEND_CONFIRM until it gets a RECEIPT.
+                        // Re-send the exact original receipt bytes (same msg_id); never persist,
+                        // notify or reset the sequence again.
+                        relayEngine.enqueueDirectFrame(outcome.receiptFrame)
+                        gattClient?.nudgeKnownPeers()
+                        appendLog("Re-sent RECEIPT for duplicate FRIEND_CONFIRM from ${frame.srcId.shortHex()}")
+                    }
                     is FriendConfirmOutcome.Drop -> {
                         appendLog("drop:${outcome.reason.wireName} FRIEND_CONFIRM from ${frame.srcId.shortHex()}")
                     }
