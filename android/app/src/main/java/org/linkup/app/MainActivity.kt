@@ -13,9 +13,12 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.PowerManager
+import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
@@ -194,6 +197,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var logsView: TextView
 
     // Conversation navigation & full-page view state managed by conversationNav
+    private lateinit var hidePreviewBtn: Button
+    private lateinit var muteNotifBtn: Button
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -206,6 +211,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 pendingOpenAnnouncements = false
                 openAnnouncementsFromNotification()
             }
+            svc.setActiveChatPeer(conversationNav.openPeerId())
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -272,9 +278,11 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
         }
         renderState()
+        bleService?.setActiveChatPeer(conversationNav.openPeerId())
     }
 
     override fun onPause() {
+        bleService?.setActiveChatPeer(null)
         compassTracker.stop()
         festivalMapView?.let {
             if (mapLifecycleResumed) {
@@ -677,6 +685,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         logDeviceIdValue.text = svc.ownUserId.toHex()
         logEventsValue.text = "$logLines"
         logFileSizeValue.text = "${logBytes / 1024} KB / 5 MB ring"
+        hidePreviewBtn.text = if (svc.isHideNotificationPreview()) "Hide Previews: ON" else "Hide Previews: OFF"
+        muteNotifBtn.text = if (svc.isNotificationsMuted()) "Mute Alerts: ON" else "Mute Alerts: OFF"
         logsView.text = svc.getLogsSnapshot().takeLast(20).joinToString("\n")
 
         val pairUri = svc.ownPairQrUri()
@@ -1499,6 +1509,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         })
     }
 
+
     private fun openAnnouncementsFromNotification() {
         selectTab(2)
         setStagesMapMode(showMap = false)
@@ -1851,6 +1862,22 @@ class MainActivity : Activity(), LinkUpUiListener {
         showSheet("Pair & Keys", pairingSheetView)
     }
 
+    private fun openBatteryOptimizationSettings() {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+            val direct = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            val appDetails = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null),
+            )
+            val chosen = if (direct.resolveActivity(packageManager) != null) direct else appDetails
+            runCatching { startActivity(chosen) }
+        } else {
+            logActionFeedback.text = "Battery optimization already unrestricted for LinkUp."
+            logActionFeedback.visibility = View.VISIBLE
+        }
+    }
+
     private fun showSheet(title: String, panel: View) {
         (panel.parent as? ViewGroup)?.removeView(panel)
         val scroll = ScrollView(this).apply {
@@ -2066,6 +2093,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         val currentScrollY = if (activeTab == ConversationNavController.TAB_CONVERSATIONS) mainScrollView.scrollY else 0
         conversationNav.openConversation(recipient, friendName, currentScrollY)
+        bleService?.setActiveChatPeer(recipient)
         activeTab = ConversationNavController.TAB_CONVERSATIONS
         lastRenderedConversationKey = null
         lastRenderedConversationMsgCount = -1
@@ -2088,6 +2116,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun closeConversationPage() {
         val closed = conversationNav.closeConversation()
         if (!closed.wasOpen) return
+        bleService?.setActiveChatPeer(null)
         lastRenderedConversationKey = null
         lastRenderedConversationMsgCount = -1
         activeTab = ConversationNavController.TAB_CONVERSATIONS
@@ -2420,6 +2449,52 @@ class MainActivity : Activity(), LinkUpUiListener {
             setTextColor(secondary)
             textSize = 12f
             setPadding(dp(4), dp(8), dp(4), dp(12))
+        })
+
+        // Offline Notifications & Background Battery Optimization (LOW-9)
+        addView(sectionLabel("Notifications & Background"))
+        val notifRow = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        hidePreviewBtn = pillButton("Hide Previews: OFF", primary = false) {
+            val svc = bleService ?: return@pillButton
+            val next = !svc.isHideNotificationPreview()
+            svc.setHideNotificationPreview(next)
+            hidePreviewBtn.text = if (next) "Hide Previews: ON" else "Hide Previews: OFF"
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        }
+        muteNotifBtn = pillButton("Mute Alerts: OFF", primary = false) {
+            val svc = bleService ?: return@pillButton
+            val next = !svc.isNotificationsMuted()
+            svc.setNotificationsMuted(next)
+            muteNotifBtn.text = if (next) "Mute Alerts: ON" else "Mute Alerts: OFF"
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        notifRow.addView(hidePreviewBtn)
+        notifRow.addView(muteNotifBtn)
+        addView(notifRow)
+
+        addView(pillButton("Disable Battery Optimization", primary = false) {
+            openBatteryOptimizationSettings()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(4) }
+        })
+        addView(TextView(this@MainActivity).apply {
+            text = "Samsung/Android may sleep background apps; set LinkUp battery to Unrestricted so messages arrive when closed."
+            setTextColor(secondary)
+            textSize = 11f
+            setPadding(dp(4), 0, dp(4), dp(12))
         })
 
         // Hidden Demo & Diagnostic Tools (kept off main tabs for iOS parity)
