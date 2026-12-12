@@ -143,9 +143,9 @@ final class BLEFixturesTests: XCTestCase {
 
         // Unknown version MUST be rejected
         XCTAssertThrowsError(
-            try QRPayload.decodeURI("linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Alex")
+            try QRPayload.decodeURI("linkup://pair?v=3&id=a1a1a1a1a1a1a1a1&n=Alex")
         ) { error in
-            XCTAssertEqual(error as? QRPayloadError, .unsupportedVersion("2"))
+            XCTAssertEqual(error as? QRPayloadError, .unsupportedVersion("3"))
         }
     }
 
