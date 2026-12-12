@@ -52,6 +52,7 @@ import android.widget.Toast
 import org.linkup.app.ble.BlePermissions
 import org.linkup.app.ble.BluetoothEnableRoute
 import org.linkup.app.ble.BluetoothStatePolicy
+import org.linkup.app.ble.BluetoothStateReceiverPolicy
 import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpUiListener
 import org.linkup.app.ble.FirstRunSequencer
@@ -745,8 +746,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun registerBluetoothStateReceiver() {
         if (bluetoothReceiverRegistered) return
         val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(bluetoothStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        if (BluetoothStateReceiverPolicy.requiresExportedFlag(Build.VERSION.SDK_INT)) {
+            registerReceiver(bluetoothStateReceiver, filter, Context.RECEIVER_EXPORTED)
         } else {
             registerReceiver(bluetoothStateReceiver, filter)
         }
