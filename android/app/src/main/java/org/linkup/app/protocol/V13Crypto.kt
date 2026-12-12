@@ -13,11 +13,6 @@ import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
-import kotlin.math.asin
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * SPEC v1.3 cryptographic primitives for LOW-2 mutual pairing (§7.4) and LOW-1 LOC AEAD (§7.3).
@@ -323,31 +318,6 @@ object V13Crypto {
             return LocDecryptResult.Drop(DropReason.REPLAY_SEQ)
         }
         return LocDecryptResult.Ok(parsed, derived.keyFingerprint)
-    }
-
-    // --- §7.3 Great-circle bearing & Haversine distance ---
-
-    fun initialBearingDeg(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double): Double {
-        val phi1 = Math.toRadians(fromLat)
-        val phi2 = Math.toRadians(toLat)
-        val dLambda = Math.toRadians(toLon - fromLon)
-        val y = sin(dLambda) * cos(phi2)
-        val x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLambda)
-        return ((Math.toDegrees(atan2(y, x)) % 360.0) + 360.0) % 360.0
-    }
-
-    fun relativeArrowDeg(bearingDeg: Double, compassHeadingDeg: Double): Double =
-        (((bearingDeg - compassHeadingDeg) % 360.0) + 360.0) % 360.0
-
-    fun haversineDistanceMeters(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double): Double {
-        val r = 6_371_000.0
-        val dLat = Math.toRadians(toLat - fromLat)
-        val dLon = Math.toRadians(toLon - fromLon)
-        val phi1 = Math.toRadians(fromLat)
-        val phi2 = Math.toRadians(toLat)
-        val a = sin(dLat / 2.0) * sin(dLat / 2.0) +
-            cos(phi1) * cos(phi2) * sin(dLon / 2.0) * sin(dLon / 2.0)
-        return 2.0 * r * asin(sqrt(a.coerceIn(0.0, 1.0)))
     }
 
     internal fun buildHeaderBytes(

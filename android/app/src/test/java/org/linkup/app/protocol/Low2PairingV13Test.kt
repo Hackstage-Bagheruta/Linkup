@@ -1,6 +1,7 @@
 package org.linkup.app.protocol
 
 import org.json.JSONObject
+import org.linkup.app.signal.GeoMath
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -327,15 +328,15 @@ class Low2PairingV13Test {
         val arr = loadFixtures().getJSONArray("bearing_math_vectors")
         for (i in 0 until arr.length()) {
             val v = arr.getJSONObject(i)
-            val bearing = V13Crypto.initialBearingDeg(
-                v.getDouble("from_lat"), v.getDouble("from_lon"),
-                v.getDouble("to_lat"), v.getDouble("to_lon"),
-            )
-            val arrow = V13Crypto.relativeArrowDeg(bearing, v.getDouble("compass_heading_deg"))
-            val dist = V13Crypto.haversineDistanceMeters(
-                v.getDouble("from_lat"), v.getDouble("from_lon"),
-                v.getDouble("to_lat"), v.getDouble("to_lon"),
-            )
+            // AUDIT-7: the bearing/distance math moved out of V13Crypto into the single shared
+            // org.linkup.app.signal.GeoMath helper, so the SPEC v1.3 vectors now pin that helper.
+            val fromLat = v.getDouble("from_lat")
+            val fromLon = v.getDouble("from_lon")
+            val toLat = v.getDouble("to_lat")
+            val toLon = v.getDouble("to_lon")
+            val bearing = GeoMath.initialBearingDeg(fromLat, fromLon, toLat, toLon)
+            val arrow = GeoMath.relativeBearingDeg(bearing, v.getDouble("compass_heading_deg"))
+            val dist = GeoMath.distanceMeters(fromLat, fromLon, toLat, toLon, GeoMath.RADAR_EARTH_RADIUS_M)
             assertEquals(v.getDouble("bearing_deg"), bearing, 0.01)
             assertEquals(v.getDouble("relative_arrow_deg"), arrow, 0.01)
             assertEquals(v.getDouble("distance_m"), dist, 0.5)
