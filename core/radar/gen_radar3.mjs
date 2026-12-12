@@ -1,0 +1,296 @@
+#!/usr/bin/env node
+/**
+ * Generates (or with --check verifies byte-for-byte) core/radar/traces/radar3_vectors.json,
+ * the shared RADAR-3 vectors for iOS and Android (docs/spec/RADAR-3.md).
+ *
+ *   node core/radar/gen_radar3.mjs          # write
+ *   node core/radar/gen_radar3.mjs --check  # verify, exit 1 on drift
+ *
+ * Crypto keys are the SPEC v1.3 test keys from fixtures/ble-v1.3.json (read, never modified).
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  RADAR3,
+  quantizeE7,
+  accuracyDm,
+  encodePlaintext,
+  decodePlaintext,
+  x25519Shared,
+  deriveLocKey,
+  locHeader,
+  sealLoc,
+  openLoc,
+  senderDecision,
+  stopTargets,
+  applyReceived,
+  cachedFix,
+  radarPlot,
+} from './radar.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.join(__dirname, '..', '..');
+const OUT_PATH = path.join(__dirname, 'traces', 'radar3_vectors.json');
+const v13 = JSON.parse(fs.readFileSync(path.join(ROOT, 'fixtures', 'ble-v1.3.json'), 'utf8'));
+const K = v13.test_keys;
+
+const A = 'a1a1a1a1a1a1a1a1';
+const B = 'b2b2b2b2b2b2b2b2';
+const T0 = 1797064800; // 2026-12-12T08:40:00Z, same as SPEC §9
+
+// Nibiru main stage and a point ~60 m NE of it (fixtures/map/nibiru.geojson area).
+const STAGE = { lat: 43.96585, lon: 28.64305 };
+const NE60 = { lat: 43.96623, lon: 28.64358 };
+
+// ---------------------------------------------------------------------------------------------
+
+const quantize = [
+  { deg: 43.96585, accM: 4.25 },
+  { deg: 28.64305, accM: 0.04 },
+  { deg: -33.85678449, accM: 12.35 },
+  { deg: 43.000005, accM: 6553.6 }, // half step rounds away from zero, accuracy clamps
+  { deg: -43.000005, accM: 0 },
+  { deg: 0.000004, accM: -1 },
+].map((c) => ({ input: c, expected: { e7: quantizeE7(c.deg), accuracy_dm: accuracyDm(c.accM) } }));
+
+function ptCase(id, fields) {
+  return { id, fields, plaintext_hex: encodePlaintext(fields).toString('hex') };
+}
+
+const P_COORDS = { latE7: quantizeE7(STAGE.lat), lonE7: quantizeE7(STAGE.lon), accuracyDm: 42, seq: 7, flags: 0 };
+const plaintext = [
+  ptCase('coords_answer', P_COORDS),
+  ptCase('coords_with_req', { ...P_COORDS, seq: 8, flags: RADAR3.flagReq }),
+  ptCase('req_nofix', { latE7: 0, lonE7: 0, accuracyDm: 0, seq: 9, flags: RADAR3.flagReq | RADAR3.flagNoFix }),
+  ptCase('stop', { latE7: 0, lonE7: 0, accuracyDm: 0, seq: 10, flags: RADAR3.flagStop }),
+  ptCase('negative_coords', { latE7: -338567800, lonE7: -1512152900, accuracyDm: 65535, seq: 0xffffffff, flags: 0 }),
+];
+
+function badPt(id, hex) {
+  const r = decodePlaintext(Buffer.from(hex, 'hex'));
+  if (r.ok) throw new Error(`${id} should be rejected`);
+  return { id, plaintext_hex: hex, expected_error: r.error };
+}
+const base = Buffer.from(plaintext[0].plaintext_hex, 'hex');
+const mut = (f) => {
+  const b = Buffer.from(base);
+  f(b);
+  return b.toString('hex');
+};
+const plaintext_errors = [
+  badPt('unknown_flag_bit3', mut((b) => b.writeUInt8(0x08, 14))),
+  badPt('stop_with_req', '00000000000000000000000000010300'),
+  badPt('nofix_with_coords', mut((b) => b.writeUInt8(RADAR3.flagNoFix, 14))),
+  badPt('stop_with_coords', mut((b) => b.writeUInt8(RADAR3.flagStop, 14))),
+  badPt('coords_accuracy_zero', mut((b) => b.writeUInt16BE(0, 8))),
+  badPt('seq_zero', mut((b) => b.writeUInt32BE(0, 10))),
+  badPt('lat_out_of_range', mut((b) => b.writeInt32BE(900000100, 0))),
+  badPt('lon_out_of_range', mut((b) => b.writeInt32BE(-1800000100, 4))),
+];
+// reserved byte 15 is ignored on receive
+{
+  const r = decodePlaintext(Buffer.from(mut((b) => b.writeUInt8(0xff, 15)), 'hex'));
+  if (!r.ok) throw new Error('reserved byte must be ignored');
+}
+
+// ---------------------------------------------------------------------------------------------
+
+function aeadCase(id, src, dst, msgIdHex, createdAt, fields, nonceHex) {
+  const [mine, peer] = src === A ? [K.x25519_a.private_hex, K.x25519_b.public_hex] : [K.x25519_b.private_hex, K.x25519_a.public_hex];
+  const shared = x25519Shared(mine, peer);
+  const { key, fp } = deriveLocKey(shared, src, dst);
+  const header = locHeader({ msgIdHex, createdAt, srcIdHex: src, dstIdHex: dst });
+  const pt = encodePlaintext(fields);
+  const s = sealLoc({ key, header, plaintext: pt, nonce: Buffer.from(nonceHex, 'hex') });
+  const back = openLoc({ key, frame: s.frame });
+  if (!back.ok || !back.plaintext.equals(pt)) throw new Error(`${id} round trip`);
+  return {
+    id,
+    src_id: src,
+    dst_id: dst,
+    derived_key_hex: key.toString('hex'),
+    key_fingerprint_hex: fp.toString('hex'),
+    nonce_hex: nonceHex,
+    plaintext_hex: pt.toString('hex'),
+    frame_hex: s.frame.toString('hex'),
+    fields: { msg_id: msgIdHex, created_at: createdAt, ttl_sec: RADAR3.ttlSec, ...fields },
+  };
+}
+
+const aead = [
+  aeadCase('a_radar_open_coords_req', A, B, '5201020304050607', T0, { ...P_COORDS, seq: 2, flags: RADAR3.flagReq }, '101112131415161718191a1b'),
+  aeadCase('b_answers_coords', B, A, '5301020304050607', T0 + 1, { latE7: quantizeE7(NE60.lat), lonE7: quantizeE7(NE60.lon), accuracyDm: 61, seq: 2, flags: 0 }, '202122232425262728292a2b'),
+  aeadCase('a_radar_open_nofix', A, B, '5401020304050607', T0 + 5, { latE7: 0, lonE7: 0, accuracyDm: 0, seq: 3, flags: RADAR3.flagReq | RADAR3.flagNoFix }, '303132333435363738393a3b'),
+  aeadCase('b_toggle_off_stop', B, A, '5501020304050607', T0 + 9, { latE7: 0, lonE7: 0, accuracyDm: 0, seq: 3, flags: RADAR3.flagStop }, '404142434445464748494a4b'),
+];
+
+// A LOC that is AEAD-valid but carries unknown flag bit 3: decrypts, then MUST be dropped (plaintext check),
+// and the receiver MUST NOT advance last_rx_seq.
+const aead_drop = [
+  (() => {
+    const c = aeadCase('unknown_flag_after_decrypt', A, B, '5601020304050607', T0 + 10, { ...P_COORDS, seq: 4, flags: RADAR3.flagReq }, '505152535455565758595a5b');
+    // re-seal with flag byte 0x08 (bypassing the encoder)
+    const shared = x25519Shared(K.x25519_a.private_hex, K.x25519_b.public_hex);
+    const { key } = deriveLocKey(shared, A, B);
+    const pt = Buffer.from(c.plaintext_hex, 'hex');
+    pt.writeUInt8(0x08, 14);
+    const header = locHeader({ msgIdHex: '5601020304050607', createdAt: T0 + 10, srcIdHex: A, dstIdHex: B });
+    const s = sealLoc({ key, header, plaintext: pt, nonce: Buffer.from(c.nonce_hex, 'hex') });
+    const err = decodePlaintext(pt);
+    if (err.ok) throw new Error('must fail');
+    return { id: c.id, src_id: A, dst_id: B, frame_hex: s.frame.toString('hex'), expected_error: err.error, advance_seq: false };
+  })(),
+];
+
+// ---------------------------------------------------------------------------------------------
+
+const S = {
+  now: 1000,
+  sharingEnabled: true,
+  radarOpen: true,
+  appForeground: true,
+  backgroundLocation: false,
+  friendHasKey: true,
+  friendSeenAgo: 2,
+  lastTxAt: null,
+  reqUntil: null,
+  ownFix: { age: 2, accuracyM: 5 },
+};
+const sender = [
+  ['radar_open_sharing_fix', {}],
+  ['no_key_legacy_friend', { friendHasKey: false }],
+  ['never_seen', { friendSeenAgo: null }],
+  ['proximity_seen_60s_ago_still_on', { radarOpen: false, friendSeenAgo: 60 }],
+  ['proximity_stops_61s_after_last_sighting', { radarOpen: false, friendSeenAgo: 61 }],
+  ['proximity_radar_closed_first_send', { radarOpen: false }],
+  ['proximity_rate_29s', { radarOpen: false, lastTxAt: 971 }],
+  ['proximity_rate_30s', { radarOpen: false, lastTxAt: 970 }],
+  ['radar_open_rate_4s', { lastTxAt: 996 }],
+  ['radar_open_rate_5s', { lastTxAt: 995 }],
+  ['answer_req_radar_closed_fast', { radarOpen: false, reqUntil: 1010, lastTxAt: 995 }],
+  ['req_window_expired_back_to_30s', { radarOpen: false, reqUntil: 1000, lastTxAt: 995 }],
+  ['radar_open_sharing_off_sends_req_only', { sharingEnabled: false }],
+  ['radar_closed_sharing_off_nothing', { radarOpen: false, sharingEnabled: false }],
+  ['radar_open_stale_fix_sends_req_only', { ownFix: { age: 11, accuracyM: 5 } }],
+  ['radar_closed_no_fix', { radarOpen: false, ownFix: null }],
+  ['ios_background_without_always', { radarOpen: false, appForeground: false }],
+  ['ios_background_with_always', { radarOpen: false, appForeground: false, backgroundLocation: true }],
+].map(([id, o]) => {
+  const input = { ...S, ...o };
+  return { id, input, expected: senderDecision(input) };
+});
+
+const stop = [
+  {
+    id: 'toggle_off',
+    input: {
+      now: 2000,
+      friends: [
+        { id: B, hasKey: true, seenAgo: 3, lastCoordsTxAt: 1990 },
+        { id: 'c3c3c3c3c3c3c3c3', hasKey: true, seenAgo: 3, lastCoordsTxAt: 1954 },
+        { id: 'd4d4d4d4d4d4d4d4', hasKey: true, seenAgo: 61, lastCoordsTxAt: 1999 },
+        { id: 'e5e5e5e5e5e5e5e5', hasKey: true, seenAgo: 3, lastCoordsTxAt: null },
+        { id: 'f6f6f6f6f6f6f6f6', hasKey: true, seenAgo: 60, lastCoordsTxAt: 1955 },
+      ],
+    },
+  },
+].map((c) => ({ ...c, expected: stopTargets(c.input) }));
+
+// Receiver timeline for one friend: events at local time, then cache / req state checks.
+function receiverTimeline(id, steps) {
+  let entry = null;
+  const out = [];
+  for (const s of steps) {
+    if (s.rx) entry = applyReceived(entry, s.rx, s.now);
+    const fix = cachedFix(entry, s.now);
+    out.push({
+      ...s,
+      expected: {
+        has_fix: fix != null,
+        fix: fix ? { lat: fix.lat, lon: fix.lon, accuracy_m: fix.accuracyM, rx_at: fix.rxAt } : null,
+        answer_req: entry?.reqUntil != null && s.now < entry.reqUntil,
+      },
+    });
+  }
+  return { id, steps: out };
+}
+const pc = (o) => ({ latE7: quantizeE7(NE60.lat), lonE7: quantizeE7(NE60.lon), accuracyDm: 61, seq: 1, flags: 0, ...o });
+const receiver = [
+  receiverTimeline('ttl_45s_local_clock_req_30s', [
+    { now: 100, rx: pc({ seq: 1, flags: RADAR3.flagReq }) },
+    { now: 129 },
+    { now: 130 },
+    { now: 145 },
+    { now: 146 },
+  ]),
+  receiverTimeline('nofix_keeps_previous_fix_sets_req', [
+    { now: 100, rx: pc({ seq: 1 }) },
+    { now: 110, rx: { latE7: 0, lonE7: 0, accuracyDm: 0, seq: 2, flags: RADAR3.flagReq | RADAR3.flagNoFix } },
+    { now: 139 },
+    { now: 140 },
+    { now: 145 },
+    { now: 146 },
+  ]),
+  receiverTimeline('stop_erases_now', [
+    { now: 100, rx: pc({ seq: 1, flags: RADAR3.flagReq }) },
+    { now: 101, rx: { latE7: 0, lonE7: 0, accuracyDm: 0, seq: 2, flags: RADAR3.flagStop } },
+    { now: 102, rx: pc({ seq: 3 }) },
+  ]),
+];
+
+// ---------------------------------------------------------------------------------------------
+
+const own = (o = {}) => ({ lat: STAGE.lat, lon: STAGE.lon, accuracyM: 5, age: 1, ...o });
+const peerEntry = (o = {}) => ({ fix: { lat: quantizeE7(NE60.lat) / 1e7, lon: quantizeE7(NE60.lon) / 1e7, accuracyM: 6.1, rxAt: 100, ...o }, reqUntil: null });
+const plot = [
+  ['gps_reliable_heading_up', { now: 105, headingDeg: 90, ownFix: own(), entry: peerEntry(), rssiDistanceM: 12 }],
+  ['gps_unreliable_own_accuracy', { now: 105, headingDeg: 0, ownFix: own({ accuracyM: 31 }), entry: peerEntry(), rssiDistanceM: 12 }],
+  ['gps_unreliable_peer_accuracy', { now: 105, headingDeg: 0, ownFix: own(), entry: peerEntry({ accuracyM: 40 }), rssiDistanceM: 12 }],
+  ['peer_fix_expired_rssi_ring', { now: 146, headingDeg: 0, ownFix: own(), entry: peerEntry(), rssiDistanceM: 12 }],
+  ['own_fix_stale_rssi_ring', { now: 105, headingDeg: 0, ownFix: own({ age: 11 }), entry: peerEntry(), rssiDistanceM: 12 }],
+  ['uwb_wins_over_gps', { now: 105, headingDeg: 350, uwb: { bearingDeg: 10, distanceM: 3.5 }, ownFix: own(), entry: peerEntry(), rssiDistanceM: 12 }],
+  ['no_gps_no_uwb', { now: 105, headingDeg: 0, ownFix: null, entry: null, rssiDistanceM: 7.25 }],
+  ['ble_gps_wins_over_net', { now: 105, headingDeg: 0, ownFix: own(), entry: peerEntry(), netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 104 }, rssiDistanceM: 12 }],
+  ['net_fix_when_no_ble_fix', { now: 105, headingDeg: 0, ownFix: own(), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 80 }, rssiDistanceM: null }],
+  ['net_fix_age_60_shown', { now: 140, headingDeg: 0, ownFix: own(), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 80 }, rssiDistanceM: null }],
+  ['net_fix_age_61_dropped', { now: 141, headingDeg: 0, ownFix: own(), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 80 }, rssiDistanceM: null }],
+  ['net_fix_unreliable_ring', { now: 105, headingDeg: 0, ownFix: own({ accuracyM: 120 }), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 100 }, rssiDistanceM: null }],
+  ['net_fix_future_skew_local_rx_61s', { now: 162, headingDeg: 0, ownFix: own(), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 340, rxAt: 101 }, rssiDistanceM: null }],
+  ['net_fix_future_skew_local_rx_60s', { now: 161, headingDeg: 0, ownFix: own(), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 340, rxAt: 101 }, rssiDistanceM: null }],
+  ['net_fix_needs_own_fix', { now: 105, headingDeg: 0, ownFix: own({ age: 12 }), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 100 }, rssiDistanceM: null }],
+].map(([id, input]) => ({ id, input, expected: radarPlot(input) }));
+
+// ---------------------------------------------------------------------------------------------
+
+const doc = {
+  spec: 'docs/spec/RADAR-3.md (SPEC v1.3.1 LOC flags)',
+  generator: 'node core/radar/gen_radar3.mjs',
+  keys: 'x25519_a / x25519_b from fixtures/ble-v1.3.json test_keys; src/dst ids a1.. / b2..',
+  float_tolerance: 1e-6,
+  constants: RADAR3,
+  quantize,
+  plaintext,
+  plaintext_errors,
+  aead,
+  aead_drop,
+  sender,
+  stop,
+  receiver,
+  plot,
+};
+
+const text = JSON.stringify(doc, null, 2) + '\n';
+if (process.argv.includes('--check')) {
+  const cur = fs.existsSync(OUT_PATH) ? fs.readFileSync(OUT_PATH, 'utf8') : '';
+  if (cur !== text) {
+    console.error('radar3_vectors.json drift: run node core/radar/gen_radar3.mjs');
+    process.exit(1);
+  }
+  console.log('radar3_vectors.json OK');
+} else {
+  fs.mkdirSync(path.dirname(OUT_PATH), { recursive: true });
+  fs.writeFileSync(OUT_PATH, text);
+  console.log(`wrote ${path.relative(ROOT, OUT_PATH)}`);
+}
