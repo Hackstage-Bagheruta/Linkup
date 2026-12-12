@@ -1,0 +1,18 @@
+{
+  "stages": [
+    {
+      "id": "main",
+      "name": "Main Stage",
+      "current_act": "Signal Coast",
+      "crowd_level": "high",
+      "queue_minutes": 12
+    },
+    {
+      "id": "garden",
+      "name": "Garden Stage",
+      "current_act": "Night Bloom",
+      "crowd_level": "low",
+      "queue_minutes": 3
+    }
+  ]
+}
