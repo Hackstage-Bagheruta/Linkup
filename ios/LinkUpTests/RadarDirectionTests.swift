@@ -319,4 +319,109 @@ final class RadarDirectionTests: XCTestCase {
         appState.radarDirectionSources[peerId] = .uwb(bearingDegrees: 42.0, distanceMeters: 4.0)
         XCTAssertEqual(appState.directionSource(for: peer), .uwb(bearingDegrees: 42.0, distanceMeters: 4.0))
     }
+
+    // MARK: - RADAR-1b Unknown-Direction Ring Slots
+
+    func testUnknownDirectionSlotAnglesAndPointsForOneAndTwoPeers() {
+        // N = 1: bottom (180°), away from top heading cone.
+        XCTAssertEqual(RadarDirectionMath.unknownDirectionSlotAngleDegrees(slotIndex: 0, totalCount: 1), 180.0, accuracy: 0.001)
+        let singlePoint = RadarDirectionMath.unknownDirectionSlotPoint(
+            slotIndex: 0,
+            totalCount: 1,
+            distanceMeters: 12.5,
+            maxDistance: 25.0,
+            maxRadius: 120.0
+        )
+        XCTAssertEqual(singlePoint.x, 0.0, accuracy: 0.01)
+        XCTAssertEqual(singlePoint.y, 60.0, accuracy: 0.01)
+
+        // N = 2: right (90°) and left (270°), away from top heading cone.
+        XCTAssertEqual(RadarDirectionMath.unknownDirectionSlotAngleDegrees(slotIndex: 0, totalCount: 2), 90.0, accuracy: 0.001)
+        XCTAssertEqual(RadarDirectionMath.unknownDirectionSlotAngleDegrees(slotIndex: 1, totalCount: 2), 270.0, accuracy: 0.001)
+        let rightPoint = RadarDirectionMath.unknownDirectionSlotPoint(
+            slotIndex: 0,
+            totalCount: 2,
+            distanceMeters: 12.5,
+            maxDistance: 25.0,
+            maxRadius: 120.0
+        )
+        let leftPoint = RadarDirectionMath.unknownDirectionSlotPoint(
+            slotIndex: 1,
+            totalCount: 2,
+            distanceMeters: 12.5,
+            maxDistance: 25.0,
+            maxRadius: 120.0
+        )
+        XCTAssertEqual(rightPoint.x, 60.0, accuracy: 0.01)
+        XCTAssertEqual(rightPoint.y, 0.0, accuracy: 0.01)
+        XCTAssertEqual(leftPoint.x, -60.0, accuracy: 0.01)
+        XCTAssertEqual(leftPoint.y, 0.0, accuracy: 0.01)
+
+        // Deterministic & independent of compass heading / userId.
+        let repeatPoint = RadarDirectionMath.unknownDirectionSlotPoint(
+            slotIndex: 1,
+            totalCount: 2,
+            distanceMeters: 12.5,
+            maxDistance: 25.0,
+            maxRadius: 120.0
+        )
+        XCTAssertEqual(leftPoint, repeatPoint)
+    }
+
+    func testUnknownDirectionSlotsNeverOverlapForPeerCountsOneThroughEight() {
+        for count in 1...8 {
+            let angles = (0..<count).map {
+                RadarDirectionMath.unknownDirectionSlotAngleDegrees(slotIndex: $0, totalCount: count)
+            }
+            let points = (0..<count).map {
+                RadarDirectionMath.unknownDirectionSlotPoint(
+                    slotIndex: $0,
+                    totalCount: count,
+                    distanceMeters: 10.0,
+                    maxDistance: 25.0,
+                    maxRadius: 120.0
+                )
+            }
+
+            if count >= 2 {
+                var minPairwiseAngle = Double.greatestFiniteMagnitude
+                for i in 0..<count {
+                    for j in (i + 1)..<count {
+                        let angleSep = abs(RadarDirectionMath.shortestAngleDelta(from: angles[i], to: angles[j]))
+                        minPairwiseAngle = min(minPairwiseAngle, angleSep)
+
+                        let dx = points[i].x - points[j].x
+                        let dy = points[i].y - points[j].y
+                        let dist = hypot(dx, dy)
+                        XCTAssertGreaterThan(dist, 1.0, "Slots \(i) and \(j) overlapped for N=\(count)")
+                    }
+                }
+                XCTAssertEqual(
+                    minPairwiseAngle,
+                    360.0 / Double(count),
+                    accuracy: 0.001,
+                    "Expected even angular spacing 360/\(count) for N=\(count)"
+                )
+            }
+        }
+    }
+
+    func testReliableBearingBehaviorUnchangedAlongsideRingSlots() {
+        let plot = RadarDirectionMath.evaluate(
+            source: .uwb(bearingDegrees: 270.0, distanceMeters: 12.5),
+            deviceHeadingDegrees: 0.0
+        )
+        let point = RadarDirectionMath.radarPoint(
+            for: plot,
+            orientationMode: .headingUp,
+            deviceHeadingDegrees: 0.0,
+            maxDistance: 25.0,
+            maxRadius: 120.0
+        )
+        guard let point else {
+            return XCTFail("Expected reliable bearing to still plot via radarPoint")
+        }
+        XCTAssertEqual(point.x, -60.0, accuracy: 0.01)
+        XCTAssertEqual(point.y, 0.0, accuracy: 0.01)
+    }
 }
