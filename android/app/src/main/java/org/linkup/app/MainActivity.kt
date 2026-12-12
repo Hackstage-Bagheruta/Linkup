@@ -435,8 +435,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         val t0 = buildRadarTab()
         val t1 = buildChatTab()
-        val t2 = buildQrAlertsTab()
-        val t3 = buildStagesTab()
+        val t2 = buildStagesTab()
         tabContainers = listOf(t0, t1, t2)
         tabContainers.forEach { bodyHost.addView(it) }
         scroll.addView(bodyHost)
