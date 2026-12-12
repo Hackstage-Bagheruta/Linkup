@@ -249,6 +249,16 @@ final class Radar3VectorTests: XCTestCase {
                 XCTAssertEqual(absolute, try XCTUnwrap(num(e["absolute"])), accuracy: tolerance, id)
                 XCTAssertEqual(relative, try XCTUnwrap(num(e["relative"])), accuracy: tolerance, id)
                 XCTAssertEqual(distance, try XCTUnwrap(num(e["distance"])), accuracy: tolerance, id)
+                // r5: approximate GPS bearings carry an uncertainty wedge; precise GPS / UWB do not.
+                let wedge = RadarDirectionMath.approximateUncertaintyDegrees(for: selection.source)
+                if let precision = e["precision"] as? String {
+                    XCTAssertEqual(wedge != nil, precision == "approximate", id)
+                    if let wedge {
+                        XCTAssertEqual(wedge, try XCTUnwrap(num(e["uncertaintyDeg"])), accuracy: tolerance, id)
+                    }
+                } else {
+                    XCTAssertNil(wedge, id)
+                }
             case let .distanceRingOnly(distance):
                 XCTAssertEqual(e["kind"] as? String, "ring", id)
                 XCTAssertEqual(distance, try XCTUnwrap(num(e["distance"])), accuracy: tolerance, id)
@@ -407,5 +417,17 @@ final class Radar3VectorTests: XCTestCase {
         XCTAssertNil(Radar3.radarHint(hasKey: true, hasPeerFix: false, plotReliable: false))
         XCTAssertEqual(Radar3Wording.rePairHint, "Re-pair (scan the code again) to see the direction")
         XCTAssertEqual(Radar3Wording.gpsImpreciseHint, "GPS imprecise here")
+    }
+
+    func testR5GpsPrecisionVectors() throws {
+        for c in try XCTUnwrap(try vectors()["gps_precision"] as? [[String: Any]]) {
+            let i = try XCTUnwrap(c["input"] as? [String: Any])
+            let got = RadarDirectionMath.gpsPrecision(
+                selfAccuracyMeters: try XCTUnwrap(num(i["selfAcc"])),
+                peerAccuracyMeters: try XCTUnwrap(num(i["peerAcc"])),
+                distanceMeters: try XCTUnwrap(num(i["dist"]))
+            )
+            XCTAssertEqual(got.rawValue, c["expected"] as? String, "\(i)")
+        }
     }
 }

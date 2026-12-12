@@ -164,8 +164,19 @@ Reference: `radarPlot`; vectors: `plot` (includes NET cases). It matches iOS `Ra
 Precedence: **UWB** (RADAR-2) > **BLE GPS** (peer fix ≤ 45 s and own fix ≤ 10 s) > **NET GPS** (§NET, `created_at`
 age ≤ 60 s and local receive age ≤ 60 s, own fix ≤ 10 s) > **RSSI ring**.
 
-- GPS gives a real arrow only if `2 × own_acc < distance` **and** `2 × peer_acc < distance`. Otherwise it is
-  a ring at the GPS distance with "?" (RADAR-1b slot).
+- GPS direction rule (r5, #4682; `gpsPrecision`, vectors `gps_precision` and `plot`): with
+  `combined = own_acc + peer_acc`,
+  - `distance > 2 × combined` → **precise**: dot at the bearing;
+  - `combined < distance ≤ 2 × combined` → **approximate**: dot at the bearing with a translucent uncertainty
+    wedge of half-angle `asin(combined / distance)` (`uncertaintyDeg`) and a "~" before the name;
+  - `distance ≤ combined` (or a non-positive / non-finite input) → **no direction**: ring at the GPS distance with
+    "?" (RADAR-1b slot).
+  (r1–r4 needed `2 × acc < distance` on each side, which hid almost every friend at BLE distances.)
+- The plot is recomputed from the cached fix whenever our own position or heading changes, not only when a `LOC`
+  arrives. iOS: own fixes arrive without a distance filter while the radar is open or a keyed friend is nearby with
+  sharing ON (foreground), so a phone standing still keeps a fresh (≤ 10 s) own fix.
+- Sharing ON without "Always" (iOS): the radar shows one line, "To stay visible with the screen off: Settings >
+  Location > Always". Nothing is requested automatically (§3.1).
 - Bearing is the great-circle initial bearing. Distance is haversine with `R = 6371000`.
   Relative bearing = `(bearing − heading) mod 360`.
 - A NET-sourced friend shows a small label: "via internet · 25 s". The distance comes from GPS, not RSSI.
@@ -318,6 +329,8 @@ Per friend per tick. Reference: `netDecision`; vectors: `decision`.
 
 ## Changelog
 
+- 2026-12-12 r5: #4682 GPS direction rule on combined accuracy (precise / approximate wedge "~" / ring), re-plot
+  on own position or heading change, "Always" hint line. No wire change.
 - 2026-12-12 r4: §3.1 iOS background location window (`UIBackgroundModes: location`, gated; human-lead
   decision via alex-claude). No wire change.
 - 2026-12-12 r3: #4230 SPEC_CHANGE automatic proximity trigger (nearby = seen ≤ 60 s, 30 s cadence radar closed,

@@ -87,6 +87,14 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    /// r5 (#4682): continuous fixes (no distance filter) while the radar is open or a friend is nearby with
+    /// sharing ON, in the foreground. With the 5 m filter a phone standing still gets no new fix, its own fix
+    /// ages past 10 s, and the friend's dot falls back to a ring. Background keeps the 5 m filter (§3.1).
+    func setContinuousFixes(_ on: Bool) {
+        let filter = on ? kCLDistanceFilterNone : 5
+        if manager.distanceFilter != filter { manager.distanceFilter = filter }
+    }
+
     private func startHeading() {
         guard !headingRunning, CLLocationManager.headingAvailable() else { return }
         manager.startUpdatingHeading()
@@ -939,12 +947,22 @@ final class AppState: ObservableObject {
             keyedFriendSeenAgo: pairedFriends.filter { $0.x25519PublicKey != nil }.map { radar3SeenAgo($0.id, now: now) }
         )
         // Only a real background state stops GPS (a brief `.inactive`, e.g. a pulled-down banner, does not).
-        headingMonitor.setBackgroundWindow(open, inForeground: UIApplication.shared.applicationState != .background)
+        let foreground = UIApplication.shared.applicationState != .background
+        headingMonitor.setBackgroundWindow(open, inForeground: foreground)
+        let friendNearby = shareLocationNearby && pairedFriends.contains {
+            $0.x25519PublicKey != nil && (radar3SeenAgo($0.id, now: now) ?? .infinity) <= Radar3.proximityWindowSec
+        }
+        headingMonitor.setContinuousFixes(foreground && (isRadarVisible || friendNearby))
     }
 
     private func radar3CountSkip(_ reason: String) {
         guard let key = Radar3.skipCounterKey(reason) else { return }
         radar3SkipCounts[key, default: 0] += 1
+    }
+
+    /// r5 (#4682): sharing ON but no "Always" grant → one hint line on the radar (never a system request).
+    var radar3NeedsAlwaysHint: Bool {
+        shareLocationNearby && !headingMonitor.hasAlwaysAuthorization
     }
 
     /// #4569: radar hint for a paired friend ("Re-pair…" / "GPS imprecise here"), text only.

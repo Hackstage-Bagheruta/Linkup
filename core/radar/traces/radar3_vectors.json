@@ -1033,11 +1033,13 @@
         "source": "gps",
         "absolute": 45.11029232990416,
         "relative": 315.11029232990415,
-        "distance": 59.871836481063426
+        "distance": 59.871836481063426,
+        "precision": "precise",
+        "uncertaintyDeg": 10.68422190735875
       }
     },
     {
-      "id": "gps_unreliable_own_accuracy",
+      "id": "gps_approx_own_accuracy",
       "input": {
         "now": 105,
         "headingDeg": 0,
@@ -1059,13 +1061,17 @@
         "rssiDistanceM": 12
       },
       "expected": {
-        "kind": "ring",
+        "kind": "bearing",
         "source": "gps",
-        "distance": 59.871836481063426
+        "absolute": 45.11029232990416,
+        "relative": 45.11029232990416,
+        "distance": 59.871836481063426,
+        "precision": "approximate",
+        "uncertaintyDeg": 38.291087977472536
       }
     },
     {
-      "id": "gps_unreliable_peer_accuracy",
+      "id": "gps_approx_peer_accuracy",
       "input": {
         "now": 105,
         "headingDeg": 0,
@@ -1087,9 +1093,101 @@
         "rssiDistanceM": 12
       },
       "expected": {
+        "kind": "bearing",
+        "source": "gps",
+        "absolute": 45.11029232990416,
+        "relative": 45.11029232990416,
+        "distance": 59.871836481063426,
+        "precision": "approximate",
+        "uncertaintyDeg": 48.7296409777428
+      }
+    },
+    {
+      "id": "gps_ring_combined_ge_distance",
+      "input": {
+        "now": 105,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 54,
+          "age": 1
+        },
+        "entry": {
+          "fix": {
+            "lat": 43.96623,
+            "lon": 28.64358,
+            "accuracyM": 6.1,
+            "rxAt": 100
+          },
+          "reqUntil": null
+        },
+        "rssiDistanceM": 12
+      },
+      "expected": {
         "kind": "ring",
         "source": "gps",
         "distance": 59.871836481063426
+      }
+    },
+    {
+      "id": "gps_ring_peer_accuracy_huge",
+      "input": {
+        "now": 105,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "entry": {
+          "fix": {
+            "lat": 43.96623,
+            "lon": 28.64358,
+            "accuracyM": 60,
+            "rxAt": 100
+          },
+          "reqUntil": null
+        },
+        "rssiDistanceM": 12
+      },
+      "expected": {
+        "kind": "ring",
+        "source": "gps",
+        "distance": 59.871836481063426
+      }
+    },
+    {
+      "id": "gps_ble_range_typical_precise",
+      "input": {
+        "now": 105,
+        "headingDeg": 30,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 12,
+          "age": 1
+        },
+        "entry": {
+          "fix": {
+            "lat": 43.96623,
+            "lon": 28.64358,
+            "accuracyM": 15,
+            "rxAt": 100
+          },
+          "reqUntil": null
+        },
+        "rssiDistanceM": 12
+      },
+      "expected": {
+        "kind": "bearing",
+        "source": "gps",
+        "absolute": 45.11029232990416,
+        "relative": 15.110292329904162,
+        "distance": 59.871836481063426,
+        "precision": "precise",
+        "uncertaintyDeg": 26.805504064988607
       }
     },
     {
@@ -1230,7 +1328,9 @@
         "source": "gps",
         "absolute": 45.11029232990416,
         "relative": 45.11029232990416,
-        "distance": 59.871836481063426
+        "distance": 59.871836481063426,
+        "precision": "precise",
+        "uncertaintyDeg": 10.68422190735875
       }
     },
     {
@@ -1259,6 +1359,8 @@
         "absolute": 50.66893680813873,
         "relative": 50.66893680813873,
         "distance": 201.76072038163807,
+        "precision": "precise",
+        "uncertaintyDeg": 3.6942843891693267,
         "ageSec": 25
       }
     },
@@ -1288,6 +1390,8 @@
         "absolute": 50.66893680813873,
         "relative": 50.66893680813873,
         "distance": 201.76072038163807,
+        "precision": "precise",
+        "uncertaintyDeg": 3.6942843891693267,
         "ageSec": 60
       }
     },
@@ -1318,7 +1422,7 @@
       }
     },
     {
-      "id": "net_fix_unreliable_ring",
+      "id": "net_fix_approx",
       "input": {
         "now": 105,
         "headingDeg": 0,
@@ -1326,6 +1430,37 @@
           "lat": 43.96585,
           "lon": 28.64305,
           "accuracyM": 120,
+          "age": 1
+        },
+        "entry": null,
+        "netFix": {
+          "lat": 43.967,
+          "lon": 28.645,
+          "accuracyM": 8,
+          "createdAt": 100
+        },
+        "rssiDistanceM": null
+      },
+      "expected": {
+        "kind": "bearing",
+        "source": "net",
+        "absolute": 50.66893680813873,
+        "relative": 50.66893680813873,
+        "distance": 201.76072038163807,
+        "precision": "approximate",
+        "uncertaintyDeg": 39.376599529437016,
+        "ageSec": 5
+      }
+    },
+    {
+      "id": "net_fix_unreliable_ring",
+      "input": {
+        "now": 105,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 200,
           "age": 1
         },
         "entry": null,
@@ -1398,6 +1533,8 @@
         "absolute": 50.66893680813873,
         "relative": 50.66893680813873,
         "distance": 201.76072038163807,
+        "precision": "precise",
+        "uncertaintyDeg": 3.6942843891693267,
         "ageSec": 0
       }
     },
@@ -1426,6 +1563,80 @@
         "source": "rssi",
         "distance": 0
       }
+    }
+  ],
+  "gps_precision": [
+    {
+      "input": {
+        "selfAcc": 10,
+        "peerAcc": 10,
+        "dist": 20
+      },
+      "expected": "none"
+    },
+    {
+      "input": {
+        "selfAcc": 10,
+        "peerAcc": 10,
+        "dist": 20.000001
+      },
+      "expected": "approximate"
+    },
+    {
+      "input": {
+        "selfAcc": 10,
+        "peerAcc": 10,
+        "dist": 40
+      },
+      "expected": "approximate"
+    },
+    {
+      "input": {
+        "selfAcc": 10,
+        "peerAcc": 10,
+        "dist": 40.000001
+      },
+      "expected": "precise"
+    },
+    {
+      "input": {
+        "selfAcc": 5,
+        "peerAcc": 15,
+        "dist": 25
+      },
+      "expected": "approximate"
+    },
+    {
+      "input": {
+        "selfAcc": 3,
+        "peerAcc": 3,
+        "dist": 100
+      },
+      "expected": "precise"
+    },
+    {
+      "input": {
+        "selfAcc": 0,
+        "peerAcc": 5,
+        "dist": 100
+      },
+      "expected": "none"
+    },
+    {
+      "input": {
+        "selfAcc": 5,
+        "peerAcc": -1,
+        "dist": 100
+      },
+      "expected": "none"
+    },
+    {
+      "input": {
+        "selfAcc": 5,
+        "peerAcc": 5,
+        "dist": 0
+      },
+      "expected": "none"
     }
   ]
 }

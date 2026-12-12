@@ -304,10 +304,27 @@ export function initialBearingDegrees(lat1, lon1, lat2, lon2) {
   return normalizeDegrees((Math.atan2(y, x) * 180) / Math.PI);
 }
 
+/**
+ * r5 (#4682): combined = self + peer accuracy.
+ * dist > 2 × combined → 'precise'; combined < dist ≤ 2 × combined → 'approximate' (dot + uncertainty wedge, "~");
+ * dist ≤ combined (or invalid input) → 'none' (distance ring, no direction).
+ */
+export function gpsPrecision(selfAcc, peerAcc, dist) {
+  if (![selfAcc, peerAcc, dist].every(Number.isFinite)) return 'none';
+  if (selfAcc <= 0 || peerAcc <= 0 || dist <= 0) return 'none';
+  const combined = selfAcc + peerAcc;
+  if (dist <= combined) return 'none';
+  return dist > 2 * combined ? 'precise' : 'approximate';
+}
+
+/** Half-angle (degrees) of the uncertainty wedge: asin(combined / dist), 90 when dist ≤ combined. */
+export function uncertaintyDegrees(selfAcc, peerAcc, dist) {
+  const r = (selfAcc + peerAcc) / dist;
+  return r >= 1 ? 90 : (Math.asin(r) * 180) / Math.PI;
+}
+
 export function isGpsReliable(selfAcc, peerAcc, dist) {
-  if (![selfAcc, peerAcc, dist].every(Number.isFinite)) return false;
-  if (selfAcc <= 0 || peerAcc <= 0 || dist <= 0) return false;
-  return selfAcc * 2 < dist && peerAcc * 2 < dist;
+  return gpsPrecision(selfAcc, peerAcc, dist) !== 'none';
 }
 
 /**
@@ -325,11 +342,13 @@ export function radarPlot({ now, headingDeg, uwb, ownFix, entry, netFix = null, 
   const ownOk = ownFix && ownFix.age >= 0 && ownFix.age <= RADAR3.ownFixMaxAgeSec;
   const gpsPlot = (peer, source, extra) => {
     const distance = haversineMeters(ownFix.lat, ownFix.lon, peer.lat, peer.lon);
-    if (!isGpsReliable(ownFix.accuracyM, peer.accuracyM, distance)) {
+    const precision = gpsPrecision(ownFix.accuracyM, peer.accuracyM, distance);
+    if (precision === 'none') {
       return { kind: 'ring', source, distance: Number.isFinite(distance) ? Math.max(0, distance) : 0, ...extra };
     }
     const absolute = initialBearingDegrees(ownFix.lat, ownFix.lon, peer.lat, peer.lon);
-    return { kind: 'bearing', source, absolute, relative: normalizeDegrees(absolute - headingDeg), distance, ...extra };
+    const uncertaintyDeg = uncertaintyDegrees(ownFix.accuracyM, peer.accuracyM, distance);
+    return { kind: 'bearing', source, absolute, relative: normalizeDegrees(absolute - headingDeg), distance, precision, uncertaintyDeg, ...extra };
   };
   const peer = cachedFix(entry, now);
   if (peer && ownOk) return gpsPlot(peer, 'gps', {});

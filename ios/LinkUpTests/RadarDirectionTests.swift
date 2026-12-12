@@ -27,7 +27,8 @@ final class RadarDirectionTests: XCTestCase {
         XCTAssertEqual(relBearing, 0.0, accuracy: 0.5)
     }
 
-    func testGPSUnreliableWhenAccuracyTimesTwoEqualsDistance() {
+    func testGPSDirectionBoundariesUseCombinedAccuracy() {
+        // RADAR-3 r5 (#4682): combined = self + peer; direction when distance > combined.
         XCTAssertTrue(
             RadarDirectionMath.isGPSDirectionReliable(
                 selfAccuracyMeters: 9.99,
@@ -38,30 +39,35 @@ final class RadarDirectionTests: XCTestCase {
         XCTAssertFalse(
             RadarDirectionMath.isGPSDirectionReliable(
                 selfAccuracyMeters: 10.0,
-                peerAccuracyMeters: 5.0,
-                distanceMeters: 20.0
-            ),
-            "Boundary: selfAccuracy * 2 == distance must NOT be reliable"
-        )
-        XCTAssertFalse(
-            RadarDirectionMath.isGPSDirectionReliable(
-                selfAccuracyMeters: 5.0,
                 peerAccuracyMeters: 10.0,
                 distanceMeters: 20.0
             ),
-            "Boundary: peerAccuracy * 2 == distance must NOT be reliable"
+            "Boundary: combined accuracy == distance must NOT show a direction"
+        )
+        XCTAssertEqual(
+            RadarDirectionMath.gpsPrecision(selfAccuracyMeters: 10, peerAccuracyMeters: 5, distanceMeters: 20),
+            .approximate
+        )
+        XCTAssertEqual(
+            RadarDirectionMath.gpsPrecision(selfAccuracyMeters: 10, peerAccuracyMeters: 10, distanceMeters: 40),
+            .approximate,
+            "Boundary: distance == 2 x combined is still approximate"
+        )
+        XCTAssertEqual(
+            RadarDirectionMath.gpsPrecision(selfAccuracyMeters: 10, peerAccuracyMeters: 10, distanceMeters: 40.001),
+            .precise
         )
     }
 
     func testGPSFallsBackToDistanceRingWhenOnePhoneHasPoorAccuracy() {
-        // ~111.2 m apart, self has 5 m accuracy but peer has 60 m accuracy (60 * 2 = 120 >= 111.2).
+        // ~111.2 m apart, self has 5 m accuracy but peer has 110 m accuracy (5 + 110 = 115 >= 111.2).
         let source = RadarDirectionSource.gps(
             selfLat: 44.4268,
             selfLon: 26.1025,
             selfAccuracyMeters: 5.0,
             peerLat: 44.4278,
             peerLon: 26.1025,
-            peerAccuracyMeters: 60.0
+            peerAccuracyMeters: 110.0
         )
         let plot = RadarDirectionMath.evaluate(source: source, deviceHeadingDegrees: 45)
         guard case let .distanceRingOnly(distance) = plot else {
