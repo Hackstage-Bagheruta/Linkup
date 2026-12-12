@@ -41,8 +41,8 @@
       "name": "gps_inside_halo_selects_halo_with_heatmap_off",
       "input": {
         "gpsFix": {
-          "lat": 44.4268,
-          "lon": 26.1025
+          "lat": 44.4752,
+          "lon": 26.069
         },
         "manualVenueId": null
       },
@@ -59,8 +59,8 @@
       "name": "gps_near_halo_within_500m_margin_selects_halo",
       "input": {
         "gpsFix": {
-          "lat": 44.4288,
-          "lon": 26.104499999999998
+          "lat": 44.4772,
+          "lon": 26.070999999999998
         },
         "manualVenueId": null
       },
@@ -114,8 +114,8 @@
       "name": "manual_nibiru_overrides_halo_gps",
       "input": {
         "gpsFix": {
-          "lat": 44.4268,
-          "lon": 26.1025
+          "lat": 44.4752,
+          "lon": 26.069
         },
         "manualVenueId": "nibiru"
       },
@@ -133,8 +133,8 @@
       "name": "unknown_manual_id_falls_back_to_gps",
       "input": {
         "gpsFix": {
-          "lat": 44.4268,
-          "lon": 26.1025
+          "lat": 44.4752,
+          "lon": 26.069
         },
         "manualVenueId": "unknown-venue"
       },

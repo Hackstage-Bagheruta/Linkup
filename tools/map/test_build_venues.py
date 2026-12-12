@@ -40,7 +40,7 @@ class VenueHaloBuilderTests(unittest.TestCase):
         relocated = bv.build_halo_geojson(center_lon=23.591423, center_lat=46.771210, is_placeholder=False)
         venues = bv.build_venues_doc(nibiru_doc, relocated, halo_placeholder=False)
         self.assertEqual(bv.validate_halo_and_venues(relocated, venues), [])
-        self.assertEqual(relocated["metadata"]["layout"], "schematic")
+        self.assertEqual(relocated["metadata"]["layout"], "verified")
         halo_entry = next(v for v in venues["venues"] if v["id"] == "halo")
         self.assertFalse(halo_entry["is_placeholder_location"])
         self.assertAlmostEqual(halo_entry["center"][0], 23.591423, places=6)

@@ -32,8 +32,9 @@ HALO_GEOJSON_PATH = REPO_ROOT / "fixtures" / "map" / "halo.geojson"
 VENUES_JSON_PATH = REPO_ROOT / "fixtures" / "map" / "venues.json"
 HEAT_ZONES_PATH = REPO_ROOT / "fixtures" / "map" / "heat_zones.json"
 
-# Placeholder coordinates in central Bucharest until the human lead supplies Sala Halo's address.
-HALO_DEFAULT_CENTER: tuple[float, float] = (26.102500, 44.426800)  # (lon, lat)
+# Approximate coordinates on Bd. Expozitiei between Romexpo (OSM way/88172265) and Piata Presei
+# per human lead; 500 m selection margin also covers the Romexpo complex until exact phone GPS arrives.
+HALO_DEFAULT_CENTER: tuple[float, float] = (26.069000, 44.475200)  # (lon, lat)
 HALO_DEFAULT_ZOOM = 19.0
 HALO_SELECTION_MARGIN_M = 500.0
 NIBIRU_SELECTION_BBOX = [28.610000, 43.945000, 28.665000, 43.985000]  # [W, S, E, N] (MEET-1/LOW-6 bounds)
@@ -320,7 +321,7 @@ def build_halo_geojson(
         "metadata": {
             "map_v": 1,
             "venue": "Sala Halo",
-            "layout": "placeholder" if is_placeholder else "schematic",
+            "layout": "approximate" if is_placeholder else "verified",
             "center": [round(center_lon, COORD_DECIMALS), round(center_lat, COORD_DECIMALS)],
             "bearing_deg": 0,
             "default_zoom": HALO_DEFAULT_ZOOM,
