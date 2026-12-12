@@ -538,8 +538,8 @@ class ProtocolEdgeCasesTest {
         assertEquals("drop:source", rx.onReceiveRaw(ffSrc, now).wireLabel)
         assertEquals("drop:destination", rx.onReceiveRaw(zeroDst, now).wireLabel)
 
-        // NEG-21: unknown type, empty MSG, bad RECEIPT len, empty BCAST body
-        val badType = base.copyOf().apply { this[1] = 0x04 }
+        // NEG-21: unknown type (0x08 in SPEC v1.3, since 0x04..0x07 are LOC/FRIEND_*), empty MSG, bad RECEIPT len
+        val badType = base.copyOf().apply { this[1] = 0x08 }
         val emptyMsg = base.copyOfRange(0, 38).apply { this[36] = 0; this[37] = 0 }
         val badReceipt = "01020000020011121314151617186b1d08650e10c3c3c3c3c3c3c3c3a1a1a1a1a1a1a1a1000701020304050607".hexToBytes()
         assertEquals("drop:type", rx.onReceiveRaw(badType, now).wireLabel)

@@ -52,6 +52,7 @@ interface RelayEventListener {
     fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean = false) {}
     fun onBroadcastVerifyResult(frame: LinkUpFrame, ok: Boolean, keyId: Int, reason: DropReason? = null) {}
     fun onBroadcastDelivered(frame: LinkUpFrame, key: OrganizerKey, stageUpdate: StageUpdate?) {}
+    fun onDirectControlFrameDelivered(frame: LinkUpFrame) {}
     fun onFrameQueued(frame: LinkUpFrame, isOriginated: Boolean) {}
 }
 
@@ -184,6 +185,19 @@ class RelayEngine(
     }
 
     /**
+     * Enqueues a direct-only v1.3 frame (`max_hops = 0`, `hop_count = 0`: LOC / FRIEND_REQ /
+     * FRIEND_ACK / FRIEND_CONFIRM / direct RECEIPT) into the outbound queue without relaying.
+     */
+    @Synchronized
+    fun enqueueDirectFrame(frame: LinkUpFrame): LinkUpFrame {
+        require(frame.maxHops == 0 && frame.hopCount == 0) { "Direct frame requires max_hops=0, hop_count=0" }
+        require(frame.dstId.isValidUserId()) { "Direct frame requires unicast dstId" }
+        insertSeenLocked(frame.msgId, frame.expiresAt + BleSpec.CLOCK_SKEW_SEC)
+        enqueueLocked(frame, isOriginated = true)
+        return frame
+    }
+
+    /**
      * Exact §6.1 receive pipeline on raw reassembled bytes.
      */
     @Synchronized
@@ -195,11 +209,25 @@ class RelayEngine(
         }
 
         // Step 2: Expiry & clock skew (§6.1)
-        if (nowSec > frame.expiresAt) {
+        val expiryGrace = if (frame.type == FrameType.LOC) BleSpec.CLOCK_SKEW_SEC else 0L
+        if (nowSec > frame.expiresAt + expiryGrace) {
             return ReceiveOutcome.Drop(DropReason.EXPIRED)
         }
         if (frame.createdAt > nowSec + BleSpec.CLOCK_SKEW_SEC) {
             return ReceiveOutcome.Drop(DropReason.CLOCK_SKEW)
+        }
+
+        // Direct-only v1.3 frames are NEVER relayed and MUST pass engine verification BEFORE dedup insert.
+        if (frame.type.isDirectOnly) {
+            if (frame.dstId != ownUserId) {
+                return ReceiveOutcome.Drop(DropReason.HOP_COUNT)
+            }
+            pruneSeenLocked(nowSec)
+            if (seenSet.containsKey(frame.msgId)) {
+                return ReceiveOutcome.Drop(DropReason.DUPLICATE)
+            }
+            listener?.onDirectControlFrameDelivered(frame)
+            return ReceiveOutcome.Deliver(frame)
         }
 
         // Step 3: Dedup check — DO NOT insert yet (§6.1 step 3)
@@ -271,11 +299,13 @@ class RelayEngine(
                     }
                     listener?.onBroadcastDelivered(frame, verifiedOrgKey!!, parsedStageUpdate)
                 }
+                FrameType.LOC, FrameType.FRIEND_REQ, FrameType.FRIEND_ACK, FrameType.FRIEND_CONFIRM -> Unit
             }
         }
 
         // Step 7 & 8: Relay if dst_id != ownUserId, hop_count < max_hops, and ownUserId not in src/trace
-        val canRelay = frame.dstId != ownUserId &&
+        val canRelay = !frame.type.isDirectOnly &&
+            frame.dstId != ownUserId &&
             frame.hopCount < frame.maxHops &&
             frame.srcId != ownUserId &&
             !frame.hopTrace.contains(ownUserId)

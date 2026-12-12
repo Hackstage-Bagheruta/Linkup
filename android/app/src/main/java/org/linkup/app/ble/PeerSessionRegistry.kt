@@ -2,6 +2,7 @@ package org.linkup.app.ble
 
 import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.ExistingFriendKeys
 import org.linkup.app.protocol.PeerIdentity
 import org.linkup.app.signal.ProximityBucket
 import org.linkup.app.signal.RssiKalmanFilter
@@ -70,6 +71,8 @@ class PeerSessionRegistry(
     private val pairedFriends = LinkedHashMap<Bytes8, String>()
     private val pairedAtMsByUser = HashMap<Bytes8, Long>()
     private val pairedKeysByUser = HashMap<Bytes8, ByteArray>()
+    private val pairedEd25519PubByUser = HashMap<Bytes8, ByteArray>()
+    private val pairedX25519PubByUser = HashMap<Bytes8, ByteArray>()
     private val blockedPeers = HashSet<Bytes8>()
 
     init {
@@ -77,6 +80,8 @@ class PeerSessionRegistry(
             pairedFriends[rec.userId] = rec.displayName
             pairedAtMsByUser[rec.userId] = rec.pairedAtMs
             rec.pairingKeyBytes?.let { pairedKeysByUser[rec.userId] = it.copyOf() }
+            rec.ed25519Pub?.let { pairedEd25519PubByUser[rec.userId] = it.copyOf() }
+            rec.x25519Pub?.let { pairedX25519PubByUser[rec.userId] = it.copyOf() }
         }
     }
 
@@ -172,13 +177,32 @@ class PeerSessionRegistry(
     fun blockedPeerIds(): Set<Bytes8> = HashSet(blockedPeers)
 
     @Synchronized
-    fun pairFriend(userId: Bytes8, displayName: String, pairingKeyBytes: ByteArray? = null) {
+    fun pairFriend(
+        userId: Bytes8,
+        displayName: String,
+        pairingKeyBytes: ByteArray? = null,
+        ed25519Pub: ByteArray? = null,
+        x25519Pub: ByteArray? = null,
+    ) {
         val pairedAt = pairedAtMsByUser.getOrPut(userId) { clockMs() }
         pairedFriends[userId] = displayName
         if (pairingKeyBytes != null) {
             pairedKeysByUser[userId] = pairingKeyBytes.copyOf()
         }
-        friendStore?.upsert(userId, displayName, pairedAt, pairedKeysByUser[userId])
+        if (ed25519Pub != null) {
+            pairedEd25519PubByUser[userId] = ed25519Pub.copyOf()
+        }
+        if (x25519Pub != null) {
+            pairedX25519PubByUser[userId] = x25519Pub.copyOf()
+        }
+        friendStore?.upsert(
+            userId = userId,
+            displayName = displayName,
+            pairedAtMs = pairedAt,
+            pairingKeyBytes = pairedKeysByUser[userId],
+            ed25519Pub = pairedEd25519PubByUser[userId],
+            x25519Pub = pairedX25519PubByUser[userId],
+        )
     }
 
     /**
@@ -192,6 +216,8 @@ class PeerSessionRegistry(
         val existed = pairedFriends.remove(userId) != null
         pairedAtMsByUser.remove(userId)
         pairedKeysByUser.remove(userId)?.fill(0)
+        pairedEd25519PubByUser.remove(userId)?.fill(0)
+        pairedX25519PubByUser.remove(userId)?.fill(0)
         val removedFromStore = friendStore?.remove(userId) ?: false
         return existed || removedFromStore
     }
@@ -201,6 +227,15 @@ class PeerSessionRegistry(
 
     @Synchronized
     fun pairingKeyFor(userId: Bytes8): ByteArray? = pairedKeysByUser[userId]?.copyOf()
+
+    @Synchronized
+    fun friendKeysFor(userId: Bytes8): ExistingFriendKeys? {
+        if (!pairedFriends.containsKey(userId)) return null
+        return ExistingFriendKeys(
+            ed25519Pub = pairedEd25519PubByUser[userId]?.copyOf(),
+            x25519Pub = pairedX25519PubByUser[userId]?.copyOf(),
+        )
+    }
 
     @Synchronized
     fun pairedFriends(): Map<Bytes8, String> = LinkedHashMap(pairedFriends)

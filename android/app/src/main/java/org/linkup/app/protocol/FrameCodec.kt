@@ -6,7 +6,17 @@ import java.nio.ByteOrder
 enum class FrameType(val code: Byte) {
     MSG(BleSpec.TYPE_MSG),
     RECEIPT(BleSpec.TYPE_RECEIPT),
-    BCAST(BleSpec.TYPE_BCAST);
+    BCAST(BleSpec.TYPE_BCAST),
+    LOC(BleSpec.TYPE_LOC),
+    FRIEND_REQ(BleSpec.TYPE_FRIEND_REQ),
+    FRIEND_ACK(BleSpec.TYPE_FRIEND_ACK),
+    FRIEND_CONFIRM(BleSpec.TYPE_FRIEND_CONFIRM);
+
+    val hasSignature: Boolean
+        get() = this == BCAST || this == FRIEND_REQ || this == FRIEND_ACK || this == FRIEND_CONFIRM
+
+    val isDirectOnly: Boolean
+        get() = this == LOC || this == FRIEND_REQ || this == FRIEND_ACK || this == FRIEND_CONFIRM
 
     companion object {
         fun fromCode(code: Byte): FrameType? = entries.firstOrNull { it.code == code }
@@ -41,6 +51,17 @@ enum class DropReason(val wireName: String) {
     ORGANIZER_SOURCE("organizer_source"),
     BAD_SIGNATURE("bad_signature"),
     INVALID_UTF8("invalid_utf8"),
+    // SPEC v1.3 (LOW-1 / LOW-2)
+    BAD_AEAD("bad_aead"),
+    REPLAY_SEQ("replay_seq"),
+    BAD_QR_PROOF("bad_qr_proof"),
+    EXPIRED_TOKEN("expired_token"),
+    USED_TOKEN("used_token"),
+    PROMPT_BUSY("prompt_busy"),
+    KEY_MISMATCH("key_mismatch"),
+    BAD_ACK_PROOF("bad_ack_proof"),
+    UNKNOWN_REQ("unknown_req"),
+    BAD_CONFIRM_PROOF("bad_confirm_proof"),
 }
 
 data class LinkUpFrame(
@@ -133,11 +154,11 @@ object FrameCodec {
         require(frame.hopTrace.size == frame.hopCount) {
             "hopTrace size (${frame.hopTrace.size}) != hopCount (${frame.hopCount})"
         }
-        val sigBytes = if (frame.type == FrameType.BCAST) {
-            requireNotNull(frame.signature) { "BCAST frame requires 64-byte signature" }
+        val sigBytes = if (frame.type.hasSignature) {
+            requireNotNull(frame.signature) { "${frame.type} frame requires 64-byte signature" }
                 .also { require(it.size == BleSpec.SIGNATURE_SIZE) { "Signature must be 64 bytes" } }
         } else {
-            require(frame.signature == null) { "Only BCAST frames carry signatures" }
+            require(frame.signature == null) { "${frame.type} frames must not carry signatures" }
             ByteArray(0)
         }
 
@@ -200,6 +221,9 @@ object FrameCodec {
         val maxHops = buf.get().toInt() and 0xFF
         val reserved = buf.get()
 
+        if (type.isDirectOnly && maxHops != 0) {
+            return FrameDecodeResult.Drop(DropReason.MAX_HOPS)
+        }
         if (maxHops > BleSpec.MAX_HOPS_LIMIT) {
             return FrameDecodeResult.Drop(DropReason.MAX_HOPS)
         }
@@ -212,7 +236,14 @@ object FrameCodec {
 
         val createdAt = buf.int.toLong() and 0xFFFFFFFFL
         val ttlSec = buf.short.toInt() and 0xFFFF
-        if (ttlSec !in BleSpec.MIN_TTL_SEC..BleSpec.MAX_TTL_SEC) {
+        val maxAllowedTtl = when (type) {
+            FrameType.LOC -> BleSpec.LOC_TTL_MAX_SEC
+            FrameType.FRIEND_REQ -> BleSpec.FRIEND_REQ_TTL_MAX_SEC
+            FrameType.FRIEND_ACK -> BleSpec.FRIEND_ACK_TTL_MAX_SEC
+            FrameType.FRIEND_CONFIRM -> BleSpec.FRIEND_CONFIRM_TTL_MAX_SEC
+            else -> BleSpec.MAX_TTL_SEC
+        }
+        if (ttlSec !in BleSpec.MIN_TTL_SEC..maxAllowedTtl) {
             return FrameDecodeResult.Drop(DropReason.TTL)
         }
 
@@ -233,7 +264,7 @@ object FrameCodec {
         }
 
         val payloadLen = buf.short.toInt() and 0xFFFF
-        val sigLen = if (type == FrameType.BCAST) BleSpec.SIGNATURE_SIZE else 0
+        val sigLen = if (type.hasSignature) BleSpec.SIGNATURE_SIZE else 0
         val expectedLen = BleSpec.HEADER_SIZE + (BleSpec.ID_SIZE * hopCount) + payloadLen + sigLen
         if (raw.size != expectedLen) {
             return FrameDecodeResult.Drop(DropReason.LENGTH_MISMATCH)
@@ -284,6 +315,35 @@ object FrameCodec {
                 }
                 if (IdentityCodec.decodeStrictUtf8(payload, 2, bodyLen) == null) {
                     return FrameDecodeResult.Drop(DropReason.INVALID_UTF8)
+                }
+            }
+            FrameType.LOC -> {
+                if (payloadLen != BleSpec.LOC_PAYLOAD_LEN) {
+                    return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
+                }
+            }
+            FrameType.FRIEND_REQ -> {
+                if (payloadLen !in BleSpec.FRIEND_REQ_PAYLOAD_MIN..BleSpec.FRIEND_REQ_PAYLOAD_MAX) {
+                    return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
+                }
+                val nameLen = payload[80].toInt() and 0xFF
+                if (nameLen !in IdentityCodec.MIN_NAME_BYTES..IdentityCodec.MAX_NAME_BYTES ||
+                    payloadLen != 81 + nameLen
+                ) {
+                    return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
+                }
+                if (IdentityCodec.decodeStrictUtf8(payload, 81, nameLen) == null) {
+                    return FrameDecodeResult.Drop(DropReason.INVALID_UTF8)
+                }
+            }
+            FrameType.FRIEND_ACK -> {
+                if (payloadLen != BleSpec.FRIEND_ACK_PAYLOAD_LEN) {
+                    return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
+                }
+            }
+            FrameType.FRIEND_CONFIRM -> {
+                if (payloadLen != BleSpec.FRIEND_CONFIRM_PAYLOAD_LEN) {
+                    return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
                 }
             }
         }

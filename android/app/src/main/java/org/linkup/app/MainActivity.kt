@@ -28,6 +28,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -46,6 +47,7 @@ import org.linkup.app.ble.StageCardState
 import org.linkup.app.map.FestivalMapView
 import org.linkup.app.map.MapPalette
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.PairingPromptState
 import org.linkup.app.ui.AnnouncementsNavController
 import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.ConversationNavController
@@ -76,6 +78,9 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var lastQrUriRendered: String? = null
     private var lastQrStatus: String = ""
     private var lastQrStatusIsError: Boolean = false
+    private var useLegacyV1Qr: Boolean = false
+    private var activeSasDialog: AlertDialog? = null
+    private var activeSasDialogKey: String? = null
     private var bannerMessage: String? = null
     private var bannerIsError: Boolean = false
 
@@ -865,7 +870,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         logFileSizeValue.text = "${logBytes / 1024} KB / 5 MB ring"
         logsView.text = svc.getLogsSnapshot().takeLast(20).joinToString("\n")
 
-        val pairUri = svc.ownPairQrUri()
+        val pairUri = svc.ownPairQrUri(legacyV1 = useLegacyV1Qr)
         qrUriView.text = pairUri
         if (pairUri != lastQrUriRendered) {
             lastQrUriRendered = pairUri
@@ -880,6 +885,12 @@ class MainActivity : Activity(), LinkUpUiListener {
         } else {
             qrStatusView.visibility = View.GONE
         }
+
+        // §7.4 Mutual pairing v1.3 SAS prompt & status notices
+        svc.consumePairingNotice()?.let { notice ->
+            showInlineBanner(notice.first, isError = notice.second)
+        }
+        syncPairingSasDialog(svc.activePairingPrompt())
 
         // Refresh dedicated full-page conversation view if open (auto-closes if friend removed)
         if (conversationNav.isConversationOpen()) {
@@ -2029,11 +2040,50 @@ class MainActivity : Activity(), LinkUpUiListener {
         dialog.show()
     }
 
+    private fun syncPairingSasDialog(prompt: PairingPromptState?) {
+        if (prompt == null) {
+            activeSasDialog?.dismiss()
+            activeSasDialog = null
+            activeSasDialogKey = null
+            return
+        }
+        val key = "${prompt.role}|${prompt.peerUserId.toHex()}|${prompt.sasCode}|${prompt.pendingRemoteConfirm}"
+        if (key == activeSasDialogKey && activeSasDialog?.isShowing == true) return
+        activeSasDialog?.dismiss()
+        activeSasDialogKey = key
+
+        val title = if (prompt.pendingRemoteConfirm) {
+            "Waiting for ${prompt.peerDisplayName}\u2026"
+        } else {
+            "Confirm friend: ${prompt.peerDisplayName}"
+        }
+        val builder = AlertDialog.Builder(this, dialogTheme())
+            .setTitle(title)
+            .setMessage(prompt.displayPromptText())
+            .setCancelable(false)
+            .setNegativeButton("Decline") { _, _ ->
+                activeSasDialog = null
+                activeSasDialogKey = null
+                bleService?.declineActivePairing()
+            }
+        if (!prompt.pendingRemoteConfirm) {
+            builder.setPositiveButton("Confirm") { _, _ ->
+                activeSasDialog = null
+                activeSasDialogKey = null
+                bleService?.confirmActivePairing()
+            }
+        }
+        activeSasDialog = builder.show()
+    }
+
     private fun openPairAndKeysSheet() {
         bleService?.let { svc ->
+            svc.rotatePairQrToken()
+            lastQrUriRendered = ""
             displayNameInput.setText(svc.identityStore.getDisplayName())
             displayNameInput.setSelection(displayNameInput.text.length)
         }
+        renderState()
         showSheet("Pair & Keys", pairingSheetView)
     }
 
@@ -2768,8 +2818,20 @@ class MainActivity : Activity(), LinkUpUiListener {
             setPadding(0, 0, 0, dp(10))
         }
         qrCard.addView(qrUriView)
+        qrCard.addView(CheckBox(this@MainActivity).apply {
+            text = "Older version (v1 QR)"
+            isChecked = useLegacyV1Qr
+            setTextColor(secondary)
+            textSize = 12f
+            setPadding(0, dp(2), 0, dp(8))
+            setOnCheckedChangeListener { _, checked ->
+                useLegacyV1Qr = checked
+                lastQrUriRendered = ""
+                renderState()
+            }
+        })
         qrCard.addView(pillButton("Copy Pairing URI", primary = false) {
-            val uri = bleService?.ownPairQrUri() ?: return@pillButton
+            val uri = bleService?.ownPairQrUri(legacyV1 = useLegacyV1Qr) ?: return@pillButton
             getSystemService(ClipboardManager::class.java)
                 .setPrimaryClip(ClipData.newPlainText("LinkUp pairing URI", uri))
             lastQrStatus = "Copied pairing URI"

@@ -1,13 +1,44 @@
 package org.linkup.app.protocol
 
 import java.io.ByteArrayOutputStream
+import java.util.Base64
 
 /**
  * §8 QR URI codec: case-sensitive params, lowercase hex, strict RFC 3986 percent-encoding
- * (%20 for space, NEVER '+').
+ * (%20 for space, NEVER '+'). Supports v=1 (legacy) and v=2 (SPEC v1.3 with &pk, &ik, &t).
  */
 sealed class QrPayload {
-    data class FriendPair(val userId: Bytes8, val displayName: String) : QrPayload()
+    data class FriendPair(
+        val userId: Bytes8,
+        val displayName: String,
+        val version: Int = 1,
+        val x25519Pub: ByteArray? = null,
+        val ed25519Pub: ByteArray? = null,
+        val qrToken: ByteArray? = null,
+    ) : QrPayload() {
+        val isV2: Boolean get() = version == 2
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is FriendPair) return false
+            return userId == other.userId &&
+                displayName == other.displayName &&
+                version == other.version &&
+                (x25519Pub?.contentEquals(other.x25519Pub) ?: (other.x25519Pub == null)) &&
+                (ed25519Pub?.contentEquals(other.ed25519Pub) ?: (other.ed25519Pub == null)) &&
+                (qrToken?.contentEquals(other.qrToken) ?: (other.qrToken == null))
+        }
+
+        override fun hashCode(): Int {
+            var r = userId.hashCode()
+            r = 31 * r + displayName.hashCode()
+            r = 31 * r + version
+            r = 31 * r + (x25519Pub?.contentHashCode() ?: 0)
+            r = 31 * r + (ed25519Pub?.contentHashCode() ?: 0)
+            r = 31 * r + (qrToken?.contentHashCode() ?: 0)
+            return r
+        }
+    }
     data class OrgKey(val keyId: Int, val publicKey: ByteArray, val label: String) : QrPayload() {
         override fun equals(other: Any?): Boolean =
             other is OrgKey && keyId == other.keyId &&
@@ -26,12 +57,34 @@ sealed class QrParseResult {
 object QrPayloadCodec {
     private const val SCHEME = "linkup://"
     private val HEX_LOWER_REGEX = Regex("^[0-9a-f]+$")
+    private val B64URL_UNPADDED_REGEX = Regex("^[A-Za-z0-9_-]+$")
 
     fun encodeFriendPair(userId: Bytes8, displayName: String): String {
         require(userId.isValidUserId()) { "Invalid user_id" }
         val trimmed = IdentityCodec.truncateUtf8AtCodePoint(displayName.trim())
         require(trimmed.isNotEmpty()) { "Display name must not be empty" }
         return "${SCHEME}pair?v=1&id=${userId.toHex()}&n=${rfc3986Encode(trimmed)}"
+    }
+
+    /** §8.1 v=2 QR URI carrying X25519 pk (32B), Ed25519 ik (32B), and rotating 16B token t. */
+    fun encodeFriendPairV2(
+        userId: Bytes8,
+        displayName: String,
+        x25519Pub32: ByteArray,
+        ed25519Pub32: ByteArray,
+        qrToken16: ByteArray,
+    ): String {
+        require(userId.isValidUserId()) { "Invalid user_id" }
+        require(x25519Pub32.size == 32) { "X25519 pk must be 32 bytes" }
+        require(ed25519Pub32.size == 32) { "Ed25519 ik must be 32 bytes" }
+        require(qrToken16.size == BleSpec.QR_TOKEN_SIZE) { "QR token t must be 16 bytes" }
+        val trimmed = IdentityCodec.truncateUtf8AtCodePoint(displayName.trim())
+        require(trimmed.isNotEmpty()) { "Display name must not be empty" }
+        val enc = Base64.getUrlEncoder().withoutPadding()
+        return "${SCHEME}pair?v=2&id=${userId.toHex()}&n=${rfc3986Encode(trimmed)}" +
+            "&pk=${enc.encodeToString(x25519Pub32)}" +
+            "&ik=${enc.encodeToString(ed25519Pub32)}" +
+            "&t=${enc.encodeToString(qrToken16)}"
     }
 
     fun encodeOrgKey(keyId: Int, publicKey: ByteArray, label: String): String {
@@ -56,18 +109,24 @@ object QrPayloadCodec {
 
         val version = params["v"]
             ?: return QrParseResult.Error("Missing version parameter 'v'")
-        if (version != "1") {
-            return QrParseResult.Error("Unsupported QR version: v=$version")
-        }
 
         return when (host) {
-            "pair" -> parsePair(params)
-            "org" -> parseOrg(params)
+            "pair" -> when (version) {
+                "1" -> parsePair(params, version = 1)
+                "2" -> parsePair(params, version = 2)
+                else -> QrParseResult.Error("Unsupported QR version: v=$version")
+            }
+            "org" -> {
+                if (version != "1") {
+                    return QrParseResult.Error("Unsupported QR version: v=$version")
+                }
+                parseOrg(params)
+            }
             else -> QrParseResult.Error("Unknown linkup host: $host")
         }
     }
 
-    private fun parsePair(params: Map<String, String>): QrParseResult {
+    private fun parsePair(params: Map<String, String>, version: Int): QrParseResult {
         val idHex = params["id"] ?: return QrParseResult.Error("Missing 'id'")
         val rawName = params["n"] ?: return QrParseResult.Error("Missing 'n'")
         if (rawName.contains('+') || rawName.any { it.isWhitespace() }) {
@@ -89,7 +148,37 @@ object QrPayloadCodec {
         if (nameBytes.size !in IdentityCodec.MIN_NAME_BYTES..IdentityCodec.MAX_NAME_BYTES) {
             return QrParseResult.Error("Display name UTF-8 length must be 1..32 bytes")
         }
-        return QrParseResult.Ok(QrPayload.FriendPair(userId, name))
+        if (version == 1) {
+            return QrParseResult.Ok(QrPayload.FriendPair(userId, name, version = 1))
+        }
+        val pkRaw = params["pk"] ?: return QrParseResult.Error("Missing 'pk' in v=2 pairing QR")
+        val ikRaw = params["ik"] ?: return QrParseResult.Error("Missing 'ik' in v=2 pairing QR")
+        val tRaw = params["t"] ?: return QrParseResult.Error("Missing 't' in v=2 pairing QR")
+        val pk = decodeStrictBase64Url(pkRaw, expectedChars = 43, expectedBytes = 32)
+            ?: return QrParseResult.Error("Invalid 'pk' (expected 43-char unpadded base64url 32B X25519 key)")
+        val ik = decodeStrictBase64Url(ikRaw, expectedChars = 43, expectedBytes = 32)
+            ?: return QrParseResult.Error("Invalid 'ik' (expected 43-char unpadded base64url 32B Ed25519 key)")
+        val token = decodeStrictBase64Url(tRaw, expectedChars = 22, expectedBytes = BleSpec.QR_TOKEN_SIZE)
+            ?: return QrParseResult.Error("Invalid 't' (expected 22-char unpadded base64url 16B QR token)")
+        return QrParseResult.Ok(
+            QrPayload.FriendPair(
+                userId = userId,
+                displayName = name,
+                version = 2,
+                x25519Pub = pk,
+                ed25519Pub = ik,
+                qrToken = token,
+            ),
+        )
+    }
+
+    private fun decodeStrictBase64Url(raw: String, expectedChars: Int, expectedBytes: Int): ByteArray? {
+        if (raw.length != expectedChars || !B64URL_UNPADDED_REGEX.matches(raw)) return null
+        val decoded = runCatching { Base64.getUrlDecoder().decode(raw) }.getOrNull() ?: return null
+        if (decoded.size != expectedBytes) return null
+        // Verify canonical re-encoding (rejects non-zero trailing pad bits).
+        val canonical = Base64.getUrlEncoder().withoutPadding().encodeToString(decoded)
+        return if (canonical == raw) decoded else null
     }
 
     private fun parseOrg(params: Map<String, String>): QrParseResult {
