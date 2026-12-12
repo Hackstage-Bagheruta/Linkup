@@ -61,11 +61,8 @@ class RelayEngine(
     private val clockSec: () -> Long = { System.currentTimeMillis() / 1000L },
     private val random: SecureRandom = SecureRandom(),
     private val listener: RelayEventListener? = null,
+    private val seenPersistence: SeenSetPersistence? = null,
 ) {
-    init {
-        require(ownUserId.isValidUserId()) { "Invalid ownUserId: $ownUserId" }
-    }
-
     // msg_id -> seenExpiryUnixSec (created_at + ttl_sec + 300)
     private val seenSet = LinkedHashMap<Bytes8, Long>()
 
@@ -75,11 +72,22 @@ class RelayEngine(
     // Latest stage updates keyed by stage name (§5.4: newest created_at per stage wins)
     private val latestStageUpdates = LinkedHashMap<String, StageUpdate>()
 
+    init {
+        require(ownUserId.isValidUserId()) { "Invalid ownUserId: $ownUserId" }
+        val persisted = seenPersistence?.load(clockSec())
+        if (!persisted.isNullOrEmpty()) {
+            for ((id, exp) in persisted) {
+                insertSeenLocked(id, exp, persist = false)
+            }
+        }
+    }
+
     @Synchronized
     fun preseedSeen(msgIds: Collection<Bytes8>, expiresAtSec: Long) {
         for (id in msgIds) {
-            insertSeenLocked(id, expiresAtSec)
+            insertSeenLocked(id, expiresAtSec, persist = false)
         }
+        persistSeenLocked()
     }
 
     /**
@@ -383,7 +391,7 @@ class RelayEngine(
         listener?.onFrameQueued(frame, isOriginated)
     }
 
-    private fun insertSeenLocked(msgId: Bytes8, expiresAtSec: Long) {
+    private fun insertSeenLocked(msgId: Bytes8, expiresAtSec: Long, persist: Boolean = true) {
         if (!seenSet.containsKey(msgId) && seenSet.size >= BleSpec.SEEN_SET_CAP) {
             // §6.1: cap 4096, evict earliest-expiring first
             val earliest = seenSet.entries.minByOrNull { it.value }
@@ -392,15 +400,27 @@ class RelayEngine(
             }
         }
         seenSet[msgId] = expiresAtSec
+        if (persist) {
+            persistSeenLocked()
+        }
     }
 
     private fun pruneSeenLocked(nowSec: Long) {
+        var removed = false
         val it = seenSet.entries.iterator()
         while (it.hasNext()) {
             if (nowSec > it.next().value) {
                 it.remove()
+                removed = true
             }
         }
+        if (removed) {
+            persistSeenLocked()
+        }
+    }
+
+    private fun persistSeenLocked() {
+        seenPersistence?.save(LinkedHashMap(seenSet))
     }
 
     private fun pruneOutboundLocked(nowSec: Long) {
