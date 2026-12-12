@@ -807,21 +807,22 @@ class LinkUpBleService : Service() {
     private fun handleIncomingLoc(frame: LinkUpFrame) {
         val peerXpk = peerRegistry.friendKeysFor(frame.srcId)?.x25519Pub
         if (peerXpk == null) {
-            appendLog("drop:no_key LOC from ${frame.srcId.shortHex()}")
+            // §7: no ids/coordinates in LOC logs; still counted in loc_drop.
+            locSharing.noteDrop()
+            appendLog("drop:no_key LOC (unpaired sender)")
             return
         }
         val nowSec = System.currentTimeMillis() / 1000L
         when (val outcome = locSharing.handleIncoming(frame, peerXpk, nowSec)) {
             is LocationSharingEngine.ReceiveOutcome.Accepted -> {
-                // No coordinates in logs (§7): only the fact and the flags.
+                // No coordinates or ids in logs (§7): only the flags.
                 appendLog(
-                    "RX LOC from ${frame.srcId.shortHex()} " +
-                        "req=${outcome.plaintext.isRequest} nofix=${outcome.plaintext.isNoFix}",
+                    "RX LOC req=${outcome.plaintext.isRequest} nofix=${outcome.plaintext.isNoFix}",
                 )
                 notifyUi()
             }
             is LocationSharingEngine.ReceiveOutcome.Dropped -> {
-                appendLog("drop:${outcome.reason.wireName} LOC from ${frame.srcId.shortHex()}")
+                appendLog("drop:${outcome.reason.wireName} LOC")
             }
         }
     }
@@ -861,9 +862,13 @@ class LinkUpBleService : Service() {
             .edit().putBoolean(KEY_SHARE_POSITION, enabled).apply()
         if (enabled) {
             refreshLocationUpdates()
+            // Take the location FGS type while this phone shares its position (background TX).
+            startForegroundCompat()
             runLocationSharingTick(System.currentTimeMillis() / 1000L)
         } else if (wasEnabled) {
             sendLocationSharingStops()
+            // Demote back to connectedDevice-only once sharing is OFF.
+            startForegroundCompat()
         }
         notifyUi()
     }
@@ -960,7 +965,8 @@ class LinkUpBleService : Service() {
             locLastTxAtSec[snap.userId] = nowSec
             if (decision.coords) locLastCoordsTxAtSec[snap.userId] = nowSec
             sentAny = true
-            appendLog("TX LOC -> ${snap.userId.shortHex()} flags=${decision.flags} coords=${decision.coords}")
+            // §7: no ids/coordinates in logs.
+            appendLog("TX LOC flags=${decision.flags} coords=${decision.coords}")
         }
         if (sentAny) gattClient?.nudgeKnownPeers()
     }
@@ -1673,7 +1679,7 @@ class LinkUpBleService : Service() {
                 startForeground(
                     NOTIFICATION_ID_FOREGROUND,
                     notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                    foregroundServiceTypes(),
                 )
             } else {
                 startForeground(NOTIFICATION_ID_FOREGROUND, notification)
@@ -1681,6 +1687,21 @@ class LinkUpBleService : Service() {
         } catch (e: Exception) {
             Log.w(LOG_TAG, "startForeground deferred: ${e.javaClass.simpleName}: ${e.message}")
         }
+    }
+
+    /**
+     * RADAR-3 §3.1: the location FGS type is requested only while "Share my position" is ON and
+     * FINE_LOCATION is granted (Android 14 allows it with while-in-use permission; "Always" is
+     * never requested). Outside that window the service stays connectedDevice-only.
+     */
+    private fun foregroundServiceTypes(): Int {
+        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (fine && isLocationSharingEnabled()) {
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        }
+        return types
     }
 
     @SuppressLint("MissingPermission")
