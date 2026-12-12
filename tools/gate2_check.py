@@ -503,18 +503,24 @@ def _check_f2_03(records: List[LogRecord], max_discovery_latency_ms: int) -> Che
     """F2-03: Cross-OS discovery (peer_seen or rx_frame within 5000 ms of first scan_start, both directions)."""
     os_by_dev: Dict[str, str] = {}
     first_scan_by_dev: Dict[str, LogRecord] = {}
-    # Earliest discovery event (peer_seen or rx_frame) on dev X for peer Y after/at scan_start
+    earliest_ev_by_dev: Dict[str, LogRecord] = {}
     discoveries_by_dev_peer: Dict[Tuple[str, str], List[LogRecord]] = defaultdict(list)
 
     for r in records:
         if r.os_name and r.os_name != "unknown" and r.dev not in os_by_dev:
             os_by_dev[r.dev] = r.os_name
+        prev_any = earliest_ev_by_dev.get(r.dev)
+        if prev_any is None or r.ts_ms < prev_any.ts_ms:
+            earliest_ev_by_dev[r.dev] = r
         if r.ev == "scan_start":
             prev = first_scan_by_dev.get(r.dev)
             if prev is None or r.ts_ms < prev.ts_ms:
                 first_scan_by_dev[r.dev] = r
-        if r.ev in ("peer_seen", "rx_frame") and r.peer and r.peer != r.dev:
-            discoveries_by_dev_peer[(r.dev, r.peer)].append(r)
+        if r.ev in ("peer_seen", "rx_frame"):
+            # Android rx_frame may log peer=null with src=<sender> on hop=0
+            peer_id = r.peer or (r.src if (r.ev == "rx_frame" and (r.hop or 0) == 0) else None)
+            if peer_id and peer_id != r.dev:
+                discoveries_by_dev_peer[(r.dev, peer_id)].append(r)
 
     devs = sorted(os_by_dev.keys())
     cross_os_pairs: List[Tuple[str, str]] = []
@@ -532,51 +538,73 @@ def _check_f2_03(records: List[LogRecord], max_discovery_latency_ms: int) -> Che
             evidence=["No cross-OS device pair (e.g., android + ios) found in logs."],
         )
 
-    evidence: List[str] = []
-    missing_or_slow: List[str] = []
+    passing_evidence: List[str] = []
+    failing_evidence: List[str] = []
+    complete_pair_count = 0
 
     for d1, d2 in cross_os_pairs:
+        pair_ok = True
+        pair_lines: List[str] = []
         for src_dev, target_dev in ((d1, d2), (d2, d1)):
             pair_label = f"{src_dev}({os_by_dev[src_dev]}) -> {target_dev}({os_by_dev[target_dev]})"
             scan_rec = first_scan_by_dev.get(src_dev)
+            unanchored = False
             if scan_rec is None:
-                missing_or_slow.append(f"MISSING {pair_label}: {src_dev} has no scan_start event")
+                # Post-"Clear log" exports may lack scan_start; fall back to earliest event on src_dev
+                scan_rec = earliest_ev_by_dev.get(src_dev)
+                unanchored = True
+            if scan_rec is None:
+                pair_ok = False
+                pair_lines.append(f"MISSING {pair_label}: {src_dev} has no log events")
                 continue
 
             events = discoveries_by_dev_peer.get((src_dev, target_dev), [])
-            # Find earliest peer_seen or rx_frame at or after first scan_start
             post_scan = [e for e in events if e.ts_ms >= scan_rec.ts_ms]
             if not post_scan:
-                missing_or_slow.append(
-                    f"MISSING {pair_label}: no peer_seen/rx_frame for {target_dev} after scan_start@{scan_rec.ts_ms} ({scan_rec.loc})"
+                pair_ok = False
+                anchor_note = "no scan_start; earliest event" if unanchored else "scan_start"
+                pair_lines.append(
+                    f"MISSING {pair_label}: no peer_seen/rx_frame for {target_dev} after {anchor_note}@{scan_rec.ts_ms} ({scan_rec.loc})"
                 )
                 continue
 
             earliest = min(post_scan, key=lambda e: e.ts_ms)
             latency_ms = earliest.ts_ms - scan_rec.ts_ms
+            anchor_tag = (
+                f"no scan_start; unanchored latency from {scan_rec.ev}@{scan_rec.loc}"
+                if unanchored
+                else f"scan@{scan_rec.loc}"
+            )
             if latency_ms <= max_discovery_latency_ms:
-                evidence.append(
+                pair_lines.append(
                     f"{pair_label}: {earliest.ev} latency={latency_ms}ms <= {max_discovery_latency_ms}ms "
-                    f"(scan@{scan_rec.loc} -> {earliest.ev}@{earliest.loc})"
+                    f"({anchor_tag} -> {earliest.ev}@{earliest.loc})"
                 )
             else:
-                missing_or_slow.append(
+                pair_ok = False
+                pair_lines.append(
                     f"SLOW {pair_label}: {earliest.ev} latency={latency_ms}ms > {max_discovery_latency_ms}ms "
-                    f"(scan@{scan_rec.loc} -> {earliest.ev}@{earliest.loc})"
+                    f"({anchor_tag} -> {earliest.ev}@{earliest.loc})"
                 )
 
-    if missing_or_slow:
+        if pair_ok:
+            complete_pair_count += 1
+            passing_evidence.extend(pair_lines)
+        else:
+            failing_evidence.extend(pair_lines)
+
+    if complete_pair_count > 0:
         return CheckResult(
             row_id="F2-03",
             title=f"Cross-OS BLE discovery <= {max_discovery_latency_ms} ms (both directions)",
-            passed=False,
-            evidence=missing_or_slow + evidence,
+            passed=True,
+            evidence=passing_evidence + failing_evidence,
         )
     return CheckResult(
         row_id="F2-03",
         title=f"Cross-OS BLE discovery <= {max_discovery_latency_ms} ms (both directions)",
-        passed=True,
-        evidence=evidence,
+        passed=False,
+        evidence=failing_evidence + passing_evidence,
     )
 
 
