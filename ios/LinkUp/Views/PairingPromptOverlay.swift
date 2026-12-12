@@ -103,6 +103,9 @@ final class PairingOverlayController {
         host.view.backgroundColor = .clear
 
         let overlay = UIWindow(windowScene: scene)
+        // A window created with `init(windowScene:)` starts with a zero frame; without this assignment the
+        // responder card can be laid out into nothing and B sees no prompt at all (the BUG d8aae86b symptom).
+        overlay.frame = scene.coordinateSpace.bounds
         overlay.windowLevel = .alert + 1
         overlay.overrideUserInterfaceStyle = .dark
         overlay.backgroundColor = .clear
