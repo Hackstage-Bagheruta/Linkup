@@ -186,12 +186,16 @@ class JsonlRingLogStore(
 
 /**
  * Typed LOG-v1 event emitter backed by [JsonlRingLogStore].
+ *
+ * AUDIT-X: [enabled] defaults to `false` so a new construction site that forgets the gate cannot
+ * ship the peer log into a release build (AUDIT-5 wired the only production site to
+ * `enabled = BuildConfig.DEBUG`; this makes the class fail closed instead of fail open).
  */
 class LogV1Logger(
     ownUserId: Bytes8,
     val store: JsonlRingLogStore,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
 ) {
     private val devHex: String = ownUserId.toHex()
 

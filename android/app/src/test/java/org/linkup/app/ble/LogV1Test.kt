@@ -46,7 +46,7 @@ class LogV1Test {
             val file = File(dir, "linkup-log-v1.jsonl")
             var clock = 1797064800000L
             val store = JsonlRingLogStore(file)
-            val logger = LogV1Logger(ownUserId = idC, store = store, clockMs = { clock++ })
+            val logger = LogV1Logger(ownUserId = idC, store = store, clockMs = { clock++ }, enabled = true)
 
             val msg = LinkUpFrame(
                 type = FrameType.MSG,
@@ -187,7 +187,7 @@ class LogV1Test {
             val capBytes = 2048L
             var ts = 1000L
             val store = JsonlRingLogStore(file, maxBytes = capBytes)
-            val logger = LogV1Logger(ownUserId = idA, store = store, clockMs = { ts++ })
+            val logger = LogV1Logger(ownUserId = idA, store = store, clockMs = { ts++ }, enabled = true)
 
             // Write 40 lines (~6 KB > 2 KB cap)
             for (i in 0 until 40) {
@@ -215,7 +215,7 @@ class LogV1Test {
         val dir = Files.createTempDirectory("linkup-bcast-log").toFile()
         try {
             val store = JsonlRingLogStore(File(dir, "bcast.jsonl"))
-            val logger = LogV1Logger(ownUserId = idC, store = store, clockMs = { 1797064800000L })
+            val logger = LogV1Logger(ownUserId = idC, store = store, clockMs = { 1797064800000L }, enabled = true)
             val keys = OrgKeyStore(listOf(OrganizerKey(1, testPk, "Org")))
             val rx = RelayEngine(
                 ownUserId = idC,
