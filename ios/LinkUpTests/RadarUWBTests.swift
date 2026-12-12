@@ -271,6 +271,91 @@ final class RadarUWBTests: XCTestCase {
         XCTAssertNil(radarSources[friendA])
         XCTAssertEqual(radarSources[friendB], gpsB)
     }
+
+    @MainActor
+    func testAppStateDefaultFlagOffNeverOffersOrPopulatesUWB() {
+        let suite = "linkup.tests.radar2.appstate.off.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let app = AppState(userDefaults: defaults, dedupStorageURL: nil, messageHistoryStorageURL: nil)
+        app.pairedFriends = [PairedFriend(id: friendA, displayName: "Ana", pairedAt: Date())]
+        XCTAssertFalse(app.canOfferPrecisionUWB(for: friendA))
+        XCTAssertFalse(app.showsPreciseBadge(for: friendA))
+        app.setUWBVisibleOnRadar(true)
+        app.togglePrecisionUWB(for: friendA)
+        XCTAssertNil(app.radarDirectionSources[friendA])
+        XCTAssertEqual(app.uwbRangingState, .bluetooth)
+    }
+
+    @MainActor
+    func testAppStateUWBWiringOverridesGPSShowsPreciseBadgeAndFallsBack() async throws {
+        let suite = "linkup.tests.radar2.appstate.on.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let native = MockUWBNative()
+        let exchange = MockUWBExchange()
+        let ranging = PrecisionRanging(native: native, exchange: exchange, enabled: true)
+        var pairedSet: Set<Data> = [friendA, friendB]
+        let coordinator = RadarUWBCoordinator(ranging: ranging, isPairedFriend: { pairedSet.contains($0) })
+        let app = AppState(
+            userDefaults: defaults,
+            dedupStorageURL: nil,
+            messageHistoryStorageURL: nil,
+            uwbCoordinator: coordinator
+        )
+        app.pairedFriends = [
+            PairedFriend(id: friendA, displayName: "Ana", pairedAt: Date()),
+            PairedFriend(id: friendB, displayName: "Bea", pairedAt: Date()),
+        ]
+
+        let gpsA = RadarDirectionSource.gps(
+            selfLat: 44.4752, selfLon: 26.0690, selfAccuracyMeters: 4,
+            peerLat: 44.4756, peerLon: 26.0690, peerAccuracyMeters: 4
+        )
+        let gpsB = RadarDirectionSource.gps(
+            selfLat: 44.4752, selfLon: 26.0690, selfAccuracyMeters: 4,
+            peerLat: 44.4750, peerLon: 26.0695, peerAccuracyMeters: 4
+        )
+        app.radarDirectionSources[friendA] = gpsA
+        app.radarDirectionSources[friendB] = gpsB
+
+        XCTAssertTrue(app.canOfferPrecisionUWB(for: friendA))
+        app.setUWBVisibleOnRadar(true)
+        app.togglePrecisionUWB(for: friendA)
+        // Yield to let the Task in togglePrecisionUWB run `start(for:)`.
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        app.applyHeadingUpdate(rawDegrees: 45, accuracyDegrees: 5)
+        native.events?(.observation(PrecisionObservation(meters: 1.6, direction: SIMD3<Float>(1, 0, 0))))
+
+        XCTAssertTrue(app.showsPreciseBadge(for: friendA))
+        XCTAssertFalse(app.showsPreciseBadge(for: friendB))
+        guard case let .uwb(bearing, dist)? = app.radarDirectionSources[friendA] else {
+            return XCTFail("Expected .uwb source for friendA, got \(String(describing: app.radarDirectionSources[friendA]))")
+        }
+        XCTAssertEqual(bearing, 135, accuracy: 0.01) // heading 45° + right 90° = 135°
+        XCTAssertEqual(dist, 1.6, accuracy: 0.001)
+        XCTAssertEqual(app.radarDirectionSources[friendB], gpsB, "Other friend's GPS must stay untouched")
+
+        // Leaving the Radar screen stops UWB, clears badge and removes friendA's .uwb without touching friendB.
+        app.setUWBVisibleOnRadar(false)
+        XCTAssertFalse(app.showsPreciseBadge(for: friendA))
+        XCTAssertNil(app.radarDirectionSources[friendA])
+        XCTAssertEqual(app.radarDirectionSources[friendB], gpsB)
+
+        // Restarting then removing friend revokes consent and clears UWB.
+        app.setUWBVisibleOnRadar(true)
+        app.togglePrecisionUWB(for: friendA)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        native.events?(.observation(PrecisionObservation(meters: 1.1, direction: SIMD3<Float>(0, 1, 0))))
+        XCTAssertTrue(app.showsPreciseBadge(for: friendA))
+        pairedSet.remove(friendA)
+        app.removeFriend(friendA, deleteMessages: false)
+        XCTAssertFalse(app.showsPreciseBadge(for: friendA))
+        XCTAssertNil(app.radarDirectionSources[friendA])
+    }
 }
 
 @MainActor

@@ -192,7 +192,14 @@ final class AppState: ObservableObject {
     @Published var headingAccuracyDegrees: Double = -1
     @Published var headingConeSpreadDegrees: Double = HeadingSmoother.coneSpreadDegrees(forAccuracy: -1)
     @Published var radarDirectionSources: [Data: RadarDirectionSource] = [:]
+    /// RADAR-2: friend currently receiving a fresh UWB NI fix (drives the "Precise" badge in RadarView).
+    @Published private(set) var uwbPreciseFriendId: Data? = nil
+    /// RADAR-2: current Nearby Interaction state (`.bluetooth` whenever flag is OFF or session inactive).
+    @Published private(set) var uwbRangingState: PrecisionRanging.State = .bluetooth
     private var headingSmoother = HeadingSmoother()
+    /// RADAR-2: coordinates Nearby Interaction UWB behind `linkup.radar2Uwb.v1` (default OFF).
+    private(set) var uwbCoordinator: RadarUWBCoordinator!
+    private var uwbStartTask: Task<Void, Never>?
     @Published var discoveredPeers: [RadarPeer] = []
     @Published var peerHopTraces: [Data: [Data]] = [:]
     /// CAL-1: devices seen in the last 2-minute window (not cumulative).
@@ -421,7 +428,8 @@ final class AppState: ObservableObject {
         anonymousReportKeyStore: AnonymousReportKeyStoring? = nil,
         venueCatalog: VenueCatalogDocument = VenueCatalogDocument.loadBundled(),
         heatmapSyncService: HeatmapSyncService? = nil,
-        heatZones: HeatZonesDocument? = nil
+        heatZones: HeatZonesDocument? = nil,
+        uwbCoordinator: RadarUWBCoordinator? = nil
     ) {
         self.venueCatalog = venueCatalog
         self.activeVenueSelection = VenueSelector.selectVenue(venueCatalog)
@@ -592,6 +600,12 @@ final class AppState: ObservableObject {
                 }
             )
         }
+
+        self.uwbCoordinator = uwbCoordinator ?? RadarUWBCoordinator(
+            userDefaults: userDefaults,
+            exchange: nil,
+            isPairedFriend: { [weak self] id in self?.isPaired(id) ?? false }
+        )
 
         configureCallbacks()
         refreshAnnouncementNotificationStatus()
@@ -841,6 +855,7 @@ final class AppState: ObservableObject {
         headingDegrees = sample.degrees
         headingAccuracyDegrees = sample.accuracyDegrees
         headingConeSpreadDegrees = sample.coneSpreadDegrees
+        uwbCoordinator?.updateHeading(degrees: sample.degrees)
     }
 
     func directionSource(for peer: RadarPeer) -> RadarDirectionSource {
@@ -1030,6 +1045,70 @@ final class AppState: ObservableObject {
         }
     }
 
+    // MARK: - RADAR-2 UWB Precision Ranging
+
+    func setUWBVisibleOnRadar(_ visible: Bool) {
+        if !visible {
+            uwbStartTask?.cancel()
+            uwbStartTask = nil
+        }
+        uwbCoordinator.setRadarVisible(visible)
+    }
+
+    func canOfferPrecisionUWB(for friendId: Data) -> Bool {
+        uwbCoordinator.canStartPrecision(for: friendId)
+    }
+
+    func isPrecisionUWBActive(for friendId: Data) -> Bool {
+        uwbCoordinator.activeFriendID == friendId && uwbCoordinator.state != .bluetooth && uwbCoordinator.state != .denied
+    }
+
+    func showsPreciseBadge(for friendId: Data) -> Bool {
+        uwbPreciseFriendId == friendId && uwbCoordinator.showsPreciseBadge(for: friendId)
+    }
+
+    func togglePrecisionUWB(for friendId: Data) {
+        guard isPaired(friendId) else { return }
+        if isPrecisionUWBActive(for: friendId) {
+            uwbStartTask?.cancel()
+            uwbStartTask = nil
+            uwbCoordinator.setConsent(false, for: friendId)
+            return
+        }
+        guard uwbCoordinator.canStartPrecision(for: friendId) else { return }
+        uwbCoordinator.setConsent(true, for: friendId)
+        uwbStartTask?.cancel()
+        uwbStartTask = Task { @MainActor [weak self] in
+            await self?.uwbCoordinator.start(for: friendId)
+        }
+    }
+
+    private func syncUWBToRadarSources() {
+        var updated = radarDirectionSources
+        let hadUWB = updated.values.contains { if case .uwb = $0 { return true }; return false }
+        uwbCoordinator.applyToRadarDirectionSources(&updated)
+        if updated != radarDirectionSources {
+            radarDirectionSources = updated
+        }
+        let hasUWBNow = updated.values.contains { if case .uwb = $0 { return true }; return false }
+        // When UWB ends, immediately restore any fresh RADAR-3 GPS fix without waiting for the 1 s tick.
+        if hadUWB && !hasUWBNow {
+            refreshRadar3Sources()
+        }
+        let nextPrecise: Data?
+        if let active = uwbCoordinator.activeFriendID, uwbCoordinator.showsPreciseBadge(for: active) {
+            nextPrecise = active
+        } else {
+            nextPrecise = nil
+        }
+        if nextPrecise != uwbPreciseFriendId {
+            uwbPreciseFriendId = nextPrecise
+        }
+        if uwbCoordinator.state != uwbRangingState {
+            uwbRangingState = uwbCoordinator.state
+        }
+    }
+
     // MARK: - Callbacks Wiring
 
     private func configureCallbacks() {
@@ -1051,10 +1130,23 @@ final class AppState: ObservableObject {
         }
         .store(in: &cancellables)
 
+        uwbCoordinator.onChange = { [weak self] in
+            self?.syncUWBToRadarSources()
+        }
+
         NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.refreshBluetoothState()
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.uwbStartTask?.cancel()
+                self?.uwbStartTask = nil
+                self?.uwbCoordinator.handleAppBackground()
             }
             .store(in: &cancellables)
 
@@ -2074,6 +2166,7 @@ final class AppState: ObservableObject {
             if let stop = locationSharing.makeStopFrame(to: friendId, peerXpk: xpk, now: ts) { originateLoc(stop) }
         }
         locationSharing.forgetPeer(friendId)
+        uwbCoordinator.handleFriendUnpaired(friendId)
         radarDirectionSources.removeValue(forKey: friendId)
         pairedFriends.remove(at: index)
         savePairedFriends()

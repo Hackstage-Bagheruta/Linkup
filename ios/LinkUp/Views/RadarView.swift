@@ -69,8 +69,14 @@ struct RadarView: View {
                     .luSheetChrome()
             }
             // RADAR-3: the radar is on screen (proximity sends faster and asks friends for theirs).
-            .onAppear { appState.setRadarVisible(true) }
-            .onDisappear { appState.setRadarVisible(false) }
+            .onAppear {
+                appState.setRadarVisible(true)
+                appState.setUWBVisibleOnRadar(true)
+            }
+            .onDisappear {
+                appState.setRadarVisible(false)
+                appState.setUWBVisibleOnRadar(false)
+            }
             .alert(
                 Radar3Wording.promptTitle,
                 isPresented: Binding(
@@ -437,6 +443,28 @@ struct RadarView: View {
                         Text("Friend")
                             .luChip(tint: LUColor.violet, fill: LUColor.violetSoft)
                     }
+                    if appState.showsPreciseBadge(for: peer.userId) {
+                        Text("Precise")
+                            .luChip(tint: LUColor.accent, fill: LUColor.accent.opacity(0.16))
+                            .accessibilityIdentifier("radar.preciseBadge")
+                    }
+                }
+
+                if appState.canOfferPrecisionUWB(for: peer.userId) {
+                    let active = appState.isPrecisionUWBActive(for: peer.userId)
+                    Button {
+                        appState.togglePrecisionUWB(for: peer.userId)
+                    } label: {
+                        Label(
+                            active ? "Stop Precise" : "Precise UWB",
+                            systemImage: active ? "dot.radiowaves.left.and.right" : "location.north.circle"
+                        )
+                        .font(.caption2.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .tint(active ? LUColor.accent : LUColor.violet)
+                    .accessibilityIdentifier("radar.uwbToggle")
                 }
 
                 if isPaired, let hint = appState.radar3Hint(for: peer) {
@@ -499,6 +527,15 @@ struct RadarView: View {
                 .padding(.horizontal, 4)
                 .padding(.vertical, 1)
                 .background(LUColor.surface1.opacity(0.9), in: Capsule())
+            if appState.showsPreciseBadge(for: peer.userId) {
+                Text("Precise")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(LUColor.accent)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(LUColor.surface1.opacity(0.95), in: Capsule())
+                    .accessibilityIdentifier("radar.blipPreciseBadge")
+            }
         }
 
         if isPaired {
@@ -537,6 +574,15 @@ struct RadarView: View {
                 .padding(.horizontal, 4)
                 .padding(.vertical, 1)
                 .background(LUColor.surface1.opacity(0.9), in: Capsule())
+            if appState.showsPreciseBadge(for: peer.userId) {
+                Text("Precise")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(LUColor.accent)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(LUColor.surface1.opacity(0.95), in: Capsule())
+                    .accessibilityIdentifier("radar.blipPreciseBadge")
+            }
         }
 
         if isPaired {
