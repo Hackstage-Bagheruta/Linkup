@@ -31,8 +31,10 @@
     <!-- Optional Android 13+ (API 33+) offline organizer broadcast notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Foreground service for reliable Airplane-Mode BLE operation (Android 14+ typed) -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- RADAR-6c Find mode: short haptic on approach/arrival (silently skipped if absent) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Foreground service for reliable Airplane-Mode BLE operation (Android 14+ typed) -->    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <!-- RADAR-3 §3.1: active only while "Share my position" is ON and FINE_LOCATION is granted -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
