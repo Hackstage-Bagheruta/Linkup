@@ -16,6 +16,8 @@ import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
@@ -37,6 +39,7 @@ import org.linkup.app.protocol.FriendReqOutcome
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
 import org.linkup.app.protocol.LocationSharingEngine
+import org.linkup.app.protocol.NetLocProtocol
 import org.linkup.app.protocol.OrgKeyStore
 import org.linkup.app.protocol.OrganizerKey
 import org.linkup.app.protocol.PairingEngine
@@ -152,6 +155,10 @@ class LinkUpBleService : Service() {
     /** RADAR-3: LOC (0x04) crypto, per-key seq, RAM-only received fixes. */
     lateinit var locSharing: LocationSharingEngine
         private set
+    /** NET-LOC: internet blind-mailbox client (disabled until HTTPS host is configured). */
+    @Volatile
+    var netLocClient: NetLocClient = NetLocClient()
+        private set
     lateinit var stageWidgetStore: StageWidgetStore
         private set
     lateinit var logV1: LogV1Logger
@@ -211,6 +218,10 @@ class LinkUpBleService : Service() {
     /** RADAR-3 §4 rule 5: per-friend last LOC transmission (and last coordinate frame). */
     private val locLastTxAtSec = HashMap<Bytes8, Long>()
     private val locLastCoordsTxAtSec = HashMap<Bytes8, Long>()
+    private val netLastPutAtSec = java.util.concurrent.ConcurrentHashMap<Bytes8, Long>()
+    private val netLastCoordsPutAtSec = java.util.concurrent.ConcurrentHashMap<Bytes8, Long>()
+    private val netLastGetAtSec = java.util.concurrent.ConcurrentHashMap<Bytes8, Long>()
+    private val netSyncRunning = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private var gattServer: LinkUpGattServer? = null
     private var gattClient: LinkUpGattClient? = null
@@ -269,6 +280,8 @@ class LinkUpBleService : Service() {
             // RADAR-3 §4: per-friend LOC sender policy on the 1 s tick, with or WITHOUT a UI
             // listener, so proximity sharing keeps working while the screen is off (§3.1).
             runLocationSharingTick(nowSec)
+            // NET-LOC §NET: foreground-only blind-mailbox PUT/GET (rate-limited inside NetLocProtocol).
+            runNetLocationTick(nowSec)
             if (changed) notifyUi()
             mainHandler.postDelayed(this, PAIRING_TICK_MS)
         }
@@ -893,6 +906,24 @@ class LinkUpBleService : Service() {
 
     fun locationSharingEntry(peerId: Bytes8): Radar3.ReceivedEntry? = locSharing.entry(peerId)
 
+    fun netLocationFix(
+        peerId: Bytes8,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Radar3.NetFix? =
+        netLocClient.currentFix(peerId, nowSec)?.let {
+            Radar3.NetFix(
+                lat = it.lat,
+                lon = it.lon,
+                accuracyM = it.accuracyM,
+                createdAt = it.createdAt,
+                rxAt = it.rxAt,
+            )
+        }
+
+    fun setNetLocConfig(config: NetLocConfig) {
+        netLocClient = NetLocClient(config)
+    }
+
     /** Latest own fix for the radar plot: (lat, lon, accuracyM, ageSec). */
     fun ownRadarFix(nowSec: Long = System.currentTimeMillis() / 1000L): Radar3.OwnFixWithCoords? {
         val loc = lastLocation ?: return null
@@ -942,6 +973,111 @@ class LinkUpBleService : Service() {
             locLastCoordsTxAtSec.remove(peerId)
         }
         gattClient?.nudgeKnownPeers()
+        if (netLocClient.isEnabled()) {
+            val stopFriends = peerRegistry.snapshots()
+                .filter { it.isPaired }
+                .map { snap ->
+                    NetLocProtocol.StopFriend(
+                        idHex = snap.userId.toHex(),
+                        hasKey = peerRegistry.friendKeysFor(snap.userId)?.x25519Pub != null,
+                        lastCoordsPutAt = netLastCoordsPutAtSec[snap.userId],
+                    )
+                }
+            val stopReqs = NetLocProtocol.netStopTargets(nowSec, stopFriends).mapNotNull { idHex ->
+                val peerId = byId[idHex]?.userId ?: return@mapNotNull null
+                val xpk = peerRegistry.friendKeysFor(peerId)?.x25519Pub ?: return@mapNotNull null
+                netLastPutAtSec[peerId] = nowSec
+                netLastCoordsPutAtSec.remove(peerId)
+                locSharing.makeNetStopRequest(peerId, xpk, nowSec)
+            }
+            if (stopReqs.isNotEmpty()) {
+                workerExecutor.execute {
+                    for (req in stopReqs) netLocClient.putMailbox(req)
+                }
+            }
+        }
+    }
+
+    private fun isNetworkOnline(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /** NET-LOC §NET: foreground-only blind-mailbox PUT/GET evaluated off the main thread. */
+    internal fun runNetLocationTick(nowSec: Long = System.currentTimeMillis() / 1000L) {
+        if (!isTransportRunning || !appInForeground || !netLocClient.isEnabled() || !isNetworkOnline()) return
+        val snapshots = peerRegistry.snapshots().filter { it.isPaired }
+        if (snapshots.isEmpty()) return
+        if (!netSyncRunning.compareAndSet(false, true)) return
+
+        val sharing = isLocationSharingEnabled()
+        val ownFix = ownRadarFix(nowSec)
+        val nowMs = System.currentTimeMillis()
+        val netOwnFix = ownFix?.fix?.let {
+            NetLocProtocol.OwnFix(ageSec = it.age.toDouble(), accuracyM = it.accuracyM)
+        }
+
+        workerExecutor.execute {
+            try {
+                var gotUpdate = false
+                for (snap in snapshots) {
+                    val xpk = peerRegistry.friendKeysFor(snap.userId)?.x25519Pub ?: continue
+                    val friendInBle = snap.lastSeenMs > 0L &&
+                        (nowMs - snap.lastSeenMs) in 0L..(Radar3.PROXIMITY_WINDOW_SEC * 1000L)
+                    val decision = NetLocProtocol.netDecision(
+                        NetLocProtocol.NetDecisionInput(
+                            now = nowSec,
+                            netEnabled = netLocClient.isEnabled(),
+                            online = true,
+                            appForeground = appInForeground,
+                            friendHasKey = true,
+                            friendInBle = friendInBle,
+                            sharingEnabled = sharing,
+                            radarOpen = radarOpen,
+                            netReqUntil = netLocClient.reqUntil(snap.userId),
+                            ownFix = netOwnFix,
+                            lastPutAt = netLastPutAtSec[snap.userId],
+                            lastGetAt = netLastGetAtSec[snap.userId],
+                        ),
+                    )
+                    if (decision.put != null) {
+                        val req = locSharing.makeNetPutRequest(
+                            peerId = snap.userId,
+                            peerX25519Pub32 = xpk,
+                            nowSec = nowSec,
+                            locFlags = decision.put.flags,
+                            lat = if (decision.put.coords) ownFix?.lat else null,
+                            lon = if (decision.put.coords) ownFix?.lon else null,
+                            accuracyM = if (decision.put.coords) ownFix?.fix?.accuracyM else null,
+                        )
+                        if (req != null) {
+                            val status = netLocClient.putMailbox(req)
+                            if (status in 200..299) {
+                                netLastPutAtSec[snap.userId] = nowSec
+                                if (decision.put.coords) netLastCoordsPutAtSec[snap.userId] = nowSec
+                            }
+                        }
+                    }
+                    if (decision.get) {
+                        netLastGetAtSec[snap.userId] = nowSec
+                        for (path in locSharing.netMailboxPaths(snap.userId, xpk, nowSec)) {
+                            val body = netLocClient.getMailbox(path) ?: continue
+                            if (netLocClient.processFetchedBody(locSharing, snap.userId, xpk, body, nowSec) != null) {
+                                gotUpdate = true
+                                break
+                            }
+                        }
+                    }
+                }
+                if (gotUpdate && radarOpen) {
+                    mainHandler.post { notifyUi() }
+                }
+            } finally {
+                netSyncRunning.set(false)
+            }
+        }
     }
 
     /** RADAR-3 §4: evaluated per paired friend on every 1 s tick (rate-limited inside Radar3). */
@@ -1116,10 +1252,19 @@ class LinkUpBleService : Service() {
             val nowSec = System.currentTimeMillis() / 1000L
             locSharing.makeStopFrame(peerUserId, xpk, nowSec)?.let { relayEngine.enqueueDirectFrame(it) }
             gattClient?.nudgeKnownPeers()
+            if (netLocClient.isEnabled()) {
+                locSharing.makeNetStopRequest(peerUserId, xpk, nowSec)?.let { req ->
+                    workerExecutor.execute { netLocClient.putMailbox(req) }
+                }
+            }
         }
         locSharing.forgetPeer(peerUserId)
         locLastTxAtSec.remove(peerUserId)
         locLastCoordsTxAtSec.remove(peerUserId)
+        netLocClient.forgetPeer(peerUserId)
+        netLastPutAtSec.remove(peerUserId)
+        netLastCoordsPutAtSec.remove(peerUserId)
+        netLastGetAtSec.remove(peerUserId)
 
         val result = FriendDeletionCoordinator.removeFriend(
             peerRegistry = peerRegistry,
