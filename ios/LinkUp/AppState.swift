@@ -88,6 +88,11 @@ final class AppState: ObservableObject {
     // Organizer Broadcasts & Stages
     @Published var organizerAlerts: [OrganizerBroadcast] = []
     @Published var stages: [StageUpdateRecord] = []
+    @Published var stagesNavigationPath: [StagesDestination] = []
+    @Published private(set) var readAnnouncementIds: Set<Data> = []
+    @Published private(set) var unlockedOrganizerKey: UnlockedOrganizerSigningKey?
+    @Published private(set) var announcementNotificationStatus: AnnouncementNotificationAuthStatus = .notDetermined
+    private(set) var isViewingAnnouncements: Bool = false
 
     // Transient UI Feedback & Event Logging
     @Published var statusBanner: String?
@@ -108,10 +113,12 @@ final class AppState: ObservableObject {
     private var rssiFiltersByPeer: [Data: RSSIKalmanFilter] = [:]
 
     private let userDefaults: UserDefaults
+    private let announcementNotificationClient: AnnouncementNotificationClient
     private let headingMonitor = HeadingMonitor()
     private var seenNamesByUserId: [Data: String] = [:]
     private var cancellables: Set<AnyCancellable> = []
     private var started = false
+    private var didRequestNotificationPermission = false
 
     private enum DefaultsKey {
         static let userId = "linkup.ownUserId.v1"
@@ -119,14 +126,23 @@ final class AppState: ObservableObject {
         static let usernameChosen = "linkup.usernameChosen.v1"
         static let pairedFriends = "linkup.pairedFriends.v1"
         static let scannedOrgKeys = "linkup.scannedOrgKeys.v1"
+        static let readAnnouncementIds = "linkup.readAnnouncementIds.v1"
     }
 
     init(
         userDefaults: UserDefaults = .standard,
         dedupStorageURL: URL? = nil,
-        messageHistoryStorageURL: URL? = nil
+        messageHistoryStorageURL: URL? = nil,
+        announcementNotificationClient: AnnouncementNotificationClient? = nil
     ) {
         self.userDefaults = userDefaults
+        if let announcementNotificationClient {
+            self.announcementNotificationClient = announcementNotificationClient
+        } else if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            self.announcementNotificationClient = NoopAnnouncementNotificationClient()
+        } else {
+            self.announcementNotificationClient = UserNotificationAnnouncementClient()
+        }
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
         let showOnboarding = UsernameOnboardingPolicy.shouldShowOnboarding(
@@ -176,12 +192,19 @@ final class AppState: ObservableObject {
                 ?? (userDefaults === UserDefaults.standard ? Self.defaultMessageHistoryStorageURL() : nil)
         )
         restoreConversationHistory()
+        self.readAnnouncementIds = Self.loadReadAnnouncementIds(from: userDefaults)
         let initialStages = stageStore.loadStages()
         self.stages = initialStages
         self.hllCrowdCount = initialStages.compactMap(\.hllCount).max() ?? 0
         let initialStats = logger.stats()
         self.logByteCount = initialStats.byteCount
         self.logEventCount = initialStats.lineCount
+
+        self.announcementNotificationClient.onOpenAnnouncements = { [weak self] in
+            Task { @MainActor in
+                self?.openAnnouncementsDestination()
+            }
+        }
 
         configureCallbacks()
     }
@@ -193,6 +216,7 @@ final class AppState: ObservableObject {
         started = true
         bleManager.start()
         headingMonitor.start()
+        requestAnnouncementNotificationPermissionIfNeeded()
     }
 
     func stop() {
@@ -404,20 +428,26 @@ final class AppState: ObservableObject {
 
     // MARK: - Frame Handling
 
-    func handleIncomingRawFrame(_ rawFrame: Data, fromPeerId: Data? = nil) {
-        let now = UInt32(Date().timeIntervalSince1970)
-        let outcome = relayEngine.receive(rawFrame: rawFrame, now: now, peerId: fromPeerId)
+    @discardableResult
+    func handleIncomingRawFrame(
+        _ rawFrame: Data,
+        fromPeerId: Data? = nil,
+        now: UInt32? = nil
+    ) -> ReceiveOutcome {
+        let resolvedNow = now ?? UInt32(Date().timeIntervalSince1970)
+        let outcome = relayEngine.receive(rawFrame: rawFrame, now: resolvedNow, peerId: fromPeerId)
 
         if let delivered = outcome.deliveredFrame {
-            processDeliveredFrame(delivered)
+            processDeliveredFrame(delivered, now: UInt64(resolvedNow))
         }
 
         if outcome.relayed || outcome.receiptToSend != nil {
             bleManager.notifyNewEligibleFrame()
         }
+        return outcome
     }
 
-    private func processDeliveredFrame(_ frame: LinkUpFrame) {
+    private func processDeliveredFrame(_ frame: LinkUpFrame, now: UInt64? = nil) {
         switch frame.type {
         case .msg:
             guard let text = frame.messageText else { return }
@@ -456,6 +486,11 @@ final class AppState: ObservableObject {
             switch bcast.kind {
             case .alert:
                 guard let alertText = bcast.alertText, !alertText.isEmpty else { return }
+                let evalNow = now ?? UInt64(Date().timeIntervalSince1970)
+                guard case let .valid(orgKey) = keyStore.verify(frame: frame),
+                      evalNow <= frame.expiresAt + BLEConstants.clockSkewSec else {
+                    return
+                }
                 let alert = OrganizerBroadcast(
                     id: frame.msgId,
                     keyId: bcast.keyId,
@@ -467,6 +502,12 @@ final class AppState: ObservableObject {
                 )
                 if !organizerAlerts.contains(where: { $0.id == alert.id }) {
                     organizerAlerts.insert(alert, at: 0)
+                    if isViewingAnnouncements {
+                        if readAnnouncementIds.insert(alert.id).inserted {
+                            saveReadAnnouncementIds()
+                        }
+                    }
+                    postAnnouncementNotificationIfAuthorized(alert: alert, organizerLabel: orgKey.label)
                 }
 
             case .stageUpdate:
@@ -868,5 +909,180 @@ final class AppState: ObservableObject {
         if let encoded = try? JSONEncoder().encode(existing) {
             userDefaults.set(encoded, forKey: DefaultsKey.scannedOrgKeys)
         }
+    }
+
+    // MARK: - Announcements Destination, Unread State, Key-Gated Compose & Notifications (LOW-5)
+
+    var unreadAnnouncementsCount: Int {
+        organizerAlerts.reduce(into: 0) { count, alert in
+            if !readAnnouncementIds.contains(alert.id) {
+                count += 1
+            }
+        }
+    }
+
+    func isAnnouncementUnread(_ alert: OrganizerBroadcast) -> Bool {
+        !readAnnouncementIds.contains(alert.id)
+    }
+
+    func openAnnouncementsDestination() {
+        if stagesNavigationPath.last != .announcements {
+            stagesNavigationPath.append(.announcements)
+        }
+    }
+
+    func closeAnnouncementsDestination() {
+        stagesNavigationPath.removeAll { $0 == .announcements }
+    }
+
+    func setViewingAnnouncements(_ isViewing: Bool) {
+        isViewingAnnouncements = isViewing
+        if isViewing {
+            markAllAnnouncementsRead()
+            requestAnnouncementNotificationPermissionIfNeeded()
+        }
+    }
+
+    func markAllAnnouncementsRead() {
+        var changed = false
+        for alert in organizerAlerts {
+            if readAnnouncementIds.insert(alert.id).inserted {
+                changed = true
+            }
+        }
+        if changed {
+            saveReadAnnouncementIds()
+        }
+    }
+
+    func refreshAnnouncementNotificationStatus() {
+        announcementNotificationClient.fetchAuthorizationStatus { [weak self] status in
+            Task { @MainActor in
+                self?.announcementNotificationStatus = status
+            }
+        }
+    }
+
+    func requestAnnouncementNotificationPermissionIfNeeded() {
+        announcementNotificationClient.fetchAuthorizationStatus { [weak self] status in
+            Task { @MainActor in
+                guard let self else { return }
+                self.announcementNotificationStatus = status
+                guard status == .notDetermined, !self.didRequestNotificationPermission else { return }
+                self.didRequestNotificationPermission = true
+                self.announcementNotificationClient.requestAuthorization { [weak self] granted in
+                    Task { @MainActor in
+                        self?.announcementNotificationStatus = granted ? .authorized : .denied
+                    }
+                }
+            }
+        }
+    }
+
+    private func postAnnouncementNotificationIfAuthorized(
+        alert: OrganizerBroadcast,
+        organizerLabel: String
+    ) {
+        let hops = alert.hopTrace.count
+        let payload = AnnouncementNotificationPayload(
+            identifier: "linkup.announcement.\(alert.id.hexString)",
+            title: "✓ Announcement (\(organizerLabel))",
+            body: "\(alert.text) · \(hops) hop(s) · 0 internet",
+            announcementIdHex: alert.id.hexString
+        )
+        announcementNotificationClient.fetchAuthorizationStatus { [weak self] status in
+            Task { @MainActor in
+                guard let self else { return }
+                self.announcementNotificationStatus = status
+                guard status == .authorized else { return }
+                self.announcementNotificationClient.schedule(payload, completion: nil)
+            }
+        }
+    }
+
+    var hasOrganizerSigningKey: Bool {
+        unlockedOrganizerKey != nil
+    }
+
+    var canUseDemoOrganizerTestKey1: Bool {
+        OrganizerAnnouncementSigner.hasDemoTestKey1(in: keyStore)
+    }
+
+    @discardableResult
+    func unlockOrganizerSigningKey(seedHex: String) -> Result<UnlockedOrganizerSigningKey, OrganizerComposeError> {
+        let result = OrganizerAnnouncementSigner.unlockSigningKey(seedHex: seedHex, in: keyStore)
+        switch result {
+        case let .success(unlocked):
+            unlockedOrganizerKey = unlocked
+            errorMessage = nil
+            statusBanner = "Organizer compose unlocked: \(unlocked.label) (#\(unlocked.keyId))"
+        case let .failure(error):
+            errorMessage = error.errorDescription
+        }
+        return result
+    }
+
+    func lockOrganizerSigningKey() {
+        unlockedOrganizerKey = nil
+        statusBanner = "Organizer compose locked."
+    }
+
+    @discardableResult
+    func sendOrganizerAnnouncement(
+        text: String,
+        ttlSec: UInt16 = BLEConstants.defaultMsgTTLSec,
+        now: UInt32? = nil
+    ) -> Result<LinkUpFrame, OrganizerComposeError> {
+        guard let signingKey = unlockedOrganizerKey else {
+            errorMessage = OrganizerComposeError.composeLocked.errorDescription
+            return .failure(.composeLocked)
+        }
+        let resolvedNow = now ?? UInt32(Date().timeIntervalSince1970)
+        let result = OrganizerAnnouncementSigner.makeSignedAlertFrame(
+            text: text,
+            ttlSec: ttlSec,
+            now: resolvedNow,
+            signingKey: signingKey,
+            keyStore: keyStore
+        )
+        switch result {
+        case let .success(frame):
+            relayEngine.originate(frame, now: UInt64(resolvedNow))
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let localAlert = OrganizerBroadcast(
+                id: frame.msgId,
+                keyId: signingKey.keyId,
+                kind: BroadcastKind.alert.rawValue,
+                text: trimmed,
+                createdAt: Date(timeIntervalSince1970: TimeInterval(frame.createdAt)),
+                hopTrace: [],
+                verified: true
+            )
+            if !organizerAlerts.contains(where: { $0.id == localAlert.id }) {
+                organizerAlerts.insert(localAlert, at: 0)
+            }
+            if readAnnouncementIds.insert(localAlert.id).inserted {
+                saveReadAnnouncementIds()
+            }
+            bleManager.notifyNewEligibleFrame(for: nil)
+            errorMessage = nil
+            statusBanner = "Signed announcement queued for BLE relay (\(signingKey.label))."
+            return .success(frame)
+        case let .failure(error):
+            errorMessage = error.errorDescription
+            return .failure(error)
+        }
+    }
+
+    private static func loadReadAnnouncementIds(from defaults: UserDefaults) -> Set<Data> {
+        guard let hexIds = defaults.stringArray(forKey: DefaultsKey.readAnnouncementIds) else {
+            return []
+        }
+        return Set(hexIds.compactMap { Data(hexString: $0) })
+    }
+
+    private func saveReadAnnouncementIds() {
+        let encoded = readAnnouncementIds.map(\.hexString).sorted()
+        userDefaults.set(encoded, forKey: DefaultsKey.readAnnouncementIds)
     }
 }
