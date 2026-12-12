@@ -137,7 +137,10 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var mapLifecycleResumed = false
     private lateinit var stagesHllHeaderChip: TextView
     private lateinit var stageCardsContainer: LinearLayout
-    private lateinit var broadcastsContainer: LinearLayout
+    private lateinit var announcementsSubtitleView: TextView
+    private lateinit var announcementsBadgeView: TextView
+    private var activeAnnouncementsBox: LinearLayout? = null
+    private var pendingOpenAnnouncements = false
 
     // Modal sheet views (hidden by default)
     private lateinit var pairingSheetView: LinearLayout
@@ -169,6 +172,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             bound = true
             svc.addListener(this@MainActivity)
             renderState()
+            if (pendingOpenAnnouncements) {
+                pendingOpenAnnouncements = false
+                openAnnouncementsFromNotification()
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -204,6 +211,9 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         setContentView(root)
         selectTab(0)
+        if (intent?.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false) == true) {
+            pendingOpenAnnouncements = true
+        }
 
         compassTracker = CompassSensorTracker(this) { heading ->
             currentHeadingDeg = heading
@@ -932,6 +942,20 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     private fun renderStagesTab(svc: LinkUpBleService) {
+        // Announcements entry card at top of Stages (LOW-5)
+        val announcements = svc.getAnnouncementsSnapshot()
+        val unread = svc.unreadAnnouncementsCount()
+        announcementsSubtitleView.text = announcements.firstOrNull()?.let { a ->
+            "${a.organizerLabel}: ${a.body}"
+        } ?: "Organizer alerts · 0 internet"
+        if (unread > 0) {
+            announcementsBadgeView.text = unread.toString()
+            announcementsBadgeView.visibility = View.VISIBLE
+        } else {
+            announcementsBadgeView.visibility = View.GONE
+        }
+        activeAnnouncementsBox?.let { box -> renderAnnouncementsList(box, svc) }
+
         stageCardsContainer.removeAllViews()
         val cards = svc.stageCardsSnapshot()
         cards.forEachIndexed { idx, card ->
@@ -944,73 +968,6 @@ class MainActivity : Activity(), LinkUpUiListener {
                         dp(1),
                     ).apply { marginStart = dp(16) }
                 })
-            }
-        }
-
-        // Signed Organizer Broadcasts
-        broadcastsContainer.removeAllViews()
-        val bcasts = svc.getBroadcastsSnapshot()
-        if (bcasts.isEmpty()) {
-            val emptyBox = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = rounded(surface, 14)
-                setPadding(dp(16), dp(16), dp(16), dp(16))
-            }
-            emptyBox.addView(TextView(this).apply {
-                text = "No verified broadcasts received yet."
-                setTextColor(secondary)
-                textSize = 14f
-            })
-            emptyBox.addView(TextView(this).apply {
-                text = "Ed25519-signed organizer alerts will appear here and relay up to 2 hops."
-                setTextColor(withAlpha(secondary, 0.75f))
-                textSize = 12f
-                setPadding(0, dp(4), 0, 0)
-            })
-            broadcastsContainer.addView(emptyBox)
-        } else {
-            for (b in bcasts.takeLast(8)) {
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = rounded(surface, 14)
-                    setPadding(dp(14), dp(12), dp(14), dp(12))
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply { bottomMargin = dp(8) }
-                }
-                val head = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                head.addView(TextView(this).apply {
-                    text = "\u2713 Ed25519 Verified"
-                    setTextColor(green)
-                    textSize = 11f
-                    setTypeface(null, Typeface.BOLD)
-                    background = rounded(withAlpha(green, 0.16f), 10)
-                    setPadding(dp(8), dp(3), dp(8), dp(3))
-                })
-                head.addView(TextView(this).apply {
-                    text = b.organizerLabel
-                    setTextColor(secondary)
-                    textSize = 11f
-                    setPadding(dp(8), 0, 0, 0)
-                })
-                card.addView(head)
-                card.addView(TextView(this).apply {
-                    text = b.body
-                    setTextColor(textColor)
-                    textSize = 15f
-                    setPadding(0, dp(8), 0, dp(6))
-                })
-                card.addView(TextView(this).apply {
-                    text = b.hopTraceDisplay
-                    setTextColor(secondary)
-                    typeface = Typeface.MONOSPACE
-                    textSize = 11f
-                })
-                broadcastsContainer.addView(card)
             }
         }
     }
@@ -1355,6 +1312,63 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun buildStagesTab(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
 
+        // Dedicated Announcements entry card at top of Stages (LOW-5)
+        val announcementsCard = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(surface, 14)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(6)
+                bottomMargin = dp(10)
+            }
+            setOnClickListener { showAnnouncementsSheet() }
+        }
+        val annTextCol = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        annTextCol.addView(TextView(this@MainActivity).apply {
+            text = "Announcements"
+            setTextColor(textColor)
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+        })
+        announcementsSubtitleView = TextView(this@MainActivity).apply {
+            text = "Organizer alerts \u00B7 0 internet"
+            setTextColor(secondary)
+            textSize = 12f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(2), dp(8), 0)
+        }
+        annTextCol.addView(announcementsSubtitleView)
+        announcementsCard.addView(annTextCol)
+
+        announcementsBadgeView = TextView(this@MainActivity).apply {
+            text = "0"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            background = rounded(red, 12)
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(8) }
+        }
+        announcementsCard.addView(announcementsBadgeView)
+        announcementsCard.addView(TextView(this@MainActivity).apply {
+            text = "\u203A"
+            setTextColor(secondary)
+            textSize = 20f
+        })
+        addView(announcementsCard)
+
         // Header row: Live Stages + Passive HLL: ~N (matches iOS stages.png)
         val headerRow = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1390,10 +1404,293 @@ class MainActivity : Activity(), LinkUpUiListener {
             textSize = 12f
             setPadding(dp(4), dp(8), dp(4), dp(14))
         })
+    }
 
-        addView(sectionLabel("Signed Organizer Broadcasts"))
-        broadcastsContainer = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
-        addView(broadcastsContainer)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false)) {
+            if (bleService != null) {
+                openAnnouncementsFromNotification()
+            } else {
+                pendingOpenAnnouncements = true
+            }
+        }
+    }
+
+    private fun openAnnouncementsFromNotification() {
+        selectTab(2)
+        setStagesMapMode(showMap = false)
+        showAnnouncementsSheet()
+    }
+
+    private fun showAnnouncementsSheet() {
+        val svc = bleService ?: return
+        svc.markAnnouncementsRead()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(canvasColor)
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+        }
+
+        val actionBarRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(12) }
+        }
+        actionBarRow.addView(TextView(this).apply {
+            text = "Ed25519-verified organizer alerts"
+            setTextColor(secondary)
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        actionBarRow.addView(pillButton("\uD83D\uDD11 Organizer", primary = false) {
+            showOrganizerComposeSheet()
+        })
+        root.addView(actionBarRow)
+
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        activeAnnouncementsBox = listBox
+        renderAnnouncementsList(listBox, svc)
+        root.addView(listBox)
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(canvasColor)
+            addView(root)
+        }
+        val dialog = AlertDialog.Builder(this, dialogTheme())
+            .setTitle("Announcements")
+            .setView(scroll)
+            .setPositiveButton("Done", null)
+            .create()
+        dialog.setOnDismissListener { activeAnnouncementsBox = null }
+        dialog.show()
+    }
+
+    private fun renderAnnouncementsList(container: LinearLayout, svc: LinkUpBleService) {
+        container.removeAllViews()
+        val items = svc.getAnnouncementsSnapshot()
+        if (items.isEmpty()) {
+            val emptyBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(surface, 14)
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }
+            emptyBox.addView(TextView(this).apply {
+                text = "No announcements yet."
+                setTextColor(secondary)
+                textSize = 14f
+            })
+            emptyBox.addView(TextView(this).apply {
+                text = "Ed25519-signed organizer alerts will appear here and relay up to 2 hops."
+                setTextColor(withAlpha(secondary, 0.75f))
+                textSize = 12f
+                setPadding(0, dp(4), 0, 0)
+            })
+            container.addView(emptyBox)
+            return
+        }
+        val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
+        for (b in items) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(surface, 14)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(8) }
+            }
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            head.addView(TextView(this).apply {
+                text = "\u2713 Ed25519 Verified"
+                setTextColor(green)
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                background = rounded(withAlpha(green, 0.16f), 10)
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+            })
+            head.addView(TextView(this).apply {
+                text = b.organizerLabel
+                setTextColor(secondary)
+                textSize = 11f
+                setPadding(dp(8), 0, 0, 0)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            head.addView(TextView(this).apply {
+                text = fmt.format(java.util.Date(b.timestampMs))
+                setTextColor(secondary)
+                textSize = 11f
+            })
+            card.addView(head)
+            card.addView(TextView(this).apply {
+                text = b.body
+                setTextColor(textColor)
+                textSize = 15f
+                setPadding(0, dp(8), 0, dp(6))
+            })
+            card.addView(TextView(this).apply {
+                text = b.hopTraceDisplay
+                setTextColor(secondary)
+                typeface = Typeface.MONOSPACE
+                textSize = 11f
+            })
+            container.addView(card)
+        }
+    }
+
+    private fun showOrganizerComposeSheet() {
+        val svc = bleService ?: return
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(canvasColor)
+            setPadding(dp(16), dp(10), dp(16), dp(12))
+        }
+
+        val keyStatusView = TextView(this).apply {
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(10) }
+        }
+        root.addView(keyStatusView)
+
+        val seedInput = styledEditText("Organizer Ed25519 seed (64 hex chars)")
+        root.addView(seedInput)
+
+        val keyBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(12) }
+        }
+        val unlockBtn = pillButton("Unlock Key", primary = false) {}
+        val lockOrDemoBtn = pillButton("Use Demo Key #1", primary = false) {}
+        unlockBtn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dp(8)
+        }
+        lockOrDemoBtn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        keyBtnRow.addView(unlockBtn)
+        keyBtnRow.addView(lockOrDemoBtn)
+        root.addView(keyBtnRow)
+
+        val keyFeedback = TextView(this).apply {
+            textSize = 12f
+            visibility = View.GONE
+            setPadding(dp(4), 0, dp(4), dp(10))
+        }
+        root.addView(keyFeedback)
+
+        root.addView(sectionLabel("New Announcement (1..200 B)"))
+        val msgInput = styledEditText("Announcement text for all attendees...")
+        root.addView(msgInput)
+
+        val counterView = TextView(this).apply {
+            text = "0/200 B"
+            setTextColor(secondary)
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+            setPadding(dp(4), 0, dp(4), dp(10))
+        }
+        root.addView(counterView)
+
+        val sendBtn = pillButton("Sign & Broadcast Announcement", primary = true) {}
+        sendBtn.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        )
+        root.addView(sendBtn)
+
+        fun refreshComposeState() {
+            val unlocked = svc.hasOrganizerSigningKey()
+            val label = svc.unlockedOrganizerKeyLabel()
+            if (unlocked) {
+                keyStatusView.text = "\u2713 Unlocked: $label"
+                keyStatusView.setTextColor(green)
+                keyStatusView.background = rounded(withAlpha(green, 0.14f), 12)
+                seedInput.visibility = View.GONE
+                unlockBtn.visibility = View.GONE
+                lockOrDemoBtn.text = "Lock Key"
+                lockOrDemoBtn.visibility = View.VISIBLE
+            } else {
+                keyStatusView.text = "\uD83D\uDD12 Organizer Key Required"
+                keyStatusView.setTextColor(orange)
+                keyStatusView.background = rounded(withAlpha(orange, 0.14f), 12)
+                seedInput.visibility = View.VISIBLE
+                unlockBtn.visibility = View.VISIBLE
+                lockOrDemoBtn.text = "Use Demo Key #1"
+                lockOrDemoBtn.visibility = if (svc.hasDemoTestKey1()) View.VISIBLE else View.GONE
+            }
+            val bytes = msgInput.text.toString().trim().toByteArray(Charsets.UTF_8).size
+            counterView.text = "$bytes/200 B"
+            counterView.setTextColor(if (bytes > 200) red else secondary)
+            val canSend = unlocked && bytes in 1..200
+            msgInput.isEnabled = unlocked
+            msgInput.alpha = if (unlocked) 1f else 0.45f
+            sendBtn.isEnabled = canSend
+            sendBtn.background = rounded(if (canSend) accent else withAlpha(accent, 0.35f), 20)
+        }
+
+        unlockBtn.setOnClickListener {
+            val res = svc.unlockOrganizerSigningKey(seedInput.text.toString())
+            keyFeedback.text = res
+            keyFeedback.setTextColor(if (res.startsWith("Error")) red else green)
+            keyFeedback.visibility = View.VISIBLE
+            seedInput.text.clear()
+            refreshComposeState()
+        }
+        lockOrDemoBtn.setOnClickListener {
+            if (svc.hasOrganizerSigningKey()) {
+                svc.lockOrganizerSigningKey()
+                keyFeedback.text = "Organizer key locked."
+                keyFeedback.setTextColor(secondary)
+                keyFeedback.visibility = View.VISIBLE
+            } else {
+                val res = svc.unlockOrganizerSigningKey(
+                    "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+                )
+                keyFeedback.text = res
+                keyFeedback.setTextColor(if (res.startsWith("Error")) red else green)
+                keyFeedback.visibility = View.VISIBLE
+            }
+            refreshComposeState()
+        }
+        msgInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = refreshComposeState()
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(canvasColor)
+            addView(root)
+        }
+        val dialog = AlertDialog.Builder(this, dialogTheme())
+            .setTitle("Organizer Compose")
+            .setView(scroll)
+            .setPositiveButton("Close", null)
+            .create()
+
+        sendBtn.setOnClickListener {
+            val txt = msgInput.text.toString().trim()
+            if (svc.hasOrganizerSigningKey() && txt.toByteArray(Charsets.UTF_8).size in 1..200) {
+                svc.sendOrganizerAnnouncement(txt)
+                msgInput.text.clear()
+                dialog.dismiss()
+            }
+        }
+        refreshComposeState()
+        dialog.show()
     }
 
     private fun openPairAndKeysSheet() {
@@ -1974,5 +2271,6 @@ class MainActivity : Activity(), LinkUpUiListener {
     companion object {
         private const val REQ_BLE_PERMS = 101
         private const val REQ_QR_SCAN = 102
+        const val EXTRA_OPEN_ANNOUNCEMENTS = "org.linkup.app.OPEN_ANNOUNCEMENTS"
     }
 }
