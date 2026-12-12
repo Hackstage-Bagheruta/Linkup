@@ -1077,6 +1077,14 @@ class LinkUpBleService : Service() {
                         }
                         if (anyResponded) {
                             netLastGetAtSec[snap.userId] = nowSec
+                        } else {
+                            // Persistent 5xx/timeout: back off 15 s (without extending 60 s sharing poll).
+                            val interval = if (radarOpen) {
+                                NetLocProtocol.GET_INTERVAL_SEC
+                            } else {
+                                NetLocProtocol.REQ_POLL_INTERVAL_SEC
+                            }
+                            netLastGetAtSec[snap.userId] = nowSec - (interval - NetLocProtocol.GET_INTERVAL_SEC)
                         }
                     }
                 }
