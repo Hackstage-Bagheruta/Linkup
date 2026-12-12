@@ -7,6 +7,7 @@ struct MessagesView: View {
     @EnvironmentObject private var appState: AppState
     @State private var showingPairingSheet = false
     @State private var showingScannerSheet = false
+    @State private var friendPendingDeletion: PairedFriend?
 
     var body: some View {
         NavigationStack {
@@ -49,10 +50,29 @@ struct MessagesView: View {
                                 } label: {
                                     friendRow(friend)
                                 }
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    // Not `role: .destructive`: the friend row stays in the list.
+                                    Button {
+                                        friendPendingDeletion = friend
+                                    } label: {
+                                        Label("Delete conversation", systemImage: "trash")
+                                    }
+                                    .tint(.red)
+                                }
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        friendPendingDeletion = friend
+                                    } label: {
+                                        Label("Delete conversation", systemImage: "trash")
+                                    }
+                                }
                             }
                         }
                     }
                     .listStyle(.insetGrouped)
+                    .deleteConversationConfirmation(friend: $friendPendingDeletion) { friend in
+                        appState.deleteConversation(with: friend.id)
+                    }
                 }
             }
             .navigationTitle("Messages")
@@ -170,6 +190,7 @@ private struct FriendChatView: View {
     @EnvironmentObject private var appState: AppState
     let friend: PairedFriend
     @State private var draftText: String = ""
+    @State private var friendPendingDeletion: PairedFriend?
 
     private var byteCount: Int {
         draftText.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count
@@ -220,6 +241,22 @@ private struct FriendChatView: View {
         }
         .navigationTitle(friend.displayName)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button(role: .destructive) {
+                        friendPendingDeletion = friend
+                    } label: {
+                        Label("Delete conversation", systemImage: "trash")
+                    }
+                } label: {
+                    Label("Conversation options", systemImage: "ellipsis.circle")
+                }
+            }
+        }
+        .deleteConversationConfirmation(friend: $friendPendingDeletion) { friend in
+            appState.deleteConversation(with: friend.id)
+        }
     }
 
     private func messageBubble(_ message: ChatMessage) -> some View {
@@ -299,6 +336,43 @@ private struct FriendChatView: View {
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(Color(.systemBackground))
+    }
+}
+
+// MARK: - Delete Conversation Confirmation (LOW-7)
+
+private struct DeleteConversationConfirmation: ViewModifier {
+    @Binding var friend: PairedFriend?
+    let onConfirm: (PairedFriend) -> Void
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Delete conversation with \(friend?.displayName ?? "")?",
+            isPresented: Binding(
+                get: { friend != nil },
+                set: { if !$0 { friend = nil } }
+            ),
+            presenting: friend
+        ) { target in
+            Button("Delete", role: .destructive) {
+                onConfirm(target)
+                friend = nil
+            }
+            Button("Cancel", role: .cancel) {
+                friend = nil
+            }
+        } message: { target in
+            Text("This deletes all messages with \(target.displayName) from this phone only.")
+        }
+    }
+}
+
+private extension View {
+    func deleteConversationConfirmation(
+        friend: Binding<PairedFriend?>,
+        onConfirm: @escaping (PairedFriend) -> Void
+    ) -> some View {
+        modifier(DeleteConversationConfirmation(friend: friend, onConfirm: onConfirm))
     }
 }
 

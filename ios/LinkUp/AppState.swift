@@ -82,6 +82,8 @@ final class AppState: ObservableObject {
     @Published var messages: [ChatMessage] = []
     @Published private(set) var lastInteractionSequence: [Data: UInt64] = [:]
     private var nextInteractionSequence: UInt64 = 0
+    /// LOW-7: persisted local message history (separate from friendships and the §6.1 dedup set).
+    private let conversationHistory: ConversationHistoryStore
 
     // Organizer Broadcasts & Stages
     @Published var organizerAlerts: [OrganizerBroadcast] = []
@@ -119,7 +121,11 @@ final class AppState: ObservableObject {
         static let scannedOrgKeys = "linkup.scannedOrgKeys.v1"
     }
 
-    init(userDefaults: UserDefaults = .standard, dedupStorageURL: URL? = nil) {
+    init(
+        userDefaults: UserDefaults = .standard,
+        dedupStorageURL: URL? = nil,
+        messageHistoryStorageURL: URL? = nil
+    ) {
         self.userDefaults = userDefaults
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
@@ -165,6 +171,11 @@ final class AppState: ObservableObject {
         self.bleManager = LinkUpBLEManager(localIdentity: localIdentity, eventLogger: logger)
 
         self.pairedFriends = Self.loadPairedFriends(from: userDefaults)
+        self.conversationHistory = ConversationHistoryStore(
+            fileURL: messageHistoryStorageURL
+                ?? (userDefaults === UserDefaults.standard ? Self.defaultMessageHistoryStorageURL() : nil)
+        )
+        restoreConversationHistory()
         let initialStages = stageStore.loadStages()
         self.stages = initialStages
         self.hllCrowdCount = initialStages.compactMap(\.hllCount).max() ?? 0
@@ -425,6 +436,7 @@ final class AppState: ObservableObject {
                 messages.append(msg)
                 messages.sort { $0.createdAt < $1.createdAt }
                 recordInteraction(with: frame.srcId)
+                persistConversationHistory()
             }
             peerHopTraces[frame.srcId] = frame.hopTrace
             if let idx = discoveredPeers.firstIndex(where: { $0.userId == frame.srcId }) {
@@ -436,6 +448,7 @@ final class AppState: ObservableObject {
             if let idx = messages.firstIndex(where: { $0.id == ackedMsgId }) {
                 messages[idx].delivered = true
                 messages[idx].receiptTrace = frame.hopTrace
+                persistConversationHistory()
             }
 
         case .bcast:
@@ -500,6 +513,7 @@ final class AppState: ObservableObject {
         )
         messages.append(outgoing)
         recordInteraction(with: friend.id)
+        persistConversationHistory()
         // RC-3: nudge all known peers (including nearby relays) so a stale-bonded or
         // out-of-range direct peer never stalls 1-hop store-and-forward delivery.
         bleManager.notifyNewEligibleFrame(for: nil)
@@ -509,6 +523,50 @@ final class AppState: ObservableObject {
     private func recordInteraction(with peerId: Data) {
         nextInteractionSequence &+= 1
         lastInteractionSequence[peerId] = nextInteractionSequence
+    }
+
+    // MARK: - Local Conversation History (LOW-7)
+
+    private func restoreConversationHistory() {
+        let snapshot = conversationHistory.load()
+        messages = snapshot.messages.sorted { $0.createdAt < $1.createdAt }
+        lastInteractionSequence = snapshot.interactionSequenceByPeerId
+        nextInteractionSequence = snapshot.interactionSequenceByPeerId.values.max() ?? 0
+    }
+
+    private func persistConversationHistory() {
+        conversationHistory.save(
+            ConversationHistoryStore.Snapshot(
+                messages: messages,
+                interactionSequenceByPeerId: lastInteractionSequence
+            )
+        )
+    }
+
+    /// Deletes local message history with `peerId` only (in memory and on disk).
+    /// Keeps the paired friend/keys and leaves the persisted §6.1 dedup set untouched, so an
+    /// already-seen `msg_id` is never re-delivered. Returns the number of removed messages.
+    @discardableResult
+    func deleteConversation(with peerId: Data) -> Int {
+        var snapshot = ConversationHistoryStore.Snapshot(
+            messages: messages,
+            interactionSequenceByPeerId: lastInteractionSequence
+        )
+        let removed = ConversationHistoryStore.deleteConversation(with: peerId, in: &snapshot)
+        messages = snapshot.messages
+        lastInteractionSequence = snapshot.interactionSequenceByPeerId
+        persistConversationHistory()
+        return removed
+    }
+
+    /// Deletes every local message history. Paired friends and the §6.1 dedup set are kept.
+    @discardableResult
+    func deleteAllConversations() -> Int {
+        let removed = messages.count
+        messages.removeAll()
+        lastInteractionSequence.removeAll()
+        persistConversationHistory()
+        return removed
     }
 
     /// Paired friends sorted by most recent conversation activity (sent or received), newest first.
@@ -735,6 +793,12 @@ final class AppState: ObservableObject {
         return baseDir
             .appendingPathComponent("LinkUp", isDirectory: true)
             .appendingPathComponent("dedup-seen-set.json")
+    }
+
+    private static func defaultMessageHistoryStorageURL() -> URL? {
+        defaultDedupStorageURL()?
+            .deletingLastPathComponent()
+            .appendingPathComponent("message-history-v1.json")
     }
 
     private static func loadOrCreateUserId(from defaults: UserDefaults) -> Data {
