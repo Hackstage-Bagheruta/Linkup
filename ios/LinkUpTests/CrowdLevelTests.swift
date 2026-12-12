@@ -38,6 +38,21 @@ final class CrowdLevelTests: XCTestCase {
         XCTAssertNil(h.update(rawLevel: nil, epoch: 16), "not enough data hides the level")
     }
 
+    func testHysteresisRequiresConsecutiveWindows() {
+        var h = CrowdLevelHysteresis()
+        h.update(rawLevel: 1, epoch: 20)
+        XCTAssertEqual(h.update(rawLevel: 3, epoch: 21), 1)
+        XCTAssertEqual(h.update(rawLevel: 3, epoch: 23), 1, "epoch 22 was skipped: 21 and 23 are not consecutive")
+        XCTAssertEqual(h.update(rawLevel: 3, epoch: 24), 3, "23 → 24 is consecutive")
+
+        var g = CrowdLevelHysteresis()
+        g.update(rawLevel: 0, epoch: 30)
+        g.update(rawLevel: 2, epoch: 31)
+        XCTAssertEqual(g.update(rawLevel: 0, epoch: 32), 0, "back to the shown level clears the candidate")
+        XCTAssertEqual(g.update(rawLevel: 2, epoch: 33), 0, "a fresh streak starts at 1")
+        XCTAssertEqual(g.update(rawLevel: 2, epoch: 34), 2)
+    }
+
     // MARK: Fusion (§6.3)
 
     func testOrganizerWinsWhileFreshThenLocal() {

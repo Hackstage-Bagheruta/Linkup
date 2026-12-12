@@ -42,10 +42,12 @@ public enum CrowdLevelModel {
 }
 
 /// Shows a new level only after it held for `hysteresisWindows` consecutive 15 s windows (§6.2).
+/// Windows must be adjacent (epoch, epoch + 1, …); a gap or a different candidate starts the count again.
 public struct CrowdLevelHysteresis: Equatable, Sendable {
     public private(set) var shown: Int?
     private var candidate: Int?
-    private var candidateWindows: Set<Int64> = []
+    private var candidateLastEpoch: Int64?
+    private var candidateStreak = 0
     private let required: Int
 
     public init(constants: CrowdLevelConstants = .cal3) {
@@ -58,28 +60,35 @@ public struct CrowdLevelHysteresis: Equatable, Sendable {
     public mutating func update(rawLevel: Int?, epoch: Int64) -> Int? {
         guard let rawLevel else {
             shown = nil
-            candidate = nil
-            candidateWindows = []
+            clearCandidate()
             return nil
         }
         if shown == nil || rawLevel == shown {
-            // First level after missing data, or no change: show it directly.
+            // First level after missing data, or back to the shown level: show it directly.
             shown = rawLevel
-            candidate = nil
-            candidateWindows = []
+            clearCandidate()
             return shown
         }
         if candidate != rawLevel {
             candidate = rawLevel
-            candidateWindows = []
+            candidateLastEpoch = epoch
+            candidateStreak = 1
+        } else if let last = candidateLastEpoch, epoch != last {
+            // Consecutive only: the next window extends the streak, any gap restarts it.
+            candidateStreak = epoch == last + 1 ? candidateStreak + 1 : 1
+            candidateLastEpoch = epoch
         }
-        candidateWindows.insert(epoch)
-        if candidateWindows.count >= required {
+        if candidateStreak >= required {
             shown = rawLevel
-            candidate = nil
-            candidateWindows = []
+            clearCandidate()
         }
         return shown
+    }
+
+    private mutating func clearCandidate() {
+        candidate = nil
+        candidateLastEpoch = nil
+        candidateStreak = 0
     }
 }
 
