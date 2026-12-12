@@ -1,0 +1,481 @@
+package org.linkup.app.ble
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.BluetoothLeScanner
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.ParcelUuid
+import org.linkup.app.protocol.BleSpec
+import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.ChunkCodec
+import org.linkup.app.protocol.IdentityCodec
+import org.linkup.app.protocol.QueuedFrame
+import org.linkup.app.protocol.RelayEngine
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * BLE Central role per BLE-SPEC v1.2 §3.1, §3.2, §3.3, §4, §6.2:
+ * - Foreground scanner filtered on SERVICE_LINKUP UUID
+ * - Always connects with BluetoothDevice.TRANSPORT_LE
+ * - Requests MTU 185, computes W = min(mtu - 3, 512) (Android 14+ MTU 517 safe)
+ * - Reads IDENTITY once per unknown/rotated MAC address -> caches by user_id
+ * - Writes eligible frames sequentially (.withResponse), marks sent_to ONLY on last chunk ack
+ * - Enforces max 4 simultaneous outbound connections and disconnects immediately after drain
+ */
+class LinkUpGattClient(
+    private val context: Context,
+    private val bluetoothManager: BluetoothManager,
+    private val relayEngine: RelayEngine,
+    private val peerRegistry: PeerSessionRegistry,
+    private val onPeerUpdated: () -> Unit,
+    private val onLog: (String) -> Unit,
+) {
+    private val handlerThread = HandlerThread("LinkUpBleClient").apply { start() }
+    private val handler = Handler(handlerThread.looper)
+
+    private var scanner: BluetoothLeScanner? = null
+    @Volatile
+    var isScanning: Boolean = false
+        private set
+
+    private val activeSessions = ConcurrentHashMap<String, OutboundSession>()
+    private val failedAddressUntilMs = HashMap<String, Long>()
+    private val frameSeqCounter = AtomicInteger(0)
+
+    private val scanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            handleScanResult(result)
+        }
+
+        override fun onBatchScanResults(results: MutableList<ScanResult>) {
+            for (r in results) handleScanResult(r)
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            isScanning = false
+            onLog("BLE scan FAILED errorCode=$errorCode")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun startScanning(): Boolean {
+        val adapter = bluetoothManager.adapter ?: run {
+            onLog("BLE scan failed: no BluetoothAdapter")
+            return false
+        }
+        if (!adapter.isEnabled) {
+            onLog("BLE scan failed: Bluetooth disabled")
+            return false
+        }
+        if (!BlePermissions.hasScan(context) || !BlePermissions.hasConnect(context)) {
+            onLog("BLE scan failed: missing BLUETOOTH_SCAN/CONNECT permission")
+            return false
+        }
+
+        stopScanning()
+
+        val leScanner = adapter.bluetoothLeScanner ?: run {
+            onLog("BLE scanner unavailable")
+            return false
+        }
+        scanner = leScanner
+
+        // §3.1: Foreground scan filtering on LINKUP 128-bit service UUID.
+        val filter = ScanFilter.Builder()
+            .setServiceUuid(ParcelUuid(BleSpec.SERVICE_LINKUP))
+            .build()
+        val settings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .build()
+
+        leScanner.startScan(listOf(filter), settings, scanCallback)
+        isScanning = true
+        onLog("BLE scanning started (ScanFilter SERVICE_LINKUP)")
+        return true
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stopScanning() {
+        isScanning = false
+        try {
+            if (BlePermissions.hasScan(context)) {
+                scanner?.stopScan(scanCallback)
+            }
+        } catch (_: SecurityException) {
+        }
+        scanner = null
+
+        handler.post {
+            for (session in activeSessions.values.toList()) {
+                session.closeNow("client_stopped")
+            }
+            activeSessions.clear()
+        }
+    }
+
+    fun shutdown() {
+        stopScanning()
+        handlerThread.quitSafely()
+    }
+
+    /**
+     * Triggered when a new frame is originated/relayed so known nearby peers get connected promptly.
+     */
+    fun nudgeKnownPeers() {
+        peerRegistry.onNewFrameQueued()
+        val adapter = bluetoothManager.adapter ?: return
+        if (!adapter.isEnabled || !BlePermissions.hasConnect(context)) return
+        handler.post {
+            for (peer in peerRegistry.snapshots()) {
+                if (activeSessions.size >= BleSpec.MAX_OUTBOUND_CONNECTIONS) break
+                val hasWork = relayEngine.hasEligibleFramesFor(peer.userId)
+                if (peerRegistry.canConnectForTransfer(peer.userId, hasWork) &&
+                    !activeSessions.containsKey(peer.latestAddress)
+                ) {
+                    try {
+                        val device = adapter.getRemoteDevice(peer.latestAddress)
+                        startOutboundSession(device, peer.lastRssi, peer.userId)
+                    } catch (_: IllegalArgumentException) {
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleScanResult(result: ScanResult) {
+        val device = result.device ?: return
+        val addr = device.address ?: return
+        val rssi = result.rssi
+
+        handler.post {
+            val cachedUserId = peerRegistry.onScanSeen(addr, rssi)
+            if (activeSessions.containsKey(addr)) return@post
+            if (activeSessions.size >= BleSpec.MAX_OUTBOUND_CONNECTIONS) return@post
+
+            if (cachedUserId == null) {
+                val backoffUntil = failedAddressUntilMs[addr] ?: 0L
+                if (System.currentTimeMillis() < backoffUntil) return@post
+                // Unknown MAC (new peer or RPA rotation): connect once to read IDENTITY + drain if eligible.
+                startOutboundSession(device, rssi, knownUserId = null)
+            } else {
+                onPeerUpdated()
+                val hasWork = relayEngine.hasEligibleFramesFor(cachedUserId)
+                if (peerRegistry.canConnectForTransfer(cachedUserId, hasWork)) {
+                    startOutboundSession(device, rssi, knownUserId = cachedUserId)
+                }
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startOutboundSession(device: BluetoothDevice, rssi: Int, knownUserId: Bytes8?) {
+        if (!BlePermissions.hasConnect(context)) return
+        val addr = device.address
+        if (activeSessions.size >= BleSpec.MAX_OUTBOUND_CONNECTIONS) return
+        if (activeSessions.containsKey(addr)) return
+
+        val session = OutboundSession(device = device, initialRssi = rssi, peerUserId = knownUserId)
+        activeSessions[addr] = session
+        session.connect()
+    }
+
+    private inner class OutboundSession(
+        val device: BluetoothDevice,
+        val initialRssi: Int,
+        var peerUserId: Bytes8?,
+    ) {
+        private var gatt: BluetoothGatt? = null
+        private var identityChar: BluetoothGattCharacteristic? = null
+        private var inboxChar: BluetoothGattCharacteristic? = null
+        private var usableWriteSize: Int = BleSpec.usableWriteSize(BleSpec.MIN_MTU)
+        private var mtuDone: Boolean = false
+        private var closed: Boolean = false
+
+        private var currentFrame: QueuedFrame? = null
+        private var currentChunks: List<ByteArray> = emptyList()
+        private var currentChunkIdx: Int = 0
+
+        private val sessionTimeoutRunnable = Runnable {
+            onLog("TX timeout on ${device.address} (peer=${peerUserId?.shortHex() ?: "?"})")
+            recordConnectFailure()
+            closeNow("timeout")
+        }
+
+        private val mtuFallbackRunnable = Runnable {
+            if (!mtuDone && !closed) {
+                mtuDone = true
+                usableWriteSize = BleSpec.usableWriteSize(BleSpec.MIN_MTU)
+                discoverServices()
+            }
+        }
+
+        private val gattCallback = object : BluetoothGattCallback() {
+            override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+                handler.post {
+                    if (closed) return@post
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        onLog("TX GATT status=$status on ${device.address} (state=$newState)")
+                        recordConnectFailure()
+                        closeNow("gatt_error_$status")
+                        return@post
+                    }
+                    when (newState) {
+                        BluetoothProfile.STATE_CONNECTED -> {
+                            requestMtu(g)
+                        }
+                        BluetoothProfile.STATE_DISCONNECTED -> {
+                            closeNow("disconnected")
+                        }
+                    }
+                }
+            }
+
+            override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+                handler.post {
+                    if (closed || mtuDone) return@post
+                    mtuDone = true
+                    handler.removeCallbacks(mtuFallbackRunnable)
+                    val effectiveMtu = if (status == BluetoothGatt.GATT_SUCCESS) mtu else BleSpec.MIN_MTU
+                    usableWriteSize = BleSpec.usableWriteSize(effectiveMtu)
+                    discoverServices()
+                }
+            }
+
+            override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+                handler.post {
+                    if (closed) return@post
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        peerRegistry.onPeerConnectFailed(peerUserId)
+                        closeNow("discover_failed_$status")
+                        return@post
+                    }
+                    val svc = g.getService(BleSpec.SERVICE_LINKUP)
+                    identityChar = svc?.getCharacteristic(BleSpec.CHAR_IDENTITY)
+                    inboxChar = svc?.getCharacteristic(BleSpec.CHAR_INBOX)
+                    if (identityChar == null || inboxChar == null) {
+                        peerRegistry.onPeerConnectFailed(peerUserId)
+                        closeNow("missing_linkup_chars")
+                        return@post
+                    }
+                    if (peerUserId == null) {
+                        readIdentity()
+                    } else {
+                        drainNextFrame()
+                    }
+                }
+            }
+
+            // Android 13+ (API 33+)
+            override fun onCharacteristicRead(
+                g: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                value: ByteArray,
+                status: Int,
+            ) {
+                handler.post { handleIdentityRead(status, value) }
+            }
+
+            // Legacy Android 8..12 (API 26..32)
+            @Suppress("DEPRECATION")
+            @Deprecated("Deprecated in API 33")
+            override fun onCharacteristicRead(
+                g: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                status: Int,
+            ) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    val value = characteristic.value ?: ByteArray(0)
+                    handler.post { handleIdentityRead(status, value) }
+                }
+            }
+
+            override fun onCharacteristicWrite(
+                g: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                status: Int,
+            ) {
+                handler.post {
+                    if (closed) return@post
+                    val frame = currentFrame
+                    val peer = peerUserId
+                    if (status != BluetoothGatt.GATT_SUCCESS || frame == null || peer == null) {
+                        onLog("TX chunk write failed status=$status peer=${peer?.shortHex()}")
+                        peerRegistry.onPeerConnectFailed(peer)
+                        closeNow("write_failed_$status")
+                        return@post
+                    }
+                    if (currentChunkIdx == currentChunks.lastIndex) {
+                        // §6.2: Add P to sent_to ONLY when write response for LAST chunk arrives.
+                        relayEngine.markSentTo(frame.msgId, peer)
+                        onLog("TX sent ${frame.frame.type} msg=${frame.msgId.shortHex()} -> ${peer.shortHex()} (${currentChunks.size} chunks, W=$usableWriteSize)")
+                        currentFrame = null
+                        currentChunks = emptyList()
+                        currentChunkIdx = 0
+                        drainNextFrame()
+                    } else {
+                        currentChunkIdx += 1
+                        writeCurrentChunk()
+                    }
+                }
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        fun connect() {
+            handler.postDelayed(sessionTimeoutRunnable, 15_000L)
+            // §3.3: Android MUST pass BluetoothDevice.TRANSPORT_LE (prevents GATT 133 vs iOS).
+            gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            if (gatt == null) {
+                closeNow("connect_null")
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        private fun requestMtu(g: BluetoothGatt) {
+            handler.postDelayed(mtuFallbackRunnable, 2_500L)
+            val ok = g.requestMtu(BleSpec.REQUESTED_MTU)
+            if (!ok) {
+                mtuDone = true
+                handler.removeCallbacks(mtuFallbackRunnable)
+                usableWriteSize = BleSpec.usableWriteSize(BleSpec.MIN_MTU)
+                discoverServices()
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        private fun discoverServices() {
+            val ok = gatt?.discoverServices() ?: false
+            if (!ok) {
+                peerRegistry.onPeerConnectFailed(peerUserId)
+                closeNow("discover_start_failed")
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        private fun readIdentity() {
+            val ch = identityChar ?: return closeNow("no_identity_char")
+            val ok = gatt?.readCharacteristic(ch) ?: false
+            if (!ok) {
+                closeNow("identity_read_start_failed")
+            }
+        }
+
+        private fun recordConnectFailure() {
+            failedAddressUntilMs[device.address] = System.currentTimeMillis() + 3_000L
+            peerRegistry.onPeerConnectFailed(peerUserId)
+        }
+
+        private fun handleIdentityRead(status: Int, value: ByteArray) {
+            if (closed) return
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                closeNow("identity_read_status_$status")
+                return
+            }
+            val parsed = IdentityCodec.decode(value)
+            if (parsed == null) {
+                onLog("RX invalid IDENTITY from ${device.address} (${value.size} B)")
+                closeNow("invalid_identity")
+                return
+            }
+            if (parsed.userId == relayEngine.ownUserId) {
+                closeNow("self_seen")
+                return
+            }
+            peerUserId = parsed.userId
+            peerRegistry.onIdentityResolved(device.address, parsed, initialRssi)
+            onPeerUpdated()
+            onLog("Peer identified: ${parsed.displayName} (${parsed.userId.shortHex()}) rssi=$initialRssi")
+
+            if (peerRegistry.isBlocked(parsed.userId)) {
+                onLog("Demo obstacle active -> skipping transfer to ${parsed.userId.shortHex()}")
+                peerRegistry.onPeerDrained(parsed.userId)
+                disconnectGracefully()
+                return
+            }
+            drainNextFrame()
+        }
+
+        private fun drainNextFrame() {
+            val peer = peerUserId ?: return closeNow("no_peer_id")
+            if (peerRegistry.isBlocked(peer)) {
+                peerRegistry.onPeerDrained(peer)
+                disconnectGracefully()
+                return
+            }
+            val eligible = relayEngine.eligibleFramesFor(peer)
+            if (eligible.isEmpty()) {
+                // §3.3: Disconnect once no frame is eligible + 10 s cooldown.
+                peerRegistry.onPeerDrained(peer)
+                disconnectGracefully()
+                return
+            }
+            val next = eligible.first()
+            val seq = frameSeqCounter.getAndIncrement() and 0xFFFF
+            currentFrame = next
+            currentChunks = ChunkCodec.splitFrame(next.encodedBytes, seq, usableWriteSize)
+            currentChunkIdx = 0
+            writeCurrentChunk()
+        }
+
+        @SuppressLint("MissingPermission")
+        @Suppress("DEPRECATION")
+        private fun writeCurrentChunk() {
+            val g = gatt ?: return closeNow("no_gatt")
+            val ch = inboxChar ?: return closeNow("no_inbox_char")
+            val payload = currentChunks[currentChunkIdx]
+            val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                g.writeCharacteristic(ch, payload, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) ==
+                    android.bluetooth.BluetoothStatusCodes.SUCCESS
+            } else {
+                ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                ch.value = payload
+                g.writeCharacteristic(ch)
+            }
+            if (!started) {
+                onLog("TX writeCharacteristic returned false at chunk $currentChunkIdx")
+                peerRegistry.onPeerConnectFailed(peerUserId)
+                closeNow("write_start_failed")
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        private fun disconnectGracefully() {
+            try {
+                gatt?.disconnect()
+            } catch (_: SecurityException) {
+            }
+            handler.postDelayed({ closeNow("drain_complete") }, 500L)
+        }
+
+        @SuppressLint("MissingPermission")
+        fun closeNow(@Suppress("UNUSED_PARAMETER") reason: String) {
+            if (closed) return
+            closed = true
+            handler.removeCallbacks(sessionTimeoutRunnable)
+            handler.removeCallbacks(mtuFallbackRunnable)
+            activeSessions.remove(device.address)
+            try {
+                gatt?.disconnect()
+            } catch (_: SecurityException) {
+            }
+            try {
+                gatt?.close()
+            } catch (_: SecurityException) {
+            }
+            gatt = null
+        }
+    }
+}
