@@ -20,10 +20,12 @@ struct MessagesView: View {
                     List {
                         if let banner = appState.statusBanner {
                             Section {
+                                // People screen: pairing/status confirmations are violet (REDESIGN-2).
                                 Label(banner, systemImage: "checkmark.circle.fill")
                                     .font(.caption)
-                                    .foregroundStyle(.green)
+                                    .foregroundStyle(LUColor.violet)
                             }
+                            .listRowBackground(LUColor.surface1)
                         }
 
                         if appState.hasStaleBondWarning {
@@ -33,23 +35,26 @@ struct MessagesView: View {
                                     systemImage: "exclamationmark.triangle.fill"
                                 )
                                 .font(.caption)
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(LUColor.alert)
                             }
+                            .listRowBackground(LUColor.surface1)
                         }
 
                         if let error = appState.errorMessage {
                             Section {
                                 Label(error, systemImage: "exclamationmark.triangle.fill")
                                     .font(.caption)
-                                    .foregroundStyle(.red)
+                                    .foregroundStyle(LUColor.alert)
                             }
+                            .listRowBackground(LUColor.surface1)
                         }
 
-                        Section("Recent Conversations") {
+                        Section {
                             ForEach(appState.sortedPairedFriends) { friend in
                                 NavigationLink(value: friend.id) {
                                     friendRow(friend)
                                 }
+                                .listRowBackground(LUColor.surface1)
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                     // Not `role: .destructive`: the friend row stays in the list.
                                     Button {
@@ -57,7 +62,7 @@ struct MessagesView: View {
                                     } label: {
                                         Label("Delete conversation", systemImage: "trash")
                                     }
-                                    .tint(.red)
+                                    .tint(LUColor.alert)
                                     // LOW-3: no `role: .destructive` either, so the row is only removed after confirmation.
                                     Button {
                                         friendPendingRemoval = friend
@@ -79,9 +84,18 @@ struct MessagesView: View {
                                     }
                                 }
                             }
+                        } header: {
+                            LUHeading(
+                                lead: "Recent",
+                                highlight: "Conversations",
+                                highlightColor: LUColor.violet
+                            )
+                            .textCase(nil)
+                            .padding(.bottom, LUSpacing.xs)
                         }
                     }
                     .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
                     .deleteConversationConfirmation(friend: $friendPendingDeletion) { friend in
                         appState.deleteConversation(with: friend.id)
                     }
@@ -90,7 +104,9 @@ struct MessagesView: View {
                     }
                 }
             }
-            .navigationTitle("Conversations")
+            .background(LUColor.background.ignoresSafeArea())
+            .luVioletGlow()
+            .navigationTitle("CONVERSATIONS")
             // LOW-3: close any open chat whose friend was removed (from the list, the chat menu or
             // anywhere else) by dropping that id from the value-based navigation path.
             .onChange(of: appState.pairedFriends.map(\.id)) { pairedIds in
@@ -137,19 +153,18 @@ struct MessagesView: View {
         VStack(spacing: 16) {
             Image(systemName: "qrcode.viewfinder")
                 .font(.system(size: 48))
-                .foregroundStyle(.tint)
-            Text("No Paired Friends Yet")
-                .font(.title3.weight(.semibold))
+                .foregroundStyle(LUColor.violet)
+            LUHeading(lead: "No", highlight: "Friends", trail: "yet", highlightColor: LUColor.violet)
             Text("Scan a friend's LinkUp QR code or show yours to start messaging offline with up to 2 relays.")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(LUColor.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
 
             if let error = appState.errorMessage {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(LUColor.alert)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
             }
@@ -159,17 +174,15 @@ struct MessagesView: View {
                     showingScannerSheet = true
                 } label: {
                     Label("Scan QR", systemImage: "qrcode.viewfinder")
-                        .fontWeight(.semibold)
                 }
-                .buttonStyle(.borderedProminent)
+                .violetPillButton()
 
                 Button {
                     showingPairingSheet = true
                 } label: {
                     Label("My QR", systemImage: "qrcode")
-                        .fontWeight(.semibold)
                 }
-                .buttonStyle(.bordered)
+                .pillButton(primary: false)
             }
         }
         .padding()
@@ -180,43 +193,46 @@ struct MessagesView: View {
         let lastMessage = thread.last
         let nearbyPeer = appState.discoveredPeers.first { $0.userId == friend.id }
 
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(friend.displayName)
-                    .font(.headline)
-                if let peer = nearbyPeer {
-                    Text(String(format: "%.1f m", peer.estimatedMeters))
-                        .font(.caption2.monospacedDigit())
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.green.opacity(0.15), in: Capsule())
-                        .foregroundStyle(.green)
-                }
-                Spacer()
-                if let last = lastMessage {
-                    Text(last.createdAt, style: .time)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
+        return HStack(spacing: 12) {
+            FriendAvatar(name: friend.displayName)
 
-            if let last = lastMessage {
-                HStack(spacing: 4) {
-                    if let state = appState.deliveryState(of: last) {
-                        Image(systemName: state.symbolName)
-                            .font(.caption)
-                            .foregroundStyle(FriendChatView.statusColor(state))
-                            .accessibilityLabel(state.title)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(friend.displayName)
+                        .font(.headline)
+                        .foregroundStyle(LUColor.violet)
+                    if let peer = nearbyPeer {
+                        // Live BLE distance stays green (tokens.md rule 2).
+                        Text(String(format: "%.1f m", peer.estimatedMeters))
+                            .monospacedDigit()
+                            .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
                     }
-                    Text(last.text)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Spacer()
+                    if let last = lastMessage {
+                        Text(last.createdAt, style: .time)
+                            .font(.caption2)
+                            .foregroundStyle(LUColor.textSecondary)
+                    }
                 }
-            } else {
-                Text("ID: \(Data(friend.id.prefix(4)).hexString) · Tap to chat")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+
+                if let last = lastMessage {
+                    HStack(spacing: 4) {
+                        if let state = appState.deliveryState(of: last) {
+                            Image(systemName: state.symbolName)
+                                .font(.caption)
+                                .foregroundStyle(FriendChatView.statusColor(state))
+                                .accessibilityLabel(state.title)
+                        }
+                        Text(last.text)
+                            .font(.subheadline)
+                            .foregroundStyle(LUColor.textSecondary)
+                            .lineLimit(1)
+                    }
+                } else {
+                    Text("ID: \(Data(friend.id.prefix(4)).hexString) · Tap to chat")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(LUColor.textSecondary)
+                }
             }
         }
         .padding(.vertical, 2)
@@ -245,15 +261,15 @@ private struct FriendChatView: View {
             if appState.hasStaleBondWarning || appState.staleBondPeerIds.contains(friend.id) {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(LUColor.alert)
                     Text("Forget this device in Settings → Bluetooth if messages stay queued.")
                         .font(.caption)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(LUColor.textPrimary)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(Color.orange.opacity(0.15))
+                .background(LUColor.alertSoft)
                 Divider()
             }
 
@@ -279,6 +295,7 @@ private struct FriendChatView: View {
             Divider()
             composeBar
         }
+        .background(LUColor.background.ignoresSafeArea())
         .navigationTitle(friend.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -316,11 +333,16 @@ private struct FriendChatView: View {
                     .font(.body)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
+                    // REDESIGN-2: own bubble = violetSoft + white text (no white on a solid accent).
                     .background(
-                        message.isOutgoing ? Color.accentColor : Color(.secondarySystemBackground),
-                        in: RoundedRectangle(cornerRadius: 16)
+                        message.isOutgoing ? LUColor.violetSoft : LUColor.surface1,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                     )
-                    .foregroundStyle(message.isOutgoing ? Color.white : Color.primary)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(message.isOutgoing ? LUColor.violet.opacity(0.35) : LUColor.glassStroke, lineWidth: 1)
+                    )
+                    .foregroundStyle(LUColor.textPrimary)
 
                 if message.isOutgoing {
                     // MSG-STATUS: re-evaluated every 30 s so "Not delivered" appears when the TTL runs out.
@@ -333,7 +355,7 @@ private struct FriendChatView: View {
                         systemImage: "point.topleft.down.curvedto.point.bottomright.up"
                     )
                     .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.textSecondary)
                 }
             }
 
@@ -391,23 +413,25 @@ private struct FriendChatView: View {
                 } label: {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.title2)
+                        .foregroundStyle(LUColor.violet)
                 }
                 .disabled(!canSend)
+                .opacity(canSend ? 1 : 0.4)
             }
 
             HStack {
                 Text("Hop Trace & delivery receipt enabled")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.textSecondary)
                 Spacer()
                 Text("\(byteCount)/280 B")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(byteCount > 280 ? .red : .secondary)
+                    .foregroundStyle(byteCount > 280 ? LUColor.alert : LUColor.textSecondary)
             }
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
-        .background(Color(.systemBackground))
+        .background(LUColor.surface0)
     }
 }
 
@@ -490,6 +514,27 @@ private extension View {
     }
 }
 
+// MARK: - Friend Avatar (REDESIGN-2)
+
+/// Initial-letter avatar for a friend: violet letter on `violetSoft` with a thin violet ring.
+private struct FriendAvatar: View {
+    let name: String
+
+    private var initial: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).first.map { String($0).uppercased() } ?? "?"
+    }
+
+    var body: some View {
+        Text(initial)
+            .font(LUFont.cardTitle)
+            .foregroundStyle(LUColor.violet)
+            .frame(width: 40, height: 40)
+            .background(LUColor.violetSoft, in: Circle())
+            .overlay(Circle().strokeBorder(LUColor.violet.opacity(0.45), lineWidth: 1))
+            .accessibilityHidden(true)
+    }
+}
+
 // MARK: - QR Pairing & URI Import Sheet
 
 struct QRPairingSheet: View {
@@ -523,6 +568,7 @@ struct QRPairingSheet: View {
                 Section("My LinkUp QR Code") {
                     VStack(spacing: 12) {
                         if let qrImage = generateQRCode(from: appState.ownPairingURI) {
+                            // Quiet zone stays white for scanners; violet frame + glow mark it as the people/QR card.
                             Image(uiImage: qrImage)
                                 .interpolation(.none)
                                 .resizable()
@@ -530,11 +576,19 @@ struct QRPairingSheet: View {
                                 .frame(width: 210, height: 210)
                                 .padding(10)
                                 .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                                .padding(4)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16)
+                                        .strokeBorder(LUColor.violet, lineWidth: 3)
+                                )
+                                // Composite first so the glow stays outside and never tints the white quiet zone.
+                                .compositingGroup()
+                                .shadow(color: LUColor.violetGlow.opacity(0.6), radius: 18)
                         }
 
                         Text(appState.ownPairingURI)
                             .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(LUColor.textSecondary)
                             .multilineTextAlignment(.center)
                             .textSelection(.enabled)
 
@@ -545,7 +599,7 @@ struct QRPairingSheet: View {
                         } label: {
                             Label("Copy Pairing URI", systemImage: "doc.on.doc")
                         }
-                        .buttonStyle(.bordered)
+                        .pillButton(primary: false)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -571,12 +625,12 @@ struct QRPairingSheet: View {
                         if let nameError {
                             Text(nameError)
                                 .font(.caption)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(LUColor.alert)
                         }
                         Spacer()
                         Text("\(nameByteCount)/\(UsernameValidator.maxBytes) B")
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(nameByteCount > UsernameValidator.maxBytes ? .orange : .secondary)
+                            .foregroundStyle(nameByteCount > UsernameValidator.maxBytes ? LUColor.alert : LUColor.textSecondary)
                     }
                 } header: {
                     Text("My Display Name (1–32 UTF-8 bytes)")
@@ -603,7 +657,7 @@ struct QRPairingSheet: View {
                                 uriInput = clip
                             }
                         }
-                        .buttonStyle(.bordered)
+                        .pillButton(primary: false, compact: true)
 
                         Spacer()
 
@@ -619,7 +673,7 @@ struct QRPairingSheet: View {
                                 isFeedbackError = true
                             }
                         }
-                        .buttonStyle(.borderedProminent)
+                        .violetPillButton(compact: true)
                         .disabled(uriInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
 
@@ -629,10 +683,14 @@ struct QRPairingSheet: View {
                             systemImage: isFeedbackError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
                         )
                         .font(.caption)
-                        .foregroundStyle(isFeedbackError ? .red : .green)
+                        .foregroundStyle(isFeedbackError ? LUColor.alert : LUColor.accent)
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(LUColor.background.ignoresSafeArea())
+            .luVioletGlow()
+            .tint(LUColor.violet)
             .navigationTitle("Pair & Keys")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

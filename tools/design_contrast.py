@@ -7,7 +7,7 @@ def L(rgb): r,g,b=[lin(x) for x in rgb]; return 0.2126*r+0.7152*g+0.0722*b
 def blend(fg,a,bg): return tuple(a*f+(1-a)*b for f,b in zip(fg,bg))
 def cr(a,b):
     la,lb=L(a),L(b); hi,lo=max(la,lb),min(la,lb); return (hi+0.05)/(lo+0.05)
-W=(255,255,255);K=(0,0,0);G=(0,255,0);C=(255,106,96)
+W=(255,255,255);K=(0,0,0);G=(0,255,0);C=(255,106,96);V=(0xE2,0x4C,0xF8)
 S0=(0x0C,0x0D,0x0C);S1=(0x16,0x18,0x16);S2=(0x19,0x1B,0x19)
 glass=blend(W,0.05,K)
 glassS1=blend(W,0.05,S1)
@@ -20,6 +20,13 @@ pairs=[
 ("#FF6A60","#000",C,K),("#FF6A60","#161816",C,S1),("#FF6A60","glass on #000",C,glass),
 ("black","#FF6A60",K,C),("white","#FF6A60",W,C),("white","#00FF00",W,G),
 ("#00FF00 @16% chip bg","green text",G,blend(G,.16,K)),
+# REDESIGN-2 violet pairs (tokens.md §1b)
+("#E24CF8","#000",V,K),("#E24CF8","#161816",V,S1),("#E24CF8","glass on #000",V,glass),
+("black","#E24CF8",K,V),("white","#E24CF8",W,V),
+("white","violetSoft bubble",W,blend(V,.16,K)),
+("#E24CF8","violetSoft chip",V,blend(V,.16,K)),
+("#E24CF8","violetSoft on #161816",V,blend(V,.16,S1)),
+("#FF6A60","alertSoft chip",C,blend(C,.16,K)),
 ]
 for n,b,f,bg in pairs: print(f"{n:22s} on {b:16s} {cr(f,bg):5.2f}")
 print("glass hex", ['%02X'%round(x) for x in glass])

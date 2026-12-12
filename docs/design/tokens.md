@@ -133,15 +133,26 @@ The ratios below are WCAG 2.x relative-luminance contrast ratios, computed from 
 | `#FF6A60` | `#161816` | **6.36** | pass | pass |
 | `#FF6A60` | glass | **6.94** | pass | pass |
 | black | `#FF6A60` | **7.48** | pass | pass |
+| `#FF6A60` | `alertSoft` chip (16% over black) | **6.34** | pass | pass |
+| `#E24CF8` | `#000000` | **6.62** | pass | pass |
+| `#E24CF8` | `#161816` | **5.63** | pass | pass |
+| `#E24CF8` | glass | **6.14** | pass | pass |
+| `#E24CF8` | `violetSoft` chip (16% over black) | **5.71** | pass | pass |
+| `#E24CF8` | `violetSoft` over `#161816` (avatar) | **4.63** | pass | pass |
+| white | `violetSoft` own bubble (16% over black) | **18.12** | pass | pass |
+| black | `#E24CF8` (violet pill label) | **6.62** | pass | pass |
 | ~~white~~ | ~~`#00FF00`~~ | 1.37 | **FAIL** | **FAIL** — never use |
 | ~~white~~ | ~~`#FF6A60`~~ | 2.81 | **FAIL** | **FAIL** — never use |
+| ~~white~~ | ~~`#E24CF8`~~ | 3.17 | **FAIL** | large only — don't use for labels |
 
 `textTertiary` (46%) only just passes, so don't put it on anything lighter than `surface2`.
 
 ## 6. Platform notes
 
 - **iOS:** `LUAppearance.configure()` (called from `LinkUpApp.init`) sets the compressed/condensed
-  nav-bar title fonts, the green tab tint and the green segmented control. On iOS 26 the system Liquid Glass
+  nav-bar title fonts and the green segmented control. The active tab tint follows the selected tab
+  (REDESIGN-2: `LinkUpTab.tint`, Radar/Stages `accent`, Conversations `violet`), set with SwiftUI `.tint`
+  on the `TabView`. People screens use `.violetPillButton()` (violet fill, black label) and `.luVioletGlow()`. On iOS 26 the system Liquid Glass
   tab bar is kept and only tinted. Before iOS 26 an opaque `surface0` tab bar is used. Nav-bar title
   fonts are computed at launch, so a Dynamic Type change takes effect on the next launch. All SwiftUI text uses text styles and
   scales live.

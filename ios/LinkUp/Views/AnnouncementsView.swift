@@ -129,7 +129,8 @@ struct AnnouncementsView: View {
 
     private var feedSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            LUHeading(lead: "Signed", highlight: "Organizer", trail: "Broadcasts")
+            // REDESIGN-2: announcements are coral.
+            LUHeading(lead: "Signed", highlight: "Organizer", trail: "Broadcasts", highlightColor: LUColor.alert)
 
             if appState.organizerAlerts.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -154,7 +155,7 @@ struct AnnouncementsView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Label("Ed25519 Verified", systemImage: "checkmark.seal.fill")
-                    .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
+                    .luChip(tint: LUColor.alert, fill: LUColor.alertSoft)
 
                 Text("\(appState.organizerLabel(for: alert.keyId)) (#\(alert.keyId))")
                     .font(.caption2)

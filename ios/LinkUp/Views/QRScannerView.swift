@@ -102,11 +102,12 @@ struct QRScannerView: View {
             VStack(spacing: 20) {
                 Spacer()
 
+                // REDESIGN-2: the pairing/QR frame is violet (people), with a soft violet glow.
                 RoundedRectangle(cornerRadius: 20)
-                    .stroke(LUColor.accent, lineWidth: 3)
+                    .stroke(LUColor.violet, lineWidth: 3)
                     .frame(width: 240, height: 240)
                     .background(Color.black.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
-                    .shadow(color: .black.opacity(0.35), radius: 8)
+                    .shadow(color: LUColor.violetGlow.opacity(0.55), radius: 14)
 
                 Text("Point at a friend's LinkUp QR or Organizer Key QR")
                     .font(.subheadline.weight(.semibold))

@@ -128,12 +128,10 @@ struct BroadcastsView: View {
             HStack(spacing: 12) {
                 Image(systemName: "megaphone.fill")
                     .font(.title3.weight(.bold))
-                    .foregroundStyle(appState.unreadAnnouncementsCount > 0 ? LUColor.alert : LUColor.accent)
+                    // REDESIGN-2: announcements are coral, read or unread.
+                    .foregroundStyle(LUColor.alert)
                     .frame(width: 36, height: 36)
-                    .background(
-                        (appState.unreadAnnouncementsCount > 0 ? LUColor.alertSoft : LUColor.accentSoft),
-                        in: Circle()
-                    )
+                    .background(LUColor.alertSoft, in: Circle())
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
@@ -149,7 +147,7 @@ struct BroadcastsView: View {
                                 .foregroundStyle(LUColor.onAccent)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(LUColor.accent, in: Capsule())
+                                .background(LUColor.alert, in: Capsule())
                         } else if !appState.organizerAlerts.isEmpty {
                             Text("\(appState.organizerAlerts.count)")
                                 .luChip()

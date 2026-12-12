@@ -138,15 +138,18 @@ private struct GlassCardModifier: ViewModifier {
 struct LUPillButtonStyle: ButtonStyle {
     var primary: Bool
     var compact: Bool = false
+    /// Fill of a primary pill: `accent` (default) or `violet` on people screens. The label is always black.
+    var fill: Color = LUColor.accent
 
     func makeBody(configuration: Configuration) -> some View {
-        PillBody(configuration: configuration, primary: primary, compact: compact)
+        PillBody(configuration: configuration, primary: primary, compact: compact, fill: fill)
     }
 
     private struct PillBody: View {
         let configuration: ButtonStyleConfiguration
         let primary: Bool
         let compact: Bool
+        let fill: Color
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
@@ -157,7 +160,7 @@ struct LUPillButtonStyle: ButtonStyle {
                 .padding(.horizontal, compact ? 12 : 18)
                 .padding(.vertical, compact ? 6 : 10)
                 .foregroundStyle(primary ? LUColor.onAccent : LUColor.textPrimary)
-                .background(Capsule().fill(primary ? LUColor.accent : LUColor.glassFill))
+                .background(Capsule().fill(primary ? fill : LUColor.glassFill))
                 .overlay(Capsule().strokeBorder(primary ? Color.clear : LUColor.glassStroke, lineWidth: 1))
                 .contentShape(Capsule())
                 .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
@@ -192,6 +195,27 @@ extension View {
         buttonStyle(LUPillButtonStyle(primary: primary, compact: compact))
     }
 
+    /// Primary capsule button on people screens (REDESIGN-2): violet fill + black label (6.6:1).
+    func violetPillButton(compact: Bool = false) -> some View {
+        buttonStyle(LUPillButtonStyle(primary: true, compact: compact, fill: LUColor.violet))
+    }
+
+    /// REDESIGN-2: soft violet radial glow at the top of people screens (decorative, ≤ 12% alpha).
+    func luVioletGlow() -> some View {
+        background(alignment: .top) {
+            RadialGradient(
+                colors: [LUColor.violetGlow.opacity(0.12), LUColor.violetGlow.opacity(0)],
+                center: .top,
+                startRadius: 0,
+                endRadius: 360
+            )
+            .frame(height: 420)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
     func luChip(tint: Color = LUColor.textPrimary, fill: Color = LUColor.glassFill) -> some View {
         modifier(ChipModifier(tint: tint, fill: fill))
     }
@@ -216,16 +240,18 @@ extension View {
 
 // MARK: - Heading with highlighted word
 
-/// UPPERCASE compressed heading where `highlight` is rendered in the accent colour.
+/// UPPERCASE compressed heading where `highlight` is rendered in the accent colour
+/// (or `violet` on people screens, `alert` for announcements — REDESIGN-2).
 struct LUHeading: View {
     let lead: String
     let highlight: String
     var trail: String = ""
     var font: Font = LUFont.heading
+    var highlightColor: Color = LUColor.accent
 
     var body: some View {
         (Text(lead.isEmpty ? "" : lead + " ").foregroundColor(LUColor.textPrimary)
-            + Text(highlight).foregroundColor(LUColor.accent)
+            + Text(highlight).foregroundColor(highlightColor)
             + Text(trail.isEmpty ? "" : " " + trail).foregroundColor(LUColor.textPrimary))
             .font(font)
             .textCase(.uppercase)
@@ -249,20 +275,18 @@ enum LUAppearance {
         UINavigationBar.appearance().tintColor = LUColor.uiAccent
 
         if #unavailable(iOS 26) {
-            // Pre-Liquid-Glass tab bar: near-black surface, green active item.
+            // Pre-Liquid-Glass tab bar: near-black surface. The active item colour is left unset so the
+            // per-tab SwiftUI `.tint` (REDESIGN-2: Radar/Stages green, Conversations violet) drives it.
             let tab = UITabBarAppearance()
             tab.configureWithOpaqueBackground()
             tab.backgroundColor = LUColor.uiSurface0
             for item in [tab.stackedLayoutAppearance, tab.inlineLayoutAppearance, tab.compactInlineLayoutAppearance] {
                 item.normal.iconColor = LUColor.uiTextTertiary
                 item.normal.titleTextAttributes = [.foregroundColor: LUColor.uiTextTertiary]
-                item.selected.iconColor = LUColor.uiAccent
-                item.selected.titleTextAttributes = [.foregroundColor: LUColor.uiAccent]
             }
             UITabBar.appearance().standardAppearance = tab
             UITabBar.appearance().scrollEdgeAppearance = tab
         }
-        UITabBar.appearance().tintColor = LUColor.uiAccent
         UITabBar.appearance().unselectedItemTintColor = LUColor.uiTextTertiary
 
         let seg = UISegmentedControl.appearance()
