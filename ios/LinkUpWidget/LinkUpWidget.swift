@@ -61,7 +61,8 @@ struct LinkUpWidgetEntryView: View {
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.tint)
                 Spacer()
-                if let range = entry.stages.first?.peopleRange ?? entry.peopleRange {
+                // The app writes the range to at most one stage, which need not be the first one.
+                if let range = entry.peopleRange {
                     Label(range, systemImage: "person.3.fill")
                         .accessibilityLabel(ReleaseWording.peopleRange(range))
                         .font(.caption2.monospacedDigit().weight(.semibold))
