@@ -39,6 +39,7 @@ import org.linkup.app.ble.BlePermissions
 import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpLogFileProvider
 import org.linkup.app.ble.LinkUpUiListener
+import org.linkup.app.ble.LocalIdentityStore
 import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.ble.StageCardState
 import org.linkup.app.map.FestivalMapView
@@ -50,6 +51,7 @@ import org.linkup.app.ui.DestructiveConfirmDialog
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
 import org.linkup.app.ui.RadarCanvasView
+import org.linkup.app.ui.UsernameValidationResult
 import org.linkup.app.ui.theme.LinkUpTheme
 import kotlin.math.roundToInt
 
@@ -72,6 +74,14 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var lastQrStatusIsError: Boolean = false
     private var bannerMessage: String? = null
     private var bannerIsError: Boolean = false
+    private lateinit var onboardingIdentityStore: LocalIdentityStore
+    private var mainUiReady = false
+    private var usernameContinueAttempted = false
+    private lateinit var usernameInput: EditText
+    private lateinit var usernameCounter: TextView
+    private lateinit var usernameError: TextView
+    private lateinit var usernameContinueButton: Button
+    private lateinit var usernameTrimmedPreview: TextView
 
     // REDESIGN-1 dark theme tokens applied app-wide (ui/theme/LinkUpTheme.kt, docs/design/tokens.md).
     // `night` is pinned to the theme so dialogs / system bars match the dark-only scheme.
@@ -209,6 +219,17 @@ class MainActivity : Activity(), LinkUpUiListener {
         window.statusBarColor = canvasColor
         window.navigationBarColor = canvasColor
 
+        onboardingIdentityStore = LocalIdentityStore(this)
+        if (onboardingIdentityStore.needsUsernameOnboarding()) {
+            setContentView(buildUsernameOnboardingUi())
+            return
+        }
+
+        showMainUi(savedInstanceState)
+    }
+
+    private fun showMainUi(savedInstanceState: Bundle? = null) {
+        if (mainUiReady) return
         val root = buildRootUi()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             root.setOnApplyWindowInsetsListener { view, insets ->
@@ -228,6 +249,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             )
         }
         setContentView(root)
+        mainUiReady = true
         selectTab(0)
         if (savedInstanceState != null) {
             announcementsNav.restoreFromStateMap(
@@ -257,6 +279,178 @@ class MainActivity : Activity(), LinkUpUiListener {
         bindService(intent, connection, Context.BIND_AUTO_CREATE)
     }
 
+    private fun buildUsernameOnboardingUi(): View {
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(canvasColor)
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(24), dp(28), dp(24), dp(24))
+            setBackgroundColor(canvasColor)
+        }
+
+        content.addView(TextView(this).apply {
+            text = "Welcome to LinkUp"
+            setTextColor(accent)
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.06f
+        })
+        content.addView(TextView(this).apply {
+            text = "Choose a username others will see"
+            setTextColor(textColor)
+            textSize = 26f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(8), 0, dp(10))
+        })
+        content.addView(TextView(this).apply {
+            text = "Nearby friends will see this name when you pair, message, and appear on their radar."
+            setTextColor(secondary)
+            textSize = 15f
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setPadding(0, 0, 0, dp(24))
+        })
+
+        usernameInput = EditText(this).apply {
+            hint = "Username"
+            setTextColor(textColor)
+            setHintTextColor(secondary)
+            textSize = 17f
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_CAP_WORDS or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            isSingleLine = true
+            maxLines = 1
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(surface, 12, dividerColor)
+        }
+        content.addView(usernameInput, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ))
+
+        usernameCounter = TextView(this).apply {
+            setTextColor(secondary)
+            textSize = 12f
+            gravity = Gravity.END
+            setPadding(0, dp(6), 0, 0)
+        }
+        content.addView(usernameCounter)
+        usernameTrimmedPreview = TextView(this).apply {
+            setTextColor(yellow)
+            textSize = 12f
+            visibility = View.GONE
+            setPadding(0, dp(4), 0, 0)
+        }
+        content.addView(usernameTrimmedPreview)
+        usernameError = TextView(this).apply {
+            setTextColor(red)
+            textSize = 12f
+            visibility = View.GONE
+            setPadding(0, dp(4), 0, 0)
+        }
+        content.addView(usernameError)
+
+        val privacyCopy = TextView(this).apply {
+            text = "Names aren't unique or verified. Friends are identified by your QR code. You can change your name later in Pair & Keys."
+            setTextColor(secondary)
+            textSize = 13f
+            setLineSpacing(dp(2).toFloat(), 1f)
+            background = rounded(surface, 12, dividerColor)
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(20) }
+        }
+        content.addView(privacyCopy)
+        content.addView(TextView(this).apply {
+            text = "Friends who already scanned your QR will see your new name the next time you connect."
+            setTextColor(secondary)
+            textSize = 12f
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setPadding(dp(2), dp(12), dp(2), 0)
+        })
+
+        usernameContinueButton = Button(this).apply {
+            text = "Continue"
+            isAllCaps = false
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.BLACK)
+            background = rounded(accent, 14)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            isEnabled = false
+            alpha = 0.55f
+            setOnClickListener { saveOnboardingUsername() }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(28) }
+        }
+        content.addView(usernameContinueButton)
+
+        usernameInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) = updateUsernameOnboardingState()
+        })
+        usernameInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                saveOnboardingUsername()
+                true
+            } else {
+                false
+            }
+        }
+
+        scroll.addView(content)
+        updateUsernameOnboardingState()
+        usernameInput.requestFocus()
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        return scroll
+    }
+
+    private fun updateUsernameOnboardingState() {
+        val raw = usernameInput.text?.toString().orEmpty()
+        val count = org.linkup.app.ui.UsernameValidator.byteCount(raw)
+        usernameCounter.text = "$count/${org.linkup.app.ui.UsernameValidator.MAX_BYTES} bytes"
+        usernameCounter.setTextColor(if (count > org.linkup.app.ui.UsernameValidator.MAX_BYTES) yellow else secondary)
+
+        val result = org.linkup.app.ui.UsernameValidator.validate(raw)
+        val valid = result is UsernameValidationResult.Valid
+        usernameContinueButton.isEnabled = valid
+        usernameContinueButton.alpha = if (valid) 1f else 0.55f
+        usernameTrimmedPreview.visibility = View.GONE
+        if (result is UsernameValidationResult.Valid && count > result.value.toByteArray(Charsets.UTF_8).size) {
+            usernameTrimmedPreview.text = "Will be shortened to “${result.value}”"
+            usernameTrimmedPreview.visibility = View.VISIBLE
+        }
+        val error = (result as? UsernameValidationResult.Invalid)?.error
+        val showError = error != null && (usernameContinueAttempted || raw.isNotBlank())
+        usernameError.visibility = if (showError) View.VISIBLE else View.GONE
+        usernameError.text = error?.message.orEmpty()
+    }
+
+    private fun saveOnboardingUsername() {
+        usernameContinueAttempted = true
+        when (val result = onboardingIdentityStore.completeUsernameOnboarding(usernameInput.text?.toString().orEmpty())) {
+            is UsernameValidationResult.Valid -> {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                imm?.hideSoftInputFromWindow(usernameInput.windowToken, 0)
+                showMainUi()
+            }
+            is UsernameValidationResult.Invalid -> {
+                usernameError.text = result.error.message
+                usernameError.visibility = View.VISIBLE
+                updateUsernameOnboardingState()
+            }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         festivalMapView?.let {
@@ -269,18 +463,18 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     override fun onResume() {
         super.onResume()
-        compassTracker.start()
+        if (mainUiReady) compassTracker.start()
         festivalMapView?.let {
             if (!mapLifecycleResumed) {
                 it.onResume()
                 mapLifecycleResumed = true
             }
         }
-        renderState()
+        if (mainUiReady) renderState()
     }
 
     override fun onPause() {
-        compassTracker.stop()
+        if (mainUiReady) compassTracker.stop()
         festivalMapView?.let {
             if (mapLifecycleResumed) {
                 it.onPause()
