@@ -27,7 +27,7 @@ All numeric computations use IEEE-754 double precision (`Double` in Kotlin/Swift
 #### Configuration (`KalmanConfig`)
 | Field | Type | Default | Unit / Meaning |
 | --- | --- | --- | --- |
-| `processNoiseQ` | `Double` | `0.125` | dBm² per step (or per second when `dtSec != null`) |
+| `processNoiseQ` | `Double` | `0.45` | dBm² per step (or per second when `dtSec != null`) |
 | `measurementNoiseR` | `Double` | `4.0` | dBm² (typical BLE RSSI variance, $\sigma \approx 2\,\text{dBm}$) |
 | `txPowerDbm` | `Double` | `-59.0` | Calibrated RSSI at 1.0 m (dBm) |
 | `pathLossExponent` | `Double` | `2.2` | Path-loss exponent $n$ (outdoor/festival crowd) |
