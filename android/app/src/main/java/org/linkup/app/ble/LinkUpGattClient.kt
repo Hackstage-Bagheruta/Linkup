@@ -220,11 +220,12 @@ class LinkUpGattClient(
             } catch (_: IllegalArgumentException) {
             }
         }
-        // If any non-stale peer with eligible frames is currently backed off, ensure a retry timer is armed.
+        // If any non-stale, non-blocked peer with eligible frames is currently backed off, ensure a retry timer is armed.
         val nextDelay = retryPolicy.nextRetryDelayMs(
             peers = snapshots,
             activeAddresses = activeSessions.keys,
             hasEligibleFrames = { relayEngine.hasEligibleFramesFor(it) },
+            isBlocked = { peerRegistry.isBlocked(it) },
             nowMs = System.currentTimeMillis(),
         )
         if (nextDelay != null) {

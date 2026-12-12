@@ -105,23 +105,31 @@ class OutboundRetryPolicy(
     }
 
     /**
-     * Returns the delay (ms) until the earliest backed-off non-stale peer with eligible frames
-     * becomes retryable, or null if no retry timer is needed.
+     * Returns the delay (ms) until the earliest backed-off (`rem > 0`) non-stale, non-blocked
+     * peer with eligible frames becomes retryable, or null if no failure-backoff timer is needed.
+     *
+     * Peers with `rem == 0` are intentionally skipped here so Demo-Obstacle-blocked or 10 s
+     * normal-cooldown peers never trigger a 250 ms spin loop (`attemptDrainKnownPeers` already
+     * connects ready peers immediately, and `closeNow` schedules the one-shot 250 ms post-disconnect
+     * re-drain directly).
      */
     @Synchronized
     fun nextRetryDelayMs(
         peers: List<PeerSnapshot>,
         activeAddresses: Set<String>,
         hasEligibleFrames: (Bytes8) -> Boolean,
+        isBlocked: (Bytes8) -> Boolean = { false },
         nowMs: Long,
     ): Long? {
         var earliest: Long? = null
         for (peer in peers) {
             if (activeAddresses.contains(peer.latestAddress)) continue
             if (isAddressStale(peer.lastSeenMs, nowMs)) continue
+            if (isBlocked(peer.userId)) continue
             if (!hasEligibleFrames(peer.userId)) continue
             val rem = addressBackoffRemainingMs(peer.latestAddress, nowMs)
-            val delay = if (rem > 0L) rem + retryTimerPadMs else reDrainDelayMs
+            if (rem <= 0L) continue
+            val delay = rem + retryTimerPadMs
             if (earliest == null || delay < earliest) {
                 earliest = delay
             }

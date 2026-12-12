@@ -166,17 +166,20 @@ class OutboundRetryPolicyTest {
         )
         assertTrue(skippedDuringGrace.isEmpty())
 
-        // closeNow("drain_complete") removes addrB from activeSessions -> peer is immediately eligible for re-drain
+        // closeNow("drain_complete") removes addrB from activeSessions -> peer is immediately eligible for
+        // one-shot 250 ms re-drain scheduled by closeNow(), while nextRetryDelayMs returns null (no spin loop).
         nowMs += 350L
         assertTrue(engine.hasEligibleFramesFor(peerB))
         assertTrue(registry.canConnectForTransfer(peerB, true))
-        val reDrainDelay = policy.nextRetryDelayMs(
-            peers = registry.snapshots(),
-            activeAddresses = emptySet(),
-            hasEligibleFrames = { engine.hasEligibleFramesFor(it) },
-            nowMs = nowMs,
+        assertNull(
+            policy.nextRetryDelayMs(
+                peers = registry.snapshots(),
+                activeAddresses = emptySet(),
+                hasEligibleFrames = { engine.hasEligibleFramesFor(it) },
+                isBlocked = { registry.isBlocked(it) },
+                nowMs = nowMs,
+            ),
         )
-        assertEquals(OutboundRetryPolicy.DEFAULT_REDRAIN_DELAY_MS, reDrainDelay)
 
         val candidates = policy.selectNudgeCandidates(
             peers = registry.snapshots(),
@@ -184,9 +187,40 @@ class OutboundRetryPolicyTest {
             hasEligibleFrames = { engine.hasEligibleFramesFor(it) },
             canConnectForTransfer = { uid, hasWork -> registry.canConnectForTransfer(uid, hasWork) },
             maxConnections = 4,
-            nowMs = nowMs + reDrainDelay!!,
+            nowMs = nowMs + OutboundRetryPolicy.DEFAULT_REDRAIN_DELAY_MS,
         )
         assertEquals(listOf(peerB), candidates.map { it.userId })
+    }
+
+    @Test
+    fun blockedOrNormalCooldownPeerNeverTriggersSpinLoopInNextRetryDelayMs() {
+        val nowMs = 1_797_080_000_000L
+        val ownId = id("a1a1a1a1a1a1a1a1")
+        val blockedPeer = id("b2b2b2b2b2b2b2b2")
+        val cooldownPeer = id("c3c3c3c3c3c3c3c3")
+
+        val registry = PeerSessionRegistry(clockMs = { nowMs })
+        registry.onIdentityResolved("BB:00:00:00:00:01", PeerIdentity(blockedPeer, "Blocked"), rssi = -60)
+        registry.onIdentityResolved("CC:00:00:00:00:02", PeerIdentity(cooldownPeer, "Cooldown"), rssi = -60)
+        registry.setBlocked(blockedPeer, true)
+        registry.onPeerDrained(cooldownPeer) // enters normal 10 s §3.3 cooldown (hasNewEligibleFrame = false)
+
+        val engine = RelayEngine(ownUserId = ownId, orgKeyStore = OrgKeyStore(), clockSec = { nowMs / 1000L })
+        engine.originateMessage(dstUserId = blockedPeer, text = "Blocked msg", needsReceipt = true)
+        // Do NOT call onNewFrameQueued on cooldownPeer: simulate normal 10 s cooldown with rem == 0
+        val policy = OutboundRetryPolicy()
+        // Even if blockedPeer also had a failure backoff, isBlocked must suppress retry scheduling
+        policy.recordFailure(blockedPeer, "BB:00:00:00:00:01", nowMs)
+
+        assertNull(
+            policy.nextRetryDelayMs(
+                peers = registry.snapshots(),
+                activeAddresses = emptySet(),
+                hasEligibleFrames = { engine.hasEligibleFramesFor(it) },
+                isBlocked = { registry.isBlocked(it) },
+                nowMs = nowMs + 100L,
+            ),
+        )
     }
 
     @Test
