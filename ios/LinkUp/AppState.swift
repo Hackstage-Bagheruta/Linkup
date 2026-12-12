@@ -12,11 +12,15 @@ import WidgetKit
 private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     var onHeadingUpdate: ((Double) -> Void)?
+    /// CAL-3: location fixes for the offline stage geofence (stays on the device).
+    var onLocationUpdate: ((CLLocation) -> Void)?
 
     override init() {
         super.init()
         manager.delegate = self
         manager.headingFilter = 2
+        manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+        manager.distanceFilter = 5
     }
 
     func start() {
@@ -25,10 +29,18 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
             manager.requestWhenInUseAuthorization()
         }
         manager.startUpdatingHeading()
+        // CAL-3: with When-In-Use permission, fixes place the phone inside a stage polygon. No permission →
+        // no fixes → crowd shown as "Near you" without a stage.
+        manager.startUpdatingLocation()
     }
 
     func stop() {
         manager.stopUpdatingHeading()
+        manager.stopUpdatingLocation()
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        if let last = locations.last { onLocationUpdate?(last) }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
@@ -122,6 +134,10 @@ final class AppState: ObservableObject {
     var crowdChipText: String {
         ReleaseWording.peopleRange(crowdDisplay.rangeText, bluetoothOn: blePoweredOn)
     }
+    /// CAL-3: local crowd level 0…4 from the close ring (after hysteresis), `nil` without enough data.
+    @Published private(set) var localCrowdLevel: Int?
+    /// CAL-3: stage whose polygon contains the latest location fix; `nil` → "Near you".
+    @Published private(set) var crowdStageName: String?
 
     // Messaging & Pairing
     @Published var pairedFriends: [PairedFriend] = []
@@ -183,6 +199,15 @@ final class AppState: ObservableObject {
     private var stageCrowdAggregator = StageCrowdAggregator()
     /// CAL-2: per-peer p75 prefilter + dtSec Kalman + RSSI bands.
     private var rssiTrackersByPeer: [Data: Cal2RssiTracker] = [:]
+    /// CAL-3: adverts are collected on the BLE queue and drained by the 2 s refresh (no Task per advert).
+    private let advertBatcher = PassiveAdvertBatcher()
+    /// CAL-3: same 2-minute ring, fed only with close-ring adverts (≥ −70 dBm after the offset).
+    private var closeRingCrowd = WindowedCrowdEstimator()
+    private var crowdLevelHysteresis = CrowdLevelHysteresis()
+    private let stageGeofence = StageGeofence.bundled
+    private var lastLocation: CLLocation?
+    /// A location fix older than this no longer places the phone at a stage.
+    private static let maxLocationAgeSec: TimeInterval = 120
 
     private let userDefaults: UserDefaults
     private let announcementNotificationClient: AnnouncementNotificationClient
@@ -560,9 +585,14 @@ final class AppState: ObservableObject {
             }
         }
 
-        bleManager.onPassiveDeviceObserved = { [weak self] deviceIdentifier, rssi in
+        // CAL-3: runs on the BLE queue for every advert; only a locked dictionary write, no main-actor hop.
+        bleManager.onPassiveDeviceObserved = { [advertBatcher] deviceIdentifier, rssi in
+            advertBatcher.record(deviceId: deviceIdentifier, rssi: rssi, at: Date().timeIntervalSince1970)
+        }
+
+        headingMonitor.onLocationUpdate = { [weak self] location in
             Task { @MainActor in
-                self?.recordPassiveCrowdObservation(deviceIdentifier, rssi: rssi)
+                self?.lastLocation = location
             }
         }
 
@@ -618,17 +648,41 @@ final class AppState: ObservableObject {
         discoveredPeers.sort { $0.smoothedRSSI > $1.smoothedRSSI }
     }
 
-    private func recordPassiveCrowdObservation(_ deviceIdentifier: String, rssi: Int) {
-        let t = Date().timeIntervalSince1970
-        #if DEBUG
-        rollCalibrationBucketIfNeeded(now: t)
-        calibrationRecorder.observeAmbient(address: deviceIdentifier, rssi: rssi, at: t)
-        #endif
-        windowedCrowd.observe(address: deviceIdentifier, at: t)
-        if let primaryStage = stages.first?.stage {
-            stageCrowdAggregator.observe(stageId: primaryStage, deviceAddress: deviceIdentifier)
+    /// CAL-3: stage the phone is in, from the latest fresh location fix and the map's stage polygons.
+    private func geofencedStageName(now: Date) -> String? {
+        guard let location = lastLocation,
+              now.timeIntervalSince(location.timestamp) <= Self.maxLocationAgeSec,
+              let stageGeofence else { return nil }
+        return stageGeofence.stageName(at: location.coordinate)
+    }
+
+    /// Feeds one drained batch into the crowd estimators.
+    private func ingestAdvertBatch(_ batch: [PassiveAdvertBatcher.Advert], stage: String?) {
+        for advert in batch {
+            #if DEBUG
+            rollCalibrationBucketIfNeeded(now: advert.seenAt)
+            calibrationRecorder.observeAmbient(address: advert.deviceId, rssi: advert.rssi, at: advert.seenAt)
+            #endif
+            windowedCrowd.observe(address: advert.deviceId, at: advert.seenAt)
+            if CrowdLevelModel.isInCloseRing(rssi: advert.rssi) {
+                closeRingCrowd.observe(address: advert.deviceId, at: advert.seenAt)
+            }
+            if let stage {
+                stageCrowdAggregator.observe(stageId: stage, deviceAddress: advert.deviceId)
+            }
         }
-        // Published by refreshCrowdDisplay every 2 s instead of once per advert (festival advert rates).
+    }
+
+    /// CAL-3: the level to show for where the phone is. The organizer level of the geofenced stage wins while
+    /// fresh (< 15 min); otherwise the local close-ring level.
+    var fusedCrowdLevel: FusedCrowdLevel? {
+        let organizer = crowdStageName.flatMap { name in stages.first { $0.stage == name } }
+        return FusedCrowdLevel.fuse(
+            organizerLevel: organizer?.crowd,
+            organizerUpdatedAt: organizer?.updatedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) },
+            localLevel: localCrowdLevel,
+            now: Date()
+        )
     }
 
     // MARK: - CAL-1 Crowd Window Refresh
@@ -673,20 +727,37 @@ final class AppState: ObservableObject {
         }
         lastCrowdTick = now
 
+        // CAL-3: geofenced stage (nil = "Near you") replaces stages.first.
+        let stage = geofencedStageName(now: now)
+        if stage != crowdStageName {
+            crowdStageName = stage
+        }
+        ingestAdvertBatch(advertBatcher.drain(), stage: stage)
+
         let display = windowedCrowd.display(at: t)
         if display != crowdDisplay {
             crowdDisplay = display
         }
+        // Same minimum-data rule as the people range: no level while the display shows "—".
+        let rawLevel: Int? = display.text == nil
+            ? nil
+            : CrowdLevelModel.level(closeRingCount: Int(closeRingCrowd.estimate(at: t).rounded()))
+        let level = crowdLevelHysteresis.update(rawLevel: rawLevel, epoch: windowedCrowd.epoch(of: t))
+        if level != localCrowdLevel {
+            localCrowdLevel = level
+        }
+
         let devices = display.devices
         let range = display.rangeText
         guard devices != hllCrowdCount || range != storedPeopleRange else { return }
         if devices != hllCrowdCount {
             hllCrowdCount = devices
-            eventLogger.logHLLEstimate(stage: stages.first?.stage ?? "nearby", estimate: devices)
+            eventLogger.logHLLEstimate(stage: stage ?? "nearby", estimate: devices)
         }
         storedPeopleRange = range
-        if let primaryStage = stages.first?.stage {
-            stages = stageStore.updateHLLCount(devices, peopleRange: range, forStage: primaryStage)
+        // CAL-3: only the geofenced stage gets the count (no fix → "near you", no stage).
+        if let stage {
+            stages = stageStore.updateHLLCount(devices, peopleRange: range, forStage: stage)
         }
         if now.timeIntervalSince(lastCrowdWidgetReload) >= Self.crowdWidgetReloadMinIntervalSec {
             lastCrowdWidgetReload = now

@@ -69,6 +69,19 @@ struct RadarView: View {
 
     // MARK: - Status Strip
 
+    private func crowdLevelChip(_ fused: FusedCrowdLevel) -> some View {
+        let color = CrowdScale.color(forLevel: fused.level)
+        let label = CrowdScale.label(forLevel: fused.level)
+        let place = appState.crowdStageName.map { "at \($0)" } ?? "near you"
+        let source = fused.source == .organizer ? " · from organizers" : ""
+        return (Text(label).foregroundColor(color) + Text(" \(place)\(source)").foregroundColor(LUColor.textSecondary))
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .luChip(tint: color, fill: color.opacity(0.16))
+            .accessibilityLabel("Crowd \(place): \(label), \(fused.level) of 4\(source)")
+    }
+
     private var statusHeader: some View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
@@ -96,6 +109,14 @@ struct RadarView: View {
                                 ? (appState.crowdDisplay.text ?? "Not enough data yet")
                                 : appState.crowdChipText)
                     )
+            }
+
+            // CAL-3: crowd level where you are (organizer level while fresh, else the close-ring estimate).
+            if let fused = appState.fusedCrowdLevel {
+                HStack {
+                    crowdLevelChip(fused)
+                    Spacer()
+                }
             }
 
             HStack {

@@ -530,9 +530,12 @@ public final class LinkUpBLEManager: NSObject,
         let peripheralId = peripheral.identifier
         let rssiValue = RSSI.intValue
 
-        // 1. ALWAYS feed passive HLL crowd estimator for ALL BLE adverts (including non-LinkUp devices).
-        onPassiveDeviceObserved?(peripheralId.uuidString, rssiValue)
-        onPassiveBLEDevice?(peripheralId, rssiValue)
+        // 1. Feed the passive crowd estimator with every BLE advert (including non-LinkUp devices), except
+        //    fixed iBeacon / Eddystone infrastructure beacons, which are not people (CAL-3).
+        if !AdvertClassifier.isInfrastructureBeacon(advertisementData: advertisementData) {
+            onPassiveDeviceObserved?(peripheralId.uuidString, rssiValue)
+            onPassiveBLEDevice?(peripheralId, rssiValue)
+        }
 
         // 2. In foreground unfiltered scan mode, drop non-LinkUp peripherals immediately (never connect).
         if !isBackgroundScanMode {
