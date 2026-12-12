@@ -24,7 +24,7 @@ targets:
       properties:
         CFBundleDisplayName: LinkUp
         NSBluetoothAlwaysUsageDescription: LinkUp uses Bluetooth to discover nearby friends, measure proximity, and relay festival messages offline.
-        NSCameraUsageDescription: LinkUp uses the camera to scan friend pairing and organizer key QR codes.
+        NSCameraUsageDescription: LinkUp uses the camera offline to scan friend pairing and festival organizer QR codes.
         NSLocationWhenInUseUsageDescription: LinkUp uses compass heading to orient the offline friend radar.
         UILaunchScreen: {}
         CFBundleURLTypes:

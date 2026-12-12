@@ -6,6 +6,7 @@ import UIKit
 struct MessagesView: View {
     @EnvironmentObject private var appState: AppState
     @State private var showingPairingSheet = false
+    @State private var showingScannerSheet = false
 
     var body: some View {
         NavigationStack {
@@ -19,6 +20,14 @@ struct MessagesView: View {
                                 Label(banner, systemImage: "checkmark.circle.fill")
                                     .font(.caption)
                                     .foregroundStyle(.green)
+                            }
+                        }
+
+                        if let error = appState.errorMessage {
+                            Section {
+                                Label(error, systemImage: "exclamationmark.triangle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
                             }
                         }
 
@@ -37,13 +46,23 @@ struct MessagesView: View {
             }
             .navigationTitle("Messages")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showingScannerSheet = true
+                    } label: {
+                        Label("Scan QR", systemImage: "qrcode.viewfinder")
+                    }
+
                     Button {
                         showingPairingSheet = true
                     } label: {
-                        Label("Pair QR", systemImage: "qrcode")
+                        Label("My QR", systemImage: "qrcode")
                     }
                 }
+            }
+            .sheet(isPresented: $showingScannerSheet) {
+                QRScannerView()
+                    .environmentObject(appState)
             }
             .sheet(isPresented: $showingPairingSheet) {
                 QRPairingSheet()
@@ -59,19 +78,37 @@ struct MessagesView: View {
                 .foregroundStyle(.tint)
             Text("No Paired Friends Yet")
                 .font(.title3.weight(.semibold))
-            Text("Show your LinkUp QR code or paste a friend's linkup://pair URI to start messaging offline with up to 2 relays.")
+            Text("Scan a friend's LinkUp QR code or show yours to start messaging offline with up to 2 relays.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
 
-            Button {
-                showingPairingSheet = true
-            } label: {
-                Label("Pair Friend via QR", systemImage: "qrcode")
-                    .fontWeight(.semibold)
+            if let error = appState.errorMessage {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
             }
-            .buttonStyle(.borderedProminent)
+
+            HStack(spacing: 12) {
+                Button {
+                    showingScannerSheet = true
+                } label: {
+                    Label("Scan QR", systemImage: "qrcode.viewfinder")
+                        .fontWeight(.semibold)
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button {
+                    showingPairingSheet = true
+                } label: {
+                    Label("My QR", systemImage: "qrcode")
+                        .fontWeight(.semibold)
+                }
+                .buttonStyle(.bordered)
+            }
         }
         .padding()
     }
@@ -249,6 +286,7 @@ struct QRPairingSheet: View {
     @State private var uriInput: String = ""
     @State private var feedbackMessage: String?
     @State private var isFeedbackError: Bool = false
+    @State private var showingScanner: Bool = false
 
     private let ciContext = CIContext()
 
@@ -300,6 +338,13 @@ struct QRPairingSheet: View {
                 }
 
                 Section("Import Friend or Organizer URI") {
+                    Button {
+                        showingScanner = true
+                    } label: {
+                        Label("Scan QR Code with Camera", systemImage: "qrcode.viewfinder")
+                            .fontWeight(.semibold)
+                    }
+
                     TextField("linkup://pair?v=1&id=... or linkup://org?v=1&...", text: $uriInput, axis: .vertical)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -350,6 +395,10 @@ struct QRPairingSheet: View {
             }
             .onAppear {
                 nameInput = appState.displayName
+            }
+            .sheet(isPresented: $showingScanner) {
+                QRScannerView()
+                    .environmentObject(appState)
             }
         }
     }

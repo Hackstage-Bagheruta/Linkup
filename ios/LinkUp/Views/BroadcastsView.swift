@@ -3,23 +3,49 @@ import SwiftUI
 struct BroadcastsView: View {
     @EnvironmentObject private var appState: AppState
     @State private var showingKeySheet = false
+    @State private var showingScannerSheet = false
 
     var body: some View {
         NavigationStack {
             List {
+                if let banner = appState.statusBanner {
+                    Section {
+                        Label(banner, systemImage: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    }
+                }
+                if let error = appState.errorMessage {
+                    Section {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+
                 stagesSection
                 alertsSection
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Stages & Alerts")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showingScannerSheet = true
+                    } label: {
+                        Label("Scan QR", systemImage: "qrcode.viewfinder")
+                    }
+
                     Button {
                         showingKeySheet = true
                     } label: {
                         Label("Org Key", systemImage: "key.fill")
                     }
                 }
+            }
+            .sheet(isPresented: $showingScannerSheet) {
+                QRScannerView()
+                    .environmentObject(appState)
             }
             .sheet(isPresented: $showingKeySheet) {
                 QRPairingSheet()
