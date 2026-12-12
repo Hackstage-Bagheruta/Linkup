@@ -88,6 +88,8 @@ final class AppState: ObservableObject {
     // Transient UI Feedback & Event Logging
     @Published var statusBanner: String?
     @Published var errorMessage: String?
+    @Published var hasStaleBondWarning: Bool = false
+    @Published var staleBondPeerIds: Set<Data> = []
     @Published var logByteCount: Int = 0
     @Published var logEventCount: Int = 0
 
@@ -223,6 +225,17 @@ final class AppState: ObservableObject {
             default:
                 self.bleStatusText = "Bluetooth Starting…"
             }
+        }
+        .store(in: &cancellables)
+
+        Publishers.CombineLatest(
+            bleManager.$hasStaleBondError,
+            bleManager.$staleBondPeerIds
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] hasError, peerIds in
+            self?.hasStaleBondWarning = hasError
+            self?.staleBondPeerIds = peerIds
         }
         .store(in: &cancellables)
 
@@ -457,7 +470,9 @@ final class AppState: ObservableObject {
         )
         messages.append(outgoing)
         recordInteraction(with: friend.id)
-        bleManager.notifyNewEligibleFrame(for: friend.id)
+        // RC-3: nudge all known peers (including nearby relays) so a stale-bonded or
+        // out-of-range direct peer never stalls 1-hop store-and-forward delivery.
+        bleManager.notifyNewEligibleFrame(for: nil)
         return true
     }
 

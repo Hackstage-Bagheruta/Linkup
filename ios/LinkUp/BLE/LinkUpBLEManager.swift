@@ -57,6 +57,8 @@ public final class LinkUpBLEManager: NSObject,
     public static let peerCooldownSeconds: TimeInterval = 10.0
     public static let unknownPeerRetryBackoffSeconds: TimeInterval = 5.0
     public static let pairingErrorBackoffSeconds: TimeInterval = 60.0
+    public static let connectWatchdogSeconds: TimeInterval = 10.0
+    public static let postDisconnectRedrainDelaySeconds: TimeInterval = 0.25
     public static let maxFrameBytes: Int = 512
     public static let minWriteSizeBytes: Int = 20
 
@@ -68,6 +70,8 @@ public final class LinkUpBLEManager: NSObject,
     @Published public private(set) var isAdvertising: Bool = false
     @Published public private(set) var connectedPeerCount: Int = 0
     @Published public private(set) var knownPeers: [Data: PeerIdentity] = [:]
+    @Published public private(set) var hasStaleBondError: Bool = false
+    @Published public private(set) var staleBondPeerIds: Set<Data> = []
 
     // MARK: - Callbacks (wired by AppState / RelayEngine)
 
@@ -140,8 +144,22 @@ public final class LinkUpBLEManager: NSObject,
     private var lastAttemptByUnknownPeripheralId: [UUID: Date] = [:]
     /// Extended 60 s backoff for peripherals failing with `CBError.Code.peerRemovedPairingInformation` (code 14).
     private var pairingErrorBackoffUntilByPeripheralId: [UUID: Date] = [:]
+    /// Peripherals currently flagged with a stale OS Bluetooth bond (`CBError 14`).
+    private var staleBondPeripheralIds: Set<UUID> = []
+    /// Known `user_id` associated with each stale-bonded peripheral (when identified).
+    private var staleBondPeerIdsByPeripheralId: [UUID: Data] = [:]
+    /// Per-peripheral connect watchdog timers (`bleQueue`-only; prevents permanent `activeSessions` leaks).
+    private var connectWatchdogsByPeripheralId: [UUID: DispatchWorkItem] = [:]
+    /// Coalesces one-shot post-disconnect re-drain triggers per `user_id` (`bleQueue`-only).
+    private var scheduledRedrainUserIds: Set<Data> = []
     /// Per-peripheral throttle timestamp for `peer_seen` LOG-v1 events (max 1 Hz per peer).
     private var lastPeerSeenLogByPeripheralId: [UUID: Date] = [:]
+
+    // Injectable timing & transport hooks for deterministic XCTests (`bleQueue`-only, nil in production).
+    internal var connectWatchdogTimeoutSeconds: TimeInterval = LinkUpBLEManager.connectWatchdogSeconds
+    internal var postDisconnectRedrainDelay: TimeInterval = LinkUpBLEManager.postDisconnectRedrainDelaySeconds
+    internal var testConnectOverride: ((_ peripheralId: UUID, _ peerId: Data?) -> Void)?
+    internal var testCancelConnectOverride: ((_ peripheralId: UUID) -> Void)?
 
     // MARK: - Session Types
 
@@ -156,7 +174,8 @@ public final class LinkUpBLEManager: NSObject,
     }
 
     private final class OutboundSession {
-        let peripheral: CBPeripheral
+        let peripheralId: UUID
+        let peripheral: CBPeripheral?
         var identity: PeerIdentity?
         var identityCharacteristic: CBCharacteristic?
         var inboxCharacteristic: CBCharacteristic?
@@ -165,9 +184,14 @@ public final class LinkUpBLEManager: NSObject,
         var isWriting: Bool = false
         var loggedConnect: Bool = false
 
-        init(peripheral: CBPeripheral, identity: PeerIdentity?) {
+        init(peripheralId: UUID, peripheral: CBPeripheral?, identity: PeerIdentity?) {
+            self.peripheralId = peripheralId
             self.peripheral = peripheral
             self.identity = identity
+        }
+
+        convenience init(peripheral: CBPeripheral, identity: PeerIdentity?) {
+            self.init(peripheralId: peripheral.identifier, peripheral: peripheral, identity: identity)
         }
     }
 
@@ -216,8 +240,15 @@ public final class LinkUpBLEManager: NSObject,
             if self.centralManager.isScanning {
                 self.centralManager.stopScan()
             }
+            for workItem in self.connectWatchdogsByPeripheralId.values {
+                workItem.cancel()
+            }
+            self.connectWatchdogsByPeripheralId.removeAll()
+            self.scheduledRedrainUserIds.removeAll()
             for session in self.activeSessions.values {
-                self.centralManager.cancelPeripheralConnection(session.peripheral)
+                if let peripheral = session.peripheral {
+                    self.centralManager.cancelPeripheralConnection(peripheral)
+                }
             }
             self.activeSessions.removeAll()
             self.publishState(isScanning: false, isAdvertising: false, connectedCount: 0)
@@ -273,7 +304,10 @@ public final class LinkUpBLEManager: NSObject,
     /// Triggers a pass over known peers to deliver any eligible frames.
     public func triggerTransferCheck() {
         bleQueue.async { [weak self] in
-            guard let self, self.isRunning, self.centralManager.state == .poweredOn else { return }
+            guard let self,
+                  self.isRunning,
+                  (self.testConnectOverride != nil || self.centralManager.state == .poweredOn)
+            else { return }
             for userId in self.latestPeripheralIdByUserId.keys {
                 self.tryConnectKnownPeerIfNeeded(userId: userId)
             }
@@ -435,6 +469,11 @@ public final class LinkUpBLEManager: NSObject,
         if state == .poweredOn {
             ensureCentralScanning()
         } else {
+            for workItem in connectWatchdogsByPeripheralId.values {
+                workItem.cancel()
+            }
+            connectWatchdogsByPeripheralId.removeAll()
+            scheduledRedrainUserIds.removeAll()
             activeSessions.removeAll()
             publishState(isScanning: false, connectedCount: 0)
         }
@@ -489,6 +528,7 @@ public final class LinkUpBLEManager: NSObject,
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         let peripheralId = peripheral.identifier
+        cancelConnectWatchdog(for: peripheralId)
         clearStaleBondBackoff(for: peripheralId)
         guard let session = activeSessions[peripheralId] else {
             central.cancelPeripheralConnection(peripheral)
@@ -498,8 +538,8 @@ public final class LinkUpBLEManager: NSObject,
         log("Connected to peripheral \(peripheralId.uuidString.prefix(8))")
         publishState(connectedCount: activeSessions.count)
 
-        session.peripheral.delegate = self
-        session.peripheral.discoverServices([BLEConstants.serviceUUID])
+        session.peripheral?.delegate = self
+        session.peripheral?.discoverServices([BLEConstants.serviceUUID])
     }
 
     public func centralManager(
@@ -508,22 +548,7 @@ public final class LinkUpBLEManager: NSObject,
         error: Error?
     ) {
         let peripheralId = peripheral.identifier
-        let session = activeSessions.removeValue(forKey: peripheralId)
-        if let userId = session?.identity?.userId {
-            lastDisconnectByUserId[userId] = Date()
-        } else {
-            lastAttemptByUnknownPeripheralId[peripheralId] = Date()
-        }
-        publishState(connectedCount: activeSessions.count)
-        let isStaleBond = handleDisconnectError(
-            for: peripheralId,
-            peerId: session?.identity?.userId,
-            error: error,
-            defaultReason: "connect_failed"
-        )
-        if !isStaleBond {
-            log("Failed to connect to \(peripheralId.uuidString.prefix(8)): \(error?.localizedDescription ?? "unknown")")
-        }
+        handleFailedOutboundConnect(for: peripheralId, error: error)
     }
 
     public func centralManager(
@@ -532,8 +557,14 @@ public final class LinkUpBLEManager: NSObject,
         error: Error?
     ) {
         let peripheralId = peripheral.identifier
+        handleOutboundDisconnect(for: peripheralId, error: error)
+    }
+
+    internal func handleFailedOutboundConnect(for peripheralId: UUID, error: Error?) {
+        cancelConnectWatchdog(for: peripheralId)
         let session = activeSessions.removeValue(forKey: peripheralId)
-        if let userId = session?.identity?.userId {
+        let userId = session?.identity?.userId
+        if let userId {
             lastDisconnectByUserId[userId] = Date()
         } else {
             lastAttemptByUnknownPeripheralId[peripheralId] = Date()
@@ -541,12 +572,36 @@ public final class LinkUpBLEManager: NSObject,
         publishState(connectedCount: activeSessions.count)
         let isStaleBond = handleDisconnectError(
             for: peripheralId,
-            peerId: session?.identity?.userId,
+            peerId: userId,
+            error: error,
+            defaultReason: "connect_failed"
+        )
+        if !isStaleBond {
+            log("Failed to connect to \(peripheralId.uuidString.prefix(8)): \(error?.localizedDescription ?? "unknown")")
+        }
+    }
+
+    internal func handleOutboundDisconnect(for peripheralId: UUID, error: Error?) {
+        cancelConnectWatchdog(for: peripheralId)
+        let session = activeSessions.removeValue(forKey: peripheralId)
+        let userId = session?.identity?.userId
+        if let userId {
+            lastDisconnectByUserId[userId] = Date()
+        } else {
+            lastAttemptByUnknownPeripheralId[peripheralId] = Date()
+        }
+        publishState(connectedCount: activeSessions.count)
+        let isStaleBond = handleDisconnectError(
+            for: peripheralId,
+            peerId: userId,
             error: error,
             defaultReason: "normal"
         )
         if !isStaleBond {
             log("Disconnected from \(peripheralId.uuidString.prefix(8))\(error.map { " (\($0.localizedDescription))" } ?? "")")
+            if let userId, shouldRedrainAfterDisconnect(userId: userId) {
+                schedulePostDisconnectRedrain(for: userId)
+            }
         }
     }
 
@@ -742,15 +797,19 @@ public final class LinkUpBLEManager: NSObject,
 
         let session = OutboundSession(peripheral: peripheral, identity: nil)
         activeSessions[peripheralId] = session
+        scheduleConnectWatchdog(for: peripheralId)
         centralManager.connect(peripheral, options: nil)
     }
 
     private func tryConnectKnownPeerIfNeeded(userId: Data) {
         guard isRunning,
-              centralManager.state == .poweredOn,
-              let peripheralId = latestPeripheralIdByUserId[userId],
-              let peripheral = peripheralsById[peripheralId]
+              (testConnectOverride != nil || centralManager.state == .poweredOn),
+              let peripheralId = latestPeripheralIdByUserId[userId]
         else {
+            return
+        }
+        let peripheral = peripheralsById[peripheralId]
+        guard testConnectOverride != nil || peripheral != nil else {
             return
         }
 
@@ -785,13 +844,127 @@ public final class LinkUpBLEManager: NSObject,
             return
         }
 
-        cooldownBypassUserIds.remove(userId)
-        lastSeenEligibleMsgIdsByUserId[userId] = eligibleIds
-
+        // RC-3: Do NOT consume `cooldownBypassUserIds` or overwrite `lastSeenEligibleMsgIdsByUserId`
+        // until the connection actually succeeds (`startOutboundTransferOrDisconnect`), so a transient
+        // connect failure never traps new outbound frames behind a 10 s cooldown.
         let identity = identityByPeripheralId[peripheralId]
-        let session = OutboundSession(peripheral: peripheral, identity: identity)
+        let session = OutboundSession(peripheralId: peripheralId, peripheral: peripheral, identity: identity)
         activeSessions[peripheralId] = session
-        centralManager.connect(peripheral, options: nil)
+        scheduleConnectWatchdog(for: peripheralId)
+        if let testConnectOverride {
+            testConnectOverride(peripheralId, userId)
+        } else if let peripheral {
+            centralManager.connect(peripheral, options: nil)
+        }
+    }
+
+    // MARK: - Connect Watchdog & Post-Disconnect Re-Drain (LOW-4 RC-2, RC-3)
+
+    private func scheduleConnectWatchdog(for peripheralId: UUID) {
+        cancelConnectWatchdog(for: peripheralId)
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.handleConnectWatchdogTimeout(for: peripheralId)
+        }
+        connectWatchdogsByPeripheralId[peripheralId] = workItem
+        bleQueue.asyncAfter(deadline: .now() + connectWatchdogTimeoutSeconds, execute: workItem)
+    }
+
+    internal func cancelConnectWatchdog(for peripheralId: UUID) {
+        connectWatchdogsByPeripheralId.removeValue(forKey: peripheralId)?.cancel()
+    }
+
+    internal func handleConnectWatchdogTimeout(for peripheralId: UUID) {
+        connectWatchdogsByPeripheralId.removeValue(forKey: peripheralId)
+        guard let session = activeSessions.removeValue(forKey: peripheralId) else {
+            return
+        }
+        let peerId = session.identity?.userId
+        if let peripheral = session.peripheral {
+            centralManager.cancelPeripheralConnection(peripheral)
+        }
+        testCancelConnectOverride?(peripheralId)
+
+        if let peerId {
+            lastDisconnectByUserId[peerId] = Date()
+        } else {
+            lastAttemptByUnknownPeripheralId[peripheralId] = Date()
+        }
+        publishState(connectedCount: activeSessions.count)
+        eventLogger?.logGattDisconnect(peerId: peerId, reason: "connect_timeout")
+        log("Connect watchdog timed out for \(peripheralId.uuidString.prefix(8)) after \(connectWatchdogTimeoutSeconds)s; slot freed")
+    }
+
+    private func shouldRedrainAfterDisconnect(userId: Data) -> Bool {
+        guard isRunning, (testConnectOverride != nil || centralManager.state == .poweredOn) else {
+            return false
+        }
+        guard let peripheralId = latestPeripheralIdByUserId[userId],
+              !isInStaleBondBackoff(peripheralId: peripheralId)
+        else {
+            return false
+        }
+        let eligibleFrames = eligibleFramesProvider?(userId) ?? []
+        guard !eligibleFrames.isEmpty else {
+            return false
+        }
+        if cooldownBypassUserIds.contains(userId) {
+            return true
+        }
+        let eligibleIds = Set(eligibleFrames.map(\.msgId))
+        let previousIds = lastSeenEligibleMsgIdsByUserId[userId] ?? []
+        return !eligibleIds.isSubset(of: previousIds)
+    }
+
+    private func schedulePostDisconnectRedrain(for userId: Data) {
+        guard !scheduledRedrainUserIds.contains(userId) else { return }
+        scheduledRedrainUserIds.insert(userId)
+        bleQueue.asyncAfter(deadline: .now() + postDisconnectRedrainDelay) { [weak self] in
+            guard let self else { return }
+            self.scheduledRedrainUserIds.remove(userId)
+            self.tryConnectKnownPeerIfNeeded(userId: userId)
+        }
+    }
+
+    // MARK: - Testing Seams (bleQueue-serialized, internal only)
+
+    internal func registerKnownPeerForTesting(peripheralId: UUID, identity: PeerIdentity) {
+        bleQueue.sync {
+            self.isRunning = true
+            self.identityByPeripheralId[peripheralId] = identity
+            self.latestPeripheralIdByUserId[identity.userId] = peripheralId
+        }
+    }
+
+    internal func simulateConnectedAndTransferredForTesting(peripheralId: UUID, userId: Data, eligibleMsgIds: Set<Data>) {
+        bleQueue.sync {
+            self.cancelConnectWatchdog(for: peripheralId)
+            self.cooldownBypassUserIds.remove(userId)
+            self.lastSeenEligibleMsgIdsByUserId[userId] = eligibleMsgIds
+        }
+    }
+
+    internal func activeSessionCountForTesting() -> Int {
+        bleQueue.sync { self.activeSessions.count }
+    }
+
+    internal func hasCooldownBypassForTesting(userId: Data) -> Bool {
+        bleQueue.sync { self.cooldownBypassUserIds.contains(userId) }
+    }
+
+    internal func triggerDisconnectForTesting(peripheralId: UUID, error: Error? = nil) {
+        bleQueue.sync {
+            self.handleOutboundDisconnect(for: peripheralId, error: error)
+        }
+    }
+
+    internal func triggerFailToConnectForTesting(peripheralId: UUID, error: Error? = nil) {
+        bleQueue.sync {
+            self.handleFailedOutboundConnect(for: peripheralId, error: error)
+        }
+    }
+
+    internal func flushBleQueueForTesting() {
+        bleQueue.sync {}
     }
 
     // MARK: - Stale OS Bluetooth Bond Backoff Helpers (CBError 14)
@@ -818,6 +991,18 @@ public final class LinkUpBLEManager: NSObject,
     /// Clears any active stale-bond backoff for `peripheralId` (invoked on successful `didConnect`).
     internal func clearStaleBondBackoff(for peripheralId: UUID) {
         pairingErrorBackoffUntilByPeripheralId.removeValue(forKey: peripheralId)
+        staleBondPeripheralIds.remove(peripheralId)
+        staleBondPeerIdsByPeripheralId.removeValue(forKey: peripheralId)
+        publishStaleBondState()
+    }
+
+    private func publishStaleBondState() {
+        let hasError = !staleBondPeripheralIds.isEmpty
+        let peerIds = Set(staleBondPeerIdsByPeripheralId.values)
+        DispatchQueue.main.async { [weak self] in
+            self?.hasStaleBondError = hasError
+            self?.staleBondPeerIds = peerIds
+        }
     }
 
     /// Processes a connect failure or disconnect error, applying the 60 s backoff and logging
@@ -833,6 +1018,11 @@ public final class LinkUpBLEManager: NSObject,
         if Self.isStaleBondError(error) {
             pairingErrorBackoffUntilByPeripheralId[peripheralId] =
                 now.addingTimeInterval(Self.pairingErrorBackoffSeconds)
+            staleBondPeripheralIds.insert(peripheralId)
+            if let peerId {
+                staleBondPeerIdsByPeripheralId[peripheralId] = peerId
+            }
+            publishStaleBondState()
             eventLogger?.logGattDisconnect(peerId: peerId, reason: "stale_bond")
             log(
                 "Stale OS Bluetooth bond on \(peripheralId.uuidString.prefix(8)) (CBError 14); "
@@ -850,18 +1040,22 @@ public final class LinkUpBLEManager: NSObject,
 
     private func startOutboundTransferOrDisconnect(for session: OutboundSession) {
         guard let identity = session.identity,
-              session.inboxCharacteristic != nil
+              session.inboxCharacteristic != nil,
+              let peripheral = session.peripheral
         else {
-            disconnect(session.peripheral)
+            if let peripheral = session.peripheral {
+                disconnect(peripheral)
+            }
             return
         }
 
         let eligibleFrames = eligibleFramesProvider?(identity.userId) ?? []
+        cooldownBypassUserIds.remove(identity.userId)
         lastSeenEligibleMsgIdsByUserId[identity.userId] = Set(eligibleFrames.map(\.msgId))
 
         // SPEC.md §3.3: disconnect immediately once 0 eligible frames remain.
         guard !eligibleFrames.isEmpty else {
-            disconnect(session.peripheral)
+            disconnect(peripheral)
             return
         }
 
@@ -910,7 +1104,7 @@ public final class LinkUpBLEManager: NSObject,
         }
 
         guard !tasks.isEmpty else {
-            disconnect(session.peripheral)
+            disconnect(peripheral)
             return
         }
 
@@ -920,17 +1114,20 @@ public final class LinkUpBLEManager: NSObject,
     }
 
     private func writeNextChunk(for session: OutboundSession) {
-        guard let inboxChar = session.inboxCharacteristic,
+        guard let peripheral = session.peripheral,
+              let inboxChar = session.inboxCharacteristic,
               let currentTask = session.pendingFrames.first,
               currentTask.nextChunkIndex < currentTask.chunks.count
         else {
-            disconnect(session.peripheral)
+            if let peripheral = session.peripheral {
+                disconnect(peripheral)
+            }
             return
         }
 
         let chunk = currentTask.chunks[currentTask.nextChunkIndex]
         // SPEC.md §3.3: writes are sequential and `.withResponse`.
-        session.peripheral.writeValue(chunk, for: inboxChar, type: .withResponse)
+        peripheral.writeValue(chunk, for: inboxChar, type: .withResponse)
     }
 
     private func disconnect(_ peripheral: CBPeripheral) {

@@ -23,6 +23,17 @@ struct MessagesView: View {
                             }
                         }
 
+                        if appState.hasStaleBondWarning {
+                            Section {
+                                Label(
+                                    "Bluetooth pairing reset needed — forget this device in Settings → Bluetooth so replies can send.",
+                                    systemImage: "exclamationmark.triangle.fill"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                            }
+                        }
+
                         if let error = appState.errorMessage {
                             Section {
                                 Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -170,6 +181,21 @@ private struct FriendChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if appState.hasStaleBondWarning || appState.staleBondPeerIds.contains(friend.id) {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text("Forget this device in Settings → Bluetooth if messages stay queued.")
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.15))
+                Divider()
+            }
+
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 10) {
