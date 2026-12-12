@@ -228,6 +228,9 @@ final class AppState: ObservableObject {
     let calibrationLog = CalibrationLogFile()
     #endif
     private var crowdRefreshTimer: Timer?
+    /// TE-1 / LOG-v1 relay counters: `relay_stats` every 60 s while the transport runs.
+    private var relayStatsTimer: Timer?
+    static let relayStatsIntervalSec: TimeInterval = 60
     private var lastCrowdTick: Date?
     private var lastCrowdWidgetReload: Date = .distantPast
     private var stageCrowdAggregator = StageCrowdAggregator()
@@ -602,6 +605,7 @@ final class AppState: ObservableObject {
         headingMonitor.start()
         refreshAnnouncementNotificationStatus()
         startCrowdRefresh()
+        startRelayStats()
     }
 
     func stop() {
@@ -611,6 +615,8 @@ final class AppState: ObservableObject {
         headingMonitor.stop()
         crowdRefreshTimer?.invalidate()
         crowdRefreshTimer = nil
+        relayStatsTimer?.invalidate()
+        relayStatsTimer = nil
         lastCrowdTick = nil
     }
 
@@ -736,6 +742,11 @@ final class AppState: ObservableObject {
         }
 
         let engine = self.relayEngine
+        // TE-1 local relay policy: baseline unless `linkup.te1RelayPolicy.v1` is set (no wire change).
+        let relayPolicy = RelayPolicy.fromDefaults(userDefaults)
+        engine.setRelayPolicy(relayPolicy)
+        bleManager.setRelayPolicy(relayPolicy)
+
         bleManager.eligibleFramesProvider = { peerUserId in
             let now = UInt64(Date().timeIntervalSince1970)
             return engine.eligibleFrames(for: peerUserId, now: now).compactMap { frame in
@@ -750,6 +761,14 @@ final class AppState: ObservableObject {
                     dstId: frame.dstId
                 )
             }
+        }
+
+        bleManager.txDoneDetailProvider = { msgId, _ in
+            engine.txDoneDetail(msgId: msgId, now: UInt64(Date().timeIntervalSince1970))
+        }
+
+        bleManager.onLinkUpDensityChanged = { density in
+            engine.setLocalDensity(density)
         }
 
         bleManager.onFrameDeliveredToPeer = { [weak self] msgId, peerUserId in
@@ -915,6 +934,42 @@ final class AppState: ObservableObject {
     /// Longest gap credited as scanning per tick, so time spent suspended is never counted.
     private static let maxCreditedScanGapSec: TimeInterval = 5
     private static let crowdWidgetReloadMinIntervalSec: TimeInterval = 60
+
+    private func startRelayStats() {
+        relayStatsTimer?.invalidate()
+        relayStatsTimer = Timer.scheduledTimer(withTimeInterval: Self.relayStatsIntervalSec, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.logRelayStats()
+            }
+        }
+    }
+
+    /// Writes one LOG-v1 `relay_stats` record (cumulative counters, TE-0 addendum).
+    func logRelayStats() {
+        eventLogger.logRelayStats(Self.relayStatsDetail(
+            engine: relayEngine.statsSnapshot(),
+            transport: bleManager.relayTransportCountersSnapshot()
+        ))
+    }
+
+    static func relayStatsDetail(engine: RelayEngineStats, transport: RelayTransportCounters) -> [String: LogDetailValue] {
+        [
+            "policy": .string(engine.policy),
+            "tx_frames": .int(transport.txFrames),
+            "rx_frames": .int(engine.rxFrames),
+            "rx_dup": .int(engine.rxDup),
+            "connects": .int(transport.connects),
+            "identity_connects": .int(transport.identityConnects),
+            "connect_failures": .int(transport.connectFailures),
+            "queue_len": .int(engine.queueLen),
+            "evicted_own": .int(engine.evictedOwn),
+            "evicted_relayed": .int(engine.evictedRelayed),
+            "policy_dropped": .int(engine.policyDropped),
+            "policy_refused": .int(engine.policyRefused),
+            "receipt_purges": .int(engine.receiptPurges),
+            "density": .int(transport.density),
+        ]
+    }
 
     private func startCrowdRefresh() {
         crowdRefreshTimer?.invalidate()

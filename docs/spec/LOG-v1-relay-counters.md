@@ -1,6 +1,10 @@
 # LOG-v1 addendum: relay counters (TE-0)
 
-**Status:** spec only. Platform logging lands with TE-1 (iOS `cc0aa6fc`, Android `5f32076a`).
+**Status:**
+- iOS: implemented in TE-1 (`cc0aa6fc`).
+- Android: `5f32076a`.
+- iOS extras in `relay_stats`: `policy_dropped`, `policy_refused`, `receipt_purges`.
+- iOS keeps the existing `receipt_rx.acked_msg_id` key and also writes `ack_msg_id`.
 **Purpose:** measure in the field what `core/relay/sim.mjs` estimates, so the TE-1 relay policy defaults can be checked on real phones. Source: `docs/research/transport-efficiency.md` rec. 0.
 
 ## Compatibility rules
@@ -59,7 +63,7 @@ Written every 60 s while the transport runs. All values are cumulative since tra
 | `queue_len` | int | Current outbound queue length. |
 | `evicted_own` | int | Own frames evicted because the queue was full. |
 | `evicted_relayed` | int | Relayed frames evicted because the queue was full. |
-| `density` | int | Current HLL "nearby" device estimate used by the policy. |
+| `density` | int | Density input used by the policy: distinct LinkUp peripherals advertising nearby in the last 60 s. It is not the HLL count of all BLE devices, which also includes watches and earbuds. This matches the simulator's "neighbours". |
 
 ## Mapping to simulator metrics
 
