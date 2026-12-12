@@ -83,7 +83,7 @@ struct LinkUpWidgetEntryView: View {
                     if let queue = primary.queueMin {
                         Label("\(queue)m", systemImage: "clock")
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(CrowdScale.color(forQueueMinutes: queue))
                     }
                     Spacer()
                     if let crowd = primary.crowd {
@@ -142,7 +142,7 @@ struct LinkUpWidgetEntryView: View {
                             if let queue = stage.queueMin {
                                 Text("\(queue)m queue")
                                     .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(queue >= 15 ? .orange : .secondary)
+                                    .foregroundStyle(CrowdScale.color(forQueueMinutes: queue))
                             }
                             if let crowd = stage.crowd {
                                 crowdDots(level: crowd)
@@ -159,15 +159,9 @@ struct LinkUpWidgetEntryView: View {
     }
 
     private func crowdDots(level: Int) -> some View {
-        let clamped = min(max(level, 0), 4)
-        let color: Color = {
-            switch clamped {
-            case 0, 1: return .green
-            case 2: return .yellow
-            case 3: return .orange
-            default: return .red
-            }
-        }()
+        // CROWD-COLORS: same scale as the app's stage cards (CrowdScale, tokens crowd0..4).
+        let clamped = CrowdScale.clampedLevel(level)
+        let color = CrowdScale.color(forLevel: clamped)
         return HStack(spacing: 2) {
             ForEach(0..<4, id: \.self) { idx in
                 Circle()

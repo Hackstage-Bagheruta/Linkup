@@ -142,9 +142,15 @@ struct AnnouncementsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .glassCard()
+                .luFeatured()
             } else {
-                ForEach(appState.organizerAlerts) { alert in
-                    announcementCard(alert)
+                // REDESIGN-3: the newest announcement is this screen's one featured (pink-tinted) card.
+                ForEach(Array(appState.organizerAlerts.enumerated()), id: \.element.id) { index, alert in
+                    if index == 0 {
+                        announcementCard(alert).luFeatured()
+                    } else {
+                        announcementCard(alert)
+                    }
                 }
             }
         }
@@ -181,12 +187,6 @@ struct AnnouncementsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard()
-        .overlay(alignment: .leading) {
-            Capsule()
-                .fill(LUColor.alert)
-                .frame(width: 3)
-                .padding(.vertical, 18)
-        }
     }
 }
 

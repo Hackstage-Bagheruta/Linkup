@@ -43,19 +43,36 @@ enum LUColor {
     /// `alertSoft` coral @ 16% — chip backgrounds behind coral text.
     static let alertSoft = Color(lu: 0xFF6A60).opacity(0.16)
 
-    // REDESIGN-2: second brand colour (see docs/design/tokens.md §1b).
-    /// `violet` #E24CF8 — friends, conversations, pairing/QR, unread badges. Text on it is black (6.6:1).
+    // REDESIGN-3: pink secondary accent in small doses on every screen (tokens.md rule 2, §1b).
+    /// `violet` (pink) #E24CF8 — people & special: friend initials/ring, radar friends, Delivered ✓✓,
+    /// QR corners, unread badges. Text on it is black (6.6:1). Never a whole screen or a primary button.
     static let violet = Color(lu: 0xE24CF8)
-    /// `violetSoft` violet @ 16% — chip / own-bubble backgrounds behind violet or white text.
+    /// `violetSoft` pink @ 16% — chip / avatar backgrounds behind pink text.
     static let violetSoft = Color(lu: 0xE24CF8).opacity(0.16)
-    /// `violetGlow` #DF0BF6 — only for soft radial glows behind headers and cards (≤ 12% alpha).
+    /// `violetGlow` #DF0BF6 — featured-card tint (7%) and the one soft glow per screen (≤ 8%).
     static let violetGlow = Color(lu: 0xDF0BF6)
+
+    /// REDESIGN-3: one active colour for every tab (green pill, black icon/label).
+    static let tabActive = accent
+    static let onTabActive = onAccent
+    /// Max alpha of the single decorative glow allowed per screen.
+    static let maxGlowOpacity: Double = 0.08
+    /// Tint of the one "featured" card a screen may have.
+    static let featuredTintOpacity: Double = 0.07
+
+    // CROWD-COLORS: data-scale tokens `crowd0..4` (tokens.md §1c). Never for buttons or brand.
+    static let crowd0 = CrowdScale.green
+    static let crowd1 = CrowdScale.green
+    static let crowd2 = CrowdScale.yellow
+    static let crowd3 = CrowdScale.orange
+    static let crowd4 = CrowdScale.red
 
     // UIKit mirrors for appearance proxies.
     static let uiBackground = UIColor(lu: 0x000000)
     static let uiSurface0 = UIColor(lu: 0x0C0D0C)
     static let uiAccent = UIColor(lu: 0x00FF00)
     static let uiViolet = UIColor(lu: 0xE24CF8)
+    static let uiOnAccent = UIColor(lu: 0x000000)
     static let uiTextTertiary = UIColor.white.withAlphaComponent(0.46)
 }
 
@@ -138,15 +155,18 @@ private struct GlassCardModifier: ViewModifier {
 struct LUPillButtonStyle: ButtonStyle {
     var primary: Bool
     var compact: Bool = false
+    /// Fill of a primary pill: `accent` (default) or `violet` on people screens. The label is always black.
+    var fill: Color = LUColor.accent
 
     func makeBody(configuration: Configuration) -> some View {
-        PillBody(configuration: configuration, primary: primary, compact: compact)
+        PillBody(configuration: configuration, primary: primary, compact: compact, fill: fill)
     }
 
     private struct PillBody: View {
         let configuration: ButtonStyleConfiguration
         let primary: Bool
         let compact: Bool
+        let fill: Color
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
@@ -157,7 +177,7 @@ struct LUPillButtonStyle: ButtonStyle {
                 .padding(.horizontal, compact ? 12 : 18)
                 .padding(.vertical, compact ? 6 : 10)
                 .foregroundStyle(primary ? LUColor.onAccent : LUColor.textPrimary)
-                .background(Capsule().fill(primary ? LUColor.accent : LUColor.glassFill))
+                .background(Capsule().fill(primary ? fill : LUColor.glassFill))
                 .overlay(Capsule().strokeBorder(primary ? Color.clear : LUColor.glassStroke, lineWidth: 1))
                 .contentShape(Capsule())
                 .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
@@ -192,6 +212,34 @@ extension View {
         buttonStyle(LUPillButtonStyle(primary: primary, compact: compact))
     }
 
+    /// REDESIGN-3: the ONE soft radial glow a screen may have (≤ 8%), pink or green by context.
+    func luGlow(_ color: Color = LUColor.violetGlow) -> some View {
+        background(alignment: .top) {
+            RadialGradient(
+                colors: [color.opacity(LUColor.maxGlowOpacity), color.opacity(0)],
+                center: .top,
+                startRadius: 0,
+                endRadius: 360
+            )
+            .frame(height: 420)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// REDESIGN-3: the one "featured" card per screen: 7% pink tint + pink hairline on top of `glassCard`.
+    func luFeatured(cornerRadius: CGFloat = LURadius.card) -> some View {
+        background(
+            LUColor.violetGlow.opacity(LUColor.featuredTintOpacity),
+            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(LUColor.violet.opacity(0.35), lineWidth: 1)
+        )
+    }
+
     func luChip(tint: Color = LUColor.textPrimary, fill: Color = LUColor.glassFill) -> some View {
         modifier(ChipModifier(tint: tint, fill: fill))
     }
@@ -216,16 +264,18 @@ extension View {
 
 // MARK: - Heading with highlighted word
 
-/// UPPERCASE compressed heading where `highlight` is rendered in the accent colour.
+/// UPPERCASE compressed heading where `highlight` is rendered in the accent colour
+/// (or `violet` on people screens, `alert` for announcements — REDESIGN-2).
 struct LUHeading: View {
     let lead: String
     let highlight: String
     var trail: String = ""
     var font: Font = LUFont.heading
+    var highlightColor: Color = LUColor.accent
 
     var body: some View {
         (Text(lead.isEmpty ? "" : lead + " ").foregroundColor(LUColor.textPrimary)
-            + Text(highlight).foregroundColor(LUColor.accent)
+            + Text(highlight).foregroundColor(highlightColor)
             + Text(trail.isEmpty ? "" : " " + trail).foregroundColor(LUColor.textPrimary))
             .font(font)
             .textCase(.uppercase)
@@ -249,19 +299,23 @@ enum LUAppearance {
         UINavigationBar.appearance().tintColor = LUColor.uiAccent
 
         if #unavailable(iOS 26) {
-            // Pre-Liquid-Glass tab bar: near-black surface, green active item.
+            // Pre-Liquid-Glass tab bar: near-black surface, ONE active style for every tab (REDESIGN-3):
+            // green pill behind a black icon/label.
             let tab = UITabBarAppearance()
             tab.configureWithOpaqueBackground()
             tab.backgroundColor = LUColor.uiSurface0
+            tab.selectionIndicatorImage = Self.activeTabPill()
             for item in [tab.stackedLayoutAppearance, tab.inlineLayoutAppearance, tab.compactInlineLayoutAppearance] {
                 item.normal.iconColor = LUColor.uiTextTertiary
                 item.normal.titleTextAttributes = [.foregroundColor: LUColor.uiTextTertiary]
-                item.selected.iconColor = LUColor.uiAccent
-                item.selected.titleTextAttributes = [.foregroundColor: LUColor.uiAccent]
+                item.selected.iconColor = LUColor.uiOnAccent
+                item.selected.titleTextAttributes = [.foregroundColor: LUColor.uiOnAccent]
             }
             UITabBar.appearance().standardAppearance = tab
             UITabBar.appearance().scrollEdgeAppearance = tab
         }
+        // iOS 26 keeps the system Liquid Glass bar: it ignores `selectionIndicatorImage`, so the active item is the
+        // system glass pill with a green icon/label — still ONE active colour for every tab.
         UITabBar.appearance().tintColor = LUColor.uiAccent
         UITabBar.appearance().unselectedItemTintColor = LUColor.uiTextTertiary
 
@@ -269,5 +323,50 @@ enum LUAppearance {
         seg.selectedSegmentTintColor = LUColor.uiAccent
         seg.setTitleTextAttributes([.foregroundColor: UIColor.black, .font: inlineTitle], for: .selected)
         seg.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .normal)
+    }
+
+    /// Green capsule used as the pre-iOS 26 tab selection indicator (stretchable).
+    static func activeTabPill(size: CGSize = CGSize(width: 64, height: 44)) -> UIImage {
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            LUColor.uiAccent.setFill()
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4), cornerRadius: (size.height - 8) / 2).fill()
+        }
+        let cap = size.height / 2
+        return image.resizableImage(withCapInsets: UIEdgeInsets(top: cap, left: cap, bottom: cap, right: cap))
+    }
+}
+
+// MARK: - QR corner frame (REDESIGN-3: pink corners, not a full pink frame)
+
+/// Four L-shaped corner brackets around a QR code / scanner reticle.
+struct LUCornerBrackets: Shape {
+    var length: CGFloat = 28
+    var radius: CGFloat = 12
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let l = min(length, rect.width / 2, rect.height / 2)
+        let r = min(radius, l)
+        // Top-left
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY + l))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        p.addQuadCurve(to: CGPoint(x: rect.minX + r, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.minX + l, y: rect.minY))
+        // Top-right
+        p.move(to: CGPoint(x: rect.maxX - l, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + r), control: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + l))
+        // Bottom-right
+        p.move(to: CGPoint(x: rect.maxX, y: rect.maxY - l))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+        p.addQuadCurve(to: CGPoint(x: rect.maxX - r, y: rect.maxY), control: CGPoint(x: rect.maxX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.maxX - l, y: rect.maxY))
+        // Bottom-left
+        p.move(to: CGPoint(x: rect.minX + l, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+        p.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - r), control: CGPoint(x: rect.minX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - l))
+        return p
     }
 }

@@ -24,13 +24,13 @@ struct UsernameOnboardingView: View {
             VStack(alignment: .leading, spacing: 20) {
                 Image(systemName: "person.crop.circle.badge.plus")
                     .font(.system(size: 56))
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(LUColor.violet)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 24)
 
-                Text("Choose a username others will see")
-                    .font(.title2.weight(.semibold))
-                    .multilineTextAlignment(.leading)
+                // REDESIGN-3: white heading + one green word; pink stays on the person icon only.
+                LUHeading(lead: "Choose a", highlight: "username", trail: "others will see")
+                .multilineTextAlignment(.leading)
 
                 VStack(alignment: .leading, spacing: 6) {
                     TextField("Username", text: $nameInput)
@@ -46,16 +46,16 @@ struct UsernameOnboardingView: View {
                         if let errorText {
                             Text(errorText)
                                 .font(.caption)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(LUColor.alert)
                         } else if byteCount > UsernameValidator.maxBytes, case .success(let shortened) = validation {
                             Text("Will be shortened to “\(shortened)”")
                                 .font(.caption)
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(LUColor.alert)
                         }
                         Spacer()
                         Text("\(byteCount)/\(UsernameValidator.maxBytes) B")
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(byteCount > UsernameValidator.maxBytes ? .orange : .secondary)
+                            .foregroundStyle(byteCount > UsernameValidator.maxBytes ? LUColor.alert : LUColor.textSecondary)
                     }
                 }
 
@@ -64,20 +64,23 @@ struct UsernameOnboardingView: View {
                     systemImage: "info.circle"
                 )
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(LUColor.textSecondary)
 
                 Spacer()
 
+                // Green primary pill with a black label (was white on green, 1.37:1).
                 Button(action: save) {
                     Text("Continue")
-                        .fontWeight(.semibold)
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .pillButton(primary: true)
                 .disabled(!isValid)
             }
             .padding()
+            .background(LUColor.background.ignoresSafeArea())
+            .luGlow() // the one glow on this screen: pink, behind the person icon
+            .tint(LUColor.accent)
             .navigationTitle("Welcome to LinkUp")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear { fieldFocused = true }

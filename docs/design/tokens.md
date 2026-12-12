@@ -15,12 +15,27 @@ display type, glass cards, pill buttons. The app is and stays named **LinkUp**.
    copy text or font file from another website, festival or brand. The look was *inspired by*
    a festival website. Every asset is ours or comes from the platform (SF Symbols / Material Symbols,
    system fonts).
-2. **Three colours, each with a job (REDESIGN-2).** Green `accent` (#00FF00) = live / radar / BLE / primary
-   action. Violet `violet` (#E24CF8) = people: friends, conversations, pairing & QR, unread badges, own
-   message bubbles. Coral `alert` (#FF6A60) = announcements, urgent states (queue ≥ 15 min, crowd level 4
-   "Packed", BLE off/unsupported) and errors. Aim for no screen being more than ~60% one accent: the
-   radar stays green, Conversations leans violet, Stages & Alerts mixes green headings with coral alerts.
-   Don't add blue, yellow or orange.
+2. **Balanced palette on every screen (REDESIGN-3, replaces REDESIGN-2's per-tab colours).** No screen or
+   tab is "the green one" or "the pink one": every screen mixes the same accents in small doses.
+   - **60-30-10 per screen:** black/surfaces ~85–90%, green ~7–10%, pink ~2–4%, coral only when something
+     is urgent. Same on Radar, Conversations, Chat, Stages, Announcements, QR and onboarding.
+     `tools/color_coverage.py <screenshots>` estimates the mix and flags a screen with no pink, no green,
+     or pink above half of the accent pixels.
+   - **Green `accent` (#00FF00) = structure, primary action, live/now:** CTA buttons, active pill, the
+     tab bar's single active colour (green pill + black icon/label on every tab), "LIVE"/"NOW", the
+     highlighted heading word on ALL screens, radar sweep and rings, crowd 0–1.
+   - **Pink `violet` (#E24CF8) = people & special, small doses on ALL screens:** friend avatar ring/initials,
+     unread badge, "Delivered" ✓✓, paired/friend blips and "Me" on the radar, QR corner brackets, optionally
+     one pink word in a sub-heading, and at most ONE featured card per screen with a 7% pink tint
+     (`.luFeatured()`, e.g. the next stage or the newest announcement). Never a primary button, a whole
+     bubble or a whole screen.
+   - **Coral `alert` (#FF6A60) = urgency only:** unread-announcements megaphone/NEW badge, queue ≥ 15 min,
+     crowd "Packed", BLE off/unsupported, errors, "Not delivered".
+   - **Chat:** own bubble = `surface2` + 1pt hairline (green or pink, iOS uses green so pink stays on the
+     avatar and ✓✓); incoming = `surface1`.
+   - **Glow:** at most one subtle glow per screen (≤ 8%, `.luGlow()`), pink or green by context.
+   Don't add blue, yellow or orange. **Exception (CROWD-COLORS):** the data scale `crowd0..4` (§1c) may use
+   yellow, orange and red, only for crowd meters and queue times, never for buttons or brand.
 3. **Always force dark.** The UI is dark-only (`.preferredColorScheme(.dark)` on iOS, a dark-only
    `MaterialTheme` colour scheme on Android).
 4. **Text on accent is black.** Never put white text on `accent` (1.37:1 contrast, fails).
@@ -48,17 +63,33 @@ display type, glass cards, pill buttons. The app is and stays named **LinkUp**.
 | `alert` | `#FF6A60` | 100% | `alert` | `LUColor.Alert` = `Color(0xFFFF6A60)` | Errors, urgent queue, packed crowd, BLE off, organizer-alert rail |
 | `alertSoft` | `#FF6A60` | 16% | `alertSoft` | `LUColor.AlertSoft` = `Color(0x29FF6A60)` | Chip background behind coral text |
 
-### 1b. REDESIGN-2 additions
+### 1b. Pink secondary accent (REDESIGN-2 tokens, REDESIGN-3 usage)
 
 | Token | Hex | Alpha | iOS (`LUColor.`) | Android Compose name | Usage |
 |---|---|---:|---|---|---|
-| `violet` | `#E24CF8` | 100% | `violet` | `LUColor.Violet` = `Color(0xFFE24CF8)` | Conversations tab/active pill, friend avatars & names in lists, pairing/QR frame, unread badge, highlighted heading word on people screens |
-| `violetSoft` | `#E24CF8` | 16% | `violetSoft` | `LUColor.VioletSoft` = `Color(0x29E24CF8)` | Own chat bubble fill (white text), violet chip background |
-| `violetGlow` | `#DF0BF6` | ≤12% | `violetGlow` | `LUColor.VioletGlow` = `Color(0x1FDF0BF6)` | Radial glow at the top of people screens / behind the QR card (decorative only) |
+| `violet` | `#E24CF8` | 100% | `violet` | `LUColor.Violet` = `Color(0xFFE24CF8)` | Small doses on every screen (rule 2): friend avatar initial/ring, unread badge, Delivered ✓✓, radar friend blips and "Me", QR corner brackets, featured-card hairline |
+| `violetSoft` | `#E24CF8` | 16% | `violetSoft` | `LUColor.VioletSoft` = `Color(0x29E24CF8)` | Avatar / pink chip background behind pink text |
+| `violetGlow` | `#DF0BF6` | 7% / ≤8% | `violetGlow` | `LUColor.VioletGlow` = `Color(0x12DF0BF6)` (7%) | Featured-card tint (7%) and the one decorative glow per screen (≤ 8%) |
 
 Contrast (WCAG): black on violet 6.6:1 ✅ · violet on black 6.6:1 ✅ · violet on surface1 5.6:1 ✅ ·
 **white on violet 3.2:1 ❌ for body text** → text on a solid violet fill is black (`onAccent`).
 Gradient accent (decorative only, e.g. the radar link line, header underline): green → violet.
+
+### 1c. CROWD-COLORS data scale
+
+Crowd meter (organizer level 0–4) and queue times. All lit meter segments take the colour of the
+**current** level; unlit = `glassStroke`. The level word may use the colour; the rest of the label stays
+`textSecondary`. iOS: `CrowdScale` (shared with the widget) and `LUColor.crowd0..4`.
+
+| Token | Hex | Level / queue | Word | Android Compose name |
+|---|---|---|---|---|
+| `crowd0` | `#00FF00` | level 0 · queue < 5 min | Quiet | `LUColor.Crowd0` = `Color(0xFF00FF00)` |
+| `crowd1` | `#00FF00` | level 1 | Easy | `LUColor.Crowd1` = `Color(0xFF00FF00)` |
+| `crowd2` | `#FFE14D` | level 2 · queue 5–14 min | Busy | `LUColor.Crowd2` = `Color(0xFFFFE14D)` |
+| `crowd3` | `#FF9F1C` | level 3 · queue 15–29 min | Crowded | `LUColor.Crowd3` = `Color(0xFFFF9F1C)` |
+| `crowd4` | `#FF3B30` | level 4 · queue ≥ 30 min | Packed | `LUColor.Crowd4` = `Color(0xFFFF3B30)` |
+
+Queue chips use the colour as text on the same colour at 16% (`chip` style).
 
 Alpha → ARGB byte: 5% = `0x0D`, 9% = `0x17`, 16% = `0x29`, 46% = `0x75`, 66% = `0xA8`.
 
@@ -96,7 +127,7 @@ with the user's font size. Don't use fixed point sizes for text.
 | Glass card | fill `glassFill` + 1 pt `glassStroke` border, radius 22, padding 16 | `.glassCard()` | `Modifier.background(GlassFill, shape).border(1.dp, GlassStroke, shape)` |
 | Primary pill | `accent` fill, `onAccent` label, 18 × 10 padding (compact 12 × 6) | `.pillButton(primary: true)` | `Button(colors = ButtonDefaults.buttonColors(Accent, OnAccent), shape = CircleShape)` |
 | Secondary pill | `glassFill` + `glassStroke` border, white label | `.pillButton(primary: false)` | `OutlinedButton(border = BorderStroke(1.dp, GlassStroke))` |
-| Crowd meter | 4 capsule segments, 18 × 8, gap 4. Filled = `accent` (level 4 = `alert`), empty = `glassStroke` | `StageCardView.crowdMeter` | same |
+| Crowd meter | 4 capsule segments, 18 × 8, gap 4. Filled = `crowd<level>` (§1c), empty = `glassStroke` | `StageCardView.crowdMeter` | same |
 
 ## 4. Motion
 
@@ -133,21 +164,41 @@ The ratios below are WCAG 2.x relative-luminance contrast ratios, computed from 
 | `#FF6A60` | `#161816` | **6.36** | pass | pass |
 | `#FF6A60` | glass | **6.94** | pass | pass |
 | black | `#FF6A60` | **7.48** | pass | pass |
+| `#FF6A60` | `alertSoft` chip (16% over black) | **6.34** | pass | pass |
+| `#E24CF8` | `#000000` | **6.62** | pass | pass |
+| `#E24CF8` | `#161816` | **5.63** | pass | pass |
+| `#E24CF8` | glass | **6.14** | pass | pass |
+| `#E24CF8` | `violetSoft` chip (16% over black) | **5.71** | pass | pass |
+| `#E24CF8` | `violetSoft` over `#161816` (avatar) | **4.63** | pass | pass |
+| white | `surface2` own bubble (REDESIGN-3) | **17.32** | pass | pass |
+| `#E24CF8` | featured card (7% `#DF0BF6` over `#161816`) | **5.40** | pass | pass |
+| white | featured card (7% `#DF0BF6` over `#161816`) | **17.13** | pass | pass |
+| black | `#E24CF8` (violet pill label) | **6.62** | pass | pass |
 | ~~white~~ | ~~`#00FF00`~~ | 1.37 | **FAIL** | **FAIL** — never use |
+| `#FFE14D` (crowd2) | `#161816` | **13.71** | pass | pass |
+| `#FF9F1C` (crowd3) | `#161816` | **8.69** | pass | pass |
+| `#FF3B30` (crowd4) | `#161816` | **5.03** | pass | pass |
+| `#FF3B30` (crowd4) | 16% chip over black | **5.20** | pass | pass |
 | ~~white~~ | ~~`#FF6A60`~~ | 2.81 | **FAIL** | **FAIL** — never use |
+| ~~white~~ | ~~`#E24CF8`~~ | 3.17 | **FAIL** | large only — don't use for labels |
 
 `textTertiary` (46%) only just passes, so don't put it on anything lighter than `surface2`.
 
 ## 6. Platform notes
 
 - **iOS:** `LUAppearance.configure()` (called from `LinkUpApp.init`) sets the compressed/condensed
-  nav-bar title fonts, the green tab tint and the green segmented control. On iOS 26 the system Liquid Glass
-  tab bar is kept and only tinted. Before iOS 26 an opaque `surface0` tab bar is used. Nav-bar title
+  nav-bar title fonts and the green segmented control. REDESIGN-3: one active tab style for every tab
+  (`LUColor.tabActive` = `accent`, `onTabActive` = black), no per-tab tint. Before iOS 26 the opaque
+  `surface0` tab bar draws a green capsule (`LUAppearance.activeTabPill()`) behind a black icon/label.
+  On iOS 26 the system Liquid Glass tab bar is kept: it ignores `selectionIndicatorImage`, so the active
+  item is the system glass pill with a green icon/label. Primary buttons are always green
+  (`.pillButton(primary: true)`); `.luGlow()` is the one glow per screen and `.luFeatured()` the one
+  pink-tinted card. Nav-bar title
   fonts are computed at launch, so a Dynamic Type change takes effect on the next launch. All SwiftUI text uses text styles and
   scales live.
 - **Android:** use the *Compose name* column verbatim. Tab bar is a `NavigationBar` on `Surface0`
-  with `indicatorColor = AccentSoft`, `selectedIconColor/TextColor = Accent` and
-  `unselectedIconColor/TextColor = TextTertiary`.
+  with `unselectedIconColor/TextColor = TextTertiary`. REDESIGN-3 target (rule 2, same on every tab):
+  `indicatorColor = Accent`, `selectedIconColor/TextColor = OnAccent` (black).
 
 ## 7. Before/after references
 

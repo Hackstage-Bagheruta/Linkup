@@ -128,10 +128,11 @@ struct BroadcastsView: View {
             HStack(spacing: 12) {
                 Image(systemName: "megaphone.fill")
                     .font(.title3.weight(.bold))
+                    // REDESIGN-3: coral only while something is unread (urgency), green otherwise.
                     .foregroundStyle(appState.unreadAnnouncementsCount > 0 ? LUColor.alert : LUColor.accent)
                     .frame(width: 36, height: 36)
                     .background(
-                        (appState.unreadAnnouncementsCount > 0 ? LUColor.alertSoft : LUColor.accentSoft),
+                        appState.unreadAnnouncementsCount > 0 ? LUColor.alertSoft : LUColor.accentSoft,
                         in: Circle()
                     )
 
@@ -149,7 +150,7 @@ struct BroadcastsView: View {
                                 .foregroundStyle(LUColor.onAccent)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(LUColor.accent, in: Capsule())
+                                .background(LUColor.alert, in: Capsule())
                         } else if !appState.organizerAlerts.isEmpty {
                             Text("\(appState.organizerAlerts.count)")
                                 .luChip()
@@ -216,13 +217,19 @@ struct BroadcastsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .glassCard()
             } else {
-                ForEach(appState.stages) { stage in
-                    StageCardView(
+                ForEach(Array(appState.stages.enumerated()), id: \.element.id) { index, stage in
+                    let card = StageCardView(
                         stage: stage,
                         fallbackHLLCount: appState.hllCrowdCount,
                         showVerifiedBadge: stage.updatedAt != nil
                     )
                     .glassCard()
+                    // REDESIGN-3: the one featured card on Stages (first stage) gets the 7% pink tint.
+                    if index == 0 {
+                        card.luFeatured()
+                    } else {
+                        card
+                    }
                 }
             }
 
@@ -353,9 +360,13 @@ struct StageCardView: View {
                     .foregroundStyle(LUColor.textPrimary)
                 Spacer()
                 if let queueMin = stage.queueMin {
+                    // CROWD-COLORS: queue chip on the traffic-light scale (<5 / 5–14 / 15–29 / ≥30 min).
                     Label("\(queueMin)m queue", systemImage: "clock")
-                        .font(.caption.monospacedDigit().weight(.medium))
-                        .foregroundStyle(queueMin >= 15 ? LUColor.alert : LUColor.textSecondary)
+                        .monospacedDigit()
+                        .luChip(
+                            tint: CrowdScale.color(forQueueMinutes: queueMin),
+                            fill: CrowdScale.color(forQueueMinutes: queueMin).opacity(0.16)
+                        )
                 }
             }
 
@@ -392,33 +403,24 @@ struct StageCardView: View {
         }
     }
 
+    /// CROWD-COLORS: lit segments all take the current level's colour (green → yellow → orange → red);
+    /// the level word uses it too, the rest of the label stays secondary white.
     private func crowdMeter(level: Int) -> some View {
-        let clamped = min(max(level, 0), 4)
+        let clamped = CrowdScale.clampedLevel(level)
+        let color = CrowdScale.color(forLevel: clamped)
         return HStack(spacing: 4) {
             ForEach(0..<4, id: \.self) { idx in
                 Capsule()
-                    .fill(idx < clamped ? crowdColor(for: clamped) : LUColor.glassStroke)
+                    .fill(idx < clamped ? color : LUColor.glassStroke)
                     .frame(width: 18, height: 8)
             }
-            Text("Org: \(crowdLabel(for: clamped)) (\(clamped)/4)")
+            (Text("Org: ").foregroundColor(LUColor.textSecondary)
+                + Text(CrowdScale.label(forLevel: clamped)).foregroundColor(color)
+                + Text(" (\(clamped)/4)").foregroundColor(LUColor.textSecondary))
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(LUColor.textSecondary)
                 .padding(.leading, 4)
         }
-    }
-
-    private func crowdLabel(for level: Int) -> String {
-        switch level {
-        case 0: return "Quiet"
-        case 1: return "Light"
-        case 2: return "Moderate"
-        case 3: return "Busy"
-        default: return "Packed"
-        }
-    }
-
-    private func crowdColor(for level: Int) -> Color {
-        // Single accent for the meter; coral only when the stage is packed (urgent).
-        level >= 4 ? LUColor.alert : LUColor.accent
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Organizer crowd level: \(CrowdScale.label(forLevel: clamped)), \(clamped) of 4")
     }
 }

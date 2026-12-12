@@ -89,9 +89,15 @@ struct RadarView: View {
             }
 
             HStack {
-                Text("Me: \(appState.displayName)")
-                    .font(.caption)
-                    .foregroundStyle(LUColor.textSecondary)
+                // REDESIGN-3: small pink dose on the radar even with no friends nearby (you are a person).
+                HStack(spacing: 4) {
+                    Image(systemName: "person.crop.circle.fill")
+                        .foregroundStyle(LUColor.violet)
+                        .accessibilityHidden(true)
+                    Text("Me: ").foregroundColor(LUColor.textSecondary)
+                        + Text(appState.displayName).foregroundColor(LUColor.violet)
+                }
+                .font(.subheadline)
                 Spacer()
                 Text("ID \(Data(appState.ownUserId.prefix(4)).hexString)")
                     .font(.caption.monospaced())
@@ -171,11 +177,12 @@ struct RadarView: View {
                     let isPaired = appState.isPaired(peer.userId)
                     let label = peer.displayName.isEmpty ? Data(peer.userId.prefix(4)).hexString : peer.displayName
                     VStack(spacing: 2) {
+                        // REDESIGN-2: paired friends (people) are violet on the green radar.
                         Circle()
-                            .fill(isPaired ? LUColor.accent : LUColor.textSecondary)
+                            .fill(isPaired ? LUColor.violet : LUColor.textSecondary)
                             .frame(width: 11, height: 11)
                             .overlay(Circle().stroke(LUColor.background, lineWidth: 1.5))
-                            .shadow(color: isPaired ? LUColor.accent.opacity(0.7) : .clear, radius: 5)
+                            // REDESIGN-3: one glow per screen (the green centre dot), so friend blips get none.
                         Text(label)
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(LUColor.textPrimary)
@@ -244,7 +251,7 @@ struct RadarView: View {
 
         return HStack(spacing: 12) {
             Circle()
-                .fill(isPaired ? LUColor.accent : LUColor.textSecondary)
+                .fill(isPaired ? LUColor.violet : LUColor.textSecondary)
                 .frame(width: 10, height: 10)
 
             VStack(alignment: .leading, spacing: 4) {
@@ -254,7 +261,7 @@ struct RadarView: View {
                         .foregroundStyle(LUColor.textPrimary)
                     if isPaired {
                         Text("Paired")
-                            .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
+                            .luChip(tint: LUColor.violet, fill: LUColor.violetSoft)
                     }
                 }
 
@@ -373,7 +380,7 @@ private struct EventLogSheet: View {
                     if let deletedConversationsNotice {
                         Label(deletedConversationsNotice, systemImage: "checkmark.circle.fill")
                             .font(.caption)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(LUColor.accent)
                     }
                 } header: {
                     Text("Conversations")
