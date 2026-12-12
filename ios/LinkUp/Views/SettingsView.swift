@@ -25,21 +25,24 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    if appState.showsNotificationsOffBanner {
+                        NotificationsOffBanner()
+                    }
                     switch appState.announcementNotificationStatus {
                     case .authorized:
-                        LabeledContent("Announcement alerts", value: "On")
+                        LabeledContent("Messages and announcements", value: "On")
                     case .denied:
-                        LabeledContent("Announcement alerts", value: "Off")
-                        Button("Open Settings") { openAppSettings() }
+                        LabeledContent("Messages and announcements", value: "Off")
                     case .notDetermined:
-                        Button("Turn on announcement alerts") {
+                        Button("Turn on notifications") {
                             appState.requestAnnouncementNotificationPermissionIfNeeded()
                         }
                     }
+                    Toggle("Hide message previews", isOn: $appState.hideMessagePreviews)
                 } header: {
                     Text("Notifications")
                 } footer: {
-                    Text("Get official festival announcements even when LinkUp is in the background.")
+                    Text("Get friends' messages and official announcements while LinkUp is in the background. Don't swipe LinkUp away from the app switcher, or messages wait until you open it again.")
                 }
 
                 Section {

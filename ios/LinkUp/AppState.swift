@@ -86,6 +86,13 @@ struct QRScanError: LocalizedError, Equatable, Sendable {
 
 // MARK: - AppState
 
+/// Root tabs, so a notification tap can switch to the right one.
+enum AppTab: Hashable {
+    case radar
+    case conversations
+    case stages
+}
+
 @MainActor
 final class AppState: ObservableObject {
     // Identity
@@ -122,6 +129,20 @@ final class AppState: ObservableObject {
     @Published private(set) var readAnnouncementIds: Set<Data> = []
     @Published private(set) var unlockedOrganizerKey: UnlockedOrganizerSigningKey?
     @Published private(set) var announcementNotificationStatus: AnnouncementNotificationAuthStatus = .notDetermined
+    /// False until the system notification status was read once (the first-run step waits for it).
+    @Published private(set) var notificationStatusKnown = false
+    /// NOTIF-1: the first-launch notifications card was answered ("Allow" or "Not now"); asked once.
+    @Published private(set) var notificationStepDone: Bool
+    /// "Hide previews": message notifications say "New message" instead of the text.
+    @Published var hideMessagePreviews: Bool {
+        didSet { userDefaults.set(hideMessagePreviews, forKey: DefaultsKey.hideMessagePreviews) }
+    }
+    @Published var selectedTab: AppTab = .radar
+    /// Set by a message-notification tap; MessagesView opens that chat and clears it.
+    @Published var pendingOpenChatFriendId: Data?
+    /// Chat currently on screen (no notification for it while the app is active).
+    private(set) var openChatFriendId: Data?
+    private(set) var appIsActive = true
     private(set) var isViewingAnnouncements: Bool = false
 
     // Transient UI Feedback & Event Logging
@@ -144,6 +165,8 @@ final class AppState: ObservableObject {
 
     private let userDefaults: UserDefaults
     private let announcementNotificationClient: AnnouncementNotificationClient
+    private let messageNotificationPoster: MessageNotificationPosting
+    private var notificationRouter: LinkUpNotificationRouter?
     private let headingMonitor = HeadingMonitor()
     private var seenNamesByUserId: [Data: String] = [:]
     private var cancellables: Set<AnyCancellable> = []
@@ -157,22 +180,35 @@ final class AppState: ObservableObject {
         static let pairedFriends = "linkup.pairedFriends.v1"
         static let scannedOrgKeys = "linkup.scannedOrgKeys.v1"
         static let readAnnouncementIds = "linkup.readAnnouncementIds.v1"
+        static let notificationStepDone = "linkup.notificationStepDone.v1"
+        static let hideMessagePreviews = "linkup.hideMessagePreviews.v1"
     }
 
     init(
         userDefaults: UserDefaults = .standard,
         dedupStorageURL: URL? = nil,
         messageHistoryStorageURL: URL? = nil,
-        announcementNotificationClient: AnnouncementNotificationClient? = nil
+        announcementNotificationClient: AnnouncementNotificationClient? = nil,
+        messageNotificationPoster: MessageNotificationPosting? = nil
     ) {
         self.userDefaults = userDefaults
+        let underTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         if let announcementNotificationClient {
             self.announcementNotificationClient = announcementNotificationClient
-        } else if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+        } else if underTests {
             self.announcementNotificationClient = NoopAnnouncementNotificationClient()
         } else {
             self.announcementNotificationClient = UserNotificationAnnouncementClient()
         }
+        if let messageNotificationPoster {
+            self.messageNotificationPoster = messageNotificationPoster
+        } else if underTests {
+            self.messageNotificationPoster = NoopMessageNotificationPoster()
+        } else {
+            self.messageNotificationPoster = UserNotificationMessagePoster()
+        }
+        self.notificationStepDone = userDefaults.bool(forKey: DefaultsKey.notificationStepDone)
+        self.hideMessagePreviews = userDefaults.bool(forKey: DefaultsKey.hideMessagePreviews)
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
         let showOnboarding = UsernameOnboardingPolicy.shouldShowOnboarding(
@@ -232,11 +268,117 @@ final class AppState: ObservableObject {
 
         self.announcementNotificationClient.onOpenAnnouncements = { [weak self] in
             Task { @MainActor in
+                self?.selectedTab = .stages
                 self?.openAnnouncementsDestination()
             }
         }
+        if !underTests, announcementNotificationClient == nil,
+           let announcementDelegate = self.announcementNotificationClient as? UNUserNotificationCenterDelegate {
+            // Message taps open the chat; announcement taps keep going to the announcement client.
+            let router = LinkUpNotificationRouter(forwardingTo: announcementDelegate)
+            router.onOpenChat = { [weak self] friendId in
+                Task { @MainActor in
+                    self?.openChatFromNotification(friendId)
+                }
+            }
+            self.notificationRouter = router
+        }
 
         configureCallbacks()
+        refreshAnnouncementNotificationStatus()
+    }
+
+    // MARK: - First run (NOTIF-1)
+
+    /// username → notifications → Bluetooth (BLE starts, and asks for Bluetooth, only at `.done`).
+    var firstRunStep: FirstRunStep {
+        FirstRunSequencer.step(
+            needsUsername: needsUsernameOnboarding,
+            notificationStepDone: notificationStepDone,
+            authStatus: notificationStatusKnown ? announcementNotificationStatus : nil
+        )
+    }
+
+    var showsNotificationsOffBanner: Bool {
+        FirstRunSequencer.showsNotificationsOffBanner(
+            authStatus: notificationStatusKnown ? announcementNotificationStatus : nil
+        )
+    }
+
+    /// Answers the first-launch notifications card. "Allow" shows the system prompt first and moves on
+    /// only after it, so the Bluetooth prompt never stacks on top of it.
+    func completeNotificationStep(allow: Bool) {
+        guard allow else {
+            finishNotificationStep()
+            return
+        }
+        didRequestNotificationPermission = true
+        announcementNotificationClient.requestAuthorization { [weak self] granted in
+            Task { @MainActor in
+                guard let self else { return }
+                self.announcementNotificationStatus = granted ? .authorized : .denied
+                self.notificationStatusKnown = true
+                self.finishNotificationStep()
+            }
+        }
+    }
+
+    private func finishNotificationStep() {
+        notificationStepDone = true
+        userDefaults.set(true, forKey: DefaultsKey.notificationStepDone)
+    }
+
+    // MARK: - Message notifications (NOTIF-1 / LOW-9)
+
+    func setAppActive(_ active: Bool) {
+        appIsActive = active
+        if active { refreshAnnouncementNotificationStatus() }
+    }
+
+    func setOpenChat(_ friendId: Data?) {
+        openChatFriendId = friendId
+    }
+
+    /// Closes the chat only if it is still the one on screen (onDisappear can run after the next onAppear).
+    func clearOpenChat(_ friendId: Data) {
+        if openChatFriendId == friendId { openChatFriendId = nil }
+    }
+
+    func openChatFromNotification(_ friendId: Data) {
+        guard pairedFriends.contains(where: { $0.id == friendId }) else { return }
+        selectedTab = .conversations
+        pendingOpenChatFriendId = friendId
+    }
+
+    private func notifyIncomingMessage(_ message: ChatMessage, isNew: Bool) {
+        let input = MessageNotificationPolicy.Input(
+            msgIdHex: message.id.hexString,
+            senderId: message.senderId,
+            text: message.text,
+            isOutgoing: message.isOutgoing,
+            isNewMessage: isNew,
+            friendName: pairedFriends.first(where: { $0.id == message.senderId })?.displayName,
+            openChatFriendId: openChatFriendId,
+            appIsActive: appIsActive,
+            authorized: true,
+            hidePreviews: hideMessagePreviews
+        )
+        // Cheap checks first; the authorization status is read only when a notification would be shown.
+        guard MessageNotificationPolicy.content(for: input) != nil else { return }
+        announcementNotificationClient.fetchAuthorizationStatus { [weak self, input] status in
+            Task { @MainActor in
+                guard let self else { return }
+                self.announcementNotificationStatus = status
+                self.notificationStatusKnown = true
+                var current = input
+                current.authorized = status == .authorized
+                current.openChatFriendId = self.openChatFriendId
+                current.appIsActive = self.appIsActive
+                if let content = MessageNotificationPolicy.content(for: current) {
+                    self.messageNotificationPoster.post(content)
+                }
+            }
+        }
     }
 
     // MARK: - Lifecycle
@@ -497,6 +639,7 @@ final class AppState: ObservableObject {
                 messages.sort { $0.createdAt < $1.createdAt }
                 recordInteraction(with: frame.srcId)
                 persistConversationHistory()
+                notifyIncomingMessage(msg, isNew: true)
             }
             peerHopTraces[frame.srcId] = frame.hopTrace
             if let idx = discoveredPeers.firstIndex(where: { $0.userId == frame.srcId }) {
@@ -1053,6 +1196,7 @@ final class AppState: ObservableObject {
         announcementNotificationClient.fetchAuthorizationStatus { [weak self] status in
             Task { @MainActor in
                 self?.announcementNotificationStatus = status
+                self?.notificationStatusKnown = true
             }
         }
     }

@@ -18,6 +18,13 @@ struct MessagesView: View {
                     emptyState
                 } else {
                     List {
+                        if appState.showsNotificationsOffBanner {
+                            Section {
+                                NotificationsOffBanner()
+                            }
+                            .listRowBackground(LUColor.surface1)
+                        }
+
                         if let banner = appState.statusBanner {
                             Section {
                                 Label(banner, systemImage: "checkmark.circle.fill")
@@ -151,6 +158,18 @@ struct MessagesView: View {
             // anywhere else) by dropping that id from the value-based navigation path.
             .onChange(of: appState.pairedFriends.map(\.id)) { pairedIds in
                 openFriendIds = Self.prunedPath(openFriendIds, pairedIds: pairedIds)
+            }
+            // NOTIF-1: a message-notification tap opens that chat.
+            .onChange(of: appState.pendingOpenChatFriendId) { friendId in
+                guard let friendId else { return }
+                openFriendIds = [friendId]
+                appState.pendingOpenChatFriendId = nil
+            }
+            .onAppear {
+                if let friendId = appState.pendingOpenChatFriendId {
+                    openFriendIds = [friendId]
+                    appState.pendingOpenChatFriendId = nil
+                }
             }
             .navigationDestination(for: Data.self) { friendId in
                 if let friend = appState.pairedFriends.first(where: { $0.id == friendId }) {
@@ -337,6 +356,8 @@ private struct FriendChatView: View {
         }
         .background(LUColor.background.ignoresSafeArea())
         .navigationTitle(friend.displayName)
+        .onAppear { appState.setOpenChat(friend.id) }
+        .onDisappear { appState.clearOpenChat(friend.id) }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // REDESIGN-3: the friend's pink avatar ring keeps a small pink dose on every chat.
