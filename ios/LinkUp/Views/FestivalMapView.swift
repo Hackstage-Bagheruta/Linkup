@@ -1088,7 +1088,7 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
             applyHeatmap(on: mapView)
         }
 
-        /// One fill layer under the 3D extrusions, so the zones read as ground colour.
+        /// One semi-transparent fill layer above the map layers (annotations stay on top).
         private func applyHeatmap(on mapView: MLNMapView) {
             guard didConfigureLayers, let style = mapView.style, appliedHeatmapLevels != heatmapLevels else { return }
             appliedHeatmapLevels = heatmapLevels
@@ -1102,11 +1102,9 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
                 fill.fillColor = HeatmapStyle.fillColorExpression
                 fill.fillOpacity = HeatmapStyle.fillOpacityExpression
                 fill.fillOutlineColor = HeatmapStyle.fillColorExpression
-                if let background = style.layer(withIdentifier: "festival-bg") {
-                    style.insertLayer(fill, above: background)
-                } else {
-                    style.addLayer(fill)
-                }
+                // On top of the extrusions: below them the "area" blocks hide most zones. Semi-transparent,
+                // so buildings and paths stay readable.
+                style.addLayer(fill)
             }
             style.layer(withIdentifier: Self.heatmapFillLayerId)?.isVisible = !heatmapLevels.isEmpty
         }

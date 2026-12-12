@@ -9,8 +9,8 @@ import UIKit
 enum HeatmapStyle {
     /// Unknown zone (0x0F, expired snapshot or no data).
     static let unknownGray = Color(.sRGB, red: 0.56, green: 0.56, blue: 0.58, opacity: 1)
-    static let fillOpacity: Double = 0.45
-    static let unknownFillOpacity: Double = 0.18
+    static let fillOpacity: Double = 0.5
+    static let unknownFillOpacity: Double = 0.15
 
     static func color(for level: UInt8?) -> Color {
         guard let level else { return unknownGray }
@@ -106,6 +106,8 @@ struct HeatmapLegend: View {
             Text(label)
                 .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
         }
     }
 }
