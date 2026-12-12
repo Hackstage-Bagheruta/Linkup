@@ -1,7 +1,7 @@
 # LinkUp crowd and distance calibration: research report
 
 Date: 2026-12-12. Scope: research only. No code was changed. Code was read at `origin/main` (`a5d8217`).
-Scratch calculations: `/private/tmp/claude-501/s/790493776174/scratchpad/research/` (`hll_sim.py`, `hll2.py`, `crowd.py`).
+Scratch calculations (HLL simulation, crowd model) were run locally and are not committed; results are reproduced in the tables below.
 
 Labels used throughout:
 - **[S]** sourced: a link is given in §11.
