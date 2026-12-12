@@ -184,11 +184,16 @@ export function validateHeatZonesDoc(doc) {
 }
 
 function pointOnSegment(px, py, ax, ay, bx, by, eps = 1e-12) {
-  const cross = (py - ay) * (bx - ax) - (px - ax) * (by - ay);
-  if (Math.abs(cross) > eps) return false;
-  const dot = (px - ax) * (bx - ax) + (py - ay) * (by - ay);
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= eps * eps) {
+    return Math.abs(px - ax) <= eps && Math.abs(py - ay) <= eps;
+  }
+  const cross = (py - ay) * dx - (px - ax) * dy;
+  if (Math.abs(cross) > eps * Math.sqrt(lenSq)) return false;
+  const dot = (px - ax) * dx + (py - ay) * dy;
   if (dot < -eps) return false;
-  const lenSq = (bx - ax) * (bx - ax) + (by - ay) * (by - ay);
   return dot <= lenSq + eps;
 }
 

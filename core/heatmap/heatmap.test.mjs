@@ -64,11 +64,28 @@ test('people-range bucket & level mapping aligns with CrowdScale 0..4', () => {
   assert.equal(bucketForPeople(Number.NaN), HEAT_CONSTANTS.bucketUnknown);
 });
 
-test('GPS zone attribution vectors replay identically', () => {
+test('GPS zone attribution vectors replay identically and handle closed rings accurately', () => {
+  const byName = new Map(vectors.zone_attribution.map((c) => [c.name, c]));
+  assert.deepEqual(byName.get('main_stage_fresh_accurate').expected, { ok: true, zoneId: 0, reason: null });
+  assert.deepEqual(byName.get('garden_stage_edge_age_120_acc_30').expected, { ok: true, zoneId: 1, reason: null });
+  assert.deepEqual(byName.get('outside_all_zones_black_sea').expected, { ok: false, zoneId: null, reason: 'outside_zones' });
+
   for (const c of vectors.zone_attribution) {
     const res = attributeZone(zonesDoc.zones, c.fix, c.now_sec);
     assert.deepEqual(res, c.expected, `zone attribution mismatch on ${c.name}`);
   }
+
+  // Every zone's own center must attribute to a valid zone (never falsely trapped in zone 0),
+  // and points well outside Nibiru must return outside_zones.
+  const t = 1797100000;
+  for (const z of zonesDoc.zones) {
+    const [lon, lat] = z.center;
+    const res = attributeZone(zonesDoc.zones, { lat, lon, accuracyM: 10, fixTimestampSec: t - 5 }, t);
+    assert.equal(res.ok, true, `center of zone ${z.id} (${z.slug}) should be inside a zone`);
+    assert.ok(res.zoneId <= z.id, `zone ${z.id} center resolved to higher id ${res.zoneId}`);
+  }
+  const farOut = attributeZone(zonesDoc.zones, { lat: 43.95, lon: 28.62, accuracyM: 10, fixTimestampSec: t - 5 }, t);
+  assert.deepEqual(farOut, { ok: false, zoneId: null, reason: 'outside_zones' });
 });
 
 test('uplink signing, verification, and rate-limit vectors replay identically', () => {

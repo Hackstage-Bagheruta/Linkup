@@ -136,7 +136,7 @@
       },
       "expected": {
         "ok": true,
-        "zoneId": 0,
+        "zoneId": 1,
         "reason": null
       }
     },
@@ -180,9 +180,9 @@
         "fixTimestampSec": 1797099995
       },
       "expected": {
-        "ok": true,
-        "zoneId": 0,
-        "reason": null
+        "ok": false,
+        "zoneId": null,
+        "reason": "outside_zones"
       }
     }
   ],
