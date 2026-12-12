@@ -1061,13 +1061,22 @@ class LinkUpBleService : Service() {
                         }
                     }
                     if (decision.get) {
-                        netLastGetAtSec[snap.userId] = nowSec
+                        var anyResponded = false
                         for (path in locSharing.netMailboxPaths(snap.userId, xpk, nowSec)) {
-                            val body = netLocClient.getMailbox(path) ?: continue
-                            if (netLocClient.processFetchedBody(locSharing, snap.userId, xpk, body, nowSec) != null) {
-                                gotUpdate = true
-                                break
+                            val resp = netLocClient.getMailboxWithStatus(path)
+                            if (resp.responded) anyResponded = true
+                            val body = resp.body ?: continue
+                            when (netLocClient.processFetchedBodyResult(locSharing, snap.userId, xpk, body, nowSec)) {
+                                is NetLocClient.FetchResult.Updated -> {
+                                    gotUpdate = true
+                                    break
+                                }
+                                is NetLocClient.FetchResult.Unchanged -> break
+                                NetLocClient.FetchResult.Rejected -> Unit
                             }
+                        }
+                        if (anyResponded) {
+                            netLastGetAtSec[snap.userId] = nowSec
                         }
                     }
                 }
@@ -1984,6 +1993,10 @@ class LinkUpBleService : Service() {
             locTx = locSharing.locTxCount,
             locRx = locSharing.locRxCount,
             locDrop = locSharing.locDropCount,
+            netlocPut = locSharing.netlocPutCount,
+            netlocGet = netLocClient.netlocGetCount,
+            netlocRx = locSharing.netlocRxCount,
+            netlocDrop = locSharing.netlocDropCount,
         )
         logV1.relayStats(stats.toDetailMap())
     }

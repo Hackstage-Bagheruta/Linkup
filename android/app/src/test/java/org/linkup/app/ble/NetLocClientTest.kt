@@ -104,5 +104,14 @@ class NetLocClientTest {
         // seq=3..6 (bodies[0..3]) are still in last-4 -> return cached state
         assertNotNull(clientB.processFetchedBody(engineB, aId, aPub, bodies[0], nowSec + 31))
         assertNotNull(clientB.processFetchedBody(engineB, aId, aPub, bodies[3], nowSec + 32))
+        assertTrue(clientB.processFetchedBodyResult(engineB, aId, aPub, bodies[3], nowSec + 33) is NetLocClient.FetchResult.Unchanged)
+
+        // BLE loc_* counters stay isolated from NET netloc_* counters
+        assertEquals(1, engineA.locTxCount)
+        assertEquals(5, engineA.netlocPutCount)
+        assertEquals(1, engineB.locRxCount)
+        assertEquals(0, engineB.locDropCount)
+        assertEquals(5, engineB.netlocRxCount)
+        assertEquals(3, engineB.netlocDropCount)
     }
 }
