@@ -26,6 +26,21 @@ class NetLocClient(
     private val recentMidsByPeer = ConcurrentHashMap<String, ArrayDeque<String>>()
     private val receiverStateByPeer = ConcurrentHashMap<String, NetLocProtocol.ReceiverState>()
 
+    @Volatile
+    var netlocGetCount: Int = 0
+        private set
+
+    sealed class FetchResult {
+        data class Updated(val state: NetLocProtocol.ReceiverState) : FetchResult()
+        data class Unchanged(val state: NetLocProtocol.ReceiverState?) : FetchResult()
+        data object Rejected : FetchResult()
+    }
+
+    data class GetResponse(
+        val responded: Boolean,
+        val body: JSONObject?,
+    )
+
     /** Requires HTTPS so plaintext URLs cannot leak mailbox metadata or fail ATS. */
     fun isEnabled(): Boolean {
         if (!config.enabled) return false
@@ -61,8 +76,8 @@ class NetLocClient(
         }
     }
 
-    fun getMailbox(path: String): JSONObject? {
-        if (!isEnabled() || !NetLocProtocol.isMailboxPath(path)) return null
+    fun getMailboxWithStatus(path: String): GetResponse {
+        if (!isEnabled() || !NetLocProtocol.isMailboxPath(path)) return GetResponse(responded = false, body = null)
         val url = URL("${config.baseUrl.trimEnd('/')}$path")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -70,33 +85,38 @@ class NetLocClient(
             readTimeout = TIMEOUT_MS
         }
         return try {
-            if (conn.responseCode != 200) return null
+            netlocGetCount += 1
+            val code = conn.responseCode
+            if (code == 404) return GetResponse(responded = true, body = null)
+            if (code != 200) return GetResponse(responded = false, body = null)
             val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            JSONObject(raw)
+            GetResponse(responded = true, body = JSONObject(raw))
         } catch (_: Exception) {
-            null
+            GetResponse(responded = false, body = null)
         } finally {
             conn.disconnect()
         }
     }
+
+    fun getMailbox(path: String): JSONObject? = getMailboxWithStatus(path).body
 
     /**
      * Handles a fetched mailbox JSON body for [peerId], skipping the last 4 `mid`s before AEAD open
      * and enforcing the shared [LocationSharingEngine] `rxSeq` replay protection.
      */
     @Synchronized
-    fun processFetchedBody(
+    fun processFetchedBodyResult(
         engine: LocationSharingEngine,
         peerId: Bytes8,
         peerX25519Pub32: ByteArray,
         bodyObj: JSONObject,
         nowSec: Long,
-    ): NetLocProtocol.ReceiverState? {
+    ): FetchResult {
         val peerHex = peerId.toHex()
         val mid = bodyObj.optString("mid", "")
         val seenMids = recentMidsByPeer[peerHex]
         if (mid.isNotEmpty() && seenMids != null && seenMids.contains(mid)) {
-            return receiverStateByPeer[peerHex]
+            return FetchResult.Unchanged(receiverStateByPeer[peerHex])
         }
         val result = engine.handleIncomingNetBody(
             peerId = peerId,
@@ -104,7 +124,7 @@ class NetLocClient(
             bodyObj = bodyObj,
             nowSec = nowSec,
         )
-        if (result !is NetLocProtocol.OpenResult.Ok) return null
+        if (result !is NetLocProtocol.OpenResult.Ok) return FetchResult.Rejected
         if (mid.isNotEmpty()) {
             val deque = recentMidsByPeer.getOrPut(peerHex) { ArrayDeque(MAX_RECENT_MIDS) }
             if (deque.size >= MAX_RECENT_MIDS) deque.removeFirst()
@@ -117,8 +137,21 @@ class NetLocClient(
             nowSec = nowSec,
         )
         receiverStateByPeer[peerHex] = nextState
-        return nextState
+        return FetchResult.Updated(nextState)
     }
+
+    fun processFetchedBody(
+        engine: LocationSharingEngine,
+        peerId: Bytes8,
+        peerX25519Pub32: ByteArray,
+        bodyObj: JSONObject,
+        nowSec: Long,
+    ): NetLocProtocol.ReceiverState? =
+        when (val res = processFetchedBodyResult(engine, peerId, peerX25519Pub32, bodyObj, nowSec)) {
+            is FetchResult.Updated -> res.state
+            is FetchResult.Unchanged -> res.state
+            FetchResult.Rejected -> null
+        }
 
     @Synchronized
     fun forgetPeer(peerId: Bytes8) {

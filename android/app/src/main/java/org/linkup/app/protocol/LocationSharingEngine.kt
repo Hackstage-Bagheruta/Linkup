@@ -54,6 +54,14 @@ class LocationSharingEngine(
     var locDropCount: Int = 0
         private set
 
+    // NET-LOC §NET counters (kept separate from BLE-only loc_tx / loc_rx / loc_drop).
+    var netlocPutCount: Int = 0
+        private set
+    var netlocRxCount: Int = 0
+        private set
+    var netlocDropCount: Int = 0
+        private set
+
     /** Builds + encrypts one LOC frame directed at [peerId]. `coords == null` => FLAG_NOFIX. */
     @Synchronized
     fun makeFrame(
@@ -166,7 +174,7 @@ class LocationSharingEngine(
             dstId = peerId,
             fields = fields,
         )
-        locTxCount += 1
+        netlocPutCount += 1
         return put
     }
 
@@ -196,7 +204,7 @@ class LocationSharingEngine(
     ): NetLocProtocol.OpenResult {
         val derived = V13Crypto.deriveLocKey(ownX25519Priv32, peerX25519Pub32, peerId, ownId)
             ?: run {
-                locDropCount += 1
+                netlocDropCount += 1
                 return NetLocProtocol.OpenResult.Err("no_key")
             }
         val fp = derived.keyFingerprint.toHex()
@@ -208,17 +216,17 @@ class LocationSharingEngine(
             nowSec = nowSec,
         )
         if (res !is NetLocProtocol.OpenResult.Ok) {
-            locDropCount += 1
+            netlocDropCount += 1
             return res
         }
         val prevSeq = rxSeq[fp] ?: sequenceStore.loadRx(fp).also { rxSeq[fp] = it }
         if (res.value.seq <= prevSeq) {
-            locDropCount += 1
+            netlocDropCount += 1
             return NetLocProtocol.OpenResult.Err("replay")
         }
         rxSeq[fp] = res.value.seq
         sequenceStore.saveRx(fp, res.value.seq)
-        locRxCount += 1
+        netlocRxCount += 1
         return res
     }
 
