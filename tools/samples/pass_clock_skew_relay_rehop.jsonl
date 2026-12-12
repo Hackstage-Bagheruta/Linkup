@@ -1,0 +1,4 @@
+{"v":1,"ts_ms":1797074979000,"dev":"aaaaaaaaaaaaaaaa","os":"android","ev":"tx_frame","msg_id":"2222222222222201","type":"MSG","hop":0,"src":"aaaaaaaaaaaaaaaa","dst":"cccccccccccccccc","peer":"bbbbbbbbbbbbbbbb","detail":{"chunks":1,"max_hops":2}}
+{"v":1,"ts_ms":1797074979311,"dev":"bbbbbbbbbbbbbbbb","os":"ios","ev":"rx_frame","msg_id":"2222222222222201","type":"MSG","hop":0,"src":"aaaaaaaaaaaaaaaa","dst":"cccccccccccccccc","peer":"aaaaaaaaaaaaaaaa","detail":{"bytes":84}}
+{"v":1,"ts_ms":1797076153751,"dev":"bbbbbbbbbbbbbbbb","os":"ios","ev":"tx_frame","msg_id":"2222222222222201","type":"MSG","hop":1,"src":"aaaaaaaaaaaaaaaa","dst":"cccccccccccccccc","peer":"cccccccccccccccc","detail":{"chunks":1,"max_hops":2}}
+{"v":1,"ts_ms":1797076154100,"dev":"cccccccccccccccc","os":"ios","ev":"rx_frame","msg_id":"2222222222222201","type":"MSG","hop":1,"src":"aaaaaaaaaaaaaaaa","dst":"cccccccccccccccc","peer":"bbbbbbbbbbbbbbbb","detail":{"bytes":84}}
