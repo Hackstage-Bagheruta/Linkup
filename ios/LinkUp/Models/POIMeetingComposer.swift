@@ -1,7 +1,7 @@
 import Foundation
 
 /// Helper for composing editable English festival POI meeting-point messages (task `10e71343`).
-/// Uses only the POI display name — never shares GPS coordinates, never alters wire protocol or storage.
+/// MEET-1 (584a9bee) adds the place's map link as the last line; the user's own GPS position is never shared.
 public enum POIMeetingComposer {
     /// Builds the default prefilled meeting message for a selected festival POI.
     public static func defaultMessage(for poiName: String) -> String {
@@ -18,6 +18,8 @@ public enum POIMeetingComposer {
 @MainActor
 final class POIMeetingDraftController: ObservableObject {
     let poiName: String
+    /// MEET-1: the festival map place (POI id + map coordinates). Nil = plain text, no link line.
+    let place: MeetLink.Target?
 
     @Published var selectedFriendId: Data?
     @Published var messageText: String
@@ -26,8 +28,9 @@ final class POIMeetingDraftController: ObservableObject {
     @Published private(set) var didSendSuccessfully: Bool = false
     @Published private(set) var lastSentRecipientName: String?
 
-    init(poiName: String) {
+    init(poiName: String, place: MeetLink.Target? = nil) {
         self.poiName = poiName
+        self.place = place
         self.messageText = POIMeetingComposer.defaultMessage(for: poiName)
     }
 
@@ -37,6 +40,21 @@ final class POIMeetingDraftController: ObservableObject {
 
     var trimmedUTF8ByteCount: Int {
         trimmedMessage.utf8.count
+    }
+
+    /// The MSG text actually sent: the sentence plus, for a map place, the MEET-1 link line
+    /// (the sentence is shortened if needed, never the link; docs/spec/MEET-1.md §2).
+    var outgoingText: String {
+        guard let place,
+              let formatted = try? MeetLink.formatMessage(
+                sentence: trimmedMessage,
+                poiId: place.poiId,
+                latitude: place.latitude,
+                longitude: place.longitude
+              ) else {
+            return trimmedMessage
+        }
+        return formatted.message
     }
 
     func selectedFriend(in pairedFriends: [PairedFriend]) -> PairedFriend? {
@@ -108,10 +126,11 @@ final class POIMeetingDraftController: ObservableObject {
             return false
         }
 
-        let text = trimmedMessage
-        let byteCount = text.utf8.count
+        let byteCount = trimmedUTF8ByteCount
+        let text = outgoingText
         guard byteCount >= BLEConstants.minMsgPayloadSize,
-              byteCount <= BLEConstants.maxMsgPayloadSize else {
+              byteCount <= BLEConstants.maxMsgPayloadSize,
+              text.utf8.count <= BLEConstants.maxMsgPayloadSize else {
             errorMessage = "Choose a shorter message."
             didSendSuccessfully = false
             return false

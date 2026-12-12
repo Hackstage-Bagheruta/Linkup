@@ -80,8 +80,14 @@ struct FestivalMapView: View {
                     recenterToken: recenterToken,
                     userCenterToken: userCenterToken,
                     userCoordinate: locationController.lastCoordinate,
+                    focusRequest: appState.mapFocusRequest,
                     onSelectFeature: { feature in
                         selectedFeature = feature
+                    },
+                    onFocusApplied: { token in
+                        if appState.mapFocusRequest?.token == token {
+                            appState.mapFocusRequest = nil
+                        }
                     }
                 )
                 .ignoresSafeArea(edges: .bottom)
@@ -263,7 +269,7 @@ private struct MapFeatureDetailSheet: View {
                 }
             }
             .sheet(isPresented: $showingMeetingComposer) {
-                POIMeetingSheet(poiName: feature.displayName) {
+                POIMeetingSheet(poiName: feature.displayName, place: MeetLink.Target(feature: feature)) {
                     dismiss()
                 }
                 .environmentObject(appState)
@@ -283,7 +289,7 @@ private struct MapFeatureDetailSheet: View {
             .pillButton(primary: true)
             .accessibilityLabel("Send meeting point for \(feature.displayName)")
 
-            Text("Sends an offline text message in your friend's conversation — no GPS coordinates shared.")
+            Text("Sends an offline message with this place on the festival map. Your own location is never shared.")
                 .font(.caption)
                 .foregroundStyle(LUColor.textSecondary)
         }
@@ -335,8 +341,8 @@ private struct POIMeetingSheet: View {
     @StateObject private var controller: POIMeetingDraftController
     let onSent: () -> Void
 
-    init(poiName: String, onSent: @escaping () -> Void) {
-        _controller = StateObject(wrappedValue: POIMeetingDraftController(poiName: poiName))
+    init(poiName: String, place: MeetLink.Target?, onSent: @escaping () -> Void) {
+        _controller = StateObject(wrappedValue: POIMeetingDraftController(poiName: poiName, place: place))
         self.onSent = onSent
     }
 
@@ -475,7 +481,7 @@ private struct POIMeetingSheet: View {
                         .stroke(LUColor.glassStroke, lineWidth: 1)
                 )
 
-            Text("Selected place: \(controller.poiName) · No GPS coordinates are shared.")
+            Text("Selected place: \(controller.poiName) · Your own location is never shared.")
                 .font(.caption2)
                 .foregroundStyle(LUColor.textTertiary)
         }
@@ -491,6 +497,78 @@ private struct POIMeetingSheet: View {
         }
         .pillButton(primary: true)
         .disabled(!controller.canRequestConfirmation(pairedFriends: appState.pairedFriends))
+    }
+}
+
+// MARK: - MEET-1 focus pin
+
+private final class MeetFocusAnnotation: MLNPointAnnotation {
+    init(title: String, coordinate: CLLocationCoordinate2D) {
+        super.init()
+        self.title = title
+        self.coordinate = coordinate
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+    }
+}
+
+/// Pink pin with the place name above it; drawn above the POI labels.
+private final class MeetFocusAnnotationView: MLNAnnotationView {
+    init(annotation: MeetFocusAnnotation, reuseIdentifier: String) {
+        super.init(reuseIdentifier: reuseIdentifier)
+        self.annotation = annotation
+        frame = CGRect(x: 0, y: 0, width: 160, height: 74)
+        centerOffset = CGVector(dx: 0, dy: -37)
+        layer.zPosition = 1000
+
+        let label = PaddedLabel()
+        label.text = annotation.title ?? "Meeting point"
+        label.font = .systemFont(ofSize: 13, weight: .semibold)
+        label.textColor = .white
+        label.textAlignment = .center
+        label.backgroundColor = UIColor(red: 1.0, green: 0.22, blue: 0.53, alpha: 1)
+        label.layer.cornerRadius = 9
+        label.layer.masksToBounds = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        let pin = UIImageView(image: UIImage(systemName: "mappin.circle.fill"))
+        pin.tintColor = UIColor(red: 1.0, green: 0.22, blue: 0.53, alpha: 1)
+        pin.preferredSymbolConfiguration = .init(pointSize: 30, weight: .bold)
+        pin.backgroundColor = .white
+        pin.layer.cornerRadius = 17
+        pin.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(label)
+        addSubview(pin)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: topAnchor),
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
+            label.heightAnchor.constraint(equalToConstant: 26),
+            pin.bottomAnchor.constraint(equalTo: bottomAnchor),
+            pin.centerXAnchor.constraint(equalTo: centerXAnchor),
+            pin.widthAnchor.constraint(equalToConstant: 34),
+            pin.heightAnchor.constraint(equalToConstant: 34),
+        ])
+        accessibilityLabel = "Meeting point: \(annotation.title ?? "")"
+        isAccessibilityElement = true
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+    }
+
+    private final class PaddedLabel: UILabel {
+        override func drawText(in rect: CGRect) {
+            super.drawText(in: rect.insetBy(dx: 8, dy: 0))
+        }
+
+        override var intrinsicContentSize: CGSize {
+            let size = super.intrinsicContentSize
+            return CGSize(width: size.width + 16, height: size.height)
+        }
     }
 }
 
@@ -583,7 +661,9 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
     let recenterToken: Int
     let userCenterToken: Int
     let userCoordinate: CLLocationCoordinate2D?
+    let focusRequest: MapFocusRequest?
     let onSelectFeature: (FestivalMapFeature) -> Void
+    let onFocusApplied: (UUID) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(document: document, onSelectFeature: onSelectFeature)
@@ -635,6 +715,14 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
             coordinator.recenterToVenue(on: mapView, is3D: is3D, animated: true)
         }
 
+        // MEET-1: "Open on map" focus (applied now, or once the style finished loading).
+        coordinator.onFocusApplied = onFocusApplied
+        if let focusRequest, coordinator.lastFocusToken != focusRequest.token {
+            coordinator.lastFocusToken = focusRequest.token
+            coordinator.pendingFocus = focusRequest
+            coordinator.applyPendingFocusIfReady(on: mapView, is3D: is3D)
+        }
+
         if coordinator.lastUserCenterToken != userCenterToken {
             coordinator.lastUserCenterToken = userCenterToken
             if let coord = userCoordinate {
@@ -679,6 +767,10 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         var currentIsDarkMode: Bool = false
         var lastRecenterToken: Int = 0
         var lastUserCenterToken: Int = 0
+        var lastFocusToken: UUID?
+        var pendingFocus: MapFocusRequest?
+        var onFocusApplied: ((UUID) -> Void)?
+        private var focusAnnotation: MeetFocusAnnotation?
         private var interactiveLayerIds: Set<String> = []
         private var didConfigureLayers: Bool = false
 
@@ -758,7 +850,38 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
             }
 
             recenterToVenue(on: mapView, is3D: currentIs3D, animated: false)
+            applyPendingFocusIfReady(on: mapView, is3D: currentIs3D)
         }
+
+        /// MEET-1: fly to the place, zoomed in, with a pin (named after the POI when it is on the map).
+        func applyPendingFocusIfReady(on mapView: MLNMapView, is3D: Bool) {
+            guard didConfigureLayers, let request = pendingFocus else { return }
+            pendingFocus = nil
+            let place = request.place
+            let coordinate = CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
+            let feature = document.feature(withId: place.poiId)
+
+            if let focusAnnotation {
+                mapView.removeAnnotation(focusAnnotation)
+            }
+            let pin = MeetFocusAnnotation(title: feature?.displayName ?? "Meeting point", coordinate: coordinate)
+            focusAnnotation = pin
+            mapView.addAnnotation(pin)
+
+            let pitch = CGFloat(is3D ? FestivalMapPalette.defaultPitchDegrees : FestivalMapPalette.flatPitchDegrees)
+            let size = mapView.bounds.size == .zero ? CGSize(width: 390, height: 600) : mapView.bounds.size
+            let altitude = MLNAltitudeForZoomLevel(Self.focusZoom, pitch, coordinate.latitude, size)
+            let camera = MLNMapCamera(
+                lookingAtCenter: coordinate,
+                altitude: altitude,
+                pitch: pitch,
+                heading: document.metadata.bearingDeg
+            )
+            mapView.fly(to: camera, withDuration: 1.2, completionHandler: nil)
+            onFocusApplied?(request.token)
+        }
+
+        static let focusZoom: Double = 18.3
 
         func recenterToVenue(on mapView: MLNMapView, is3D: Bool, animated: Bool) {
             let center = document.metadata.centerCoordinate
@@ -800,6 +923,9 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, viewFor annotation: MLNAnnotation) -> MLNAnnotationView? {
+            if let focus = annotation as? MeetFocusAnnotation {
+                return MeetFocusAnnotationView(annotation: focus, reuseIdentifier: "meet-focus-pin")
+            }
             guard let festivalAnnotation = annotation as? FestivalPointAnnotation else {
                 return nil
             }

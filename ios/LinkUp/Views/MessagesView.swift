@@ -281,7 +281,7 @@ struct MessagesView: View {
                                 .foregroundStyle(FriendChatView.statusColor(state))
                                 .accessibilityLabel(state.title)
                         }
-                        Text(last.text)
+                        Text(MeetLink.previewText(last.text))
                             .font(.subheadline)
                             .foregroundStyle(LUColor.textSecondary)
                             .lineLimit(1)
@@ -401,8 +401,7 @@ private struct FriendChatView: View {
             if message.isOutgoing { Spacer(minLength: 40) }
 
             VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
-                Text(message.text)
-                    .font(.body)
+                bubbleContent(message)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     // REDESIGN-3: own bubble = surface2 + 1pt green hairline; incoming = surface1.
@@ -431,6 +430,23 @@ private struct FriendChatView: View {
             }
 
             if !message.isOutgoing { Spacer(minLength: 40) }
+        }
+    }
+
+    /// MEET-1: a valid "Meet here" link line becomes a map card at the top; the link line is hidden.
+    @ViewBuilder
+    private func bubbleContent(_ message: ChatMessage) -> some View {
+        if let meet = MeetLink.parse(message.text) {
+            VStack(alignment: .leading, spacing: 8) {
+                MeetMapCard(messageId: message.id, place: meet.place)
+                if !meet.sentence.isEmpty {
+                    Text(meet.sentence)
+                        .font(.body)
+                }
+            }
+        } else {
+            Text(message.text)
+                .font(.body)
         }
     }
 

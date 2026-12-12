@@ -155,6 +155,8 @@ final class AppState: ObservableObject {
     @Published var organizerAlerts: [OrganizerBroadcast] = []
     @Published var stages: [StageUpdateRecord] = []
     @Published var stagesNavigationPath: [StagesDestination] = []
+    /// MEET-1: set by "Open on map"; the Stages map consumes it (camera + pin) and clears it.
+    @Published var mapFocusRequest: MapFocusRequest?
     @Published private(set) var readAnnouncementIds: Set<Data> = []
     @Published private(set) var unlockedOrganizerKey: UnlockedOrganizerSigningKey?
     @Published private(set) var announcementNotificationStatus: AnnouncementNotificationAuthStatus = .notDetermined
@@ -425,11 +427,18 @@ final class AppState: ObservableObject {
         pendingOpenChatFriendId = friendId
     }
 
+    /// MEET-1 "Open on map": switch to the Stages tab's map and focus the camera on the place.
+    func openOnMap(_ place: MeetLink.Place) {
+        stagesNavigationPath.removeAll()
+        selectedTab = .stages
+        mapFocusRequest = MapFocusRequest(place: place)
+    }
+
     private func notifyIncomingMessage(_ message: ChatMessage, isNew: Bool) {
         let input = MessageNotificationPolicy.Input(
             msgIdHex: message.id.hexString,
             senderId: message.senderId,
-            text: message.text,
+            text: MeetLink.previewText(message.text),
             isOutgoing: message.isOutgoing,
             isNewMessage: isNew,
             friendName: pairedFriends.first(where: { $0.id == message.senderId })?.displayName,
