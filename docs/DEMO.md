@@ -23,6 +23,10 @@
 | **C** "Mia" | Presenter 2 (stage right, on the projector) | Receiver | Not paired with A. Home screen has the LinkUp widget placed. |
 | **D + E** | Backstage | **Backup pair** | Already paired with each other (named "Alex" / "Mia"), with one message already exchanged. Used only if live pairing fails (§5). |
 
+- **Build:** use a **Release** build on A, B and C, so the screens show attendee wording ("Via 1 phone"). A Debug build shows developer details instead (relay names, dBm).
+- **Pairing flow depends on the build (check before rehearsal):**
+  - **With LOW-2** (iOS `fix/ios-low2-sas-prompt` 34abc27 + Android e14ffd4, on hold until the iPhone ↔ Android test passes): one scan, the same 6-digit code on both phones, "Add Friend?" / **Codes Match**. This is the flow written in §3.
+  - **Current `main` (no LOW-2):** a scan adds the friend **only on the phone that scans**, with no code screen. Both phones need each other, so do **two scans**: A scans C's code, then C scans A's code (about 10 s more, which fits inside the 30 s beat). Or skip live pairing and use the backup pair D + E.
 - **Platforms:** use the combination that passed the latest physical pairing test. Until the iPhone ↔ Android pairing test has passed (LOW-2 is on hold for exactly that), pair **two iPhones** live as A and C. B can be either platform.
 - **Projector:** show **C** through a **cable** (USB-C/Lightning to HDMI) or an overhead camera. Never AirPlay or Chromecast, because Wi-Fi stays off.
 - **One LinkUp build per phone.** A second LinkUp install on the same phone (for example an Xcode test host) advertises too. That already broke one physical pairing test. Delete any extra build before the demo.
@@ -51,6 +55,7 @@ For A → B → C to really go through B, **A must be out of range of C** while 
 | T-8 | RF-shield pouch test: A in the pouch, 1 m from C | C stops seeing A on the radar within about 30 s |
 | T-6 | Smoke test on the backup pair D ↔ E: send one message | Arrives within 5 s |
 | T-5 | A and C: remove each other if they were paired from rehearsal; C: no chats with A. B paired with nobody | Clean start |
+| T-5 | Confirm which pairing flow this build has (§1): LOW-2 single scan, or two scans on current `main` | Presenters know which pairing beat they're doing |
 | T-3 | C: Stages tab, switch to **Map** once so the map is loaded, then back to the list | Map tiles cached and drawn |
 | T-2 | All phones on the **Radar** tab, app in the foreground | C's people chip shows a range, not "—" (it needs 30 s of scanning and at least 5 devices) |
 | T-1 | Positions; stopwatch starts on the first spoken word | |
@@ -76,6 +81,7 @@ For A → B → C to really go through B, **A must be out of range of C** while 
 - **Say:** "At a big festival the network dies within minutes. Every phone on this stage is in Airplane Mode: no signal, no Wi-Fi, no internet. Only Bluetooth. This is LinkUp."
 
 ### 0:15 — Pairing with one scan (30 s)
+*Needs LOW-2 in the build (§1). On current `main`, use the two-scan flow below instead.*
 - **Do:**
   1. C: **Conversations → My QR**.
   2. A: **Conversations → Scan** and scans C's code, with the phones about 30 cm apart.
@@ -83,13 +89,18 @@ For A → B → C to really go through B, **A must be out of range of C** while 
   4. Both tap **Codes Match**. Both show **"Added Mia"** / **"Added Alex"**.
 - **Say:** "Mia shows her code and Alex scans it, once. Both phones show the same six digits. If they match, nobody in between swapped the keys. Tap, and we're friends. No account, no server."
 - **Point at:** the matching digits on the projector.
+- **Current `main` (no LOW-2):**
+  1. C: **My QR**; A scans it, and A shows "Added Mia".
+  2. A: **My QR**; C scans it, and C shows "Added Alex".
+
+  Say: "Mia shows her code, Alex scans it, and the other way round. No account, no server." Don't mention matching digits.
 
 ### 0:45 — Message through a stranger (40 s)
 - **Do:**
   1. A walks to stage left. B stands next to A.
   2. A: **Conversations → Mia**, types "Meet at the main stage!", and sends it. The bubble shows **Sending…**, then **Sent** once B has it.
   3. A goes into the pouch (small room), or stays at stage left.
-  4. B walks across to C. Within about 10 s, C shows the message with **"Via 1 phone"** under it. Debug builds list the relay by name instead.
+  4. B walks across to C. Within about 10 s, C shows the message with **"Via 1 phone"** under it. That's the Release wording, on `main` since 89db5ad. A Debug build shows the path with names instead: **"Alex → Sam → me"**. If you're on Debug, point at that and say "it came through Sam's phone".
   5. B walks back toward A. A's bubble turns **Delivered ✓✓**.
 - **Say:** "Alex and Mia are far apart. Sam is a stranger; he isn't friends with either of them. His phone picks up the message as he walks past and carries it to Mia. Mia sees it came via one phone, and Alex sees it was delivered. Sam's phone never shows it to him: it just carries it along. At most two phones relay a message, so nothing floods the crowd."
 - **Point at:** "Via 1 phone" on C, then Delivered on A.
