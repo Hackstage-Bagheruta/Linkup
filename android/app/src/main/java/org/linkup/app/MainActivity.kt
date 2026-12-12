@@ -121,7 +121,6 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var lastQrUriRendered: String? = null
     private var lastQrStatus: String = ""
     private var lastQrStatusIsError: Boolean = false
-    private var useLegacyV1Qr: Boolean = false
     private var activeSasDialog: AlertDialog? = null
     /** RADAR-3 §3: the one-time "share your position" prompt is showing. */
     private var locationPromptShowing = false
@@ -1650,7 +1649,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
 
 
-        val pairUri = svc.ownPairQrUri(legacyV1 = useLegacyV1Qr)
+        val pairUri = svc.ownPairQrUri()
         qrUriView.text = pairUri
         qrUriView.visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
         if (pairUri != lastQrUriRendered) {
@@ -4097,20 +4096,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
         }
         qrCard.addView(qrUriView)
-        qrCard.addView(CheckBox(this@MainActivity).apply {
-            text = "Older version (v1 QR)"
-            isChecked = useLegacyV1Qr
-            setTextColor(secondary)
-            textSize = 12f
-            setPadding(0, dp(2), 0, dp(8))
-            setOnCheckedChangeListener { _, checked ->
-                useLegacyV1Qr = checked
-                lastQrUriRendered = ""
-                renderState()
-            }
-        })
         qrCard.addView(pillButton(ReleaseWording.COPY_INVITE_LINK, primary = false) {
-            val uri = bleService?.ownPairQrUri(legacyV1 = useLegacyV1Qr) ?: return@pillButton
+            val uri = bleService?.ownPairQrUri() ?: return@pillButton
             getSystemService(ClipboardManager::class.java)
                 .setPrimaryClip(ClipData.newPlainText("LinkUp invite link", uri))
             lastQrStatus = ReleaseWording.INVITE_LINK_COPIED

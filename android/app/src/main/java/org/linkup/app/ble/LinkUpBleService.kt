@@ -33,6 +33,7 @@ import org.linkup.app.protocol.FileSeenSetStore
 import org.linkup.app.protocol.FrameCodec
 import org.linkup.app.protocol.FrameType
 import org.linkup.app.protocol.FriendAckOutcome
+import org.linkup.app.protocol.FriendQrDecision
 import org.linkup.app.protocol.FriendConfirmOutcome
 import org.linkup.app.protocol.FriendReqOutcome
 import org.linkup.app.protocol.IdentityCodec
@@ -53,6 +54,7 @@ import org.linkup.app.protocol.PairingReplayStore
 import org.linkup.app.protocol.QrParseResult
 import org.linkup.app.protocol.QrPayload
 import org.linkup.app.protocol.QrPayloadCodec
+import org.linkup.app.protocol.QrScanPolicy
 import org.linkup.app.protocol.ReceiveOutcome
 import org.linkup.app.protocol.RelayEngine
 import org.linkup.app.protocol.RelayEventListener
@@ -1231,22 +1233,27 @@ class LinkUpBleService : Service() {
                 QrImportOutcome(ReleaseWording.INVALID_LINK_ERROR, isError = true)
             }
             is QrParseResult.Ok -> when (val p = res.payload) {
-                is QrPayload.FriendPair -> {
-                    if (p.isV2 && p.userId != ownUserId) {
-                        val reqFrame = pairingEngine.initiateFromV2Qr(p, identityStore.getDisplayName())
+                is QrPayload.FriendPair -> when (val decision = QrScanPolicy.decide(p, ownUserId)) {
+                    FriendQrDecision.OwnCode -> {
+                        appendLog("QR reject: own code")
+                        QrImportOutcome(ReleaseWording.OWN_QR_CODE, isError = true)
+                    }
+                    FriendQrDecision.V1NeedsUpdate -> {
+                        // AUDIT-3: v1 has no LOW-2 keys; adding it creates a friend with no direction.
+                        appendLog("QR reject: v1 code")
+                        QrImportOutcome(ReleaseWording.UPDATE_LINKUP_FRIEND, isError = true)
+                    }
+                    is FriendQrDecision.PairV2 -> {
+                        val payload = decision.payload
+                        val reqFrame = pairingEngine.initiateFromV2Qr(payload, identityStore.getDisplayName())
                         relayEngine.enqueueDirectFrame(reqFrame)
                         gattClient?.nudgeKnownPeers()
-                        appendLog("Sent FRIEND_REQ (v2) -> ${p.userId.shortHex()}")
+                        appendLog("Sent FRIEND_REQ (v2) -> ${payload.userId.shortHex()}")
                         notifyUi()
                         QrImportOutcome(
-                            "Request sent to ${p.displayName} \u2014 waiting for verification code\u2026",
+                            "Request sent to ${payload.displayName} \u2014 waiting for verification code\u2026",
                             isError = false,
                         )
-                    } else {
-                        peerRegistry.pairFriend(p.userId, p.displayName)
-                        appendLog("Paired friend (${p.userId.shortHex()})")
-                        notifyUi()
-                        QrImportOutcome(ReleaseWording.addedFriend(p.displayName), isError = false)
                     }
                 }
                 is QrPayload.OrgKey -> when (val ev = orgKeyImport.requestImport(p.keyId, p.publicKey, p.label)) {
