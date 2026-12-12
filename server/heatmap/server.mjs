@@ -77,6 +77,14 @@ function readBody(req, maxBytes = MAX_BODY_BYTES) {
   });
 }
 
+function constantTimeStringEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const ab = Buffer.from(a, 'utf8');
+  const bb = Buffer.from(b, 'utf8');
+  if (ab.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ab, bb);
+}
+
 function parseJsonBody(buf) {
   if (!buf || buf.length === 0) throw new Error('empty_body');
   try {
@@ -240,7 +248,7 @@ export function createHeatServer({
           sendJson(res, 403, { error: 'organizer_disabled' });
           return;
         }
-        if (req.headers.authorization !== `Bearer ${organizerToken}`) {
+        if (!constantTimeStringEqual(req.headers.authorization, `Bearer ${organizerToken}`)) {
           sendJson(res, 403, { error: 'forbidden' });
           return;
         }
