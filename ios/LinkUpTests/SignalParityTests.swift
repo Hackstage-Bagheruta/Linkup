@@ -37,7 +37,7 @@ final class SignalParityTests: XCTestCase {
         }
     }
 
-    private var rssiTracesURL: URL {
+    private var tracesDirectoryURL: URL {
         // #filePath = <repo>/ios/LinkUpTests/SignalParityTests.swift
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // LinkUpTests
@@ -46,12 +46,178 @@ final class SignalParityTests: XCTestCase {
             .appendingPathComponent("core", isDirectory: true)
             .appendingPathComponent("signal", isDirectory: true)
             .appendingPathComponent("traces", isDirectory: true)
-            .appendingPathComponent("rssi_traces.json")
+    }
+
+    private var rssiTracesURL: URL {
+        tracesDirectoryURL.appendingPathComponent("rssi_traces.json")
+    }
+
+    private var parityVectorsURL: URL {
+        tracesDirectoryURL.appendingPathComponent("parity_vectors.json")
     }
 
     private func loadRSSITraces() throws -> RSSITracesFile {
         let data = try Data(contentsOf: rssiTracesURL)
         return try JSONDecoder().decode(RSSITracesFile.self, from: data)
+    }
+
+    // MARK: - Golden Parity Vector Schemas (`core/signal/traces/parity_vectors.json`)
+
+    private struct ParityVectorsFile: Decodable {
+        let schemaVersion: Int
+        let frozenDefaults: FrozenDefaults
+        let kalmanTraces: [ParityKalmanTrace]
+        let hash64Vectors: [ParityHash64Vector]
+        let hllVectors: ParityHLLVectors
+        let compassGateVectors: ParityCompassGateVectors
+
+        enum CodingKeys: String, CodingKey {
+            case schemaVersion = "schema_version"
+            case frozenDefaults = "frozen_defaults"
+            case kalmanTraces = "kalman_traces"
+            case hash64Vectors = "hash64_vectors"
+            case hllVectors = "hll_vectors"
+            case compassGateVectors = "compass_gate_vectors"
+        }
+    }
+
+    private struct FrozenDefaults: Decodable {
+        let kalman: FrozenKalmanDefaults
+        let compass: FrozenCompassDefaults
+        let hll: FrozenHLLDefaults
+    }
+
+    private struct FrozenKalmanDefaults: Decodable {
+        let processNoiseQ: Double
+        let measurementNoiseR: Double
+        let txPowerDbm: Double
+        let pathLossExponent: Double
+        let minDistanceM: Double
+        let maxDistanceM: Double
+    }
+
+    private struct FrozenCompassDefaults: Decodable {
+        let halfWindowDeg: Double
+        let hysteresisDeg: Double
+        let smoothingAlpha: Double?
+    }
+
+    private struct FrozenHLLDefaults: Decodable {
+        let precision: Int
+        let m: Int
+        let memoryBytes: Int
+        let serializedBytes: Int
+
+        enum CodingKeys: String, CodingKey {
+            case precision
+            case m
+            case memoryBytes = "memory_bytes"
+            case serializedBytes = "serialized_bytes"
+        }
+    }
+
+    private struct ParityKalmanTrace: Decodable {
+        let name: String
+        let samples: [ParityKalmanSample]
+    }
+
+    private struct ParityKalmanSample: Decodable {
+        let index: Int
+        let rawRssiDbm: Double
+        let filteredRssiDbm: Double
+        let distanceM: Double
+        let proximity: String
+
+        enum CodingKeys: String, CodingKey {
+            case index
+            case rawRssiDbm = "raw_rssi_dbm"
+            case filteredRssiDbm = "filtered_rssi_dbm"
+            case distanceM = "distance_m"
+            case proximity
+        }
+    }
+
+    private struct ParityHash64Vector: Decodable {
+        let input: String
+        let canonical: String
+        let hash64Hex: String
+        let hash64Dec: String
+
+        enum CodingKeys: String, CodingKey {
+            case input
+            case canonical
+            case hash64Hex = "hash64_hex"
+            case hash64Dec = "hash64_dec"
+        }
+    }
+
+    private struct ParityHLLVectors: Decodable {
+        let precision: Int
+        let checkpoints: [ParityHLLCheckpoint]
+    }
+
+    private struct ParityHLLCheckpoint: Decodable {
+        let count: Int
+        let idRange: String
+        let estimate: Double
+        let roundedEstimate: Int
+        let relativeErrorPct: Double
+        let nonzeroRegisters: Int
+        let registersHash64Hex: String
+
+        enum CodingKeys: String, CodingKey {
+            case count
+            case idRange = "id_range"
+            case estimate
+            case roundedEstimate = "rounded_estimate"
+            case relativeErrorPct = "relative_error_pct"
+            case nonzeroRegisters = "nonzero_registers"
+            case registersHash64Hex = "registers_hash64_hex"
+        }
+    }
+
+    private struct ParityCompassGateVectors: Decodable {
+        let targetBearingDeg: Double
+        let halfWindowDeg: Double
+        let hysteresisDeg: Double
+        let steps: [ParityCompassStep]
+
+        enum CodingKeys: String, CodingKey {
+            case targetBearingDeg = "target_bearing_deg"
+            case halfWindowDeg = "half_window_deg"
+            case hysteresisDeg = "hysteresis_deg"
+            case steps
+        }
+    }
+
+    private struct ParityCompassStep: Decodable {
+        let index: Int
+        let headingDeg: Double
+        let inGate: Bool
+        let signedErrorDeg: Double
+        let absErrorDeg: Double
+        let normalizedOffset: Double
+
+        enum CodingKeys: String, CodingKey {
+            case index
+            case headingDeg = "heading_deg"
+            case inGate = "in_gate"
+            case signedErrorDeg = "signed_error_deg"
+            case absErrorDeg = "abs_error_deg"
+            case normalizedOffset = "normalized_offset"
+        }
+    }
+
+    private func loadParityVectors() throws -> ParityVectorsFile {
+        let data = try Data(contentsOf: parityVectorsURL)
+        return try JSONDecoder().decode(ParityVectorsFile.self, from: data)
+    }
+
+    private func parityHllMac(index i: Int) -> String {
+        let b3 = (i >> 16) & 0xff
+        let b4 = (i >> 8) & 0xff
+        let b5 = i & 0xff
+        return String(format: "02:00:00:%02x:%02x:%02x", b3, b4, b5)
     }
 
     private func variance(_ values: [Double]) -> Double {
@@ -380,5 +546,210 @@ final class SignalParityTests: XCTestCase {
         XCTAssertLessThanOrEqual(totalErr, 0.05)
         XCTAssertEqual(totalEst.stageCount, 3)
         XCTAssertEqual(totalEst.totalMemoryBytes, 3 * 2048)
+    }
+
+    // MARK: - 4. Golden Cross-Platform Parity Vectors (`core/signal/traces/parity_vectors.json`)
+
+    func testParityVectorsFrozenDefaults() throws {
+        let doc = try loadParityVectors()
+        XCTAssertEqual(doc.schemaVersion, 1)
+
+        let kf = RSSIKalmanFilter()
+        XCTAssertEqual(kf.processNoiseQ, doc.frozenDefaults.kalman.processNoiseQ, accuracy: 1e-12)
+        XCTAssertEqual(kf.measurementNoiseR, doc.frozenDefaults.kalman.measurementNoiseR, accuracy: 1e-12)
+        XCTAssertEqual(kf.txPowerDbm, doc.frozenDefaults.kalman.txPowerDbm, accuracy: 1e-12)
+        XCTAssertEqual(kf.pathLossExponent, doc.frozenDefaults.kalman.pathLossExponent, accuracy: 1e-12)
+        XCTAssertEqual(kf.minDistanceM, doc.frozenDefaults.kalman.minDistanceM, accuracy: 1e-12)
+        XCTAssertEqual(kf.maxDistanceM, doc.frozenDefaults.kalman.maxDistanceM, accuracy: 1e-12)
+
+        let gate = CompassGate()
+        XCTAssertEqual(gate.halfWindowDeg, doc.frozenDefaults.compass.halfWindowDeg, accuracy: 1e-12)
+        XCTAssertEqual(gate.hysteresisDeg, doc.frozenDefaults.compass.hysteresisDeg, accuracy: 1e-12)
+        XCTAssertEqual(gate.smoothingAlpha, doc.frozenDefaults.compass.smoothingAlpha)
+
+        let hll = HyperLogLogCrowdEstimator()
+        XCTAssertEqual(hll.precision, doc.frozenDefaults.hll.precision)
+        XCTAssertEqual(hll.registerCount, doc.frozenDefaults.hll.m)
+        XCTAssertEqual(hll.memoryBytes, doc.frozenDefaults.hll.memoryBytes)
+        XCTAssertEqual(hll.serializedBytes, doc.frozenDefaults.hll.serializedBytes)
+    }
+
+    func testParityVectorsKalmanTraces() throws {
+        let doc = try loadParityVectors()
+        XCTAssertEqual(doc.kalmanTraces.count, 4)
+
+        let kCfg = doc.frozenDefaults.kalman
+        for trace in doc.kalmanTraces {
+            var kf = RSSIKalmanFilter(
+                processNoiseQ: kCfg.processNoiseQ,
+                measurementNoiseR: kCfg.measurementNoiseR,
+                txPowerDbm: kCfg.txPowerDbm,
+                pathLossExponent: kCfg.pathLossExponent,
+                minDistanceM: kCfg.minDistanceM,
+                maxDistanceM: kCfg.maxDistanceM
+            )
+
+            for sample in trace.samples {
+                let out = try kf.tryUpdate(rssi: sample.rawRssiDbm)
+                XCTAssertEqual(
+                    out.filteredRssiDbm,
+                    sample.filteredRssiDbm,
+                    accuracy: 1e-9,
+                    "[\(trace.name)#\(sample.index)] filteredRssiDbm mismatch"
+                )
+                XCTAssertEqual(
+                    out.distanceM,
+                    sample.distanceM,
+                    accuracy: 1e-9,
+                    "[\(trace.name)#\(sample.index)] distanceM mismatch"
+                )
+                XCTAssertEqual(
+                    out.proximity.rawValue,
+                    sample.proximity,
+                    "[\(trace.name)#\(sample.index)] proximity mismatch"
+                )
+                XCTAssertEqual(out.sampleCount, sample.index + 1)
+                if sample.index == 0 {
+                    XCTAssertEqual(out.kalmanGain, 1.0, accuracy: 1e-12)
+                    XCTAssertEqual(out.covariance, kCfg.measurementNoiseR, accuracy: 1e-12)
+                } else {
+                    XCTAssertGreaterThan(out.kalmanGain, 0.0)
+                    XCTAssertLessThan(out.kalmanGain, 1.0)
+                    XCTAssertGreaterThan(out.covariance, 0.0)
+                }
+            }
+        }
+    }
+
+    func testParityVectorsHash64() throws {
+        let doc = try loadParityVectors()
+        XCTAssertEqual(doc.hash64Vectors.count, 20)
+
+        for vector in doc.hash64Vectors {
+            let normalized = HyperLogLogCrowdEstimator.normalizeBleAddress(vector.input)
+            XCTAssertEqual(
+                String(data: normalized, encoding: .utf8),
+                vector.canonical,
+                "Canonical normalization mismatch for '\(vector.input)'"
+            )
+
+            let actual = HyperLogLogCrowdEstimator.hash64(normalized)
+            let actualHex = String(format: "0x%016llx", actual)
+            XCTAssertEqual(actualHex, vector.hash64Hex, "Hex hash64 mismatch for '\(vector.input)'")
+
+            let expectedFromHex = try XCTUnwrap(
+                UInt64(vector.hash64Hex.dropFirst(2), radix: 16),
+                "Invalid hex in parity vector: \(vector.hash64Hex)"
+            )
+            let expectedFromDec = try XCTUnwrap(
+                UInt64(vector.hash64Dec, radix: 10),
+                "Invalid dec in parity vector: \(vector.hash64Dec)"
+            )
+            XCTAssertEqual(actual, expectedFromHex)
+            XCTAssertEqual(actual, expectedFromDec)
+        }
+    }
+
+    func testParityVectorsHLLCheckpoints() throws {
+        let doc = try loadParityVectors()
+        XCTAssertEqual(doc.hllVectors.precision, 11)
+        XCTAssertEqual(doc.hllVectors.checkpoints.count, 3)
+
+        var hll = HyperLogLogCrowdEstimator(precision: doc.hllVectors.precision)
+        XCTAssertEqual(hll.memoryBytes, 2048)
+        XCTAssertEqual(hll.serializedBytes, 2049)
+
+        var inserted = 0
+        for checkpoint in doc.hllVectors.checkpoints {
+            while inserted < checkpoint.count {
+                hll.observe(address: parityHllMac(index: inserted))
+                inserted += 1
+            }
+
+            let est = hll.estimatedCountDouble
+            XCTAssertEqual(
+                est,
+                checkpoint.estimate,
+                accuracy: 1e-9,
+                "HLL estimate mismatch at N=\(checkpoint.count)"
+            )
+            XCTAssertEqual(hll.estimatedCount, checkpoint.roundedEstimate)
+
+            let nonzero = hll.registers.reduce(0) { $0 + ($1 == 0 ? 0 : 1) }
+            XCTAssertEqual(nonzero, checkpoint.nonzeroRegisters)
+
+            let regsHash = HyperLogLogCrowdEstimator.hash64(Data(hll.registers))
+            XCTAssertEqual(
+                String(format: "0x%016llx", regsHash),
+                checkpoint.registersHash64Hex,
+                "HLL registers hash64 mismatch at N=\(checkpoint.count)"
+            )
+
+            // Verify serialized bytes & round-trip deserialize preserve exact registers
+            let wire = hll.serialize()
+            XCTAssertEqual(wire.count, 2049)
+            let restored = try HyperLogLogCrowdEstimator.deserialize(wire)
+            XCTAssertEqual(restored.registers, hll.registers)
+            XCTAssertEqual(restored.estimatedCountDouble, est, accuracy: 1e-12)
+        }
+
+        // Verify split-and-merge reproduces the exact N=10000 golden register hash & crowd level
+        var left = HyperLogLogCrowdEstimator(precision: doc.hllVectors.precision)
+        var right = HyperLogLogCrowdEstimator(precision: doc.hllVectors.precision)
+        for i in 0..<6_000 { left.observe(address: parityHllMac(index: i)) }
+        for i in 4_000..<10_000 { right.observe(address: parityHllMac(index: i)) }
+        try left.merge(right)
+        let mergedHash = HyperLogLogCrowdEstimator.hash64(Data(left.registers))
+        let lastCheckpoint = try XCTUnwrap(doc.hllVectors.checkpoints.last)
+        XCTAssertEqual(String(format: "0x%016llx", mergedHash), lastCheckpoint.registersHash64Hex)
+        XCTAssertEqual(CrowdLevel.classify(estimatedCount: left.estimatedCount), .packed)
+    }
+
+    func testParityVectorsCompassGate() throws {
+        let doc = try loadParityVectors()
+        let cg = doc.compassGateVectors
+        XCTAssertEqual(cg.steps.count, 14)
+
+        var gate = CompassGate(
+            halfWindowDeg: cg.halfWindowDeg,
+            hysteresisDeg: cg.hysteresisDeg,
+            smoothingAlpha: doc.frozenDefaults.compass.smoothingAlpha
+        )
+
+        for step in cg.steps {
+            let out = gate.evaluate(
+                headingDeg: step.headingDeg,
+                targetBearingDeg: cg.targetBearingDeg
+            )
+            XCTAssertEqual(
+                out.inGate,
+                step.inGate,
+                "[compass#\(step.index)] inGate mismatch at heading=\(step.headingDeg)"
+            )
+            XCTAssertEqual(
+                out.headingDeg,
+                CompassGate.normalizeAngleDeg(step.headingDeg),
+                accuracy: 1e-9,
+                "[compass#\(step.index)] headingDeg mismatch"
+            )
+            XCTAssertEqual(
+                out.signedErrorDeg,
+                step.signedErrorDeg,
+                accuracy: 1e-9,
+                "[compass#\(step.index)] signedErrorDeg mismatch"
+            )
+            XCTAssertEqual(
+                out.absErrorDeg,
+                step.absErrorDeg,
+                accuracy: 1e-9,
+                "[compass#\(step.index)] absErrorDeg mismatch"
+            )
+            XCTAssertEqual(
+                out.normalizedOffset,
+                step.normalizedOffset,
+                accuracy: 1e-9,
+                "[compass#\(step.index)] normalizedOffset mismatch"
+            )
+        }
     }
 }
