@@ -1454,20 +1454,15 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         val allPeers = svc.peerRegistry.snapshots()
         val pairedLive = allPeers.filter { it.isPaired }
-        val otherLive = allPeers.filter { !it.isPaired }
 
-        // Tab 0: Radar
+        // Tab 0: Radar (RADAR-4: only paired friends; unpaired LinkUp phones are not shown here).
         radarCanvas.updateRadar(currentHeadingDeg, pairedLive, currentHeadingAccuracy, radarHeadingUp)
         val degInt = currentHeadingDeg.roundToInt()
         val card = cardinalDirection(currentHeadingDeg)
         compassChipView.text = "\u27A4 $card"
         nearbyHeadingLabel.text = "$degInt\u00B0 $card"
-        nearbyHeaderTitle.text = if (pairedLive.isNotEmpty() || otherLive.isEmpty()) {
-            ReleaseWording.friendsNearbyHeader(pairedLive.size)
-        } else {
-            ReleaseWording.phonesNearbyHeader(otherLive.size)
-        }
-        renderRadarPeers(pairedLive, otherLive)
+        nearbyHeaderTitle.text = ReleaseWording.friendsNearbyHeader(pairedLive.size)
+        renderRadarPeers(pairedLive, emptyList())
 
         // Tab 1: Messages
         renderMessagesTab(svc, pairedLive)
@@ -1519,7 +1514,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 setPadding(dp(18), dp(22), dp(18), dp(22))
             }
             emptyCard.addView(TextView(this).apply {
-                text = "Scanning for LinkUp phones over Bluetooth\u2026"
+                text = "Scanning for friends over Bluetooth\u2026"
                 setTextColor(secondary)
                 textSize = 14f
                 gravity = Gravity.CENTER
