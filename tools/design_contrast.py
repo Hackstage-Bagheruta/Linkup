@@ -8,6 +8,7 @@ def blend(fg,a,bg): return tuple(a*f+(1-a)*b for f,b in zip(fg,bg))
 def cr(a,b):
     la,lb=L(a),L(b); hi,lo=max(la,lb),min(la,lb); return (hi+0.05)/(lo+0.05)
 W=(255,255,255);K=(0,0,0);G=(0,255,0);C=(255,106,96);V=(0xE2,0x4C,0xF8)
+Y=(0xFF,0xE1,0x4D);O=(0xFF,0x9F,0x1C);R=(0xFF,0x3B,0x30)
 S0=(0x0C,0x0D,0x0C);S1=(0x16,0x18,0x16);S2=(0x19,0x1B,0x19)
 glass=blend(W,0.05,K)
 glassS1=blend(W,0.05,S1)
@@ -27,6 +28,9 @@ pairs=[
 ("#E24CF8","violetSoft chip",V,blend(V,.16,K)),
 ("#E24CF8","violetSoft on #161816",V,blend(V,.16,S1)),
 ("#FF6A60","alertSoft chip",C,blend(C,.16,K)),
+# CROWD-COLORS data scale (tokens.md §1c): level word on surface1, queue chip text on 16% of itself
+("#FFE14D crowd2","#161816",Y,S1),("#FF9F1C crowd3","#161816",O,S1),("#FF3B30 crowd4","#161816",R,S1),
+("#FFE14D crowd2","16% chip",Y,blend(Y,.16,K)),("#FF9F1C crowd3","16% chip",O,blend(O,.16,K)),("#FF3B30 crowd4","16% chip",R,blend(R,.16,K)),
 ]
 for n,b,f,bg in pairs: print(f"{n:22s} on {b:16s} {cr(f,bg):5.2f}")
 print("glass hex", ['%02X'%round(x) for x in glass])

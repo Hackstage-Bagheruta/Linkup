@@ -20,7 +20,8 @@ display type, glass cards, pill buttons. The app is and stays named **LinkUp**.
    message bubbles. Coral `alert` (#FF6A60) = announcements, urgent states (queue ≥ 15 min, crowd level 4
    "Packed", BLE off/unsupported) and errors. Aim for no screen being more than ~60% one accent: the
    radar stays green, Conversations leans violet, Stages & Alerts mixes green headings with coral alerts.
-   Don't add blue, yellow or orange.
+   Don't add blue, yellow or orange. **Exception (CROWD-COLORS):** the data scale `crowd0..4` (§1c) may use
+   yellow, orange and red, only for crowd meters and queue times, never for buttons or brand.
 3. **Always force dark.** The UI is dark-only (`.preferredColorScheme(.dark)` on iOS, a dark-only
    `MaterialTheme` colour scheme on Android).
 4. **Text on accent is black.** Never put white text on `accent` (1.37:1 contrast, fails).
@@ -60,6 +61,22 @@ Contrast (WCAG): black on violet 6.6:1 ✅ · violet on black 6.6:1 ✅ · viole
 **white on violet 3.2:1 ❌ for body text** → text on a solid violet fill is black (`onAccent`).
 Gradient accent (decorative only, e.g. the radar link line, header underline): green → violet.
 
+### 1c. CROWD-COLORS data scale
+
+Crowd meter (organizer level 0–4) and queue times. All lit meter segments take the colour of the
+**current** level; unlit = `glassStroke`. The level word may use the colour; the rest of the label stays
+`textSecondary`. iOS: `CrowdScale` (shared with the widget) and `LUColor.crowd0..4`.
+
+| Token | Hex | Level / queue | Word | Android Compose name |
+|---|---|---|---|---|
+| `crowd0` | `#00FF00` | level 0 · queue < 5 min | Quiet | `LUColor.Crowd0` = `Color(0xFF00FF00)` |
+| `crowd1` | `#00FF00` | level 1 | Easy | `LUColor.Crowd1` = `Color(0xFF00FF00)` |
+| `crowd2` | `#FFE14D` | level 2 · queue 5–14 min | Busy | `LUColor.Crowd2` = `Color(0xFFFFE14D)` |
+| `crowd3` | `#FF9F1C` | level 3 · queue 15–29 min | Crowded | `LUColor.Crowd3` = `Color(0xFFFF9F1C)` |
+| `crowd4` | `#FF3B30` | level 4 · queue ≥ 30 min | Packed | `LUColor.Crowd4` = `Color(0xFFFF3B30)` |
+
+Queue chips use the colour as text on the same colour at 16% (`chip` style).
+
 Alpha → ARGB byte: 5% = `0x0D`, 9% = `0x17`, 16% = `0x29`, 46% = `0x75`, 66% = `0xA8`.
 
 ## 2. Type scale
@@ -96,7 +113,7 @@ with the user's font size. Don't use fixed point sizes for text.
 | Glass card | fill `glassFill` + 1 pt `glassStroke` border, radius 22, padding 16 | `.glassCard()` | `Modifier.background(GlassFill, shape).border(1.dp, GlassStroke, shape)` |
 | Primary pill | `accent` fill, `onAccent` label, 18 × 10 padding (compact 12 × 6) | `.pillButton(primary: true)` | `Button(colors = ButtonDefaults.buttonColors(Accent, OnAccent), shape = CircleShape)` |
 | Secondary pill | `glassFill` + `glassStroke` border, white label | `.pillButton(primary: false)` | `OutlinedButton(border = BorderStroke(1.dp, GlassStroke))` |
-| Crowd meter | 4 capsule segments, 18 × 8, gap 4. Filled = `accent` (level 4 = `alert`), empty = `glassStroke` | `StageCardView.crowdMeter` | same |
+| Crowd meter | 4 capsule segments, 18 × 8, gap 4. Filled = `crowd<level>` (§1c), empty = `glassStroke` | `StageCardView.crowdMeter` | same |
 
 ## 4. Motion
 
@@ -142,6 +159,10 @@ The ratios below are WCAG 2.x relative-luminance contrast ratios, computed from 
 | white | `violetSoft` own bubble (16% over black) | **18.12** | pass | pass |
 | black | `#E24CF8` (violet pill label) | **6.62** | pass | pass |
 | ~~white~~ | ~~`#00FF00`~~ | 1.37 | **FAIL** | **FAIL** — never use |
+| `#FFE14D` (crowd2) | `#161816` | **13.71** | pass | pass |
+| `#FF9F1C` (crowd3) | `#161816` | **8.69** | pass | pass |
+| `#FF3B30` (crowd4) | `#161816` | **5.03** | pass | pass |
+| `#FF3B30` (crowd4) | 16% chip over black | **5.20** | pass | pass |
 | ~~white~~ | ~~`#FF6A60`~~ | 2.81 | **FAIL** | **FAIL** — never use |
 | ~~white~~ | ~~`#E24CF8`~~ | 3.17 | **FAIL** | large only — don't use for labels |
 

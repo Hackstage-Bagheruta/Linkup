@@ -51,6 +51,13 @@ enum LUColor {
     /// `violetGlow` #DF0BF6 — only for soft radial glows behind headers and cards (≤ 12% alpha).
     static let violetGlow = Color(lu: 0xDF0BF6)
 
+    // CROWD-COLORS: data-scale tokens `crowd0..4` (tokens.md §1c). Never for buttons or brand.
+    static let crowd0 = CrowdScale.green
+    static let crowd1 = CrowdScale.green
+    static let crowd2 = CrowdScale.yellow
+    static let crowd3 = CrowdScale.orange
+    static let crowd4 = CrowdScale.red
+
     // UIKit mirrors for appearance proxies.
     static let uiBackground = UIColor(lu: 0x000000)
     static let uiSurface0 = UIColor(lu: 0x0C0D0C)
