@@ -210,6 +210,32 @@ class Radar3ModelTest {
             if (exp.has("absolute")) assertNear(exp.getDouble("absolute"), plot.absolute)
             if (exp.has("relative")) assertNear(exp.getDouble("relative"), plot.relative)
             if (exp.has("ageSec")) assertEquals(exp.getLong("ageSec"), plot.ageSec)
+            // r5 (#4682): precise / approximate (uncertainty wedge) / ring.
+            if (exp.has("precision")) {
+                assertEquals("${v.getString("id")}: precision", exp.getString("precision"), plot.precision)
+                assertNear(exp.getDouble("uncertaintyDeg"), plot.uncertaintyDeg, 1e-9)
+            } else {
+                assertNull("${v.getString("id")}: no precision for ${plot.kind}", plot.precision)
+            }
+        }
+    }
+
+    @Test
+    fun gpsPrecisionVectorsMatchExactly() {
+        val vectors = loadVectors().getJSONArray("gps_precision")
+        for (i in 0 until vectors.length()) {
+            val v = vectors.getJSONObject(i)
+            val input = v.getJSONObject("input")
+            val actual = Radar3.gpsPrecision(
+                input.getDouble("selfAcc"),
+                input.getDouble("peerAcc"),
+                input.getDouble("dist"),
+            )
+            assertEquals(
+                "gps_precision self=${input.getDouble("selfAcc")} peer=${input.getDouble("peerAcc")} d=${input.getDouble("dist")}",
+                v.getString("expected"),
+                actual,
+            )
         }
     }
 }

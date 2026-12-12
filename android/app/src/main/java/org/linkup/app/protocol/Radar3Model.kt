@@ -1,6 +1,7 @@
 package org.linkup.app.protocol
 
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
@@ -164,7 +165,30 @@ object Radar3 {
         val relative: Double? = null,
         val distance: Double,
         val ageSec: Long? = null,
+        /** r5 (#4682): "precise" | "approximate" for GPS/NET bearings, null otherwise. */
+        val precision: String? = null,
+        /** r5: half-angle (deg) of the uncertainty wedge = asin(combined / distance). */
+        val uncertaintyDeg: Double? = null,
     )
+
+    /**
+     * r5 (#4682): combined = own + peer accuracy.
+     * dist > 2 × combined -> "precise"; combined < dist <= 2 × combined -> "approximate";
+     * dist <= combined (or invalid input) -> "none" (distance ring, no direction).
+     */
+    fun gpsPrecision(selfAccM: Double, peerAccM: Double, distM: Double): String {
+        if (!selfAccM.isFinite() || !peerAccM.isFinite() || !distM.isFinite()) return "none"
+        if (selfAccM <= 0.0 || peerAccM <= 0.0 || distM <= 0.0) return "none"
+        val combined = selfAccM + peerAccM
+        if (distM <= combined) return "none"
+        return if (distM > 2.0 * combined) "precise" else "approximate"
+    }
+
+    /** r5: half-angle of the uncertainty wedge; 90 when distance <= combined accuracy. */
+    fun uncertaintyDegrees(selfAccM: Double, peerAccM: Double, distM: Double): Double {
+        val r = (selfAccM + peerAccM) / distM
+        return if (r >= 1.0) 90.0 else Math.toDegrees(asin(r))
+    }
 
     /**
      * RADAR-3 §6 source precedence: UWB > BLE GPS > NET GPS > RSSI ring.
@@ -193,13 +217,7 @@ object Radar3 {
             ownLat != null && ownLon != null
         val ble = if (ownOk) cachedFix(entry, now) else null
         if (ownOk && ble != null && ble.accuracyM.isFinite() && ble.accuracyM > 0.0) {
-            val dist = haversineMeters(ownLat!!, ownLon!!, ble.lat, ble.lon)
-            val bearing = initialBearingDegrees(ownLat, ownLon, ble.lat, ble.lon)
-            val reliable = ownFix!!.accuracyM * 2.0 < dist && ble.accuracyM * 2.0 < dist
-            if (reliable) {
-                return Plot("bearing", "gps", absolute = bearing, relative = normalize(headingDeg, bearing), distance = dist)
-            }
-            return Plot("ring", "gps", distance = dist)
+            return gpsPlot(ownFix!!.accuracyM, ownLat!!, ownLon!!, ble.lat, ble.lon, ble.accuracyM, headingDeg, "gps", null)
         }
 
         if (ownOk && netFix != null) {
@@ -208,18 +226,40 @@ object Radar3 {
             if (netAge <= NET_FIX_MAX_AGE_SEC && rxAge <= NET_FIX_MAX_AGE_SEC &&
                 netFix.accuracyM.isFinite() && netFix.accuracyM > 0.0
             ) {
-                val dist = haversineMeters(ownLat!!, ownLon!!, netFix.lat, netFix.lon)
-                val bearing = initialBearingDegrees(ownLat, ownLon, netFix.lat, netFix.lon)
-                val reliable = ownFix!!.accuracyM * 2.0 < dist && netFix.accuracyM * 2.0 < dist
-                return if (reliable) {
-                    Plot("bearing", "net", absolute = bearing, relative = normalize(headingDeg, bearing), distance = dist, ageSec = netAge)
-                } else {
-                    Plot("ring", "net", distance = dist, ageSec = netAge)
-                }
+                return gpsPlot(ownFix!!.accuracyM, ownLat!!, ownLon!!, netFix.lat, netFix.lon, netFix.accuracyM, headingDeg, "net", netAge)
             }
         }
 
         return Plot("ring", "rssi", distance = rssiDistanceM ?: 0.0)
+    }
+
+    /** r5 (#4682): GPS/NET bearing with `precision` + uncertainty wedge, or a ring when unsure. */
+    private fun gpsPlot(
+        selfAccM: Double,
+        ownLat: Double,
+        ownLon: Double,
+        peerLat: Double,
+        peerLon: Double,
+        peerAccM: Double,
+        headingDeg: Double,
+        source: String,
+        ageSec: Long?,
+    ): Plot {
+        val dist = haversineMeters(ownLat, ownLon, peerLat, peerLon)
+        if (gpsPrecision(selfAccM, peerAccM, dist) == "none") {
+            return Plot("ring", source, distance = if (dist.isFinite()) max(0.0, dist) else 0.0, ageSec = ageSec)
+        }
+        val bearing = initialBearingDegrees(ownLat, ownLon, peerLat, peerLon)
+        return Plot(
+            "bearing",
+            source,
+            absolute = bearing,
+            relative = normalize(headingDeg, bearing),
+            distance = dist,
+            ageSec = ageSec,
+            precision = gpsPrecision(selfAccM, peerAccM, dist),
+            uncertaintyDeg = uncertaintyDegrees(selfAccM, peerAccM, dist),
+        )
     }
 
     private fun normalize(headingDeg: Double, bearingDeg: Double): Double {
