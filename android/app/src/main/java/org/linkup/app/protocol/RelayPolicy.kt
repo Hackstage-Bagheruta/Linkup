@@ -231,6 +231,11 @@ data class RelayStats(
     val locTx: Int = 0,
     val locRx: Int = 0,
     val locDrop: Int = 0,
+    /** NET-LOC §NET: blind-mailbox PUT / GET / accepted / dropped since start. */
+    val netlocPut: Int = 0,
+    val netlocGet: Int = 0,
+    val netlocRx: Int = 0,
+    val netlocDrop: Int = 0,
 ) {
     fun toDetailMap(): Map<String, Any> = linkedMapOf(
         "policy" to policy,
@@ -250,6 +255,10 @@ data class RelayStats(
         "loc_tx" to locTx,
         "loc_rx" to locRx,
         "loc_drop" to locDrop,
+        "netloc_put" to netlocPut,
+        "netloc_get" to netlocGet,
+        "netloc_rx" to netlocRx,
+        "netloc_drop" to netlocDrop,
     )
 
     companion object {
@@ -259,6 +268,10 @@ data class RelayStats(
             locTx: Int = 0,
             locRx: Int = 0,
             locDrop: Int = 0,
+            netlocPut: Int = 0,
+            netlocGet: Int = 0,
+            netlocRx: Int = 0,
+            netlocDrop: Int = 0,
         ): RelayStats = RelayStats(
             policy = engine.policy,
             txFrames = transport.txFrames,
@@ -277,6 +290,10 @@ data class RelayStats(
             locTx = locTx,
             locRx = locRx,
             locDrop = locDrop,
+            netlocPut = netlocPut,
+            netlocGet = netlocGet,
+            netlocRx = netlocRx,
+            netlocDrop = netlocDrop,
         )
     }
 }

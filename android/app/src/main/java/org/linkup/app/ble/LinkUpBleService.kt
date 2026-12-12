@@ -1993,6 +1993,10 @@ class LinkUpBleService : Service() {
             locTx = locSharing.locTxCount,
             locRx = locSharing.locRxCount,
             locDrop = locSharing.locDropCount,
+            netlocPut = locSharing.netlocPutCount,
+            netlocGet = netLocClient.netlocGetCount,
+            netlocRx = locSharing.netlocRxCount,
+            netlocDrop = locSharing.netlocDropCount,
         )
         logV1.relayStats(stats.toDetailMap())
     }
