@@ -31,11 +31,13 @@ class RadarCanvasView(context: Context) : View(context) {
     private var selectedPeerIdx: Int = 0
 
     private val density = resources.displayMetrics.density
-    // Colors from REDESIGN-1 theme tokens (LinkUpTheme / docs/design/tokens.md): green rings on black.
+    // Colors from REDESIGN-2 theme tokens (LinkUpTheme / docs/design/tokens.md):
+    // green radar scope + self dot, violet paired friend blips, muted secondary unpaired phones.
     private val night = LinkUpTheme.IS_DARK
     private val accent = LinkUpTheme.accent
     private val green = LinkUpTheme.accent
-    private val orange = Color.parseColor("#FF9F0A")
+    private val violet = LinkUpTheme.violet
+    private val orange = LinkUpTheme.textSecondary
     private val red = LinkUpTheme.alert
     private val secondary = LinkUpTheme.textSecondary
     private val primaryText = LinkUpTheme.textPrimary
@@ -184,7 +186,7 @@ class RadarCanvasView(context: Context) : View(context) {
             val px = cx + (maxR * normDist * cos(rad)).toFloat()
             val py = cy + (maxR * normDist * sin(rad)).toFloat()
 
-            blipPaint.color = if (peer.isPaired) green else orange
+            blipPaint.color = if (peer.isPaired) violet else orange
             canvas.drawCircle(px, py, 5.5f * density, blipPaint)
             canvas.drawCircle(px, py, 5.5f * density, blipStrokePaint)
 
