@@ -35,6 +35,12 @@ data class PeerSnapshot(
     val lastSeenMs: Long,
     val isPaired: Boolean,
     val proximityLabel: String = RssiBandClassifier.formatDisplay(proximity, distanceM),
+    /** RADAR-3: GPS/NET distance from a paired friend's LOC fix (null = use RSSI radius). */
+    val radarDistanceM: Double? = null,
+    /** RADAR-3 r5: bearing drawn with an uncertainty wedge ("~"); never for UWB. */
+    val approximate: Boolean = false,
+    /** RADAR-3 r5: wedge half-angle in degrees (`asin(combined / distance)`). */
+    val uncertaintyDeg: Double? = null,
 )
 
 class PeerSessionRegistry(

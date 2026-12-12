@@ -72,6 +72,11 @@ class RadarCanvasView(context: Context) : View(context) {
         color = (violet and 0x00FFFFFF) or 0x66000000
         pathEffect = DashPathEffect(floatArrayOf(7f * density, 5f * density), 0f)
     }
+    /** r5 (#4682): translucent wedge that shows "approximate direction" for GPS/NET blips. */
+    private val wedgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = (violet and 0x00FFFFFF) or 0x2E000000
+    }
     private val axisPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1f * density
@@ -228,8 +233,21 @@ class RadarCanvasView(context: Context) : View(context) {
         val reliablePeers = pairedPeers.filter {
             it.proximity != ProximityBucket.OUT_OF_RANGE && it.directionReliable && it.bearingDeg != null
         }
+        // r5 (#4682): translucent uncertainty wedge behind approximate GPS/NET blips.
         for (peer in reliablePeers) {
-            val normDist = RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm)
+            if (!peer.approximate) continue
+            val halfAngle = (peer.uncertaintyDeg ?: continue).toFloat().coerceIn(2f, 90f)
+            val normDist = peer.radarDistanceM?.let { gpsRingFraction(it) }
+                ?: RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm).toFloat()
+            val bearing = peer.bearingDeg ?: continue
+            val relDeg = RadarHeading.relativeBearingDeg(bearing, headingDeg, headingUp)
+            val r = maxR * normDist
+            val arcRect = RectF(cx - r, cy - r, cx + r, cy + r)
+            canvas.drawArc(arcRect, (relDeg - 90.0).toFloat() - halfAngle, halfAngle * 2f, true, wedgePaint)
+        }
+        for (peer in reliablePeers) {
+            val normDist = peer.radarDistanceM?.let { gpsRingFraction(it) }
+                ?: RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm).toFloat()
             val bearing = peer.bearingDeg ?: continue
             val relDeg = RadarHeading.relativeBearingDeg(bearing, headingDeg, headingUp)
             val rad = Math.toRadians(relDeg - 90.0)
@@ -241,7 +259,8 @@ class RadarCanvasView(context: Context) : View(context) {
             canvas.drawCircle(px, py, 5.5f * density, blipStrokePaint)
             hitTargets.add(HitTarget(peer, px, py))
 
-            drawPeerPill(canvas, px, py, "${peer.displayName} \u00B7 ${peer.proximityLabel}")
+            val label = (if (peer.approximate) "~ " else "") + "${peer.displayName} \u00B7 ${peer.proximityLabel}"
+            drawPeerPill(canvas, px, py, label)
         }
 
         // RADAR-1b: unknown-direction friends are still visible: a dot + "?" + name on their
@@ -251,7 +270,8 @@ class RadarCanvasView(context: Context) : View(context) {
             .sortedBy { it.displayName.lowercase() }
         val slots = RadarHeading.unknownDirectionSlotAngles(unknownPeers.size)
         for ((index, peer) in unknownPeers.withIndex()) {
-            val normDist = RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm)
+            val normDist = peer.radarDistanceM?.let { gpsRingFraction(it) }
+                ?: RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm).toFloat()
             val ringRadius = (maxR * normDist).toFloat()
             canvas.drawCircle(cx, cy, ringRadius, unknownRingPaint)
 
@@ -336,5 +356,11 @@ class RadarCanvasView(context: Context) : View(context) {
         pillRect.set(px - tw / 2f - padH, pillTop, px + tw / 2f + padH, pillTop + th + padV * 2f)
         canvas.drawRoundRect(pillRect, pillRect.height() / 2f, pillRect.height() / 2f, pillBgPaint)
         canvas.drawText(label, px, pillRect.centerY() - (bfm.ascent + bfm.descent) / 2f, blipTextPaint)
+    }
+
+    /** r5: GPS distance -> radar radius (iOS uses 5 m / 12 m / 25 m for the outer ring). */
+    private fun gpsRingFraction(distanceM: Double): Float {
+        if (!distanceM.isFinite()) return 0.1f
+        return (distanceM / 25.0).coerceIn(0.10, 1.0).toFloat()
     }
 }

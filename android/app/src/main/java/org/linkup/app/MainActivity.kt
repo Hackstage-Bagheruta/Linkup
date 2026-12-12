@@ -71,6 +71,7 @@ import org.linkup.app.map.MeetMapPreviewView
 import org.linkup.app.map.MeetMapClickBinder
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.PairingPromptState
+import org.linkup.app.protocol.Radar3
 import org.linkup.app.protocol.ReportCategory
 import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStatus
@@ -119,6 +120,12 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var lastQrStatusIsError: Boolean = false
     private var useLegacyV1Qr: Boolean = false
     private var activeSasDialog: AlertDialog? = null
+    /** RADAR-3 §3: the one-time "share your position" prompt is showing. */
+    private var locationPromptShowing = false
+    /** RADAR-3 §3: Settings row label is computed from the persisted toggle in renderState. */
+    private var sharePositionButton: Button? = null
+    /** Runs after the user grants location for RADAR-3 (toggle/prompt "Share"). */
+    private var pendingShareAfterLocationPermission = false
     private var activeSasDialogKey: String? = null
     private var bannerMessage: String? = null
     private var bannerIsError: Boolean = false
@@ -339,6 +346,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         activityStarted = true
         registerBluetoothStateReceiver()
         bleService?.setAppForeground(true)
+        bleService?.setRadarOpen(activeTab == 0)
         festivalMapView?.let {
             if (!mapLifecycleStarted) {
                 it.onStart()
@@ -375,6 +383,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     override fun onStop() {
         activityStarted = false
+        bleService?.setRadarOpen(false)
         unregisterBluetoothStateReceiver()
         bleService?.setActiveChatPeer(null)
         bleService?.setAppForeground(false)
@@ -862,6 +871,21 @@ class MainActivity : Activity(), LinkUpUiListener {
             grantResults[0] == PackageManager.PERMISSION_GRANTED
         ) {
             festivalMapView?.onLocationPermissionGranted()
+        } else if (requestCode == REQ_RADAR_LOCATION) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (pendingShareAfterLocationPermission) {
+                pendingShareAfterLocationPermission = false
+                if (granted) {
+                    bleService?.setLocationSharingEnabled(true)
+                } else {
+                    Toast.makeText(
+                        this,
+                        "Location permission is needed to show friends their distance on the radar",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
         }
         renderState()
     }
@@ -919,6 +943,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         compassChipView.visibility = if (idx == 0) View.VISIBLE else View.GONE
         radarToolPill.visibility = if (idx == 0) View.VISIBLE else View.GONE
+        bleService?.setRadarOpen(activityStarted && idx == 0)
         messagesToolPill.visibility = if (idx == 1) View.VISIBLE else View.GONE
         stagesToolPill.visibility = if (idx == 2) View.VISIBLE else View.GONE
         stagesSegmentBar.visibility = if (idx == 2) View.VISIBLE else View.GONE
@@ -1387,16 +1412,109 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun updateRadarOnly() {
         val svc = bleService ?: return
         val pairedLive = svc.peerRegistry.snapshots().filter { it.isPaired }
-        radarCanvas.updateRadar(currentHeadingDeg, pairedLive, currentHeadingAccuracy, radarHeadingUp)
+        svc.setRadarOpen(activityStarted && activeTab == 0)
+        radarCanvas.updateRadar(currentHeadingDeg, withRadarPlots(pairedLive), currentHeadingAccuracy, radarHeadingUp)
         val degInt = currentHeadingDeg.roundToInt()
         val card = cardinalDirection(currentHeadingDeg)
         compassChipView.text = "\u27A4 $card"
         nearbyHeadingLabel.text = "$degInt\u00B0 $card"
     }
 
+    /**
+     * RADAR-3 §6: GPS/NET bearing + distance from a paired friend's LOC fix, drawn with the r5
+     * combined-accuracy rule (precise / approximate wedge "~" / distance ring). UWB (RADAR-1/2)
+     * wins when the registry already has a reliable measured direction.
+     */
+    private fun withRadarPlots(friends: List<PeerSnapshot>): List<PeerSnapshot> {
+        val svc = bleService ?: return friends
+        val own = svc.ownRadarFix() ?: return friends
+        val now = System.currentTimeMillis() / 1000L
+        return friends.map { snap ->
+            if (snap.directionReliable && snap.bearingDeg != null) return@map snap
+            val plot = Radar3.radarPlot(
+                now = now,
+                headingDeg = currentHeadingDeg,
+                ownFix = own.fix,
+                ownLat = own.lat,
+                ownLon = own.lon,
+                entry = svc.locationSharingEntry(snap.userId),
+                netFix = null,
+                rssiDistanceM = snap.distanceM,
+                uwb = null,
+            )
+            when {
+                plot.kind == "bearing" && plot.absolute != null -> snap.copy(
+                    bearingDeg = plot.absolute,
+                    directionReliable = true,
+                    radarDistanceM = plot.distance,
+                    approximate = plot.precision == "approximate",
+                    uncertaintyDeg = plot.uncertaintyDeg,
+                )
+                plot.kind == "ring" && plot.source != "rssi" -> snap.copy(
+                    bearingDeg = null,
+                    directionReliable = false,
+                    radarDistanceM = plot.distance,
+                    approximate = false,
+                    uncertaintyDeg = null,
+                )
+                else -> snap
+            }
+        }
+    }
+
+    /** RADAR-3 §3.1: FINE_LOCATION is needed for proximity LOC; never requests "Always". */
+    private fun enableLocationSharingWithPermission() {
+        val hasFine = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasFine) {
+            bleService?.setLocationSharingEnabled(true)
+            renderState()
+            return
+        }
+        pendingShareAfterLocationPermission = true
+        requestPermissions(
+            arrayOf(
+                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+            ),
+            REQ_RADAR_LOCATION,
+        )
+    }
+
+    /** RADAR-3 §3: one-time consent prompt the first time the radar opens with sharing OFF. */
+    private fun maybeShowLocationSharingPrompt(svc: LinkUpBleService, pairedLive: List<PeerSnapshot>) {
+        if (activeTab != 0 || !activityStarted || locationPromptShowing) return
+        if (svc.isLocationSharingEnabled() || svc.wasLocationSharingPromptShown()) return
+        val hasKeyedFriend = pairedLive.any { svc.peerRegistry.friendKeysFor(it.userId)?.x25519Pub != null }
+        if (!hasKeyedFriend) return
+        locationPromptShowing = true
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle("Show your direction to friends nearby?")
+            .setMessage(
+                "While a paired friend is close (Bluetooth range), your phones exchange encrypted " +
+                    "positions so each of you sees the other's direction on the radar. " +
+                    "Never on the map, never stored, never sent to anyone else.",
+            )
+            .setCancelable(false)
+            .setPositiveButton("Share") { _, _ ->
+                locationPromptShowing = false
+                svc.markLocationSharingPromptShown()
+                enableLocationSharingWithPermission()
+            }
+            .setNegativeButton("Not now") { _, _ ->
+                locationPromptShowing = false
+                svc.markLocationSharingPromptShown()
+                renderState()
+            }
+            .show()
+    }
+
     private fun renderState() {
         val svc = bleService ?: return
         val running = svc.isTransportRunning
+        // RADAR-3 §3: the toggle label always reflects the persisted state, never an optimistic one.
+        sharePositionButton?.text =
+            if (svc.isLocationSharingEnabled()) "Share My Position: ON" else "Share My Position: OFF"
 
         // Radar top status pills (single row matching iOS radar.png) + 8c81b5d5 BT-off warning
         val hasBlePerms = BlePermissions.hasAllBlePermissions(this)
@@ -1463,7 +1581,9 @@ class MainActivity : Activity(), LinkUpUiListener {
         val pairedLive = allPeers.filter { it.isPaired }
 
         // Tab 0: Radar (RADAR-4: only paired friends; unpaired LinkUp phones are not shown here).
-        radarCanvas.updateRadar(currentHeadingDeg, pairedLive, currentHeadingAccuracy, radarHeadingUp)
+        svc.setRadarOpen(activityStarted && activeTab == 0)
+        radarCanvas.updateRadar(currentHeadingDeg, withRadarPlots(pairedLive), currentHeadingAccuracy, radarHeadingUp)
+        maybeShowLocationSharingPrompt(svc, pairedLive)
         val degInt = currentHeadingDeg.roundToInt()
         val card = cardinalDirection(currentHeadingDeg)
         compassChipView.text = "\u27A4 $card"
@@ -3744,6 +3864,42 @@ class MainActivity : Activity(), LinkUpUiListener {
             setPadding(dp(4), dp(10), dp(4), dp(8))
         })
 
+        panel.addView(sectionLabel("Radar"))
+        lateinit var sharePositionBtn: Button
+        sharePositionBtn = pillButton(
+            if (svc?.isLocationSharingEnabled() == true) {
+                "Share My Position: ON"
+            } else {
+                "Share My Position: OFF"
+            },
+            primary = false,
+        ) {
+            val s = bleService ?: return@pillButton
+            val next = !s.isLocationSharingEnabled()
+            if (next) {
+                enableLocationSharingWithPermission()
+            } else {
+                s.setLocationSharingEnabled(false)
+            }
+            renderState()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        sharePositionButton = sharePositionBtn
+        panel.addView(sharePositionBtn)
+        panel.addView(TextView(this).apply {
+            text = "Share my position with friends nearby: while a paired friend is close " +
+                "(Bluetooth range), your phones exchange encrypted positions so each of you sees " +
+                "the other's direction on the radar. Never on the map, never stored, never sent to " +
+                "anyone else."
+            setTextColor(secondary)
+            textSize = 12f
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+        })
+
         panel.addView(sectionLabel("Messages"))
         panel.addView(pillButton("Delete all conversations", primary = false) {
             DestructiveConfirmDialog.showConfirm(
@@ -4111,6 +4267,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         private const val REQ_BLE_PERMS = 101
         private const val REQ_QR_SCAN = 102
         private const val REQ_NOTIF_PERM = 103
+        private const val REQ_RADAR_LOCATION = 104
         private const val NOTIF_PREFS_NAME = "linkup_notification_prefs"
         private const val KEY_NOTIF_PROMPTED_ONCE = "notif_prompted_once"
         private const val KEY_BLE_PROMPTED_ONCE = "ble_prompted_once"
