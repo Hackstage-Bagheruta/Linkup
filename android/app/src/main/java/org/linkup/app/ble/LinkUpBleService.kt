@@ -1728,17 +1728,6 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         return removed
     }
 
-    /**
-     * Debug-only demo helper: signs and injects a test organizer alert using a caller-supplied
-     * seed (key_id=1). The seed lives only in the debug source set (AUDIT-1); release never
-     * contains it.
-     */
-    fun sendTestOrganizerAlert(alertText: String, seedHex: String): LinkUpFrame {
-        val seed32 = seedHex.hexToBytes()
-        require(seed32.size == 32) { "organizer seed must be 32 bytes" }
-        return originateAndRecordAlert(keyId = 1, seed32 = seed32, alertText = alertText)
-    }
-
     fun hasOrganizerSigningKey(): Boolean = synchronized(messagesLock) {
         unlockedOrganizerSigningKey != null
     }
@@ -1748,8 +1737,6 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             orgKeyStore.get(kid)?.label ?: "Organizer #$kid"
         }
     }
-
-    fun hasDemoTestKey1(): Boolean = orgKeyStore.get(1) != null
 
     // --- LOW-6 Map Issue Reports (b5f734cf) ---
 
@@ -1906,7 +1893,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         return originateAndRecordAlert(keyId = keyPair.first, seed32 = keyPair.second, alertText = alertText)
     }
 
-    private fun originateAndRecordAlert(keyId: Int, seed32: ByteArray, alertText: String): LinkUpFrame {
+    internal fun originateAndRecordAlert(keyId: Int, seed32: ByteArray, alertText: String): LinkUpFrame {
         val frame = relayEngine.originateSignedBroadcast(
             keyId = keyId,
             seed32 = seed32,
@@ -1929,12 +1916,6 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         }
         notifyUi()
         return frame
-    }
-
-    fun setDemoBlockedPeer(userId: Bytes8, blocked: Boolean) {
-        peerRegistry.setBlocked(userId, blocked)
-        appendLog("Demo obstacle ${if (blocked) "ENABLED" else "DISABLED"} for peer ${userId.shortHex()}")
-        notifyUi()
     }
 
     fun setActiveStage(stageName: String) {
@@ -2137,31 +2118,6 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     fun stageCardsSnapshot(): List<StageCardState> =
         stageWidgetStore.snapshot()
 
-    /**
-     * Debug-only demo helper: signs & injects a §5.4 STAGE_UPDATE BCAST using a caller-supplied
-     * seed (key_id=1). The seed lives only in the debug source set (AUDIT-1).
-     */
-    fun sendTestStageUpdate(stage: String, act: String, queueMin: Int, crowd: Int, seedHex: String): LinkUpFrame {
-        val seed32 = seedHex.hexToBytes()
-        require(seed32.size == 32) { "organizer seed must be 32 bytes" }
-        val json = """{"stage":"${escapeJson(stage)}","act":"${escapeJson(act)}","queue_min":$queueMin,"crowd":$crowd}"""
-        val frame = relayEngine.originateSignedBroadcast(
-            keyId = 1,
-            seed32 = seed32,
-            kind = BcastKind.STAGE_UPDATE,
-            bodyUtf8 = json,
-        )
-        stageWidgetStore.applySignedStageUpdate(
-            StageUpdate(stage = stage, act = act, queueMin = queueMin, crowd = crowd, createdAt = frame.createdAt)
-        )
-        persistAndRefreshWidget()
-        notifyUi()
-        return frame
-    }
-
-    private fun escapeJson(s: String): String =
-        s.replace("\\", "\\\\").replace("\"", "\\\"")
-
     private fun loadWidgetSeed() {
         try {
             val json = assets.open("widget-seed.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -2172,7 +2128,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         }
     }
 
-    private fun persistAndRefreshWidget() {
+    internal fun persistAndRefreshWidget() {
         try {
             val summary = stageWidgetStore.toWidgetSummaryJson()
             getSharedPreferences(LinkUpAppWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
@@ -2467,7 +2423,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         logV1.relayStats(stats.toDetailMap())
     }
 
-    private fun appendLog(line: String) {
+    internal fun appendLog(line: String) {
         ReleaseLogPolicy.emitLogcat(LOG_TAG, line)
         val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         synchronized(messagesLock) {
@@ -2477,7 +2433,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         notifyUi()
     }
 
-    private fun notifyUi() {
+    internal fun notifyUi() {
         for (l in listeners) {
             l.onStateChanged()
         }
