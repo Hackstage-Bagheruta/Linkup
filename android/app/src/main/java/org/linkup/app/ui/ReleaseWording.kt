@@ -59,6 +59,17 @@ object ReleaseWording {
     const val INVITE_LINK_COPIED = "Invite link copied."
     const val MY_DISPLAY_NAME = "My display name"
     const val CHOOSE_SHORTER_NAME = "Choose a shorter name."
+    const val DISPLAY_NAME_SYNC_NOTE =
+        "Friends who already scanned your code will see the new name the next time you're nearby."
+    const val ONBOARDING_NAV_TITLE = "Welcome to LinkUp"
+    const val ONBOARDING_HEADING = "Choose a username others will see"
+    const val ONBOARDING_HINT =
+        "Names aren't unique or checked. Friends are added by scanning their LinkUp code."
+    const val ONBOARDING_CONTINUE = "Continue"
+
+    fun shorterNamePreview(shortened: String): String =
+        "Choose a shorter name. It would show as \u201C$shortened\u201D."
+
     const val IMPORT_LINK_SECTION = "Import link"
     const val PASTE_INVITE_HINT = "Paste an invite link"
     const val PASTE_LINK = "Paste link"

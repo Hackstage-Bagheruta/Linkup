@@ -454,10 +454,22 @@ class LinkUpBleService : Service() {
     fun ownPairQrUri(): String =
         QrPayloadCodec.encodeFriendPair(ownUserId, identityStore.getDisplayName())
 
-    fun updateDisplayName(name: String) {
-        val clean = identityStore.setDisplayName(name)
-        appendLog("Display name updated: $clean")
-        notifyUi()
+    fun updateDisplayName(name: String): org.linkup.app.protocol.UsernameValidationResult {
+        val res = identityStore.updateDisplayNameValidated(name)
+        if (res is org.linkup.app.protocol.UsernameValidationResult.Valid) {
+            appendLog("Display name updated: ${res.value}")
+            notifyUi()
+        }
+        return res
+    }
+
+    fun completeUsernameOnboarding(name: String): org.linkup.app.protocol.UsernameValidationResult {
+        val res = identityStore.completeUsernameOnboarding(name)
+        if (res is org.linkup.app.protocol.UsernameValidationResult.Valid) {
+            appendLog("Username onboarding complete: ${res.value}")
+            notifyUi()
+        }
+        return res
     }
 
     fun importQrUri(uri: String): String {
