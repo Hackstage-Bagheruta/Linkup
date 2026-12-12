@@ -122,8 +122,11 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var activeSasDialog: AlertDialog? = null
     /** RADAR-3 §3: the one-time "share your position" prompt is showing. */
     private var locationPromptShowing = false
+    /** RADAR-3 §3: Settings row label is computed from the persisted toggle in renderState. */
+    private var sharePositionButton: Button? = null
     /** Runs after the user grants location for RADAR-3 (toggle/prompt "Share"). */
-    private var pendingShareAfterLocationPermission = false    private var activeSasDialogKey: String? = null
+    private var pendingShareAfterLocationPermission = false
+    private var activeSasDialogKey: String? = null
     private var bannerMessage: String? = null
     private var bannerIsError: Boolean = false
 
@@ -1509,6 +1512,9 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun renderState() {
         val svc = bleService ?: return
         val running = svc.isTransportRunning
+        // RADAR-3 §3: the toggle label always reflects the persisted state, never an optimistic one.
+        sharePositionButton?.text =
+            if (svc.isLocationSharingEnabled()) "Share My Position: ON" else "Share My Position: OFF"
 
         // Radar top status pills (single row matching iOS radar.png) + 8c81b5d5 BT-off warning
         val hasBlePerms = BlePermissions.hasAllBlePermissions(this)
@@ -3874,15 +3880,15 @@ class MainActivity : Activity(), LinkUpUiListener {
                 enableLocationSharingWithPermission()
             } else {
                 s.setLocationSharingEnabled(false)
-                renderState()
             }
-            sharePositionBtn.text = if (next) "Share My Position: ON" else "Share My Position: OFF"
+            renderState()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
         }
+        sharePositionButton = sharePositionBtn
         panel.addView(sharePositionBtn)
         panel.addView(TextView(this).apply {
             text = "Share my position with friends nearby: while a paired friend is close " +

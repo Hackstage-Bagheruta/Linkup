@@ -176,6 +176,8 @@ class LinkUpBleService : Service() {
     private var locationListenerRegistered: Boolean = false
     private val locationListener = LocationListener { loc ->
         lastLocation = loc
+        // r5 (#4682): a new own fix must move the radar dot even when no LOC arrives.
+        if (radarOpen) notifyUi()
     }
 
     private val crowdRefreshRunnable = object : Runnable {
@@ -830,7 +832,10 @@ class LinkUpBleService : Service() {
     fun setRadarOpen(open: Boolean) {
         if (radarOpen == open) return
         radarOpen = open
-        if (open) runLocationSharingTick(System.currentTimeMillis() / 1000L)
+        if (open) {
+            refreshLocationUpdates()
+            runLocationSharingTick(System.currentTimeMillis() / 1000L)
+        }
     }
 
     fun isLocationSharingEnabled(): Boolean =
@@ -855,7 +860,7 @@ class LinkUpBleService : Service() {
         getSharedPreferences(LOC_SHARING_PREFS_NAME, MODE_PRIVATE)
             .edit().putBoolean(KEY_SHARE_POSITION, enabled).apply()
         if (enabled) {
-            startPassiveLocationIfPermitted()
+            refreshLocationUpdates()
             runLocationSharingTick(System.currentTimeMillis() / 1000L)
         } else if (wasEnabled) {
             sendLocationSharingStops()
@@ -1454,7 +1459,7 @@ class LinkUpBleService : Service() {
                         lastLocation = loc
                     }
                 }
-                lm.requestLocationUpdates(p, 5_000L, 5f, locationListener, Looper.getMainLooper())
+                lm.requestLocationUpdates(p, 2_000L, 0f, locationListener, Looper.getMainLooper())
                 locationListenerRegistered = true
             }
         } catch (e: Exception) {
@@ -1472,6 +1477,15 @@ class LinkUpBleService : Service() {
         } finally {
             locationListenerRegistered = false
         }
+    }
+
+    /**
+     * RADAR-3 §3.1: (re)register after the user enables sharing or grants FINE_LOCATION later.
+     * Stops a stale listener first so a permission change is always picked up.
+     */
+    fun refreshLocationUpdates() {
+        stopLocationUpdatesIfRegistered()
+        startPassiveLocationIfPermitted()
     }
 
     fun stageCardsSnapshot(): List<StageCardState> =
