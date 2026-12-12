@@ -54,9 +54,15 @@ class LinkUpGattClient(
         private set
 
     private val activeSessions = ConcurrentHashMap<String, OutboundSession>()
-    private val failedAddressUntilMs = HashMap<String, Long>()
+    private val retryPolicy = OutboundRetryPolicy()
     private val lastPeerSeenLogMs = HashMap<Bytes8, Long>()
     private val frameSeqCounter = AtomicInteger(0)
+
+    private var retryDrainScheduledAtMs: Long = Long.MAX_VALUE
+    private val retryDrainRunnable = Runnable {
+        retryDrainScheduledAtMs = Long.MAX_VALUE
+        attemptDrainKnownPeers()
+    }
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -166,10 +172,13 @@ class LinkUpGattClient(
         scanner = null
 
         handler.post {
+            handler.removeCallbacks(retryDrainRunnable)
+            retryDrainScheduledAtMs = Long.MAX_VALUE
             for (session in activeSessions.values.toList()) {
                 session.closeNow("client_stopped")
             }
             activeSessions.clear()
+            retryPolicy.clearAll()
         }
     }
 
@@ -180,25 +189,57 @@ class LinkUpGattClient(
 
     /**
      * Triggered when a new frame is originated/relayed so known nearby peers get connected promptly.
+     * Respects failure backoff (`failedAddressUntilMs`) and drops stale rotated RPA MACs (> 60 s).
      */
     fun nudgeKnownPeers() {
         peerRegistry.onNewFrameQueued()
+        handler.post {
+            attemptDrainKnownPeers()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun attemptDrainKnownPeers() {
         val adapter = bluetoothManager.adapter ?: return
         if (!adapter.isEnabled || !BlePermissions.hasConnect(context)) return
-        handler.post {
-            for (peer in peerRegistry.snapshots()) {
-                if (activeSessions.size >= BleSpec.MAX_OUTBOUND_CONNECTIONS) break
-                val hasWork = relayEngine.hasEligibleFramesFor(peer.userId)
-                if (peerRegistry.canConnectForTransfer(peer.userId, hasWork) &&
-                    !activeSessions.containsKey(peer.latestAddress)
-                ) {
-                    try {
-                        val device = adapter.getRemoteDevice(peer.latestAddress)
-                        startOutboundSession(device, peer.lastRssi, peer.userId)
-                    } catch (_: IllegalArgumentException) {
-                    }
-                }
+        val now = System.currentTimeMillis()
+        val snapshots = peerRegistry.snapshots()
+        val candidates = retryPolicy.selectNudgeCandidates(
+            peers = snapshots,
+            activeAddresses = activeSessions.keys,
+            hasEligibleFrames = { relayEngine.hasEligibleFramesFor(it) },
+            canConnectForTransfer = { uid, hasWork -> peerRegistry.canConnectForTransfer(uid, hasWork) },
+            maxConnections = BleSpec.MAX_OUTBOUND_CONNECTIONS,
+            nowMs = now,
+        )
+        for (peer in candidates) {
+            if (activeSessions.size >= BleSpec.MAX_OUTBOUND_CONNECTIONS) break
+            try {
+                val device = adapter.getRemoteDevice(peer.latestAddress)
+                startOutboundSession(device, peer.lastRssi, peer.userId)
+            } catch (_: IllegalArgumentException) {
             }
+        }
+        // If any non-stale, non-blocked peer with eligible frames is currently backed off, ensure a retry timer is armed.
+        val nextDelay = retryPolicy.nextRetryDelayMs(
+            peers = snapshots,
+            activeAddresses = activeSessions.keys,
+            hasEligibleFrames = { relayEngine.hasEligibleFramesFor(it) },
+            isBlocked = { peerRegistry.isBlocked(it) },
+            nowMs = System.currentTimeMillis(),
+        )
+        if (nextDelay != null) {
+            scheduleRetryDrain(nextDelay)
+        }
+    }
+
+    private fun scheduleRetryDrain(delayMs: Long) {
+        val clampedDelay = delayMs.coerceAtLeast(100L)
+        val targetAt = System.currentTimeMillis() + clampedDelay
+        if (targetAt < retryDrainScheduledAtMs) {
+            handler.removeCallbacks(retryDrainRunnable)
+            retryDrainScheduledAtMs = targetAt
+            handler.postDelayed(retryDrainRunnable, clampedDelay)
         }
     }
 
@@ -214,8 +255,7 @@ class LinkUpGattClient(
             if (activeSessions.size >= BleSpec.MAX_OUTBOUND_CONNECTIONS) return@post
 
             if (cachedUserId == null) {
-                val backoffUntil = failedAddressUntilMs[addr] ?: 0L
-                if (System.currentTimeMillis() < backoffUntil) return@post
+                if (retryPolicy.isAddressBackedOff(addr, System.currentTimeMillis())) return@post
                 // Unknown MAC (new peer or RPA rotation): connect once to read IDENTITY + drain if eligible.
                 startOutboundSession(device, rssi, knownUserId = null)
             } else {
@@ -226,6 +266,7 @@ class LinkUpGattClient(
                     logV1?.peerSeen(cachedUserId, rssi)
                 }
                 onPeerUpdated()
+                if (retryPolicy.isAddressBackedOff(addr, now)) return@post
                 val hasWork = relayEngine.hasEligibleFramesFor(cachedUserId)
                 if (peerRegistry.canConnectForTransfer(cachedUserId, hasWork)) {
                     startOutboundSession(device, rssi, knownUserId = cachedUserId)
@@ -314,7 +355,7 @@ class LinkUpGattClient(
                 handler.post {
                     if (closed) return@post
                     if (status != BluetoothGatt.GATT_SUCCESS) {
-                        peerRegistry.onPeerConnectFailed(peerUserId)
+                        recordConnectFailure()
                         closeNow("discover_failed_$status")
                         return@post
                     }
@@ -322,7 +363,7 @@ class LinkUpGattClient(
                     identityChar = svc?.getCharacteristic(BleSpec.CHAR_IDENTITY)
                     inboxChar = svc?.getCharacteristic(BleSpec.CHAR_INBOX)
                     if (identityChar == null || inboxChar == null) {
-                        peerRegistry.onPeerConnectFailed(peerUserId)
+                        recordConnectFailure()
                         closeNow("missing_linkup_chars")
                         return@post
                     }
@@ -369,12 +410,13 @@ class LinkUpGattClient(
                     val peer = peerUserId
                     if (status != BluetoothGatt.GATT_SUCCESS || frame == null || peer == null) {
                         onLog("TX chunk write failed status=$status peer=${peer?.shortHex()}")
-                        peerRegistry.onPeerConnectFailed(peer)
+                        recordConnectFailure()
                         closeNow("write_failed_$status")
                         return@post
                     }
                     if (currentChunkIdx == currentChunks.lastIndex) {
                         // §6.2: Add P to sent_to ONLY when write response for LAST chunk arrives.
+                        retryPolicy.recordSuccess(peer, device.address)
                         relayEngine.markSentTo(frame.msgId, peer)
                         logV1?.txDone(frame.frame, peer)
                         onLog("TX sent ${frame.frame.type} msg=${frame.msgId.shortHex()} -> ${peer.shortHex()} (${currentChunks.size} chunks, W=$usableWriteSize)")
@@ -396,6 +438,7 @@ class LinkUpGattClient(
             // §3.3: Android MUST pass BluetoothDevice.TRANSPORT_LE (prevents GATT 133 vs iOS).
             gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
             if (gatt == null) {
+                recordConnectFailure()
                 closeNow("connect_null")
             }
         }
@@ -416,7 +459,7 @@ class LinkUpGattClient(
         private fun discoverServices() {
             val ok = gatt?.discoverServices() ?: false
             if (!ok) {
-                peerRegistry.onPeerConnectFailed(peerUserId)
+                recordConnectFailure()
                 closeNow("discover_start_failed")
             }
         }
@@ -430,9 +473,13 @@ class LinkUpGattClient(
             }
         }
 
+        private var lastAppliedBackoffMs: Long = OutboundRetryPolicy.DEFAULT_BACKOFF_SCHEDULE_MS[0]
+
         private fun recordConnectFailure() {
-            failedAddressUntilMs[device.address] = System.currentTimeMillis() + 3_000L
-            peerRegistry.onPeerConnectFailed(peerUserId)
+            val now = System.currentTimeMillis()
+            val backoffMs = retryPolicy.recordFailure(peerUserId, device.address, now)
+            lastAppliedBackoffMs = backoffMs
+            peerRegistry.onPeerConnectFailed(peerUserId, backoffMs)
         }
 
         private fun handleIdentityRead(status: Int, value: ByteArray) {
@@ -477,6 +524,7 @@ class LinkUpGattClient(
             val eligible = relayEngine.eligibleFramesFor(peer)
             if (eligible.isEmpty()) {
                 // §3.3: Disconnect once no frame is eligible + 10 s cooldown.
+                retryPolicy.recordSuccess(peer, device.address)
                 peerRegistry.onPeerDrained(peer)
                 disconnectGracefully()
                 return
@@ -506,7 +554,7 @@ class LinkUpGattClient(
             }
             if (!started) {
                 onLog("TX writeCharacteristic returned false at chunk $currentChunkIdx")
-                peerRegistry.onPeerConnectFailed(peerUserId)
+                recordConnectFailure()
                 closeNow("write_start_failed")
             }
         }
@@ -520,6 +568,15 @@ class LinkUpGattClient(
             handler.postDelayed({ closeNow("drain_complete") }, 500L)
         }
 
+        private fun refreshGattCacheBestEffort(g: BluetoothGatt?) {
+            if (g == null) return
+            runCatching {
+                val method = g.javaClass.getMethod("refresh")
+                val ok = method.invoke(g) as? Boolean
+                onLog("Best-effort gatt.refresh() on ${device.address} -> $ok")
+            }
+        }
+
         @SuppressLint("MissingPermission")
         fun closeNow(reason: String) {
             if (closed) return
@@ -528,6 +585,9 @@ class LinkUpGattClient(
             handler.removeCallbacks(sessionTimeoutRunnable)
             handler.removeCallbacks(mtuFallbackRunnable)
             activeSessions.remove(device.address)
+            if (OutboundRetryPolicy.shouldRefreshGattCache(reason)) {
+                refreshGattCacheBestEffort(gatt)
+            }
             try {
                 gatt?.disconnect()
             } catch (_: SecurityException) {
@@ -537,6 +597,21 @@ class LinkUpGattClient(
             } catch (_: SecurityException) {
             }
             gatt = null
+
+            if (reason == "client_stopped") return
+            val peer = peerUserId
+            if (OutboundRetryPolicy.isErrorDisconnectReason(reason)) {
+                // RC-4b: schedule retry timer after 3/6/12s backoff without relying on throttled scan callbacks
+                val stillHasWork = peer == null || relayEngine.hasEligibleFramesFor(peer)
+                if (stillHasWork) {
+                    scheduleRetryDrain(lastAppliedBackoffMs + retryPolicy.retryTimerPadMs)
+                }
+            } else if ((reason == "drain_complete" || reason == "disconnected") && peer != null) {
+                // RC-4a: re-drain promptly if a new frame was queued during the 500 ms disconnectGracefully window
+                if (relayEngine.hasEligibleFramesFor(peer) && peerRegistry.canConnectForTransfer(peer, true)) {
+                    scheduleRetryDrain(retryPolicy.reDrainDelayMs)
+                }
+            }
         }
     }
 }
