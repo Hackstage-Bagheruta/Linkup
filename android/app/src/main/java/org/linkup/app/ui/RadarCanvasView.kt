@@ -270,8 +270,9 @@ class RadarCanvasView(context: Context) : View(context) {
         }
 
         if (unknownPeers.isNotEmpty()) {
+            // Legend above the outer ring so it never sits on a bottom/left/right dot.
             val label = ReleaseWording.DIRECTION_UNKNOWN
-            val y = cy + maxR - 5f * density
+            val y = cy - maxR - 4f * density
             canvas.drawText(label, cx, y, unknownFooterPaint)
         }
     }
