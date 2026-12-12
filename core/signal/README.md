@@ -14,6 +14,7 @@ Requires Node.js >= 20 (zero `npm install`, uses built-in `node:test`):
 
 ```bash
 node --test core/signal/signal.test.mjs
+node core/signal/gen_parity.mjs --check
 ```
 
 ---
@@ -151,3 +152,19 @@ Passively counts unique BLE advertiser addresses (including phones/wearables **w
 - `estimateAllStages() -> Array<StageEstimate>` (sorted by `stageId`).
 - `estimateTotalUnique() -> { estimatedCount, crowdLevel, stageCount, totalMemoryBytes }` (merges all stage sketches so attendees visiting multiple stages are deduplicated).
 - **Default `crowdLevel` thresholds:** `LOW` (`< 50`), `MODERATE` (`50..249`), `HIGH` (`250..999`), `PACKED` (`>= 1000`).
+
+---
+
+## Golden Parity Vectors (`core/signal/traces/parity_vectors.json`)
+
+For exact cross-language parity verification in Kotlin (`android/`) and Swift (`ios/`), `core/signal/traces/parity_vectors.json` is generated deterministically from the frozen defaults (`Q=0.125`, `R=4.0`, `txPowerDbm=-59.0`, `n=2.2`, `halfWindowDeg=22.5`, `hysteresisDeg=3.0`, `p=11`) by `core/signal/gen_parity.mjs`.
+
+- **Regenerate:** `node core/signal/gen_parity.mjs`
+- **Verify byte-for-byte:** `node core/signal/gen_parity.mjs --check` (also asserted by `node --test core/signal/signal.test.mjs`)
+
+### JSON Schema (`schema_version: 1`)
+- `frozen_defaults`: exact Kalman, Compass, and HLL parameters used to generate the file.
+- `kalman_traces`: array matching `core/signal/traces/rssi_traces.json` in order. Each trace contains `name` and `samples[]` with `{ index, raw_rssi_dbm, filtered_rssi_dbm, distance_m, proximity }` (`filtered_rssi_dbm` and `distance_m` formatted to 15 significant digits).
+- `hash64_vectors`: 20 normalized BLE addresses (including `"AA:BB:CC:DD:EE:FF"` -> `0xaf8dd0b76162d85f`, plus lowercase, dash-delimited, and whitespace-padded variants), each with `{ input, canonical, hash64_hex, hash64_dec }`.
+- `hll_vectors`: `precision: 11`, fixed ID format `"02:00:00:%02x:%02x:%02x"` for `i in [0, count - 1]` (`b3=(i>>16)&0xff`, `b4=(i>>8)&0xff`, `b5=i&0xff`), and `checkpoints[]` for `count ∈ {100, 1000, 10000}` with `{ count, id_range, estimate, rounded_estimate, relative_error_pct, nonzero_registers, registers_hash64_hex }`.
+- `compass_gate_vectors`: `target_bearing_deg: 355.0`, `half_window_deg: 22.5`, `hysteresis_deg: 3.0`, and `steps[]` covering North `359° <-> 0°` wrap-around and hysteresis entry/hold/exit transitions with `{ index, heading_deg, in_gate, signed_error_deg, abs_error_deg, normalized_offset }`.

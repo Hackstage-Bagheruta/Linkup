@@ -1,0 +1,952 @@
+{
+  "schema_version": 1,
+  "generator": "core/signal/gen_parity.mjs",
+  "frozen_defaults": {
+    "kalman": {
+      "processNoiseQ": 0.125,
+      "measurementNoiseR": 4,
+      "txPowerDbm": -59,
+      "pathLossExponent": 2.2,
+      "minDistanceM": 0.1,
+      "maxDistanceM": 100
+    },
+    "compass": {
+      "halfWindowDeg": 22.5,
+      "hysteresisDeg": 3,
+      "smoothingAlpha": null
+    },
+    "hll": {
+      "precision": 11,
+      "m": 2048,
+      "memory_bytes": 2048,
+      "serialized_bytes": 2049
+    }
+  },
+  "kalman_traces": [
+    {
+      "name": "stationary_1m_noisy",
+      "samples": [
+        {
+          "index": 0,
+          "raw_rssi_dbm": -61,
+          "filtered_rssi_dbm": -61,
+          "distance_m": 1.23284673944207,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 1,
+          "raw_rssi_dbm": -56,
+          "filtered_rssi_dbm": -58.4615384615385,
+          "distance_m": 0.945201659648676,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 2,
+          "raw_rssi_dbm": -63,
+          "filtered_rssi_dbm": -60.0509215870041,
+          "distance_m": 1.11626976843246,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 3,
+          "raw_rssi_dbm": -58,
+          "filtered_rssi_dbm": -59.4846118511713,
+          "distance_m": 1.05202924167665,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 4,
+          "raw_rssi_dbm": -55,
+          "filtered_rssi_dbm": -58.4302426638104,
+          "distance_m": 0.942110706405167,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 5,
+          "raw_rssi_dbm": -62,
+          "filtered_rssi_dbm": -59.1810841269019,
+          "distance_m": 1.01913354489686,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 6,
+          "raw_rssi_dbm": -60,
+          "filtered_rssi_dbm": -59.3404265436154,
+          "distance_m": 1.03627240586575,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 7,
+          "raw_rssi_dbm": -57,
+          "filtered_rssi_dbm": -58.9092629090369,
+          "distance_m": 0.990548139898617,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 8,
+          "raw_rssi_dbm": -64,
+          "filtered_rssi_dbm": -59.8117281905519,
+          "distance_m": 1.08867120452403,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 9,
+          "raw_rssi_dbm": -58,
+          "filtered_rssi_dbm": -59.4991222840101,
+          "distance_m": 1.05362817741986,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 10,
+          "raw_rssi_dbm": -59,
+          "filtered_rssi_dbm": -59.4146237476492,
+          "distance_m": 1.04435111315979,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 11,
+          "raw_rssi_dbm": -61,
+          "filtered_rssi_dbm": -59.6794520545629,
+          "distance_m": 1.0737030438543,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 12,
+          "raw_rssi_dbm": -56,
+          "filtered_rssi_dbm": -59.0705742225095,
+          "distance_m": 1.00741385447609,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 13,
+          "raw_rssi_dbm": -60,
+          "filtered_rssi_dbm": -59.2233625521591,
+          "distance_m": 1.02365318792898,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 14,
+          "raw_rssi_dbm": -58,
+          "filtered_rssi_dbm": -59.0231863465921,
+          "distance_m": 1.00242969858257,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 15,
+          "raw_rssi_dbm": -62,
+          "filtered_rssi_dbm": -59.5086879300214,
+          "distance_m": 1.05468356531534,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 16,
+          "raw_rssi_dbm": -59,
+          "filtered_rssi_dbm": -59.4259139471373,
+          "distance_m": 1.04558591645044,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 17,
+          "raw_rssi_dbm": -57,
+          "filtered_rssi_dbm": -59.0318038285154,
+          "distance_m": 1.00333422900944,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 18,
+          "raw_rssi_dbm": -61,
+          "filtered_rssi_dbm": -59.3511918340078,
+          "distance_m": 1.03744066014285,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 19,
+          "raw_rssi_dbm": -59,
+          "filtered_rssi_dbm": -59.2942477013303,
+          "distance_m": 1.03127596345475,
+          "proximity": "IMMEDIATE"
+        }
+      ]
+    },
+    {
+      "name": "stationary_5m_multipath_spike",
+      "samples": [
+        {
+          "index": 0,
+          "raw_rssi_dbm": -75,
+          "filtered_rssi_dbm": -75,
+          "distance_m": 5.33669923120631,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 1,
+          "raw_rssi_dbm": -73,
+          "filtered_rssi_dbm": -73.9846153846154,
+          "distance_m": 4.79864785915703,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 2,
+          "raw_rssi_dbm": -76,
+          "filtered_rssi_dbm": -74.6904092471103,
+          "distance_m": 5.16654742600628,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 3,
+          "raw_rssi_dbm": -74,
+          "filtered_rssi_dbm": -74.4997703261369,
+          "distance_m": 5.06448180066229,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 4,
+          "raw_rssi_dbm": -72,
+          "filtered_rssi_dbm": -73.912053731072,
+          "distance_m": 4.76234248013162,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 5,
+          "raw_rssi_dbm": -95,
+          "filtered_rssi_dbm": -78.3475665514077,
+          "distance_m": 7.57591063731577,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 6,
+          "raw_rssi_dbm": -75,
+          "filtered_rssi_dbm": -77.6962061834705,
+          "distance_m": 7.07664734693209,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 7,
+          "raw_rssi_dbm": -74,
+          "filtered_rssi_dbm": -77.0152748820527,
+          "distance_m": 6.58985913195446,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 8,
+          "raw_rssi_dbm": -73,
+          "filtered_rssi_dbm": -76.303463191124,
+          "distance_m": 6.11675455621873,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 9,
+          "raw_rssi_dbm": -76,
+          "filtered_rssi_dbm": -76.2511019227737,
+          "distance_m": 6.08332468261025,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 10,
+          "raw_rssi_dbm": -74,
+          "filtered_rssi_dbm": -75.8700032947074,
+          "distance_m": 5.84545513514383,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 11,
+          "raw_rssi_dbm": -94,
+          "filtered_rssi_dbm": -78.8985186548273,
+          "distance_m": 8.02561127619092,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 12,
+          "raw_rssi_dbm": -75,
+          "filtered_rssi_dbm": -78.2533895563716,
+          "distance_m": 7.50160289745823,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 13,
+          "raw_rssi_dbm": -73,
+          "filtered_rssi_dbm": -77.3897846997429,
+          "distance_m": 6.85329307659251,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 14,
+          "raw_rssi_dbm": -74,
+          "filtered_rssi_dbm": -76.8351214581013,
+          "distance_m": 6.46676886971258,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 15,
+          "raw_rssi_dbm": -76,
+          "filtered_rssi_dbm": -76.6989178399138,
+          "distance_m": 6.37523598870865,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 16,
+          "raw_rssi_dbm": -74,
+          "filtered_rssi_dbm": -76.2597484279772,
+          "distance_m": 6.08883239353306,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 17,
+          "raw_rssi_dbm": -75,
+          "filtered_rssi_dbm": -76.0550917034591,
+          "distance_m": 5.95979664077388,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 18,
+          "raw_rssi_dbm": -73,
+          "filtered_rssi_dbm": -75.5593282933371,
+          "distance_m": 5.65844033166556,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 19,
+          "raw_rssi_dbm": -74,
+          "filtered_rssi_dbm": -75.3064904177798,
+          "distance_m": 5.51066626074087,
+          "proximity": "NEAR"
+        }
+      ]
+    },
+    {
+      "name": "walk_away_1m_to_15m",
+      "samples": [
+        {
+          "index": 0,
+          "raw_rssi_dbm": -59,
+          "filtered_rssi_dbm": -59,
+          "distance_m": 1,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 1,
+          "raw_rssi_dbm": -60,
+          "filtered_rssi_dbm": -59.5076923076923,
+          "distance_m": 1.05457366797374,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 2,
+          "raw_rssi_dbm": -61,
+          "filtered_rssi_dbm": -60.030303030303,
+          "distance_m": 1.11386345656439,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 3,
+          "raw_rssi_dbm": -63,
+          "filtered_rssi_dbm": -60.8503091763542,
+          "distance_m": 1.21368214406878,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 4,
+          "raw_rssi_dbm": -64,
+          "filtered_rssi_dbm": -61.5908274339819,
+          "distance_m": 1.31148969766317,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 5,
+          "raw_rssi_dbm": -66,
+          "filtered_rssi_dbm": -62.5182264890744,
+          "distance_m": 1.44517149181336,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 6,
+          "raw_rssi_dbm": -67,
+          "filtered_rssi_dbm": -63.3902777532562,
+          "distance_m": 1.58328129019656,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 7,
+          "raw_rssi_dbm": -69,
+          "filtered_rssi_dbm": -64.4237253696662,
+          "distance_m": 1.76413969170559,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 8,
+          "raw_rssi_dbm": -70,
+          "filtered_rssi_dbm": -65.412264782358,
+          "distance_m": 1.95644021396282,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 9,
+          "raw_rssi_dbm": -72,
+          "filtered_rssi_dbm": -66.5489501585131,
+          "distance_m": 2.20360677079036,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 10,
+          "raw_rssi_dbm": -73,
+          "filtered_rssi_dbm": -67.6410758500716,
+          "distance_m": 2.47045060566772,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 11,
+          "raw_rssi_dbm": -75,
+          "filtered_rssi_dbm": -68.8703433002697,
+          "distance_m": 2.80964835207964,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 12,
+          "raw_rssi_dbm": -76,
+          "filtered_rssi_dbm": -70.0501629718519,
+          "distance_m": 3.17892392624237,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 13,
+          "raw_rssi_dbm": -78,
+          "filtered_rssi_dbm": -71.3570369040522,
+          "distance_m": 3.64488219032041,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 14,
+          "raw_rssi_dbm": -79,
+          "filtered_rssi_dbm": -72.6076386566848,
+          "distance_m": 4.1545982118466,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 15,
+          "raw_rssi_dbm": -80,
+          "filtered_rssi_dbm": -73.8132912622325,
+          "distance_m": 4.71336878180144,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 16,
+          "raw_rssi_dbm": -81,
+          "filtered_rssi_dbm": -74.9827165049904,
+          "distance_m": 5.32705417958809,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 17,
+          "raw_rssi_dbm": -82,
+          "filtered_rssi_dbm": -76.1227332124607,
+          "distance_m": 6.00213908757432,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 18,
+          "raw_rssi_dbm": -83,
+          "filtered_rssi_dbm": -77.2387380875514,
+          "distance_m": 6.74580137288775,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 19,
+          "raw_rssi_dbm": -84,
+          "filtered_rssi_dbm": -78.3350454561375,
+          "distance_m": 7.56598894781058,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 20,
+          "raw_rssi_dbm": -85,
+          "filtered_rssi_dbm": -79.4151329335604,
+          "distance_m": 8.47150531962442,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 21,
+          "raw_rssi_dbm": -85,
+          "filtered_rssi_dbm": -80.3198316590597,
+          "distance_m": 9.31286392342743,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 22,
+          "raw_rssi_dbm": -86,
+          "filtered_rssi_dbm": -81.2397144467491,
+          "distance_m": 10.2540660656048,
+          "proximity": "FAR"
+        },
+        {
+          "index": 23,
+          "raw_rssi_dbm": -85,
+          "filtered_rssi_dbm": -81.8485610851956,
+          "distance_m": 10.9287617523122,
+          "proximity": "FAR"
+        },
+        {
+          "index": 24,
+          "raw_rssi_dbm": -86,
+          "filtered_rssi_dbm": -82.520649774387,
+          "distance_m": 11.7252049935515,
+          "proximity": "FAR"
+        }
+      ]
+    },
+    {
+      "name": "walk_closer_15m_to_1m",
+      "samples": [
+        {
+          "index": 0,
+          "raw_rssi_dbm": -85,
+          "filtered_rssi_dbm": -85,
+          "distance_m": 15.1991108295293,
+          "proximity": "FAR"
+        },
+        {
+          "index": 1,
+          "raw_rssi_dbm": -86,
+          "filtered_rssi_dbm": -85.5076923076923,
+          "distance_m": 16.0285820574362,
+          "proximity": "FAR"
+        },
+        {
+          "index": 2,
+          "raw_rssi_dbm": -84,
+          "filtered_rssi_dbm": -84.9796938456732,
+          "distance_m": 15.1668424281479,
+          "proximity": "FAR"
+        },
+        {
+          "index": 3,
+          "raw_rssi_dbm": -83,
+          "filtered_rssi_dbm": -84.4330518356242,
+          "distance_m": 14.3234557498131,
+          "proximity": "FAR"
+        },
+        {
+          "index": 4,
+          "raw_rssi_dbm": -81,
+          "filtered_rssi_dbm": -83.6259130699471,
+          "distance_m": 13.1631455958361,
+          "proximity": "FAR"
+        },
+        {
+          "index": 5,
+          "raw_rssi_dbm": -80,
+          "filtered_rssi_dbm": -82.8632601448081,
+          "distance_m": 12.1532838952544,
+          "proximity": "FAR"
+        },
+        {
+          "index": 6,
+          "raw_rssi_dbm": -79,
+          "filtered_rssi_dbm": -82.1115575241981,
+          "distance_m": 11.2337651917694,
+          "proximity": "FAR"
+        },
+        {
+          "index": 7,
+          "raw_rssi_dbm": -77,
+          "filtered_rssi_dbm": -81.1698839961386,
+          "distance_m": 10.1793957693289,
+          "proximity": "FAR"
+        },
+        {
+          "index": 8,
+          "raw_rssi_dbm": -76,
+          "filtered_rssi_dbm": -80.2533878713913,
+          "distance_m": 9.24832504173178,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 9,
+          "raw_rssi_dbm": -74,
+          "filtered_rssi_dbm": -79.1743926917125,
+          "distance_m": 8.26071900663011,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 10,
+          "raw_rssi_dbm": -73,
+          "filtered_rssi_dbm": -78.1291034668449,
+          "distance_m": 7.4046528601426,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 11,
+          "raw_rssi_dbm": -71,
+          "filtered_rssi_dbm": -76.9382262866565,
+          "distance_m": 6.53693132042099,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 12,
+          "raw_rssi_dbm": -70,
+          "filtered_rssi_dbm": -75.7900846294017,
+          "distance_m": 5.79676460597447,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 13,
+          "raw_rssi_dbm": -68,
+          "filtered_rssi_dbm": -74.5094723985154,
+          "distance_m": 5.06962712852219,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 14,
+          "raw_rssi_dbm": -67,
+          "filtered_rssi_dbm": -73.2807134440323,
+          "distance_m": 4.45782831444883,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 15,
+          "raw_rssi_dbm": -65,
+          "filtered_rssi_dbm": -71.930175601531,
+          "distance_m": 3.8702164507487,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 16,
+          "raw_rssi_dbm": -64,
+          "filtered_rssi_dbm": -70.6397730172161,
+          "distance_m": 3.38127576457731,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 17,
+          "raw_rssi_dbm": -63,
+          "filtered_rssi_dbm": -69.3986276527598,
+          "distance_m": 2.96937394394755,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 18,
+          "raw_rssi_dbm": -61,
+          "filtered_rssi_dbm": -68.0357447380627,
+          "distance_m": 2.57463500644315,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 19,
+          "raw_rssi_dbm": -60,
+          "filtered_rssi_dbm": -66.7327858699562,
+          "distance_m": 2.24641642990195,
+          "proximity": "NEAR"
+        },
+        {
+          "index": 20,
+          "raw_rssi_dbm": -59,
+          "filtered_rssi_dbm": -65.4796512643461,
+          "distance_m": 1.97028750384607,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 21,
+          "raw_rssi_dbm": -58,
+          "filtered_rssi_dbm": -64.2680143738826,
+          "distance_m": 1.73562220937318,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 22,
+          "raw_rssi_dbm": -60,
+          "filtered_rssi_dbm": -63.5768248308108,
+          "distance_m": 1.61449792917859,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 23,
+          "raw_rssi_dbm": -59,
+          "filtered_rssi_dbm": -62.8357682345668,
+          "distance_m": 1.49400861425633,
+          "proximity": "IMMEDIATE"
+        },
+        {
+          "index": 24,
+          "raw_rssi_dbm": -59,
+          "filtered_rssi_dbm": -62.2147844027636,
+          "distance_m": 1.39999525511064,
+          "proximity": "IMMEDIATE"
+        }
+      ]
+    }
+  ],
+  "hash64_vectors": [
+    {
+      "input": "AA:BB:CC:DD:EE:FF",
+      "canonical": "AABBCCDDEEFF",
+      "hash64_hex": "0xaf8dd0b76162d85f",
+      "hash64_dec": "12649996414385051743"
+    },
+    {
+      "input": "aa:bb:cc:dd:ee:ff",
+      "canonical": "AABBCCDDEEFF",
+      "hash64_hex": "0xaf8dd0b76162d85f",
+      "hash64_dec": "12649996414385051743"
+    },
+    {
+      "input": "AA-BB-CC-DD-EE-FF",
+      "canonical": "AABBCCDDEEFF",
+      "hash64_hex": "0xaf8dd0b76162d85f",
+      "hash64_dec": "12649996414385051743"
+    },
+    {
+      "input": "  aabbccddeeff  ",
+      "canonical": "AABBCCDDEEFF",
+      "hash64_hex": "0xaf8dd0b76162d85f",
+      "hash64_dec": "12649996414385051743"
+    },
+    {
+      "input": "00:00:00:00:00:00",
+      "canonical": "000000000000",
+      "hash64_hex": "0xef0ac3432740a102",
+      "hash64_dec": "17224794418020655362"
+    },
+    {
+      "input": "FF:FF:FF:FF:FF:FF",
+      "canonical": "FFFFFFFFFFFF",
+      "hash64_hex": "0x7e78fd3e99fe61ed",
+      "hash64_dec": "9113312291297583597"
+    },
+    {
+      "input": "01:23:45:67:89:AB",
+      "canonical": "0123456789AB",
+      "hash64_hex": "0xb127795a5f1b8daa",
+      "hash64_dec": "12765305097854619050"
+    },
+    {
+      "input": "01-23-45-67-89-ab",
+      "canonical": "0123456789AB",
+      "hash64_hex": "0xb127795a5f1b8daa",
+      "hash64_dec": "12765305097854619050"
+    },
+    {
+      "input": "DE:AD:BE:EF:00:01",
+      "canonical": "DEADBEEF0001",
+      "hash64_hex": "0x6779bf11bec5bfd7",
+      "hash64_dec": "7456200741024546775"
+    },
+    {
+      "input": "de-ad-be-ef-00-01",
+      "canonical": "DEADBEEF0001",
+      "hash64_hex": "0x6779bf11bec5bfd7",
+      "hash64_dec": "7456200741024546775"
+    },
+    {
+      "input": "CA:FE:BA:BE:12:34",
+      "canonical": "CAFEBABE1234",
+      "hash64_hex": "0xa773876b7a3ec034",
+      "hash64_dec": "12066136722337873972"
+    },
+    {
+      "input": "02:00:00:00:00:00",
+      "canonical": "020000000000",
+      "hash64_hex": "0x5697577506d341e5",
+      "hash64_dec": "6239551968882409957"
+    },
+    {
+      "input": "02:00:00:00:00:01",
+      "canonical": "020000000001",
+      "hash64_hex": "0xa1743ccca239dc97",
+      "hash64_dec": "11633990586997529751"
+    },
+    {
+      "input": "02:00:00:00:00:ff",
+      "canonical": "0200000000FF",
+      "hash64_hex": "0x2738fd1a76e9619d",
+      "hash64_dec": "2826287056280969629"
+    },
+    {
+      "input": "02:00:00:00:27:0f",
+      "canonical": "02000000270F",
+      "hash64_hex": "0x7fd0f7839de3ab11",
+      "hash64_dec": "9210133382634384145"
+    },
+    {
+      "input": "11:22:33:44:55:66",
+      "canonical": "112233445566",
+      "hash64_hex": "0xedee05bc9b6727e1",
+      "hash64_dec": "17144647139065276385"
+    },
+    {
+      "input": "77:88:99:aa:bb:cc",
+      "canonical": "778899AABBCC",
+      "hash64_hex": "0xf3c3c61fb8650b48",
+      "hash64_dec": "17565100811214981960"
+    },
+    {
+      "input": "F0:E1:D2:C3:B4:A5",
+      "canonical": "F0E1D2C3B4A5",
+      "hash64_hex": "0x9bb3067d24210f96",
+      "hash64_dec": "11219318231256862614"
+    },
+    {
+      "input": "98:76:54:32:10:FE",
+      "canonical": "9876543210FE",
+      "hash64_hex": "0x03fdcea01f312b06",
+      "hash64_dec": "287613138334984966"
+    },
+    {
+      "input": "4c:32:75:9a:bc:d0",
+      "canonical": "4C32759ABCD0",
+      "hash64_hex": "0xef74b977a0f93d2a",
+      "hash64_dec": "17254619995816148266"
+    }
+  ],
+  "hll_vectors": {
+    "precision": 11,
+    "id_format": "02:00:00:%02x:%02x:%02x",
+    "id_formula": "i in [0, count - 1]: b3=(i>>16)&0xff, b4=(i>>8)&0xff, b5=i&0xff",
+    "checkpoints": [
+      {
+        "count": 100,
+        "id_range": "0..99",
+        "estimate": 100.422317264089,
+        "rounded_estimate": 100,
+        "relative_error_pct": 0.422317,
+        "nonzero_registers": 98,
+        "registers_hash64_hex": "0x8374b9275aebc780"
+      },
+      {
+        "count": 1000,
+        "id_range": "0..999",
+        "estimate": 1002.96321964752,
+        "rounded_estimate": 1003,
+        "relative_error_pct": 0.296322,
+        "nonzero_registers": 793,
+        "registers_hash64_hex": "0x3dbaa29db4ecd5e8"
+      },
+      {
+        "count": 10000,
+        "id_range": "0..9999",
+        "estimate": 10089.0574968492,
+        "rounded_estimate": 10089,
+        "relative_error_pct": 0.890575,
+        "nonzero_registers": 2029,
+        "registers_hash64_hex": "0x01456634debe86ef"
+      }
+    ]
+  },
+  "compass_gate_vectors": {
+    "target_bearing_deg": 355,
+    "half_window_deg": 22.5,
+    "hysteresis_deg": 3,
+    "steps": [
+      {
+        "index": 0,
+        "heading_deg": 320,
+        "in_gate": false,
+        "signed_error_deg": 35,
+        "abs_error_deg": 35,
+        "normalized_offset": 1.55555555555556
+      },
+      {
+        "index": 1,
+        "heading_deg": 332.5,
+        "in_gate": true,
+        "signed_error_deg": 22.5,
+        "abs_error_deg": 22.5,
+        "normalized_offset": 1
+      },
+      {
+        "index": 2,
+        "heading_deg": 355,
+        "in_gate": true,
+        "signed_error_deg": 0,
+        "abs_error_deg": 0,
+        "normalized_offset": 0
+      },
+      {
+        "index": 3,
+        "heading_deg": 5,
+        "in_gate": true,
+        "signed_error_deg": -10,
+        "abs_error_deg": 10,
+        "normalized_offset": -0.444444444444444
+      },
+      {
+        "index": 4,
+        "heading_deg": 17.5,
+        "in_gate": true,
+        "signed_error_deg": -22.5,
+        "abs_error_deg": 22.5,
+        "normalized_offset": -1
+      },
+      {
+        "index": 5,
+        "heading_deg": 19,
+        "in_gate": true,
+        "signed_error_deg": -24,
+        "abs_error_deg": 24,
+        "normalized_offset": -1.06666666666667
+      },
+      {
+        "index": 6,
+        "heading_deg": 20.5,
+        "in_gate": true,
+        "signed_error_deg": -25.5,
+        "abs_error_deg": 25.5,
+        "normalized_offset": -1.13333333333333
+      },
+      {
+        "index": 7,
+        "heading_deg": 21,
+        "in_gate": false,
+        "signed_error_deg": -26,
+        "abs_error_deg": 26,
+        "normalized_offset": -1.15555555555556
+      },
+      {
+        "index": 8,
+        "heading_deg": 19.5,
+        "in_gate": false,
+        "signed_error_deg": -24.5,
+        "abs_error_deg": 24.5,
+        "normalized_offset": -1.08888888888889
+      },
+      {
+        "index": 9,
+        "heading_deg": 17.5,
+        "in_gate": true,
+        "signed_error_deg": -22.5,
+        "abs_error_deg": 22.5,
+        "normalized_offset": -1
+      },
+      {
+        "index": 10,
+        "heading_deg": 175,
+        "in_gate": false,
+        "signed_error_deg": 180,
+        "abs_error_deg": 180,
+        "normalized_offset": 8
+      },
+      {
+        "index": 11,
+        "heading_deg": 332,
+        "in_gate": false,
+        "signed_error_deg": 23,
+        "abs_error_deg": 23,
+        "normalized_offset": 1.02222222222222
+      },
+      {
+        "index": 12,
+        "heading_deg": 333,
+        "in_gate": true,
+        "signed_error_deg": 22,
+        "abs_error_deg": 22,
+        "normalized_offset": 0.977777777777778
+      },
+      {
+        "index": 13,
+        "heading_deg": 329,
+        "in_gate": false,
+        "signed_error_deg": 26,
+        "abs_error_deg": 26,
+        "normalized_offset": 1.15555555555556
+      }
+    ]
+  }
+}
