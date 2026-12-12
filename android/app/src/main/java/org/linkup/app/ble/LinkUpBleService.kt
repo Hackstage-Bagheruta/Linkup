@@ -40,6 +40,9 @@ import org.linkup.app.protocol.QrPayloadCodec
 import org.linkup.app.protocol.ReceiveOutcome
 import org.linkup.app.protocol.RelayEngine
 import org.linkup.app.protocol.RelayEventListener
+import org.linkup.app.protocol.RelayPolicy
+import org.linkup.app.protocol.RelayStats
+import org.linkup.app.protocol.RelayTransportCounters
 import org.linkup.app.protocol.ReportCategory
 import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
@@ -167,6 +170,14 @@ class LinkUpBleService : Service() {
             refreshCrowdWindow()
             scheduleHeatmapSync()
             mainHandler.postDelayed(this, CROWD_REFRESH_MS)
+        }
+    }
+
+    private val relayStatsRunnable = object : Runnable {
+        override fun run() {
+            if (!isTransportRunning) return
+            emitRelayStatsSnapshot()
+            mainHandler.postDelayed(this, RELAY_STATS_INTERVAL_MS)
         }
     }
 
@@ -311,10 +322,15 @@ class LinkUpBleService : Service() {
         // Load persisted local message history (LOW-7 d33b313e; separate from dedup & friendships)
         conversationStore = ConversationHistoryStore(File(filesDir, "messages/history_v1.dat"))
 
+        // Load TE-1 local relay policy feature flags (both default OFF -> RelayPolicy.BASELINE)
+        val te1Prefs = getSharedPreferences(RELAY_POLICY_PREFS_NAME, Context.MODE_PRIVATE)
+        val relayPolicy = RelayPolicy.fromFlagLookup { key, defaultVal -> te1Prefs.getBoolean(key, defaultVal) }
+
         relayEngine = RelayEngine(
             ownUserId = ownUserId,
             orgKeyStore = orgKeyStore,
             seenPersistence = seenStore,
+            policy = relayPolicy,
             listener = object : RelayEventListener {
                 override fun onMessageDelivered(frame: LinkUpFrame) {
                     val trace = FrameCodec.formatHopTrace(frame, ownUserId) { peerRegistry.resolveDisplayName(it) }
@@ -343,10 +359,16 @@ class LinkUpBleService : Service() {
                     }
                 }
 
-                override fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean) {
+                override fun onReceiptDelivered(
+                    receiptFrame: LinkUpFrame,
+                    ackedMsgId: Bytes8,
+                    queuePruned: Boolean,
+                    rttMs: Long?,
+                ) {
                     val trace = FrameCodec.formatHopTrace(receiptFrame, ownUserId) { peerRegistry.resolveDisplayName(it) }
                     conversationStore.markDelivered(ackedMsgId, trace)
-                    logV1.receiptRx(receiptFrame, ackedMsgId, queuePruned, currentRxPeerId)
+                    val extra = if (rttMs != null) mapOf("rtt_ms" to rttMs) else emptyMap()
+                    logV1.receiptRx(receiptFrame, ackedMsgId, queuePruned, currentRxPeerId, extra = extra)
                     appendLog("RX RECEIPT for msg=${ackedMsgId.shortHex()} (pruned=$queuePruned) via [$trace]")
                     notifyUi()
                 }
@@ -442,6 +464,7 @@ class LinkUpBleService : Service() {
             },
             logV1 = logV1,
             onLog = { appendLog(it) },
+            relayPolicy = relayPolicy,
         )
 
         persistAndRefreshWidget()
@@ -470,6 +493,7 @@ class LinkUpBleService : Service() {
         mainHandler.removeCallbacks(autoStartPollRunnable)
         mainHandler.removeCallbacks(expirySweepRunnable)
         mainHandler.removeCallbacks(crowdRefreshRunnable)
+        mainHandler.removeCallbacks(relayStatsRunnable)
         stopLocationUpdatesIfRegistered()
         stopBleTransport()
         gattClient?.shutdown()
@@ -527,6 +551,8 @@ class LinkUpBleService : Service() {
             startPassiveLocationIfPermitted()
             mainHandler.removeCallbacks(crowdRefreshRunnable)
             mainHandler.postDelayed(crowdRefreshRunnable, CROWD_REFRESH_MS)
+            mainHandler.removeCallbacks(relayStatsRunnable)
+            mainHandler.postDelayed(relayStatsRunnable, RELAY_STATS_INTERVAL_MS)
         }
         appendLog("BLE transport start: srv=$srvOk cli=$cliOk running=$isTransportRunning")
         notifyUi()
@@ -540,6 +566,7 @@ class LinkUpBleService : Service() {
         gattServer?.stop()
         isTransportRunning = false
         mainHandler.removeCallbacks(crowdRefreshRunnable)
+        mainHandler.removeCallbacks(relayStatsRunnable)
         stopLocationUpdatesIfRegistered()
         syncForegroundScanAccounting()
         appendLog("BLE transport stopped")
@@ -1162,12 +1189,12 @@ class LinkUpBleService : Service() {
         }
         when (outcome) {
             is ReceiveOutcome.Drop -> {
-                logV1.drop(frameBytes, outcome.reason.wireName, senderPeerId)
+                logV1.drop(frameBytes, outcome.reason.wireName, senderPeerId, extra = outcome.detail)
                 appendLog("RX DROP (${outcome.wireLabel}) from $fromAddress (${frameBytes.size} B)")
             }
             is ReceiveOutcome.Relay -> {
                 val f = outcome.relayedFrame
-                logV1.relayEnqueue(f, senderPeerId)
+                logV1.relayEnqueue(f, senderPeerId, extra = outcome.enqueueDetail)
                 appendLog("RX RELAY msg=${f.msgId.shortHex()} type=${f.type} hop=${f.hopCount}/${f.maxHops}")
             }
             is ReceiveOutcome.Deliver -> {
@@ -1176,7 +1203,7 @@ class LinkUpBleService : Service() {
             }
             is ReceiveOutcome.DeliverAndRelay -> {
                 logV1.deliver(outcome.deliveredFrame, senderPeerId)
-                logV1.relayEnqueue(outcome.relayedFrame, senderPeerId)
+                logV1.relayEnqueue(outcome.relayedFrame, senderPeerId, extra = outcome.enqueueDetail)
                 val f = outcome.relayedFrame
                 appendLog("RX DELIVER+RELAY msg=${f.msgId.shortHex()} hop=${f.hopCount}/${f.maxHops}")
             }
@@ -1325,6 +1352,13 @@ class LinkUpBleService : Service() {
         nm.createNotificationChannel(orgChannel)
     }
 
+    private fun emitRelayStatsSnapshot() {
+        val engineStats = relayEngine.statsSnapshot()
+        val transportCounters = gattClient?.relayTransportCountersSnapshot() ?: RelayTransportCounters()
+        val stats = RelayStats.from(engineStats, transportCounters)
+        logV1.relayStats(stats.toDetailMap())
+    }
+
     private fun appendLog(line: String) {
         Log.i(LOG_TAG, line)
         val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
@@ -1346,9 +1380,11 @@ class LinkUpBleService : Service() {
         private const val AUTO_START_POLL_MS = 1_500L
         private const val EXPIRY_SWEEP_MS = 15_000L
         private const val CROWD_REFRESH_MS = 2_000L
+        private const val RELAY_STATS_INTERVAL_MS = 60_000L
         private const val WIDGET_RELOAD_MIN_MS = 60_000L
         private const val NEARBY_SCOPE = "nearby"
         private const val PREFS_NAME = "linkup_notification_prefs"
+        private const val RELAY_POLICY_PREFS_NAME = "linkup_relay_policy"
         private const val KEY_HIDE_PREVIEW = "hide_preview"
         private const val KEY_MUTED = "muted"
         private const val CHANNEL_TRANSPORT = "linkup_ble_transport"

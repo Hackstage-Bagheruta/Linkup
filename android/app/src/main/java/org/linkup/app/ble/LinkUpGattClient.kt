@@ -23,9 +23,216 @@ import org.linkup.app.protocol.ChunkCodec
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.QueuedFrame
 import org.linkup.app.protocol.RelayEngine
+import org.linkup.app.protocol.RelayPolicy
+import org.linkup.app.protocol.RelayTransportCounters
 import org.linkup.app.signal.AdvertClassifier
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Candidate known peer eligible for an outbound BLE connection (TE-1 §4.5).
+ */
+data class RankedPeerCandidate(
+    val userId: Bytes8,
+    val address: String,
+    val eligibleCount: Int,
+    val hasDirectFrame: Boolean,
+    val rssi: Int,
+)
+
+enum class ConnectDecision {
+    CONNECT_NORMAL,
+    CONNECT_EXPLORATION,
+    DEFER_TO_RANKED_PASS,
+    SKIP,
+}
+
+/**
+ * Pure, deterministic TE-1 connection controller owned by [LinkUpGattClient]:
+ * - Tracks LinkUp neighbour density (distinct LinkUp peers advertising in the last 60 s, pruned at snapshot time).
+ * - Applies §4.5 connection ranking (dst first, RSSI floor with exploration slot, last free slot via ranked pass).
+ * - Applies §4.6 identity-read throttle when enabled (OFF by default).
+ * - Accumulates [RelayTransportCounters] for LOG-v1 `relay_stats`.
+ */
+class RelayConnectionController(
+    initialPolicy: RelayPolicy = RelayPolicy.BASELINE,
+) {
+    @Volatile
+    private var policy: RelayPolicy = initialPolicy
+
+    private val linkUpLastSeenMsByKey = LinkedHashMap<String, Long>()
+    private var cachedDensity: Int = 0
+    private var lastDensityPublishMs: Long = Long.MIN_VALUE
+    private var lastUnknownConnectMs: Long = Long.MIN_VALUE
+
+    private var connects: Int = 0
+    private var identityConnects: Int = 0
+    private var connectFailures: Int = 0
+    private var txFrames: Int = 0
+
+    @Synchronized
+    fun relayPolicy(): RelayPolicy = policy
+
+    @Synchronized
+    fun setRelayPolicy(newPolicy: RelayPolicy) {
+        policy = newPolicy
+    }
+
+    /**
+     * Records a LinkUp advert from [peerKey] at [nowMs].
+     * Returns the updated density when it changes (throttled to at most once every 5 s), else null.
+     */
+    @Synchronized
+    fun recordLinkUpAdvert(peerKey: String, nowMs: Long): Int? {
+        linkUpLastSeenMsByKey[peerKey] = nowMs
+        if (lastDensityPublishMs != Long.MIN_VALUE &&
+            (nowMs - lastDensityPublishMs) < DENSITY_PUBLISH_INTERVAL_MS
+        ) {
+            return null
+        }
+        lastDensityPublishMs = nowMs
+        val density = pruneAndCountDensityLocked(nowMs)
+        if (density == cachedDensity) return null
+        cachedDensity = density
+        return density
+    }
+
+    /**
+     * Counts distinct LinkUp peers seen within the last 60 s at [nowMs], pruning stale entries
+     * so `relay_stats` stays fresh even when no new advert arrives.
+     */
+    @Synchronized
+    fun currentDensity(nowMs: Long): Int {
+        val density = pruneAndCountDensityLocked(nowMs)
+        cachedDensity = density
+        return density
+    }
+
+    /**
+     * TE-1 §4.6 identity-read throttle gate (OFF by default).
+     * Returns true if an unknown-peer IDENTITY-read connect is allowed at [nowMs], recording the attempt time.
+     */
+    @Synchronized
+    fun tryAcquireIdentityConnect(nowMs: Long): Boolean {
+        val density = pruneAndCountDensityLocked(nowMs)
+        if (policy.shouldThrottleIdentityConnect(density, lastUnknownConnectMs, nowMs)) {
+            return false
+        }
+        lastUnknownConnectMs = nowMs
+        return true
+    }
+
+    /**
+     * TE-1 §4.5 immediate connect decision when an advert arrives for a known peer with eligible frames.
+     * - Baseline (`rankConnections == false`): connects immediately in advert order.
+     * - TE-1: dst peer connects at once (ignoring RSSI floor); below-floor peers use the exploration slot;
+     *   the last free slot is deferred to the ranked pass.
+     */
+    @Synchronized
+    fun decideImmediateConnect(
+        candidate: RankedPeerCandidate,
+        activeSessionCount: Int,
+        activeExplorationCount: Int,
+        maxConnections: Int = BleSpec.MAX_OUTBOUND_CONNECTIONS,
+    ): ConnectDecision {
+        if (activeSessionCount >= maxConnections) return ConnectDecision.SKIP
+        if (!policy.rankConnections) return ConnectDecision.CONNECT_NORMAL
+        if (candidate.hasDirectFrame) return ConnectDecision.CONNECT_NORMAL
+        if (candidate.rssi < policy.rssiFloorDbm) {
+            return if (activeExplorationCount < policy.explorationSlots) {
+                ConnectDecision.CONNECT_EXPLORATION
+            } else {
+                ConnectDecision.SKIP
+            }
+        }
+        if (maxConnections - activeSessionCount <= 1) {
+            return ConnectDecision.DEFER_TO_RANKED_PASS
+        }
+        return ConnectDecision.CONNECT_NORMAL
+    }
+
+    /**
+     * TE-1 §4.5 ranked pass: fills remaining free slots in order `dst > eligibleCount > RSSI > userId`.
+     * Filters out peers below [RelayPolicy.rssiFloorDbm] unless they have a direct (`dst`) frame.
+     */
+    @Synchronized
+    fun selectRankedPassCandidates(
+        candidates: List<RankedPeerCandidate>,
+        activeAddresses: Set<String>,
+        maxConnections: Int = BleSpec.MAX_OUTBOUND_CONNECTIONS,
+    ): List<RankedPeerCandidate> {
+        if (!policy.rankConnections) return emptyList()
+        val slotsLeft = maxConnections - activeAddresses.size
+        if (slotsLeft <= 0) return emptyList()
+        return candidates
+            .filter { !activeAddresses.contains(it.address) && (it.hasDirectFrame || it.rssi >= policy.rssiFloorDbm) }
+            .sortedWith(RANKED_COMPARATOR)
+            .take(slotsLeft)
+    }
+
+    @Synchronized
+    fun recordConnectAttempt(readsIdentity: Boolean) {
+        connects += 1
+        if (readsIdentity) {
+            identityConnects += 1
+        }
+    }
+
+    @Synchronized
+    fun recordFrameTx() {
+        txFrames += 1
+    }
+
+    @Synchronized
+    fun recordConnectFailureOutcome() {
+        connectFailures += 1
+    }
+
+    /** Snapshot of cumulative transport counters with density evaluated from the 60 s window at [nowMs]. */
+    @Synchronized
+    fun countersSnapshot(nowMs: Long): RelayTransportCounters = RelayTransportCounters(
+        connects = connects,
+        identityConnects = identityConnects,
+        connectFailures = connectFailures,
+        txFrames = txFrames,
+        density = currentDensity(nowMs),
+    )
+
+    @Synchronized
+    fun clearTransientState() {
+        lastUnknownConnectMs = Long.MIN_VALUE
+    }
+
+    private fun pruneAndCountDensityLocked(nowMs: Long): Int {
+        val it = linkUpLastSeenMsByKey.entries.iterator()
+        while (it.hasNext()) {
+            val seenAt = it.next().value
+            if (nowMs - seenAt > DENSITY_WINDOW_MS) {
+                it.remove()
+            }
+        }
+        return linkUpLastSeenMsByKey.size
+    }
+
+    companion object {
+        const val DENSITY_WINDOW_MS: Long = 60_000L
+        const val DENSITY_PUBLISH_INTERVAL_MS: Long = 5_000L
+        const val RANKED_PASS_DELAY_MS: Long = 300L
+
+        val RANKED_COMPARATOR: Comparator<RankedPeerCandidate> = Comparator { a, b ->
+            if (a.hasDirectFrame != b.hasDirectFrame) {
+                return@Comparator if (a.hasDirectFrame) -1 else 1
+            }
+            if (a.eligibleCount != b.eligibleCount) {
+                return@Comparator b.eligibleCount.compareTo(a.eligibleCount)
+            }
+            if (a.rssi != b.rssi) {
+                return@Comparator b.rssi.compareTo(a.rssi)
+            }
+            a.userId.toHex().compareTo(b.userId.toHex())
+        }
+    }
+}
 
 /**
  * BLE Central role per BLE-SPEC v1.2 §3.1, §3.2, §3.3, §4, §6.2:
@@ -46,6 +253,8 @@ class LinkUpGattClient(
     private val onFrameHandedOver: ((org.linkup.app.protocol.LinkUpFrame) -> Unit)? = null,
     private val logV1: LogV1Logger? = null,
     private val onLog: (String) -> Unit,
+    relayPolicy: RelayPolicy = RelayPolicy.BASELINE,
+    private val onLinkUpDensityChanged: ((Int) -> Unit)? = null,
 ) {
     private val handlerThread = HandlerThread("LinkUpBleClient").apply { start() }
     private val handler = Handler(handlerThread.looper)
@@ -57,14 +266,28 @@ class LinkUpGattClient(
 
     private val activeSessions = ConcurrentHashMap<String, OutboundSession>()
     private val retryPolicy = OutboundRetryPolicy()
+    private val connectionController = RelayConnectionController(relayPolicy)
     private val lastPeerSeenLogMs = HashMap<Bytes8, Long>()
     private val frameSeqCounter = AtomicInteger(0)
+
+    private var rankedPassScheduled: Boolean = false
+    private val rankedPassRunnable = Runnable {
+        rankedPassScheduled = false
+        runRankedPass()
+    }
 
     private var retryDrainScheduledAtMs: Long = Long.MAX_VALUE
     private val retryDrainRunnable = Runnable {
         retryDrainScheduledAtMs = Long.MAX_VALUE
         attemptDrainKnownPeers()
     }
+
+    fun setRelayPolicy(policy: RelayPolicy) {
+        connectionController.setRelayPolicy(policy)
+    }
+
+    fun relayTransportCountersSnapshot(nowMs: Long = System.currentTimeMillis()): RelayTransportCounters =
+        connectionController.countersSnapshot(nowMs)
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -194,12 +417,15 @@ class LinkUpGattClient(
 
         handler.post {
             handler.removeCallbacks(retryDrainRunnable)
+            handler.removeCallbacks(rankedPassRunnable)
+            rankedPassScheduled = false
             retryDrainScheduledAtMs = Long.MAX_VALUE
             for (session in activeSessions.values.toList()) {
                 session.closeNow("client_stopped")
             }
             activeSessions.clear()
             retryPolicy.clearAll()
+            connectionController.clearTransientState()
         }
     }
 
@@ -225,20 +451,24 @@ class LinkUpGattClient(
         if (!adapter.isEnabled || !BlePermissions.hasConnect(context)) return
         val now = System.currentTimeMillis()
         val snapshots = peerRegistry.snapshots()
-        val candidates = retryPolicy.selectNudgeCandidates(
-            peers = snapshots,
-            activeAddresses = activeSessions.keys,
-            hasEligibleFrames = { relayEngine.hasEligibleFramesFor(it) },
-            canConnectForTransfer = { uid, hasWork -> peerRegistry.canConnectForTransfer(uid, hasWork) },
-            maxConnections = BleSpec.MAX_OUTBOUND_CONNECTIONS,
-            nowMs = now,
-        )
-        for (peer in candidates) {
-            if (activeSessions.size >= BleSpec.MAX_OUTBOUND_CONNECTIONS) break
-            try {
-                val device = adapter.getRemoteDevice(peer.latestAddress)
-                startOutboundSession(device, peer.lastRssi, peer.userId)
-            } catch (_: IllegalArgumentException) {
+        if (connectionController.relayPolicy().rankConnections) {
+            runRankedPassWithSnapshots(adapter, snapshots, now)
+        } else {
+            val candidates = retryPolicy.selectNudgeCandidates(
+                peers = snapshots,
+                activeAddresses = activeSessions.keys,
+                hasEligibleFrames = { relayEngine.hasEligibleFramesFor(it) },
+                canConnectForTransfer = { uid, hasWork -> peerRegistry.canConnectForTransfer(uid, hasWork) },
+                maxConnections = BleSpec.MAX_OUTBOUND_CONNECTIONS,
+                nowMs = now,
+            )
+            for (peer in candidates) {
+                if (activeSessions.size >= BleSpec.MAX_OUTBOUND_CONNECTIONS) break
+                try {
+                    val device = adapter.getRemoteDevice(peer.latestAddress)
+                    startOutboundSession(device, peer.lastRssi, peer.userId)
+                } catch (_: IllegalArgumentException) {
+                }
             }
         }
         // If any non-stale, non-blocked peer with eligible frames is currently backed off, ensure a retry timer is armed.
@@ -251,6 +481,59 @@ class LinkUpGattClient(
         )
         if (nextDelay != null) {
             scheduleRetryDrain(nextDelay)
+        }
+    }
+
+    private fun scheduleRankedPass() {
+        if (!connectionController.relayPolicy().rankConnections || rankedPassScheduled) return
+        rankedPassScheduled = true
+        handler.postDelayed(rankedPassRunnable, RelayConnectionController.RANKED_PASS_DELAY_MS)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun runRankedPass() {
+        val adapter = bluetoothManager.adapter ?: return
+        if (!adapter.isEnabled || !BlePermissions.hasConnect(context)) return
+        runRankedPassWithSnapshots(adapter, peerRegistry.snapshots(), System.currentTimeMillis())
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun runRankedPassWithSnapshots(
+        adapter: android.bluetooth.BluetoothAdapter,
+        snapshots: List<PeerSnapshot>,
+        nowMs: Long,
+    ) {
+        if (!connectionController.relayPolicy().rankConnections) return
+        val rankedInputs = ArrayList<RankedPeerCandidate>()
+        for (peer in snapshots) {
+            if (activeSessions.containsKey(peer.latestAddress)) continue
+            if (retryPolicy.isAddressStale(peer.lastSeenMs, nowMs)) continue
+            if (retryPolicy.isAddressBackedOff(peer.latestAddress, nowMs)) continue
+            val eligible = relayEngine.eligibleFramesFor(peer.userId)
+            if (eligible.isEmpty()) continue
+            if (!peerRegistry.canConnectForTransfer(peer.userId, true)) continue
+            rankedInputs.add(
+                RankedPeerCandidate(
+                    userId = peer.userId,
+                    address = peer.latestAddress,
+                    eligibleCount = eligible.size,
+                    hasDirectFrame = eligible.any { it.frame.dstId == peer.userId },
+                    rssi = peer.lastRssi,
+                )
+            )
+        }
+        val selected = connectionController.selectRankedPassCandidates(
+            candidates = rankedInputs,
+            activeAddresses = activeSessions.keys,
+            maxConnections = BleSpec.MAX_OUTBOUND_CONNECTIONS,
+        )
+        for (candidate in selected) {
+            if (activeSessions.size >= BleSpec.MAX_OUTBOUND_CONNECTIONS) break
+            try {
+                val device = adapter.getRemoteDevice(candidate.address)
+                startOutboundSession(device, candidate.rssi, candidate.userId, isExploration = false)
+            } catch (_: IllegalArgumentException) {
+            }
         }
     }
 
@@ -286,16 +569,24 @@ class LinkUpGattClient(
         onAmbientBleSeen(addr, rssi)
 
         handler.post {
+            val now = System.currentTimeMillis()
             val cachedUserId = peerRegistry.onScanSeen(addr, rssi)
+            if (!overflowCandidate) {
+                val densityKey = cachedUserId?.toHex() ?: addr
+                connectionController.recordLinkUpAdvert(densityKey, now)?.let { density ->
+                    relayEngine.setLocalDensity(density)
+                    onLinkUpDensityChanged?.invoke(density)
+                }
+            }
             if (activeSessions.containsKey(addr)) return@post
             if (activeSessions.size >= BleSpec.MAX_OUTBOUND_CONNECTIONS) return@post
 
             if (cachedUserId == null) {
-                if (retryPolicy.isAddressBackedOff(addr, System.currentTimeMillis())) return@post
+                if (retryPolicy.isAddressBackedOff(addr, now)) return@post
+                if (!connectionController.tryAcquireIdentityConnect(now)) return@post
                 // Unknown MAC (new peer or RPA rotation): connect once to read IDENTITY + drain if eligible.
                 startOutboundSession(device, rssi, knownUserId = null, overflowCandidate = overflowCandidate)
             } else {
-                val now = System.currentTimeMillis()
                 val prevLog = lastPeerSeenLogMs[cachedUserId] ?: 0L
                 if (now - prevLog >= 2_000L) {
                     lastPeerSeenLogMs[cachedUserId] = now
@@ -303,9 +594,33 @@ class LinkUpGattClient(
                 }
                 onPeerUpdated()
                 if (retryPolicy.isAddressBackedOff(addr, now)) return@post
-                val hasWork = relayEngine.hasEligibleFramesFor(cachedUserId)
+                val eligible = relayEngine.eligibleFramesFor(cachedUserId)
+                val hasWork = eligible.isNotEmpty()
                 if (peerRegistry.canConnectForTransfer(cachedUserId, hasWork)) {
-                    startOutboundSession(device, rssi, knownUserId = cachedUserId)
+                    val candidate = RankedPeerCandidate(
+                        userId = cachedUserId,
+                        address = addr,
+                        eligibleCount = eligible.size,
+                        hasDirectFrame = eligible.any { it.frame.dstId == cachedUserId },
+                        rssi = rssi,
+                    )
+                    val activeExploration = activeSessions.values.count { it.isExploration }
+                    when (
+                        connectionController.decideImmediateConnect(
+                            candidate = candidate,
+                            activeSessionCount = activeSessions.size,
+                            activeExplorationCount = activeExploration,
+                            maxConnections = BleSpec.MAX_OUTBOUND_CONNECTIONS,
+                        )
+                    ) {
+                        ConnectDecision.CONNECT_NORMAL ->
+                            startOutboundSession(device, rssi, knownUserId = cachedUserId, isExploration = false)
+                        ConnectDecision.CONNECT_EXPLORATION ->
+                            startOutboundSession(device, rssi, knownUserId = cachedUserId, isExploration = true)
+                        ConnectDecision.DEFER_TO_RANKED_PASS ->
+                            scheduleRankedPass()
+                        ConnectDecision.SKIP -> Unit
+                    }
                 }
             }
         }
@@ -317,6 +632,7 @@ class LinkUpGattClient(
         rssi: Int,
         knownUserId: Bytes8?,
         overflowCandidate: Boolean = false,
+        isExploration: Boolean = false,
     ) {
         if (!BlePermissions.hasConnect(context)) return
         val addr = device.address
@@ -328,8 +644,10 @@ class LinkUpGattClient(
             initialRssi = rssi,
             peerUserId = knownUserId,
             overflowCandidate = overflowCandidate,
+            isExploration = isExploration,
         )
         activeSessions[addr] = session
+        connectionController.recordConnectAttempt(readsIdentity = session.readsIdentity)
         session.connect()
     }
 
@@ -338,7 +656,13 @@ class LinkUpGattClient(
         val initialRssi: Int,
         var peerUserId: Bytes8?,
         val overflowCandidate: Boolean = false,
+        val isExploration: Boolean = false,
     ) {
+        val startedAtMs: Long = System.currentTimeMillis()
+        val readsIdentity: Boolean = peerUserId == null
+        var framesTx: Int = 0
+            private set
+
         private var gatt: BluetoothGatt? = null
         private var identityChar: BluetoothGattCharacteristic? = null
         private var inboxChar: BluetoothGattCharacteristic? = null
@@ -349,6 +673,13 @@ class LinkUpGattClient(
         private var currentFrame: QueuedFrame? = null
         private var currentChunks: List<ByteArray> = emptyList()
         private var currentChunkIdx: Int = 0
+
+        fun purpose(): String = when {
+            readsIdentity -> if (framesTx > 0) "identity+data" else "identity"
+            else -> "data"
+        }
+
+        fun hasPartialFrame(): Boolean = currentFrame != null && currentChunkIdx > 0
 
         private val sessionTimeoutRunnable = Runnable {
             onLog("TX timeout on ${device.address} (peer=${peerUserId?.shortHex() ?: "?"})")
@@ -469,10 +800,12 @@ class LinkUpGattClient(
                     }
                     if (currentChunkIdx == currentChunks.lastIndex) {
                         // §6.2: Add P to sent_to ONLY when write response for LAST chunk arrives.
+                        framesTx += 1
+                        connectionController.recordFrameTx()
                         retryPolicy.recordSuccess(peer, device.address)
                         relayEngine.markSentTo(frame.msgId, peer)
                         onFrameHandedOver?.invoke(frame.frame)
-                        logV1?.txDone(frame.frame, peer)
+                        logV1?.txDone(frame.frame, peer, extra = relayEngine.txDoneDetail(frame.msgId))
                         onLog("TX sent ${frame.frame.type} msg=${frame.msgId.shortHex()} -> ${peer.shortHex()} (${currentChunks.size} chunks, W=$usableWriteSize)")
                         currentFrame = null
                         currentChunks = emptyList()
@@ -562,7 +895,12 @@ class LinkUpGattClient(
             }
             peerUserId = parsed.userId
             peerRegistry.onIdentityResolved(device.address, parsed, initialRssi)
-            lastPeerSeenLogMs[parsed.userId] = System.currentTimeMillis()
+            val now = System.currentTimeMillis()
+            connectionController.recordLinkUpAdvert(parsed.userId.toHex(), now)?.let { density ->
+                relayEngine.setLocalDensity(density)
+                onLinkUpDensityChanged?.invoke(density)
+            }
+            lastPeerSeenLogMs[parsed.userId] = now
             logV1?.peerSeen(parsed.userId, initialRssi)
             onPeerUpdated()
             onLog("Peer identified: ${parsed.displayName} (${parsed.userId.shortHex()}) rssi=$initialRssi")
@@ -643,7 +981,21 @@ class LinkUpGattClient(
         fun closeNow(reason: String) {
             if (closed) return
             closed = true
-            logV1?.gattDisconnect(peerUserId, reason)
+            val outcome = classifyDisconnectOutcome(reason, hasPartialFrame())
+            if (outcome != "ok" && reason != "client_stopped") {
+                connectionController.recordConnectFailureOutcome()
+            }
+            val durMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
+            logV1?.gattDisconnect(
+                peerId = peerUserId,
+                reason = reason,
+                extra = linkedMapOf(
+                    "purpose" to purpose(),
+                    "outcome" to outcome,
+                    "frames_tx" to framesTx,
+                    "dur_ms" to durMs,
+                ),
+            )
             handler.removeCallbacks(sessionTimeoutRunnable)
             handler.removeCallbacks(mtuFallbackRunnable)
             activeSessions.remove(device.address)
@@ -661,6 +1013,7 @@ class LinkUpGattClient(
             gatt = null
 
             if (reason == "client_stopped") return
+            scheduleRankedPass()
             val peer = peerUserId
             if (OutboundRetryPolicy.isErrorDisconnectReason(reason)) {
                 // RC-4b: schedule retry timer after 3/6/12s backoff without relying on throttled scan callbacks
@@ -674,6 +1027,16 @@ class LinkUpGattClient(
                     scheduleRetryDrain(retryPolicy.reDrainDelayMs)
                 }
             }
+        }
+    }
+
+    companion object {
+        internal fun classifyDisconnectOutcome(reason: String, hasPartialFrame: Boolean): String = when {
+            reason == "timeout" -> "timeout"
+            reason == "drain_complete" || reason == "disconnected" || reason == "client_stopped" || reason == "self_seen" ->
+                if (hasPartialFrame) "aborted_mid_frame" else "ok"
+            hasPartialFrame -> "aborted_mid_frame"
+            else -> "connect_failed"
         }
     }
 }
