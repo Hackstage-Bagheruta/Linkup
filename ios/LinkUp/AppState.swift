@@ -11,7 +11,7 @@ import WidgetKit
 
 private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
-    var onHeadingUpdate: ((Double) -> Void)?
+    var onHeadingUpdate: ((Double, Double) -> Void)?
     /// CAL-3: location fixes for the offline stage geofence (stays on the device).
     var onLocationUpdate: ((CLLocation) -> Void)?
 
@@ -47,7 +47,7 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
         let heading = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
-        onHeadingUpdate?(heading)
+        onHeadingUpdate?(heading, newHeading.headingAccuracy)
     }
 }
 
@@ -123,6 +123,10 @@ final class AppState: ObservableObject {
     @Published var bleStatusText: String = "Bluetooth starting…"
     @Published private(set) var bleStatusDetail: String = "starting"
     @Published var headingDegrees: Double = 0
+    @Published var headingAccuracyDegrees: Double = -1
+    @Published var headingConeSpreadDegrees: Double = HeadingSmoother.coneSpreadDegrees(forAccuracy: -1)
+    @Published var radarDirectionSources: [Data: RadarDirectionSource] = [:]
+    private var headingSmoother = HeadingSmoother()
     @Published var discoveredPeers: [RadarPeer] = []
     @Published var peerHopTraces: [Data: [Data]] = [:]
     /// CAL-1: devices seen in the last 2-minute window (not cumulative).
@@ -608,12 +612,25 @@ final class AppState: ObservableObject {
         }
     }
 
+    // MARK: - RADAR-1 Heading & Direction
+
+    func applyHeadingUpdate(rawDegrees: Double, accuracyDegrees: Double) {
+        let sample = headingSmoother.update(rawHeadingDegrees: rawDegrees, accuracyDegrees: accuracyDegrees)
+        headingDegrees = sample.degrees
+        headingAccuracyDegrees = sample.accuracyDegrees
+        headingConeSpreadDegrees = sample.coneSpreadDegrees
+    }
+
+    func directionSource(for peer: RadarPeer) -> RadarDirectionSource {
+        radarDirectionSources[peer.userId] ?? .rssiOnly(distanceMeters: peer.estimatedMeters)
+    }
+
     // MARK: - Callbacks Wiring
 
     private func configureCallbacks() {
-        headingMonitor.onHeadingUpdate = { [weak self] heading in
+        headingMonitor.onHeadingUpdate = { [weak self] rawHeading, accuracy in
             Task { @MainActor in
-                self?.headingDegrees = heading
+                self?.applyHeadingUpdate(rawDegrees: rawHeading, accuracyDegrees: accuracy)
             }
         }
 
