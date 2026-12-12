@@ -4,49 +4,217 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#080908">
-  <title>LinkUp · Organizer desk</title>
+  <title>LinkUp - organizer desk</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="#" aria-label="LinkUp organizer desk"><span class="brand-mark">L</span><span>LinkUp <small>Organizer desk</small></span></a>
-    <div class="event-label"><span class="live-dot"></span> BEACH, PLEASE! <span class="divider">/</span> LOCAL PROTOTYPE</div>
-    <div class="top-actions"><span class="offline-chip">● LOCAL DEMO</span><button class="icon-button" id="reset-demo" title="Reset demo data" aria-label="Reset demo data">↻</button></div>
-  </header>
-  <main>
-    <section class="intro"><div><p class="eyebrow">FIELD OPERATIONS <span>·</span> DEMO SNAPSHOT</p><h1>REPORT <em>DESK</em></h1><p class="subhead">Review nearby crowd and safety reports. Locations are approximate and reports are aggregated.</p></div><div class="summary" id="summary"></div></section>
-    <section class="workspace">
-      <div class="left-column">
-        <div class="section-head"><div><span class="section-index">01</span><h2>REPORT MAP</h2></div><div class="map-legend"><span><i class="dot open"></i> Open</span><span><i class="dot done"></i> Resolved</span></div></div>
-        <div class="map-card">
-          <div class="map-note"><b>APPROXIMATE AREAS</b><span>Local map data · no network tiles</span></div>
-          <svg id="festival-map" viewBox="0 0 900 600" role="img" aria-label="Approximate report map"></svg>
-          <div class="map-attribution">© OpenStreetMap contributors · Nibiru Park local map</div>
-          <div class="map-zoom"><button id="zoom-in" aria-label="Zoom in">+</button><button id="zoom-out" aria-label="Zoom out">−</button></div>
+  <noscript>
+    <p class="noscript">The organizer desk needs JavaScript to talk to the organizer service. Nothing is sent while JavaScript is off.</p>
+  </noscript>
+
+  <!-- Session screen: shown until POST /org/v1/session succeeds. -->
+  <div id="login-view">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="LinkUp organizer desk home"><span class="brand-mark">L</span><span>LinkUp <small>Organizer desk</small></span></a>
+      <div class="event-label"><span class="live-dot idle"></span> Staff sign-in</div>
+      <div class="top-actions"><span class="offline-chip" id="login-api-chip">Same origin API</span></div>
+    </header>
+    <main class="login-main">
+      <section class="login-card" aria-labelledby="login-title">
+        <p class="eyebrow">Organizer access</p>
+        <h1 id="login-title">Sign in to the <em>desk</em></h1>
+        <p class="subhead">Staff accounts only. The session token stays in this tab's memory, every desk request carries it once, and signing out revokes it on the server.</p>
+        <form id="login-form" novalidate>
+          <label class="field-label" for="login-user">User name</label>
+          <input id="login-user" name="user" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+          <label class="field-label" for="login-pass">Password</label>
+          <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
+          <label class="check-row" for="remember-tab"><input type="checkbox" id="remember-tab"> Keep this session in this tab (sessionStorage)</label>
+          <div class="login-actions">
+            <button class="primary-button" type="submit" id="login-submit">Sign in</button>
+          </div>
+          <p id="login-status" class="form-status" role="status" aria-live="polite"></p>
+        </form>
+        <p class="helper">Endpoints: <code id="api-base">this origin /org/v1</code></p>
+        <p class="helper">Passwords are checked as scrypt hashes by the organizer service; this page never stores them.</p>
+      </section>
+    </main>
+    <footer class="login-footer"><span>LinkUp organizer desk</span><span>Reports contain no reporter identity and no precise location.</span></footer>
+  </div>
+
+  <!-- Desk screen: everything below renders from the API or explains why it cannot. -->
+  <div id="desk-view" hidden>
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="LinkUp organizer desk home"><span class="brand-mark">L</span><span>LinkUp <small>Organizer desk</small></span></a>
+      <div class="event-label"><span class="live-dot" id="live-dot"></span> <span id="event-label-text">Organizer desk</span></div>
+      <div class="top-actions">
+        <span class="offline-chip" id="connection-chip" data-state="connecting">Connecting</span>
+        <span class="role-chip" id="role-chip">organizer</span>
+        <button class="secondary-button small" id="logout-button" type="button">Sign out</button>
+      </div>
+    </header>
+
+    <div id="connection-banner" class="banner" role="status" aria-live="polite" hidden>
+      <span class="banner-dot"></span>
+      <span id="banner-text">Not synced yet.</span>
+      <button class="secondary-button small" id="retry-button" type="button">Retry now</button>
+    </div>
+
+    <main>
+      <section class="intro">
+        <div>
+          <p class="eyebrow">Field operations <span>·</span> live organizer desk</p>
+          <h1>Report <em>desk</em></h1>
+          <p class="subhead">Reports arrive from phones, open by status, and are handled here. Locations are coarse and only present when the reporter opted in.</p>
         </div>
-        <div class="map-foot"><span>● <b id="mapped-count">0</b> reports shown</span><span>Markers represent general areas, not exact reporter locations.</span></div>
-        <section class="announcement-card">
-          <div class="section-head compact"><div><span class="section-index">03</span><h2>ANNOUNCEMENT</h2></div><span class="mock-label">MOCK GATEWAY</span></div>
-          <p class="helper">Prepare an organizer message for review. This prototype does not deliver messages to attendees.</p>
-          <form id="announcement-form">
-            <label class="field-label" for="announcement-kind">MESSAGE TYPE</label>
-            <select id="announcement-kind"><option value="alert">Festival alert</option><option value="stage">Stage update</option></select>
-            <div id="alert-fields"><label class="field-label" for="announcement-text">MESSAGE <span id="char-count">0 / 200</span></label><textarea id="announcement-text" maxlength="200" placeholder="e.g. Water point near Main Stage is temporarily closed"></textarea></div>
-            <div id="stage-fields" hidden><label class="field-label" for="stage-name">STAGE</label><select id="stage-name"><option>Main Stage</option><option>Garden Stage</option></select><div class="field-row"><div><label class="field-label" for="stage-act">NOW PLAYING</label><input id="stage-act" maxlength="48" placeholder="Artist or event"></div><div><label class="field-label" for="stage-crowd">CROWD LEVEL</label><select id="stage-crowd"><option value="0">Quiet</option><option value="1">Easy</option><option value="2" selected>Busy</option><option value="3">Crowded</option><option value="4">Packed</option></select></div></div></div>
-            <div class="announcement-actions"><button class="primary-button" type="submit">PREVIEW ANNOUNCEMENT <span>↗</span></button><span id="announce-status" aria-live="polite"></span></div>
-          </form>
-          <div id="announcement-preview" class="preview" hidden></div>
-        </section>
-      </div>
-      <div class="right-column">
-        <div class="section-head"><div><span class="section-index">02</span><h2>INCOMING REPORTS</h2></div><button id="clear-filters" class="text-button">CLEAR FILTERS</button></div>
-        <div class="filters"><label class="searchbox"><span>⌕</span><input id="search" type="search" placeholder="Search reports" aria-label="Search reports"></label><select id="status-filter" aria-label="Filter by status"><option value="all">All status</option><option value="open">Open</option><option value="resolved">Resolved</option></select><select id="category-filter" aria-label="Filter by category"><option value="all">All categories</option></select></div>
-        <div id="report-list" class="report-list" aria-live="polite"></div>
-        <div id="report-detail" class="detail-card" hidden></div>
-      </div>
-    </section>
-  </main>
-  <footer><span>LinkUp organizer prototype</span><span>Aggregate sample reports · state saved only in this browser</span></footer>
+        <div class="summary" id="summary" aria-live="polite">
+          <div class="metric"><b>-</b><span>Open</span></div>
+          <div class="metric"><b>-</b><span>Acknowledged</span></div>
+          <div class="metric"><b>-</b><span>Urgent open</span></div>
+          <div class="metric"><b>-</b><span>Last sync</span></div>
+        </div>
+      </section>
+
+      <section class="workspace">
+        <div class="left-column">
+          <div class="section-head">
+            <div><span class="section-index">01</span><h2>Live reports</h2></div>
+            <button id="clear-filters" class="text-button" type="button">Clear filters</button>
+          </div>
+
+          <div class="filters">
+            <label class="searchbox" for="search">
+              <span aria-hidden="true">⌕</span>
+              <span class="visually-hidden">Search reports</span>
+              <input id="search" type="search" placeholder="Search report text and zones" autocomplete="off">
+            </label>
+            <label class="filter-field" for="status-filter"><span class="field-label inline">Status</span>
+              <select id="status-filter">
+                <option value="all">All statuses</option>
+                <option value="new">New</option>
+                <option value="ack">Acknowledged</option>
+                <option value="resolved">Resolved</option>
+                <option value="dismissed">Dismissed</option>
+              </select>
+            </label>
+            <label class="filter-field" for="category-filter"><span class="field-label inline">Category</span>
+              <select id="category-filter">
+                <option value="all">All categories</option>
+              </select>
+            </label>
+            <label class="filter-field" for="zone-filter"><span class="field-label inline">Zone</span>
+              <select id="zone-filter">
+                <option value="all">All zones</option>
+              </select>
+            </label>
+          </div>
+
+          <div id="report-list" class="report-list" aria-live="polite" aria-relevant="additions text">
+            <div class="empty">Waiting for the first sync. The desk polls the organizer service every 5 seconds once you are signed in.</div>
+          </div>
+
+          <div id="report-detail" class="detail-card" aria-live="polite" hidden></div>
+
+          <div class="section-head map-head">
+            <div><span class="section-index">02</span><h2>Venue map</h2></div>
+            <div class="map-legend">
+              <span><i class="dot open"></i> Open report</span>
+              <span><i class="dot done"></i> Resolved</span>
+            </div>
+          </div>
+          <div class="map-card">
+            <div class="map-note"><b>Coarse, opt-in locations</b><span>Bundled venue geometry, no tile requests</span></div>
+            <svg id="venue-map" viewBox="0 0 900 600" role="img" aria-label="Venue map with coarse report locations"></svg>
+            <div class="map-attribution" id="map-attribution">Venue geometry © OpenStreetMap contributors</div>
+            <div class="map-zoom">
+              <button id="zoom-in" type="button" aria-label="Zoom the venue map in">+</button>
+              <button id="zoom-out" type="button" aria-label="Zoom the venue map out">−</button>
+            </div>
+          </div>
+          <div class="map-foot"><span><b id="mapped-count">0</b> reports shown with a coarse location</span><span>Pins are approximate areas, never reporter positions.</span></div>
+        </div>
+
+        <div class="right-column">
+          <div class="section-head">
+            <div><span class="section-index">03</span><h2>Crowd heat</h2></div>
+            <span class="stale-badge" id="heat-stale" data-state="unknown">No data</span>
+          </div>
+          <section class="panel" aria-labelledby="heat-heading">
+            <h3 class="visually-hidden" id="heat-heading">Crowd heat per zone</h3>
+            <p class="helper" id="heat-summary">No heat snapshot received yet. Levels appear here exactly as the organizer service publishes them.</p>
+            <div id="heat-grid" class="heat-grid" aria-live="polite">
+              <div class="empty small">Waiting for the first heat snapshot.</div>
+            </div>
+            <p class="helper" id="heat-frame">No signed heat frame yet.</p>
+          </section>
+
+          <div class="section-head">
+            <div><span class="section-index">04</span><h2>Announcement</h2></div>
+            <span class="mock-label" id="announce-signature-hint">Signed server side</span>
+          </div>
+          <section class="panel" aria-labelledby="announce-heading">
+            <h3 class="visually-hidden" id="announce-heading">Compose and send an announcement</h3>
+            <form id="announcement-form" novalidate>
+              <label class="field-label" for="announcement-title">Title <span id="title-count" class="count">0 / 80 bytes</span></label>
+              <input id="announcement-title" maxlength="80" autocomplete="off" placeholder="Water point near Main Stage is closed">
+
+              <label class="field-label" for="announcement-body">Message <span id="body-count" class="count">0 / 500 bytes</span></label>
+              <textarea id="announcement-body" maxlength="500" rows="3" placeholder="Crew are refilling it now. Use the north water point in the meantime."></textarea>
+
+              <label class="field-label" for="announcement-priority">Priority</label>
+              <select id="announcement-priority">
+                <option value="0">Routine</option>
+                <option value="1">Important</option>
+                <option value="2">Emergency</option>
+              </select>
+
+              <fieldset class="audience-fieldset">
+                <legend class="field-label">Audience</legend>
+                <label class="check-row" for="audience-all"><input type="radio" name="audience" id="audience-all" value="all" checked> Everyone at the venue</label>
+                <label class="check-row" for="audience-zones"><input type="radio" name="audience" id="audience-zones" value="zones"> Selected zones only</label>
+                <div id="zone-picker" class="zone-picker" hidden>
+                  <p class="helper" id="zone-picker-hint">Pick the zones that should receive this message.</p>
+                  <div id="zone-options" class="zone-options" role="group" aria-labelledby="zone-picker-hint"></div>
+                  <button class="text-button" id="zone-clear" type="button">Clear zone selection</button>
+                </div>
+              </fieldset>
+
+              <label class="field-label" for="announcement-expiry">Expires in minutes</label>
+              <input id="announcement-expiry" type="number" min="1" max="1440" step="1" value="60" inputmode="numeric">
+
+              <div class="announcement-actions">
+                <button class="secondary-button" type="button" id="preview-button">Preview</button>
+                <button class="primary-button" type="submit" id="send-button">Send announcement</button>
+              </div>
+              <p id="announce-status" class="form-status" role="status" aria-live="polite"></p>
+            </form>
+            <div id="announcement-preview" class="preview" hidden></div>
+            <div class="sent-block">
+              <h3 class="sent-heading">Sent from this session</h3>
+              <p class="helper" id="sent-hint">Nothing sent yet. The organizer service returns a signed broadcast frame for every announcement.</p>
+              <div id="sent-list" class="sent-list"></div>
+            </div>
+          </section>
+
+          <div class="section-head">
+            <div><span class="section-index">05</span><h2>Venue and POI status</h2></div>
+            <span class="stale-badge" id="venues-stale" data-state="unknown">No data</span>
+          </div>
+          <section class="panel" aria-labelledby="venues-heading">
+            <h3 class="visually-hidden" id="venues-heading">Venue points of interest</h3>
+            <p class="helper" id="venues-summary">No venue data yet.</p>
+            <div id="poi-list" class="poi-list" aria-live="polite">
+              <div class="empty small">Waiting for venue data.</div>
+            </div>
+            <p id="poi-status" class="form-status" role="status" aria-live="polite"></p>
+          </section>
+        </div>
+      </section>
+    </main>
+    <footer><span>LinkUp organizer desk</span><span id="footer-sync">Waiting for the first sync</span></footer>
+  </div>
+
   <script type="module" src="app.js"></script>
 </body>
 </html>
