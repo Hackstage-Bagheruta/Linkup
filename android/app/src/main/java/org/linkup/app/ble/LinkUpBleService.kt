@@ -12,6 +12,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
@@ -39,9 +42,16 @@ import org.linkup.app.protocol.RelayEngine
 import org.linkup.app.protocol.RelayEventListener
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.hexToBytes
+import org.linkup.app.signal.CrowdLevelConstants
+import org.linkup.app.signal.CrowdLevelHysteresis
+import org.linkup.app.signal.CrowdLevelModel
+import org.linkup.app.signal.FusedCrowdLevel
+import org.linkup.app.signal.PassiveAdvertBatcher
 import org.linkup.app.signal.PeopleEstimate
 import org.linkup.app.signal.StageCrowdAggregator
+import org.linkup.app.signal.StageGeofence
 import org.linkup.app.signal.TotalCrowdEstimate
+import org.linkup.app.signal.WindowedHll
 import org.linkup.app.ui.ReleaseWording
 import org.linkup.app.widget.LinkUpAppWidgetProvider
 import java.io.File
@@ -115,6 +125,32 @@ class LinkUpBleService : Service() {
     var activeStageName: String = "Main Stage"
         private set
 
+    // CAL-3: close-ring crowd levels, geofenced stage attribution, and off-callback advert batching.
+    private val advertBatcher = PassiveAdvertBatcher()
+    private val closeRingCrowd = WindowedHll()
+    private val crowdLevelHysteresis = CrowdLevelHysteresis()
+    private var stageGeofence: StageGeofence? = null
+    @Volatile
+    private var lastLocation: Location? = null
+    @Volatile
+    private var localCrowdLevel: Int? = null
+    @Volatile
+    private var crowdStageName: String? = null
+    @Volatile
+    private var lastWidgetReloadMs: Long = 0L
+    private var locationListenerRegistered: Boolean = false
+    private val locationListener = LocationListener { loc ->
+        lastLocation = loc
+    }
+
+    private val crowdRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (!isTransportRunning) return
+            refreshCrowdWindow()
+            mainHandler.postDelayed(this, CROWD_REFRESH_MS)
+        }
+    }
+
     @Volatile
     private var lastAmbientRefreshMs: Long = 0L
 
@@ -178,6 +214,7 @@ class LinkUpBleService : Service() {
             store = JsonlRingLogStore(LinkUpLogFileProvider.resolveLogFile(this)),
         )
         loadWidgetSeed()
+        loadStageGeofence()
 
         // Load persisted §6.1 dedup seen set BEFORE BLE server/client start (task 7a8ff63f)
         val seenStore = FileSeenSetStore(File(filesDir, "relay/seen_dedup_v1.dat"))
@@ -274,16 +311,9 @@ class LinkUpBleService : Service() {
             relayEngine = relayEngine,
             peerRegistry = peerRegistry,
             onPeerUpdated = { notifyUi() },
-            onAmbientBleSeen = { address, _ ->
-                stageWidgetStore.observePassiveDevice(activeStageName, address)
-                val now = System.currentTimeMillis()
-                if (now - lastAmbientRefreshMs >= 1_500L) {
-                    lastAmbientRefreshMs = now
-                    val (est, _) = stageWidgetStore.windowedAggregator.estimateStage(activeStageName, now / 1000L)
-                    logV1.hllEstimate(activeStageName, est.estimatedCount)
-                    persistAndRefreshWidget()
-                    notifyUi()
-                }
+            onAmbientBleSeen = { address, rssi ->
+                // CAL-3: O(1) locked per-device batching off main thread; drained on the 2 s crowd tick.
+                advertBatcher.record(address, rssi, System.currentTimeMillis() / 1000L)
             },
             onFrameHandedOver = { frame ->
                 if (frame.type == FrameType.MSG && conversationStore.markSent(frame.msgId)) {
@@ -319,6 +349,8 @@ class LinkUpBleService : Service() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(autoStartPollRunnable)
         mainHandler.removeCallbacks(expirySweepRunnable)
+        mainHandler.removeCallbacks(crowdRefreshRunnable)
+        stopLocationUpdatesIfRegistered()
         stopBleTransport()
         gattClient?.shutdown()
         workerExecutor.shutdownNow()
@@ -371,6 +403,11 @@ class LinkUpBleService : Service() {
         val cliOk = gattClient?.startScanning() ?: false
         isTransportRunning = srvOk || cliOk
         syncForegroundScanAccounting()
+        if (isTransportRunning) {
+            startPassiveLocationIfPermitted()
+            mainHandler.removeCallbacks(crowdRefreshRunnable)
+            mainHandler.postDelayed(crowdRefreshRunnable, CROWD_REFRESH_MS)
+        }
         appendLog("BLE transport start: srv=$srvOk cli=$cliOk running=$isTransportRunning")
         notifyUi()
         return isTransportRunning
@@ -382,6 +419,8 @@ class LinkUpBleService : Service() {
         gattClient?.stopScanning()
         gattServer?.stop()
         isTransportRunning = false
+        mainHandler.removeCallbacks(crowdRefreshRunnable)
+        stopLocationUpdatesIfRegistered()
         syncForegroundScanAccounting()
         appendLog("BLE transport stopped")
         notifyUi()
@@ -613,7 +652,11 @@ class LinkUpBleService : Service() {
 
     fun resetPassiveCrowdCounter() {
         stageWidgetStore.resetPassiveCrowd()
-        logV1.hllEstimate(activeStageName, 0)
+        closeRingCrowd.reset()
+        crowdLevelHysteresis.reset()
+        advertBatcher.clear()
+        localCrowdLevel = null
+        logV1.hllEstimate(crowdStageName ?: NEARBY_SCOPE, 0)
         persistAndRefreshWidget()
         appendLog("Passive HLL crowd counter reset (0 devices)")
         notifyUi()
@@ -636,6 +679,115 @@ class LinkUpBleService : Service() {
 
     fun crowdPeopleEstimate(): PeopleEstimate =
         stageWidgetStore.windowedAggregator.estimateTotalUnique().second
+
+    /** CAL-3: stage whose polygon contains the latest fresh location fix, or `null` ("near you"). */
+    fun crowdStageName(): String? = crowdStageName
+
+    /** CAL-3: fused crowd level (fresh organizer stage level < 15 min wins, else local close ring). */
+    fun fusedCrowdLevel(nowSec: Long = System.currentTimeMillis() / 1000L): FusedCrowdLevel? {
+        val stage = crowdStageName
+        val orgCard = if (stage != null) {
+            stageWidgetStore.snapshot(nowSec).firstOrNull { it.stage == stage }
+        } else {
+            null
+        }
+        return FusedCrowdLevel.fuse(
+            organizerLevel = orgCard?.organizerCrowd,
+            organizerUpdatedAtSec = orgCard?.createdAt?.takeIf { it > 0L },
+            localLevel = localCrowdLevel,
+            nowSec = nowSec,
+        )
+    }
+
+    private fun geofencedStageName(nowMs: Long): String? {
+        val loc = lastLocation ?: return null
+        val ageSec = (nowMs - loc.time) / 1000L
+        if (ageSec < 0L || ageSec > CrowdLevelConstants.CAL3.maxLocationAgeSec) return null
+        return stageGeofence?.stageName(loc.latitude, loc.longitude)
+    }
+
+    private fun refreshCrowdWindow() {
+        val nowMs = System.currentTimeMillis()
+        val nowSec = nowMs / 1000L
+        val stage = geofencedStageName(nowMs)
+        crowdStageName = stage
+
+        val batch = advertBatcher.drain()
+        val scope = stage ?: NEARBY_SCOPE
+        for (advert in batch) {
+            stageWidgetStore.observePassiveDevice(scope, advert.deviceId, advert.seenAtSec)
+            if (CrowdLevelModel.isInCloseRing(advert.rssi)) {
+                closeRingCrowd.add(advert.deviceId, advert.seenAtSec)
+            }
+        }
+
+        val people = crowdPeopleEstimate()
+        val rawLevel = if (!people.available) {
+            null
+        } else {
+            val closeCount = Math.round(closeRingCrowd.estimate(nowSec)).toInt()
+            CrowdLevelModel.level(closeCount)
+        }
+        localCrowdLevel = crowdLevelHysteresis.update(rawLevel, closeRingCrowd.epochOf(nowSec.toDouble()))
+
+        if (batch.isNotEmpty() || nowMs - lastAmbientRefreshMs >= CROWD_REFRESH_MS) {
+            lastAmbientRefreshMs = nowMs
+            logV1.hllEstimate(scope, people.deviceCount)
+            if (nowMs - lastWidgetReloadMs >= WIDGET_RELOAD_MIN_MS) {
+                lastWidgetReloadMs = nowMs
+                persistAndRefreshWidget()
+            }
+            notifyUi()
+        }
+    }
+
+    private fun loadStageGeofence() {
+        try {
+            val geoJson = assets.open("map/nibiru.geojson").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            stageGeofence = StageGeofence.fromGeoJson(geoJson)
+        } catch (e: Exception) {
+            appendLog("Stage geofence map unavailable: ${e.message}")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startPassiveLocationIfPermitted() {
+        if (locationListenerRegistered) return
+        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) return
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+            val providers = listOfNotNull(
+                if (fine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) LocationManager.GPS_PROVIDER else null,
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) LocationManager.NETWORK_PROVIDER else null,
+                if (lm.isProviderEnabled(LocationManager.PASSIVE_PROVIDER)) LocationManager.PASSIVE_PROVIDER else null,
+            )
+            for (p in providers) {
+                lm.getLastKnownLocation(p)?.let { loc ->
+                    if (lastLocation == null || loc.time > (lastLocation?.time ?: 0L)) {
+                        lastLocation = loc
+                    }
+                }
+                lm.requestLocationUpdates(p, 5_000L, 5f, locationListener, Looper.getMainLooper())
+                locationListenerRegistered = true
+            }
+        } catch (e: Exception) {
+            appendLog("Stage geofence location skipped: ${e.message}")
+        }
+    }
+
+    private fun stopLocationUpdatesIfRegistered() {
+        if (!locationListenerRegistered) return
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            lm?.removeUpdates(locationListener)
+        } catch (_: Exception) {
+            // ignore
+        } finally {
+            locationListenerRegistered = false
+        }
+    }
 
     fun stageCardsSnapshot(): List<StageCardState> =
         stageWidgetStore.snapshot()
@@ -877,6 +1029,9 @@ class LinkUpBleService : Service() {
         private const val LOG_TAG = "LinkUpBle"
         private const val AUTO_START_POLL_MS = 1_500L
         private const val EXPIRY_SWEEP_MS = 15_000L
+        private const val CROWD_REFRESH_MS = 2_000L
+        private const val WIDGET_RELOAD_MIN_MS = 60_000L
+        private const val NEARBY_SCOPE = "nearby"
         private const val CHANNEL_TRANSPORT = "linkup_ble_transport"
         private const val CHANNEL_ORGANIZER = "linkup_organizer_alerts"
         private const val NOTIFICATION_ID_FOREGROUND = 1001

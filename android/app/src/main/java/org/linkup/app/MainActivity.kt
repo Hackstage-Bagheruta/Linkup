@@ -49,6 +49,7 @@ import org.linkup.app.debug.DeveloperTools
 import org.linkup.app.map.FestivalMapView
 import org.linkup.app.map.MapPalette
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.signal.FusedCrowdLevel
 import org.linkup.app.ui.AnnouncementsNavController
 import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.ConversationNavController
@@ -135,6 +136,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     // Tab 0: Radar
     private lateinit var bleStatusPill: TextView
     private lateinit var nearbyHllPill: TextView
+    private lateinit var crowdLevelChipView: TextView
     private lateinit var meNameView: TextView
     private lateinit var meIdView: TextView
     private lateinit var radarCanvas: RadarCanvasView
@@ -838,6 +840,25 @@ class MainActivity : Activity(), LinkUpUiListener {
         val peopleCrowd = svc.crowdPeopleEstimate()
         nearbyHllPill.text = peopleCrowd.displayText
         stagesHllHeaderChip.text = peopleCrowd.displayText
+
+        val fusedCrowd = svc.fusedCrowdLevel()
+        if (fusedCrowd != null) {
+            val chipColor = when (fusedCrowd.level) {
+                0, 1 -> green
+                2 -> yellow
+                3 -> orange
+                else -> red
+            }
+            val levelWord = ReleaseWording.crowdLevelWord(fusedCrowd.level)
+            val place = svc.crowdStageName()?.let { "at $it" } ?: "near you"
+            val srcSuffix = if (fusedCrowd.source == FusedCrowdLevel.Source.ORGANIZER) " \u00B7 from organizers" else ""
+            crowdLevelChipView.text = "$levelWord $place$srcSuffix"
+            crowdLevelChipView.setTextColor(chipColor)
+            crowdLevelChipView.background = rounded(withAlpha(chipColor, 0.16f), 16)
+            crowdLevelChipView.visibility = View.VISIBLE
+        } else {
+            crowdLevelChipView.visibility = View.GONE
+        }
 
         val ownName = svc.identityStore.getDisplayName()
         meNameView.text = "Me: $ownName"
@@ -1589,6 +1610,22 @@ class MainActivity : Activity(), LinkUpUiListener {
         statusRow.addView(pillSpacer)
         statusRow.addView(nearbyHllPill)
         addView(statusRow)
+
+        // CAL-3: crowd level where you are (fresh organizer stage level wins, else local close ring).
+        crowdLevelChipView = TextView(this@MainActivity).apply {
+            text = ""
+            setTextColor(green)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            background = rounded(withAlpha(green, 0.16f), 16)
+            setPadding(dp(11), dp(5), dp(11), dp(5))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        addView(crowdLevelChipView)
 
         // Row 2: Me: <name>  |  ID <shortHex>
         val idRow = LinearLayout(this@MainActivity).apply {
