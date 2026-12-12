@@ -52,6 +52,9 @@ class FestivalMapView @JvmOverloads constructor(
     /** Invoked when the user taps any non-stage POI/structure feature. */
     var onPoiTap: ((kind: String, name: String?) -> Unit)? = null
 
+    /** MEET-1: invoked with the full [MapV1Feature] (id + POI anchor coords) when any non-stage POI is tapped. */
+    var onPoiFeatureTap: ((feature: MapV1Feature) -> Unit)? = null
+
     /**
      * Optional callback if the host Activity wants to handle ACCESS_FINE_LOCATION request itself.
      * If unset and context is an Activity, FestivalMapView requests ACCESS_FINE_LOCATION once on open.
@@ -64,6 +67,8 @@ class FestivalMapView @JvmOverloads constructor(
     private var mapView: MapView? = null
     private var mapLibreMap: MapLibreMap? = null
     private var ownLocationSource: GeoJsonSource? = null
+    private var meetPinSource: GeoJsonSource? = null
+    private var pendingMeetFocus: Triple<Double, Double, String?>? = null
     private var mapDocument: MapV1Document? = null
 
     private var is3D: Boolean = true
@@ -186,6 +191,7 @@ class FestivalMapView @JvmOverloads constructor(
         }
         mapLibreMap = null
         ownLocationSource = null
+        meetPinSource = null
     }
 
     /** Call from host Activity's onRequestPermissionsResult when ACCESS_FINE_LOCATION is granted. */
@@ -228,6 +234,45 @@ class FestivalMapView @JvmOverloads constructor(
             .tilt(if (is3D) MapPalette.DEFAULT_PITCH_DEG else MapPalette.FLAT_PITCH_DEG)
             .build()
         map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 400)
+    }
+
+    /** Looks up a stage feature by stage name (case-insensitive) from bundled MAP-v1 GeoJSON. */
+    fun findStageFeature(stageName: String): MapV1Feature? =
+        mapDocument?.features?.firstOrNull {
+            it.kind == "stage" && (it.stage?.equals(stageName, ignoreCase = true) == true ||
+                it.name?.equals(stageName, ignoreCase = true) == true)
+        }
+
+    /** Looks up any feature by `id` from bundled MAP-v1 GeoJSON. */
+    fun findFeatureById(poiId: String): MapV1Feature? =
+        mapDocument?.features?.firstOrNull { it.id == poiId }
+
+    /**
+     * MEET-1 ("Open on map"): drops a highlighted meeting pin at `(lat, lon)` (or matched `poiId`)
+     * and animates the camera zoom there. Queues cleanly if MapLibre hasn't finished initializing yet.
+     */
+    fun focusMeetLocation(lat: Double, lon: Double, poiId: String? = null) {
+        val map = mapLibreMap
+        val pinSrc = meetPinSource
+        if (map == null || pinSrc == null) {
+            pendingMeetFocus = Triple(lat, lon, poiId)
+            return
+        }
+        pendingMeetFocus = null
+        pinSrc.setGeoJson(buildMeetPinGeoJson(lon, lat))
+        val pos = CameraPosition.Builder()
+            .target(LatLng(lat, lon))
+            .zoom(maxOf(map.cameraPosition.zoom, 17.6))
+            .tilt(if (is3D) MapPalette.DEFAULT_PITCH_DEG else MapPalette.FLAT_PITCH_DEG)
+            .build()
+        map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 450)
+    }
+
+    private fun buildMeetPinGeoJson(lon: Double?, lat: Double?): String {
+        if (lon == null || lat == null) {
+            return """{"type":"FeatureCollection","features":[]}"""
+        }
+        return """{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[$lon,$lat]}}]}"""
     }
 
     /** Returns the parsed MAP-v1 metadata (null only if asset load failed). */
@@ -280,12 +325,22 @@ class FestivalMapView @JvmOverloads constructor(
                     ?: return@addOnMapClickListener false
                 onStageTap?.invoke(stageName)
             } else {
-                val name = if (preferred.hasProperty("name") && !preferred.getProperty("name").isJsonNull) {
-                    preferred.getStringProperty("name")
+                val featId = if (preferred.hasProperty("id") && !preferred.getProperty("id").isJsonNull) {
+                    preferred.getStringProperty("id")
                 } else {
                     null
                 }
-                onPoiTap?.invoke(kind, name)
+                val matched = featId?.let { findFeatureById(it) }
+                if (matched != null && onPoiFeatureTap != null) {
+                    onPoiFeatureTap?.invoke(matched)
+                } else {
+                    val name = if (preferred.hasProperty("name") && !preferred.getProperty("name").isJsonNull) {
+                        preferred.getStringProperty("name")
+                    } else {
+                        null
+                    }
+                    onPoiTap?.invoke(kind, name)
+                }
             }
             true
         }
@@ -318,6 +373,9 @@ class FestivalMapView @JvmOverloads constructor(
         )
         ownLocationSource = locSrc
         style.addSource(locSrc)
+        val meetSrc = GeoJsonSource(SOURCE_MEET_PIN, buildMeetPinGeoJson(null, null))
+        meetPinSource = meetSrc
+        style.addSource(meetSrc)
 
         // 3. Flat festival area / camping ground polygons
         val areaLayer = FillLayer(MapStyleBuilder.LAYER_AREA_FILL, MapStyleBuilder.SOURCE_FESTIVAL).apply {
@@ -441,6 +499,29 @@ class FestivalMapView @JvmOverloads constructor(
                 PropertyFactory.circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
             )
         }
+        // 10. MEET-1 meeting-point highlight pin
+        val meetHalo = CircleLayer(LAYER_MEET_PIN_HALO, SOURCE_MEET_PIN).apply {
+            setProperties(
+                PropertyFactory.circleColor("#FF453A"),
+                PropertyFactory.circleOpacity(0.28f),
+                PropertyFactory.circleRadius(22f),
+                PropertyFactory.circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
+            )
+        }
+        val meetDot = CircleLayer(LAYER_MEET_PIN_DOT, SOURCE_MEET_PIN).apply {
+            setProperties(
+                PropertyFactory.circleColor("#FF453A"),
+                PropertyFactory.circleRadius(8.5f),
+                PropertyFactory.circleStrokeColor("#FFFFFF"),
+                PropertyFactory.circleStrokeWidth(2.5f),
+                PropertyFactory.circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
+            )
+        }
+        style.addLayer(meetHalo)
+        style.addLayer(meetDot)
+        pendingMeetFocus?.let { (lat, lon, poiId) ->
+            post { focusMeetLocation(lat, lon, poiId) }
+        }
         val locDot = CircleLayer(MapStyleBuilder.LAYER_OWN_LOCATION_DOT, MapStyleBuilder.SOURCE_OWN_LOCATION).apply {
             setProperties(
                 PropertyFactory.circleColor(MapPalette.OWN_LOCATION_HEX),
@@ -511,5 +592,8 @@ class FestivalMapView @JvmOverloads constructor(
 
     companion object {
         const val REQ_CODE_MAP_LOCATION = 4041
+        private const val SOURCE_MEET_PIN = "linkup_meet_pin_src"
+        private const val LAYER_MEET_PIN_HALO = "linkup_meet_pin_halo"
+        private const val LAYER_MEET_PIN_DOT = "linkup_meet_pin_dot"
     }
 }

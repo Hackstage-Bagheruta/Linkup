@@ -3,6 +3,7 @@ package org.linkup.app.ui
 import org.linkup.app.ble.DeliveredMessageItem
 import org.linkup.app.ble.MessageDeliveryStatus
 import org.linkup.app.ble.MessageStatusMachine
+import org.linkup.app.ble.NotificationPolicy
 import org.linkup.app.protocol.Bytes8
 
 /**
@@ -177,7 +178,13 @@ object ConversationPreviewFormatter {
         if (latestMessage == null) {
             return "ID: ${uid.shortHex()} \u00B7 Tap to chat"
         }
-        val cleanText = latestMessage.text.replace('\n', ' ').trim()
+        val parsedMeet = MeetLinkCodec.parseMessage(latestMessage.text)
+        val rawDisplay = if (parsedMeet != null) {
+            parsedMeet.sentence.ifBlank { NotificationPolicy.MEETING_POINT_PREVIEW_TEXT }
+        } else {
+            latestMessage.text
+        }
+        val cleanText = rawDisplay.replace('\n', ' ').trim()
         val prefix = if (latestMessage.isOutgoing) {
             val status = if (latestMessage.deliveredTrace != null) {
                 MessageDeliveryStatus.DELIVERED

@@ -1,6 +1,7 @@
 package org.linkup.app.ble
 
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.ui.MeetLinkCodec
 
 /**
  * Pure notification decision policy for LOW-9 (offline BLE local notifications).
@@ -14,6 +15,7 @@ import org.linkup.app.protocol.Bytes8
 object NotificationPolicy {
 
     const val HIDDEN_PREVIEW_TEXT = "New message"
+    const val MEETING_POINT_PREVIEW_TEXT = "Meeting point"
     const val MAX_PREVIEW_CHARS = 120
     const val ANDROID_TIRAMISU_API = 33
 
@@ -63,7 +65,13 @@ object NotificationPolicy {
 
     fun formatMessagePreview(rawText: String, hidePreview: Boolean): String {
         if (hidePreview) return HIDDEN_PREVIEW_TEXT
-        val clean = rawText.trim().replace(Regex("\\s+"), " ")
+        val parsedMeet = MeetLinkCodec.parseMessage(rawText)
+        val effective = if (parsedMeet != null) {
+            parsedMeet.sentence.ifBlank { MEETING_POINT_PREVIEW_TEXT }
+        } else {
+            rawText
+        }
+        val clean = effective.trim().replace(Regex("\\s+"), " ")
         if (clean.isEmpty()) return HIDDEN_PREVIEW_TEXT
         return if (clean.length <= MAX_PREVIEW_CHARS) clean else clean.take(MAX_PREVIEW_CHARS - 1) + "\u2026"
     }
