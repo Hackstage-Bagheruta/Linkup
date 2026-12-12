@@ -16,7 +16,9 @@ import {
   filterBytesFor,
   localNameFor,
   parseSummary,
+  SummaryAssembler,
   summaryContains,
+  summaryFragments,
   summaryHash,
   summaryTagFor,
   testMsgId,
@@ -35,6 +37,9 @@ test('constants match the shared vectors and the 512-byte ATT cap', () => {
   assert.equal(c.summary_max_ids, SESSION_CONSTANTS.summaryMaxIds);
   assert.equal(c.summary_max_value_bytes, 512);
   assert.equal(c.summary_max_filter_bytes, 492);
+  assert.equal(c.summary_fragment_magic, 0xf1);
+  assert.equal(c.summary_fragment_header_bytes, 6);
+  assert.equal(c.summary_fragment_timeout_ms, 5000);
   assert.equal(c.ad_reserved_mask, SESSION_CONSTANTS.adReservedMask);
   assert.equal(c.local_name_prefix, SESSION_CONSTANTS.localNamePrefix);
   assert.equal(SESSION_CONSTANTS.summaryHeaderBytes + SESSION_CONSTANTS.summaryMaxFilterBytes, 512);
@@ -194,6 +199,38 @@ test('maximum summary is exactly 512 bytes and round-trips', () => {
   assert.equal(parsed.filterLen, 492);
   assert.equal(summaryContains(parsed, testMsgId(1)), true);
   assert.equal(summaryContains(parsed, testMsgId(393)), true);
+});
+
+test('SUMMARY fragments reassemble atomically at MTU 23', () => {
+  const ids = Array.from({ length: 393 }, (_, i) => testMsgId(i + 1));
+  const value = buildSummary('d4d4d4d4d4d4d4d4', ids, { salt: '12345678' });
+  assert.equal(value.length, 512);
+  const frags = summaryFragments(value, 20); // ATT Write Request budget at MTU 23
+  assert.equal(frags.length, Math.ceil(512 / 14));
+  assert.ok(frags.every((f) => f.length <= 20));
+  const assembler = new SummaryAssembler();
+  let result = null;
+  for (const [i, frag] of frags.entries()) {
+    result = assembler.push(frag, 1000 + i * 10);
+    assert.equal(result.status, i === frags.length - 1 ? 'complete' : 'fragment', `fragment ${i}`);
+  }
+  assert.deepEqual(result.value, value);
+
+  // Timeout, out-of-order, wrong total and a non-fragment first write are all rejected atomically.
+  const timeout = new SummaryAssembler();
+  assert.equal(timeout.push(frags[0], 0).status, 'fragment');
+  assert.equal(timeout.push(frags[1], 6001).status, 'invalid');
+  const order = new SummaryAssembler();
+  assert.equal(order.push(frags[1], 0).status, 'invalid');
+  const total = new SummaryAssembler();
+  assert.equal(total.push(frags[0], 0).status, 'fragment');
+  const tampered = Buffer.from(frags[1]);
+  tampered.writeUInt16BE(500, 4);
+  assert.equal(total.push(tampered, 10).status, 'invalid');
+  const raw = new SummaryAssembler();
+  assert.equal(raw.push(value.subarray(0, 20), 0).status, 'invalid');
+  assert.throws(() => summaryFragments(value, 6), RangeError);
+  assert.throws(() => summaryFragments(Buffer.alloc(19), 20), RangeError);
 });
 
 test('buildSummary validates inputs instead of emitting an ambiguous filter', () => {

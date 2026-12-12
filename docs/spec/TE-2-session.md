@@ -56,9 +56,12 @@ token = 6 CSPRNG bytes, generated locally for that epoch and persisted
 - The token is **not derived from `user_id`** (review B3). `src_id`/`dst_id` travel in the clear in
   relayed frames and in `IDENTITY`, so a derived token would let any passive sniffer with a harvested
   id list track a person across epochs without connecting. The CSPRNG token cannot be recomputed.
-- It rotates every 15 minutes. **Rotate the advertising address in the same step** (restart the
-  advertising set): the old MAC must never be seen with the new token, or the new MAC with the old
-  token, so the two epochs are not linkable.
+- It rotates every 15 minutes. **Rotate the token together with the advertising address** (restart the
+  advertising set). On Android a restart does **not** guarantee that the controller picks a new
+  resolvable private address (review r3); whether the address actually changed is a device-validated
+  privacy property, not an unconditional MUST. The token is CSPRNG, so even if the address does not
+  rotate, an observer still cannot recompute it from a harvested `user_id`; it can only link the two
+  epochs by the unchanged MAC. Spike S6 measures this.
 - A receiver learns `token -> user_id` by reading `IDENTITY` on the first connection in an epoch and
   caches it by `(user_id, epoch)`. That is at most one identity read per peer per 15 min, instead of
   one per connection. A token that is not in the cache means “read `IDENTITY`”, never “ignore this
@@ -80,10 +83,12 @@ Android adds one service-data AD structure (`AD type 0x21`) for the 128-bit `LIN
 Total AD structure 27 bytes, within the 31-byte scan response. When this service data is present,
 Android MUST NOT also add a local name. Reserved flag bits make the hint invalid (read `IDENTITY`).
 
-`summary_tag` is derived from the **SUMMARY value itself** (review B2), so any change to the filter
-changes the tag immediately. It lets a central skip re-reading an unchanged SUMMARY; a changed or
-missing tag means “read the SUMMARY”. `0x0000` is reserved for “no SUMMARY / unknown”; a real tag is
-compared only when non-zero.
+`summary_tag` is derived from the **SUMMARY value itself** (review B2), so a changed filter changes the
+tag with high probability. It is a 16-bit value, so **collisions are possible** (review r3): a tag
+match is only a hint, never proof that the filter is unchanged. A central may skip a read on a match,
+but must re-read at least once every 60 s and on every 5th connection to the same peer. A changed or
+missing tag means “read the SUMMARY” immediately. `0x0000` is reserved for “no SUMMARY / unknown”; a
+real tag is compared only when non-zero.
 
 ### 2.3 iOS: foreground local name
 
@@ -114,13 +119,15 @@ Added to the existing `LINKUP` service. Old peers do not expose them and keep th
 
 | Characteristic | UUID | Properties | Permissions |
 |---|---|---|---|
-| `SUMMARY` | `6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a03` | read, write (with response) | readable, writeable (no encryption, no bonding) |
+| `SUMMARY` | `6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a03` | read, write (fragmented per §4.2) | readable, writeable (no encryption, no bonding) |
 | `OUTBOX` | `6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a04` | notify | readable (no encryption, no bonding) |
 
-`SUMMARY` is read+write so both sides can send their filter in one characteristic. `OUTBOX` uses the
-standard CCCD (`0x2902`): the central writes `0x0001` to enable notifications. The service and
-`IDENTITY`/`INBOX` are unchanged. Do not require bonding; a central that cannot read `SUMMARY` falls
-back to `INBOX` pushing.
+`SUMMARY` is read+write so both sides can send their filter in one characteristic. The value is
+written whole when it fits one ATT Write Request, otherwise with the app-level fragments in §4.2 (the
+connection uses Write Request; it does not depend on server-side Prepared/Execute Write support).
+`OUTBOX` uses the standard CCCD (`0x2902`): the central writes `0x0001` to enable notifications. The
+service and `IDENTITY`/`INBOX` are unchanged. Do not require bonding; a central that cannot read
+`SUMMARY` falls back to `INBOX` pushing.
 
 ## 4. `SUMMARY` value (v1)
 
@@ -142,10 +149,11 @@ The same value is read from the peripheral and written by the central:
 
 **ATT size cap (review B1).** ATT caps one attribute value at 512 bytes (Core Spec Vol 3 Part F
 3.2.9), so the whole value is capped at **512 bytes** and `filter_len <= 492`; Read Blob and
-prepared/long writes cannot go past offset 512. Read with the existing ATT Read Blob `offset`
-mechanism in chunks of `W − 1` bytes; never request an offset ≥ 512. A write MUST be exactly
-`20 + filter_len` bytes and ≤ 512; any other length is ignored. A reader MUST treat a value as valid
-only when `value_len == 20 + filter_len`; otherwise ignore it (review m3).
+prepared/long writes cannot go past offset 512. Read with ATT Read Blob: a Read Blob Response carries
+at most `MTU − 1` value bytes (review r3), so request chunks of `min(MTU − 1, remaining)` at offsets
+`0..511`; never request an offset ≥ 512. A write of the whole value MUST be exactly `20 + filter_len`
+bytes and ≤ 512; any other length is either a §4.2 fragment (first byte `0xF1`) or ignored. A reader
+MUST treat a value as valid only when `value_len == 20 + filter_len`; otherwise ignore it (review m3).
 
 The cap is enough: at 10 bits/id and k = 4 it holds **393 ids** (`filter_len = 492`, ~1.2 % false
 positives); at 8 bits/id it holds 490 ids. The TE-1 queue is capped at 256, and the useful set is
@@ -169,6 +177,39 @@ negative. `(h1 + i*h2)` is safe in JS doubles (< 2^53); in Swift/Kotlin compute 
 `mod`. The fixtures include a `hash_vectors` entry with `h2 >= 2^31` so ports exercise that path
 (review m4). Membership is the AND of all `hash_count` bits. False positives are possible; false
 negatives are not.
+
+### 4.2 Writing a SUMMARY at MTU 23 (fragment envelope)
+
+A Write Request carries at most `MTU − 3` value bytes (1 opcode + 2 handle). At the default MTU 23
+that is 20 bytes, so any non-empty SUMMARY must be fragmented at the application layer. The current
+`LinkUpGattServer` rejects Prepared/Execute Write and offset writes, so the connection MUST NOT depend
+on ATT long writes. Use this envelope on the same `SUMMARY` characteristic:
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 1 | magic `0xF1` (never a valid SUMMARY: `ver` is `0x01`) |
+| 1 | 1 | flags: bit0 `first`, bit1 `last` |
+| 2 | 2 | `u16 BE` byte offset into the SUMMARY value |
+| 4 | 2 | `u16 BE` `total_len` (20..512) |
+| 6 | `n` | payload, `n = MTU − 3 − 6` (14 at MTU 23) |
+
+Rules:
+
+- A value written whole (its length is `20 + filter_len`, ≤ 512, first byte `0x01`) is committed
+  directly. A value starting with `0xF1` is a fragment; any other length/prefix is ignored.
+- Fragments start at offset 0 with `first`, use strictly contiguous offsets, a constant `total_len`,
+  and end exactly at `total_len` with `last`. The assembler buffers at most 512 bytes.
+- **Atomic commit:** no partial value is ever published or read. The characteristic value and
+  `summary_tag` update in one step only after a valid `last` fragment.
+- Any invalid fragment, a write error, or a disconnect discards the buffer. A 5 s timeout also
+  discards it. On failure the central does not retry in the same connection: it falls back to `INBOX`
+  pushing (v1.3) and tries a fresh SUMMARY on the next connection.
+- At MTU 23 a 512-byte value is 37 fragments; that is bounded and needs no new frame or chunk counter.
+  A 20-byte header + empty filter (20 bytes) is exactly one Write Request.
+
+The reference implementation is `summaryFragments(value, maxFragmentBytes)` and `SummaryAssembler`
+in `core/session/session.mjs`; `node --test` covers a 512-byte round-trip, timeout, out-of-order and
+wrong-total rejection.
 
 ## 5. `OUTBOX` notifications
 
@@ -196,17 +237,18 @@ and **not present in the central's filter**:
 1. **Discover.** Parse the token hint if present. If the token is in the learned cache and the
    `summary_tag` matches the cached value, connect without an `IDENTITY`/`SUMMARY` read. Otherwise
    connect and read `IDENTITY` first, then `SUMMARY`.
-2. **Read.** Read the peripheral's `SUMMARY` (if present) with Read Blob offsets ≤ 511. Cache it by
-   `(peer user_id, owner_id, salt, filter_len, summary_tag)`.
+2. **Read.** Read the peripheral's `SUMMARY` (if present) with Read Blob, chunks of `MTU − 1` at
+   offsets ≤ 511. Cache it by `(peer user_id, owner_id, salt, filter_len, summary_tag)`; re-read at
+   least every 60 s and on every 5th connection even when the tag matches.
 3. **Push.** Write frames eligible per SPEC §6.2 that are **not** in the peer's SUMMARY, destination
    first. Always push `dst`-direct `MSG`/`RECEIPT` regardless of the filter. Add the peer to
    `sent_to` after the final chunk has been written per SPEC §3.3 (iOS INBOX writes are
    `.withoutResponse`, so there is no ATT response to wait for — review M2).
-4. **Pull.** Write the central's own SUMMARY to the peripheral. Enable `OUTBOX` notifications.
-   Receive frames until the window ends or the queue is drained. Count a SUMMARY hit (“peer already
-   holds this id”) as one duplicate observation toward TE-1's suppression counters (`dupCount`
-   toward C = 2 for MSG, 4 for BCAST); frames suppressed this way MUST NOT consume the per-neighbour
-   copy budget `L` (review M3).
+4. **Pull.** Write the central's own SUMMARY to the peripheral, using §4.2 when it does not fit one
+   Write Request. Enable `OUTBOX` notifications. Receive frames until the window ends or the queue is
+   drained. Count a SUMMARY hit (“peer already holds this id”) as one duplicate observation toward
+   TE-1's suppression counters (`dupCount` toward C = 2 for MSG, 4 for BCAST); frames suppressed this
+   way MUST NOT consume the per-neighbour copy budget `L` (review M3).
 5. **Finish.** If more local frames became eligible after the pull window, re-**write** the central's
    own SUMMARY (the peripheral cannot be read) and repeat once. Disconnect when nothing is eligible;
    keep the 10 s per-peer cooldown and 4-slot limit.
@@ -237,9 +279,14 @@ connection. No new authentication is added; the peer already controls its own qu
 
 ## 8. Security and privacy
 
-- The token rotates every 15 min, is CSPRNG-generated, and is rotated together with the advertising
+- The token rotates every 15 min, is CSPRNG-generated, and is restarted together with the advertising
   address. It is not derivable from `user_id`, so a passive sniffer cannot track a harvested user_id
-  across epochs from advertisements alone. Do not log token values; do not put them in `LOG-v1`.
+  across epochs from advertisements alone. Android does not guarantee that an advertising restart
+  yields a new RPA (review r3): if the MAC stays, epochs remain linkable by the MAC even though the
+  token changes. Treat address rotation as a device-validated property (spike S6), not a guarantee.
+  Do not log token values; do not put them in `LOG-v1`.
+- `summary_tag` is 16-bit and can collide (review r3). A match only permits skipping a read for at
+  most 60 s / 5 connections; it must never be treated as proof that the filter is unchanged.
 - `has_work` in a public advertisement leaks that the phone has queued traffic (review m1). This is
   accepted: it is one bit, it says nothing about the content, and it changes with the queue. A build
   MAY leave it set only while the app is foreground-active; it must not encode the queue size.
@@ -268,6 +315,9 @@ connection. No new authentication is added; the peer already controls its own qu
 | `summary_parse_errors` | short/version/flag/length/over-492 failures |
 | `fallback` | old-peer/no-outbox/unknown-token/false-positive behaviours |
 
+SUMMARY fragment round-trip, timeout and rejection are covered by `core/session/session.test.mjs`
+(`summaryFragments` / `SummaryAssembler`), not by a separate vector file.
+
 Run:
 
 ```bash
@@ -295,6 +345,8 @@ Bluetooth on; LinkUp foreground at least once, then background/locked (not force
 | S3 | iPhone force-quit | negative control | no pull; document Apple limitation |
 | S4 | Old peer without SUMMARY/OUTBOX | fallback push | MSG delivered as v1.3 |
 | S5 | Forged/empty SUMMARY claiming a held id | direct MSG still pushed | direct delivery unaffected |
+| S6 | Token epoch rotates | advertising address before/after the change | record; a new RPA is expected but Android does not guarantee it |
+| S7 | MTU 23 SUMMARY write (512 B, 37 fragments) + Read Blob | no partial value visible; assembled value parses | round-trip exact, tag updates only after `last` |
 
 Record 10 trials per scenario: success count, p50/p95 pull time, identity reads avoided, bytes/notify.
 The measured `LINKUP` overflow bit (if needed for Android discovery) is a separate follow-up
@@ -312,6 +364,7 @@ iPhone; attach the table and `LOG-v1`/logcat excerpts before approval.
 4. Whether one identity read per peer per epoch is low enough at 200 neighbours; measure in the spike.
 5. Whether the 5th-connection full push is enough for hostile/incorrect filters; tune in TE-0.
 6. Final naming/version registry after LOW-6 v1.4 and HEAT-0 v1.6 merge.
+7. Android RPA rotation and 16-bit tag collision rate: both measured in S6/S7 on the S24, not assumed.
 
 ## 12. Changelog
 
@@ -329,3 +382,10 @@ iPhone; attach the table and `LOG-v1`/logcat excerpts before approval.
   - **M3:** SUMMARY hits count as duplicate observations for TE-1 and do not consume `L`.
   - **m1** `has_work` leak documented; **m2** local-name truncation fallback; **m3** exact length rule;
     **m4** unsigned-high-`h2` vector.
+- **v1.5 r3 (review rares-gemini #4253):**
+  - App-level SUMMARY write fragmentation (§4.2, magic `0xF1`, first/last/offset/total, 512-byte
+    buffer, 5 s timeout, atomic commit, INBOX fallback); no dependence on Prepared/Execute Write.
+  - Read Blob value chunk corrected to `MTU − 1`.
+  - `summary_tag` documented as a probabilistic hint; re-read at least every 60 s / 5 connections.
+  - Android RPA rotation demoted from MUST to device-validated limitation (spike S6); MTU-23 fragment
+    round-trip added as spike S7 and unit cover in `core/session/session.test.mjs`.

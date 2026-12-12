@@ -28,6 +28,9 @@ export const SESSION_CONSTANTS = Object.freeze({
   summaryHeaderBytes: 20,
   summaryMaxFilterBytes: 492,
   summarySaltBytes: 4,
+  summaryFragmentMagic: 0xf1,
+  summaryFragmentHeaderBytes: 6,
+  summaryFragmentTimeoutMs: 5000,
   adFlags: Object.freeze({ hasWork: 0x01, wantsPull: 0x02, isPost: 0x04 }),
   adReservedMask: 0xf8,
   localNamePrefix: 'LU',
@@ -346,6 +349,95 @@ export function summaryContains(summary, msgId) {
     if ((parsed.filter[bit >> 3] & (1 << (bit & 7))) === 0) return false;
   }
   return true;
+}
+
+/**
+ * App-level SUMMARY write fragmentation (review r3, Android GATT). At MTU 23 a Write Request carries
+ * at most MTU-3 = 20 bytes, so any non-empty SUMMARY is fragmented. A fragment starts with 0xF1,
+ * which can never be a valid SUMMARY (ver = 0x01), so one characteristic carries both forms.
+ *
+ *   byte 0     0xF1
+ *   byte 1     flags: bit0 first, bit1 last
+ *   bytes 2-3  u16 BE offset
+ *   bytes 4-5  u16 BE total_len (20..512)
+ *   bytes 6..  payload
+ *
+ * `maxFragmentBytes` is the Write Request value budget: MTU - 3.
+ */
+export function summaryFragments(value, maxFragmentBytes) {
+  const buf = Buffer.from(value);
+  const header = SESSION_CONSTANTS.summaryFragmentHeaderBytes;
+  if (buf.length < SESSION_CONSTANTS.summaryHeaderBytes || buf.length > SESSION_CONSTANTS.summaryMaxValueBytes) {
+    throw new RangeError('summary value must be 20..512 bytes');
+  }
+  if (!Number.isInteger(maxFragmentBytes) || maxFragmentBytes <= header || maxFragmentBytes > SESSION_CONSTANTS.summaryMaxValueBytes) {
+    throw new RangeError('maxFragmentBytes out of range');
+  }
+  const payloadMax = maxFragmentBytes - header;
+  const out = [];
+  for (let offset = 0; offset < buf.length; offset += payloadMax) {
+    const chunk = buf.subarray(offset, Math.min(offset + payloadMax, buf.length));
+    const head = Buffer.alloc(header);
+    head[0] = SESSION_CONSTANTS.summaryFragmentMagic;
+    head[1] = (offset === 0 ? 0x01 : 0) | (offset + chunk.length === buf.length ? 0x02 : 0);
+    head.writeUInt16BE(offset, 2);
+    head.writeUInt16BE(buf.length, 4);
+    out.push(Buffer.concat([head, chunk]));
+  }
+  return out;
+}
+
+/** Reassembles SUMMARY fragments. Atomic: `value` is returned only after a valid last fragment. */
+export class SummaryAssembler {
+  constructor({ timeoutMs = SESSION_CONSTANTS.summaryFragmentTimeoutMs } = {}) {
+    this.timeoutMs = timeoutMs;
+    this.reset();
+  }
+
+  reset() {
+    this.buf = null;
+    this.total = null;
+    this.nextOffset = 0;
+    this.startedAt = null;
+  }
+
+  push(fragment, nowMs = Date.now()) {
+    const f = Buffer.from(fragment);
+    const header = SESSION_CONSTANTS.summaryFragmentHeaderBytes;
+    if (f.length <= header || f[0] !== SESSION_CONSTANTS.summaryFragmentMagic) return { status: 'invalid' };
+    if (this.buf && nowMs - this.startedAt > this.timeoutMs) this.reset();
+    const flags = f[1];
+    const offset = f.readUInt16BE(2);
+    const total = f.readUInt16BE(4);
+    const payload = f.subarray(header);
+    if (total < SESSION_CONSTANTS.summaryHeaderBytes || total > SESSION_CONSTANTS.summaryMaxValueBytes) {
+      this.reset();
+      return { status: 'invalid' };
+    }
+    if (!this.buf) {
+      if ((flags & 0x01) === 0 || offset !== 0) return { status: 'invalid' };
+      this.buf = Buffer.alloc(total);
+      this.total = total;
+      this.nextOffset = 0;
+      this.startedAt = nowMs;
+    }
+    if (total !== this.total || offset !== this.nextOffset || offset + payload.length > total) {
+      this.reset();
+      return { status: 'invalid' };
+    }
+    payload.copy(this.buf, offset);
+    this.nextOffset = offset + payload.length;
+    if ((flags & 0x02) !== 0) {
+      if (this.nextOffset !== total) {
+        this.reset();
+        return { status: 'invalid' };
+      }
+      const value = this.buf;
+      this.reset();
+      return { status: 'complete', value };
+    }
+    return { status: 'fragment' };
+  }
 }
 
 /** Fixed test ids: "0000000000000001", ... (8-byte big-endian counter). */
