@@ -26,7 +26,9 @@ object Radar6 {
     const val PEER_FIX_TTL_SEC = 45L
 
     /** Find mode (§Find, no wire change): last FLAG_REQ <= 3 s old -> answer every 2 s. */
+    // Phase 2: used by senderDecision lastReqAt wiring.
     const val FIND_REQ_MAX_AGE_SEC = 3L
+    // Phase 2: used by senderDecision lastReqAt wiring (2 s floor while a REQ is fresh).
     const val FIND_MIN_TX_INTERVAL_SEC = 2L
 
     /** One position sample; [at] is local seconds (receive clock). */

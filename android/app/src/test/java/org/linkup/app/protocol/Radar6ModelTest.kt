@@ -13,13 +13,15 @@ import kotlin.math.abs
 
 /**
  * RADAR-6 Android: replays every shared vector from core/radar/traces/radar6_vectors.json.
- * Mirrors core/radar/radar6.test.mjs: constants, TTL-aware smoothing with the correlated-accuracy
- * floor, range zoom, plot (point + halo, list, clamp) and the r6 invariants (never a ring;
- * halo < own_acc + peer_acc; clamped at the rim).
+ * Mirrors core/radar/radar6.test.mjs for constants, TTL-aware smoothing with the
+ * correlated-accuracy floor, range zoom, plot (point + halo, list, clamp) and the r6 invariants
+ * (never a ring; halo < own_acc + peer_acc; clamped at the rim).
  *
  * The shared verdicts come from main (`feat/radar6-core @ 6acf1af` merged as b101ef8) and are
  * float-rounded to 1e-6, so every numeric assertion uses the vector's own float_tolerance.
- * Vector counts: 11 smooth, 16 range (one NaN/null input), 32 plot, 8 find cadence.
+ * Vector counts: 11 smooth, 16 range (one NaN/null input), 32 plot. The 8 `find_cadence`
+ * vectors are NOT replayed here: their consumer (`senderDecision` `lastReqAt` wiring) lives in
+ * LinkUpBleService and is Phase 2.
  */
 class Radar6ModelTest {
     private fun loadVectors(): JSONObject {
@@ -259,8 +261,7 @@ class Radar6ModelTest {
             val exp = c.getJSONObject("expected")
             val plot = plotFor(c.getJSONObject("input"))
 
-            // r6 §1: a friend is a point or a list entry, never the old ring/wedge.
-            assertTrue("$id: point or list", plot is Radar6Plot.Point || plot is Radar6Plot.ListEntry)
+            // r6 §1: the kind equality (point/list) already proves the old ring/wedge is gone.
             assertEquals("$id never a ring", exp.getString("kind"), kindOf(plot))
 
             if (plot is Radar6Plot.Point && exp.getString("kind") == "point") {
@@ -280,18 +281,27 @@ class Radar6ModelTest {
     @Test
     fun clampedVectorsCoverEveryRange() {
         val vectors = loadVectors()
+        val tolerance = tol(vectors)
         val cases = vectors.getJSONArray("plot")
         val clampedRanges = HashSet<Int>()
         for (i in 0 until cases.length()) {
-            val exp = cases.getJSONObject(i).getJSONObject("expected")
-            if (exp.getString("kind") == "point" && exp.getBoolean("clamped")) {
-                clampedRanges.add(exp.getInt("rangeM"))
-                assertEquals(exp.getInt("rangeM").toDouble(), exp.getDouble("distanceM"), tol(vectors))
-                assertTrue(exp.getDouble("trueDistanceM") > exp.getDouble("rangeM"))
-            }
+            val c = cases.getJSONObject(i)
+            val id = c.getString("id")
+            val exp = c.getJSONObject("expected")
+            if (exp.getString("kind") != "point" || !exp.getBoolean("clamped")) continue
+
+            // Assert on the MODEL output, not only on the vector's own fields.
+            val plot = plotFor(c.getJSONObject("input"))
+            assertTrue("$id: clamped vector must produce a point", plot is Radar6Plot.Point)
+            val point = plot as Radar6Plot.Point
+            assertTrue("$id: model reports clamped", point.clamped)
+            assertNotNull("$id: clamped point needs a range", point.rangeM)
+            assertEquals("$id: distance is the range", point.rangeM!!.toDouble(), point.distanceM, tolerance)
+            assertTrue("$id: true distance beyond the range", point.trueDistanceM > point.rangeM!!)
+            clampedRanges.add(point.rangeM!!)
         }
-        // The shared vectors must exercise clamping at 25 / 50 / 250 m (r6 §5 auto-zoom).
-        assertTrue("expected clamped vectors for 25/50/250", clampedRanges.containsAll(listOf(25, 50, 250)))
+        // The model must actually clamp at 25 / 50 / 250 m (r6 §5 auto-zoom).
+        assertTrue("expected clamped points for 25/50/250", clampedRanges.containsAll(listOf(25, 50, 250)))
     }
 
     private fun kindOf(plot: Radar6Plot): String = when (plot) {

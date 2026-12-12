@@ -402,7 +402,7 @@ class RadarCanvasView(context: Context) : View(context) {
         if (r6ListCount > 0) {
             // The no-GPS list itself is rendered by the Activity (Phase 2); this is only the hint.
             val text = "$r6ListCount nearby, no direction"
-            canvas.drawText(text, cx, h - 4f * density, r6FooterPaint)
+            canvas.drawText(text, cx, h - 8f * density, r6FooterPaint)
         }
     }
 
