@@ -217,22 +217,26 @@ final class QRScannerTests: XCTestCase {
             )
         ]
 
-        // 1. Valid friend pair QR
+        // 1. AUDIT-3: a v1 QR has no LOW-2 location keys and must not add a keyless friend.
         let pairResult = appState.handleScannedQRURI(
             "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%20Doe%21"
         )
-        switch pairResult {
-        case .success(.pairedFriend(let friend)):
-            XCTAssertEqual(friend.id, alexId)
-            XCTAssertEqual(friend.displayName, "Alex Doe!")
-        default:
-            XCTFail("Expected .pairedFriend success, got \(pairResult)")
+        if case .failure(let err) = pairResult {
+            XCTAssertEqual(err.message, "Ask your friend to update LinkUp.")
+        } else {
+            XCTFail("Expected v1 QR to be refused, got \(pairResult)")
         }
-        XCTAssertTrue(appState.isPaired(alexId))
-        XCTAssertEqual(appState.pairedFriends.first?.displayName, "Alex Doe!")
-        XCTAssertEqual(appState.discoveredPeers.first?.displayName, "Alex Doe!")
-        XCTAssertNotNil(appState.statusBanner)
-        XCTAssertNil(appState.errorMessage)
+        XCTAssertFalse(appState.isPaired(alexId))
+        XCTAssertEqual(appState.errorMessage, "Ask your friend to update LinkUp.")
+
+        // 1b. Scanning your own v1 QR is refused with the own-code message.
+        let ownV1 = "linkup://pair?v=1&id=\(appState.ownUserId.hexString)&n=Me"
+        if case .failure(let err) = appState.handleScannedQRURI(ownV1) {
+            XCTAssertEqual(err.message, "That's your own LinkUp QR code.")
+        } else {
+            XCTFail("Expected own v1 QR to be refused")
+        }
+        XCTAssertFalse(appState.isPaired(appState.ownUserId))
 
         // 2. Valid organizer key QR
         let pkHex = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.hexString

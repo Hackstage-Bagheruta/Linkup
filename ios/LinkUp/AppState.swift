@@ -2698,11 +2698,17 @@ final class AppState: ObservableObject {
         do {
             let payload = try QRPayload.decodeURI(trimmed)
             switch payload {
-            case let .pair(userId, friendName):
-                let friend = addOrUpdateFriend(userId: userId, name: friendName)
-                let success = QRScanSuccess.pairedFriend(friend)
-                statusBanner = success.message
-                return .success(success)
+            case let .pair(userId, _):
+                // AUDIT-3: a v1 QR has no LOW-2 location keys. Do not add a keyless friend;
+                // refuse the scan and ask the friend to update. Own-QR is refused first.
+                let message: String
+                if userId == ownUserId {
+                    message = "That's your own LinkUp QR code."
+                } else {
+                    message = "Ask your friend to update LinkUp."
+                }
+                errorMessage = message
+                return .failure(QRScanError(message: message))
 
             case let .pairV2(userId, friendName, xpk, ik, token):
                 guard userId != ownUserId else {
