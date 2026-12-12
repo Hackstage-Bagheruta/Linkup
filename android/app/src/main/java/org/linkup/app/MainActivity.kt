@@ -39,6 +39,8 @@ import org.linkup.app.ble.BlePermissions
 import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpLogFileProvider
 import org.linkup.app.ble.LinkUpUiListener
+import org.linkup.app.ble.MessageDeliveryStatus
+import org.linkup.app.ble.MessageStatusMachine
 import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.ble.StageCardState
 import org.linkup.app.map.FestivalMapView
@@ -2503,17 +2505,37 @@ class MainActivity : Activity(), LinkUpUiListener {
                 background = rounded(if (m.isOutgoing) accent else surface, 16)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
             })
-            val caption = when {
-                m.isOutgoing && m.deliveredTrace != null -> "\u2713 Delivered \u00B7 ${m.deliveredTrace}"
-                m.isOutgoing -> "\u25F7 Queued for BLE relay (max 2 hops)"
-                else -> m.hopTraceDisplay
+            val status = if (m.isOutgoing) {
+                MessageStatusMachine.effectiveStatus(m.deliveryStatus, m.timestampMs, m.ttlSec)
+            } else {
+                null
+            }
+            val caption = if (status != null) {
+                MessageStatusMachine.bubbleLabel(status, m.deliveredTrace)
+            } else {
+                m.hopTraceDisplay
+            }
+            val captionColor = when (status) {
+                MessageDeliveryStatus.SENDING -> secondary
+                MessageDeliveryStatus.SENT -> secondary
+                MessageDeliveryStatus.DELIVERED -> accent
+                MessageDeliveryStatus.NOT_DELIVERED -> red
+                null -> secondary
             }
             row.addView(TextView(this).apply {
                 text = caption
-                setTextColor(if (m.deliveredTrace != null) green else secondary)
+                setTextColor(captionColor)
                 typeface = Typeface.MONOSPACE
                 textSize = 10f
                 setPadding(dp(4), dp(3), dp(4), 0)
+                if (status == MessageDeliveryStatus.NOT_DELIVERED) {
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        bleService?.retryMessage(m.msgId)
+                        Toast.makeText(this@MainActivity, "Retrying message\u2026", Toast.LENGTH_SHORT).show()
+                    }
+                }
             })
             container.addView(row)
         }

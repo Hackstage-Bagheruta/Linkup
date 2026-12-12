@@ -1,6 +1,8 @@
 package org.linkup.app.ui
 
 import org.linkup.app.ble.DeliveredMessageItem
+import org.linkup.app.ble.MessageDeliveryStatus
+import org.linkup.app.ble.MessageStatusMachine
 import org.linkup.app.protocol.Bytes8
 
 /**
@@ -177,7 +179,12 @@ object ConversationPreviewFormatter {
         }
         val cleanText = latestMessage.text.replace('\n', ' ').trim()
         val prefix = if (latestMessage.isOutgoing) {
-            if (latestMessage.deliveredTrace != null) "\u2713 You: " else "You: "
+            val status = if (latestMessage.deliveredTrace != null) {
+                MessageDeliveryStatus.DELIVERED
+            } else {
+                latestMessage.deliveryStatus
+            }
+            "${MessageStatusMachine.previewPrefix(status)}You: "
         } else {
             ""
         }

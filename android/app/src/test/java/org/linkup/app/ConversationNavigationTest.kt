@@ -124,7 +124,7 @@ class ConversationNavigationTest {
         val sorted = ConversationSorter.sortPairedFriends(friends, listOf(msgToBob), mapOf(bob to 1L))
         assertEquals(listOf(bob, alice), sorted.map { it.userId })
 
-        assertEquals("\u2713 You: On my way to Main Stage", ConversationPreviewFormatter.formatRowSubtitle(bob, msgToBob))
+        assertEquals("\u2713\u2713 You: On my way to Main Stage", ConversationPreviewFormatter.formatRowSubtitle(bob, msgToBob))
         assertEquals("ID: ${alice.shortHex()} \u00B7 Tap to chat", ConversationPreviewFormatter.formatRowSubtitle(alice, null))
     }
 }
