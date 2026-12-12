@@ -1,6 +1,7 @@
 package org.linkup.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,7 @@ import android.os.Bundle
 import android.os.IBinder
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
@@ -27,13 +29,7 @@ import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
 import org.linkup.app.ui.RadarCanvasView
 
-/**
- * LinkUp Android Demo-Parity UI (task 8d8abc0c, Airplane Mode BLE-only):
- * - Tab 0: Friend Radar (Kalman RSSI Q=0.125/R=4.0 + CompassGate 22.5/3.0 + Passive HLL crowd)
- * - Tab 1: Offline Chat + visible Hop Trace + RECEIPT delivery + Demo Obstacle Filter
- * - Tab 2: QR Pair (scannable Bitmap + Camera2 scanner + paste fallback) & Organizer Broadcasts
- * - Tab 3: Attendee Stage Cards / Widget (widget-seed.json + signed STAGE_UPDATE + HLL side-by-side)
- */
+/** Three-tab LinkUp interface for offline discovery, messaging, and stage updates. */
 class MainActivity : Activity(), LinkUpUiListener {
     private var bleService: LinkUpBleService? = null
     private var bound = false
@@ -184,7 +180,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             val uri = data?.getStringExtra(QrScanActivity.EXTRA_QR_URI)?.trim()
             if (!uri.isNullOrEmpty()) {
                 lastQrStatus = bleService?.importQrUri(uri) ?: "Service not ready"
-                selectTab(2)
+                AlertDialog.Builder(this).setMessage(lastQrStatus).setPositiveButton("OK", null).show()
                 renderState()
             }
         }
@@ -215,17 +211,16 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun renderState() {
         val svc = bleService ?: return
         val running = svc.isTransportRunning
-        val qSize = svc.relayEngine.outboundQueueSize()
         statusBarView.text = if (running) {
-            "OFFLINE · BLE MESH ACTIVE | ID ${svc.ownUserId.shortHex()} | Q:$qSize"
+            "100% Offline  ·  Direct BLE · ${svc.ownUserId.shortHex()}"
         } else {
-            "BLE STOPPED | ID ${svc.ownUserId.shortHex()} | Tap Start BLE"
+            "100% Offline  ·  BLE paused"
         }
         statusBarView.setTextColor(if (running) Color.parseColor("#22C55E") else Color.parseColor("#F59E0B"))
         toggleBleBtn.text = if (running) "Stop BLE" else "Start BLE"
 
         val totalCrowd = svc.crowdTotalEstimate()
-        crowdPillView.text = "HLL Passive Crowd: ${totalCrowd.estimatedCount} nearby (${totalCrowd.crowdLevel}) · ${totalCrowd.totalMemoryBytes} B RAM"
+        crowdPillView.text = "Passive HLL: ~${totalCrowd.estimatedCount}"
 
         val allPeers = svc.peerRegistry.snapshots()
         val pairedLive = allPeers.filter { it.isPaired }
@@ -235,10 +230,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         // Tab 0: Radar (paired friends only per TEST_MATRIX F2-06)
         radarCanvas.updateRadar(currentHeadingDeg, pairedLive)
         radarFriendsView.text = if (pairedLive.isEmpty()) {
-            "Paired friends nearby: (none in BLE range — pair via QR tab)"
+            "No friends nearby"
         } else {
             pairedLive.joinToString("\n") { p ->
-                "• ${p.displayName} (${p.userId.shortHex()}): ${"%.1f".format(p.distanceM)}m [${p.proximity}] | Kalman ${"%.1f".format(p.filteredRssiDbm)} dBm (raw ${p.lastRssi})"
+                "${p.displayName} · ${p.proximity} · ${"%.1f".format(p.distanceM)} m"
             }
         }
         radarHllView.text = "Active stage (${svc.activeStageName}) HLL: ${svc.stageWidgetStore.crowdAggregator.estimateStage(svc.activeStageName).estimatedCount} devices · Festival HLL union: ${totalCrowd.estimatedCount} (${totalCrowd.crowdLevel}, p=11 / 2048 B/stage)"
@@ -392,23 +387,39 @@ class MainActivity : Activity(), LinkUpUiListener {
             setTextColor(Color.parseColor("#38BDF8"))
             textSize = 12f
         }
+        val pairing = buildQrAlertsTab()
+        val logs = buildLogsPanel()
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((label, onClick) in listOf<Pair<String, () -> Unit>>(
+            "Scan QR" to { scanQr() },
+            "My QR" to { showPanel("My QR", pairing) },
+            "Logs" to { showPanel("Logs", logs) },
+        )) {
+            actions.addView(Button(this).apply {
+                text = label
+                isAllCaps = false
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { onClick() }
+            })
+        }
         topBar.addView(titleRow)
+        topBar.addView(actions)
         topBar.addView(statusBarView)
         topBar.addView(crowdPillView)
         outer.addView(topBar)
 
         // Tab strip
         val tabStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val labels = listOf("Radar", "Chat", "QR/Alerts", "Stages")
+        val labels = listOf("Radar", "Messages", "Stages")
         tabButtons = labels.mapIndexed { i, lbl ->
             Button(this).apply {
                 text = lbl
+                isAllCaps = false
                 textSize = 12f
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener { selectTab(i) }
             }.also { tabStrip.addView(it) }
         }
-        outer.addView(tabStrip)
 
         // Scrollable tab body
         val scroll = ScrollView(this).apply {
@@ -426,10 +437,11 @@ class MainActivity : Activity(), LinkUpUiListener {
         val t1 = buildChatTab()
         val t2 = buildQrAlertsTab()
         val t3 = buildStagesTab()
-        tabContainers = listOf(t0, t1, t2, t3)
+        tabContainers = listOf(t0, t1, t2)
         tabContainers.forEach { bodyHost.addView(it) }
         scroll.addView(bodyHost)
         outer.addView(scroll)
+        outer.addView(tabStrip)
 
         return outer
     }
@@ -457,6 +469,17 @@ class MainActivity : Activity(), LinkUpUiListener {
             setPadding(0, 12, 0, 8)
         }
         addView(radarRelaysView)
+    }
+
+    private fun showPanel(title: String, panel: View) {
+        (panel.parent as? ViewGroup)?.removeView(panel)
+        val scroll = ScrollView(this).apply { addView(panel) }
+        AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("Close", null).show()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun scanQr() {
+        startActivityForResult(Intent(this, QrScanActivity::class.java), REQ_QR_SCAN)
     }
 
     private fun buildChatTab(): LinearLayout = LinearLayout(this).apply {
@@ -491,7 +514,11 @@ class MainActivity : Activity(), LinkUpUiListener {
         messagesView = darkLabel("Messages: (none)")
         addView(messagesView)
 
-        addView(sectionHeader("Demo Obstacle Filter (Force A -> B -> C)"))
+    }
+
+    private fun buildLogsPanel(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(sectionHeader("Demo obstacle filter"))
         blockPeerInput = darkEditText("Peer user_id to block direct link (16 hex)")
         addView(blockPeerInput)
         val blkRow = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
@@ -516,7 +543,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         addView(sectionHeader("BLE Transport Log (LOG-v1 JSONL)"))
         val logBtnRow = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
         exportLogBtn = Button(this@MainActivity).apply {
-            text = "Export log"
+            text = "Export log (.jsonl)"
             setBackgroundColor(Color.parseColor("#0284C7"))
             setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -566,7 +593,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         addView(qrUriView)
 
         addView(Button(this@MainActivity).apply {
-            text = "Scan QR with Camera (Offline)"
+            text = "Scan QR"
             setBackgroundColor(Color.parseColor("#0284C7"))
             setTextColor(Color.WHITE)
             setOnClickListener {
