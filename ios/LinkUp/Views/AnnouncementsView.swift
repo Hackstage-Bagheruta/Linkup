@@ -72,23 +72,23 @@ struct AnnouncementsView: View {
         HStack(spacing: 10) {
             switch appState.announcementNotificationStatus {
             case .authorized:
-                Label("Offline Alert Notifications On", systemImage: "bell.badge.fill")
+                Label("Announcement alerts on", systemImage: "bell.badge.fill")
                     .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
             case .denied:
-                Label("Notifications Off in iOS Settings", systemImage: "bell.slash.fill")
+                Label("Alerts off in iOS Settings", systemImage: "bell.slash.fill")
                     .luChip(tint: LUColor.alert, fill: LUColor.alertSoft)
             case .notDetermined:
                 Button {
                     appState.requestAnnouncementNotificationPermissionIfNeeded()
                 } label: {
-                    Label("Enable Alert Notifications", systemImage: "bell.fill")
+                    Label("Turn on announcement alerts", systemImage: "bell.fill")
                 }
                 .pillButton(primary: false, compact: true)
             }
 
             Spacer()
 
-            Text("\(appState.organizerAlerts.count) verified")
+            Text("\(appState.organizerAlerts.count) official")
                 .font(LUFont.chip)
                 .textCase(.uppercase)
                 .foregroundStyle(LUColor.textSecondary)
@@ -100,9 +100,9 @@ struct AnnouncementsView: View {
     private func organizerUnlockedBanner(_ key: UnlockedOrganizerSigningKey) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Label("Organizer Mode Active", systemImage: "key.fill")
+                Label("Organizer mode on", systemImage: "key.fill")
                     .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
-                Text("\(key.label) (#\(key.keyId))")
+                Text(key.label)
                     .font(LUFont.secondary)
                     .foregroundStyle(LUColor.textPrimary)
             }
@@ -129,14 +129,14 @@ struct AnnouncementsView: View {
 
     private var feedSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            LUHeading(lead: "Signed", highlight: "Organizer", trail: "Broadcasts")
+            LUHeading(lead: "Official", highlight: "Festival", trail: "Announcements")
 
             if appState.organizerAlerts.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("No verified announcements yet.")
+                    Text("No announcements yet.")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(LUColor.textPrimary)
-                    Text("Ed25519-signed organizer alerts will appear here automatically and relay up to 2 hops offline.")
+                    Text("Official festival announcements will appear here, even without signal.")
                         .font(.caption)
                         .foregroundStyle(LUColor.textSecondary)
                 }
@@ -159,10 +159,10 @@ struct AnnouncementsView: View {
     private func announcementCard(_ alert: OrganizerBroadcast) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Label("Ed25519 Verified", systemImage: "checkmark.seal.fill")
+                Label(ReleaseWording.officialBadge, systemImage: "checkmark.seal.fill")
                     .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
 
-                Text("\(appState.organizerLabel(for: alert.keyId)) (#\(alert.keyId))")
+                Text(ReleaseWording.fromOrganizers)
                     .font(.caption2)
                     .foregroundStyle(LUColor.textSecondary)
                     .lineLimit(1)
@@ -178,12 +178,15 @@ struct AnnouncementsView: View {
                 .font(LUFont.bodyEmphasis)
                 .foregroundStyle(LUColor.textPrimary)
 
+            #if DEBUG
+            // Key id + hop trace: Developer detail, absent from release builds (30f6662a).
             Label(
                 appState.formatOrganizerHopTrace(keyId: alert.keyId, hopTrace: alert.hopTrace),
                 systemImage: "point.topleft.down.curvedto.point.bottomright.up"
             )
             .font(LUFont.mono)
             .foregroundStyle(LUColor.textSecondary)
+            #endif
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard()
@@ -220,6 +223,14 @@ struct OrganizerComposeSheet: View {
         alertText.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count
     }
 
+    private var developerByteCounter: String {
+        #if DEBUG
+        return "\(trimmedUTF8ByteCount)/\(BLEConstants.maxBcastAlertBodySize) bytes"
+        #else
+        return ""
+        #endif
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -241,7 +252,7 @@ struct OrganizerComposeSheet: View {
                 .padding()
             }
             .background(LUColor.background.ignoresSafeArea())
-            .navigationTitle(appState.hasOrganizerSigningKey ? "COMPOSE ALERT" : "ORGANIZER KEY")
+            .navigationTitle(appState.hasOrganizerSigningKey ? "NEW ANNOUNCEMENT" : "ORGANIZER")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -256,18 +267,18 @@ struct OrganizerComposeSheet: View {
 
     private var unlockSection: some View {
         VStack(alignment: .leading, spacing: LUSpacing.m) {
-            LUHeading(lead: "Unlock", highlight: "Organizer", trail: "Compose")
+            LUHeading(lead: "Unlock", highlight: "Organizer", trail: "mode")
 
-            Text("Only organizers holding an Ed25519 private seed whose public key is trusted in org_keys can sign and broadcast festival alerts.")
+            Text("Only festival organizers can send official announcements. Enter your organizer key to continue.")
                 .font(LUFont.secondary)
                 .foregroundStyle(LUColor.textSecondary)
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("ED25519 SIGNING SEED (64 HEX CHARS)")
+                Text("ORGANIZER KEY")
                     .font(LUFont.chip)
                     .foregroundStyle(LUColor.textSecondary)
 
-                SecureField("Paste 64-char hex seed…", text: $seedHex)
+                SecureField("Paste your organizer key…", text: $seedHex)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(LUFont.mono)
@@ -287,15 +298,17 @@ struct OrganizerComposeSheet: View {
                     localError = nil
                     seedHex = ""
                 case let .failure(error):
-                    localError = error.errorDescription
+                    localError = error.userMessage
                 }
             } label: {
-                Label("Unlock Organizer Compose", systemImage: "lock.open.fill")
+                Label("Unlock organizer mode", systemImage: "lock.open.fill")
                     .frame(maxWidth: .infinity)
             }
             .pillButton(primary: true)
             .disabled(seedHex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
+            #if DEBUG
+            // Demo test key helper: debug builds only (terminology.md §2).
             if appState.canUseDemoOrganizerTestKey1 {
                 Button {
                     let result = appState.unlockOrganizerSigningKey(
@@ -305,7 +318,7 @@ struct OrganizerComposeSheet: View {
                     case .success:
                         localError = nil
                     case let .failure(error):
-                        localError = error.errorDescription
+                        localError = error.userMessage
                     }
                 } label: {
                     Label("Use Demo Test Key #1", systemImage: "key.fill")
@@ -313,6 +326,7 @@ struct OrganizerComposeSheet: View {
                 }
                 .pillButton(primary: false)
             }
+            #endif
         }
         .glassCard()
     }
@@ -320,7 +334,7 @@ struct OrganizerComposeSheet: View {
     private func composeSection(_ key: UnlockedOrganizerSigningKey) -> some View {
         VStack(alignment: .leading, spacing: LUSpacing.m) {
             HStack {
-                Label("\(key.label) (#\(key.keyId))", systemImage: "checkmark.seal.fill")
+                Label(key.label, systemImage: "checkmark.seal.fill")
                     .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
                 Spacer()
                 Button("Lock") {
@@ -332,11 +346,16 @@ struct OrganizerComposeSheet: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("ANNOUNCEMENT MESSAGE")
+                    Text("ANNOUNCEMENT")
                         .font(LUFont.chip)
                         .foregroundStyle(LUColor.textSecondary)
                     Spacer()
-                    Text("\(trimmedUTF8ByteCount)/\(BLEConstants.maxBcastAlertBodySize) bytes")
+                    // 30f6662a: the limit is in bytes, so release never promises a character count.
+                    Text(
+                        trimmedUTF8ByteCount > BLEConstants.maxBcastAlertBodySize
+                            ? "Too long"
+                            : developerByteCounter
+                    )
                         .font(LUFont.mono)
                         .foregroundStyle(
                             trimmedUTF8ByteCount > BLEConstants.maxBcastAlertBodySize
@@ -357,11 +376,11 @@ struct OrganizerComposeSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("EXPIRY (TTL)")
+                Text("EXPIRES")
                     .font(LUFont.chip)
                     .foregroundStyle(LUColor.textSecondary)
 
-                Picker("TTL", selection: $selectedTTL) {
+                Picker("Expires", selection: $selectedTTL) {
                     ForEach(TTLOption.allCases) { option in
                         Text(option.label).tag(option)
                     }
@@ -380,10 +399,10 @@ struct OrganizerComposeSheet: View {
                     alertText = ""
                     dismiss()
                 case let .failure(error):
-                    localError = error.errorDescription
+                    localError = error.userMessage
                 }
             } label: {
-                Label("Sign & Broadcast Alert", systemImage: "megaphone.fill")
+                Label("Send announcement", systemImage: "megaphone.fill")
                     .frame(maxWidth: .infinity)
             }
             .pillButton(primary: true)

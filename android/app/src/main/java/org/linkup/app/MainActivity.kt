@@ -935,7 +935,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 gravity = Gravity.END
             }
             rightCol.addView(TextView(this).apply {
-                text = "${"%.1f".format(p.distanceM)} m"
+                text = p.proximityLabel
                 setTextColor(textColor)
                 textSize = 14f
                 setTypeface(null, Typeface.BOLD)
@@ -994,9 +994,9 @@ class MainActivity : Activity(), LinkUpUiListener {
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
                 })
-                if (nearby != null) {
+                if (nearby != null && nearby.proximity != org.linkup.app.signal.ProximityBucket.OUT_OF_RANGE) {
                     topRow.addView(TextView(this).apply {
-                        text = "${"%.1f".format(nearby.distanceM)} m"
+                        text = nearby.proximityLabel
                         setTextColor(green)
                         textSize = 11f
                         setTypeface(null, Typeface.BOLD)

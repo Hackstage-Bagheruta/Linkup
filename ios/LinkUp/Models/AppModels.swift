@@ -121,6 +121,10 @@ public struct RadarPeer: Identifiable, Equatable, Hashable, Sendable {
     public var hopCount: Int
     /// Most recent CoreBluetooth peripheral UUID handle.
     public var peripheralId: UUID
+    /// CAL-2 RSSI band (hysteresis + 30 s timeout).
+    public var proximity: ProximityBucket
+    /// Release wording: "Very close · About 1 m" / "Nearby" / "Far" (meters only inside Very close).
+    public var proximityText: String
 
     public var id: Data { userId }
 
@@ -132,7 +136,9 @@ public struct RadarPeer: Identifiable, Equatable, Hashable, Sendable {
         estimatedMeters: Double,
         lastSeen: Date = Date(),
         hopCount: Int = 0,
-        peripheralId: UUID
+        peripheralId: UUID,
+        proximity: ProximityBucket = .outOfRange,
+        proximityText: String = Cal2Rssi.bandWord(.outOfRange)
     ) {
         self.userId = userId
         self.displayName = displayName
@@ -142,5 +148,7 @@ public struct RadarPeer: Identifiable, Equatable, Hashable, Sendable {
         self.lastSeen = lastSeen
         self.hopCount = hopCount
         self.peripheralId = peripheralId
+        self.proximity = proximity
+        self.proximityText = proximityText
     }
 }

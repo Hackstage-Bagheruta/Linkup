@@ -1,0 +1,57 @@
+import Foundation
+
+/// Attendee-facing wording shared by the app and the widget (task 30f6662a, docs/design/terminology.md).
+/// Release screens never show protocol names, key types, hex ids, radio units or algorithm names;
+/// every distance is an estimate and always starts with "About".
+enum ReleaseWording {
+    // MARK: Distance
+
+    // Proximity words come from the CAL-2 RSSI bands: see `ReleaseWording.proximity(band:)` and
+    // `proximityText(band:distanceM:)` in Signal/Cal2Rssi.swift (app target only; this file is also
+    // compiled into the widget, which has no radar). The earlier meter-based 4-word mapping with
+    // "Close" is gone: meters are off by ×2 or more beyond Very close.
+
+    // MARK: Relay path
+
+    /// "Connected directly" / "Via 1 phone" / "Via 2 phones" — hop ids stay in the Developer area.
+    static func relayPath(relays: Int) -> String {
+        switch relays {
+        case ...0: return "Connected directly"
+        case 1: return "Via 1 phone"
+        default: return "Via \(relays) phones"
+        }
+    }
+
+    // MARK: Crowd estimate (local Bluetooth estimate, never an exact head count)
+
+    static let crowdEstimateTitle = "Estimated nearby crowd"
+    static let crowdEstimateDisclaimer =
+        "An approximate estimate based on phones detected nearby, not a count of people."
+
+    /// "About 12 people around"; clear states when there is no data or Bluetooth is unavailable.
+    static func peopleAround(_ count: Int?, bluetoothOn: Bool = true) -> String {
+        guard bluetoothOn else { return "Crowd estimate unavailable" }
+        guard let count, count > 0 else { return "No one detected yet" }
+        return "About \(count) people around"
+    }
+
+    // MARK: Stages
+
+    /// "~12 min wait".
+    static func queueWait(minutes: Int) -> String {
+        "~\(max(0, minutes)) min wait"
+    }
+
+    /// "Crowd: Busy" (organizer crowd level word, from CROWD-COLORS).
+    static func crowdLevel(_ level: Int) -> String {
+        "Crowd: \(CrowdScale.label(forLevel: level))"
+    }
+
+    static let stagesFooter = "Crowd level from the organizers and nearby phones."
+
+    // MARK: Status
+
+    static let worksOffline = "Works offline · Bluetooth on"
+    static let officialBadge = "Official"
+    static let fromOrganizers = "From the organizers"
+}

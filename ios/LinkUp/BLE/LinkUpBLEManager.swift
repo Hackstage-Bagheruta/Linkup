@@ -202,23 +202,46 @@ public final class LinkUpBLEManager: NSObject,
         self.localIdentityData = IdentityCodec.encode(localIdentity)
         self.eventLogger = eventLogger
         super.init()
+        // NOTIF-1: the CoreBluetooth managers are created lazily in `start()`. Creating them shows the system
+        // Bluetooth prompt, which must come after username onboarding and the notifications step.
+    }
 
-        self.centralManager = CBCentralManager(
-            delegate: self,
-            queue: bleQueue,
-            options: [CBCentralManagerOptionShowPowerAlertKey: true]
-        )
-        self.peripheralManager = CBPeripheralManager(
-            delegate: self,
-            queue: bleQueue,
-            options: [CBPeripheralManagerOptionShowPowerAlertKey: true]
-        )
+    /// LOW-9: state-restoration identifiers. With the `bluetooth-central` / `bluetooth-peripheral` background
+    /// modes, iOS relaunches LinkUp in the background for a BLE event after it terminated the app for memory,
+    /// as long as the managers are recreated with the same identifiers at launch. A force-quit app is not
+    /// relaunched (Apple limitation).
+    public static let centralRestoreIdentifier = "org.linkup.app.central"
+    public static let peripheralRestoreIdentifier = "org.linkup.app.peripheral"
+
+    /// Creates the CoreBluetooth managers on first use (shows the Bluetooth permission prompt once).
+    private func ensureManagers() {
+        if centralManager == nil {
+            centralManager = CBCentralManager(
+                delegate: self,
+                queue: bleQueue,
+                options: [
+                    CBCentralManagerOptionShowPowerAlertKey: true,
+                    CBCentralManagerOptionRestoreIdentifierKey: Self.centralRestoreIdentifier,
+                ]
+            )
+        }
+        if peripheralManager == nil {
+            peripheralManager = CBPeripheralManager(
+                delegate: self,
+                queue: bleQueue,
+                options: [
+                    CBPeripheralManagerOptionShowPowerAlertKey: true,
+                    CBPeripheralManagerOptionRestoreIdentifierKey: Self.peripheralRestoreIdentifier,
+                ]
+            )
+        }
     }
 
     // MARK: - Public Control API
 
     /// Starts both GATT peripheral advertising and central scanning (foreground-only per `SPEC.md §3.1`).
     public func start() {
+        ensureManagers()
         bleQueue.async { [weak self] in
             guard let self else { return }
             self.isRunning = true
@@ -234,11 +257,11 @@ public final class LinkUpBLEManager: NSObject,
             guard let self else { return }
             self.isRunning = false
 
-            if self.peripheralManager.isAdvertising {
-                self.peripheralManager.stopAdvertising()
+            if self.peripheralManager?.isAdvertising == true {
+                self.peripheralManager?.stopAdvertising()
             }
-            if self.centralManager.isScanning {
-                self.centralManager.stopScan()
+            if self.centralManager?.isScanning == true {
+                self.centralManager?.stopScan()
             }
             for workItem in self.connectWatchdogsByPeripheralId.values {
                 workItem.cancel()
@@ -247,7 +270,7 @@ public final class LinkUpBLEManager: NSObject,
             self.scheduledRedrainUserIds.removeAll()
             for session in self.activeSessions.values {
                 if let peripheral = session.peripheral {
-                    self.centralManager.cancelPeripheralConnection(peripheral)
+                    self.centralManager?.cancelPeripheralConnection(peripheral)
                 }
             }
             self.activeSessions.removeAll()
@@ -272,8 +295,8 @@ public final class LinkUpBLEManager: NSObject,
         bleQueue.async { [weak self] in
             guard let self, self.isBackgroundScanMode != isBackground else { return }
             self.isBackgroundScanMode = isBackground
-            if self.isRunning, self.centralManager.state == .poweredOn {
-                self.centralManager.stopScan()
+            if self.isRunning, self.centralManager?.state == .poweredOn {
+                self.centralManager?.stopScan()
                 self.ensureCentralScanning()
             }
         }
@@ -306,7 +329,7 @@ public final class LinkUpBLEManager: NSObject,
         bleQueue.async { [weak self] in
             guard let self,
                   self.isRunning,
-                  (self.testConnectOverride != nil || self.centralManager.state == .poweredOn)
+                  (self.testConnectOverride != nil || self.centralManager?.state == .poweredOn)
             else { return }
             for userId in self.latestPeripheralIdByUserId.keys {
                 self.tryConnectKnownPeerIfNeeded(userId: userId)
@@ -317,7 +340,7 @@ public final class LinkUpBLEManager: NSObject,
     // MARK: - Peripheral Role Setup & Delegate (§3.1, §3.2, §4)
 
     private func ensurePeripheralRunning() {
-        guard isRunning, peripheralManager.state == .poweredOn else { return }
+        guard isRunning, peripheralManager?.state == .poweredOn else { return }
 
         if !serviceAdded {
             let identityChar = CBMutableCharacteristic(
@@ -334,19 +357,27 @@ public final class LinkUpBLEManager: NSObject,
             )
             let service = CBMutableService(type: BLEConstants.serviceUUID, primary: true)
             service.characteristics = [identityChar, inboxChar]
-            peripheralManager.removeAllServices()
-            peripheralManager.add(service)
-        } else if !peripheralManager.isAdvertising {
+            peripheralManager?.removeAllServices()
+            peripheralManager?.add(service)
+        } else if peripheralManager?.isAdvertising != true {
             startAdvertisingLinkUpService()
         }
     }
 
     private func startAdvertisingLinkUpService() {
-        guard isRunning, peripheralManager.state == .poweredOn else { return }
+        guard isRunning, peripheralManager?.state == .poweredOn else { return }
         // SPEC.md §3.1: primary advertisement contains only the 128-bit LINKUP service UUID.
-        peripheralManager.startAdvertising([
+        peripheralManager?.startAdvertising([
             CBAdvertisementDataServiceUUIDsKey: [BLEConstants.serviceUUID]
         ])
+    }
+
+    /// LOW-9: called before `peripheralManagerDidUpdateState` after a background relaunch. The GATT service is
+    /// re-added from scratch in `ensurePeripheralRunning` (it removes all services first), so nothing to adopt.
+    public func peripheralManager(_ peripheral: CBPeripheralManager, willRestoreState dict: [String: Any]) {
+        let services = (dict[CBPeripheralManagerRestoredStateServicesKey] as? [CBMutableService])?.count ?? 0
+        serviceAdded = false
+        log("Peripheral manager restored by iOS (\(services) services)")
     }
 
     public func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
@@ -446,17 +477,28 @@ public final class LinkUpBLEManager: NSObject,
     // MARK: - Central Role Setup & Delegate (§3.2, §3.3, §6.2)
 
     private func ensureCentralScanning() {
-        guard isRunning, centralManager.state == .poweredOn else { return }
+        guard isRunning, centralManager?.state == .poweredOn else { return }
         // Foreground default uses `withServices: nil` so passive HLL observes all nearby BLE devices
         // (including non-LinkUp adverts); background mode filters on `LINKUP` per iOS CoreBluetooth rules.
         let serviceFilter: [CBUUID]? = isBackgroundScanMode ? [BLEConstants.serviceUUID] : nil
-        centralManager.scanForPeripherals(
+        centralManager?.scanForPeripherals(
             withServices: serviceFilter,
             options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
         )
         publishState(isScanning: true)
         eventLogger?.logScanStart()
         log("Started central scan (backgroundMode=\(isBackgroundScanMode))")
+    }
+
+    /// LOW-9: called before `centralManagerDidUpdateState` after a background relaunch. Per-connection state
+    /// (chunk queues, IDENTITY) did not survive, so restored connections are closed and peers are found again
+    /// by the normal scan/connect path.
+    public func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        let restored = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
+        for peripheral in restored where peripheral.state != .disconnected {
+            central.cancelPeripheralConnection(peripheral)
+        }
+        log("Central manager restored by iOS (\(restored.count) peripherals)")
     }
 
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -779,7 +821,7 @@ public final class LinkUpBLEManager: NSObject,
     private func tryConnectUnknownPeripheral(_ peripheral: CBPeripheral) {
         let peripheralId = peripheral.identifier
         guard isRunning,
-              centralManager.state == .poweredOn,
+              centralManager?.state == .poweredOn,
               activeSessions[peripheralId] == nil,
               activeSessions.count < Self.maxConcurrentConnections
         else {
@@ -798,12 +840,12 @@ public final class LinkUpBLEManager: NSObject,
         let session = OutboundSession(peripheral: peripheral, identity: nil)
         activeSessions[peripheralId] = session
         scheduleConnectWatchdog(for: peripheralId)
-        centralManager.connect(peripheral, options: nil)
+        centralManager?.connect(peripheral, options: nil)
     }
 
     private func tryConnectKnownPeerIfNeeded(userId: Data) {
         guard isRunning,
-              (testConnectOverride != nil || centralManager.state == .poweredOn),
+              (testConnectOverride != nil || centralManager?.state == .poweredOn),
               let peripheralId = latestPeripheralIdByUserId[userId]
         else {
             return
@@ -854,7 +896,7 @@ public final class LinkUpBLEManager: NSObject,
         if let testConnectOverride {
             testConnectOverride(peripheralId, userId)
         } else if let peripheral {
-            centralManager.connect(peripheral, options: nil)
+            centralManager?.connect(peripheral, options: nil)
         }
     }
 
@@ -880,7 +922,7 @@ public final class LinkUpBLEManager: NSObject,
         }
         let peerId = session.identity?.userId
         if let peripheral = session.peripheral {
-            centralManager.cancelPeripheralConnection(peripheral)
+            centralManager?.cancelPeripheralConnection(peripheral)
         }
         testCancelConnectOverride?(peripheralId)
 
@@ -895,7 +937,7 @@ public final class LinkUpBLEManager: NSObject,
     }
 
     private func shouldRedrainAfterDisconnect(userId: Data) -> Bool {
-        guard isRunning, (testConnectOverride != nil || centralManager.state == .poweredOn) else {
+        guard isRunning, (testConnectOverride != nil || centralManager?.state == .poweredOn) else {
             return false
         }
         guard let peripheralId = latestPeripheralIdByUserId[userId],
@@ -1143,7 +1185,7 @@ public final class LinkUpBLEManager: NSObject,
     }
 
     private func disconnect(_ peripheral: CBPeripheral) {
-        centralManager.cancelPeripheralConnection(peripheral)
+        centralManager?.cancelPeripheralConnection(peripheral)
     }
 
     private func nextFrameSeq(for userId: Data) -> UInt16 {
