@@ -143,6 +143,8 @@ final class MeetLinkTests: XCTestCase {
         }
         XCTAssertEqual(fired, 1, "one tap (plus bounces/double tap) = one action")
         XCTAssertTrue(trigger.fire(now: t0.addingTimeInterval(OpenOnMapTrigger.minInterval + 0.01)))
+        // Clock jumped back an hour: the next tap still works.
+        XCTAssertTrue(trigger.fire(now: t0.addingTimeInterval(-3600)))
     }
 
     /// MEET-2: the card's action switches to Stages and requests the map focus once.
