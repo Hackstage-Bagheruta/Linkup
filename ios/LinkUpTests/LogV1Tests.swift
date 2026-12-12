@@ -24,9 +24,9 @@ final class LogV1Tests: XCTestCase {
         }
     }
 
-    // MARK: - 1. All 14 Events Schema & Explicit Null Keys
+    // MARK: - 1. All Events Schema & Explicit Null Keys
 
-    func testAll14EventsSchemaAndExplicitNullKeys() throws {
+    func testAllEventsSchemaAndExplicitNullKeys() throws {
         let url = makeTempLogURL(name: "all14")
         defer { try? FileManager.default.removeItem(at: url) }
 
@@ -117,10 +117,32 @@ final class LogV1Tests: XCTestCase {
         logger.logHLLEstimate(stage: "Main Stage", estimate: 142, nowMs: ts + 13)
         logger.logRelayStats(["policy": .string("baseline"), "tx_frames": .int(3)], nowMs: ts + 14)
         logger.logPairingPrompt(state: "shown", peerId: peerId, reqMsgId: msgId, nowMs: ts + 15)
+        // PAIR-ACK (field bug fe31fd99): the two FRIEND_ACK delivery diagnostics, appended last so the
+        // `allCases` order assertion below still walks the file in enum order.
+        logger.logPairingAckQueued(
+            msgId: msgId,
+            peerId: peerId,
+            context: LinkUpBLEManager.PairingDeliveryContext(
+                hasIdentifiedLink: false,
+                isTransportRunning: true,
+                isBackgroundScanMode: false,
+                activeSessions: 2
+            ),
+            windowSec: 30,
+            nowMs: ts + 16
+        )
+        logger.logPairingAckTxPath(
+            msgId: msgId,
+            peerId: peerId,
+            path: "identity-connect",
+            hadIdentifiedLink: false,
+            msSinceReq: 1_240,
+            nowMs: ts + 17
+        )
         logger.flush()
 
         let lines = try readJSONLines(from: url)
-        XCTAssertEqual(lines.count, 16)
+        XCTAssertEqual(lines.count, 18)
 
         let expectedEventNames = LogEventName.allCases.map(\.rawValue)
         XCTAssertEqual(lines.compactMap { $0["ev"] as? String }, expectedEventNames)
@@ -185,6 +207,24 @@ final class LogV1Tests: XCTestCase {
         let hllDetail = try XCTUnwrap(lines[13]["detail"] as? [String: Any])
         XCTAssertEqual(hllDetail["stage"] as? String, "Main Stage")
         XCTAssertEqual(hllDetail["est"] as? Int, 142)
+
+        // PAIR-ACK: the ACK delivery diagnostics (`pairing_ack_queued` / `pairing_ack_tx_path`).
+        XCTAssertEqual(lines[16]["ev"] as? String, "pairing_ack_queued")
+        XCTAssertEqual(lines[16]["type"] as? String, "FRIEND_ACK")
+        let ackQueuedDetail = try XCTUnwrap(lines[16]["detail"] as? [String: Any])
+        XCTAssertEqual(ackQueuedDetail["had_identified_link"] as? Bool, false)
+        XCTAssertEqual(ackQueuedDetail["transport_running"] as? Bool, true)
+        XCTAssertEqual(ackQueuedDetail["background_scan"] as? Bool, false)
+        XCTAssertEqual(ackQueuedDetail["active_sessions"] as? Int, 2)
+        XCTAssertEqual(ackQueuedDetail["free_slots"] as? Int, 2)
+        XCTAssertEqual(ackQueuedDetail["window_s"] as? Int, 30)
+
+        XCTAssertEqual(lines[17]["ev"] as? String, "pairing_ack_tx_path")
+        XCTAssertEqual(lines[17]["msg_id"] as? String, "0102030405060708")
+        let ackPathDetail = try XCTUnwrap(lines[17]["detail"] as? [String: Any])
+        XCTAssertEqual(ackPathDetail["path"] as? String, "identity-connect")
+        XCTAssertEqual(ackPathDetail["had_identified_link"] as? Bool, false)
+        XCTAssertEqual(ackPathDetail["ms_since_req"] as? Int, 1_240)
     }
 
     // MARK: - 2. Ring Cap Trimming on Newline Boundary
