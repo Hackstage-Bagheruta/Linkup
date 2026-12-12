@@ -1,0 +1,63 @@
+[Unit]
+# LinkUp uplink: HEAT-1 heatmap aggregator + NET-LOC blind mailbox (server/heatmap/server.mjs).
+# Installed by deploy/uplink/install.sh; see deploy/uplink/RUNBOOK.md.
+Description=LinkUp uplink (heatmap aggregator + NET-LOC mailbox, 127.0.0.1:8787)
+Documentation=file:/opt/linkup-uplink/RUNBOOK.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=linkup-uplink
+Group=linkup-uplink
+WorkingDirectory=/opt/linkup-uplink
+
+# Root-only secrets: HEAT_SIGNING_SEED_HEX, HEAT_ORGANIZER_TOKEN, HEAT_TRUSTED_PROXIES, ...
+# The file is root:root 0600 and is NEVER in the repository or in this unit.
+EnvironmentFile=/etc/linkup-uplink/uplink.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node /opt/linkup-uplink/server/heatmap/server.mjs
+
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+KillSignal=SIGTERM
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=linkup-uplink
+
+# --- hardening ---------------------------------------------------------------
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ReadWritePaths=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+# State is RAM-only, so a small cap is enough (32 zones, <= 50k blind mailboxes).
+MemoryMax=512M
+TasksMax=64
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
