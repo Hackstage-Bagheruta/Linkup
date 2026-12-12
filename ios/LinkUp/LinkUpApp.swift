@@ -48,6 +48,8 @@ struct LinkUpApp: App {
                     }
                     .onAppear {
                         appState.start()
+                        // BUG d8aae86b: one app-wide LOW-2 SAS presenter above every sheet and tab.
+                        PairingOverlayController.shared.attach(appState)
                     }
                 }
             }

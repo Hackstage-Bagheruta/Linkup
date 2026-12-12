@@ -23,12 +23,21 @@ public struct AnnouncementNotificationPayload: Equatable, Sendable {
     public let title: String
     public let body: String
     public let announcementIdHex: String
+    /// Tap route; only `announcements` navigates. Other routes (e.g. LOW-2 `pairing`) just open the app.
+    public let route: String
 
-    public init(identifier: String, title: String, body: String, announcementIdHex: String) {
+    public init(
+        identifier: String,
+        title: String,
+        body: String,
+        announcementIdHex: String,
+        route: String = "announcements"
+    ) {
         self.identifier = identifier
         self.title = title
         self.body = body
         self.announcementIdHex = announcementIdHex
+        self.route = route
     }
 }
 
@@ -102,7 +111,7 @@ public final class UserNotificationAnnouncementClient: NSObject, AnnouncementNot
         content.body = payload.body
         content.sound = .default
         content.userInfo = [
-            Self.routeUserInfoKey: Self.announcementsRouteValue,
+            Self.routeUserInfoKey: payload.route,
             Self.announcementIdUserInfoKey: payload.announcementIdHex,
         ]
         let request = UNNotificationRequest(

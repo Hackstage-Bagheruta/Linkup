@@ -18,6 +18,8 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     case receiptRx = "receipt_rx"
     case bcastVerify = "bcast_verify"
     case hllEstimate = "hll_estimate"
+    /// BUG d8aae86b: LOW-2 responder SAS prompt lifecycle (shown / confirmed / declined / timeout).
+    case pairingPrompt = "pairing_prompt"
 }
 
 /// Typed JSON value for the `detail` dictionary of a `LOG-v1` record.
@@ -459,6 +461,18 @@ public final class EventLogger {
             dev: deviceIdHex,
             ev: .hllEstimate,
             detail: ["stage": .string(stage), "est": .int(estimate)]
+        ))
+    }
+
+    /// LOW-2 responder prompt lifecycle. `state` is one of shown, confirmed, declined, timeout.
+    public func logPairingPrompt(state: String, peerId: Data?, reqMsgId: Data?, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .pairingPrompt,
+            msgId: reqMsgId.map(Self.hex16),
+            peer: peerId.map(Self.hex16),
+            detail: ["state": .string(state)]
         ))
     }
 
