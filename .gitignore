@@ -1,0 +1,6 @@
+/android/.gradle/
+/android/local.properties
+/android/**/build/
+/ios/LinkUp.xcodeproj/
+/ios/DerivedData/
+.DS_Store
