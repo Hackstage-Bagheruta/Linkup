@@ -6,6 +6,9 @@
   --muted: #becac1;
   --accent: #c4ff63;
   --border: #435147;
+  --amber: #ffb44a;
+  --violet: #c9a7ff;
+  --red: #ff6b57;
   font: 100%/1.6 system-ui, sans-serif;
   color: var(--text);
   background: var(--bg);
@@ -32,7 +35,8 @@ h2 { font-size: clamp(2rem, 5vw, 3.75rem); }
 h3 { font-size: 1.5rem; }
 em { font-style: normal; }
 .eyebrow { font-weight: 800; font-size: .85rem; text-transform: uppercase; letter-spacing: .12em; }
-.intro { color: var(--muted); font-size: clamp(1.1rem, 2vw, 1.35rem); max-width: 39ch; }
+.intro, .lede { color: var(--muted); font-size: clamp(1.05rem, 2vw, 1.28rem); max-width: 62ch; }
+.lede { margin-top: 1rem; }
 .button { display: inline-flex; align-items: center; gap: .75rem; min-height: 44px; background: var(--accent); color: #172010; padding: .65rem 1.1rem; border-radius: .6rem; font-weight: 800; text-decoration: none; }
 .button:hover { text-decoration: underline; }
 figure { justify-self: center; width: min(100%, 16rem); }
@@ -50,10 +54,74 @@ dd { max-width: 55ch; }
 .checklist { padding-inline-start: 1.4rem; max-width: 63ch; }
 .checklist li { margin-block: .7rem; }
 .checklist li::marker { color: var(--accent); }
-.note { max-width: 66ch; margin-top: 2rem; padding-inline-start: 1rem; border-inline-start: 3px solid var(--accent); }
+.note { max-width: 72ch; margin-top: 2rem; padding-inline-start: 1rem; border-inline-start: 3px solid var(--accent); }
 .note strong { color: var(--text); }
 
+/* Status labels: never let a mockup look like shipped functionality. */
+.pill { display: inline-flex; align-items: center; gap: .35rem; border-radius: 999px; padding: .22rem .6rem; font-size: .68rem; font-weight: 850; letter-spacing: .06em; line-height: 1.4; text-transform: uppercase; }
+.pill.verified { background: #c4ff63; color: #172010; }
+.pill.implemented { background: #7fd4ff; color: #08212b; }
+.pill.future { background: var(--violet); color: #211333; }
+.mock-data { display: inline-block; color: var(--amber); font-size: .7rem; font-weight: 800; letter-spacing: .06em; margin-top: .55rem; }
+.caveat { color: var(--amber); }
+
+.feature-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 2rem; }
+.feature { display: grid; grid-template-columns: 9.5rem 1fr; gap: 1rem; align-items: center; border: 1px solid var(--border); border-radius: 1rem; background: var(--bg); padding: 1rem; }
+.feature img { border-radius: .8rem; }
+.feature-map { border: 1px solid var(--border); border-radius: .8rem; background: #0d1210; padding: .45rem; }
+.feature-map svg { display: block; width: 100%; height: auto; }
+.feature-body h3 { font-size: 1.2rem; margin: .55rem 0 .35rem; }
+.feature-body p { color: var(--muted); font-size: .92rem; }
+.verified-notes { margin-top: 1.5rem; border-top: 1px solid var(--border); padding-top: 1rem; color: var(--muted); max-width: 80ch; }
+.verified-notes p { margin: .4rem 0; }
+
+.future-band { background: #171521; }
+.future-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 2rem; }
+.future-card { display: grid; grid-template-columns: 13.5rem 1fr; gap: 1.2rem; align-items: start; border: 1px solid #4b3d62; border-radius: 1rem; padding: 1rem; background: #1d1928; }
+.future-copy h3 { margin: .65rem 0 .4rem; font-size: 1.25rem; }
+.future-copy p { color: #d4cbdf; font-size: .93rem; }
+
+.mock-phone { border: 2px solid #5b4c74; border-radius: 1.1rem; background: #0d1010; padding: .7rem; box-shadow: 0 12px 30px #0008; }
+.mock-status { display: flex; justify-content: space-between; color: #a9b1aa; font-size: .58rem; font-weight: 750; letter-spacing: .08em; }
+.mock-title { font-size: .95rem; font-weight: 800; margin-top: .55rem; }
+.mock-sub { color: #9aa59d; font-size: .6rem; margin-bottom: .55rem; }
+.mock-choice, .mock-report { display: flex; align-items: center; gap: .5rem; background: #181d1a; border: 1px solid #303a32; border-radius: .55rem; padding: .45rem; margin: .35rem 0; }
+.mock-choice.alert { border-color: #7a443d; background: #2a1d1c; }
+.mock-icon { display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: #343d35; color: var(--accent); font-weight: 850; flex: none; }
+.mock-choice.alert .mock-icon { background: var(--red); color: #1a0907; }
+.mock-choice b, .mock-report b { display: block; font-size: .66rem; }
+.mock-choice small, .mock-report small { display: block; color: #9ea89f; font-size: .55rem; }
+.mock-button { margin-top: .55rem; background: var(--accent); color: #172010; border-radius: .45rem; text-align: center; padding: .45rem; font-size: .58rem; font-weight: 850; letter-spacing: .04em; }
+.mock-button.ghost { background: transparent; border: 1px solid #5b4c74; color: #d4cbdf; }
+.mock-data { display: block; text-align: center; color: var(--amber); font-size: .5rem; margin-top: .45rem; }
+.mock-dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; flex: none; }
+.mock-dot.red { background: var(--red); }
+.mock-dot.amber { background: var(--amber); }
+.mock-dot.green { background: var(--accent); }
+
+.heatmap-panel { display: grid; grid-template-columns: 1fr 1.4fr; gap: 1.5rem; align-items: center; border: 1px solid #4b3d62; border-radius: 1rem; background: #1d1928; padding: 1.25rem; margin-top: 1.5rem; }
+.heatmap-copy h3 { margin: .65rem 0 .5rem; }
+.heatmap-copy p { color: #d4cbdf; font-size: .93rem; }
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: 1rem 0 .6rem; font-size: .78rem; font-weight: 700; }
+.legend span { display: inline-flex; align-items: center; gap: .35rem; }
+.swatch { width: .8rem; height: .8rem; border-radius: .2rem; display: inline-block; }
+.swatch.low { background: #c4ff63; }
+.swatch.medium { background: #f4d03f; }
+.swatch.high { background: #ff9d2e; }
+.swatch.packed { background: #ff5a36; }
+.attribution { color: #9d93ac !important; font-size: .74rem !important; margin-top: .7rem; }
+.heatmap-figure { width: 100%; }
+.heatmap-figure svg { display: block; width: 100%; height: auto; border: 1px solid #4b3d62; border-radius: .8rem; background: #111512; }
+
+@media (max-width: 60rem) {
+  .feature-grid, .future-grid, .heatmap-panel { grid-template-columns: 1fr; }
+  .feature, .future-card { grid-template-columns: 8rem 1fr; }
+}
 @media (max-width: 47rem) {
   .hero, .split, .flow { grid-template-columns: 1fr; }
   figure { width: min(100%, 14rem); }
+  .feature, .future-card { grid-template-columns: 1fr; }
+  .feature img { max-width: 12rem; }
+  .mock-phone { max-width: 15rem; }
+  nav { gap: 0 .9rem; }
 }
