@@ -69,6 +69,11 @@ targets:
           if [ -f "${SRC_VENUES}" ]; then
             cp -f "${SRC_VENUES}" "${DST_DIR}/venues.json"
           fi
+          # HEAT-2: fixed heat zones (docs/spec/HEAT.md §2), single source in fixtures/map.
+          SRC_HEAT_ZONES="${SRCROOT}/../fixtures/map/heat_zones.json"
+          if [ -f "${SRC_HEAT_ZONES}" ]; then
+            cp -f "${SRC_HEAT_ZONES}" "${DST_DIR}/heat_zones.json"
+          fi
 
   LinkUpWidget:
     type: app-extension
