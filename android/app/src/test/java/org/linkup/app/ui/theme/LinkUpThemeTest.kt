@@ -25,10 +25,13 @@ class LinkUpThemeTest {
     }
 
     @Test
-    fun activeTabAccentFollowsTabRole() {
-        assertEquals(LinkUpTheme.accent, LinkUpTheme.tabAccent(0)) // Radar = green
-        assertEquals(LinkUpTheme.violet, LinkUpTheme.tabAccent(1)) // Conversations = violet
-        assertEquals(LinkUpTheme.accent, LinkUpTheme.tabAccent(2)) // Stages = green
+    fun everyTabSharesOneActiveStyle() {
+        // REDESIGN-3 (tokens.md rule 2 + §6): no per-tab colour. Same green pill, black icon/label.
+        for (tab in 0..2) {
+            assertEquals(LinkUpTheme.accent, LinkUpTheme.tabAccent(tab))
+            assertEquals(LinkUpTheme.accent, LinkUpTheme.tabPillFill(tab))
+            assertEquals(LinkUpTheme.onAccent, LinkUpTheme.tabActiveInk(tab))
+        }
     }
 
     @Test

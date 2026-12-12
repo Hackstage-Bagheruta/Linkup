@@ -987,14 +987,15 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         tabButtons.forEachIndexed { i, btn ->
             val selected = i == idx
-            val tabColor = LinkUpTheme.tabAccent(i)
+            // REDESIGN-3 (5c9b760d): every tab shares one active style — solid green pill with a
+            // black icon/label (tokens.md §6). No per-tab colour any more.
             btn.isSelected = selected
             btn.background = if (selected) {
                 LinkUpTheme.pill(this, LinkUpTheme.tabPillFill(i))
             } else {
                 rounded(Color.TRANSPARENT, 22)
             }
-            val tint = if (selected) tabColor else secondary
+            val tint = if (selected) LinkUpTheme.tabActiveInk(i) else secondary
             btn.setTextColor(tint)
             btn.compoundDrawables.filterNotNull().forEach { it.mutate().setTint(tint) }
         }
@@ -1858,7 +1859,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
                 topRow.addView(TextView(this).apply {
                     text = name
-                    setTextColor(violet)
+                    // REDESIGN-3: titles are white; pink stays on the avatar/badge, never on a whole row.
+                    setTextColor(textColor)
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
                     maxLines = 1
@@ -1951,7 +1953,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
                 topRow.addView(TextView(this).apply {
                     text = name
-                    setTextColor(violet)
+                    // REDESIGN-3: titles are white; pink stays on the avatar/badge, never on a whole row.
+                    setTextColor(textColor)
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
                     maxLines = 1
@@ -3365,7 +3368,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = rounded(withAlpha(violet, 0.35f), 20)
+            // REDESIGN-3 (rule 2): a primary action is green, never pink.
+            background = rounded(withAlpha(accent, 0.35f), 20)
             isEnabled = false
             stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
@@ -3429,7 +3433,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         conversationByteCounter.setTextColor(if (bytes > 280) red else secondary)
         val valid = bytes in 1..280
         conversationSendBtn.isEnabled = valid
-        conversationSendBtn.background = rounded(if (valid) violet else withAlpha(violet, 0.35f), 20)
+        conversationSendBtn.background = rounded(if (valid) accent else withAlpha(accent, 0.35f), 20)
         conversationSendBtn.setTextColor(if (valid) LinkUpTheme.onAccent else Color.WHITE)
     }
 
