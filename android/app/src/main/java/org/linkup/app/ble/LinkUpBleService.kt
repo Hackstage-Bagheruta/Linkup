@@ -128,9 +128,7 @@ class LinkUpBleService : Service() {
     }
 
     private val messagesLock = Any()
-    private val deliveredMessages = ArrayList<DeliveredMessageItem>()
-    private val lastInteractionSequence = HashMap<Bytes8, Long>()
-    private var nextInteractionSequence = 0L
+    private var conversationStore: ConversationHistoryStore = ConversationHistoryStore(null)
     private val deliveredBroadcasts = ArrayList<DeliveredBroadcastItem>()
     private val transportLogs = ArrayDeque<String>()
 
@@ -151,6 +149,8 @@ class LinkUpBleService : Service() {
 
         // Load persisted §6.1 dedup seen set BEFORE BLE server/client start (task 7a8ff63f)
         val seenStore = FileSeenSetStore(File(filesDir, "relay/seen_dedup_v1.dat"))
+        // Load persisted local message history (LOW-7 d33b313e; separate from dedup & friendships)
+        conversationStore = ConversationHistoryStore(File(filesDir, "messages/history_v1.dat"))
 
         relayEngine = RelayEngine(
             ownUserId = ownUserId,
@@ -160,27 +160,22 @@ class LinkUpBleService : Service() {
                 override fun onMessageDelivered(frame: LinkUpFrame) {
                     val trace = FrameCodec.formatHopTrace(frame, ownUserId) { peerRegistry.resolveDisplayName(it) }
                     val text = frame.msgText ?: ""
-                    synchronized(messagesLock) {
-                        deliveredMessages.add(
-                            DeliveredMessageItem(
-                                msgId = frame.msgId,
-                                text = text,
-                                hopTraceDisplay = trace,
-                                timestampMs = System.currentTimeMillis(),
-                                isOutgoing = false,
-                                peerUserId = frame.srcId,
-                            )
+                    conversationStore.addMessage(
+                        DeliveredMessageItem(
+                            msgId = frame.msgId,
+                            text = text,
+                            hopTraceDisplay = trace,
+                            timestampMs = System.currentTimeMillis(),
+                            isOutgoing = false,
+                            peerUserId = frame.srcId,
                         )
-                        recordInteractionLocked(frame.srcId)
-                    }
+                    )
                     appendLog("RX MSG DELIVERED [$trace]: \"$text\"")
                 }
 
                 override fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean) {
                     val trace = FrameCodec.formatHopTrace(receiptFrame, ownUserId) { peerRegistry.resolveDisplayName(it) }
-                    synchronized(messagesLock) {
-                        deliveredMessages.firstOrNull { it.msgId == ackedMsgId }?.deliveredTrace = trace
-                    }
+                    conversationStore.markDelivered(ackedMsgId, trace)
                     logV1.receiptRx(receiptFrame, ackedMsgId, queuePruned, currentRxPeerId)
                     appendLog("RX RECEIPT for msg=${ackedMsgId.shortHex()} (pruned=$queuePruned) via [$trace]")
                 }
@@ -394,21 +389,41 @@ class LinkUpBleService : Service() {
     fun sendMessage(dstUserId: Bytes8, text: String): LinkUpFrame {
         val frame = relayEngine.originateMessage(dstUserId = dstUserId, text = text, needsReceipt = true)
         val dstLabel = peerRegistry.resolveDisplayName(dstUserId) ?: dstUserId.shortHex()
-        synchronized(messagesLock) {
-            deliveredMessages.add(
-                DeliveredMessageItem(
-                    msgId = frame.msgId,
-                    text = text,
-                    hopTraceDisplay = "me \u2192 $dstLabel",
-                    timestampMs = System.currentTimeMillis(),
-                    isOutgoing = true,
-                    peerUserId = dstUserId,
-                )
+        conversationStore.addMessage(
+            DeliveredMessageItem(
+                msgId = frame.msgId,
+                text = text,
+                hopTraceDisplay = "me \u2192 $dstLabel",
+                timestampMs = System.currentTimeMillis(),
+                isOutgoing = true,
+                peerUserId = dstUserId,
             )
-            recordInteractionLocked(dstUserId)
-        }
+        )
         notifyUi()
         return frame
+    }
+
+    /**
+     * LOW-7 (d33b313e): Delete local message history for [peerUserId] only.
+     * Keeps paired friendship/keys and keeps the §6.1 persisted dedup set intact.
+     */
+    fun deleteConversation(peerUserId: Bytes8): Int {
+        val friendName = peerRegistry.resolveDisplayName(peerUserId) ?: ""
+        val removed = conversationStore.deleteConversation(peerUserId, friendName)
+        appendLog("Deleted local conversation with ${peerUserId.shortHex()} ($removed msgs)")
+        notifyUi()
+        return removed
+    }
+
+    /**
+     * LOW-7 (d33b313e): Delete all local message histories from this phone only.
+     * Keeps paired friendships/keys and keeps the §6.1 persisted dedup set intact.
+     */
+    fun deleteAllConversations(): Int {
+        val removed = conversationStore.deleteAllConversations()
+        appendLog("Deleted all local conversations ($removed msgs)")
+        notifyUi()
+        return removed
     }
 
     /** Demo helper: signs and injects a test organizer alert using RFC 8032 test key_id=1 (§7.2). */
@@ -506,28 +521,20 @@ class LinkUpBleService : Service() {
         }
     }
 
-    private fun recordInteractionLocked(peerUserId: Bytes8) {
-        nextInteractionSequence += 1L
-        lastInteractionSequence[peerUserId] = nextInteractionSequence
-    }
-
-    fun getMessagesSnapshot(): List<DeliveredMessageItem> = synchronized(messagesLock) {
-        deliveredMessages.toList()
-    }
+    fun getMessagesSnapshot(): List<DeliveredMessageItem> = conversationStore.snapshot()
 
     /** Paired friends sorted by latest sent/received message timestamp descending (iOS parity). */
     fun getSortedPairedFriends(): List<PairedFriendRecord> {
         val friends = peerRegistry.pairedFriendRecords()
-        val (msgs, seqs) = synchronized(messagesLock) {
-            deliveredMessages.toList() to HashMap(lastInteractionSequence)
-        }
-        return ConversationSorter.sortPairedFriends(friends, msgs, seqs)
+        return ConversationSorter.sortPairedFriends(
+            friends = friends,
+            messages = conversationStore.snapshot(),
+            interactionSequenceByPeerId = conversationStore.interactionSequences(),
+        )
     }
 
-    fun getMessagesForPeer(peerUserId: Bytes8, friendName: String): List<DeliveredMessageItem> {
-        val msgs = getMessagesSnapshot()
-        return ConversationSorter.messagesForPeer(peerUserId, friendName, msgs)
-    }
+    fun getMessagesForPeer(peerUserId: Bytes8, friendName: String): List<DeliveredMessageItem> =
+        conversationStore.messagesForPeer(peerUserId, friendName)
 
     fun getBroadcastsSnapshot(): List<DeliveredBroadcastItem> = synchronized(messagesLock) {
         deliveredBroadcasts.toList()
