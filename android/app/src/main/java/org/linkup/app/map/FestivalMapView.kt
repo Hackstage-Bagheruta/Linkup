@@ -17,6 +17,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -74,6 +75,9 @@ class FestivalMapView @JvmOverloads constructor(
     /** LOW-6: invoked whenever a new GPS fix arrives (lat, lon). */
     var onGpsFixChanged: ((lat: Double, lon: Double) -> Unit)? = null
 
+    /** VENUE-HALO / HEAT-3: invoked whenever the active venue or selection mode changes. */
+    var onVenueChanged: ((VenueSelection) -> Unit)? = null
+
     /**
      * Optional callback if the host Activity wants to handle ACCESS_FINE_LOCATION request itself.
      * If unset and context is an Activity, FestivalMapView requests ACCESS_FINE_LOCATION once on open.
@@ -83,8 +87,24 @@ class FestivalMapView @JvmOverloads constructor(
     private val darkMode: Boolean =
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
+    private val venueCatalog: VenueCatalogDocument = VenueCatalogDocument.loadFromAssets(context)
+    private var manualVenueId: String? = null
+    private var lastGpsFix: Pair<Double, Double>? = null
+    private var activeVenueSelection: VenueSelection = VenueSelector.selectVenue(venueCatalog)
+
+    /** VENUE-HALO: currently active venue entry (Nibiru or Sala Halo). */
+    val activeVenue: VenueEntry
+        get() = activeVenueSelection.venue
+
+    /** VENUE-HALO / HEAT-3: true iff the active venue supports the crowd heatmap layer. */
+    val activeVenueHasHeatmap: Boolean
+        get() = activeVenueSelection.hasHeatmap
+
     private var mapView: MapView? = null
     private var mapLibreMap: MapLibreMap? = null
+    private var mapStyle: Style? = null
+    private var festivalSource: GeoJsonSource? = null
+    private var anchorsSource: GeoJsonSource? = null
     private var ownLocationSource: GeoJsonSource? = null
     private var meetPinSource: GeoJsonSource? = null
     private var reportsSource: GeoJsonSource? = null
@@ -96,6 +116,7 @@ class FestivalMapView @JvmOverloads constructor(
     private var locationPermissionPrompted: Boolean = false
     private var mapCreated: Boolean = false
 
+    private val venueSelectorButton: TextView
     private val toggle3DButton: TextView
     private val recenterButton: TextView
     private val locationButton: TextView
@@ -105,6 +126,7 @@ class FestivalMapView @JvmOverloads constructor(
     private val gpsTracker = OfflineGpsTracker(context) { lon, lat ->
         post {
             updateOwnLocationDot(lon, lat)
+            updateGpsFixForVenueSelection(lat, lon)
             updateReportButtonState()
             onGpsFixChanged?.invoke(lat, lon)
         }
@@ -117,15 +139,26 @@ class FestivalMapView @JvmOverloads constructor(
         MapLibre.getInstance(context.applicationContext)
         MapLibre.setConnected(false)
 
-        val parsed = runCatching {
-            val raw = context.assets.open(MapV1Parser.ASSET_PATH).bufferedReader(Charsets.UTF_8).use { it.readText() }
-            MapV1Parser.parseAndValidate(raw)
-        }.getOrNull()
+        val parsed = loadVenueGeoJson(activeVenueSelection.venue)
         mapDocument = parsed
 
         val mv = MapView(context)
         mapView = mv
         addView(mv, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        // Top-left venue switcher pill (VENUE-HALO: Auto (GPS) / Nibiru / Sala Halo)
+        venueSelectorButton = buildControlPill("").apply {
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            contentDescription = "Select festival venue"
+            setOnClickListener { showVenuePickerMenu() }
+        }
+        val venueParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.TOP or Gravity.START
+            topMargin = dp(12)
+            marginStart = dp(12)
+        }
+        addView(venueSelectorButton, venueParams)
+        updateVenuePillLabel()
 
         // Top-right floating pill controls: 3D/2D toggle + Recenter + Own GPS
         val controlsCol = LinearLayout(context).apply {
@@ -233,9 +266,123 @@ class FestivalMapView @JvmOverloads constructor(
             mapCreated = false
         }
         mapLibreMap = null
+        mapStyle = null
+        festivalSource = null
+        anchorsSource = null
         ownLocationSource = null
         meetPinSource = null
         reportsSource = null
+    }
+
+    /** VENUE-HALO: updates GPS fix and auto-switches venue when in Auto (GPS) mode. */
+    fun updateGpsFixForVenueSelection(lat: Double, lon: Double) {
+        lastGpsFix = lat to lon
+        if (manualVenueId != null) return
+        val next = VenueSelector.selectVenue(
+            doc = venueCatalog,
+            gpsLat = lat,
+            gpsLon = lon,
+            manualVenueId = null,
+        )
+        if (next.venueId != activeVenueSelection.venueId) {
+            setVenue(next)
+        } else if (next.mode != activeVenueSelection.mode) {
+            activeVenueSelection = next
+            updateVenuePillLabel()
+            onVenueChanged?.invoke(next)
+        }
+    }
+
+    /** VENUE-HALO: loads the selected venue's GeoJSON, updates MapLibre sources/labels, and animates camera. */
+    fun setVenue(selection: VenueSelection) {
+        activeVenueSelection = selection
+        updateVenuePillLabel()
+
+        val parsed = loadVenueGeoJson(selection.venue)
+        if (parsed != null) {
+            mapDocument = parsed
+            attributionView.text = parsed.metadata.attribution
+            val style = mapStyle
+            if (style != null) {
+                registerVenueStyleImages(style, parsed)
+                festivalSource?.setGeoJson(parsed.normalizedGeoJson)
+                anchorsSource?.setGeoJson(parsed.anchorPointsGeoJson)
+            }
+        }
+
+        val map = mapLibreMap
+        if (map != null) {
+            val targetLat = parsed?.metadata?.centerLat ?: selection.venue.centerLat
+            val targetLon = parsed?.metadata?.centerLon ?: selection.venue.centerLon
+            val targetZoom = parsed?.metadata?.defaultZoom ?: selection.venue.defaultZoom
+            val targetBearing = parsed?.metadata?.bearingDeg ?: selection.venue.bearingDeg
+            val pos = CameraPosition.Builder()
+                .target(LatLng(targetLat, targetLon))
+                .zoom(targetZoom)
+                .bearing(targetBearing)
+                .tilt(if (is3D) MapPalette.DEFAULT_PITCH_DEG else MapPalette.FLAT_PITCH_DEG)
+                .build()
+            map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 450)
+        }
+
+        onVenueChanged?.invoke(selection)
+    }
+
+    private fun loadVenueGeoJson(venue: VenueEntry): MapV1Document? {
+        val candidates = listOf(venue.assetPath, venue.geojson, MapV1Parser.ASSET_PATH).distinct()
+        for (path in candidates) {
+            val parsed = runCatching {
+                val raw = context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                MapV1Parser.parseAndValidate(raw)
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return null
+    }
+
+    private fun updateVenuePillLabel() {
+        val suffix = if (manualVenueId == null) " \u00B7 Auto" else ""
+        venueSelectorButton.text = "${activeVenueSelection.venue.name}$suffix \u25BE"
+    }
+
+    private fun showVenuePickerMenu() {
+        val popup = PopupMenu(context, venueSelectorButton)
+        val autoPrefix = if (manualVenueId == null) "\u2713 " else "   "
+        popup.menu.add(0, MENU_ID_AUTO, 0, "${autoPrefix}Auto (GPS)")
+        venueCatalog.venues.forEachIndexed { index, venue ->
+            val prefix = if (manualVenueId == venue.id) "\u2713 " else "   "
+            popup.menu.add(0, MENU_ID_VENUE_BASE + index, index + 1, "$prefix${venue.name}")
+        }
+        popup.setOnMenuItemClickListener { item ->
+            if (item.itemId == MENU_ID_AUTO) {
+                manualVenueId = null
+                val next = VenueSelector.selectVenue(
+                    doc = venueCatalog,
+                    gpsLat = lastGpsFix?.first,
+                    gpsLon = lastGpsFix?.second,
+                    manualVenueId = null,
+                )
+                setVenue(next)
+                true
+            } else {
+                val venueIdx = item.itemId - MENU_ID_VENUE_BASE
+                val picked = venueCatalog.venues.getOrNull(venueIdx)
+                if (picked != null) {
+                    manualVenueId = picked.id
+                    val next = VenueSelector.selectVenue(
+                        doc = venueCatalog,
+                        gpsLat = lastGpsFix?.first,
+                        gpsLon = lastGpsFix?.second,
+                        manualVenueId = picked.id,
+                    )
+                    setVenue(next)
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        popup.show()
     }
 
     /** LOW-6 §5: returns `(lat, lon)` if GPS fix is <= 2 min old and inside festival bounds. */
@@ -425,10 +572,8 @@ class FestivalMapView @JvmOverloads constructor(
         }
     }
 
-    private fun populateOfflineStyle(style: Style, doc: MapV1Document) {
+    private fun registerVenueStyleImages(style: Style, doc: MapV1Document) {
         val density = resources.displayMetrics.density
-
-        // 1. Register offline POI badge bitmaps & per-feature UTF-8 pill label bitmaps
         val kindsNeeded = doc.features.map { it.kind }.toSet()
         for (kind in kindsNeeded) {
             style.addImage("poi_$kind", MapIconFactory.createPoiBadgeBitmap(kind, density))
@@ -442,10 +587,22 @@ class FestivalMapView @JvmOverloads constructor(
                 )
             }
         }
+    }
+
+    private fun populateOfflineStyle(style: Style, doc: MapV1Document) {
+        mapStyle = style
+        val density = resources.displayMetrics.density
+
+        // 1. Register offline POI badge bitmaps & per-feature UTF-8 pill label bitmaps
+        registerVenueStyleImages(style, doc)
 
         // 2. Add local GeoJSON sources (zero network)
-        style.addSource(GeoJsonSource(MapStyleBuilder.SOURCE_FESTIVAL, doc.normalizedGeoJson))
-        style.addSource(GeoJsonSource(MapStyleBuilder.SOURCE_ANCHORS, doc.anchorPointsGeoJson))
+        val festSrc = GeoJsonSource(MapStyleBuilder.SOURCE_FESTIVAL, doc.normalizedGeoJson)
+        festivalSource = festSrc
+        style.addSource(festSrc)
+        val anchSrc = GeoJsonSource(MapStyleBuilder.SOURCE_ANCHORS, doc.anchorPointsGeoJson)
+        anchorsSource = anchSrc
+        style.addSource(anchSrc)
         val locSrc = GeoJsonSource(
             MapStyleBuilder.SOURCE_OWN_LOCATION,
             MapStyleBuilder.buildOwnLocationGeoJson(gpsTracker.lastLon, gpsTracker.lastLat),
@@ -740,6 +897,8 @@ class FestivalMapView @JvmOverloads constructor(
 
     companion object {
         const val REQ_CODE_MAP_LOCATION = 4041
+        private const val MENU_ID_AUTO = 1
+        private const val MENU_ID_VENUE_BASE = 100
         private const val SOURCE_MEET_PIN = "linkup_meet_pin_src"
         private const val LAYER_MEET_PIN_HALO = "linkup_meet_pin_halo"
         private const val LAYER_MEET_PIN_DOT = "linkup_meet_pin_dot"
