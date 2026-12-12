@@ -14,6 +14,7 @@ import {
   HeatmapAggregator,
   HeatmapClientStore,
   aggregateLevels,
+  aggregateReporterRecords,
   attributeZone,
   bucketForPeople,
   buildHeatmapFrame,
@@ -88,10 +89,27 @@ test('uplink signing, verification, and rate-limit vectors replay identically', 
   assert.deepEqual(agg.submitUplink(u2, t0 + 50), { ok: true, reason: null });
 });
 
-test('aggregation + outlier rejection vectors and per-reporter dedup', () => {
+test('aggregation + outlier rejection + R1 Sybil IP-prefix vectors and per-reporter dedup', () => {
   for (const c of vectors.aggregation_cases) {
     assert.deepEqual(aggregateLevels(c.values), c.expected, `aggregation mismatch on ${c.name}`);
   }
+  for (const c of vectors.sybil_aggregation_cases) {
+    assert.deepEqual(aggregateReporterRecords(c.records), c.expected, `sybil aggregation mismatch on ${c.name}`);
+  }
+
+  // R1 end-to-end via HeatmapAggregator: 3 distinct installs from SAME IP prefix -> unknown!
+  const sybilAgg = new HeatmapAggregator({ zoneCount: zonesDoc.zone_count });
+  const tS = 1797100500;
+  for (let i = 0; i < 3; i++) {
+    const k = keyFromSeed(vectors.test_keys.install_keys[i].seed_hex);
+    const u = signUplink({ zone_id: 5, level: 4, people_range_bucket: 4, window_end: tS - 5, privateKey: k.privateKey, publicKey: k.publicKey });
+    assert.equal(sybilAgg.submitUplink(u, tS - 2, { ipPrefix: '203.0.113.0/24' }).ok, true);
+  }
+  const z5 = sybilAgg.aggregateZone(5, tS);
+  assert.equal(z5.level, null);
+  assert.equal(z5.source, 'unknown');
+  assert.equal(z5.sybilRejected, true);
+  assert.equal(z5.distinctPrefixes, 1);
 
   // Same install reporting 3 times over 3 minutes counts as ONLY 1 distinct reporter -> unknown!
   const agg = new HeatmapAggregator({ zoneCount: zonesDoc.zone_count });
@@ -157,6 +175,38 @@ test('client store converges BLE + GET /heatmap, newest wins, local organizer ST
 
   // After 15 min (900 s), organizer override also expires
   assert.equal(store.effectiveLevel(1, t0 + 910).level, null);
+
+  // R2: a valid-signature frame dated > 60 s in the future MUST be rejected and MUST NOT block later valid snapshots
+  const orgKey = keyFromSeed(vectors.test_keys.org_key_1.seed_hex);
+  const futureLevels = Array(32).fill(null);
+  futureLevels[0] = 0;
+  const futureFrame = buildHeatmapFrame({
+    keyId: 1,
+    privateKey: orgKey.privateKey,
+    publicKey: orgKey.publicKey,
+    msgId: Buffer.from('f1f2f3f4f5f6f7f8', 'hex'),
+    snapshotAt: t0 + 500,
+    levels: futureLevels,
+  });
+  const rFuture = store.applyFrame(futureFrame, t0 + 10);
+  assert.equal(rFuture.ok, false);
+  assert.equal(rFuture.reason, 'future_timestamp');
+
+  // Subsequent genuine snapshot at t0 + 90 still applies cleanly!
+  const nextLevels = Array(32).fill(null);
+  nextLevels[2] = 3;
+  const nextFrame = buildHeatmapFrame({
+    keyId: 1,
+    privateKey: orgKey.privateKey,
+    publicKey: orgKey.publicKey,
+    msgId: Buffer.from('c1c2c3c4c5c6c7c8', 'hex'),
+    snapshotAt: t0 + 90,
+    levels: nextLevels,
+  });
+  const rNext = store.applyFrame(nextFrame, t0 + 95);
+  assert.equal(rNext.ok, true);
+  assert.equal(rNext.applied, true);
+  assert.equal(store.effectiveLevel(2, t0 + 95).level, 3);
 });
 
 test('packLevels / unpackLevels round-trip max 64 zones within BCAST payload cap', () => {

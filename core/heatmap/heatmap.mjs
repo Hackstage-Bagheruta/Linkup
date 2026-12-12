@@ -34,6 +34,10 @@ export const HEAT_CONSTANTS = Object.freeze({
   maxClockSkewSec: 60,
   /** Minimum distinct reporters (and post-outlier inliers) required to publish a crowd level. */
   minReporters: 3,
+  /** R1 Sybil mitigation: minimum distinct IP prefixes (/24 IPv4 or /48 IPv6) per zone. */
+  minDistinctPrefixes: 2,
+  /** R1 Sybil mitigation: max active reporters counted per IP prefix per zone per window. */
+  maxReportersPerPrefixPerZone: 2,
   /** Organizer level wins when strictly fresher than 15 minutes (SPEC §6.3). */
   organizerFreshSec: 900,
   /** Per-install uplink rate limit: at most 1 accepted report per 60 s. */
@@ -528,8 +532,14 @@ export function decodeHeatmapFrame(frameBytes, orgKeys, { nowSec = null } = {}) 
     return { ok: false, reason: 'bad_signature' };
   }
 
-  if (nowSec !== null && nowSec > createdAt + ttlSec) {
-    return { ok: false, reason: 'expired' };
+  if (nowSec !== null) {
+    // R2: reject future-dated frames beyond clock skew so one future frame cannot block later snapshots.
+    if (createdAt > nowSec + HEAT_CONSTANTS.maxClockSkewSec) {
+      return { ok: false, reason: 'future_timestamp' };
+    }
+    if (nowSec > createdAt + ttlSec) {
+      return { ok: false, reason: 'expired' };
+    }
   }
 
   return {
@@ -589,6 +599,53 @@ export function aggregateLevels(values) {
   return { level: rounded, inlierCount: inliers.length, rejectedCount };
 }
 
+/**
+ * R1 Sybil-hardened aggregation over `{ level, ipPrefix }` reporter records:
+ *  - When `ipPrefix` metadata is supplied (server-side /24 IPv4 or /48 IPv6 hash):
+ *    (a) cap each prefix to `maxReportersPerPrefixPerZone` (2) latest reporters;
+ *    (b) require at least `minDistinctPrefixes` (2) distinct prefixes, otherwise return null (unknown).
+ *  - Then apply `aggregateLevels` (min 3 reporters, MAD outlier rejection, >= 3 surviving inliers).
+ */
+export function aggregateReporterRecords(records) {
+  const hasPrefixes = records.some((r) => r.ipPrefix !== null && r.ipPrefix !== undefined);
+  let filtered = records;
+  let distinctPrefixes = null;
+
+  if (hasPrefixes) {
+    // Keep at most maxReportersPerPrefixPerZone (2) most recent reports per IP prefix.
+    const sortedByRecency = [...records].sort(
+      (a, b) => (b.windowEnd ?? 0) - (a.windowEnd ?? 0) || (b.receivedAt ?? 0) - (a.receivedAt ?? 0),
+    );
+    const countByPrefix = new Map();
+    const capped = [];
+    for (const r of sortedByRecency) {
+      const prefix = r.ipPrefix ?? '__unknown__';
+      const used = countByPrefix.get(prefix) ?? 0;
+      if (used >= HEAT_CONSTANTS.maxReportersPerPrefixPerZone) continue;
+      countByPrefix.set(prefix, used + 1);
+      capped.push(r);
+    }
+    distinctPrefixes = countByPrefix.size;
+    if (distinctPrefixes < HEAT_CONSTANTS.minDistinctPrefixes) {
+      return {
+        level: null,
+        inlierCount: 0,
+        rejectedCount: 0,
+        distinctPrefixes,
+        sybilRejected: true,
+      };
+    }
+    filtered = capped;
+  }
+
+  const agg = aggregateLevels(filtered.map((r) => r.level));
+  return {
+    ...agg,
+    distinctPrefixes,
+    sybilRejected: false,
+  };
+}
+
 export class HeatmapAggregator {
   constructor({ zoneCount }) {
     if (!Number.isInteger(zoneCount) || zoneCount < HEAT_CONSTANTS.minZones || zoneCount > HEAT_CONSTANTS.maxZones) {
@@ -597,13 +654,13 @@ export class HeatmapAggregator {
     this.zoneCount = zoneCount;
     /** @type {Map<string, number>} install_pubkey hex -> last accepted nowSec */
     this.lastAcceptedByInstall = new Map();
-    /** @type {Array<{zoneId: number, level: number, bucket: number, windowEnd: number, pubkey: string, receivedAt: number}>} */
+    /** @type {Array<{zoneId: number, level: number, bucket: number, windowEnd: number, pubkey: string, receivedAt: number, ipPrefix: string|null}>} */
     this.reports = [];
     /** @type {Map<number, {level: number, updatedAt: number}>} */
     this.organizerLevels = new Map();
   }
 
-  submitUplink(uplink, nowSec) {
+  submitUplink(uplink, nowSec, { ipPrefix = null } = {}) {
     const check = verifyUplink(uplink, { zoneCount: this.zoneCount, nowSec });
     if (!check.ok) return { ok: false, reason: check.reason };
 
@@ -620,6 +677,7 @@ export class HeatmapAggregator {
       windowEnd: uplink.window_end,
       pubkey: uplink.install_pubkey,
       receivedAt: nowSec,
+      ipPrefix,
     });
     this.prune(nowSec);
     return { ok: true, reason: null };
@@ -677,14 +735,16 @@ export class HeatmapAggregator {
       }
     }
 
-    const values = Array.from(latestByReporter.values()).map((r) => r.level);
-    const agg = aggregateLevels(values);
+    const records = Array.from(latestByReporter.values());
+    const agg = aggregateReporterRecords(records);
     return {
       zoneId,
       level: agg.level,
       source: agg.level === null ? 'unknown' : 'crowd',
-      reporterCount: values.length,
+      reporterCount: records.length,
       inlierCount: agg.inlierCount,
+      distinctPrefixes: agg.distinctPrefixes,
+      sybilRejected: agg.sybilRejected,
     };
   }
 

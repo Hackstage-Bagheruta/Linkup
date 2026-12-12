@@ -15,6 +15,8 @@
     "windowSec": 180,
     "maxClockSkewSec": 60,
     "minReporters": 3,
+    "minDistinctPrefixes": 2,
+    "maxReportersPerPrefixPerZone": 2,
     "organizerFreshSec": 900,
     "rateLimitSec": 60,
     "maxFixAgeSec": 120,
@@ -372,6 +374,109 @@
       }
     }
   ],
+  "sybil_aggregation_cases": [
+    {
+      "name": "sybil_same_prefix_3_reporters_unknown",
+      "records": [
+        {
+          "level": 4,
+          "ipPrefix": "prefix-a",
+          "windowEnd": 1797099980
+        },
+        {
+          "level": 4,
+          "ipPrefix": "prefix-a",
+          "windowEnd": 1797099985
+        },
+        {
+          "level": 4,
+          "ipPrefix": "prefix-a",
+          "windowEnd": 1797099990
+        }
+      ],
+      "expected": {
+        "level": null,
+        "inlierCount": 0,
+        "rejectedCount": 0,
+        "distinctPrefixes": 1,
+        "sybilRejected": true
+      }
+    },
+    {
+      "name": "sybil_two_prefixes_3_reporters_accepted",
+      "records": [
+        {
+          "level": 3,
+          "ipPrefix": "prefix-a",
+          "windowEnd": 1797099980
+        },
+        {
+          "level": 3,
+          "ipPrefix": "prefix-a",
+          "windowEnd": 1797099985
+        },
+        {
+          "level": 2,
+          "ipPrefix": "prefix-b",
+          "windowEnd": 1797099990
+        }
+      ],
+      "expected": {
+        "level": 3,
+        "inlierCount": 3,
+        "rejectedCount": 0,
+        "distinctPrefixes": 2,
+        "sybilRejected": false
+      }
+    },
+    {
+      "name": "sybil_prefix_cap_2_blocks_majority_poisoning",
+      "records": [
+        {
+          "level": 4,
+          "ipPrefix": "prefix-a",
+          "windowEnd": 1797099975
+        },
+        {
+          "level": 4,
+          "ipPrefix": "prefix-a",
+          "windowEnd": 1797099980
+        },
+        {
+          "level": 4,
+          "ipPrefix": "prefix-a",
+          "windowEnd": 1797099985
+        },
+        {
+          "level": 4,
+          "ipPrefix": "prefix-a",
+          "windowEnd": 1797099990
+        },
+        {
+          "level": 1,
+          "ipPrefix": "prefix-b",
+          "windowEnd": 1797099988
+        },
+        {
+          "level": 1,
+          "ipPrefix": "prefix-b",
+          "windowEnd": 1797099992
+        },
+        {
+          "level": 1,
+          "ipPrefix": "prefix-c",
+          "windowEnd": 1797099995
+        }
+      ],
+      "expected": {
+        "level": 1,
+        "inlierCount": 3,
+        "rejectedCount": 2,
+        "distinctPrefixes": 3,
+        "sybilRejected": false
+      }
+    }
+  ],
   "frames": [
     {
       "name": "nibiru_32_zones_hop0",
@@ -650,6 +755,12 @@
       "now_sec": 1797100301,
       "frame_hex": "010300000200a1a2a3a4a5a6a7a86b1d91e0012c21fe31dfa154a261ffffffffffffffff00180106016b1d91e02042fffff1ffffffffffffffffffffffffc768078529b41f8a2ee0272e788c1cc1852d85ba4aa88320acb8ce457bc0e0685b2f5b4647d5babd6bd0d6835516f320941d8f8f4729fec7df2184767fb08c07",
       "expected_reason": "expired"
+    },
+    {
+      "name": "future_frame_beyond_clock_skew",
+      "now_sec": 1797099939,
+      "frame_hex": "010300000200a1a2a3a4a5a6a7a86b1d91e0012c21fe31dfa154a261ffffffffffffffff00180106016b1d91e02042fffff1ffffffffffffffffffffffffc768078529b41f8a2ee0272e788c1cc1852d85ba4aa88320acb8ce457bc0e0685b2f5b4647d5babd6bd0d6835516f320941d8f8f4729fec7df2184767fb08c07",
+      "expected_reason": "future_timestamp"
     }
   ]
 }

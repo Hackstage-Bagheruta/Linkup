@@ -13,6 +13,7 @@ import {
   HeatmapAggregator,
   PEOPLE_RANGE_BUCKETS,
   aggregateLevels,
+  aggregateReporterRecords,
   attributeZone,
   buildHeatmapFrame,
   decodeHeatmapFrame,
@@ -145,9 +146,42 @@ export function generateVectors() {
     { name: 'boundary_spread_1_all_kept', values: [3, 4, 4] },
   ].map((c) => ({ ...c, expected: aggregateLevels(c.values) }));
 
+  // 3b. Sybil IP-prefix diversity & per-prefix cap aggregation vectors (R1)
+  const sybilAggregationCases = [
+    {
+      name: 'sybil_same_prefix_3_reporters_unknown',
+      records: [
+        { level: 4, ipPrefix: 'prefix-a', windowEnd: t0 - 20 },
+        { level: 4, ipPrefix: 'prefix-a', windowEnd: t0 - 15 },
+        { level: 4, ipPrefix: 'prefix-a', windowEnd: t0 - 10 },
+      ],
+    },
+    {
+      name: 'sybil_two_prefixes_3_reporters_accepted',
+      records: [
+        { level: 3, ipPrefix: 'prefix-a', windowEnd: t0 - 20 },
+        { level: 3, ipPrefix: 'prefix-a', windowEnd: t0 - 15 },
+        { level: 2, ipPrefix: 'prefix-b', windowEnd: t0 - 10 },
+      ],
+    },
+    {
+      name: 'sybil_prefix_cap_2_blocks_majority_poisoning',
+      // 4 fake reporters from prefix-a claiming Packed(4) are capped to 2;
+      // 3 honest reporters across prefix-b & prefix-c saying Quiet(1) keep median at 1!
+      records: [
+        { level: 4, ipPrefix: 'prefix-a', windowEnd: t0 - 25 },
+        { level: 4, ipPrefix: 'prefix-a', windowEnd: t0 - 20 },
+        { level: 4, ipPrefix: 'prefix-a', windowEnd: t0 - 15 },
+        { level: 4, ipPrefix: 'prefix-a', windowEnd: t0 - 10 },
+        { level: 1, ipPrefix: 'prefix-b', windowEnd: t0 - 12 },
+        { level: 1, ipPrefix: 'prefix-b', windowEnd: t0 - 8 },
+        { level: 1, ipPrefix: 'prefix-c', windowEnd: t0 - 5 },
+      ],
+    },
+  ].map((c) => ({ ...c, expected: aggregateReporterRecords(c.records) }));
   // 4. End-to-end server aggregator scenario -> signed BCAST 0x06 frame + GET /heatmap blob
   const agg = new HeatmapAggregator({ zoneCount });
-  // Zone 0 (Main Stage): 4 crowd reports [3, 3, 4, 0] -> outlier 0 rejected, median([3,3,4]) = 3,
+  // Zone 0 (Main Stage): 4 crowd reports [3, 3, 4, 0] across 2 prefixes -> outlier 0 rejected, median([3,3,4]) = 3,
   // THEN overridden by fresh organizer level 4 (< 15 min)!
   const z0Uplinks = [
     signUplink({ zone_id: 0, level: 3, people_range_bucket: 3, window_end: t0 - 30, privateKey: installs[0].privateKey, publicKey: installs[0].publicKey }),
@@ -155,8 +189,9 @@ export function generateVectors() {
     signUplink({ zone_id: 0, level: 4, people_range_bucket: 4, window_end: t0 - 20, privateKey: installs[2].privateKey, publicKey: installs[2].publicKey }),
     signUplink({ zone_id: 0, level: 0, people_range_bucket: 0, window_end: t0 - 15, privateKey: installs[3].privateKey, publicKey: installs[3].publicKey }),
   ];
-  for (const u of z0Uplinks) {
-    const r = agg.submitUplink(u, t0 - 10);
+  const z0Prefixes = ['prefix-a', 'prefix-a', 'prefix-b', 'prefix-c'];
+  for (let i = 0; i < z0Uplinks.length; i++) {
+    const r = agg.submitUplink(z0Uplinks[i], t0 - 10, { ipPrefix: z0Prefixes[i] });
     if (!r.ok) throw new Error(`unexpected uplink failure: ${r.reason}`);
   }
   // Rate-limit check: install[0] submitting again 20 s later must be rejected!
@@ -182,8 +217,9 @@ export function generateVectors() {
     signUplink({ zone_id: 1, level: 2, people_range_bucket: 2, window_end: t0 - 8, privateKey: z1Keys[1].privateKey, publicKey: z1Keys[1].publicKey }),
     signUplink({ zone_id: 1, level: 3, people_range_bucket: 3, window_end: t0 - 5, privateKey: z1Keys[2].privateKey, publicKey: z1Keys[2].publicKey }),
   ];
-  for (const u of z1Uplinks) {
-    const r = agg.submitUplink(u, t0 - 2);
+  const z1Prefixes = ['prefix-a', 'prefix-b', 'prefix-b'];
+  for (let i = 0; i < z1Uplinks.length; i++) {
+    const r = agg.submitUplink(z1Uplinks[i], t0 - 2, { ipPrefix: z1Prefixes[i] });
     if (!r.ok) throw new Error(`unexpected z1 uplink failure: ${r.reason}`);
   }
 
@@ -310,6 +346,12 @@ export function generateVectors() {
       now_sec: t0 + 301,
       expected_reason: 'expired',
     },
+    {
+      name: 'future_frame_beyond_clock_skew',
+      frame: frameHop0,
+      now_sec: t0 - 61,
+      expected_reason: 'future_timestamp',
+    },
   ];
 
   const decodeErrors = decodeErrorSpecs.map((spec) => {
@@ -353,6 +395,7 @@ export function generateVectors() {
       expected: rateLimitResult,
     },
     aggregation_cases: aggregationCases,
+    sybil_aggregation_cases: sybilAggregationCases,
     frames: [
       {
         name: 'nibiru_32_zones_hop0',

@@ -98,8 +98,9 @@ For each `zone_id` in `0..zone_count - 1` at evaluation time `now`:
 1. **Fresh organizer override wins (SPEC §6.3):** If an organizer level (`0..4`) was set for `zone_id` with `org_updated_at <= now + 60` and `now - org_updated_at < 900` (strictly `< 15 min`), output `org.level` immediately (even if crowdsourced reporters < 3).
 2. **Active 3-minute window:** Select accepted uplinks for `zone_id` with `now - 180 <= window_end <= now + 60`.
 3. **One vote per device:** Deduplicate by `install_pubkey`, keeping only each reporter's latest report (`max(window_end)`, tie-break latest `received_at`).
-4. **Minimum distinct reporters:** If `distinct_reporters < 3`, output **`unknown` (`0x0F`)**.
-5. **MAD outlier rejection:**
+4. **IP-prefix cap & diversity (Sybil guard, §7.1):** When IP-prefix metadata is supplied by the server (`HMAC(ephemeral_salt, ipv4_/24_or_ipv6_/48)` in memory, never logged), keep at most **2** latest reporters per IP prefix per zone per window and require at least **2 distinct IP prefixes**; if all reporters come from 1 prefix, output **`unknown` (`0x0F`)**.
+5. **Minimum distinct reporters:** If `distinct_reporters < 3`, output **`unknown` (`0x0F`)**.
+6. **MAD outlier rejection:**
    - Sort the `n >= 3` discrete levels (`0..4`) and compute initial median `m0` (middle value if odd, arithmetic mean of middle two if even).
    - Compute `MAD = median(|x_i - m0|)` and tolerance `tol = max(1.0, 2.0 * MAD)`.
    - Keep `inliers = { x_i : |x_i - m0| <= tol }`.
@@ -155,7 +156,7 @@ For each `zone_id` in `0..zone_count - 1` at evaluation time `now`:
 - Signed bytes = `header(hop_count = 0) || payload`, signed with Ed25519 (RFC 8032, pure, no prehash) using `org_keys[key_id]`.
 - Receivers MUST verify `key_id in 1..8`, `src_id == SHA-256(org_pk)[0..8]`, `src_id` not reserved, and valid Ed25519 signature **before** dedup insert or relay.
 - Relay appends own `user_id` to Hop Trace and increments `hop_count` up to `max_hops = 2` without altering the signature.
-- Client applies a verified `HEATMAP` snapshot only if `now <= created_at + ttl_sec` and `snapshot_at > latest_snapshot_at`.
+- Client applies a verified `HEATMAP` snapshot only if **`created_at <= now + 60 s`** (rejects future frames beyond clock skew with `future_timestamp` so a single future-dated valid frame cannot block all later snapshots via `snapshot_at > latest`), `now <= created_at + ttl_sec` (not expired), and `snapshot_at > latest_snapshot_at`.
 - If the client also holds a fresh local organizer `STAGE_UPDATE` (`kind 0x02`, `< 15 min` old) for a stage zone, that organizer level wins locally on the map UI.
 
 ---
@@ -186,7 +187,13 @@ Online phones can fetch the latest signed snapshot directly without waiting for 
 1. **No server signing keys in repo:** Production/dev server signing keys live strictly in env/external files (never committed; `org_keys.json` carries public keys only).
 2. **Zero PII on uplink:** Uplink never transmits username, `user_id`, raw GPS coordinates, or peer MACs; anonymous per-install key cannot be correlated with paired chat identity.
 3. **Spoofing resistance:** `key_id = 0` is strictly rejected on `HEATMAP`; an attacker without a preloaded organizer/server private key cannot forge a heatmap broadcast.
-4. **Anti-manipulation:** Minimum 3 distinct signed installs + 60 s per-install rate limit + MAD outlier rejection prevent 1–2 colluding phones from spoofing a zone to `Packed`.
+4. **Anti-manipulation & Sybil resistance (§7.1):** Minimum 3 distinct signed installs + 60 s per-install rate limit + IP-prefix diversity & cap + MAD outlier rejection prevent 1–2 colluding phones or a single attacker generating free keys from spoofing a zone to `Packed`.
+
+### 7.1 Sybil Mitigations (Server & Deployment)
+Because anonymous per-install Ed25519 keys are free to generate, an attacker on one host could otherwise mint 3 keys and poison a zone. `HEAT-1` and `core/heatmap` mitigate this in layers:
+1. **Per-IP-prefix cap:** Cap active reporters to at most **`maxReportersPerPrefixPerZone = 2`** per IPv4 `/24` (or IPv6 `/48`) prefix per zone per 3-minute window (bucketed via an ephemeral in-memory salted hash; raw client IPs are never persisted or logged).
+2. **IP-prefix diversity:** Require reporters from at least **`minDistinctPrefixes = 2`** distinct IP prefixes before publishing a crowd level. Three fake installs submitting from the same `/24` prefix yield **`unknown` (`0x0F`)** (enforced in `core/heatmap/heatmap.mjs` and verified by vector `sybil_same_prefix_3_reporters_unknown`).
+3. **Platform device attestation (`TBD` — human lead decision before public deploy):** Enable **Apple App Attest** (iOS) and **Google Play Integrity** (Android) token verification on `POST /crowd` prior to public internet deployment so automated key farms cannot bypass cellular NAT diversity.
 
 ---
 
@@ -195,3 +202,4 @@ Online phones can fetch the latest signed snapshot directly without waiting for 
 1. **Server hosting:** Where `HEAT-1` (`server/heatmap/`) will be deployed for the live festival (kept local-only and OFF by default in `HEAT-2`/`HEAT-3` mocks until deployed).
 2. **Default value of `"Share crowd data"` toggle:** Proposal = **OFF (explicit opt-in)** in Settings with plain-language explanation ("Shares only an anonymous crowd level for your festival zone when online — never your name or exact location").
 3. **Zone granularity:** Proposal = **32 fixed zones** (2 stages + arena bowls + pavilions + bars/food + promenades + facilities + entrances/exits + camping/beach/parking in `fixtures/map/heat_zones.json`). Can be adjusted up to 64 zones without changing the wire format.
+4. **Device attestation before public deploy:** Enable **App Attest** (iOS) + **Play Integrity** (Android) on `POST /crowd` before exposing the aggregator publicly.
