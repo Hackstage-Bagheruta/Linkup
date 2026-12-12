@@ -40,6 +40,7 @@ final class FindWarmthVectorTests: XCTestCase {
         XCTAssertEqual(num(c["trendMinSpanSec"]), FindWarmth.trendMinSpanSec)
         XCTAssertEqual(num(c["trendMinDeltaDb"]), FindWarmth.trendMinDeltaDb)
         XCTAssertEqual(num(c["trendKeepSec"]), FindWarmth.trendKeepSec)
+        XCTAssertEqual(num(c["trendWarmupSec"]), FindWarmth.trendWarmupSec)
         XCTAssertEqual(c["levels"] as? [String], FindWarmth.Level.allCases.map(\.name))
     }
 
@@ -121,7 +122,7 @@ final class FindWarmthVectorTests: XCTestCase {
             let input = try XCTUnwrap(step["input"] as? [String: Any])
             let out = tracker.step(now: num(input["now"]) ?? .nan, distanceM: num(input["distanceM"]), rssi: num(input["rssi"]))
             XCTAssertEqual(out.level, .veryHot)
-            XCTAssertNotEqual(out.trend, .farther)
+            XCTAssertNil(out.trend) // 6 s warm-up hides the Kalman convergence; no false arrow afterwards
             steps += 1
         }
         XCTAssertGreaterThan(steps, 100)
