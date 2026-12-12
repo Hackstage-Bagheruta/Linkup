@@ -100,7 +100,7 @@ function noiseAt1p5m() {
   }
   return runSequence(
     'noise_pm4db_at_1p5m',
-    'Phone at 1.5 m, raw RSSI ±4 dB at 4 Hz through CAL-2 (tx -56 dBm): stays Very hot for all 121 steps. The only trend arrow is "closer" at t+4..t+6 s while the CAL-2 Kalman converges from its first sample (-62.6 to -58 dBm); the old ±1 dB/3 s model said "Colder" on the steps counted in regression.',
+    'Phone at 1.5 m, raw RSSI ±4 dB at 4 Hz through CAL-2 (tx -56 dBm): stays Very hot for all 121 steps and shows no trend arrow (the 6 s warm-up hides the CAL-2 Kalman convergence from -62.6 to -58 dBm); the old ±1 dB/3 s model said "Colder" on the steps counted in regression.',
     inputs,
     { regression: { old_rssiTrend_colder_steps: oldColder, steps: inputs.length } },
   );
@@ -169,12 +169,16 @@ function gaps() {
 /** Approaching from 30 m: Kalman RSSI rises ≥ 3 dB over ≥ 4 s → 'closer' arrow only. */
 function trendApproach() {
   const inputs = [];
-  for (let i = 0; i <= 16; i += 1) {
+  for (let i = 0; i <= 40; i += 1) {
     const t = 6000 + i * 0.5;
-    const d = 30 - i * 0.75;
+    const d = 30 - i * 0.675;
     inputs.push({ t, d, rssi: rssiAt(d) });
   }
-  return runSequence('trend_closer_secondary', 'Walking 30→18 m: Cool then Warm, trend "closer" once Δ ≥ 3 dB over ≥ 4 s.', inputs);
+  return runSequence(
+    'trend_closer_secondary',
+    'Walking 30→3 m over 20 s (1.35 m/s): Cool, Warm, Hot; no arrow during the 6 s warm-up, then "closer" while Δ ≥ 3 dB over ≥ 4 s.',
+    inputs,
+  );
 }
 
 function buildVectors() {

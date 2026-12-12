@@ -13,6 +13,8 @@
 //     keeps the previous level.
 //  5. Trend is only a secondary arrow: 'closer' / 'farther' when the Kalman RSSI changed by >= 3 dB between
 //     the newest sample and the newest sample at least 4 s older; otherwise null. Never the main state.
+//     No arrow during the first 6 s (inclusive) of a Find session (the CAL-2 Kalman converges from its first sample and
+//     would show a false 'closer').
 //  6. `changed` is true when the level differs from the previous non-null level (one haptic per change).
 
 export const FIND_WARMTH = Object.freeze({
@@ -24,6 +26,8 @@ export const FIND_WARMTH = Object.freeze({
   medianWindowSec: 2,
   trendMinSpanSec: 4,
   trendMinDeltaDb: 3,
+  /** No trend arrow until this long after the first step of a Find session (Kalman warm-up). */
+  trendWarmupSec: 6,
   /** RSSI samples older than this are pruned by findWarmthStep. */
   trendKeepSec: 10,
 });
@@ -109,13 +113,13 @@ export function findDistanceM({ uwbM = null, gpsDistanceM = null, gpsHaloM = nul
 
 /** Empty tracker state. */
 export function newWarmthState() {
-  return { samples: [], rssi: [], level: null };
+  return { samples: [], rssi: [], level: null, startedAt: null };
 }
 
 /**
  * One step: adds the distance (and optional Kalman RSSI) sample at `now`, returns the new state and output.
  * Samples outside the median window / trend keep window are pruned. Does not mutate `state`.
- * @param {{samples:Array, rssi:Array, level:number|null}} state
+ * @param {{samples:Array, rssi:Array, level:number|null, startedAt:number|null}} state
  * @param {{now:number, distanceM?:number|null, rssi?:number|null}} input
  */
 export function findWarmthStep(state, { now, distanceM = null, rssi = null }) {
@@ -126,12 +130,14 @@ export function findWarmthStep(state, { now, distanceM = null, rssi = null }) {
   const medianM = medianDistanceM(samples, now);
   const level = warmthLevel(medianM ?? NaN, state.level);
   const changed = state.level != null && level != null && level !== state.level;
+  const startedAt = state.startedAt ?? now;
+  const warmedUp = now - startedAt > FIND_WARMTH.trendWarmupSec;
   return {
-    state: { samples, rssi: rssiSamples, level },
+    state: { samples, rssi: rssiSamples, level, startedAt },
     level,
     levelName: level == null ? null : FIND_WARMTH.levels[level],
     medianM,
-    trend: warmthTrend(rssiSamples),
+    trend: warmedUp ? warmthTrend(rssiSamples) : null,
     changed,
   };
 }
