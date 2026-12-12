@@ -63,7 +63,10 @@ import org.linkup.app.ble.MessageDeliveryStatus
 import org.linkup.app.ble.MessageStatusMachine
 import org.linkup.app.ble.NotificationPolicy
 import org.linkup.app.ble.PeerSnapshot
+import org.linkup.app.ble.Radar6FindBridge
+import org.linkup.app.ble.Radar6ListEntry
 import org.linkup.app.ble.StageCardState
+import org.linkup.app.ble.canvasPoints
 import org.linkup.app.debug.DeveloperTools
 import org.linkup.app.map.FestivalMapView
 import org.linkup.app.map.MapPalette
@@ -74,6 +77,7 @@ import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.HeatmapSyncSettings
 import org.linkup.app.protocol.PairingPromptState
 import org.linkup.app.protocol.Radar3
+import org.linkup.app.protocol.Radar6FindController
 import org.linkup.app.protocol.ReportCategory
 import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStatus
@@ -81,6 +85,7 @@ import org.linkup.app.protocol.UsernameValidationResult
 import org.linkup.app.protocol.UsernameValidator
 import org.linkup.app.signal.CompassAccuracy
 import org.linkup.app.signal.FusedCrowdLevel
+import org.linkup.app.signal.RadarHeading
 import org.linkup.app.ui.AnnouncementsNavController
 import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.ConversationNavController
@@ -95,6 +100,7 @@ import org.linkup.app.ui.PoiMeetingTarget
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
 import org.linkup.app.ui.RadarCanvasView
+import org.linkup.app.ui.Radar6FindOverlay
 import org.linkup.app.ui.ReleaseWording
 import org.linkup.app.ui.theme.CrowdScale
 import org.linkup.app.ui.theme.LinkUpTheme
@@ -198,6 +204,11 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var nearbyHeaderTitle: TextView
     private lateinit var nearbyHeadingLabel: TextView
     private lateinit var radarPeersContainer: LinearLayout
+
+    // RADAR-6 Phase 2 UI: bridge-driven radar/Find. Null bridge = unchanged RADAR-3/RSSI path.
+    private var radar6FindOverlay: Radar6FindOverlay? = null
+    private var radar6FindPeerId: String? = null
+    private var radar6FindPeerName: String? = null
 
     // Tab 1: Conversations
     private lateinit var notificationsOffBanner: LinearLayout
@@ -1459,11 +1470,142 @@ class MainActivity : Activity(), LinkUpUiListener {
         val svc = bleService ?: return
         val pairedLive = svc.peerRegistry.snapshots().filter { it.isPaired }
         syncLocationUiState(svc)
-        radarCanvas.updateRadar(currentHeadingDeg, withRadarPlots(pairedLive), currentHeadingAccuracy, radarHeadingUp)
+        val radar6Bridge = svc as? Radar6FindBridge
+        if (radar6Bridge != null) {
+            renderRadar6Radar(radar6Bridge)
+        } else {
+            radarCanvas.updateRadar(currentHeadingDeg, withRadarPlots(pairedLive), currentHeadingAccuracy, radarHeadingUp)
+        }
         val degInt = currentHeadingDeg.roundToInt()
         val card = cardinalDirection(currentHeadingDeg)
         compassChipView.text = "\u27A4 $card"
         nearbyHeadingLabel.text = "$degInt\u00B0 $card"
+        updateRadar6FindOverlay()
+    }
+
+    /**
+     * RADAR-6 r6 radar from the bridge: every GPS friend is a point + halo, no-GPS friends are a
+     * compact tappable list under the scope. Called only when the service implements
+     * [Radar6FindBridge]; otherwise the old `updateRadar` path above is untouched.
+     */
+    private fun renderRadar6Radar(bridge: Radar6FindBridge) {
+        val data = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
+        if (data == null) {
+            radarCanvas.updateRadar(currentHeadingDeg, emptyList(), currentHeadingAccuracy, radarHeadingUp)
+            renderRadar6NoDirection(emptyList())
+            return
+        }
+        radarCanvas.updateRadar6(
+            headingDeg = currentHeadingDeg,
+            points = data.canvasPoints(),
+            listCount = data.nearbyNoDirection.size,
+            rangeM = data.rangeM,
+            headingUp = radarHeadingUp,
+            names = data.points.associate { it.peerIdHex to it.name },
+        )
+        renderRadar6NoDirection(data.nearbyNoDirection)
+    }
+
+    /** Compact "Nearby, no direction" list under the r6 radar; rows open the same friend card. */
+    private fun renderRadar6NoDirection(entries: List<Radar6ListEntry>) {
+        radarPeersContainer.removeAllViews()
+        if (entries.isEmpty()) return
+        radarPeersContainer.addView(sectionLabel("Nearby, no direction (${entries.size})"))
+        for (entry in entries) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(surface, 14)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(8) }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { showRadar6Card(entry.peerIdHex) }
+            }
+            val leftCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            leftCol.addView(TextView(this).apply {
+                text = entry.name.ifBlank { "Friend" }
+                setTextColor(violet)
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+            })
+            leftCol.addView(TextView(this).apply {
+                text = entry.label
+                setTextColor(secondary)
+                textSize = 11f
+                setPadding(0, dp(3), 0, 0)
+            })
+            row.addView(leftCol)
+            radarPeersContainer.addView(row)
+        }
+    }
+
+    /** Friend card for an r6 point or no-direction row: name, distance, age, precision, Find/Close. */
+    private fun showRadar6Card(peerIdHex: String) {
+        val bridge = bleService as? Radar6FindBridge ?: return
+        val data = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
+        val point = data?.points?.firstOrNull { it.peerIdHex == peerIdHex }
+        val listEntry = data?.nearbyNoDirection?.firstOrNull { it.peerIdHex == peerIdHex }
+        val name = point?.name?.takeIf { it.isNotBlank() }
+            ?: listEntry?.name?.takeIf { it.isNotBlank() }
+            ?: "Friend"
+        val snapshot = bridge.radar6FindSnapshot()?.takeIf { it.peerIdHex == peerIdHex }
+        val distance = point?.let {
+            it.label + if (it.clamped) " (beyond the current range)" else ""
+        } ?: listEntry?.label ?: "Nearby, no direction"
+        val precision = point?.let { "\u00B1${it.haloM.roundToInt()} m \u00B7 ${it.labelKind}" }
+            ?: "No GPS fix yet"
+        val age = snapshot?.ageSec?.let { "$it s ago" } ?: "just now"
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle(name)
+            .setMessage("$distance\nUpdated $age \u00B7 $precision")
+            .setPositiveButton("Find") { _, _ -> startRadar6Find(peerIdHex, name) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun startRadar6Find(peerIdHex: String, name: String) {
+        val bridge = bleService as? Radar6FindBridge ?: return
+        val peerId = runCatching { Bytes8.fromHex(peerIdHex) }.getOrNull() ?: return
+        bridge.startRadar6Find(peerId)
+        radar6FindPeerId = peerIdHex
+        radar6FindPeerName = name
+        radar6FindOverlay?.show(name)
+        updateRadar6FindOverlay()
+    }
+
+    private fun stopRadar6Find() {
+        (bleService as? Radar6FindBridge)?.stopRadar6Find()
+        radar6FindPeerId = null
+        radar6FindPeerName = null
+        radar6FindOverlay?.hide()
+    }
+
+    /** Pushes the service's Find snapshot into the overlay on the existing 1 s render cadence. */
+    private fun updateRadar6FindOverlay() {
+        val overlay = radar6FindOverlay ?: return
+        val peerIdHex = radar6FindPeerId ?: return
+        val bridge = bleService as? Radar6FindBridge ?: return
+        val snapshot = bridge.radar6FindSnapshot()?.takeIf { it.peerIdHex == peerIdHex }
+        val point = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
+            ?.points?.firstOrNull { it.peerIdHex == peerIdHex }
+        val relativeBearingDeg = point?.let {
+            RadarHeading.relativeBearingDeg(it.bearingDeg, currentHeadingDeg, radarHeadingUp)
+        }
+        overlay.update(
+            relativeBearingDeg = relativeBearingDeg,
+            distanceM = snapshot?.distanceM ?: point?.distanceM,
+            ageSec = snapshot?.ageSec,
+            accuracyM = snapshot?.accuracyM ?: point?.haloM,
+            label = snapshot?.label ?: point?.label,
+            warmerColder = snapshot?.warmerColder ?: Radar6FindController.WarmerColder.NONE,
+        )
     }
 
     /**
@@ -1628,14 +1770,20 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         // Tab 0: Radar (RADAR-4: only paired friends; unpaired LinkUp phones are not shown here).
         syncLocationUiState(svc)
-        radarCanvas.updateRadar(currentHeadingDeg, withRadarPlots(pairedLive), currentHeadingAccuracy, radarHeadingUp)
+        val radar6Bridge = svc as? Radar6FindBridge
+        if (radar6Bridge != null) {
+            renderRadar6Radar(radar6Bridge)
+        } else {
+            radarCanvas.updateRadar(currentHeadingDeg, withRadarPlots(pairedLive), currentHeadingAccuracy, radarHeadingUp)
+            renderRadarPeers(pairedLive, emptyList())
+        }
         maybeShowLocationSharingPrompt(svc, pairedLive)
         val degInt = currentHeadingDeg.roundToInt()
         val card = cardinalDirection(currentHeadingDeg)
         compassChipView.text = "\u27A4 $card"
         nearbyHeadingLabel.text = "$degInt\u00B0 $card"
         nearbyHeaderTitle.text = ReleaseWording.friendsNearbyHeader(pairedLive.size)
-        renderRadarPeers(pairedLive, emptyList())
+        updateRadar6FindOverlay()
 
         // Tab 1: Messages
         renderMessagesTab(svc, pairedLive)
@@ -2484,8 +2632,17 @@ class MainActivity : Activity(), LinkUpUiListener {
             background = LinkUpTheme.glassCard(this@MainActivity)
             isClickable = true
             onPeerTap = { peer -> openConversationPage(peer.userId, peer.displayName) }
+            // RADAR-6 r6: trait/point taps open the friend card (Find lives behind the bridge).
+            onR6PointTap = { peerIdHex -> showRadar6Card(peerIdHex) }
         }
         addView(radarCanvas)
+
+        // RADAR-6 §Find overlay; hidden until a bridge session starts. It sits under the radar
+        // card so it never covers the heading toggle or the no-direction list.
+        radar6FindOverlay = Radar6FindOverlay(this@MainActivity).apply {
+            onExit = { stopRadar6Find() }
+        }
+        addView(radar6FindOverlay)
 
         // Nearby Peers section header
         val peersHeader = LinearLayout(this@MainActivity).apply {

@@ -19,7 +19,7 @@ import kotlin.math.min
  */
 class Radar6FindView(context: Context) : View(context) {
 
-    enum class WarmerColder { WARMER, COLDER, STEADY }
+    enum class WarmerColder { WARMER, COLDER, STEADY, ARRIVED }
 
     private var bearingDeg: Double? = null
     private var distanceM: Double? = null
@@ -139,6 +139,7 @@ class Radar6FindView(context: Context) : View(context) {
             WarmerColder.WARMER -> "Warmer \u00B7 getting closer" to accent
             WarmerColder.COLDER -> "Colder \u00B7 moving away" to alert
             WarmerColder.STEADY -> "Steady \u00B7 keep walking" to secondary
+            WarmerColder.ARRIVED -> "You're here \u00B7 look around" to accent
             null -> null
         }
         if (hint != null) {
