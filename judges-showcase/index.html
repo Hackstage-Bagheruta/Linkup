@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="See how LinkUp helps friends reconnect at festivals when mobile service drops.">
+  <title>LinkUp · Stay together off the grid</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a class="wordmark" href="#main"><span aria-hidden="true">●</span> LinkUp</a>
+    <nav aria-label="Page sections"><a href="#how">How it works</a><a href="#demo">Judge checklist</a></nav>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="headline">
+      <div>
+        <p class="eyebrow">Built for crowded festivals</p>
+        <h1 id="headline">Find your friends.<br><em>Even off the grid.</em></h1>
+        <p class="intro">You leave for food. The main stage fills up. Your messages stop going through. LinkUp helps you reconnect using Bluetooth, even when mobile data and Wi-Fi are unavailable.</p>
+        <a class="button" href="#demo">See what to try <span aria-hidden="true">↓</span></a>
+      </div>
+      <figure class="hero-shot">
+        <img src="../docs/ui-ref/ios/radar.png" alt="LinkUp Radar screen with concentric proximity rings and a list of nearby devices">
+        <figcaption>Radar · physical iPhone capture</figcaption>
+      </figure>
+    </section>
+
+    <section id="how" class="band">
+      <div class="wrap section">
+        <p class="eyebrow">From split up to back together</p>
+        <h2>Three steps to meet up</h2>
+        <ol class="flow">
+          <li><h3>Pair in person</h3><p>Open LinkUp together and scan each other’s QR codes to add each other as friends.</p></li>
+          <li><h3>Send a message</h3><p>Open your friend’s conversation. Keep LinkUp open and Bluetooth on. A nearby phone running LinkUp can help carry a message between you.</p></li>
+          <li><h3>Choose a meeting spot</h3><p>Pick a known place on the festival map. Send a meeting message your friend can open on their map.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="wrap section" aria-labelledby="nearby-title">
+      <div class="split">
+        <div>
+          <h2 id="nearby-title">What can I see nearby?</h2>
+          <dl>
+            <dt>How close a friend might be</dt>
+            <dd>Radar gives an approximate sense of proximity from Bluetooth. Bodies and obstacles can affect the reading.</dd>
+            <dt>How busy it is around you</dt>
+            <dd>LinkUp estimates local crowd size from devices it can detect. It shows a rough range when there is enough data.</dd>
+            <dt>Where to meet</dt>
+            <dd>The bundled festival map opens offline. A meeting message points to a named location on the map.</dd>
+          </dl>
+        </div>
+        <figure>
+          <img loading="lazy" src="../docs/ui-ref/ios/messages_compose.png" alt="LinkUp’s messaging screen on iPhone">
+          <figcaption>Conversation · physical iPhone capture</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="demo" class="band">
+      <div class="wrap section">
+        <p class="eyebrow">Judge checklist</p>
+        <h2>Try it with the network off</h2>
+        <ul class="checklist">
+          <li>Put two demo phones in Airplane Mode, turn Bluetooth back on, and keep LinkUp open.</li>
+          <li>Scan each other’s QR codes. Send a short message and look for it on the receiving phone.</li>
+          <li>Walk closer and watch the approximate proximity change. A crowd estimate may need more devices.</li>
+          <li>Select a place on the festival map and send a meeting message. Open its map preview on the other phone.</li>
+        </ul>
+        <p class="note"><strong>Research and future ideas.</strong> Precision ranging with UWB, ultrasound, and cloud services are outside the demonstrated app.</p>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap footer"><strong>LinkUp</strong><span>Festival friends, messages, and meeting points.</span></footer>
+</body>
+</html>
