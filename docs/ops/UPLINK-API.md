@@ -273,7 +273,7 @@ Every error is `{"error":"<reason>"}` with an HTTP status. Nothing else is retur
 
 | Status | Endpoint | `error` values | Cause |
 |---|---|---|---|
-| `400` | `POST /crowd`, `POST /organizer` | `empty_body`, `invalid_json`, `body_too_large`→connection reset (§3) | body layer |
+| `400` | `POST /crowd`, `POST /organizer` | `empty_body`, `invalid_json` | body layer (an **oversized** body is not an error code: the server closes the connection, §3) |
 | `400` | `POST /crowd` | `invalid_zone`, `invalid_level`, `invalid_bucket`, `invalid_window_end`, `window_out_of_range`, `invalid_pubkey`, `invalid_signature`, `src_id_reserved`, `bad_signature` | uplink verification (`core/heatmap/heatmap.mjs`) |
 | `400` | `POST /organizer` | `invalid_zone`, `invalid_level` | override validation |
 | `400` | `PUT /loc/{mailbox}` | `body_type`, `body_keys`, `version`, `mid`, `ts`, `nonce`, `ciphertext`, `ts_out_of_range` | mailbox body validation |
