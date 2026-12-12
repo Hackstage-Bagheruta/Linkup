@@ -407,7 +407,11 @@ public final class LinkUpBLEManager: NSObject,
     public func relayTransportCountersSnapshot() -> RelayTransportCounters {
         bleQueue.sync {
             var counters = transportCounters
-            counters.density = linkUpDensity
+            // Count from the 60 s window now, so relay_stats stays fresh even when no advert arrives.
+            let now = Date()
+            counters.density = linkUpLastSeenByPeripheralId.values.filter {
+                now.timeIntervalSince($0) <= Self.densityWindowSeconds
+            }.count
             return counters
         }
     }
