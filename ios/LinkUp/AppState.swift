@@ -1252,7 +1252,8 @@ final class AppState: ObservableObject {
             lastCrowdUplinkAt = t
             _ = try? await heatmapSync.postCrowd(uplink)
         }
-        if let last = lastHeatmapFetchAt, t < last + UInt64(HeatConstants.reemitSec) { return }
+        // Symmetric window: a clock set back by more than the re-emit period must not block GET until it catches up.
+        if let last = lastHeatmapFetchAt, (t > last ? t - last : last - t) < UInt64(HeatConstants.reemitSec) { return }
         lastHeatmapFetchAt = t
         guard let response = try? await heatmapSync.fetchHeatmap(), let raw = response.frameData else { return }
         if case .applied = applyHeatmapFrame(raw, nowSec: t), let frame = try? LinkUpFrame.decode(raw) {
