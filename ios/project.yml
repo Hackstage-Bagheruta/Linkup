@@ -47,18 +47,26 @@ targets:
       - package: MapLibre
         product: MapLibre
     postBuildScripts:
-      - name: Bundle MAP-v1 GeoJSON
+      - name: Bundle MAP-v1 GeoJSON & Satellite
         basedOnDependencyAnalysis: false
         script: |
           set -e
           SRC_NIBIRU="${SRCROOT}/../fixtures/map/nibiru.geojson"
           SRC_SAMPLE="${SRCROOT}/LinkUp/Resources/sample-map-v1.geojson"
+          SRC_SAT_IMG="${SRCROOT}/../fixtures/map/satellite/nibiru_sentinel2.jpg"
+          SRC_SAT_META="${SRCROOT}/../fixtures/map/satellite/nibiru_sentinel2.json"
           DST_DIR="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
           mkdir -p "${DST_DIR}"
           if [ -f "${SRC_NIBIRU}" ]; then
             cp -f "${SRC_NIBIRU}" "${DST_DIR}/nibiru.geojson"
           elif [ -f "${SRC_SAMPLE}" ]; then
             cp -f "${SRC_SAMPLE}" "${DST_DIR}/sample-map-v1.geojson"
+          fi
+          if [ -f "${SRC_SAT_IMG}" ]; then
+            cp -f "${SRC_SAT_IMG}" "${DST_DIR}/nibiru_sentinel2.jpg"
+          fi
+          if [ -f "${SRC_SAT_META}" ]; then
+            cp -f "${SRC_SAT_META}" "${DST_DIR}/nibiru_sentinel2.json"
           fi
 
   LinkUpWidget:
