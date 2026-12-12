@@ -112,7 +112,7 @@ final class AppState: ObservableObject {
         static let scannedOrgKeys = "linkup.scannedOrgKeys.v1"
     }
 
-    init(userDefaults: UserDefaults = .standard) {
+    init(userDefaults: UserDefaults = .standard, dedupStorageURL: URL? = nil) {
         self.userDefaults = userDefaults
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         let storedName = Self.loadOrCreateDisplayName(from: userDefaults)
@@ -125,7 +125,23 @@ final class AppState: ObservableObject {
         let loadedKeyStore = OrganizerKeyStore.loadBundled()
         Self.restoreScannedOrganizerKeys(into: loadedKeyStore, from: userDefaults)
         self.keyStore = loadedKeyStore
-        self.relayEngine = RelayEngine(ownUserId: storedUserId, keyStore: loadedKeyStore, eventLogger: logger)
+
+        let resolvedDedupURL: URL?
+        if let dedupStorageURL {
+            resolvedDedupURL = dedupStorageURL
+        } else if userDefaults === UserDefaults.standard {
+            resolvedDedupURL = Self.defaultDedupStorageURL()
+        } else {
+            resolvedDedupURL = nil
+        }
+
+        self.relayEngine = RelayEngine(
+            ownUserId: storedUserId,
+            keyStore: loadedKeyStore,
+            eventLogger: logger,
+            dedupStorageURL: resolvedDedupURL,
+            initialNow: UInt64(Date().timeIntervalSince1970)
+        )
         let localIdentity = (try? PeerIdentity(userId: storedUserId, displayName: storedName))
             ?? (try! PeerIdentity(userId: storedUserId, displayName: "FestivalGoer"))
         self.bleManager = LinkUpBLEManager(localIdentity: localIdentity, eventLogger: logger)
@@ -590,6 +606,17 @@ final class AppState: ObservableObject {
     }
 
     // MARK: - Persistence Helpers
+
+    private static func defaultDedupStorageURL() -> URL? {
+        let fm = FileManager.default
+        guard let baseDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return baseDir
+            .appendingPathComponent("LinkUp", isDirectory: true)
+            .appendingPathComponent("dedup-seen-set.json")
+    }
 
     private static func loadOrCreateUserId(from defaults: UserDefaults) -> Data {
         if let saved = defaults.data(forKey: DefaultsKey.userId),
