@@ -393,7 +393,9 @@ export const RADAR6 = Object.freeze({
 /**
  * Smooths a fix history into one weighted position (r6 §3).
  * `fixes` = [{lat, lon, accuracyM, at}] with `at` in local seconds; only the last 10 s are used.
- * Weight = 1/acc^2. A jump > 3 × the incoming accuracy resets the history (the friend is moving).
+ * Weight = 1/acc^2. A jump > 3 × the incoming accuracy, measured against the PREVIOUS ACCEPTED fix
+ * (not the running mean), resets the history (the friend is moving); fixes discarded by a reset do not
+ * count towards `samples`.
  * The 10 s window applies to the HISTORY: the newest fix always counts while it is within `maxAgeSec`
  * (45 s for a BLE peer, 60 s for NET, 10 s for our own fix), so a 30 s proximity-cadence fix never
  * flickers into the no-GPS list.
@@ -421,15 +423,17 @@ export function smoothFixes(fixes, nowSec, opts = {}) {
   let sumW = 0;
   let sumLat = 0;
   let sumLon = 0;
+  let samples = 0;
   let reset = false;
-  let current = null;
+  let anchor = null; // previous ACCEPTED fix, not the running weighted mean
   for (const f of recent) {
-    if (current) {
-      const jump = haversineMeters(current.lat, current.lon, f.lat, f.lon);
+    if (anchor) {
+      const jump = haversineMeters(anchor.lat, anchor.lon, f.lat, f.lon);
       if (jump > RADAR6.resetJumpFactor * f.accuracyM) {
         sumW = 0;
         sumLat = 0;
         sumLon = 0;
+        samples = 0;
         reset = true;
       }
     }
@@ -437,17 +441,18 @@ export function smoothFixes(fixes, nowSec, opts = {}) {
     sumW += w;
     sumLat += w * f.lat;
     sumLon += w * f.lon;
-    current = { lat: sumLat / sumW, lon: sumLon / sumW };
+    samples += 1;
+    anchor = f;
   }
-  if (!current || !(sumW > 0)) return null;
+  if (!(sumW > 0)) return null;
   // GPS errors over 10 s are strongly correlated, so 1/sqrt(sumW) is overconfident: keep the newest
   // fix's accuracy as the systematic-error floor (5 × 10 m stays 10 m, not 4.5 m).
   const accuracyM = Math.max(1 / Math.sqrt(sumW), recent[recent.length - 1].accuracyM);
   return {
-    lat: current.lat,
-    lon: current.lon,
+    lat: sumLat / sumW,
+    lon: sumLon / sumW,
     accuracyM,
-    samples: recent.length,
+    samples,
     reset,
   };
 }
@@ -459,6 +464,16 @@ export function pickRangeM(closestDistanceM) {
     if (closestDistanceM <= r) return r;
   }
   return RADAR6.rangesM[RADAR6.rangesM.length - 1];
+}
+
+/** Newest usable `at` in a fix history, or null when the history has no timestamped fix. */
+function newestFixAt(history) {
+  if (!Array.isArray(history)) return null;
+  let newest = null;
+  for (const f of history) {
+    if (f && Number.isFinite(f.at) && (newest == null || f.at > newest)) newest = f.at;
+  }
+  return newest;
 }
 
 function r6Label(distance, halo) {
@@ -474,7 +489,8 @@ function r6Label(distance, halo) {
  * @param {object} s
  * @param {number} s.now local seconds
  * @param {{lat,lon,accuracyM,age}|null} s.own current own fix (age ≤ 10 s, else no GPS)
- * @param {{lat,lon,accuracyM,rxAt}|null} s.peer current peer fix (caller enforces 45 s BLE / 60 s NET)
+ * @param {{lat,lon,accuracyM,rxAt?}|null} s.peer current peer fix; `rxAt` missing falls back to the newest
+ *   `peerHistory.at` and is rejected if that is missing too (caller enforces 45 s BLE / 60 s NET)
  * @param {Array} [s.ownHistory] [{lat,lon,accuracyM,at}]
  * @param {Array} [s.peerHistory] [{lat,lon,accuracyM,at}]
  * @param {number|null} [s.rssiDistanceM] fallback distance for the no-GPS list
@@ -488,7 +504,11 @@ export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssi
   const ownOk = own && Number.isFinite(own.lat) && Number.isFinite(own.lon) &&
     Number.isFinite(own.accuracyM) && own.accuracyM > 0 && Number.isFinite(own.age) &&
     own.age >= 0 && own.age <= RADAR3.ownFixMaxAgeSec;
-  const peerAt = peer ? (Number.isFinite(peer.rxAt) ? peer.rxAt : now) : null;
+  // A peer fix with no rxAt must still AGE: use the newest history stamp, else reject the fix. Falling
+  // back to `now` would keep a timestamp-less fix on the radar for ever.
+  const peerAt = peer
+    ? (Number.isFinite(peer.rxAt) ? peer.rxAt : newestFixAt(peerHistory))
+    : null;
   const peerOk = peer && Number.isFinite(peer.lat) && Number.isFinite(peer.lon) &&
     Number.isFinite(peer.accuracyM) && peer.accuracyM > 0 &&
     peerAt != null && now - peerAt >= -RADAR6.smoothWindowSec && now - peerAt <= peerMaxAgeSec;
