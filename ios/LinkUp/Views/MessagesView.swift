@@ -869,9 +869,15 @@ struct QRPairingSheet: View {
                             let result = appState.handleURIString(uriInput)
                             switch result {
                             case .success(let message):
-                                feedbackMessage = message
-                                isFeedbackError = false
-                                uriInput = ""
+                                if appState.pendingOrganizerKeyImport != nil {
+                                    // AUDIT-2 (e9d18722): the confirmation alert takes over.
+                                    feedbackMessage = nil
+                                    isFeedbackError = false
+                                } else {
+                                    feedbackMessage = message
+                                    isFeedbackError = false
+                                    uriInput = ""
+                                }
                             case .failure:
                                 feedbackMessage = appState.errorMessage
                                     ?? "That link didn't work. Ask your friend to show their LinkUp code again."
@@ -911,6 +917,15 @@ struct QRPairingSheet: View {
                 QRScannerView()
                     .environmentObject(appState)
             }
+            // AUDIT-2 (e9d18722): organizer keys pasted here also need a confirmation first.
+            .organizerKeyImportConfirmation(
+                appState: appState,
+                onConfirmed: { message in
+                    feedbackMessage = message
+                    isFeedbackError = false
+                    uriInput = ""
+                }
+            )
         }
     }
 

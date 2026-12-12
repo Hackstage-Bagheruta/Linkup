@@ -136,6 +136,8 @@ enum QRScanSuccess: Equatable, Sendable {
     case pairedFriend(PairedFriend)
     case pairingRequested(peerDisplayName: String)
     case addedOrganizerKey(keyId: UInt8, label: String)
+    /// AUDIT-2 (e9d18722): scanned organizer key staged until the attendee confirms it.
+    case organizerKeyNeedsConfirmation(label: String)
 
     var message: String {
         switch self {
@@ -146,6 +148,8 @@ enum QRScanSuccess: Equatable, Sendable {
         case let .addedOrganizerKey(_, label):
             // 30f6662a: no key number on release screens.
             return "Added organizer: \(label)."
+        case let .organizerKeyNeedsConfirmation(label):
+            return "Confirm organizer \(label) before it is added."
         }
     }
 }
@@ -258,6 +262,10 @@ final class AppState: ObservableObject {
 
     // Organizer Broadcasts & Stages
     @Published var organizerAlerts: [OrganizerBroadcast] = []
+
+    /// AUDIT-2 (e9d18722): organizer key scanned from a QR code, waiting for the attendee's
+    /// confirmation (label + fingerprint). Nothing is stored while this is set.
+    @Published var pendingOrganizerKeyImport: PendingOrganizerKeyImport?
     @Published var stages: [StageUpdateRecord] = []
     @Published var stagesNavigationPath: [StagesDestination] = []
     /// VENUE-HALO: multi-venue catalog & active venue selection (manual override or GPS auto-select).
@@ -2734,12 +2742,27 @@ final class AppState: ObservableObject {
                 return .success(success)
 
             case let .organizer(keyId, publicKey, label):
-                let orgKey = try OrganizerKey(keyId: keyId, publicKey: publicKey, label: label)
-                try keyStore.addKey(orgKey)
-                persistScannedOrganizerKey(orgKey)
-                let success = QRScanSuccess.addedOrganizerKey(keyId: keyId, label: label)
-                statusBanner = success.message
-                return .success(success)
+                // AUDIT-2 (e9d18722): a QR code alone must never add or replace a trusted organizer.
+                switch OrganizerKeyImportPlanner.decide(
+                    keyId: keyId,
+                    publicKey: publicKey,
+                    label: label,
+                    store: keyStore
+                ) {
+                case let .needsConfirmation(pending):
+                    pendingOrganizerKeyImport = pending
+                    let success = QRScanSuccess.organizerKeyNeedsConfirmation(label: pending.label)
+                    statusBanner = success.message
+                    return .success(success)
+                case let .alreadyImported(existingLabel):
+                    let success = QRScanSuccess.addedOrganizerKey(keyId: keyId, label: existingLabel)
+                    statusBanner = success.message
+                    return .success(success)
+                case .storeFull:
+                    let message = "Too many organizers saved on this phone."
+                    errorMessage = message
+                    return .failure(QRScanError(message: message))
+                }
             }
         } catch {
             let message = Self.describeQRError(error)
@@ -2896,6 +2919,34 @@ final class AppState: ObservableObject {
         for key in savedKeys {
             try? keyStore.addKey(key)
         }
+    }
+
+    // MARK: - AUDIT-2: confirmed organizer key imports (e9d18722)
+
+    /// Stores the scanned organizer key after the attendee confirmed label + fingerprint.
+    /// Returns the message to show; also sets `statusBanner`/`errorMessage`.
+    @discardableResult
+    func confirmPendingOrganizerKeyImport() -> String {
+        guard let pending = pendingOrganizerKeyImport else { return "Nothing to add." }
+        pendingOrganizerKeyImport = nil
+        do {
+            let orgKey = try pending.makeKey()
+            try keyStore.addKey(orgKey)
+            persistScannedOrganizerKey(orgKey)
+            let message = "Added organizer: \(orgKey.label)."
+            statusBanner = message
+            return message
+        } catch {
+            let message = Self.describeQRError(error)
+            errorMessage = message
+            return message
+        }
+    }
+
+    /// Drops the scanned organizer key; nothing is stored or persisted.
+    func cancelPendingOrganizerKeyImport() {
+        pendingOrganizerKeyImport = nil
+        statusBanner = nil
     }
 
     private func persistScannedOrganizerKey(_ key: OrganizerKey) {
