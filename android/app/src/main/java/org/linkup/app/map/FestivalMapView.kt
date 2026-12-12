@@ -847,13 +847,7 @@ class FestivalMapView @JvmOverloads constructor(
                 PropertyFactory.iconImage(Expression.get("label_id")),
                 PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
                 PropertyFactory.iconOffset(arrayOf(0f, -18f)),
-                PropertyFactory.iconAllowOverlap(
-                    Expression.match(
-                        Expression.get("is_stage"),
-                        Expression.literal(false),
-                        Expression.stop(true, true),
-                    )
-                ),
+                PropertyFactory.iconAllowOverlap(MapStyleExpressions.stageLabelAllowOverlap()),
             )
         }
         style.addLayer(labelLayer)
@@ -889,13 +883,7 @@ class FestivalMapView @JvmOverloads constructor(
         style.addLayer(meetDot)
         val reportsDotLayer = CircleLayer(LAYER_REPORTS_DOT, SOURCE_REPORTS).apply {
             setProperties(
-                PropertyFactory.circleColor(
-                    Expression.match(
-                        Expression.get("escalated"),
-                        Expression.literal("#FF9F1C"),
-                        Expression.stop(true, "#FF453A"),
-                    )
-                ),
+                PropertyFactory.circleColor(MapStyleExpressions.reportsDotColor()),
                 PropertyFactory.circleRadius(13f),
                 PropertyFactory.circleStrokeColor("#FFFFFF"),
                 PropertyFactory.circleStrokeWidth(2f),
