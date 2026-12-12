@@ -85,4 +85,42 @@ object DestructiveConfirmDialog {
         }
         dialog.show()
     }
+
+    /**
+     * LOW-3 (edc5db89): Three-option confirmation dialog matching iOS parity:
+     * - "Remove and delete messages" (destructive red)
+     * - "Remove, keep messages"
+     * - "Cancel" (no-op)
+     */
+    fun showRemoveFriendConfirm(
+        context: Context,
+        themeResId: Int,
+        friendName: String,
+        onRemoveAndDeleteMessages: () -> Unit,
+        onRemoveKeepMessages: () -> Unit,
+        onCancel: (() -> Unit)? = null,
+    ) {
+        val dialog = AlertDialog.Builder(context, themeResId)
+            .setTitle("Remove $friendName?")
+            .setMessage(
+                "$friendName will be removed from paired friends and local pairing keys will be deleted. " +
+                    "You can re-add them by scanning their QR code.",
+            )
+            .setPositiveButton("Remove and delete messages") { _, _ ->
+                onRemoveAndDeleteMessages()
+            }
+            .setNeutralButton("Remove, keep messages") { _, _ ->
+                onRemoveKeepMessages()
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                onCancel?.invoke()
+            }
+            .create()
+        dialog.setOnShowListener {
+            val destructive = destructiveColor(context)
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.setTextColor(destructive)
+            dialog.getButton(DialogInterface.BUTTON_NEUTRAL)?.setTextColor(destructive)
+        }
+        dialog.show()
+    }
 }
