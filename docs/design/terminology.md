@@ -17,7 +17,7 @@ Rules:
 | Current (where) | Release wording | Notes |
 |---|---|---|
 | "Nearby Peers (N)" (radar list) | "Friends nearby (N)" / "Phones nearby (N)" | Friends vs. other LinkUp phones are listed separately; never "peer". |
-| "-67 dBm" (radar rows, both) | "Very close" / "Close" / "Nearby" / "Far" (+ "~3 m" approx.) | Map from the existing smoothed RSSI distance buckets. Raw dBm → Developer only. |
+| "-67 dBm" (radar rows, both) | "Very close" / "Close" / "Nearby" / "Far" (+ "About 3 m") | Map from the existing smoothed RSSI distance buckets. Raw dBm → Developer only. |
 | "Direct BLE · a1b2c3d4" (chat header) | "Connected directly" | Hex short id → Developer only. |
 | "✈ Airplane-Mode BLE Active" (header chip) | "Works offline · Bluetooth on" | Keep the airplane glyph; "BLE" → "Bluetooth". |
 | "⚠ BLE Paused · Tap to Start" | "⚠ Bluetooth paused · Tap to turn on" | |
@@ -32,10 +32,19 @@ Rules:
 | "Organizer Ed25519 seed (64 hex chars)" | "Organizer key" (masked) | Organizer compose stays key-gated; field label only. |
 | "Signed alert queued (Ed25519 Key #1)." | "Announcement sent." | Key number → Developer only. |
 | "Signed stage update queued for X." | "Stage update sent for X." | |
-| "~N HLL" / "Passive HLL: ~N" (stage cards) | "~N people around" | Algorithm name → Developer only. |
+| "~N HLL" / "Passive HLL: ~N" (stage cards) | "About N people around" | Algorithm name → Developer only. |
 | "Nm queue" | "~N min wait" | |
 | "Logs" toolbar button (Radar, both) | removed in release | Moves into Developer. |
-| "Org: X/4" + "HLL: N" (Android home-screen widget) | crowd word + "~N around" | `LinkUpAppWidgetProvider.kt`; same for the iOS widget. |
+| "Org: X/4" + "HLL: N" (Android home-screen widget) | crowd word + "About N people around" | `LinkUpAppWidgetProvider.kt`. |
+| "Waiting for signed organizer stage updates…" (iOS Broadcasts) | "Waiting for stage updates from the organizers…" | |
+| "No verified broadcasts received yet." | "No announcements yet." | |
+| "Verified STAGE_UPDATE" badge | "✓ Official stage update" | |
+| organizer key label / "(#keyId)" and `formatOrganizerHopTrace(...)` output | "From the organizers" (no key id, no hop trace) | Key id + hop trace → Developer only. |
+| Pair & Keys sheet showing the full `linkup://…` pairing URI + URI-shaped placeholder (iOS `MessagesView.swift`) | QR code + "Copy invite link" button only; raw URI text hidden; placeholder "Paste an invite link" | The link is still copied to the clipboard intact; only the on-screen text changes. |
+| "Copied pairing URI to clipboard." / "Failed to import URI." / importer feedback | "Invite link copied." / "That link didn't work. Ask your friend to show their LinkUp code again." / "Added <name> as a friend." | Same on Android `QrScanActivity.kt`. |
+| "…offline with up to 2 relays" (iOS empty Conversations) | "Chats work without signal – messages hop through phones nearby." | |
+| iOS widget empty state "No stage broadcasts yet. Open LinkUp to receive offline BLE updates." | "No stage updates yet. Open LinkUp to get them – no signal needed." | iOS widget (`LinkUpWidget`). |
+| iOS widget description "…passive Bluetooth count." + unlabeled approximate count | description "Live stages and how crowded they are."; count shown as "About N people around" | iOS and Android widgets use the same words, but each platform's widget is listed separately here. |
 | "LinkUp Offline BLE Active" / "ID <hex> · 0 internet · 1-2 hop relay ready" / channel "LinkUp BLE Transport" (Android foreground-service notification) | "LinkUp is active offline" / "Bluetooth on · no signal needed" / channel "Offline connection" | `LinkUpBleService.kt`. |
 | "$body · N hop(s) · 0 internet" / "Verified Ed25519 · N hop(s)" (announcement notification) | body + "Official · no signal needed" | Notifications are release-facing too. |
 | "Org: Busy (3/4)" + "HyperLogLog passive Bluetooth count" footer (Stages) | "Crowd: Busy" + "Crowd level from the organizers and nearby phones." | Combined with CROWD-COLORS ad291f0f. |
@@ -63,6 +72,9 @@ Bluetooth / notification / camera / location permission prompts and their Settin
 organizer compose (key-gated).
 
 ## 3. Acceptance reminder
-Debug + release variants build on both platforms; screenshots of main screens in release show none
-of section 2; a grep of the release binary/APK strings for "HLL", "dBm", "Ed25519", "LOG-v1" finds
-nothing user-visible.
+Proof is all three together, never the grep alone: (1) a real **release** build on each platform
+(iOS Release configuration, Android `assembleRelease`) alongside the debug build; (2) a source check
+that every section-2 entry point and screen sits behind `#if DEBUG` / the debug source set; (3) release
+screenshots of every main screen showing none of section 2. As an extra check, a grep of the release
+binary/APK strings for "HLL", "dBm", "Ed25519", "LOG-v1", "STAGE_UPDATE" finds nothing user-visible.
+All distances are estimates and are always shown with "About" (never as a precise location).
