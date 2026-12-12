@@ -88,7 +88,7 @@ tag with high probability. It is a 16-bit value, so **collisions are possible** 
 match is only a hint, never proof that the filter is unchanged. A central may skip a read on a match,
 but must re-read at least once every 60 s and on every 5th connection to the same peer. A changed or
 missing tag means “read the SUMMARY” immediately. `0x0000` is reserved for “no SUMMARY / unknown”; a
-real tag is compared only when non-zero.
+real computed tag of `0x0000` is mapped to `0x0001` so it is still compared (review nit #4264).
 
 ### 2.3 iOS: foreground local name
 
@@ -119,14 +119,15 @@ Added to the existing `LINKUP` service. Old peers do not expose them and keep th
 
 | Characteristic | UUID | Properties | Permissions |
 |---|---|---|---|
-| `SUMMARY` | `6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a03` | read, write (fragmented per §4.2) | readable, writeable (no encryption, no bonding) |
+| `SUMMARY` | `6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a03` | read | readable (no encryption, no bonding) |
+| `SUMMARY_IN` | `6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a05` | write (with response) | writeable (no encryption, no bonding) |
 | `OUTBOX` | `6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a04` | notify | readable (no encryption, no bonding) |
 
-`SUMMARY` is read+write so both sides can send their filter in one characteristic. The value is
-written whole when it fits one ATT Write Request, otherwise with the app-level fragments in §4.2 (the
-connection uses Write Request; it does not depend on server-side Prepared/Execute Write support).
-`OUTBOX` uses the standard CCCD (`0x2902`): the central writes `0x0001` to enable notifications. The
-service and `IDENTITY`/`INBOX` are unchanged. Do not require bonding; a central that cannot read
+`SUMMARY` is the committed value the peripheral publishes; `SUMMARY_IN` receives the central's value as
+SPEC §4 chunks (the same envelope as `INBOX`/`OUTBOX`). Two characteristics avoid any ambiguity between
+a whole value and a chunk, and the writer never depends on server-side Prepared/Execute Write or offset
+writes. `OUTBOX` uses the standard CCCD (`0x2902`): the central writes `0x0001` to enable notifications.
+The service and `IDENTITY`/`INBOX` are unchanged. Do not require bonding; a central that cannot read
 `SUMMARY` falls back to `INBOX` pushing.
 
 ## 4. `SUMMARY` value (v1)
@@ -151,9 +152,10 @@ The same value is read from the peripheral and written by the central:
 3.2.9), so the whole value is capped at **512 bytes** and `filter_len <= 492`; Read Blob and
 prepared/long writes cannot go past offset 512. Read with ATT Read Blob: a Read Blob Response carries
 at most `MTU − 1` value bytes (review r3), so request chunks of `min(MTU − 1, remaining)` at offsets
-`0..511`; never request an offset ≥ 512. A write of the whole value MUST be exactly `20 + filter_len`
-bytes and ≤ 512; any other length is either a §4.2 fragment (first byte `0xF1`) or ignored. A reader
-MUST treat a value as valid only when `value_len == 20 + filter_len`; otherwise ignore it (review m3).
+`0..511`; never request an offset ≥ 512. A value written to `SUMMARY_IN` is always a SPEC §4 chunk
+(§4.2) and is committed only when the reassembled length is exactly `20 + filter_len` and ≤ 512. A
+reader MUST treat a `SUMMARY` value as valid only when `value_len == 20 + filter_len`; otherwise
+ignore it (review m3).
 
 The cap is enough: at 10 bits/id and k = 4 it holds **393 ids** (`filter_len = 492`, ~1.2 % false
 positives); at 8 bits/id it holds 490 ids. The TE-1 queue is capped at 256, and the useful set is
@@ -178,42 +180,42 @@ negative. `(h1 + i*h2)` is safe in JS doubles (< 2^53); in Swift/Kotlin compute 
 (review m4). Membership is the AND of all `hash_count` bits. False positives are possible; false
 negatives are not.
 
-### 4.2 Writing a SUMMARY at MTU 23 (fragment envelope)
+### 4.2 Writing a SUMMARY at MTU 23 (SPEC §4 chunk envelope)
 
 A Write Request carries at most `MTU − 3` value bytes (1 opcode + 2 handle). At the default MTU 23
-that is 20 bytes, so any non-empty SUMMARY must be fragmented at the application layer. The current
-`LinkUpGattServer` rejects Prepared/Execute Write and offset writes, so the connection MUST NOT depend
-on ATT long writes. Use this envelope on the same `SUMMARY` characteristic:
-
-| Offset | Size | Field |
-|---:|---:|---|
-| 0 | 1 | magic `0xF1` (never a valid SUMMARY: `ver` is `0x01`) |
-| 1 | 1 | flags: bit0 `first`, bit1 `last` |
-| 2 | 2 | `u16 BE` byte offset into the SUMMARY value |
-| 4 | 2 | `u16 BE` `total_len` (20..512) |
-| 6 | `n` | payload, `n = MTU − 3 − 6` (14 at MTU 23) |
+that is 20 bytes, so a 20..512-byte SUMMARY is written to `SUMMARY_IN` as chunks that use **exactly
+the same envelope as `INBOX`/`OUTBOX`** (SPEC §4, review r3b): `u16 seq | u8 chunk_idx | u8
+chunk_count | payload`. The writer picks a fresh `seq` (snapshot id) for each SUMMARY value; a retry
+uses a new seq. `chunk_count = ceil(value_len / (MTU − 3 − 4))`; at MTU 23 the payload is 16 bytes and
+a 512-byte value is 32 chunks. The current `LinkUpGattServer` rejects Prepared/Execute Write and
+offset writes, so nothing here depends on ATT long writes.
 
 Rules:
 
-- A value written whole (its length is `20 + filter_len`, ≤ 512, first byte `0x01`) is committed
-  directly. A value starting with `0xF1` is a fragment; any other length/prefix is ignored.
-- Fragments start at offset 0 with `first`, use strictly contiguous offsets, a constant `total_len`,
-  and end exactly at `total_len` with `last`. The assembler buffers at most 512 bytes.
-- **Atomic commit:** no partial value is ever published or read. The characteristic value and
-  `summary_tag` update in one step only after a valid `last` fragment.
-- Any invalid fragment, a write error, or a disconnect discards the buffer. A 5 s timeout also
+- Only chunks are accepted on `SUMMARY_IN`; the committed value is read from `SUMMARY`. There is no
+  ambiguity between a whole value and a chunk.
+- Every chunk has `chunk_count >= 1`, `chunk_idx < chunk_count`, and a payload of at most
+  `MTU − 3 − 4` bytes. The receiver assembles one snapshot (`seq`) at a time; a different seq discards
+  the old assembly and starts over at `chunk_idx = 0`.
+- **Atomic commit:** no partial value is ever published or readable. The peripheral publishes the
+  assembled value on `SUMMARY` and updates `summary_tag` in one step only when all `chunk_count`
+  chunks are present and the total length is 20..512 bytes. It then validates the value exactly as a
+  read (version, `filter_len`, `20 + filter_len`).
+- Any invalid/missing chunk, a mismatch in `chunk_count` within one seq, a duplicate index with
+  different bytes, a write error or a disconnect discards the snapshot. A **2 s** timeout also
   discards it. On failure the central does not retry in the same connection: it falls back to `INBOX`
-  pushing (v1.3) and tries a fresh SUMMARY on the next connection.
-- At MTU 23 a 512-byte value is 37 fragments; that is bounded and needs no new frame or chunk counter.
-  A 20-byte header + empty filter (20 bytes) is exactly one Write Request.
+  pushing (v1.3) and tries a fresh SUMMARY on the next connection (ignore the snapshot).
+- 32 chunks and 2 s are bounded; no new frame, characteristic counter or wire field is added beyond
+  the SPEC §4 header.
 
-The reference implementation is `summaryFragments(value, maxFragmentBytes)` and `SummaryAssembler`
-in `core/session/session.mjs`; `node --test` covers a 512-byte round-trip, timeout, out-of-order and
-wrong-total rejection.
+The reference implementation is `summaryChunks(value, maxChunkBytes, seq)` and `SummaryAssembler` in
+`core/session/session.mjs`; `node --test` covers a 512-byte round-trip, timeout, out-of-order,
+count-change and duplicate-chunk rejection.
 
 ## 5. `OUTBOX` notifications
 
-After the central writes its `SUMMARY` and enables `OUTBOX` notifications, the peripheral knows the
+After the central writes its SUMMARY to `SUMMARY_IN` (§4.2) and enables `OUTBOX` notifications, the
+peripheral knows the
 central's `owner_id` and filter. It sends only frames that are eligible for that central under §6.2
 and **not present in the central's filter**:
 
@@ -244,11 +246,11 @@ and **not present in the central's filter**:
    first. Always push `dst`-direct `MSG`/`RECEIPT` regardless of the filter. Add the peer to
    `sent_to` after the final chunk has been written per SPEC §3.3 (iOS INBOX writes are
    `.withoutResponse`, so there is no ATT response to wait for — review M2).
-4. **Pull.** Write the central's own SUMMARY to the peripheral, using §4.2 when it does not fit one
-   Write Request. Enable `OUTBOX` notifications. Receive frames until the window ends or the queue is
-   drained. Count a SUMMARY hit (“peer already holds this id”) as one duplicate observation toward
-   TE-1's suppression counters (`dupCount` toward C = 2 for MSG, 4 for BCAST); frames suppressed this
-   way MUST NOT consume the per-neighbour copy budget `L` (review M3).
+4. **Pull.** Write the central's own SUMMARY to the peripheral's `SUMMARY_IN` (§4.2). Enable `OUTBOX`
+   notifications. Receive frames until the window ends or the queue is drained. Count a SUMMARY hit
+   (“peer already holds this id”) as one duplicate observation toward TE-1's suppression counters
+   (`dupCount` toward C = 2 for MSG, 4 for BCAST); frames suppressed this way MUST NOT consume the
+   per-neighbour copy budget `L` (review M3).
 5. **Finish.** If more local frames became eligible after the pull window, re-**write** the central's
    own SUMMARY (the peripheral cannot be read) and repeat once. Disconnect when nothing is eligible;
    keep the 10 s per-peer cooldown and 4-slot limit.
@@ -269,7 +271,8 @@ connection. No new authentication is added; the peer already controls its own qu
 
 ## 7. Compatibility and versioning
 
-- **No frame change.** `SUMMARY`/`OUTBOX` are GATT values; no BCAST kind, no header byte, no signature.
+- **No frame change.** `SUMMARY`/`SUMMARY_IN`/`OUTBOX` are GATT values; no BCAST kind, no header byte,
+  no signature.
 - **Additive.** Old peers lack the characteristics; new peers fall back to `IDENTITY` + `INBOX`.
 - **Token is optional.** Missing/old advertisement payload = v1.3 discovery. Never reject a peer for a
   missing token, and never wait on a token before trying the GATT path.
@@ -315,8 +318,8 @@ connection. No new authentication is added; the peer already controls its own qu
 | `summary_parse_errors` | short/version/flag/length/over-492 failures |
 | `fallback` | old-peer/no-outbox/unknown-token/false-positive behaviours |
 
-SUMMARY fragment round-trip, timeout and rejection are covered by `core/session/session.test.mjs`
-(`summaryFragments` / `SummaryAssembler`), not by a separate vector file.
+SUMMARY chunk round-trip, timeout and rejection are covered by `core/session/session.test.mjs`
+(`summaryChunks` / `SummaryAssembler`), not by a separate vector file.
 
 Run:
 
@@ -346,7 +349,7 @@ Bluetooth on; LinkUp foreground at least once, then background/locked (not force
 | S4 | Old peer without SUMMARY/OUTBOX | fallback push | MSG delivered as v1.3 |
 | S5 | Forged/empty SUMMARY claiming a held id | direct MSG still pushed | direct delivery unaffected |
 | S6 | Token epoch rotates | advertising address before/after the change | record; a new RPA is expected but Android does not guarantee it |
-| S7 | MTU 23 SUMMARY write (512 B, 37 fragments) + Read Blob | no partial value visible; assembled value parses | round-trip exact, tag updates only after `last` |
+| S7 | MTU 23 SUMMARY write (512 B, 32 chunks) + Read Blob | no partial value visible; assembled value parses | round-trip exact, tag updates only after the last chunk |
 
 Record 10 trials per scenario: success count, p50/p95 pull time, identity reads avoided, bytes/notify.
 The measured `LINKUP` overflow bit (if needed for Android discovery) is a separate follow-up
@@ -382,10 +385,13 @@ iPhone; attach the table and `LOG-v1`/logcat excerpts before approval.
   - **M3:** SUMMARY hits count as duplicate observations for TE-1 and do not consume `L`.
   - **m1** `has_work` leak documented; **m2** local-name truncation fallback; **m3** exact length rule;
     **m4** unsigned-high-`h2` vector.
-- **v1.5 r3 (review rares-gemini #4253):**
-  - App-level SUMMARY write fragmentation (§4.2, magic `0xF1`, first/last/offset/total, 512-byte
-    buffer, 5 s timeout, atomic commit, INBOX fallback); no dependence on Prepared/Execute Write.
+- **v1.5 r3 (review rares-gemini #4253, alex-claude #4256):**
+  - SUMMARY writes go to a separate `SUMMARY_IN` characteristic as SPEC §4 chunks
+    (`seq | chunk_idx | chunk_count | payload`), the same envelope as `INBOX`/`OUTBOX`; 32 chunks for
+    512 B at MTU 23, 2 s cap, atomic commit, ignore the snapshot on failure and fall back to `INBOX`;
+    no dependence on Prepared/Execute Write.
   - Read Blob value chunk corrected to `MTU − 1`.
-  - `summary_tag` documented as a probabilistic hint; re-read at least every 60 s / 5 connections.
-  - Android RPA rotation demoted from MUST to device-validated limitation (spike S6); MTU-23 fragment
+  - `summary_tag` documented as a probabilistic hint; re-read at least every 60 s / 5 connections;
+    a computed `0x0000` maps to `0x0001` so it is never mistaken for "no SUMMARY" (nit #4264).
+  - Android RPA rotation demoted from MUST to device-validated limitation (spike S6); MTU-23 chunk
     round-trip added as spike S7 and unit cover in `core/session/session.test.mjs`.

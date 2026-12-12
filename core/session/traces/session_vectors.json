@@ -10,9 +10,8 @@
     "summary_max_ids": 4096,
     "summary_max_value_bytes": 512,
     "summary_max_filter_bytes": 492,
-    "summary_fragment_magic": 241,
-    "summary_fragment_header_bytes": 6,
-    "summary_fragment_timeout_ms": 5000,
+    "summary_chunk_header_bytes": 4,
+    "summary_chunk_timeout_ms": 2000,
     "ad_flags": {
       "hasWork": 1,
       "wantsPull": 2,

@@ -18,9 +18,10 @@ import {
   parseSummary,
   SummaryAssembler,
   summaryContains,
-  summaryFragments,
+  summaryChunks,
   summaryHash,
   summaryTagFor,
+  normalizeSummaryTag,
   testMsgId,
 } from './session.mjs';
 
@@ -37,9 +38,8 @@ test('constants match the shared vectors and the 512-byte ATT cap', () => {
   assert.equal(c.summary_max_ids, SESSION_CONSTANTS.summaryMaxIds);
   assert.equal(c.summary_max_value_bytes, 512);
   assert.equal(c.summary_max_filter_bytes, 492);
-  assert.equal(c.summary_fragment_magic, 0xf1);
-  assert.equal(c.summary_fragment_header_bytes, 6);
-  assert.equal(c.summary_fragment_timeout_ms, 5000);
+  assert.equal(c.summary_chunk_header_bytes, 4);
+  assert.equal(c.summary_chunk_timeout_ms, 2000);
   assert.equal(c.ad_reserved_mask, SESSION_CONSTANTS.adReservedMask);
   assert.equal(c.local_name_prefix, SESSION_CONSTANTS.localNamePrefix);
   assert.equal(SESSION_CONSTANTS.summaryHeaderBytes + SESSION_CONSTANTS.summaryMaxFilterBytes, 512);
@@ -107,6 +107,9 @@ test('advertisement payload carries the token, flags and a content-derived summa
   assert.equal(tagVector.tags[1], summaryTagFor(buildSummary('a1a1a1a1a1a1a1a1', [testMsgId(1), testMsgId(2), testMsgId(3), testMsgId(4), testMsgId(5)], { salt: 'deadbeef' })).toString('hex'));
   assert.notEqual(tagVector.tags[0], tagVector.tags[1], 'same token+flags, changed SUMMARY -> changed tag');
   assert.equal(summaryTagFor(null).toString('hex'), '0000');
+  assert.equal(normalizeSummaryTag(Buffer.from('0000', 'hex')).toString('hex'), '0001');
+  assert.equal(normalizeSummaryTag(Buffer.from('0001', 'hex')).toString('hex'), '0001');
+  assert.equal(normalizeSummaryTag(Buffer.from('abcd', 'hex')).toString('hex'), 'abcd');
 
   const reserved = advertisementPayload(vectors.advertisement_vectors[0].token, { hasWork: true }, null);
   reserved[6] |= 0x80;
@@ -201,36 +204,43 @@ test('maximum summary is exactly 512 bytes and round-trips', () => {
   assert.equal(summaryContains(parsed, testMsgId(393)), true);
 });
 
-test('SUMMARY fragments reassemble atomically at MTU 23', () => {
+test('SUMMARY chunks use the SPEC §4 envelope and reassemble atomically at MTU 23', () => {
   const ids = Array.from({ length: 393 }, (_, i) => testMsgId(i + 1));
   const value = buildSummary('d4d4d4d4d4d4d4d4', ids, { salt: '12345678' });
   assert.equal(value.length, 512);
-  const frags = summaryFragments(value, 20); // ATT Write Request budget at MTU 23
-  assert.equal(frags.length, Math.ceil(512 / 14));
-  assert.ok(frags.every((f) => f.length <= 20));
+  const chunks = summaryChunks(value, 20, 7); // ATT Write Request budget at MTU 23, snapshot 7
+  assert.equal(chunks.length, Math.ceil(512 / 16));
+  assert.ok(chunks.every((c) => c.length <= 20 && c[3] === chunks.length));
+  assert.equal(chunks[0].readUInt16BE(0), 7);
+  assert.equal(chunks[0][2], 0);
   const assembler = new SummaryAssembler();
   let result = null;
-  for (const [i, frag] of frags.entries()) {
-    result = assembler.push(frag, 1000 + i * 10);
-    assert.equal(result.status, i === frags.length - 1 ? 'complete' : 'fragment', `fragment ${i}`);
+  for (const [i, chunk] of chunks.entries()) {
+    result = assembler.push(chunk, 1000 + i * 10);
+    assert.equal(result.status, i === chunks.length - 1 ? 'complete' : 'chunk', `chunk ${i}`);
   }
   assert.deepEqual(result.value, value);
 
-  // Timeout, out-of-order, wrong total and a non-fragment first write are all rejected atomically.
+  // Timeout (2 s), out-of-order first chunk, mid-stream count change, duplicate-with-different-bytes.
   const timeout = new SummaryAssembler();
-  assert.equal(timeout.push(frags[0], 0).status, 'fragment');
-  assert.equal(timeout.push(frags[1], 6001).status, 'invalid');
+  assert.equal(timeout.push(chunks[0], 0).status, 'chunk');
+  assert.equal(timeout.push(chunks[1], 2001).status, 'invalid');
   const order = new SummaryAssembler();
-  assert.equal(order.push(frags[1], 0).status, 'invalid');
-  const total = new SummaryAssembler();
-  assert.equal(total.push(frags[0], 0).status, 'fragment');
-  const tampered = Buffer.from(frags[1]);
-  tampered.writeUInt16BE(500, 4);
-  assert.equal(total.push(tampered, 10).status, 'invalid');
-  const raw = new SummaryAssembler();
-  assert.equal(raw.push(value.subarray(0, 20), 0).status, 'invalid');
-  assert.throws(() => summaryFragments(value, 6), RangeError);
-  assert.throws(() => summaryFragments(Buffer.alloc(19), 20), RangeError);
+  assert.equal(order.push(chunks[1], 0).status, 'invalid');
+  const count = new SummaryAssembler();
+  assert.equal(count.push(chunks[0], 0).status, 'chunk');
+  const changed = Buffer.from(chunks[1]);
+  changed[3] = chunks.length - 1;
+  assert.equal(count.push(changed, 10).status, 'invalid');
+  const duplicate = new SummaryAssembler();
+  assert.equal(duplicate.push(chunks[0], 0).status, 'chunk');
+  assert.equal(duplicate.push(chunks[0], 5).status, 'chunk');
+  const badDuplicate = Buffer.from(chunks[0]);
+  badDuplicate[4] ^= 0xff;
+  assert.equal(duplicate.push(badDuplicate, 10).status, 'invalid');
+  assert.throws(() => summaryChunks(value, 4), RangeError);
+  assert.throws(() => summaryChunks(Buffer.alloc(19), 20), RangeError);
+  assert.throws(() => summaryChunks(value, 20, 70000), RangeError);
 });
 
 test('buildSummary validates inputs instead of emitting an ambiguous filter', () => {

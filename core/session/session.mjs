@@ -28,9 +28,8 @@ export const SESSION_CONSTANTS = Object.freeze({
   summaryHeaderBytes: 20,
   summaryMaxFilterBytes: 492,
   summarySaltBytes: 4,
-  summaryFragmentMagic: 0xf1,
-  summaryFragmentHeaderBytes: 6,
-  summaryFragmentTimeoutMs: 5000,
+  summaryChunkHeaderBytes: 4,
+  summaryChunkTimeoutMs: 2000,
   adFlags: Object.freeze({ hasWork: 0x01, wantsPull: 0x02, isPost: 0x04 }),
   adReservedMask: 0xf8,
   localNamePrefix: 'LU',
@@ -141,7 +140,15 @@ function normalizeFlags(flags = {}) {
 /** summary_tag = SHA-256(summary_value)[0..2]; 0x0000 means "no SUMMARY / unknown" (review B2). */
 export function summaryTagFor(summaryValue) {
   if (summaryValue == null) return Buffer.alloc(2);
-  return crypto.createHash('sha256').update(Buffer.from(summaryValue)).digest().subarray(0, 2);
+  const hash = crypto.createHash('sha256').update(Buffer.from(summaryValue)).digest();
+  return normalizeSummaryTag(hash.subarray(0, 2));
+}
+
+/** A real tag of 0x0000 is mapped to 0x0001 so it never looks like "no SUMMARY" (review nit #4264). */
+export function normalizeSummaryTag(tag) {
+  const buf = Buffer.from(tag);
+  if (buf.length !== 2) throw new RangeError('summary_tag must be 2 bytes');
+  return buf[0] === 0 && buf[1] === 0 ? Buffer.from([0x00, 0x01]) : buf;
 }
 
 /** Android scan-response service data: token(6) || flags(1) || summary_tag(2) = 9 bytes. */
@@ -352,93 +359,118 @@ export function summaryContains(summary, msgId) {
 }
 
 /**
- * App-level SUMMARY write fragmentation (review r3, Android GATT). At MTU 23 a Write Request carries
- * at most MTU-3 = 20 bytes, so any non-empty SUMMARY is fragmented. A fragment starts with 0xF1,
- * which can never be a valid SUMMARY (ver = 0x01), so one characteristic carries both forms.
+ * App-level SUMMARY write chunking (review r3/r3b). The envelope is exactly SPEC §4, the same one
+ * INBOX/OUTBOX use: u16 seq | u8 chunk_idx | u8 chunk_count | payload. At MTU 23 a Write Request
+ * carries at most MTU-3 = 20 bytes, so payload = 16 and a 512-byte SUMMARY is 32 chunks. The writer
+ * picks a fresh `seq` (snapshot id) for every SUMMARY value; a retry uses a new seq.
  *
- *   byte 0     0xF1
- *   byte 1     flags: bit0 first, bit1 last
- *   bytes 2-3  u16 BE offset
- *   bytes 4-5  u16 BE total_len (20..512)
- *   bytes 6..  payload
- *
- * `maxFragmentBytes` is the Write Request value budget: MTU - 3.
+ * `maxChunkBytes` is the Write Request value budget: MTU - 3.
  */
-export function summaryFragments(value, maxFragmentBytes) {
+export function summaryChunks(value, maxChunkBytes, seq = 1) {
   const buf = Buffer.from(value);
-  const header = SESSION_CONSTANTS.summaryFragmentHeaderBytes;
+  const header = SESSION_CONSTANTS.summaryChunkHeaderBytes;
   if (buf.length < SESSION_CONSTANTS.summaryHeaderBytes || buf.length > SESSION_CONSTANTS.summaryMaxValueBytes) {
     throw new RangeError('summary value must be 20..512 bytes');
   }
-  if (!Number.isInteger(maxFragmentBytes) || maxFragmentBytes <= header || maxFragmentBytes > SESSION_CONSTANTS.summaryMaxValueBytes) {
-    throw new RangeError('maxFragmentBytes out of range');
+  if (!Number.isInteger(maxChunkBytes) || maxChunkBytes <= header || maxChunkBytes > SESSION_CONSTANTS.summaryMaxValueBytes) {
+    throw new RangeError('maxChunkBytes out of range');
   }
-  const payloadMax = maxFragmentBytes - header;
+  if (!Number.isInteger(seq) || seq < 0 || seq > 0xffff) throw new RangeError('seq must be a u16');
+  const payloadMax = maxChunkBytes - header;
+  const count = Math.ceil(buf.length / payloadMax);
+  if (count > 255) throw new RangeError('too many chunks');
   const out = [];
-  for (let offset = 0; offset < buf.length; offset += payloadMax) {
-    const chunk = buf.subarray(offset, Math.min(offset + payloadMax, buf.length));
+  for (let index = 0; index < count; index += 1) {
+    const start = index * payloadMax;
+    const chunk = buf.subarray(start, Math.min(start + payloadMax, buf.length));
     const head = Buffer.alloc(header);
-    head[0] = SESSION_CONSTANTS.summaryFragmentMagic;
-    head[1] = (offset === 0 ? 0x01 : 0) | (offset + chunk.length === buf.length ? 0x02 : 0);
-    head.writeUInt16BE(offset, 2);
-    head.writeUInt16BE(buf.length, 4);
+    head.writeUInt16BE(seq, 0);
+    head[2] = index;
+    head[3] = count;
     out.push(Buffer.concat([head, chunk]));
   }
   return out;
 }
 
-/** Reassembles SUMMARY fragments. Atomic: `value` is returned only after a valid last fragment. */
+/**
+ * Reassembles SUMMARY chunks without ever publishing a partial value. One snapshot (`seq`) at a time;
+ * a different seq discards the old assembly. Commit only when all `chunk_count` chunks are present,
+ * then return the exact concatenation. Timeout 2 s (SPEC §4 uses 10 s for frames; a SUMMARY write is
+ * smaller and the connection is live). An invalid/missing chunk discards the snapshot.
+ */
 export class SummaryAssembler {
-  constructor({ timeoutMs = SESSION_CONSTANTS.summaryFragmentTimeoutMs } = {}) {
+  constructor({ timeoutMs = SESSION_CONSTANTS.summaryChunkTimeoutMs } = {}) {
     this.timeoutMs = timeoutMs;
     this.reset();
   }
 
   reset() {
-    this.buf = null;
-    this.total = null;
-    this.nextOffset = 0;
+    this.seq = null;
+    this.count = null;
+    this.parts = null;
+    this.received = 0;
+    this.length = 0;
     this.startedAt = null;
   }
 
-  push(fragment, nowMs = Date.now()) {
-    const f = Buffer.from(fragment);
-    const header = SESSION_CONSTANTS.summaryFragmentHeaderBytes;
-    if (f.length <= header || f[0] !== SESSION_CONSTANTS.summaryFragmentMagic) return { status: 'invalid' };
-    if (this.buf && nowMs - this.startedAt > this.timeoutMs) this.reset();
-    const flags = f[1];
-    const offset = f.readUInt16BE(2);
-    const total = f.readUInt16BE(4);
-    const payload = f.subarray(header);
-    if (total < SESSION_CONSTANTS.summaryHeaderBytes || total > SESSION_CONSTANTS.summaryMaxValueBytes) {
+  push(chunk, nowMs = Date.now()) {
+    const c = Buffer.from(chunk);
+    const header = SESSION_CONSTANTS.summaryChunkHeaderBytes;
+    if (c.length <= header) return { status: 'invalid' };
+    if (this.parts && nowMs - this.startedAt > this.timeoutMs) this.reset();
+    const seq = c.readUInt16BE(0);
+    const index = c[2];
+    const count = c[3];
+    const payload = c.subarray(header);
+    if (count < 1 || index >= count) {
       this.reset();
       return { status: 'invalid' };
     }
-    if (!this.buf) {
-      if ((flags & 0x01) === 0 || offset !== 0) return { status: 'invalid' };
-      this.buf = Buffer.alloc(total);
-      this.total = total;
-      this.nextOffset = 0;
+    if (!this.parts) {
+      if (index !== 0) return { status: 'invalid' };
+      this.seq = seq;
+      this.count = count;
+      this.parts = new Array(count).fill(null);
+      this.received = 0;
+      this.length = 0;
       this.startedAt = nowMs;
-    }
-    if (total !== this.total || offset !== this.nextOffset || offset + payload.length > total) {
+    } else if (seq !== this.seq) {
+      this.reset();
+      if (index !== 0) return { status: 'invalid' };
+      this.seq = seq;
+      this.count = count;
+      this.parts = new Array(count).fill(null);
+      this.received = 0;
+      this.length = 0;
+      this.startedAt = nowMs;
+    } else if (count !== this.count) {
       this.reset();
       return { status: 'invalid' };
     }
-    payload.copy(this.buf, offset);
-    this.nextOffset = offset + payload.length;
-    if ((flags & 0x02) !== 0) {
-      if (this.nextOffset !== total) {
-        this.reset();
-        return { status: 'invalid' };
-      }
-      const value = this.buf;
+    if (this.parts[index]) {
+      // A duplicate chunk is tolerated only if it is byte-identical; otherwise the snapshot is bad.
+      if (this.parts[index].equals(payload)) return { status: 'chunk' };
       this.reset();
-      return { status: 'complete', value };
+      return { status: 'invalid' };
     }
-    return { status: 'fragment' };
+    this.parts[index] = Buffer.from(payload);
+    this.received += 1;
+    this.length += payload.length;
+    if (this.length > SESSION_CONSTANTS.summaryMaxValueBytes) {
+      this.reset();
+      return { status: 'invalid' };
+    }
+    if (this.received !== this.count) return { status: 'chunk' };
+    const value = Buffer.concat(this.parts, this.length);
+    if (value.length < SESSION_CONSTANTS.summaryHeaderBytes) {
+      this.reset();
+      return { status: 'invalid' };
+    }
+    this.reset();
+    return { status: 'complete', value };
   }
 }
+
 
 /** Fixed test ids: "0000000000000001", ... (8-byte big-endian counter). */
 export function testMsgId(index) {
