@@ -42,6 +42,7 @@ import org.linkup.app.protocol.hexToBytes
 import org.linkup.app.signal.PeopleEstimate
 import org.linkup.app.signal.StageCrowdAggregator
 import org.linkup.app.signal.TotalCrowdEstimate
+import org.linkup.app.ui.ReleaseWording
 import org.linkup.app.widget.LinkUpAppWidgetProvider
 import java.io.File
 import java.text.SimpleDateFormat
@@ -409,18 +410,18 @@ class LinkUpBleService : Service() {
         return when (val res = QrPayloadCodec.parse(uri)) {
             is QrParseResult.Error -> {
                 appendLog("QR reject: ${res.message}")
-                "Error: ${res.message}"
+                "Error: ${ReleaseWording.INVALID_LINK_ERROR}"
             }
             is QrParseResult.Ok -> when (val p = res.payload) {
                 is QrPayload.FriendPair -> {
                     peerRegistry.pairFriend(p.userId, p.displayName)
                     appendLog("Paired friend: ${p.displayName} (${p.userId.toHex()})")
                     notifyUi()
-                    "Paired ${p.displayName} (${p.userId.shortHex()})"
+                    ReleaseWording.addedFriend(p.displayName)
                 }
                 is QrPayload.OrgKey -> {
                     val ok = orgKeyStore.addOrReplace(OrganizerKey(p.keyId, p.publicKey, p.label))
-                    val msg = if (ok) "Added organizer key #${p.keyId} (${p.label})" else "Key store full (max 8)"
+                    val msg = if (ok) "Added organizer key (${p.label})." else "Error: Organizer key list is full."
                     appendLog(msg)
                     notifyUi()
                     msg
@@ -546,17 +547,17 @@ class LinkUpBleService : Service() {
         val cleaned = seed32Hex.trim().lowercase(Locale.US)
         val seed32 = runCatching { cleaned.hexToBytes() }.getOrNull()
         if (seed32 == null || seed32.size != 32) {
-            return "Error: enter a 64-char hex Ed25519 seed (32 bytes)."
+            return "Error: ${ReleaseWording.INVALID_ORGANIZER_KEY}"
         }
         val derivedPk = Ed25519Crypto.publicKeyFromSeed(seed32)
         val matched = orgKeyStore.all().firstOrNull { it.publicKey.contentEquals(derivedPk) }
-            ?: return "Error: seed does not match any trusted key in org_keys."
+            ?: return "Error: ${ReleaseWording.ORGANIZER_KEY_NOT_RECOGNIZED}"
         synchronized(messagesLock) {
             unlockedOrganizerSigningKey = matched.keyId to seed32
         }
         appendLog("Organizer compose unlocked for key #${matched.keyId} (${matched.label})")
         notifyUi()
-        return "Unlocked ${matched.label} (#${matched.keyId})"
+        return "Unlocked ${matched.label}"
     }
 
     fun lockOrganizerSigningKey() {
@@ -790,8 +791,8 @@ class LinkUpBleService : Service() {
 
     private fun startForegroundCompat() {
         val notification = Notification.Builder(this, CHANNEL_TRANSPORT)
-            .setContentTitle("LinkUp Offline BLE Active")
-            .setContentText("ID ${ownUserId.shortHex()} · 0 internet · 1-2 hop relay ready")
+            .setContentTitle(ReleaseWording.FGS_TITLE)
+            .setContentText(ReleaseWording.FGS_TEXT)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setOngoing(true)
             .build()
@@ -830,9 +831,9 @@ class LinkUpBleService : Service() {
         )
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val note = Notification.Builder(this, CHANNEL_ORGANIZER)
-            .setContentTitle("\u2713 Announcement ($label)")
-            .setContentText("$body · $hops hop(s) · 0 internet")
-            .setStyle(Notification.BigTextStyle().bigText("$body\nVerified Ed25519 · $hops hop(s) · 0 internet"))
+            .setContentTitle("\u2713 Announcement")
+            .setContentText("$body \u00B7 ${ReleaseWording.ANNOUNCEMENT_NOTIF_FOOTER}")
+            .setStyle(Notification.BigTextStyle().bigText("$body\n${ReleaseWording.ANNOUNCEMENT_NOTIF_FOOTER}"))
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
@@ -844,12 +845,12 @@ class LinkUpBleService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val transportChannel = NotificationChannel(
             CHANNEL_TRANSPORT,
-            "LinkUp BLE Transport",
+            ReleaseWording.FGS_CHANNEL_NAME,
             NotificationManager.IMPORTANCE_LOW,
         )
         val orgChannel = NotificationChannel(
             CHANNEL_ORGANIZER,
-            "Verified Organizer Alerts",
+            "Official Announcements",
             NotificationManager.IMPORTANCE_HIGH,
         )
         nm.createNotificationChannel(transportChannel)
