@@ -108,6 +108,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private val secondary get() = LinkUpTheme.textSecondary
     private val accent get() = LinkUpTheme.accent
     private val green get() = LinkUpTheme.accent
+    private val violet get() = LinkUpTheme.violet
+    private val violetSoft get() = LinkUpTheme.violetSoft
     private val yellow get() = Color.parseColor("#FFD60A")
     private val orange get() = Color.parseColor("#FF9F0A")
     private val red get() = LinkUpTheme.alert
@@ -588,13 +590,14 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         tabButtons.forEachIndexed { i, btn ->
             val selected = i == idx
+            val tabAccent = if (i == 1) violet else accent
             btn.isSelected = selected
             btn.background = if (selected) {
-                LinkUpTheme.pill(this, withAlpha(accent, 0.14f))
+                LinkUpTheme.pill(this, withAlpha(tabAccent, 0.14f))
             } else {
                 rounded(Color.TRANSPARENT, 22)
             }
-            val tint = if (selected) accent else secondary
+            val tint = if (selected) tabAccent else secondary
             btn.setTextColor(tint)
             btn.compoundDrawables.filterNotNull().forEach { it.mutate().setTint(tint) }
         }
@@ -1094,10 +1097,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             if (p.isPaired) {
                 nameRow.addView(TextView(this).apply {
                     text = "Friend"
-                    setTextColor(green)
+                    setTextColor(violet)
                     textSize = 11f
                     setTypeface(null, Typeface.BOLD)
-                    background = rounded(withAlpha(green, 0.16f), 10)
+                    background = rounded(violetSoft, 10)
                     setPadding(dp(7), dp(2), dp(7), dp(2))
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -1198,6 +1201,16 @@ class MainActivity : Activity(), LinkUpUiListener {
                         true
                     }
                 }
+                val avatar = TextView(this).apply {
+                    text = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+                    setTextColor(violet)
+                    textSize = 15f
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    background = LinkUpTheme.pill(this@MainActivity, violetSoft, withAlpha(violet, 0.45f))
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) }
+                }
+                row.addView(avatar)
                 val textCol = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -1208,7 +1221,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
                 topRow.addView(TextView(this).apply {
                     text = name
-                    setTextColor(textColor)
+                    setTextColor(violet)
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
                     maxLines = 1
@@ -1379,7 +1392,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         card.queueMin?.let { q ->
             topRow.addView(TextView(this).apply {
                 text = "\u25F7 ${ReleaseWording.queueWait(q)}"
-                setTextColor(if (q >= 15) orange else secondary)
+                setTextColor(if (q >= 15) red else secondary)
                 textSize = 12f
             })
         }
@@ -1875,13 +1888,16 @@ class MainActivity : Activity(), LinkUpUiListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        ctaRow.addView(pillButton("Scan QR", primary = true) { scanQr() }.apply {
+        ctaRow.addView(pillButton("Scan QR", primary = true, customBg = violet) { scanQr() }.apply {
+            setTextColor(LinkUpTheme.onAccent)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { marginEnd = dp(10) }
         })
-        ctaRow.addView(pillButton("My QR", primary = false) { openPairAndKeysSheet() })
+        ctaRow.addView(pillButton("My QR", primary = false) { openPairAndKeysSheet() }.apply {
+            setTextColor(violet)
+        })
         messagesEmptyCard.addView(ctaRow)
         addView(messagesEmptyCard)
 
@@ -1938,7 +1954,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         val announcementsCard = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(surface, 14)
+            background = rounded(surface, 14, withAlpha(red, 0.45f))
             setPadding(dp(14), dp(12), dp(14), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1972,7 +1988,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         announcementsBadgeView = TextView(this@MainActivity).apply {
             text = "0"
-            setTextColor(Color.WHITE)
+            setTextColor(LinkUpTheme.onAccent)
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
             background = rounded(red, 12)
@@ -2059,7 +2075,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             isAllCaps = false
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(accent)
+            setTextColor(red)
             background = rounded(surface, 18, dividerColor)
             stateListAnimator = null
             minHeight = dp(38)
@@ -2173,7 +2189,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         for (b in items) {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = rounded(surface, 14)
+                background = rounded(surface, 14, withAlpha(red, 0.35f))
                 setPadding(dp(14), dp(12), dp(14), dp(12))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -2186,10 +2202,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             head.addView(TextView(this).apply {
                 text = ReleaseWording.OFFICIAL_BADGE
-                setTextColor(green)
+                setTextColor(red)
                 textSize = 11f
                 setTypeface(null, Typeface.BOLD)
-                background = rounded(withAlpha(green, 0.16f), 10)
+                background = rounded(LinkUpTheme.alertSoft, 10)
                 setPadding(dp(8), dp(3), dp(8), dp(3))
             })
             head.addView(TextView(this).apply {
@@ -2541,7 +2557,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = rounded(withAlpha(accent, 0.35f), 20)
+            background = rounded(withAlpha(violet, 0.35f), 20)
             isEnabled = false
             stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
@@ -2883,9 +2899,13 @@ class MainActivity : Activity(), LinkUpUiListener {
             } else {
                 row.addView(TextView(this).apply {
                     text = m.text
-                    setTextColor(if (m.isOutgoing) LinkUpTheme.onAccent else textColor)
+                    setTextColor(textColor)
                     textSize = 15f
-                    background = rounded(if (m.isOutgoing) accent else surface, 16)
+                    background = if (m.isOutgoing) {
+                        rounded(LinkUpTheme.surface2, 16, withAlpha(violet, 0.55f))
+                    } else {
+                        rounded(LinkUpTheme.surface1, 16)
+                    }
                     setPadding(dp(12), dp(8), dp(12), dp(8))
                 })
             }
@@ -2904,7 +2924,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             val captionColor = when (status) {
                 MessageDeliveryStatus.SENDING -> secondary
                 MessageDeliveryStatus.SENT -> secondary
-                MessageDeliveryStatus.DELIVERED -> accent
+                MessageDeliveryStatus.DELIVERED -> violet
                 MessageDeliveryStatus.NOT_DELIVERED -> red
                 null -> secondary
             }
@@ -3156,7 +3176,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         val qrCard = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = rounded(surface, 14)
+            background = rounded(surface, 16, withAlpha(violet, 0.55f))
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
         qrImageView = ImageView(this@MainActivity).apply {
@@ -3186,7 +3206,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             lastQrStatus = ReleaseWording.INVITE_LINK_COPIED
             lastQrStatusIsError = false
             renderState()
-        })
+        }.apply { setTextColor(violet) })
         addView(qrCard)
 
         addView(sectionLabel(ReleaseWording.MY_DISPLAY_NAME))
@@ -3207,7 +3227,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         val saveNameBtn = Button(this@MainActivity).apply {
             text = "Save"
             isAllCaps = false
-            setTextColor(accent)
+            setTextColor(violet)
             background = rounded(Color.TRANSPARENT, 10)
             stateListAnimator = null
             setOnClickListener {
