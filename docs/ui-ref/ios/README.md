@@ -1,12 +1,12 @@
 # LinkUp iOS UI Reference (`main @ 13f652f`)
 
-Pixel, layout, typography, and color specification for the LinkUp iOS SwiftUI app (captured in **Light Mode**, iOS 16+ Dynamic Type Default / Large). Use this document alongside the 7 reference PNGs in this directory as the parity target for Android (`Jetpack Compose` / Material 3).
+Pixel, layout, typography, and color specification for the LinkUp iOS SwiftUI app (reference PNGs captured on a physical **iPhone 15 Pro Max** at `main @ 13f652f` in **iOS Dark Mode**, iOS 26/SwiftUI adaptive semantic palette). SwiftUI uses semantic system colors (`Color(.systemBackground)`, `Color(.secondarySystemBackground)`), so both Light Mode and Dark Mode hex tokens are listed below for Android Material 3 parity.
 
 ---
 
 ## 1. Screenshot Index (`docs/ui-ref/ios/`)
 
-All 7 PNGs sit beside this README and correspond to `main @ 13f652f` in Light Mode:
+All 7 PNGs sit beside this README and correspond to real iPhone 15 Pro Max captures at `main @ 13f652f` (live state: 2 paired friends `Ania` & `SM-A366B`, passive HLL `~296` / `~605`, 560 `LOG-v1` events):
 
 | File | SwiftUI View | Entry Path | What It Shows |
 |---|---|---|---|
@@ -32,23 +32,23 @@ Exact `TabView` order (3 tabs total, bottom tab bar):
 
 ---
 
-## 3. Design Tokens (iOS Light Mode → Android Parity)
+## 3. Design Tokens (iOS Semantic Palette → Android Parity)
 
 ### 3.1 Colors & Opacities
 
-| Token / SwiftUI Usage | iOS Light Mode Hex | Where Used |
-|---|---|---|
-| `Color(.systemBackground)` | `#FFFFFF` | Screen canvas (`RadarView`, `FriendChatView` composer, `QRScannerView`) |
-| `Color(.secondarySystemBackground)` | `#F2F2F7` | Cards (`radarScope`, `peerRow`, empty-state cards, incoming chat bubbles, `QRScannerView` fallback cards) and `.insetGrouped` list backdrop |
-| `Color.accentColor` / `.tint` / `.blue` | `#007AFF` | Primary buttons (`.borderedProminent`), outgoing chat bubbles, center radar dot, compass arrow, HLL pills (`0.12` / `0.14` bg), relayed Hop Trace on Radar |
-| `Color.green` | `#34C759` | BLE Active icon & pill (`0.14` bg), `Paired` dot & pill (`0.15` bg), nearby friend distance pill (`0.15` bg), delivered receipt checkmark, `Ed25519 Verified` badge (`0.16` bg), success toast (`0.95` bg), crowd levels `0–1` |
-| `Color.yellow` | `#FFCC00` | Organizer crowd meter level `2` (`Moderate`) |
-| `Color.orange` | `#FF9500` | BLE Off/Starting icon & pill (`0.14` bg), unpaired peer dot on Radar, queue `>= 15m` warning text, camera permission icon, crowd level `3` (`Busy`) |
-| `Color.red` | `#FF3B30` | Compass `N` marker, `> 280 B` composer counter, error banners & error toast (`0.95` bg), destructive `Clear log`, crowd level `4` (`Packed`) |
-| `Color.primary` | `#000000` | Primary titles, body text, incoming bubble text |
-| `.secondary` (`secondaryLabel`) | `#3C3C43` @ `60%` | Subtitles, timestamps, RSSI dBm, Hop Trace captions, inactive crowd bars (`0.20` opacity) |
-| `.tertiary` (`tertiaryLabel`) | `#3C3C43` @ `30%` | Secondary empty-state helper hints |
-| `.ultraThinMaterial` | Translucent light blur | Radar compass pill, peer blip name capsules, camera prompt capsule |
+| Token / SwiftUI Usage | Light Mode Hex | Dark Mode Hex (PNGs) | Where Used |
+|---|---|---|---|
+| `Color(.systemBackground)` | `#FFFFFF` | `#000000` | Screen canvas (`RadarView`, `Messages`, `Stages`, `FriendChatView` composer) |
+| `Color(.secondarySystemBackground)` / `.insetGrouped` | `#F2F2F7` | `#1C1C1E` | Cards (`radarScope`, `peerRow`, empty-state cards, stage cards, `EventLogSheet`, `QRPairingSheet`) |
+| `Color.accentColor` / `.tint` / `.blue` | `#007AFF` | `#0A84FF` | Primary buttons (`.borderedProminent`), outgoing chat bubbles, center radar dot, compass arrow, HLL pills (`0.12` / `0.14` bg), relayed Hop Trace on Radar |
+| `Color.green` | `#34C759` | `#30D158` | BLE Active icon & pill (`0.14` bg), `Paired` dot & pill (`0.15` bg), nearby friend distance pill (`0.15` bg), delivered receipt checkmark, `Ed25519 Verified` badge (`0.16` bg), success toast (`0.95` bg), crowd levels `0–1` |
+| `Color.yellow` | `#FFCC00` | `#FFD60A` | Organizer crowd meter level `2` (`Moderate`) |
+| `Color.orange` | `#FF9500` | `#FF9F0A` | BLE Off/Starting icon & pill (`0.14` bg), unpaired peer dot on Radar, queue `>= 15m` warning text, camera permission icon, crowd level `3` (`Busy`) |
+| `Color.red` | `#FF3B30` | `#FF453A` | Compass `N` marker, `> 280 B` composer counter, error banners & error toast (`0.95` bg), destructive `Clear log`, crowd level `4` (`Packed`) |
+| `Color.primary` | `#000000` | `#FFFFFF` | Primary titles, body text, incoming bubble text |
+| `.secondary` (`secondaryLabel`) | `#3C3C43` @ `60%` | `#EBEBF5` @ `60%` | Subtitles, timestamps, RSSI dBm, Hop Trace captions, inactive crowd bars (`0.20` opacity) |
+| `.tertiary` (`tertiaryLabel`) | `#3C3C43` @ `30%` | `#EBEBF5` @ `30%` | Secondary empty-state helper hints |
+| `.ultraThinMaterial` | Translucent light blur | Translucent dark blur | Radar compass pill, peer blip name capsules, camera prompt capsule |
 
 ### 3.2 Typography (iOS Dynamic Type Large / Default)
 
