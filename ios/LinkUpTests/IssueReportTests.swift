@@ -253,7 +253,14 @@ final class IssueReportTests: XCTestCase {
         let expected = try JSONDecoder().decode(ActiveReportsResponse.self,
                                                 from: JSONSerialization.data(withJSONObject: getResponse))
         XCTAssertEqual(active, expected)
-        XCTAssertFalse(ReportSyncSettings.isEnabled, "sync ships off (no provider)")
+        // ORG-IOS: the mirror is gated per round on the user's opt-in *and* a configured host; with no host it can
+        // never be enabled, whatever the switch says.
+        XCTAssertFalse(ReportSyncSettings.isEnabled(shareIssueReportsOnline: true, isConfigured: false),
+                       "no host, no online sync")
+        XCTAssertFalse(ReportSyncSettings.isEnabled(shareIssueReportsOnline: false, isConfigured: true),
+                       "no consent, no online sync")
+        XCTAssertTrue(ReportSyncSettings.isEnabled(shareIssueReportsOnline: true, isConfigured: true),
+                      "consent + host = the only enabled state")
     }
 
     // MARK: - Relay pipeline (SPEC §6.1 with LOW-6 verify)

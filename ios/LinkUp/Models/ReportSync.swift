@@ -1,11 +1,14 @@
 import Foundation
 
-// LOW-6 §6 (1837bea6): server sync, interface only. No provider, account, URL or secret in the repo until
-// the human lead picks hosting; the app ships with sync off. JSON field names = the vectors' `server` section.
+// LOW-6 §6 (1837bea6): server sync, frozen interface. JSON field names = the vectors' `server` section; the DTOs
+// below are the contract and must not be re-shaped (ruling [task:4bbac11d]).
 
 public enum ReportSyncSettings {
-    /// Off: no network calls are made for reports. Offline BLE is the only transport.
-    public static let isEnabled = false
+    /// Why the online mirror may be used at all, decided per round (never a compile-time switch):
+    /// the user's opt-in **and** a host in this build. OFF = LOW-6 stays BLE-only, exactly as it shipped.
+    public static func isEnabled(shareIssueReportsOnline: Bool, isConfigured: Bool) -> Bool {
+        shareIssueReportsOnline && isConfigured
+    }
 }
 
 public struct PostFrameRequest: Codable, Equatable, Sendable {

@@ -27,6 +27,17 @@ struct AnnouncementsView: View {
 
                 notificationStatusBar
 
+                // ORG-IOS: a priority-2 announcement (from BLE or fetched over HTTPS, verified either way) is
+                // impossible to miss: it sits above the feed until dismissed, and stays in the feed after that.
+                if let priority = appState.priorityAnnouncementBanner {
+                    PriorityAnnouncementBanner(alert: priority) {
+                        appState.dismissPriorityAnnouncementBanner()
+                    } onOpen: {
+                        appState.dismissPriorityAnnouncementBanner()
+                    }
+                    .accessibilityIdentifier("announcements.priorityBanner")
+                }
+
                 if let unlocked = appState.unlockedOrganizerKey {
                     organizerUnlockedBanner(unlocked)
                 }

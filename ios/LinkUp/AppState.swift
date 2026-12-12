@@ -477,6 +477,11 @@ final class AppState: ObservableObject {
         static let showsHeatmapLayer = "linkup.showsHeatmapLayer.v1"
         static let shareLocationNearby = "linkup.radar3.shareNearby.v1"
         static let radar3PromptSeen = "linkup.radar3.promptSeen.v1"
+        // ORG-IOS (task f0ff4363): /device/v1 state.
+        static let shareIssueReportsOnline = "linkup.org.shareReportsOnline.v1"
+        static let organizerDeviceToken = "linkup.org.deviceToken.v1"
+        static let serverResolvedReportIds = "linkup.org.serverResolvedReportIds.v1"
+        static let announcementSyncState = "linkup.org.announcementSync.v1"
     }
 
     init(
@@ -492,7 +497,9 @@ final class AppState: ObservableObject {
         venueCatalog: VenueCatalogDocument = VenueCatalogDocument.loadBundled(),
         heatmapSyncService: HeatmapSyncService? = nil,
         heatZones: HeatZonesDocument? = nil,
-        uwbCoordinator: RadarUWBCoordinator? = nil
+        uwbCoordinator: RadarUWBCoordinator? = nil,
+        organizerDeviceAPI: OrganizerDeviceAPI? = nil,
+        deviceOutboxFileURL: URL? = nil
     ) {
         self.venueCatalog = venueCatalog
         self.activeVenueSelection = VenueSelector.selectVenue(venueCatalog)
@@ -543,6 +550,25 @@ final class AppState: ObservableObject {
         let cloudBaseURL: URL? = underTests ? nil : CloudBackend.baseURL()
         self.heatmapSync = heatmapSyncService
             ?? cloudBaseURL.map { HeatmapSyncClient(baseURL: $0) as HeatmapSyncService }
+        // ORG-IOS: the `/device/v1` client exists only when this build has a cloud host (`CloudBackend`, i.e.
+        // CONTRACT v0's https://linkup.zuik.us.to), and never in unit tests unless a stub is injected.
+        let deviceClient: OrganizerDeviceAPI? = organizerDeviceAPI
+            ?? (underTests ? nil : CloudBackend.baseURL().map { OrganizerDeviceClient(baseURL: $0) })
+        self.organizerDeviceAPI = deviceClient
+        let storedDeviceToken = userDefaults.string(forKey: DefaultsKey.organizerDeviceToken)
+        self.deviceToken = storedDeviceToken
+        (deviceClient as? OrganizerDeviceClient)?.deviceToken = storedDeviceToken
+        let outbox = DeviceReportOutbox(
+            fileURL: deviceOutboxFileURL
+                ?? (userDefaults === UserDefaults.standard ? Self.defaultDeviceOutboxStorageURL() : nil)
+        )
+        self.deviceReportOutbox = outbox
+        self.announcementSync = OrganizerAnnouncementSyncState.decode(
+            userDefaults.data(forKey: DefaultsKey.announcementSyncState)
+        )
+        self.serverResolvedReportIds = Self.loadResolvedReportIds(userDefaults)
+        self.shareIssueReportsOnline = userDefaults.object(forKey: DefaultsKey.shareIssueReportsOnline) as? Bool ?? true
+        self.deviceOutboxCount = outbox.count
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
         let showOnboarding = UsernameOnboardingPolicy.shouldShowOnboarding(
@@ -746,6 +772,8 @@ final class AppState: ObservableObject {
         // iOS only delivers scan results for service-UUID scans in the background (LOW-9).
         bleManager.setBackgroundScanMode(!active)
         if active { refreshAnnouncementNotificationStatus() }
+        // ORG-IOS: a new announcement or a resolved report should not wait for the next 60 s tick.
+        if active { organizerSyncTick() }
         refreshRadar3BackgroundLocation()
     }
 
@@ -852,6 +880,7 @@ final class AppState: ObservableObject {
         startCrowdRefresh()
         startRelayStats()
         startRadar3Timer()
+        startOrganizerSync()
     }
 
     func stop() {
@@ -865,6 +894,8 @@ final class AppState: ObservableObject {
         crowdRefreshTimer = nil
         relayStatsTimer?.invalidate()
         relayStatsTimer = nil
+        organizerSyncTimer?.invalidate()
+        organizerSyncTimer = nil
         radar3Timer?.invalidate()
         radar3Timer = nil
         lastCrowdTick = nil
@@ -1984,6 +2015,59 @@ final class AppState: ObservableObject {
         return result
     }
 
+    // ORG-IOS (task f0ff4363): the `/device/v1` online transport — the LOW-6 mirror plus verified HTTPS
+    // announcements. `organizerDeviceAPI` is nil when this build has no organizer host, which keeps every online
+    // path inert (LOW-6 stays BLE-only, exactly as before). Nothing here is on the BLE queue.
+    /// `POST /device/v1/frames` + `GET /device/v1/reports/active?since=` + `GET /device/v1/announcements?since=`
+    /// (LOW-6 §6 and the announcements read). Nil = this build has no cloud host: every online path stays inert.
+    private let organizerDeviceAPI: OrganizerDeviceAPI?
+    /// Bearer token minted by `POST /device/v1/enroll`, persisted; `nil` until the first enroll succeeds (and again
+    /// after a 401, which makes the next round enroll afresh).
+    private var deviceToken: String? {
+        didSet {
+            if let deviceToken, !deviceToken.isEmpty {
+                userDefaults.set(deviceToken, forKey: DefaultsKey.organizerDeviceToken)
+            } else {
+                userDefaults.removeObject(forKey: DefaultsKey.organizerDeviceToken)
+            }
+        }
+    }
+    private var deviceReportOutbox: DeviceReportOutbox
+    private var announcementSync: OrganizerAnnouncementSyncState
+    /// Server-side exact counts/status per report (`report_id` → state). In memory only: a cache of the last `GET`;
+    /// the frames themselves are replayed through the BLE path and persisted there.
+    private var serverReportStates: [Data: IssueReportState] = [:]
+    /// Foreground poll period of the device API (announcements fetch + outbox retry).
+    static let organizerSyncIntervalSec: TimeInterval = 60
+    private var organizerSyncTimer: Timer?
+    private var deviceSyncInFlight = false
+    private var deviceEnrollInFlight = false
+    /// `since` cursor of `GET /device/v1/reports/active`, in memory: the frames are re-fetched on relaunch anyway
+    /// and the relay engine dedups them by `msg_id`.
+    private var activeReportsSince: UInt32 = 0
+    /// Reports the *server* says are resolved or dismissed: hidden like a resolved BLE report, never a BLE frame.
+    @Published private(set) var serverResolvedReportIds: Set<Data> = []
+    /// Queued-but-unsent `/device/v1` frames, for the status line.
+    @Published private(set) var deviceOutboxCount: Int = 0
+    /// The queued frames themselves (diagnostics and tests): one entry per LOW-6 `msg_id`, in queue order.
+    var deviceOutboxEntries: [DeviceReportOutbox.Entry] { deviceReportOutbox.entries }
+    /// Priority-2 announcement fetched over HTTPS, shown as an in-app banner on top of Messages/Announcements.
+    @Published var priorityAnnouncementBanner: OrganizerBroadcast?
+    /// "Send my reports to the organizers when online". OFF = the mirror queues nothing (LOW-6 BLE unchanged).
+    @Published var shareIssueReportsOnline: Bool {
+        didSet {
+            userDefaults.set(shareIssueReportsOnline, forKey: DefaultsKey.shareIssueReportsOnline)
+            if !shareIssueReportsOnline {
+                deviceReportOutbox.removeAll()
+                deviceReportOutbox.save()
+                deviceOutboxCount = 0
+                serverReportStates = [:]
+            } else {
+                organizerSyncTick()
+            }
+        }
+    }
+
     /// Whether this phone may send a crowd report now (HEAT.md §2 rules 1–4 + the 60 s throttle).
     func crowdUplinkPlan(now: Date) -> Result<HeatmapUplinkRules.Plan, HeatmapUplinkRules.Blocked> {
         let fix = lastLocation.map {
@@ -2174,13 +2258,20 @@ final class AppState: ObservableObject {
         issueReportStore.prune(now: t)
         let pins = issueReportStore.reports.values.compactMap { report -> IssueReportPin? in
             guard let state = issueReportStore.state(id: report.id, now: t), state.status.isVisible,
+                  !serverResolvedReportIds.contains(report.id),
                   let category = IssueReportCategory.category(code: report.category) else { return nil }
+            // ORG-IOS: the server's counts are every vote, not just the BLE subset, so they are shown without "~";
+            // offline (`serverReportStates` empty) the LOW-6 "~" approximation stays exactly as it was.
+            let server = serverReportStates[report.id]
+            if let server, !server.status.isVisible { return nil }
+            let confirmed = server?.status == .escalated || state.status == .escalated
             return IssueReportPin(
                 id: report.id, category: category, latitude: report.latitude, longitude: report.longitude,
-                createdAt: report.createdAt, expiresAt: report.expiresAt, yes: state.yes, no: state.no,
-                status: state.status, isOwn: report.reporter == anonymousReportSourceId,
+                createdAt: report.createdAt, expiresAt: report.expiresAt,
+                yes: server?.yes ?? state.yes, no: server?.no ?? state.no,
+                status: confirmed ? .escalated : .active, isOwn: report.reporter == anonymousReportSourceId,
                 hasVoted: votedIssueReportIds[report.id] != nil || report.votes[anonymousReportSourceId] != nil,
-                countsAreApproximate: true
+                countsAreApproximate: server == nil
             )
         }
         .sorted { lhs, rhs in
@@ -2221,6 +2312,9 @@ final class AppState: ObservableObject {
 
     private func originateIssueReportFrame(_ frame: LinkUpFrame, now: Date) {
         relayEngine.originate(frame, now: UInt64(now.timeIntervalSince1970))
+        // ORG-IOS: BLE is unchanged and always runs first; the online mirror is only queued afterwards (value type
+        // + small JSON file), so a slow network can never delay the BLE frame.
+        mirrorIssueReportFrameOnline(frame, now: now)
         if case let .success(event) = IssueReportCodec.decode(frame: frame, keyStore: keyStore) {
             applyIssueReportEvent(event, frame: frame)
         }
@@ -2258,6 +2352,265 @@ final class AppState: ObservableObject {
     private func saveIssueReportFrames() {
         let encoded = storedIssueReportFrames.map { ["frame": $0.hex, "expires_at": Int($0.expiresAt)] as [String: Any] }
         userDefaults.set(encoded, forKey: DefaultsKey.issueReportFrames)
+    }
+
+    // MARK: - ORG-IOS: `/device/v1` online transport (LOW-6 §6 frames + verified announcements)
+
+    /// Consent of the user *and* a host in this build, re-read every round (same shape as `heatmapSyncAllowed`):
+    /// holding the client is not permission to use it, and switching the toggle off stops queueing and polling.
+    /// OFF means LOW-6 stays exactly as before: BLE only, no network.
+    var issueReportSyncAllowed: Bool { shareIssueReportsOnline && organizerDeviceAPI != nil }
+
+    /// Whether this build has a `/device/v1` host at all: `SettingsView` only offers the switch when it can work.
+    var organizerDeviceSyncAvailable: Bool { organizerDeviceAPI != nil }
+
+    /// Dismisses the priority-2 in-app banner (the announcement itself stays in Messages).
+    func dismissPriorityAnnouncementBanner() {
+        priorityAnnouncementBanner = nil
+    }
+
+    /// Milliseconds-since-epoch for the LOG-v1 records this transport emits.
+    private static func logMs(_ now: UInt32) -> Int64 { Int64(now) * 1_000 }
+
+    private static func defaultDeviceOutboxStorageURL() -> URL? {
+        defaultDedupStorageURL()?
+            .deletingLastPathComponent()
+            .appendingPathComponent("device-outbox-v1.json")
+    }
+
+    /// Grows with the number of *server-resolved reports this phone ever saw*, which is bounded in practice by the
+    /// festival itself (LOW-6 reports live 20 min – 3 h); the ids are 16-byte hex strings, so even an absurd turnout
+    /// keeps this a small `UserDefaults` array. Nothing else in the app writes to this key.
+    private static func loadResolvedReportIds(_ defaults: UserDefaults) -> Set<Data> {
+        let saved = defaults.array(forKey: DefaultsKey.serverResolvedReportIds) as? [String] ?? []
+        return Set(saved.compactMap { Data(hexString: $0) })
+    }
+
+    private func saveServerResolvedReportIds() {
+        userDefaults.set(
+            serverResolvedReportIds.map(\.hexString).sorted(),
+            forKey: DefaultsKey.serverResolvedReportIds
+        )
+    }
+
+    private func saveAnnouncementSyncState() {
+        userDefaults.set(announcementSync.encoded(), forKey: DefaultsKey.announcementSyncState)
+    }
+
+    /// Mirrors a phone-originated LOW-6 frame to `POST /device/v1/frames`, offline-safe.
+    ///
+    /// Only REPORT and VOTE are mirrored: a RESOLVE is signed by an organizer key and belongs to the desk. The frame
+    /// is stored *exactly as signed*, so the server decodes it with `core/reports/report.mjs` — no second model, no
+    /// re-encoding. BLE has already been handed the frame by `originateIssueReportFrame` before this runs, and this
+    /// only appends to a value type plus a small JSON file: it can never delay the radio.
+    private func mirrorIssueReportFrameOnline(_ frame: LinkUpFrame, now: Date) {
+        guard issueReportSyncAllowed else { return }
+        guard case let .success(event) = IssueReportCodec.decode(frame: frame, keyStore: keyStore) else { return }
+        let kind: DeviceReportOutbox.Kind
+        switch event.body {
+        case .report(_, _, _): kind = .report
+        case .vote(_, _): kind = .vote
+        case .resolve(_, _): return
+        }
+        guard let raw = try? frame.encode() else { return }
+        let t = UInt32(now.timeIntervalSince1970)
+        deviceReportOutbox.prune(now: t)
+        guard deviceReportOutbox.enqueue(
+            id: event.msgId.hexString,
+            frameHex: raw.hexString,
+            kind: kind,
+            createdAt: event.createdAt,
+            expiresAt: UInt32(clamping: frame.expiresAt)
+        ) else { return }
+        deviceReportOutbox.save()
+        if deviceOutboxCount != deviceReportOutbox.count { deviceOutboxCount = deviceReportOutbox.count }
+        // Try immediately when the phone has a network; offline this is a no-op that keeps the entry queued.
+        organizerSyncTick(now: now)
+    }
+
+    /// Starts the foreground 60 s round (enroll, drain the outbox, refresh exact counts and announcements).
+    private func startOrganizerSync() {
+        organizerSyncTimer?.invalidate()
+        organizerSyncTimer = Timer.scheduledTimer(
+            withTimeInterval: Self.organizerSyncIntervalSec,
+            repeats: true
+        ) { [weak self] _ in
+            Task { @MainActor in self?.organizerSyncTick() }
+        }
+        organizerSyncTimer?.tolerance = 5
+        organizerSyncTick()
+    }
+
+    /// One round, if allowed right now. Foreground only: no `/device/v1` traffic while the app is in the
+    /// background (the same rule as the crowd uplink; BLE keeps running there).
+    func organizerSyncTick(now: Date = Date()) {
+        guard issueReportSyncAllowed, isInForeground, !deviceSyncInFlight else { return }
+        deviceSyncInFlight = true
+        Task { @MainActor [weak self] in
+            await self?.runOrganizerSyncRound(now: now)
+            self?.deviceSyncInFlight = false
+        }
+    }
+
+    /// The round itself, spelled out so a test can drive it deterministically (no wall-clock sleeping).
+    /// Every step is independently fallible and silent: a failure never surfaces as a user-facing error.
+    func runOrganizerSyncRound(now: Date = Date()) async {
+        guard issueReportSyncAllowed, let api = organizerDeviceAPI else { return }
+        let t = UInt32(now.timeIntervalSince1970)
+        guard let token = await ensureDeviceToken(api: api) else { return }
+        await flushDeviceOutbox(api: api, now: t)
+        await refreshActiveReports(api: api, now: t)
+        await refreshOrganizerAnnouncements(api: api, deviceToken: token, now: t)
+    }
+
+    /// `POST /device/v1/enroll` once per install; the token is persisted and reused until the server rejects it.
+    @discardableResult
+    func ensureDeviceToken(api: OrganizerDeviceAPI) async -> String? {
+        if let deviceToken, !deviceToken.isEmpty { return deviceToken }
+        guard !deviceEnrollInFlight else { return nil }
+        deviceEnrollInFlight = true
+        defer { deviceEnrollInFlight = false }
+        let key = anonymousReportKeyStore.loadOrCreate()
+        let publicKey = key.publicKey.rawRepresentation
+        guard let proof = try? key.signature(
+            for: OrganizerDeviceClient.enrollProofMessage(installPublicKey: publicKey)
+        ) else { return nil }
+        guard let token = try? await api.enroll(installPublicKey: publicKey, proof: proof),
+              !token.isEmpty else { return nil }
+        deviceToken = token
+        (api as? OrganizerDeviceClient)?.deviceToken = token
+        return token
+    }
+
+    /// Drains what is due, oldest first. Each entry is one LOW-6 `msg_id`; a 204/duplicate answer is success, so an
+    /// idempotent resend just clears the entry. Offline stops the round and leaves the backoff ladder in charge.
+    func flushDeviceOutbox(api: OrganizerDeviceAPI, now: UInt32) async {
+        deviceReportOutbox.prune(now: now)
+        let due = deviceReportOutbox.dueEntries(now: now)
+        guard !due.isEmpty else {
+            if deviceOutboxCount != deviceReportOutbox.count { deviceOutboxCount = deviceReportOutbox.count }
+            return
+        }
+        for entry in due {
+            guard let frame = entry.frameData else {
+                deviceReportOutbox.remove(id: entry.id)
+                continue
+            }
+            do {
+                let response = try await api.postFrame(frame)
+                if response.accepted {
+                    deviceReportOutbox.remove(id: entry.id)
+                } else {
+                    deviceReportOutbox.recordFailure(
+                        id: entry.id, now: now, error: response.reason ?? "rejected"
+                    )
+                }
+            } catch OrganizerDeviceAPIError.unauthorized {
+                // The token died (server rotated it): forget it, re-enroll on the next round, keep the entry.
+                deviceToken = nil
+                (api as? OrganizerDeviceClient)?.deviceToken = nil
+                deviceReportOutbox.recordFailure(id: entry.id, now: now, error: "unauthorized")
+                break
+            } catch {
+                deviceReportOutbox.recordFailure(id: entry.id, now: now, error: Self.describe(error))
+                break
+            }
+        }
+        deviceReportOutbox.save()
+        if deviceOutboxCount != deviceReportOutbox.count { deviceOutboxCount = deviceReportOutbox.count }
+    }
+
+    /// `GET /device/v1/reports/active?since=`: exact counts + status for the pins, and the signed frames this phone
+    /// has not seen. Frames take the ordinary BLE path (`handleIncomingRawFrame`), so they are verified, deduped,
+    /// applied and relayed exactly like a radio frame — the server is a second *transport*, never a second decoder.
+    func refreshActiveReports(api: OrganizerDeviceAPI, now: UInt32) async {
+        guard let response = try? await api.fetchActive(since: activeReportsSince) else { return }
+        var states: [Data: IssueReportState] = [:]
+        var resolved: Set<Data> = []
+        for dto in response.reports {
+            guard let id = Data(hexString: dto.reportId) else { continue }
+            if let status = IssueReportStatus(rawValue: dto.status), !status.isVisible {
+                resolved.insert(id)
+            } else {
+                states[id] = IssueReportState(
+                    yes: dto.yes,
+                    no: dto.no,
+                    status: IssueReportStatus(rawValue: dto.status) ?? .active
+                )
+            }
+        }
+        if serverReportStates != states { serverReportStates = states }
+        if !resolved.isSubset(of: serverResolvedReportIds) {
+            serverResolvedReportIds.formUnion(resolved)
+            saveServerResolvedReportIds()
+        }
+        for hex in response.frames {
+            guard let raw = Data(hexString: hex) else { continue }
+            handleIncomingRawFrame(raw, fromPeerId: nil, now: now)
+        }
+        if response.serverTime > activeReportsSince { activeReportsSince = response.serverTime }
+        refreshIssueReports(now: Date(timeIntervalSince1970: TimeInterval(now)))
+    }
+
+    /// `GET /device/v1/announcements?since=`: id-deduped, then each frame goes through the BLE BCAST path.
+    func refreshOrganizerAnnouncements(api: OrganizerDeviceAPI, deviceToken: String, now: UInt32) async {
+        let pollStart = now
+        guard let items = try? await api.fetchAnnouncements(
+            since: announcementSync.requestSince,
+            deviceToken: deviceToken
+        ) else { return }
+        for item in items {
+            ingestOrganizerAnnouncement(item, now: now)
+        }
+        // The cursor moves to when the poll *started*, so anything published mid-flight is fetched again and the id
+        // set turns that repeat into a no-op.
+        announcementSync.advanceSince(pollStart)
+        saveAnnouncementSyncState()
+    }
+
+    /// One fetched announcement, through the *same* decode path as a BLE BCAST: frame bytes → relay engine (verify
+    /// against `org_keys.json`, dedup, relay) → `processDeliveredFrame` (Messages + notification). A frame whose
+    /// signature or key does not verify is dropped there and LOG-v1-logged with the radio's own drop reasons; an
+    /// item the API itself cannot decode is logged here as `device_v1_announcement_rejected`.
+    @discardableResult
+    func ingestOrganizerAnnouncement(_ item: DeviceAnnouncementDTO, now: UInt32) -> Bool {
+        guard announcementSync.shouldIngest(id: item.id) else { return false }
+        guard now <= item.expiresTs else {
+            // Late but not broken: `GET` may return a frame that expired while in flight.
+            announcementSync.markSeen(id: item.id)
+            return false
+        }
+        guard let raw = item.frameData else {
+            announcementSync.markSeen(id: item.id)
+            eventLogger.logDrop(
+                reason: "device_v1_announcement_rejected",
+                extra: ["why": .string("bad_frame"), "ann_id": .string(item.id)],
+                nowMs: Self.logMs(now)
+            )
+            return false
+        }
+        let outcome = handleIncomingRawFrame(raw, fromPeerId: nil, now: now)
+        announcementSync.markSeen(id: item.id)
+        guard let delivered = outcome.deliveredFrame else { return false }
+        if delivered.type == .bcast, item.isPriorityBanner,
+           let alert = organizerAlerts.first(where: { $0.id == delivered.msgId }) {
+            // Priority 2: on top of Messages, a banner (shown until dismissed).
+            priorityAnnouncementBanner = alert
+        }
+        return true
+    }
+
+    private static func describe(_ error: Error) -> String {
+        switch error {
+        case OrganizerDeviceAPIError.offline: return "offline"
+        case OrganizerDeviceAPIError.notEnrolled: return "not_enrolled"
+        case OrganizerDeviceAPIError.unauthorized: return "unauthorized"
+        case OrganizerDeviceAPIError.rateLimited: return "rate_limited"
+        case let OrganizerDeviceAPIError.rejected(code): return "rejected:\(code)"
+        case let OrganizerDeviceAPIError.server(status): return "server:\(status)"
+        case OrganizerDeviceAPIError.badResponse: return "bad_response"
+        default: return "error"
+        }
     }
 
     private func loadIssueReportIdMap(key: String, now: UInt32) -> [Data: UInt32] {

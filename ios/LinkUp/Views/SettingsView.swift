@@ -7,6 +7,8 @@ struct SettingsView: View {
     /// HEAT-2: plain-language explanation (docs/spec/HEAT.md §8.2). UPLINK-IOS: the crowd server is live, so the
     /// switch is shown unconditionally; nothing is sent until the user turns it on (OFF by default).
     static let shareCrowdDataFooter = "When you're online, shares only an anonymous crowd level for your festival zone. Never your name or exact location."
+    /// ORG-IOS: what the report mirror actually sends (a category and the position of the report), in plain words.
+    static let shareIssueReportsFooter = "When you're online, sends the reports you post on the map — the category and where the problem is — to the organisers, so their map matches yours. Never your name, and never your phone's position when you are not reporting. Off: reports stay with nearby phones over Bluetooth."
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -67,6 +69,22 @@ struct SettingsView: View {
                     Text("Crowd heatmap")
                 } footer: {
                     Text(Self.shareCrowdDataFooter)
+                }
+
+                // ORG-IOS: the online mirror of the LOW-6 map reports. Shown only when this build has a host;
+                // OFF means reports stay phone-to-phone over BLE exactly as before (LOW-6 unchanged).
+                if appState.organizerDeviceSyncAvailable {
+                    Section {
+                        Toggle("Share map reports with organisers", isOn: $appState.shareIssueReportsOnline)
+                            .accessibilityIdentifier("settings.shareIssueReportsOnline")
+                        if appState.deviceOutboxCount > 0 {
+                            LabeledContent("Waiting to send", value: "\(appState.deviceOutboxCount)")
+                        }
+                    } header: {
+                        Text("Issue reports")
+                    } footer: {
+                        Text(Self.shareIssueReportsFooter)
+                    }
                 }
 
                 Section {

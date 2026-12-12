@@ -32,6 +32,22 @@ struct MessagesView: View {
                             .listRowBackground(LUColor.surface1)
                         }
 
+                        // ORG-IOS: a priority-2 official announcement shows here too (it is a verified signed
+                        // frame, whichever transport delivered it). "Read" opens the Announcements feed.
+                        if let priority = appState.priorityAnnouncementBanner {
+                            Section {
+                                PriorityAnnouncementBanner(alert: priority) {
+                                    appState.dismissPriorityAnnouncementBanner()
+                                } onOpen: {
+                                    appState.dismissPriorityAnnouncementBanner()
+                                    appState.selectedTab = .stages
+                                }
+                            }
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                            .accessibilityIdentifier("messages.priorityBanner")
+                        }
+
                         if let banner = appState.statusBanner {
                             Section {
                                 Label(banner, systemImage: "checkmark.circle.fill")
