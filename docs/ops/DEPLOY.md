@@ -43,6 +43,30 @@ Also confirmed at install time:
   IP-prefix Sybil rules collapse — see contract §13.5);
 - `/health` still answering after a restart, with mailboxes/aggregates/overrides empty by design (RAM only).
 
+## Organizer platform (desk + device sync) — same origin, separate routes
+
+The organizer platform spec is [`docs/ops/ORGANIZER-PLATFORM.md`](ORGANIZER-PLATFORM.md) **v1**. Deployment
+notes, all of which are **operator actions, not repository steps**:
+
+- **Same host, same origin.** The desk UI is static files (`/opt/linkup-uplink/site`, served by the vhost) and
+  calls the desk API under **`/org/v1/*`** on `https://linkup.zuik.us.to`; phones call **`/device/v1/*`** on the
+  same host. Keep the desk same-origin so `/org/v1` needs no CORS allow-list.
+- **New secrets, same env file.** Announcements and RESOLVE frames are signed server-side with an organizer key
+  (`key_id` 1..8, `docs/SPEC.md` §7.1/§7.2), and `/org/v1` needs a desk session secret. Both belong in
+  `/etc/linkup-uplink/uplink.env` (`root:root 0600`) next to `HEAT_SIGNING_SEED_HEX` / `HEAT_ORGANIZER_TOKEN`.
+  The browser never holds a signing key.
+- **The organizer public key must be in every phone build.** Whatever `key_id` the deployment signs with has to
+  be present in `ios/LinkUp/Resources/org_keys.json` and `android/app/src/main/assets/org_keys.json`, or phones
+  drop every announcement/RESOLVE frame; `install.sh` rewrites the loopback copy with the derived public key.
+- **Reports are LOW-6**, not a new endpoint family: `POST /device/v1/frames` and
+  `GET /device/v1/reports/active` implement `docs/spec/LOW-6.md` §6 verbatim (task `4bbac11d`
+  ORG-REPORTS-SYNC). Report state is RAM + one JSON file; admissions and rate limits are LOW-6 §4 (3 reports /
+  600 s / device, 1 vote per report).
+- **Do not deploy the prototype.** `organizer-web/mock-service.js` is a browser mock with fictional data; it is
+  not a service and must never be exposed as one (see `organizer-web/README.md`).
+- **Nothing here enables the apps.** Device sync stays off until the client change lands, same rule as the uplink
+  (next section).
+
 ## After the install — still not "enabled"
 
 Deployment does **not** enable sync in the apps. `NetLoc.netLocEnabled`, `LinkUpNetLocBaseURL` (iOS) and
