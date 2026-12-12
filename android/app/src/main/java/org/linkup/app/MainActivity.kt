@@ -1438,7 +1438,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 ownLat = own.lat,
                 ownLon = own.lon,
                 entry = svc.locationSharingEntry(snap.userId),
-                netFix = null,
+                netFix = svc.netLocationFix(snap.userId, now),
                 rssiDistanceM = snap.distanceM,
                 uwb = null,
             )

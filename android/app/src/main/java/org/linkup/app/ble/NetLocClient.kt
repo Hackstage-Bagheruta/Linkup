@@ -2,10 +2,11 @@ package org.linkup.app.ble
 
 import org.json.JSONObject
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.LocationSharingEngine
 import org.linkup.app.protocol.NetLocProtocol
-import org.linkup.app.protocol.V13Crypto
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -22,11 +23,15 @@ data class NetLocConfig(
 class NetLocClient(
     private val config: NetLocConfig = NetLocConfig(),
 ) {
-    private val lastNetMidByPeer = ConcurrentHashMap<String, String>()
-    private val lastRxSeqByPeer = ConcurrentHashMap<String, Long>()
+    private val recentMidsByPeer = ConcurrentHashMap<String, ArrayDeque<String>>()
     private val receiverStateByPeer = ConcurrentHashMap<String, NetLocProtocol.ReceiverState>()
 
-    fun isEnabled(): Boolean = config.enabled && config.baseUrl.isNotBlank()
+    /** Requires HTTPS so plaintext URLs cannot leak mailbox metadata or fail ATS. */
+    fun isEnabled(): Boolean {
+        if (!config.enabled) return false
+        val trimmed = config.baseUrl.trim()
+        return trimmed.startsWith("https://", ignoreCase = true) && trimmed.length > "https://".length
+    }
 
     fun currentFix(peerId: Bytes8, nowSec: Long): NetLocProtocol.NetFix? {
         val state = receiverStateByPeer[peerId.toHex()] ?: return null
@@ -76,33 +81,35 @@ class NetLocClient(
     }
 
     /**
-     * Handles a fetched mailbox JSON body for [peerId], skipping unchanged `mid` before AEAD open
-     * and enforcing shared `lastRxSeq` replay protection.
+     * Handles a fetched mailbox JSON body for [peerId], skipping the last 4 `mid`s before AEAD open
+     * and enforcing the shared [LocationSharingEngine] `rxSeq` replay protection.
      */
+    @Synchronized
     fun processFetchedBody(
+        engine: LocationSharingEngine,
         peerId: Bytes8,
-        ownId: Bytes8,
-        locKey32: ByteArray,
+        peerX25519Pub32: ByteArray,
         bodyObj: JSONObject,
         nowSec: Long,
     ): NetLocProtocol.ReceiverState? {
         val peerHex = peerId.toHex()
         val mid = bodyObj.optString("mid", "")
-        if (mid.isNotEmpty() && lastNetMidByPeer[peerHex] == mid) {
+        val seenMids = recentMidsByPeer[peerHex]
+        if (mid.isNotEmpty() && seenMids != null && seenMids.contains(mid)) {
             return receiverStateByPeer[peerHex]
         }
-        val result = NetLocProtocol.openNetBody(
-            locKey32 = locKey32,
+        val result = engine.handleIncomingNetBody(
+            peerId = peerId,
+            peerX25519Pub32 = peerX25519Pub32,
             bodyObj = bodyObj,
-            srcId = peerId,
-            dstId = ownId,
             nowSec = nowSec,
         )
         if (result !is NetLocProtocol.OpenResult.Ok) return null
-        val prevSeq = lastRxSeqByPeer[peerHex] ?: 0L
-        if (result.value.seq <= prevSeq) return null
-        lastRxSeqByPeer[peerHex] = result.value.seq
-        lastNetMidByPeer[peerHex] = mid
+        if (mid.isNotEmpty()) {
+            val deque = recentMidsByPeer.getOrPut(peerHex) { ArrayDeque(MAX_RECENT_MIDS) }
+            if (deque.size >= MAX_RECENT_MIDS) deque.removeFirst()
+            deque.addLast(mid)
+        }
         val nextState = NetLocProtocol.applyNet(
             prev = receiverStateByPeer[peerHex],
             p = result.value,
@@ -113,7 +120,21 @@ class NetLocClient(
         return nextState
     }
 
+    @Synchronized
+    fun forgetPeer(peerId: Bytes8) {
+        val peerHex = peerId.toHex()
+        recentMidsByPeer.remove(peerHex)
+        receiverStateByPeer.remove(peerHex)
+    }
+
+    @Synchronized
+    fun clearAll() {
+        recentMidsByPeer.clear()
+        receiverStateByPeer.clear()
+    }
+
     companion object {
         private const val TIMEOUT_MS = 5_000
+        private const val MAX_RECENT_MIDS = 4
     }
 }
