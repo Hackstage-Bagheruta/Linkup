@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  FIND_WARMTH,
+  warmthLevel,
+  medianDistanceM,
+  warmthTrend,
+  findDistanceM,
+  newWarmthState,
+  findWarmthStep,
+} from './radar.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const V = JSON.parse(fs.readFileSync(path.join(__dirname, 'traces', 'warmth_vectors.json'), 'utf8'));
+const TOL = V.float_tolerance;
+
+function near(actual, expected, msg) {
+  if (expected == null) { assert.equal(actual, null, msg); return; }
+  assert.ok(Math.abs(actual - expected) <= TOL, `${msg}: ${actual} != ${expected}`);
+}
+
+test('constants match the shared contract', () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(FIND_WARMTH)), V.constants);
+  assert.deepEqual(FIND_WARMTH.boundariesM, [2, 10, 20, 50]);
+});
+
+test('level vectors (boundaries + hysteresis)', () => {
+  for (const c of V.level) {
+    assert.equal(warmthLevel(c.input.distanceM ?? NaN, c.input.prevLevel), c.expected, JSON.stringify(c.input));
+  }
+});
+
+test('spec levels: Very hot <= 2, Hot <= 10, Warm <= 20, Cool <= 50, Cold > 50', () => {
+  assert.equal(warmthLevel(2, null), 0);
+  assert.equal(warmthLevel(9.9, null), 1);
+  assert.equal(warmthLevel(15, null), 2);
+  assert.equal(warmthLevel(30, null), 3);
+  assert.equal(warmthLevel(51, null), 4);
+});
+
+test('median vectors', () => {
+  for (const c of V.median) near(medianDistanceM(c.input.samples, c.input.now), c.expected, c.id);
+});
+
+test('trend vectors: only |Δ| >= 3 dB over >= 4 s', () => {
+  for (const c of V.trend) assert.equal(warmthTrend(c.input.samples), c.expected, c.id);
+});
+
+test('best distance vectors', () => {
+  for (const c of V.best_distance) assert.deepEqual(findDistanceM(c.input), c.expected, c.id);
+});
+
+test('sequences replay step by step', () => {
+  for (const seq of V.sequences) {
+    let state = newWarmthState();
+    seq.steps.forEach((s, i) => {
+      const out = findWarmthStep(state, { now: s.input.now, distanceM: s.input.distanceM, rssi: s.input.rssi });
+      state = out.state;
+      const where = `${seq.id}[${i}]`;
+      assert.equal(out.level, s.expected.level, `${where} level`);
+      assert.equal(out.levelName, s.expected.levelName, `${where} levelName`);
+      near(out.medianM, s.expected.medianM, `${where} median`);
+      assert.equal(out.trend, s.expected.trend, `${where} trend`);
+      assert.equal(out.changed, s.expected.changed, `${where} changed`);
+    });
+  }
+});
+
+test('field bug: ±4 dB noise at 1.5 m stays Very hot on every step (old model said Colder)', () => {
+  const seq = V.sequences.find((s) => s.id === 'noise_pm4db_at_1p5m');
+  assert.ok(seq.steps.length > 100);
+  assert.ok(seq.steps.every((s) => s.expected.levelName === 'very_hot'));
+  assert.ok(seq.steps.every((s) => s.expected.trend !== 'farther'));
+  assert.ok(seq.regression.old_rssiTrend_colder_steps > 0);
+});
+
+test('no flicker around any boundary', () => {
+  for (const id of ['flicker_2m', 'flicker_10m', 'flicker_20m', 'flicker_50m']) {
+    const seq = V.sequences.find((s) => s.id === id);
+    assert.equal(seq.steps.filter((s) => s.expected.changed).length, 0, id);
+  }
+});
+
+test('walk away and back: exactly one change per boundary each way', () => {
+  const seq = V.sequences.find((s) => s.id === 'walk_away_and_back');
+  const changes = seq.steps.filter((s) => s.expected.changed).map((s) => s.expected.levelName);
+  assert.deepEqual(changes, ['hot', 'warm', 'cool', 'cold', 'cool', 'warm', 'hot', 'very_hot']);
+});

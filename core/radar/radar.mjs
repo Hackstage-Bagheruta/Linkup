@@ -7,6 +7,8 @@
  */
 
 import crypto from 'node:crypto';
+// FIND-WARMTH (d4b9c76f): Find level by distance; implemented in warmth.mjs, re-exported here.
+export * from './warmth.mjs';
 
 export const RADAR3 = Object.freeze({
   frameType: 0x04,
