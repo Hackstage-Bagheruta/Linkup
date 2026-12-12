@@ -18,7 +18,8 @@ enum class BcastKind(val code: Byte) {
     STAGE_UPDATE(BleSpec.BCAST_KIND_STAGE_UPDATE),
     REPORT(BleSpec.BCAST_KIND_REPORT),
     VOTE(BleSpec.BCAST_KIND_VOTE),
-    RESOLVE(BleSpec.BCAST_KIND_RESOLVE);
+    RESOLVE(BleSpec.BCAST_KIND_RESOLVE),
+    HEATMAP(BleSpec.BCAST_KIND_HEATMAP);
 
     val isReportFamily: Boolean
         get() = this == REPORT || this == VOTE || this == RESOLVE
@@ -343,6 +344,13 @@ object FrameCodec {
                         if (payloadLen != ReportConstants.RESOLVE_PAYLOAD_LEN ||
                             payload[2] != ReportConstants.PAYLOAD_VERSION
                         ) {
+                            return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
+                        }
+                    }
+                    BcastKind.HEATMAP -> {
+                        if (keyId !in 1..8) return FrameDecodeResult.Drop(DropReason.BROADCAST_KIND)
+                        if (ttlSec > 300) return FrameDecodeResult.Drop(DropReason.TTL)
+                        if (HeatmapProtocol.decodePayload(payload, createdAt) == null) {
                             return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
                         }
                     }

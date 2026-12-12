@@ -202,7 +202,7 @@ class RelayEngine(
      * Exact §6.1 receive pipeline on raw reassembled bytes.
      */
     @Synchronized
-    fun onReceiveRaw(rawFrame: ByteArray, nowSec: Long = clockSec()): ReceiveOutcome {
+    fun onReceiveRaw(rawFrame: ByteArray, nowSec: Long = clockSec(), locallyFetched: Boolean = false): ReceiveOutcome {
         // Step 1: Validate header and lengths (§5)
         val frame = when (val decoded = FrameCodec.decode(rawFrame)) {
             is FrameDecodeResult.Ok -> decoded.frame
@@ -213,7 +213,8 @@ class RelayEngine(
         if (nowSec > frame.expiresAt) {
             return ReceiveOutcome.Drop(DropReason.EXPIRED)
         }
-        if (frame.createdAt > nowSec + BleSpec.CLOCK_SKEW_SEC) {
+        val allowedSkew = if (frame.bcastKind == BcastKind.HEATMAP) 60L else BleSpec.CLOCK_SKEW_SEC
+        if (frame.createdAt > nowSec + allowedSkew) {
             return ReceiveOutcome.Drop(DropReason.CLOCK_SKEW)
         }
 
@@ -302,8 +303,8 @@ class RelayEngine(
 
         var relayedFrame: LinkUpFrame? = null
         if (canRelay) {
-            relayedFrame = FrameCodec.withRelayHop(frame, ownUserId)
-            enqueueLocked(relayedFrame, isOriginated = false)
+            relayedFrame = if (locallyFetched) frame else FrameCodec.withRelayHop(frame, ownUserId)
+            enqueueLocked(relayedFrame, isOriginated = locallyFetched)
         }
 
         return when {
@@ -399,6 +400,11 @@ class RelayEngine(
 
     private fun enqueueLocked(frame: LinkUpFrame, isOriginated: Boolean) {
         if (outboundQueue.containsKey(frame.msgId)) return
+        if (frame.bcastKind == BcastKind.HEATMAP) {
+            val existing = outboundQueue.values.filter { it.frame.bcastKind == BcastKind.HEATMAP }
+            if (existing.any { it.frame.createdAt >= frame.createdAt }) return
+            existing.forEach { outboundQueue.remove(it.msgId) }
+        }
         if (outboundQueue.size >= BleSpec.OUTBOUND_QUEUE_CAP) {
             // §6.2: when full drop the frame expiring soonest
             val soonest = outboundQueue.values.minByOrNull { it.expiresAt }

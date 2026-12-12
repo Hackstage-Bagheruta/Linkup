@@ -118,6 +118,14 @@ class LinkUpBleService : Service() {
     val reportStore = ReportStore()
     /** Optional online sync adapter (LOW-6 §6); ships OFF by default until hosting is chosen. */
     var reportSyncService: ReportSyncService? = null
+    /** Optional HEAT-3 adapter; no server is configured in production. */
+    var heatmapSyncService: org.linkup.app.protocol.HeatmapSyncService? = null
+        set(value) {
+            field = value
+            heatmapSyncCoordinator = org.linkup.app.protocol.HeatmapSyncCoordinator(value)
+        }
+    private var heatmapSyncCoordinator = org.linkup.app.protocol.HeatmapSyncCoordinator(null)
+    private val heatmapSyncRunning = java.util.concurrent.atomic.AtomicBoolean(false)
     lateinit var ownUserId: Bytes8
         private set
     lateinit var orgKeyStore: OrgKeyStore
@@ -157,6 +165,7 @@ class LinkUpBleService : Service() {
         override fun run() {
             if (!isTransportRunning) return
             refreshCrowdWindow()
+            scheduleHeatmapSync()
             mainHandler.postDelayed(this, CROWD_REFRESH_MS)
         }
     }
@@ -204,6 +213,74 @@ class LinkUpBleService : Service() {
     private val messagesLock = Any()
     private var conversationStore: ConversationHistoryStore = ConversationHistoryStore(null)
     private val deliveredBroadcasts = ArrayList<DeliveredBroadcastItem>()
+    private var latestHeatmap: Pair<org.linkup.app.protocol.HeatmapSnapshot, Long>? = null
+
+    private fun scheduleHeatmapSync() {
+        if (heatmapSyncService == null || !heatmapSyncRunning.compareAndSet(false, true)) return
+        val now = System.currentTimeMillis() / 1000L
+        val sharing = getSharedPreferences("heatmap", MODE_PRIVATE).getBoolean("share_crowd", false)
+        val loc = lastLocation
+        val estimate = crowdPeopleEstimate()
+        val level = localCrowdLevel
+        val zones = runCatching {
+            val array = org.json.JSONObject(assets.open("map/heat_zones.json").bufferedReader().use { it.readText() }).getJSONArray("zones")
+            (0 until array.length()).map { i ->
+                val polygon = array.getJSONObject(i).getJSONArray("polygon")
+                (0 until polygon.length()).map { r ->
+                    val ring = polygon.getJSONArray(r)
+                    (0 until ring.length()).map { p -> ring.getJSONArray(p).let { it.getDouble(0) to it.getDouble(1) } }
+                }
+            }
+        }.getOrNull()
+        val zone = if (loc != null && loc.hasAccuracy() && zones != null) {
+            org.linkup.app.protocol.HeatZoneGeometry.attribute(zones, loc.longitude, loc.latitude, loc.accuracy.toDouble(), loc.time / 1000.0, now.toDouble())
+        } else null
+        val eligible = loc != null && level != null && estimate.available && zone != null &&
+            org.linkup.app.protocol.HeatmapUplink.canUpload(sharing, estimate.activeForegroundSec, estimate.deviceCount,
+                now - loc.time / 1000.0, if (loc.hasAccuracy()) loc.accuracy.toDouble() else 0.0, null, now)
+        val uplink = if (eligible) runCatching {
+            val people = estimate.peopleMid
+            val bucket = when {
+                people == null -> 255
+                people < 25 -> 0
+                people < 100 -> 1
+                people < 300 -> 2
+                people < 1000 -> 3
+                else -> 4
+            }
+            org.linkup.app.protocol.HeatmapUplink.sign(zone!!, level!!, bucket, now, reportKeyStore.getOrCreateSeed32())
+        }.getOrNull() else null
+        workerExecutor.execute {
+            try { heatmapSyncCoordinator.run(now, sharing, uplink) { acceptHeatmapFromSync(it) } }
+            finally { heatmapSyncRunning.set(false) }
+        }
+    }
+
+    fun heatmapSnapshot(nowSec: Long = System.currentTimeMillis() / 1000L): org.linkup.app.protocol.HeatmapSnapshot? {
+        val base = synchronized(messagesLock) { latestHeatmap?.takeIf { nowSec <= it.second }?.first }
+        val levels = (base?.levels ?: List(32) { null }).toMutableList()
+        var oldest = base?.timestamp
+        val stages = relayEngine.stageUpdates()
+        listOf("Main Stage", "Garden Stage").forEachIndexed { index, name ->
+            val update = stages[name] ?: return@forEachIndexed
+            val age = nowSec - update.createdAt
+            val crowd = update.crowd ?: return@forEachIndexed
+            if (age in -60 until 900 && index < levels.size) {
+                levels[index] = crowd
+                oldest = oldest?.let { minOf(it, update.createdAt) } ?: update.createdAt
+            }
+        }
+        return oldest?.let { org.linkup.app.protocol.HeatmapSnapshot(it, levels) }
+    }
+
+    /** GET responses use the same validation, signature, expiry, dedup and relay path as BLE. */
+    fun acceptHeatmapFromSync(raw: ByteArray): ReceiveOutcome {
+        val decoded = FrameCodec.decode(raw)
+        if (decoded !is org.linkup.app.protocol.FrameDecodeResult.Ok || decoded.frame.bcastKind != BcastKind.HEATMAP) {
+            return ReceiveOutcome.Drop(org.linkup.app.protocol.DropReason.BROADCAST_KIND)
+        }
+        return relayEngine.onReceiveRaw(raw, locallyFetched = true)
+    }
     private val readBroadcastIds = HashSet<Bytes8>()
     private var unlockedOrganizerSigningKey: Pair<Int, ByteArray>? = null
     @Volatile
@@ -279,6 +356,16 @@ class LinkUpBleService : Service() {
                 }
 
                 override fun onBroadcastDelivered(frame: LinkUpFrame, key: OrganizerKey, stageUpdate: StageUpdate?) {
+                    if (frame.bcastKind == BcastKind.HEATMAP) {
+                        val snapshot = org.linkup.app.protocol.HeatmapProtocol.decodePayload(frame.payload, frame.createdAt) ?: return
+                        synchronized(messagesLock) {
+                            if (latestHeatmap == null || snapshot.timestamp > latestHeatmap!!.first.timestamp) {
+                                latestHeatmap = snapshot to frame.expiresAt
+                            }
+                        }
+                        notifyUi()
+                        return
+                    }
                     val trace = FrameCodec.formatHopTrace(frame, ownUserId) { peerRegistry.resolveDisplayName(it) }
                     val kind = frame.bcastKind ?: return
                     val body = frame.bcastBodyText ?: ""

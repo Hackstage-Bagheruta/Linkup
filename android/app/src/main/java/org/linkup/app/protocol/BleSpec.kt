@@ -39,6 +39,7 @@ object BleSpec {
     const val BCAST_KIND_REPORT: Byte = 0x03
     const val BCAST_KIND_VOTE: Byte = 0x04
     const val BCAST_KIND_RESOLVE: Byte = 0x05
+    const val BCAST_KIND_HEATMAP: Byte = 0x06
 
     const val HEADER_SIZE = 38
     const val ID_SIZE = 8
