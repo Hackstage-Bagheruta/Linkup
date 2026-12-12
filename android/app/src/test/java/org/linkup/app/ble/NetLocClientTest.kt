@@ -11,6 +11,7 @@ import org.linkup.app.protocol.LocationSharingEngine
 import org.linkup.app.protocol.NetLocProtocol
 import org.linkup.app.protocol.Radar3
 import org.linkup.app.protocol.V13Crypto
+import org.linkup.app.uplink.UplinkConfig
 
 class NetLocClientTest {
 
@@ -113,5 +114,78 @@ class NetLocClientTest {
         assertEquals(0, engineB.locDropCount)
         assertEquals(5, engineB.netlocRxCount)
         assertEquals(3, engineB.netlocDropCount)
+    }
+    @Test
+    fun buildConfigHostIsUsedButTheTransportStaysOptIn() {
+        // UPLINK-ANDROID: the base URL is the build's cloud origin (BuildConfig.UPLINK_BASE_URL), so
+        // no host literal exists in Kotlin; but nothing is sent until the user opts in.
+        assertTrue("this build must carry an HTTPS cloud origin", UplinkConfig.isConfigured)
+        val optedOut = NetLocClient.forBuild(enabledByUser = false)
+        assertFalse(optedOut.isEnabled())
+        assertNull(optedOut.getMailbox("/loc/" + "0".repeat(32)))
+        assertEquals(-1, optedOut.putMailbox(dummyPut()))
+
+        val optedIn = NetLocClient.forBuild(enabledByUser = true)
+        assertTrue(optedIn.isEnabled())
+    }
+
+    @Test
+    fun plaintextOrMalformedBaseUrlStaysDisabledEvenWhenOptedIn() {
+        for (base in listOf("", "http://linkup.zuik.us.to", "HTTP://127.0.0.1:8080",
+                            "linkup.zuik.us.to", "https://linkup.zuik.us.to/loc")) {
+            val client = NetLocClient(NetLocConfig(enabled = true, baseUrl = base))
+            assertFalse("must reject '$base'", client.isEnabled())
+            assertEquals("no PUT for '$base'", -1, client.putMailbox(dummyPut()))
+            assertFalse("no GET for '$base'", client.getMailboxWithStatus("/loc/" + "0".repeat(32)).responded)
+        }
+    }
+
+    @Test
+    fun offlineMailboxCallsFailSoftAndLeaveBleStateAlone() {
+        // Loopback port 1: refused immediately, no route off the device required.
+        val client = NetLocClient(
+            NetLocConfig(enabled = true, baseUrl = "https://127.0.0.1:1", timeoutMs = 400),
+        )
+        assertTrue(client.isEnabled())
+        val startedAt = System.nanoTime()
+        assertEquals(-1, client.putMailbox(dummyPut()))
+        val resp = client.getMailboxWithStatus("/loc/" + "0".repeat(32))
+        assertFalse(resp.responded)
+        assertNull(resp.body)
+        val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+        assertTrue("must fail fast, took ${elapsedMs}ms", elapsedMs < 10_000)
+
+        // NET failure never fabricates a friend fix and never touches the BLE/LOC receive state.
+        val peer = Bytes8.fromHex("a1a1a1a1a1a1a1a1")
+        assertNull(client.currentFix(peer, NOW_SEC))
+        assertNull(client.reqUntil(peer))
+        client.forgetPeer(peer)
+        client.clearAll()
+    }
+
+    @Test
+    fun unreachableHostTimesOutInsteadOfBlockingTheTick() {
+        // RFC 5737 TEST-NET-1: unroutable, so only a timeout/failure is possible.
+        val client = NetLocClient(
+            NetLocConfig(enabled = true, baseUrl = "https://192.0.2.1", timeoutMs = 250),
+        )
+        val startedAt = System.nanoTime()
+        assertEquals(-1, client.putMailbox(dummyPut()))
+        assertFalse(client.getMailboxWithStatus("/loc/" + "0".repeat(32)).responded)
+        val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+        assertTrue("must give up quickly, took ${elapsedMs}ms", elapsedMs < 20_000)
+    }
+
+    private fun dummyPut(): NetLocProtocol.PutRequest {
+        val priv = V13Crypto.generateX25519PrivateKey()
+        val pub = V13Crypto.x25519PublicFromPrivate(priv)
+        val me = Bytes8.fromHex("0102030405060708")
+        val friend = Bytes8.fromHex("1112131415161718")
+        val engine = LocationSharingEngine(me, priv)
+        return requireNotNull(engine.makeNetPutRequest(friend, pub, NOW_SEC, Radar3.FLAG_REQ, 43.9, 28.6, 5.0))
+    }
+
+    private companion object {
+        private const val NOW_SEC = 1_797_100_000L
     }
 }

@@ -28,6 +28,21 @@ android {
         buildConfig = true
     }
 
+    // UPLINK-ANDROID: ONE declaration of the cloud backend origin, applied to every variant
+    // (debug + release) from `defaultConfig`, so the two can never drift. Kotlin reads it only via
+    // `UplinkConfig` (org.linkup.app.uplink.UplinkConfig), which means no other host literal exists
+    // in the app sources. Override per machine/CI with `UPLINK_BASE_URL=` in gradle.properties or
+    // `-PUPLINK_BASE_URL=https://host[:port]`.
+    val uplinkBaseUrl = (project.findProperty("UPLINK_BASE_URL") as String?)
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: "https://linkup.zuik.us.to"
+    require(uplinkBaseUrl.startsWith("https://", ignoreCase = true)) {
+        "UPLINK_BASE_URL must be an https:// origin (got '$uplinkBaseUrl'): the LinkUp backend is never " +
+            "reached over plaintext HTTP."
+    }
+    defaultConfig.buildConfigField("String", "UPLINK_BASE_URL", "\"$uplinkBaseUrl\"")
+
     testOptions {
         unitTests.isReturnDefaultValues = true
     }

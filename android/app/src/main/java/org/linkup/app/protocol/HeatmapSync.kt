@@ -1,12 +1,21 @@
 package org.linkup.app.protocol
 
+import org.linkup.app.uplink.UplinkConfig
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-/** No production server is configured; network sync stays off until one is selected. */
-object HeatmapSyncSettings { const val ENABLED = false }
+/**
+ * UPLINK-ANDROID: the HEAT path is buildable against a real backend now, so this is no longer a
+ * hard-coded `false`. It is `true` exactly when the build carries a usable HTTPS cloud origin
+ * (`BuildConfig.UPLINK_BASE_URL` via `UplinkConfig`), which is what makes the "Share crowd data"
+ * switch in Settings honest: the switch is shown only when toggling it really enables
+ * `POST /crowd` + `GET /heatmap`, and it is still OFF (opt-in) by default.
+ */
+object HeatmapSyncSettings {
+    val ENABLED: Boolean get() = UplinkConfig.isConfigured
+}
 
 data class CrowdUplink(val zoneId: Int, val level: Int, val peopleRangeBucket: Int,
                        val windowEnd: Long, val publicKey: ByteArray, val signature: ByteArray)
