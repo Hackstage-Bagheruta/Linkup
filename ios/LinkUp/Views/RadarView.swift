@@ -16,34 +16,43 @@ struct RadarView: View {
                 }
                 .padding()
             }
-            .navigationTitle("Radar")
+            .luScreenBackground()
+            .navigationTitle("RADAR")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     Button {
                         showingScannerSheet = true
                     } label: {
                         Label("Scan QR", systemImage: "qrcode.viewfinder")
+                            .labelStyle(.iconOnly)
                     }
+                    .pillButton(primary: true, compact: true)
+                    .accessibilityLabel("Scan QR")
 
                     Button {
                         appState.refreshLogStats()
                         showingLogSheet = true
                     } label: {
                         Label("Logs", systemImage: "doc.text")
+                            .labelStyle(.iconOnly)
                     }
+                    .pillButton(primary: false, compact: true)
+                    .accessibilityLabel("Logs")
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 4) {
                         Image(systemName: "location.north.fill")
                             .rotationEffect(.degrees(-appState.headingDegrees))
-                            .foregroundStyle(.tint)
+                            .foregroundStyle(LUColor.accent)
                         Text(cardinalDirection(for: appState.headingDegrees))
                             .font(.caption.monospacedDigit().bold())
+                            .foregroundStyle(LUColor.textPrimary)
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(LUColor.glassFill, in: Capsule())
+                    .overlay(Capsule().strokeBorder(LUColor.glassStroke, lineWidth: 1))
                 }
             }
             .sheet(isPresented: $showingScannerSheet) {
@@ -53,6 +62,7 @@ struct RadarView: View {
             .sheet(isPresented: $showingLogSheet) {
                 EventLogSheet()
                     .environmentObject(appState)
+                    .luSheetChrome()
             }
         }
     }
@@ -64,33 +74,28 @@ struct RadarView: View {
             HStack(spacing: 10) {
                 Label {
                     Text(appState.blePoweredOn ? "Airplane-Mode BLE Active" : appState.bleStatusText)
-                        .font(.caption.weight(.semibold))
                 } icon: {
                     Image(systemName: appState.blePoweredOn ? "airplane" : "antenna.radiowaves.left.and.right.slash")
-                        .foregroundStyle(appState.blePoweredOn ? .green : .orange)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background((appState.blePoweredOn ? Color.green : Color.orange).opacity(0.14), in: Capsule())
+                .luChip(
+                    tint: appState.blePoweredOn ? LUColor.accent : LUColor.alert,
+                    fill: appState.blePoweredOn ? LUColor.accentSoft : LUColor.alertSoft
+                )
 
                 Spacer()
 
                 Label("~\(appState.hllCrowdCount) nearby", systemImage: "person.3.fill")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.blue.opacity(0.14), in: Capsule())
-                    .foregroundStyle(.blue)
+                    .luChip()
             }
 
             HStack {
                 Text("Me: \(appState.displayName)")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.textSecondary)
                 Spacer()
                 Text("ID \(Data(appState.ownUserId.prefix(4)).hexString)")
                     .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.textSecondary)
             }
         }
     }
@@ -106,34 +111,34 @@ struct RadarView: View {
                 // Concentric distance rings (5m, 12m, 25m)
                 ForEach([0.33, 0.66, 1.0], id: \.self) { fraction in
                     Circle()
-                        .stroke(Color.accentColor.opacity(0.28), lineWidth: 1)
+                        .stroke(LUColor.accent.opacity(fraction == 1.0 ? 0.55 : 0.32), lineWidth: 1)
                         .frame(width: size * fraction, height: size * fraction)
                 }
 
                 // Crosshair axes rotated by device compass heading
                 ZStack {
                     Rectangle()
-                        .fill(Color.accentColor.opacity(0.15))
+                        .fill(LUColor.accent.opacity(0.16))
                         .frame(width: 1, height: size)
                     Rectangle()
-                        .fill(Color.accentColor.opacity(0.15))
+                        .fill(LUColor.accent.opacity(0.16))
                         .frame(width: size, height: 1)
 
                     Text("N")
                         .font(.caption2.bold())
-                        .foregroundStyle(.red)
+                        .foregroundStyle(LUColor.accent)
                         .offset(y: -radius + 10)
                     Text("S")
                         .font(.caption2.bold())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LUColor.textTertiary)
                         .offset(y: radius - 10)
                     Text("E")
                         .font(.caption2.bold())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LUColor.textTertiary)
                         .offset(x: radius - 10)
                     Text("W")
                         .font(.caption2.bold())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LUColor.textTertiary)
                         .offset(x: -radius + 10)
                 }
                 .rotationEffect(.degrees(-appState.headingDegrees))
@@ -142,22 +147,23 @@ struct RadarView: View {
                 // Ring distance labels
                 Text("5m")
                     .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.textTertiary)
                     .offset(x: 16, y: -radius * 0.33)
                 Text("12m")
                     .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.textTertiary)
                     .offset(x: 18, y: -radius * 0.66)
                 Text("25m")
                     .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.textTertiary)
                     .offset(x: 18, y: -radius + 22)
 
                 // Center dot (me)
                 Circle()
-                    .fill(Color.accentColor)
+                    .fill(LUColor.accent)
                     .frame(width: 12, height: 12)
-                    .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                    .overlay(Circle().stroke(LUColor.background, lineWidth: 2))
+                    .shadow(color: LUColor.accent.opacity(0.8), radius: 6)
 
                 // Discovered peer blips
                 ForEach(appState.discoveredPeers) { peer in
@@ -166,15 +172,17 @@ struct RadarView: View {
                     let label = peer.displayName.isEmpty ? Data(peer.userId.prefix(4)).hexString : peer.displayName
                     VStack(spacing: 2) {
                         Circle()
-                            .fill(isPaired ? Color.green : Color.orange)
+                            .fill(isPaired ? LUColor.accent : LUColor.textSecondary)
                             .frame(width: 11, height: 11)
-                            .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                            .overlay(Circle().stroke(LUColor.background, lineWidth: 1.5))
+                            .shadow(color: isPaired ? LUColor.accent.opacity(0.7) : .clear, radius: 5)
                         Text(label)
                             .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(LUColor.textPrimary)
                             .lineLimit(1)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .background(LUColor.surface1.opacity(0.9), in: Capsule())
                     }
                     .offset(x: point.x, y: point.y)
                 }
@@ -184,7 +192,11 @@ struct RadarView: View {
         }
         .frame(height: 300)
         .padding(.vertical, 6)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
+        .background(LUColor.background, in: RoundedRectangle(cornerRadius: LURadius.card, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: LURadius.card, style: .continuous)
+                .strokeBorder(LUColor.glassStroke, lineWidth: 1)
+        )
     }
 
     // MARK: - Discovered Peer List
@@ -192,30 +204,30 @@ struct RadarView: View {
     private var peerListSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Nearby Peers (\(appState.discoveredPeers.count))")
-                    .font(.headline)
+                LUHeading(lead: "", highlight: "Nearby", trail: "Peers (\(appState.discoveredPeers.count))")
                 Spacer()
                 Text("\(Int(appState.headingDegrees.rounded()))° \(cardinalDirection(for: appState.headingDegrees))")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.textSecondary)
             }
 
             if appState.discoveredPeers.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.title2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LUColor.accent)
                     Text("Scanning for LinkUp devices over Bluetooth…")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LUColor.textSecondary)
+                        .multilineTextAlignment(.center)
                     Text("Keep the app in the foreground. Works with Airplane Mode ON and Bluetooth ON.")
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(LUColor.textTertiary)
                         .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                .padding(.vertical, LUSpacing.s)
+                .glassCard()
             } else {
                 ForEach(appState.discoveredPeers) { peer in
                     peerRow(peer)
@@ -232,34 +244,31 @@ struct RadarView: View {
 
         return HStack(spacing: 12) {
             Circle()
-                .fill(isPaired ? Color.green : Color.orange)
+                .fill(isPaired ? LUColor.accent : LUColor.textSecondary)
                 .frame(width: 10, height: 10)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(label)
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(LUColor.textPrimary)
                     if isPaired {
                         Text("Paired")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.green.opacity(0.15), in: Capsule())
-                            .foregroundStyle(.green)
+                            .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
                     }
                 }
 
                 if trace.isEmpty {
                     Label("Direct BLE · \(shortId)", systemImage: "arrow.left.arrow.right")
                         .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LUColor.textSecondary)
                 } else {
                     Label(
                         appState.formatHopTrace(srcId: peer.userId, hopTrace: trace),
                         systemImage: "point.topleft.down.curvedto.point.bottomright.up"
                     )
                     .font(.caption2.monospaced())
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(LUColor.accent)
                 }
             }
 
@@ -268,13 +277,13 @@ struct RadarView: View {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(String(format: "%.1f m", peer.estimatedMeters))
                     .font(.subheadline.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(LUColor.textPrimary)
                 Text("\(peer.rawRSSI) dBm")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.textSecondary)
             }
         }
-        .padding(12)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+        .glassCard(padding: 14)
     }
 
     // MARK: - Helpers
@@ -329,7 +338,7 @@ private struct EventLogSheet: View {
                             .frame(maxWidth: .infinity)
                             .fontWeight(.semibold)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .pillButton(primary: true)
                     .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
 
                     Button(role: .destructive) {
@@ -339,11 +348,12 @@ private struct EventLogSheet: View {
                         Label("Clear log", systemImage: "trash")
                             .frame(maxWidth: .infinity)
                     }
+                    .tint(LUColor.alert)
 
                     if clearedNotice {
                         Label("Event log cleared.", systemImage: "checkmark.circle.fill")
                             .font(.caption)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(LUColor.accent)
                     }
                 } footer: {
                     Text("100% offline export via Files, AirDrop, or USB. No network upload.")

@@ -4,6 +4,10 @@ import SwiftUI
 struct LinkUpApp: App {
     @StateObject private var appState = AppState()
 
+    init() {
+        LUAppearance.configure()
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -32,6 +36,9 @@ struct LinkUpApp: App {
                     }
                 }
             }
+            .tint(LUColor.accent)
+            .preferredColorScheme(.dark)
+            .background(LUColor.background.ignoresSafeArea())
             .environmentObject(appState)
             .onOpenURL { url in
                 appState.handleIncomingURL(url)

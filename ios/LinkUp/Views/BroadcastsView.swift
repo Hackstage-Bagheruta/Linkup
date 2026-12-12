@@ -16,6 +16,11 @@ struct BroadcastsView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                UpNextTicker(items: tickerItems)
+                    .padding(.horizontal)
+                    .padding(.top, LUSpacing.xs)
+                    .padding(.bottom, LUSpacing.s)
+
                 Picker("View", selection: $viewMode) {
                     ForEach(StagesViewMode.allCases) { mode in
                         Text(mode.rawValue).tag(mode)
@@ -23,8 +28,7 @@ struct BroadcastsView: View {
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
-                .padding(.vertical, 8)
-                .background(Color(.systemBackground))
+                .padding(.bottom, 8)
 
                 switch viewMode {
                 case .list:
@@ -34,7 +38,8 @@ struct BroadcastsView: View {
                         .environmentObject(appState)
                 }
             }
-            .navigationTitle("Stages & Alerts")
+            .background(LUColor.background.ignoresSafeArea())
+            .navigationTitle("STAGES & ALERTS")
             .navigationBarTitleDisplayMode(viewMode == .map ? .inline : .large)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -42,13 +47,19 @@ struct BroadcastsView: View {
                         showingScannerSheet = true
                     } label: {
                         Label("Scan QR", systemImage: "qrcode.viewfinder")
+                            .labelStyle(.iconOnly)
                     }
+                    .pillButton(primary: true, compact: true)
+                    .accessibilityLabel("Scan QR")
 
                     Button {
                         showingKeySheet = true
                     } label: {
                         Label("Org Key", systemImage: "key.fill")
+                            .labelStyle(.iconOnly)
                     }
+                    .pillButton(primary: false, compact: true)
+                    .accessibilityLabel("Org Key")
                 }
             }
             .sheet(isPresented: $showingScannerSheet) {
@@ -58,41 +69,68 @@ struct BroadcastsView: View {
             .sheet(isPresented: $showingKeySheet) {
                 QRPairingSheet()
                     .environmentObject(appState)
+                    .luSheetChrome()
             }
         }
     }
 
+    /// Ticker copy comes from the live stage records (seeded from `widget-seed.json`),
+    /// falling back to the bundled seed so the strip is never empty.
+    private var tickerItems: [String] {
+        let source = appState.stages.isEmpty ? SharedStageStore.fallbackSeedStages : appState.stages
+        var items: [String] = []
+        for stage in source {
+            items.append("\(stage.stage) · \(stage.act)")
+            if let next = stage.next, !next.isEmpty {
+                items.append("\(stage.stage) next · \(next)")
+            }
+        }
+        return items
+    }
+
     private var listContent: some View {
-        List {
-            if let banner = appState.statusBanner {
-                Section {
+        ScrollView {
+            VStack(alignment: .leading, spacing: LUSpacing.l) {
+                if let banner = appState.statusBanner {
                     Label(banner, systemImage: "checkmark.circle.fill")
                         .font(.caption)
-                        .foregroundStyle(.green)
+                        .foregroundStyle(LUColor.accent)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .glassCard(padding: 12)
                 }
-            }
-            if let error = appState.errorMessage {
-                Section {
+                if let error = appState.errorMessage {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(LUColor.alert)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .glassCard(padding: 12)
                 }
-            }
 
-            stagesSection
-            alertsSection
+                stagesSection
+                alertsSection
+            }
+            .padding(.horizontal)
+            .padding(.vertical, LUSpacing.s)
         }
-        .listStyle(.insetGrouped)
     }
 
     // MARK: - Stages Section (§5.4)
 
     private var stagesSection: some View {
-        Section {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                LUHeading(lead: "", highlight: "Live", trail: "Stages")
+                Spacer()
+                Label("Passive HLL: ~\(appState.hllCrowdCount)", systemImage: "waveform.path.ecg")
+                    .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
+            }
+
             if appState.stages.isEmpty {
                 Text("Waiting for signed organizer stage updates…")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glassCard()
             } else {
                 ForEach(appState.stages) { stage in
                     StageCardView(
@@ -100,72 +138,175 @@ struct BroadcastsView: View {
                         fallbackHLLCount: appState.hllCrowdCount,
                         showVerifiedBadge: stage.updatedAt != nil
                     )
+                    .glassCard()
                 }
             }
-        } header: {
-            HStack {
-                Text("Live Stages")
-                Spacer()
-                Label("Passive HLL: ~\(appState.hllCrowdCount)", systemImage: "waveform.path.ecg")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.blue)
-            }
-        } footer: {
+
             Text("Organizer crowd level (0–4) is shown alongside the on-device HyperLogLog passive Bluetooth count.")
+                .font(.caption)
+                .foregroundStyle(LUColor.textTertiary)
         }
     }
 
     // MARK: - Signed Organizer Alerts Feed
 
     private var alertsSection: some View {
-        Section("Signed Organizer Broadcasts") {
+        VStack(alignment: .leading, spacing: 12) {
+            LUHeading(lead: "Signed", highlight: "Organizer", trail: "Broadcasts")
+
             if appState.organizerAlerts.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("No verified broadcasts received yet.")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LUColor.textSecondary)
                     Text("Ed25519-signed organizer alerts will appear here and relay up to 2 hops.")
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(LUColor.textTertiary)
                 }
-                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassCard()
             } else {
                 ForEach(appState.organizerAlerts) { alert in
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 6) {
                             Label("Ed25519 Verified", systemImage: "checkmark.seal.fill")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.green.opacity(0.16), in: Capsule())
-                                .foregroundStyle(.green)
+                                .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
 
                             Text("\(appState.organizerLabel(for: alert.keyId)) (#\(alert.keyId))")
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(LUColor.textSecondary)
                                 .lineLimit(1)
 
                             Spacer()
 
                             Text(alert.createdAt, style: .time)
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(LUColor.textSecondary)
                         }
 
                         Text(alert.text)
-                            .font(.body)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(LUColor.textPrimary)
 
                         Label(
                             appState.formatOrganizerHopTrace(keyId: alert.keyId, hopTrace: alert.hopTrace),
                             systemImage: "point.topleft.down.curvedto.point.bottomright.up"
                         )
                         .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LUColor.textSecondary)
                     }
-                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glassCard()
+                    .overlay(alignment: .leading) {
+                        // Organizer alerts are the one place coral is used on this tab.
+                        Capsule()
+                            .fill(LUColor.alert)
+                            .frame(width: 3)
+                            .padding(.vertical, 18)
+                    }
                 }
             }
         }
+    }
+}
+
+// MARK: - UP NEXT ticker
+
+/// Infinite horizontal marquee of stage/act names separated by green ▼.
+/// Static (manually scrollable) when Reduce Motion is on.
+struct UpNextTicker: View {
+    let items: [String]
+    var pointsPerSecond: Double = 36
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var rowWidth: CGFloat = 0
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("Up next")
+                .font(LUFont.chip)
+                .textCase(.uppercase)
+                .foregroundStyle(LUColor.onAccent)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(LUColor.accent, in: Capsule())
+                .fixedSize()
+
+            // Hidden sizing line gives the strip its Dynamic-Type height; the marquee is overlaid.
+            Text("Ag")
+                .font(LUFont.label)
+                .hidden()
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .leading) { marquee }
+                .clipped()
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: 0.04),
+                            .init(color: .black, location: 0.92),
+                            .init(color: .clear, location: 1),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .background(LUColor.surface0, in: Capsule())
+        .overlay(Capsule().strokeBorder(LUColor.glassStroke, lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Up next: " + items.joined(separator: ", "))
+    }
+
+    @ViewBuilder
+    private var marquee: some View {
+        if reduceMotion || rowWidth <= 0 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                row
+            }
+        } else {
+            TimelineView(.animation) { context in
+                let elapsed = context.date.timeIntervalSinceReferenceDate
+                let offset = CGFloat((elapsed * pointsPerSecond).truncatingRemainder(dividingBy: Double(rowWidth)))
+                HStack(spacing: 0) {
+                    row
+                    row
+                }
+                .offset(x: -offset)
+            }
+        }
+    }
+
+    private var row: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                Text(item)
+                    .font(LUFont.label)
+                    .textCase(.uppercase)
+                    .foregroundStyle(LUColor.textPrimary)
+                Text("  ▼  ")
+                    .font(LUFont.label)
+                    .foregroundStyle(LUColor.accent)
+            }
+        }
+        .fixedSize()
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: TickerRowWidthKey.self, value: proxy.size.width)
+            }
+        )
+        .onPreferenceChange(TickerRowWidthKey.self) { width in
+            if abs(width - rowWidth) > 0.5 { rowWidth = width }
+        }
+    }
+}
+
+private struct TickerRowWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 
@@ -184,32 +325,31 @@ struct StageCardView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(stage.stage)
-                    .font(.headline)
+                    .font(LUFont.cardTitle)
+                    .textCase(.uppercase)
+                    .foregroundStyle(LUColor.textPrimary)
                 Spacer()
                 if let queueMin = stage.queueMin {
                     Label("\(queueMin)m queue", systemImage: "clock")
                         .font(.caption.monospacedDigit().weight(.medium))
-                        .foregroundStyle(queueMin >= 15 ? .orange : .secondary)
+                        .foregroundStyle(queueMin >= 15 ? LUColor.alert : LUColor.textSecondary)
                 }
             }
 
             if showVerifiedBadge {
                 Label("Verified STAGE_UPDATE", systemImage: "checkmark.seal.fill")
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.green.opacity(0.16), in: Capsule())
-                    .foregroundStyle(.green)
+                    .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
             }
 
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Now: \(stage.act)")
+                    (Text("Now ").foregroundColor(LUColor.textSecondary)
+                        + Text(stage.act).foregroundColor(LUColor.textPrimary))
                         .font(.subheadline.weight(.semibold))
                     if let nextAct = stage.next, !nextAct.isEmpty {
-                        Text("Next: \(nextAct)")
+                        (Text("▼ ").foregroundColor(LUColor.accent)
+                            + Text("Next: \(nextAct)").foregroundColor(LUColor.textSecondary))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
@@ -223,27 +363,24 @@ struct StageCardView: View {
                 Spacer()
 
                 Label("~\(displayedHLL) HLL", systemImage: "person.3")
-                    .font(.caption2.monospacedDigit().weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color.blue.opacity(0.12), in: Capsule())
-                    .foregroundStyle(.blue)
+                    .monospacedDigit()
+                    .luChip()
             }
         }
-        .padding(.vertical, 4)
     }
 
     private func crowdMeter(level: Int) -> some View {
         let clamped = min(max(level, 0), 4)
         return HStack(spacing: 4) {
             ForEach(0..<4, id: \.self) { idx in
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(idx < clamped ? crowdColor(for: clamped) : Color.secondary.opacity(0.2))
-                    .frame(width: 10, height: 8)
+                Capsule()
+                    .fill(idx < clamped ? crowdColor(for: clamped) : LUColor.glassStroke)
+                    .frame(width: 18, height: 8)
             }
             Text("Org: \(crowdLabel(for: clamped)) (\(clamped)/4)")
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(LUColor.textSecondary)
+                .padding(.leading, 4)
         }
     }
 
@@ -258,11 +395,7 @@ struct StageCardView: View {
     }
 
     private func crowdColor(for level: Int) -> Color {
-        switch level {
-        case 0, 1: return .green
-        case 2: return .yellow
-        case 3: return .orange
-        default: return .red
-        }
+        // Single accent for the meter; coral only when the stage is packed (urgent).
+        level >= 4 ? LUColor.alert : LUColor.accent
     }
 }
