@@ -141,8 +141,10 @@ test('radar plot', () => {
 
 test('privacy invariants of the reference model', () => {
   // A REQ-only frame never carries coordinates.
-  const d = senderDecision({ now: 1, sharingEnabled: false, radarOpen: true, friendHasKey: true, friendInRange: true, lastTxAt: null, reqUntil: null, ownFix: { age: 0, accuracyM: 3 } });
-  assert.deepEqual(d, { send: true, flags: RADAR3.flagReq | RADAR3.flagNoFix, coords: false });
-  // Sharing OFF never answers a REQ.
-  assert.equal(senderDecision({ now: 1, sharingEnabled: false, radarOpen: false, friendHasKey: true, friendInRange: true, lastTxAt: null, reqUntil: 20, ownFix: { age: 0, accuracyM: 3 } }).send, false);
+  const base = { now: 1, appForeground: true, backgroundLocation: false, friendHasKey: true, friendSeenAgo: 1, lastTxAt: null, ownFix: { age: 0, accuracyM: 3 } };
+  const d = senderDecision({ ...base, sharingEnabled: false, radarOpen: true, reqUntil: null });
+  assert.deepEqual(d, { send: true, flags: RADAR3.flagReq | RADAR3.flagNoFix, coords: false, intervalSec: 5 });
+  // Sharing OFF never answers a REQ and never sends on proximity.
+  assert.equal(senderDecision({ ...base, sharingEnabled: false, radarOpen: false, reqUntil: 20 }).send, false);
+  assert.equal(senderDecision({ ...base, sharingEnabled: false, radarOpen: false, reqUntil: null }).send, false);
 });

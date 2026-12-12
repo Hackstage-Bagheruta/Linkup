@@ -14,11 +14,13 @@ export const RADAR3 = Object.freeze({
   plaintextLen: 16,
   payloadLen: 44,
   ttlSec: 30, // LOC header ttl_sec used by RADAR-3 senders (SPEC allows 1..60)
-  minTxIntervalSec: 5, // at most one LOC per friend per 5 s
+  minTxIntervalSec: 5, // radar open on my side, or friend FLAG_REQ: at most one LOC per friend per 5 s
+  proximityTxIntervalSec: 30, // #4230 proximity trigger (radar closed, friend nearby): one LOC per 30 s
+  proximityWindowSec: 60, // friend counts as nearby until 60 s after its last BLE sighting
   reqWindowSec: 30, // after a FLAG_REQ, answer for 30 s
-  cacheTtlSec: 30, // received fix kept in RAM for 30 s (local receive clock)
+  cacheTtlSec: 45, // received fix kept in RAM for 45 s (local receive clock; covers the 30 s proximity cadence)
   ownFixMaxAgeSec: 10, // own GPS fix must be at most 10 s old to be sent or used
-  stopWindowSec: 30, // on toggle OFF, send FLAG_STOP to friends that got coordinates in the last 30 s
+  stopWindowSec: 45, // on toggle OFF, send FLAG_STOP to friends that got coordinates in the last 45 s (= receiver TTL)
   netFixMaxAgeSec: 60, // NET-LOC: a mailbox fix is shown while created_at is at most 60 s old
   flagStop: 0x01,
   flagReq: 0x02,
@@ -190,33 +192,49 @@ export function openLoc({ key, frame }) {
 // Sender policy (RADAR-3 §4). Pure decision per friend per tick.
 
 /**
+ * RADAR-3 sender, with the #4230 automatic proximity trigger.
  * @param {object} s
- * @param {number} s.now                 seconds
- * @param {boolean} s.sharingEnabled     Settings toggle "Share my position with friends on the radar"
- * @param {boolean} s.radarOpen          radar screen visible on THIS phone (foreground)
- * @param {boolean} s.friendHasKey       friend paired with an authenticated xpk (LOW-2 v=2 / SAS)
- * @param {boolean} s.friendInRange      friend's IDENTITY seen in the 60 s BLE window
- * @param {number|null} s.lastTxAt       last LOC we sent to this friend (any flags)
- * @param {number|null} s.reqUntil       friend's FLAG_REQ answer window end
+ * @param {number} s.now                  seconds
+ * @param {boolean} s.sharingEnabled      Settings toggle "Share my position with friends nearby" (default OFF)
+ * @param {boolean} s.radarOpen           radar screen visible on THIS phone
+ * @param {boolean} s.appForeground       app in the foreground
+ * @param {boolean} s.backgroundLocation  iOS: location permission valid in the background ("Always"); Android: FGS running
+ * @param {boolean} s.friendHasKey        friend paired with an authenticated xpk (LOW-2 v=2 / SAS)
+ * @param {number|null} s.friendSeenAgo   seconds since the friend's last BLE sighting (null = never)
+ * @param {number|null} s.lastTxAt        last LOC we sent to this friend (any flags)
+ * @param {number|null} s.reqUntil        friend's FLAG_REQ answer window end
  * @param {{age:number, accuracyM:number}|null} s.ownFix
- * @returns {{send:false, reason:string}|{send:true, flags:number, coords:boolean}}
+ * @returns {{send:false, reason:string}|{send:true, flags:number, coords:boolean, intervalSec:number}}
  */
 export function senderDecision(s) {
   if (!s.friendHasKey) return { send: false, reason: 'no_key' };
-  if (!s.friendInRange) return { send: false, reason: 'out_of_range' };
+  if (s.friendSeenAgo == null || s.friendSeenAgo < 0 || s.friendSeenAgo > RADAR3.proximityWindowSec) {
+    return { send: false, reason: 'out_of_range' };
+  }
+  if (!s.appForeground && !s.backgroundLocation) return { send: false, reason: 'background' };
   const requested = s.reqUntil != null && s.now < s.reqUntil;
-  if (!s.radarOpen && !requested) return { send: false, reason: 'idle' };
-  if (s.lastTxAt != null && s.now - s.lastTxAt < RADAR3.minTxIntervalSec) return { send: false, reason: 'rate' };
+  const fast = s.radarOpen || requested;
   const fixOk =
     s.ownFix != null &&
     s.ownFix.age >= 0 &&
     s.ownFix.age <= RADAR3.ownFixMaxAgeSec &&
     Number.isFinite(s.ownFix.accuracyM) &&
     s.ownFix.accuracyM > 0;
-  const reqFlag = s.radarOpen ? RADAR3.flagReq : 0;
-  if (s.sharingEnabled && fixOk) return { send: true, flags: reqFlag, coords: true };
-  if (s.radarOpen) return { send: true, flags: RADAR3.flagReq | RADAR3.flagNoFix, coords: false };
-  return { send: false, reason: s.sharingEnabled ? 'no_fix' : 'sharing_off' };
+  // What would be sent: coordinates (sharing ON + fresh fix), else a request when my radar is open.
+  let flags;
+  let coords;
+  if (s.sharingEnabled && fixOk) {
+    flags = s.radarOpen ? RADAR3.flagReq : 0;
+    coords = true;
+  } else if (s.radarOpen) {
+    flags = RADAR3.flagReq | RADAR3.flagNoFix;
+    coords = false;
+  } else {
+    return { send: false, reason: s.sharingEnabled ? 'no_fix' : 'sharing_off' };
+  }
+  const intervalSec = fast ? RADAR3.minTxIntervalSec : RADAR3.proximityTxIntervalSec;
+  if (s.lastTxAt != null && s.now - s.lastTxAt < intervalSec) return { send: false, reason: 'rate' };
+  return { send: true, flags, coords, intervalSec };
 }
 
 /** On sharing toggle ON → OFF: friends that must get one FLAG_STOP now. */
@@ -224,7 +242,11 @@ export function stopTargets({ now, friends }) {
   return friends
     .filter(
       (f) =>
-        f.hasKey && f.inRange && f.lastCoordsTxAt != null && now - f.lastCoordsTxAt <= RADAR3.stopWindowSec,
+        f.hasKey &&
+        f.seenAgo != null &&
+        f.seenAgo <= RADAR3.proximityWindowSec &&
+        f.lastCoordsTxAt != null &&
+        now - f.lastCoordsTxAt <= RADAR3.stopWindowSec,
     )
     .map((f) => f.id);
 }

@@ -10,10 +10,12 @@
     "payloadLen": 44,
     "ttlSec": 30,
     "minTxIntervalSec": 5,
+    "proximityTxIntervalSec": 30,
+    "proximityWindowSec": 60,
     "reqWindowSec": 30,
-    "cacheTtlSec": 30,
+    "cacheTtlSec": 45,
     "ownFixMaxAgeSec": 10,
-    "stopWindowSec": 30,
+    "stopWindowSec": 45,
     "netFixMaxAgeSec": 60,
     "flagStop": 1,
     "flagReq": 2,
@@ -281,8 +283,10 @@
         "now": 1000,
         "sharingEnabled": true,
         "radarOpen": true,
+        "appForeground": true,
+        "backgroundLocation": false,
         "friendHasKey": true,
-        "friendInRange": true,
+        "friendSeenAgo": 2,
         "lastTxAt": null,
         "reqUntil": null,
         "ownFix": {
@@ -293,7 +297,8 @@
       "expected": {
         "send": true,
         "flags": 2,
-        "coords": true
+        "coords": true,
+        "intervalSec": 5
       }
     },
     {
@@ -302,8 +307,10 @@
         "now": 1000,
         "sharingEnabled": true,
         "radarOpen": true,
+        "appForeground": true,
+        "backgroundLocation": false,
         "friendHasKey": false,
-        "friendInRange": true,
+        "friendSeenAgo": 2,
         "lastTxAt": null,
         "reqUntil": null,
         "ownFix": {
@@ -317,13 +324,15 @@
       }
     },
     {
-      "id": "out_of_range",
+      "id": "never_seen",
       "input": {
         "now": 1000,
         "sharingEnabled": true,
         "radarOpen": true,
+        "appForeground": true,
+        "backgroundLocation": false,
         "friendHasKey": true,
-        "friendInRange": false,
+        "friendSeenAgo": null,
         "lastTxAt": null,
         "reqUntil": null,
         "ownFix": {
@@ -337,13 +346,39 @@
       }
     },
     {
-      "id": "idle_radar_closed_no_req",
+      "id": "proximity_seen_60s_ago_still_on",
       "input": {
         "now": 1000,
         "sharingEnabled": true,
         "radarOpen": false,
+        "appForeground": true,
+        "backgroundLocation": false,
         "friendHasKey": true,
-        "friendInRange": true,
+        "friendSeenAgo": 60,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": true,
+        "flags": 0,
+        "coords": true,
+        "intervalSec": 30
+      }
+    },
+    {
+      "id": "proximity_stops_61s_after_last_sighting",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 61,
         "lastTxAt": null,
         "reqUntil": null,
         "ownFix": {
@@ -353,17 +388,89 @@
       },
       "expected": {
         "send": false,
-        "reason": "idle"
+        "reason": "out_of_range"
       }
     },
     {
-      "id": "rate_4s_after_last",
+      "id": "proximity_radar_closed_first_send",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": true,
+        "flags": 0,
+        "coords": true,
+        "intervalSec": 30
+      }
+    },
+    {
+      "id": "proximity_rate_29s",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": 971,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": false,
+        "reason": "rate"
+      }
+    },
+    {
+      "id": "proximity_rate_30s",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": 970,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": true,
+        "flags": 0,
+        "coords": true,
+        "intervalSec": 30
+      }
+    },
+    {
+      "id": "radar_open_rate_4s",
       "input": {
         "now": 1000,
         "sharingEnabled": true,
         "radarOpen": true,
+        "appForeground": true,
+        "backgroundLocation": false,
         "friendHasKey": true,
-        "friendInRange": true,
+        "friendSeenAgo": 2,
         "lastTxAt": 996,
         "reqUntil": null,
         "ownFix": {
@@ -377,13 +484,15 @@
       }
     },
     {
-      "id": "rate_ok_5s_after_last",
+      "id": "radar_open_rate_5s",
       "input": {
         "now": 1000,
         "sharingEnabled": true,
         "radarOpen": true,
+        "appForeground": true,
+        "backgroundLocation": false,
         "friendHasKey": true,
-        "friendInRange": true,
+        "friendSeenAgo": 2,
         "lastTxAt": 995,
         "reqUntil": null,
         "ownFix": {
@@ -394,18 +503,21 @@
       "expected": {
         "send": true,
         "flags": 2,
-        "coords": true
+        "coords": true,
+        "intervalSec": 5
       }
     },
     {
-      "id": "answer_req_radar_closed",
+      "id": "answer_req_radar_closed_fast",
       "input": {
         "now": 1000,
         "sharingEnabled": true,
         "radarOpen": false,
+        "appForeground": true,
+        "backgroundLocation": false,
         "friendHasKey": true,
-        "friendInRange": true,
-        "lastTxAt": null,
+        "friendSeenAgo": 2,
+        "lastTxAt": 995,
         "reqUntil": 1010,
         "ownFix": {
           "age": 2,
@@ -415,18 +527,21 @@
       "expected": {
         "send": true,
         "flags": 0,
-        "coords": true
+        "coords": true,
+        "intervalSec": 5
       }
     },
     {
-      "id": "req_window_expired",
+      "id": "req_window_expired_back_to_30s",
       "input": {
         "now": 1000,
         "sharingEnabled": true,
         "radarOpen": false,
+        "appForeground": true,
+        "backgroundLocation": false,
         "friendHasKey": true,
-        "friendInRange": true,
-        "lastTxAt": null,
+        "friendSeenAgo": 2,
+        "lastTxAt": 995,
         "reqUntil": 1000,
         "ownFix": {
           "age": 2,
@@ -435,7 +550,7 @@
       },
       "expected": {
         "send": false,
-        "reason": "idle"
+        "reason": "rate"
       }
     },
     {
@@ -444,8 +559,10 @@
         "now": 1000,
         "sharingEnabled": false,
         "radarOpen": true,
+        "appForeground": true,
+        "backgroundLocation": false,
         "friendHasKey": true,
-        "friendInRange": true,
+        "friendSeenAgo": 2,
         "lastTxAt": null,
         "reqUntil": null,
         "ownFix": {
@@ -456,58 +573,22 @@
       "expected": {
         "send": true,
         "flags": 6,
-        "coords": false
+        "coords": false,
+        "intervalSec": 5
       }
     },
     {
-      "id": "radar_open_stale_fix_sends_req_only",
-      "input": {
-        "now": 1000,
-        "sharingEnabled": true,
-        "radarOpen": true,
-        "friendHasKey": true,
-        "friendInRange": true,
-        "lastTxAt": null,
-        "reqUntil": null,
-        "ownFix": {
-          "age": 11,
-          "accuracyM": 5
-        }
-      },
-      "expected": {
-        "send": true,
-        "flags": 6,
-        "coords": false
-      }
-    },
-    {
-      "id": "radar_open_no_fix_sends_req_only",
-      "input": {
-        "now": 1000,
-        "sharingEnabled": true,
-        "radarOpen": true,
-        "friendHasKey": true,
-        "friendInRange": true,
-        "lastTxAt": null,
-        "reqUntil": null,
-        "ownFix": null
-      },
-      "expected": {
-        "send": true,
-        "flags": 6,
-        "coords": false
-      }
-    },
-    {
-      "id": "answer_req_sharing_off",
+      "id": "radar_closed_sharing_off_nothing",
       "input": {
         "now": 1000,
         "sharingEnabled": false,
         "radarOpen": false,
+        "appForeground": true,
+        "backgroundLocation": false,
         "friendHasKey": true,
-        "friendInRange": true,
+        "friendSeenAgo": 2,
         "lastTxAt": null,
-        "reqUntil": 1010,
+        "reqUntil": null,
         "ownFix": {
           "age": 2,
           "accuracyM": 5
@@ -519,23 +600,92 @@
       }
     },
     {
-      "id": "answer_req_no_fix",
+      "id": "radar_open_stale_fix_sends_req_only",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 11,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": true,
+        "flags": 6,
+        "coords": false,
+        "intervalSec": 5
+      }
+    },
+    {
+      "id": "radar_closed_no_fix",
       "input": {
         "now": 1000,
         "sharingEnabled": true,
         "radarOpen": false,
+        "appForeground": true,
+        "backgroundLocation": false,
         "friendHasKey": true,
-        "friendInRange": true,
+        "friendSeenAgo": 2,
         "lastTxAt": null,
-        "reqUntil": 1010,
+        "reqUntil": null,
+        "ownFix": null
+      },
+      "expected": {
+        "send": false,
+        "reason": "no_fix"
+      }
+    },
+    {
+      "id": "ios_background_without_always",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "appForeground": false,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": null,
+        "reqUntil": null,
         "ownFix": {
-          "age": 30,
+          "age": 2,
           "accuracyM": 5
         }
       },
       "expected": {
         "send": false,
-        "reason": "no_fix"
+        "reason": "background"
+      }
+    },
+    {
+      "id": "ios_background_with_always",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "appForeground": false,
+        "backgroundLocation": true,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": true,
+        "flags": 0,
+        "coords": true,
+        "intervalSec": 30
       }
     }
   ],
@@ -548,32 +698,32 @@
           {
             "id": "b2b2b2b2b2b2b2b2",
             "hasKey": true,
-            "inRange": true,
+            "seenAgo": 3,
             "lastCoordsTxAt": 1990
           },
           {
             "id": "c3c3c3c3c3c3c3c3",
             "hasKey": true,
-            "inRange": true,
-            "lastCoordsTxAt": 1969
+            "seenAgo": 3,
+            "lastCoordsTxAt": 1954
           },
           {
             "id": "d4d4d4d4d4d4d4d4",
             "hasKey": true,
-            "inRange": false,
+            "seenAgo": 61,
             "lastCoordsTxAt": 1999
           },
           {
             "id": "e5e5e5e5e5e5e5e5",
             "hasKey": true,
-            "inRange": true,
+            "seenAgo": 3,
             "lastCoordsTxAt": null
           },
           {
             "id": "f6f6f6f6f6f6f6f6",
             "hasKey": true,
-            "inRange": true,
-            "lastCoordsTxAt": 1970
+            "seenAgo": 60,
+            "lastCoordsTxAt": 1955
           }
         ]
       },
@@ -585,7 +735,7 @@
   ],
   "receiver": [
     {
-      "id": "ttl_30s_local_clock",
+      "id": "ttl_45s_local_clock_req_30s",
       "steps": [
         {
           "now": 100,
@@ -634,7 +784,20 @@
           }
         },
         {
-          "now": 131,
+          "now": 145,
+          "expected": {
+            "has_fix": true,
+            "fix": {
+              "lat": 43.96623,
+              "lon": 28.64358,
+              "accuracy_m": 6.1,
+              "rx_at": 100
+            },
+            "answer_req": false
+          }
+        },
+        {
+          "now": 146,
           "expected": {
             "has_fix": false,
             "fix": null,
@@ -687,23 +850,46 @@
           }
         },
         {
-          "now": 131,
-          "expected": {
-            "has_fix": false,
-            "fix": null,
-            "answer_req": true
-          }
-        },
-        {
           "now": 139,
           "expected": {
-            "has_fix": false,
-            "fix": null,
+            "has_fix": true,
+            "fix": {
+              "lat": 43.96623,
+              "lon": 28.64358,
+              "accuracy_m": 6.1,
+              "rx_at": 100
+            },
             "answer_req": true
           }
         },
         {
           "now": 140,
+          "expected": {
+            "has_fix": true,
+            "fix": {
+              "lat": 43.96623,
+              "lon": 28.64358,
+              "accuracy_m": 6.1,
+              "rx_at": 100
+            },
+            "answer_req": false
+          }
+        },
+        {
+          "now": 145,
+          "expected": {
+            "has_fix": true,
+            "fix": {
+              "lat": 43.96623,
+              "lon": 28.64358,
+              "accuracy_m": 6.1,
+              "rx_at": 100
+            },
+            "answer_req": false
+          }
+        },
+        {
+          "now": 146,
           "expected": {
             "has_fix": false,
             "fix": null,
@@ -863,7 +1049,7 @@
     {
       "id": "peer_fix_expired_rssi_ring",
       "input": {
-        "now": 131,
+        "now": 146,
         "headingDeg": 0,
         "ownFix": {
           "lat": 43.96585,

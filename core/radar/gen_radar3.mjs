@@ -146,21 +146,37 @@ const aead_drop = [
 
 // ---------------------------------------------------------------------------------------------
 
-const S = { now: 1000, sharingEnabled: true, radarOpen: true, friendHasKey: true, friendInRange: true, lastTxAt: null, reqUntil: null, ownFix: { age: 2, accuracyM: 5 } };
+const S = {
+  now: 1000,
+  sharingEnabled: true,
+  radarOpen: true,
+  appForeground: true,
+  backgroundLocation: false,
+  friendHasKey: true,
+  friendSeenAgo: 2,
+  lastTxAt: null,
+  reqUntil: null,
+  ownFix: { age: 2, accuracyM: 5 },
+};
 const sender = [
   ['radar_open_sharing_fix', {}],
   ['no_key_legacy_friend', { friendHasKey: false }],
-  ['out_of_range', { friendInRange: false }],
-  ['idle_radar_closed_no_req', { radarOpen: false }],
-  ['rate_4s_after_last', { lastTxAt: 996 }],
-  ['rate_ok_5s_after_last', { lastTxAt: 995 }],
-  ['answer_req_radar_closed', { radarOpen: false, reqUntil: 1010 }],
-  ['req_window_expired', { radarOpen: false, reqUntil: 1000 }],
+  ['never_seen', { friendSeenAgo: null }],
+  ['proximity_seen_60s_ago_still_on', { radarOpen: false, friendSeenAgo: 60 }],
+  ['proximity_stops_61s_after_last_sighting', { radarOpen: false, friendSeenAgo: 61 }],
+  ['proximity_radar_closed_first_send', { radarOpen: false }],
+  ['proximity_rate_29s', { radarOpen: false, lastTxAt: 971 }],
+  ['proximity_rate_30s', { radarOpen: false, lastTxAt: 970 }],
+  ['radar_open_rate_4s', { lastTxAt: 996 }],
+  ['radar_open_rate_5s', { lastTxAt: 995 }],
+  ['answer_req_radar_closed_fast', { radarOpen: false, reqUntil: 1010, lastTxAt: 995 }],
+  ['req_window_expired_back_to_30s', { radarOpen: false, reqUntil: 1000, lastTxAt: 995 }],
   ['radar_open_sharing_off_sends_req_only', { sharingEnabled: false }],
+  ['radar_closed_sharing_off_nothing', { radarOpen: false, sharingEnabled: false }],
   ['radar_open_stale_fix_sends_req_only', { ownFix: { age: 11, accuracyM: 5 } }],
-  ['radar_open_no_fix_sends_req_only', { ownFix: null }],
-  ['answer_req_sharing_off', { radarOpen: false, reqUntil: 1010, sharingEnabled: false }],
-  ['answer_req_no_fix', { radarOpen: false, reqUntil: 1010, ownFix: { age: 30, accuracyM: 5 } }],
+  ['radar_closed_no_fix', { radarOpen: false, ownFix: null }],
+  ['ios_background_without_always', { radarOpen: false, appForeground: false }],
+  ['ios_background_with_always', { radarOpen: false, appForeground: false, backgroundLocation: true }],
 ].map(([id, o]) => {
   const input = { ...S, ...o };
   return { id, input, expected: senderDecision(input) };
@@ -172,11 +188,11 @@ const stop = [
     input: {
       now: 2000,
       friends: [
-        { id: B, hasKey: true, inRange: true, lastCoordsTxAt: 1990 },
-        { id: 'c3c3c3c3c3c3c3c3', hasKey: true, inRange: true, lastCoordsTxAt: 1969 },
-        { id: 'd4d4d4d4d4d4d4d4', hasKey: true, inRange: false, lastCoordsTxAt: 1999 },
-        { id: 'e5e5e5e5e5e5e5e5', hasKey: true, inRange: true, lastCoordsTxAt: null },
-        { id: 'f6f6f6f6f6f6f6f6', hasKey: true, inRange: true, lastCoordsTxAt: 1970 },
+        { id: B, hasKey: true, seenAgo: 3, lastCoordsTxAt: 1990 },
+        { id: 'c3c3c3c3c3c3c3c3', hasKey: true, seenAgo: 3, lastCoordsTxAt: 1954 },
+        { id: 'd4d4d4d4d4d4d4d4', hasKey: true, seenAgo: 61, lastCoordsTxAt: 1999 },
+        { id: 'e5e5e5e5e5e5e5e5', hasKey: true, seenAgo: 3, lastCoordsTxAt: null },
+        { id: 'f6f6f6f6f6f6f6f6', hasKey: true, seenAgo: 60, lastCoordsTxAt: 1955 },
       ],
     },
   },
@@ -202,18 +218,20 @@ function receiverTimeline(id, steps) {
 }
 const pc = (o) => ({ latE7: quantizeE7(NE60.lat), lonE7: quantizeE7(NE60.lon), accuracyDm: 61, seq: 1, flags: 0, ...o });
 const receiver = [
-  receiverTimeline('ttl_30s_local_clock', [
+  receiverTimeline('ttl_45s_local_clock_req_30s', [
     { now: 100, rx: pc({ seq: 1, flags: RADAR3.flagReq }) },
     { now: 129 },
     { now: 130 },
-    { now: 131 },
+    { now: 145 },
+    { now: 146 },
   ]),
   receiverTimeline('nofix_keeps_previous_fix_sets_req', [
     { now: 100, rx: pc({ seq: 1 }) },
     { now: 110, rx: { latE7: 0, lonE7: 0, accuracyDm: 0, seq: 2, flags: RADAR3.flagReq | RADAR3.flagNoFix } },
-    { now: 131 },
     { now: 139 },
     { now: 140 },
+    { now: 145 },
+    { now: 146 },
   ]),
   receiverTimeline('stop_erases_now', [
     { now: 100, rx: pc({ seq: 1, flags: RADAR3.flagReq }) },
@@ -230,7 +248,7 @@ const plot = [
   ['gps_reliable_heading_up', { now: 105, headingDeg: 90, ownFix: own(), entry: peerEntry(), rssiDistanceM: 12 }],
   ['gps_unreliable_own_accuracy', { now: 105, headingDeg: 0, ownFix: own({ accuracyM: 31 }), entry: peerEntry(), rssiDistanceM: 12 }],
   ['gps_unreliable_peer_accuracy', { now: 105, headingDeg: 0, ownFix: own(), entry: peerEntry({ accuracyM: 40 }), rssiDistanceM: 12 }],
-  ['peer_fix_expired_rssi_ring', { now: 131, headingDeg: 0, ownFix: own(), entry: peerEntry(), rssiDistanceM: 12 }],
+  ['peer_fix_expired_rssi_ring', { now: 146, headingDeg: 0, ownFix: own(), entry: peerEntry(), rssiDistanceM: 12 }],
   ['own_fix_stale_rssi_ring', { now: 105, headingDeg: 0, ownFix: own({ age: 11 }), entry: peerEntry(), rssiDistanceM: 12 }],
   ['uwb_wins_over_gps', { now: 105, headingDeg: 350, uwb: { bearingDeg: 10, distanceM: 3.5 }, ownFix: own(), entry: peerEntry(), rssiDistanceM: 12 }],
   ['no_gps_no_uwb', { now: 105, headingDeg: 0, ownFix: null, entry: null, rssiDistanceM: 7.25 }],

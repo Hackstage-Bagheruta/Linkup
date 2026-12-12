@@ -118,7 +118,7 @@ export function sealNet({ key, mailboxKey, msgIdHex, createdAt, srcIdHex, dstIdH
  * @param {boolean} s.online
  * @param {boolean} s.appForeground     NET traffic only while the app is in the foreground (#4193)
  * @param {boolean} s.friendHasKey
- * @param {boolean} s.friendInBle       friend in the 60 s BLE window → BLE only, no NET for this friend
+ * @param {boolean} s.friendInBle       friend nearby over BLE (seen <= 60 s ago, RADAR-3 §4 rule 2) → BLE only, no NET
  * @param {boolean} s.sharingEnabled
  * @param {boolean} s.radarOpen
  * @param {number|null} s.netReqUntil   friend's FLAG_REQ via mailbox, answer window end
