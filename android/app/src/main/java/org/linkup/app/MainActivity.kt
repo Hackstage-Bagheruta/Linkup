@@ -10,7 +10,6 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -46,6 +45,7 @@ import org.linkup.app.ui.DestructiveConfirmDialog
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
 import org.linkup.app.ui.RadarCanvasView
+import org.linkup.app.ui.theme.LinkUpTheme
 import kotlin.math.roundToInt
 
 /**
@@ -68,20 +68,21 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var bannerMessage: String? = null
     private var bannerIsError: Boolean = false
 
-    // Adaptive iOS semantic palette (docs/ui-ref/ios/README.md)
+    // REDESIGN-1 dark theme tokens applied app-wide (ui/theme/LinkUpTheme.kt, docs/design/tokens.md).
+    // `night` is pinned to the theme so dialogs / system bars match the dark-only scheme.
     private val night: Boolean
-        get() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    private val canvasColor get() = if (night) Color.BLACK else Color.WHITE
-    private val surface get() = Color.parseColor(if (night) "#1C1C1E" else "#F2F2F7")
-    private val elevatedSurface get() = Color.parseColor(if (night) "#2C2C2E" else "#E5E5EA")
-    private val dividerColor get() = Color.parseColor(if (night) "#2C2C2E" else "#D1D1D6")
-    private val textColor get() = if (night) Color.WHITE else Color.BLACK
-    private val secondary get() = Color.parseColor(if (night) "#98989F" else "#6C6C70")
-    private val accent get() = Color.parseColor(if (night) "#0A84FF" else "#007AFF")
-    private val green get() = Color.parseColor(if (night) "#30D158" else "#34C759")
-    private val yellow get() = Color.parseColor(if (night) "#FFD60A" else "#FFCC00")
-    private val orange get() = Color.parseColor(if (night) "#FF9F0A" else "#FF9500")
-    private val red get() = Color.parseColor(if (night) "#FF453A" else "#FF3B30")
+        get() = LinkUpTheme.IS_DARK
+    private val canvasColor get() = LinkUpTheme.background
+    private val surface get() = LinkUpTheme.surface2
+    private val elevatedSurface get() = LinkUpTheme.surface3
+    private val dividerColor get() = LinkUpTheme.glassBorder
+    private val textColor get() = LinkUpTheme.textPrimary
+    private val secondary get() = LinkUpTheme.textSecondary
+    private val accent get() = LinkUpTheme.accent
+    private val green get() = LinkUpTheme.accent
+    private val yellow get() = Color.parseColor("#FFD60A")
+    private val orange get() = Color.parseColor("#FF9F0A")
+    private val red get() = LinkUpTheme.alert
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
@@ -108,6 +109,9 @@ class MainActivity : Activity(), LinkUpUiListener {
     // Top chrome & bottom navigation
     private lateinit var appTitle: TextView
     private lateinit var toolbarRow: LinearLayout
+    private lateinit var radarToolPill: LinearLayout
+    private lateinit var messagesToolPill: LinearLayout
+    private lateinit var stagesToolPill: LinearLayout
     private lateinit var compassChipView: TextView
     private lateinit var inlineBannerView: TextView
     private lateinit var tabButtons: List<Button>
@@ -382,6 +386,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             else -> "Stages & Alerts"
         }
         compassChipView.visibility = if (idx == 0) View.VISIBLE else View.GONE
+        radarToolPill.visibility = if (idx == 0) View.VISIBLE else View.GONE
+        messagesToolPill.visibility = if (idx == 1) View.VISIBLE else View.GONE
+        stagesToolPill.visibility = if (idx == 2) View.VISIBLE else View.GONE
         stagesSegmentBar.visibility = if (idx == 2) View.VISIBLE else View.GONE
         updateStagesViewport()
         tabContainers.forEachIndexed { i, v ->
@@ -390,7 +397,11 @@ class MainActivity : Activity(), LinkUpUiListener {
         tabButtons.forEachIndexed { i, btn ->
             val selected = i == idx
             btn.isSelected = selected
-            btn.background = rounded(if (selected) elevatedSurface else Color.TRANSPARENT, 22)
+            btn.background = if (selected) {
+                LinkUpTheme.pill(this, withAlpha(accent, 0.14f))
+            } else {
+                rounded(Color.TRANSPARENT, 22)
+            }
             val tint = if (selected) accent else secondary
             btn.setTextColor(tint)
             btn.compoundDrawables.filterNotNull().forEach { it.mutate().setTint(tint) }
@@ -1000,14 +1011,21 @@ class MainActivity : Activity(), LinkUpUiListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val leftToolPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = rounded(surface, 20)
-            setPadding(dp(4), dp(3), dp(4), dp(3))
-        }
-        leftToolPill.addView(toolbarChip("Scan QR") { scanQr() })
-        leftToolPill.addView(toolbarChip("My QR") { openPairAndKeysSheet() })
-        leftToolPill.addView(toolbarChip("Logs") { showSheet("Event Log", logsSheetView) })
+        // Per-tab icon pills matching iOS toolbars (docs/ui-ref/ios/*.png):
+        // Radar = leading [Scan QR | Logs] + trailing compass; Messages = trailing [Scan QR | My QR];
+        // Stages = trailing [Scan QR | Org Key] (Org Key opens the same Pair & Keys sheet as iOS).
+        radarToolPill = toolbarIconPill(
+            R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+            R.drawable.ic_tb_logs to "Logs" to { showSheet("Event Log", logsSheetView) },
+        )
+        messagesToolPill = toolbarIconPill(
+            R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+            R.drawable.ic_tb_qr_code to "My QR" to { openPairAndKeysSheet() },
+        )
+        stagesToolPill = toolbarIconPill(
+            R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+            R.drawable.ic_tb_key to "Org Key" to { openPairAndKeysSheet() },
+        )
 
         val spacer = View(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
@@ -1017,18 +1035,20 @@ class MainActivity : Activity(), LinkUpUiListener {
             setTextColor(accent)
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            background = rounded(surface, 18)
+            background = LinkUpTheme.glassPill(this@MainActivity)
             setPadding(dp(10), dp(6), dp(10), dp(6))
         }
-        toolbarRow.addView(leftToolPill)
+        toolbarRow.addView(radarToolPill)
         toolbarRow.addView(spacer)
+        toolbarRow.addView(messagesToolPill)
+        toolbarRow.addView(stagesToolPill)
         toolbarRow.addView(compassChipView)
 
         appTitle = TextView(this).apply {
             text = "Radar"
             setTextColor(textColor)
-            textSize = 32f
-            setTypeface(null, Typeface.BOLD)
+            textSize = LinkUpTheme.TITLE_SP
+            LinkUpTheme.styleHeading(this)
             setPadding(0, dp(8), 0, dp(2))
         }
 
@@ -1134,7 +1154,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         val tabPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = rounded(surface, 28, dividerColor)
+            background = LinkUpTheme.pill(this@MainActivity, LinkUpTheme.surface1, LinkUpTheme.glassBorder)
             setPadding(dp(5), dp(4), dp(5), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1229,7 +1249,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         // Radar scope card (300dp height, 20dp corner radius)
         radarCanvas = RadarCanvasView(this@MainActivity).apply {
-            background = rounded(surface, 20)
+            background = LinkUpTheme.glassCard(this@MainActivity)
         }
         addView(radarCanvas)
 
@@ -1794,6 +1814,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 val valid = bytes in 1..280
                 sendBtn.isEnabled = valid
                 sendBtn.background = rounded(if (valid) accent else withAlpha(accent, 0.35f), 20)
+                sendBtn.setTextColor(if (valid) LinkUpTheme.onAccent else Color.WHITE)
             }
             override fun afterTextChanged(s: Editable?) = Unit
         })
@@ -1896,7 +1917,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             row.addView(TextView(this).apply {
                 text = m.text
-                setTextColor(if (m.isOutgoing) Color.WHITE else textColor)
+                setTextColor(if (m.isOutgoing) LinkUpTheme.onAccent else textColor)
                 textSize = 15f
                 background = rounded(if (m.isOutgoing) accent else surface, 16)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
@@ -2279,21 +2300,27 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
         }
 
-    private fun toolbarChip(label: String, onClick: () -> Unit): Button = Button(this).apply {
-        text = label
-        isAllCaps = false
-        textSize = 12f
-        setTypeface(null, Typeface.BOLD)
-        setTextColor(accent)
-        background = rounded(Color.TRANSPARENT, 16)
-        stateListAnimator = null
-        minHeight = dp(34)
-        minimumHeight = dp(34)
-        minWidth = 0
-        minimumWidth = 0
-        setPadding(dp(10), dp(4), dp(10), dp(4))
-        setOnClickListener { onClick() }
-    }
+    /** Icon-only toolbar capsule; each item is (drawableRes to contentDescription) to onClick. */
+    private fun toolbarIconPill(vararg items: Pair<Pair<Int, String>, () -> Unit>): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = LinkUpTheme.glassPill(this@MainActivity)
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+            for ((iconAndLabel, onClick) in items) {
+                val (iconRes, label) = iconAndLabel
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(iconRes)
+                    setColorFilter(accent)
+                    contentDescription = label
+                    scaleType = ImageView.ScaleType.CENTER
+                    isClickable = true
+                    isFocusable = true
+                    layoutParams = LinearLayout.LayoutParams(dp(42), dp(36))
+                    setOnClickListener { onClick() }
+                })
+            }
+        }
 
     private fun pillButton(
         label: String,
@@ -2306,8 +2333,12 @@ class MainActivity : Activity(), LinkUpUiListener {
         textSize = 14f
         setTypeface(null, Typeface.BOLD)
         val bg = customBg ?: if (primary) accent else elevatedSurface
-        val fg = if (primary || customBg != null) Color.WHITE else accent
-        background = rounded(bg, 22)
+        val fg = when {
+            customBg != null -> Color.WHITE
+            primary -> LinkUpTheme.onAccent
+            else -> accent
+        }
+        background = LinkUpTheme.pill(this@MainActivity, bg, if (primary || customBg != null) null else LinkUpTheme.glassBorder)
         setTextColor(fg)
         stateListAnimator = null
         minHeight = dp(42)
@@ -2319,8 +2350,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun sectionLabel(title: String): TextView = TextView(this).apply {
         text = title
         setTextColor(secondary)
-        textSize = 14f
-        setTypeface(null, Typeface.BOLD)
+        textSize = LinkUpTheme.SECTION_SP
+        LinkUpTheme.styleHeading(this)
         setPadding(dp(4), dp(14), dp(4), dp(6))
     }
 
