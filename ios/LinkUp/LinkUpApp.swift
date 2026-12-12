@@ -23,7 +23,7 @@ struct LinkUpApp: App {
 
                         MessagesView()
                             .tabItem {
-                                Label("Messages", systemImage: "message.fill")
+                                Label("Conversations", systemImage: "message.fill")
                             }
 
                         BroadcastsView()
