@@ -172,6 +172,11 @@ final class AppState: ObservableObject {
     let stageStore: SharedStageStore
     /// CAL-1: ring of 8 × 15 s sketches; replaces the cumulative sketch that never forgot rotated addresses.
     private var windowedCrowd = WindowedCrowdEstimator()
+    #if DEBUG
+    /// CAL-4: per-15 s calibration records (DEBUG builds only), see docs/CALIBRATION_PLAN.md.
+    private var calibrationRecorder = CalibrationRecorder()
+    let calibrationLog = CalibrationLogFile()
+    #endif
     private var crowdRefreshTimer: Timer?
     private var lastCrowdTick: Date?
     private var lastCrowdWidgetReload: Date = .distantPast
@@ -555,9 +560,9 @@ final class AppState: ObservableObject {
             }
         }
 
-        bleManager.onPassiveDeviceObserved = { [weak self] deviceIdentifier, _ in
+        bleManager.onPassiveDeviceObserved = { [weak self] deviceIdentifier, rssi in
             Task { @MainActor in
-                self?.recordPassiveCrowdObservation(deviceIdentifier)
+                self?.recordPassiveCrowdObservation(deviceIdentifier, rssi: rssi)
             }
         }
 
@@ -575,6 +580,12 @@ final class AppState: ObservableObject {
         }
 
         let now = Date()
+        #if DEBUG
+        let t = now.timeIntervalSince1970
+        rollCalibrationBucketIfNeeded(now: t)
+        calibrationRecorder.observePeer(idHex: EventLogger.hex16(userId), rssi: rssi, at: t)
+        #endif
+
         var tracker = rssiTrackersByPeer[userId] ?? Cal2RssiTracker()
         let reading = tracker.update(rawRssiDbm: Double(rssi), at: now.timeIntervalSince1970)
         rssiTrackersByPeer[userId] = tracker
@@ -607,8 +618,13 @@ final class AppState: ObservableObject {
         discoveredPeers.sort { $0.smoothedRSSI > $1.smoothedRSSI }
     }
 
-    private func recordPassiveCrowdObservation(_ deviceIdentifier: String) {
-        windowedCrowd.observe(address: deviceIdentifier, at: Date().timeIntervalSince1970)
+    private func recordPassiveCrowdObservation(_ deviceIdentifier: String, rssi: Int) {
+        let t = Date().timeIntervalSince1970
+        #if DEBUG
+        rollCalibrationBucketIfNeeded(now: t)
+        calibrationRecorder.observeAmbient(address: deviceIdentifier, rssi: rssi, at: t)
+        #endif
+        windowedCrowd.observe(address: deviceIdentifier, at: t)
         if let primaryStage = stages.first?.stage {
             stageCrowdAggregator.observe(stageId: primaryStage, deviceAddress: deviceIdentifier)
         }
@@ -639,8 +655,21 @@ final class AppState: ObservableObject {
 
     func refreshCrowdDisplay(now: Date = Date()) {
         let t = now.timeIntervalSince1970
+        var creditFrom: Double? = nil
         if let last = lastCrowdTick, isScanningInForeground {
-            windowedCrowd.recordScanInterval(from: max(last.timeIntervalSince1970, t - Self.maxCreditedScanGapSec), to: t)
+            creditFrom = max(last.timeIntervalSince1970, t - Self.maxCreditedScanGapSec)
+        }
+        #if DEBUG
+        // CAL-4: credit scan time up to the bucket boundary first, so the finished bucket's fg_sec is complete.
+        let boundary = Double(windowedCrowd.epoch(of: t)) * windowedCrowd.constants.bucketSec
+        if let from = creditFrom, from < boundary {
+            windowedCrowd.recordScanInterval(from: from, to: boundary)
+            creditFrom = boundary
+        }
+        rollCalibrationBucketIfNeeded(now: t)
+        #endif
+        if let from = creditFrom {
+            windowedCrowd.recordScanInterval(from: from, to: t)
         }
         lastCrowdTick = now
 
@@ -664,6 +693,31 @@ final class AppState: ObservableObject {
             WidgetCenter.shared.reloadAllTimelines()
         }
     }
+
+    #if DEBUG
+    /// Writes the finished bucket before `t` reaches the estimator, so the oldest slot is still intact.
+    private func rollCalibrationBucketIfNeeded(now t: Double) {
+        guard let finished = calibrationRecorder.rollIfNeeded(now: t) else { return }
+        let atEnd = finished.endSec - 0.001
+        let record = CalibrationWindowRecord(
+            v: 1,
+            kind: "cal_window",
+            os: "ios",
+            model: CalibrationLogFile.hardwareModel,
+            dev: eventLogger.deviceIdHex,
+            bucketStartMs: Int64(finished.startSec * 1000),
+            tsMs: Int64(finished.endSec * 1000),
+            nWindow: (windowedCrowd.estimate(at: atEnd) * 100).rounded() / 100,
+            closeRingN: finished.closeRingN,
+            closeRingDbm: calibrationRecorder.closeRingDbm,
+            fgSec: (windowedCrowd.foregroundSec(at: atEnd) * 10).rounded() / 10,
+            bucketDevices: finished.bucketDevices,
+            droppedDevices: finished.droppedDevices,
+            peers: finished.peers
+        )
+        calibrationLog.append(record)
+    }
+    #endif
 
     // MARK: - LOG-v1 Export & Clear
 
