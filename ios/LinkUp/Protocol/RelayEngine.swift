@@ -90,12 +90,24 @@ public struct QueuedFrame: Equatable, Sendable {
 
 /// Implements the LinkUp BLE-SPEC v1.2 store-and-forward 1–2 hop relay pipeline and outbound queue.
 public final class RelayEngine {
+    private struct PersistedDedupSnapshot: Codable {
+        let version: Int
+        let entries: [String: UInt64]
+    }
+
     public let ownId: Data
     public let keyStore: OrganizerKeyStore
     public let eventLogger: EventLogger?
+    public let dedupStorageURL: URL?
 
     /// Internal lock protecting dedupSet & outboundQueue across MainActor and BLE queues.
     private let stateLock = NSLock()
+
+    /// Serial queue for atomic disk persistence of `dedupSet`. Never acquires `stateLock`.
+    private let persistenceQueue = DispatchQueue(
+        label: "org.linkup.relay.dedup-persistence",
+        qos: .utility
+    )
 
     /// Dedup seen-set: `msg_id -> expiryUnixSec` (`created_at + ttl_sec + 300`, cap 4096).
     private var dedupSet: [Data: UInt64] = [:]
@@ -103,14 +115,55 @@ public final class RelayEngine {
     /// Outbound queue preserving insertion order (cap 256, evicts earliest-expiring when full).
     private var outboundQueue: [QueuedFrame] = []
 
-    public init(ownId: Data, keyStore: OrganizerKeyStore, eventLogger: EventLogger? = nil) {
+    public init(
+        ownId: Data,
+        keyStore: OrganizerKeyStore,
+        eventLogger: EventLogger? = nil,
+        dedupStorageURL: URL? = nil,
+        initialNow: UInt64? = nil
+    ) {
         self.ownId = ownId
         self.keyStore = keyStore
         self.eventLogger = eventLogger
+        self.dedupStorageURL = dedupStorageURL
+
+        if let url = dedupStorageURL {
+            let (loaded, didModify) = Self.loadDedupSnapshot(from: url, now: initialNow)
+            self.dedupSet = loaded
+            if didModify {
+                let snapshot = loaded
+                persistenceQueue.async {
+                    Self.writeDedupSnapshot(snapshot, to: url)
+                }
+            }
+        }
     }
 
-    public convenience init(ownUserId: Data, keyStore: OrganizerKeyStore, eventLogger: EventLogger? = nil) {
-        self.init(ownId: ownUserId, keyStore: keyStore, eventLogger: eventLogger)
+    public convenience init(
+        ownUserId: Data,
+        keyStore: OrganizerKeyStore,
+        eventLogger: EventLogger? = nil,
+        dedupStorageURL: URL? = nil,
+        initialNow: UInt64? = nil
+    ) {
+        self.init(
+            ownId: ownUserId,
+            keyStore: keyStore,
+            eventLogger: eventLogger,
+            dedupStorageURL: dedupStorageURL,
+            initialNow: initialNow
+        )
+    }
+
+    deinit {
+        if dedupStorageURL != nil {
+            persistenceQueue.sync {}
+        }
+    }
+
+    /// Blocks until any queued atomic dedup persistence writes have completed on disk.
+    public func flushDedupPersistence() {
+        persistenceQueue.sync {}
     }
 
     public var dedupCount: Int {
@@ -141,10 +194,18 @@ public final class RelayEngine {
 
     /// Pre-populates the dedup seen-set (useful for restoring state or running fixture tests).
     public func seedSeenMessageIds(_ ids: [Data], expiresAt: UInt64) {
+        seedSeenEntries(ids.map { ($0, expiresAt) })
+    }
+
+    /// Pre-populates the dedup seen-set with per-entry expiry timestamps, persisting once.
+    public func seedSeenEntries(_ entries: [(msgId: Data, expiresAt: UInt64)]) {
         stateLock.lock()
         defer { stateLock.unlock() }
-        for id in ids {
-            insertDedup(msgId: id, expiresAt: expiresAt, now: 0)
+        for entry in entries {
+            insertDedup(msgId: entry.msgId, expiresAt: entry.expiresAt, now: 0, persist: false)
+        }
+        if !entries.isEmpty {
+            schedulePersistDedupLocked()
         }
     }
 
@@ -399,10 +460,15 @@ public final class RelayEngine {
 
     // MARK: - Private Helpers
 
-    private func insertDedup(msgId: Data, expiresAt: UInt64, now: UInt64) {
+    private func insertDedup(
+        msgId: Data,
+        expiresAt: UInt64,
+        now: UInt64,
+        persist: Bool = true
+    ) {
         if dedupSet[msgId] == nil && dedupSet.count >= BLEConstants.dedupCap {
             if now > 0 {
-                pruneExpiredDedup(now: now)
+                pruneExpiredDedup(now: now, persist: false)
             }
             if dedupSet.count >= BLEConstants.dedupCap,
                let earliest = dedupSet.min(by: { $0.value < $1.value }) {
@@ -410,6 +476,9 @@ public final class RelayEngine {
             }
         }
         dedupSet[msgId] = expiresAt
+        if persist {
+            schedulePersistDedupLocked()
+        }
     }
 
     private func enqueueOutbound(_ frame: LinkUpFrame, now: UInt64) {
@@ -431,8 +500,71 @@ public final class RelayEngine {
         outboundQueue.append(QueuedFrame(frame: frame, expiresAt: frame.expiresAt))
     }
 
-    private func pruneExpiredDedup(now: UInt64) {
+    private func pruneExpiredDedup(now: UInt64, persist: Bool = true) {
+        let beforeCount = dedupSet.count
         dedupSet = dedupSet.filter { now <= $0.value }
+        if persist && dedupSet.count != beforeCount {
+            schedulePersistDedupLocked()
+        }
+    }
+
+    private func schedulePersistDedupLocked() {
+        guard let url = dedupStorageURL else { return }
+        let snapshot = dedupSet
+        persistenceQueue.async {
+            Self.writeDedupSnapshot(snapshot, to: url)
+        }
+    }
+
+    private static func loadDedupSnapshot(
+        from url: URL,
+        now: UInt64?
+    ) -> (entries: [Data: UInt64], didModify: Bool) {
+        guard let data = try? Data(contentsOf: url),
+              let snapshot = try? JSONDecoder().decode(PersistedDedupSnapshot.self, from: data),
+              snapshot.version == 1 else {
+            return ([:], false)
+        }
+
+        var loaded = [Data: UInt64]()
+        loaded.reserveCapacity(min(snapshot.entries.count, BLEConstants.dedupCap))
+        var didModify = false
+
+        for (hexKey, expiresAt) in snapshot.entries {
+            guard let msgId = Data(hexString: hexKey),
+                  msgId.count == BLEConstants.msgIdLength else {
+                didModify = true
+                continue
+            }
+            if let now, now > expiresAt {
+                didModify = true
+                continue
+            }
+            loaded[msgId] = expiresAt
+        }
+
+        // Enforce SPEC §6.1 cap (4096) by evicting earliest-expiring entries first.
+        if loaded.count > BLEConstants.dedupCap {
+            let sorted = loaded.sorted { lhs, rhs in
+                if lhs.value != rhs.value {
+                    return lhs.value > rhs.value
+                }
+                return lhs.key.hexString < rhs.key.hexString
+            }
+            loaded = Dictionary(uniqueKeysWithValues: sorted.prefix(BLEConstants.dedupCap).map { ($0.key, $0.value) })
+            didModify = true
+        }
+
+        return (loaded, didModify)
+    }
+
+    private static func writeDedupSnapshot(_ snapshot: [Data: UInt64], to url: URL) {
+        let hexEntries = Dictionary(uniqueKeysWithValues: snapshot.map { ($0.key.hexString, $0.value) })
+        let payload = PersistedDedupSnapshot(version: 1, entries: hexEntries)
+        guard let data = try? JSONEncoder().encode(payload) else { return }
+        let directory = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
     }
 
     private func pruneExpiredQueue(now: UInt64) {
