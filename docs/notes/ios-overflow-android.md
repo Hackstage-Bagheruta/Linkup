@@ -6,6 +6,8 @@
 
 **Code:** `android/app/src/main/java/org/linkup/app/ble/IosOverflowArea.kt`. **Tests:** `android/app/src/test/java/org/linkup/app/ble/IosOverflowAreaTest.kt`.
 
+**Decision table:** `ScanCandidateGate` (`android/app/src/main/java/org/linkup/app/ble/ScanCandidateGate.kt`) turns one `ScanRecord` into `PRIMARY_SERVICE_UUID` / `IOS_OVERFLOW` / `NOT_LINKUP`, and states that only `IOS_OVERFLOW` needs GATT confirmation. `RadarOneWayVisibilityTest` encodes the reported asymmetry: with the pre-`cefc2ff4` rule (`legacyServiceUuidOnly`) the S24 sees the Android phone and a foreground iPhone but **not** a locked iPhone, while `iosCentralAccepts` accepts the S24 in every state — the exact "iPhone sees Android, Android does not see the iPhone" report. With the shipped gate all three adverts are candidates. (README of the measurement: §4.)
+
 ## 1. What iOS sends in the background
 
 - **Foreground** (`LinkUpBLEManager.swift:380-385`): the primary advert carries AD type `0x07`, the complete 128-bit service UUID `6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a00`.
