@@ -1,0 +1,218 @@
+{
+  "spec_version": "1.3",
+  "test_keys": {
+    "x25519_a": {
+      "private_hex": "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
+      "public_hex": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "public_b64url": "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo"
+    },
+    "x25519_b": {
+      "private_hex": "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
+      "public_hex": "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f",
+      "public_b64url": "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08"
+    },
+    "ed25519_a": {
+      "seed_hex": "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+      "public_hex": "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+    }
+  },
+  "qr_uris": {
+    "valid_v13_a": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo",
+    "valid_v13_b": "linkup://pair?v=1&id=b2b2b2b2b2b2b2b2&n=Bella&pk=3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08",
+    "valid_v12_legacy": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21",
+    "invalid_short_pk": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21&pk=AAAA",
+    "invalid_padded_pk": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo="
+  },
+  "loc_aead_vectors": [
+    {
+      "id": "loc_a_to_b_outdoor_fix",
+      "shared_secret_hex": "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
+      "hkdf_salt_hex": "a1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2",
+      "hkdf_info_hex": "6c696e6b75702d6c6f632d7631a1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2",
+      "derived_key_hex": "2ccbd0853897a44344d3dda67376e9634e245ae3e29c7dc5df8b730e8eb9a2f0",
+      "nonce_hex": "000102030405060708090a0b",
+      "aad_header_hex": "01040000000040010203040506076b1d0860001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002c",
+      "plaintext_hex": "1a3108481110d0040055000000010000",
+      "ciphertext_hex": "25721e323cd46bd9cca9f970051b8f5a",
+      "gcm_tag_hex": "78ccee9ed8ba529f68b5784e169f7972",
+      "frame_hex": "01040000000040010203040506076b1d0860001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002c000102030405060708090a0b25721e323cd46bd9cca9f970051b8f5a78ccee9ed8ba529f68b5784e169f7972",
+      "fields": {
+        "src_id": "a1a1a1a1a1a1a1a1",
+        "dst_id": "b2b2b2b2b2b2b2b2",
+        "msg_id": "4001020304050607",
+        "created_at": 1797064800,
+        "ttl_sec": 30,
+        "lat_e7": 439421000,
+        "lon_e7": 286314500,
+        "accuracy_dm": 85,
+        "seq": 1,
+        "loc_flags": 0
+      }
+    },
+    {
+      "id": "loc_b_to_a_negative_coords",
+      "shared_secret_hex": "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
+      "hkdf_salt_hex": "a1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2",
+      "hkdf_info_hex": "6c696e6b75702d6c6f632d7631b2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a1",
+      "derived_key_hex": "f0370bba25a277f0a15156eac877659626d3d5588b9ab32b502dd6a713b8a42b",
+      "nonce_hex": "101112131415161718191a1b",
+      "aad_header_hex": "01040000000040020203040506086b1d0865001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a1002c",
+      "plaintext_hex": "ebd00738a5df4ab800780000002a0000",
+      "ciphertext_hex": "3a3ee05305c5208e08816f92cd3233ea",
+      "gcm_tag_hex": "ba26b7a1f7a3a0f53c4d7fdf9dc57e57",
+      "frame_hex": "01040000000040020203040506086b1d0865001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a1002c101112131415161718191a1b3a3ee05305c5208e08816f92cd3233eaba26b7a1f7a3a0f53c4d7fdf9dc57e57",
+      "fields": {
+        "src_id": "b2b2b2b2b2b2b2b2",
+        "dst_id": "a1a1a1a1a1a1a1a1",
+        "msg_id": "4002020304050608",
+        "created_at": 1797064805,
+        "ttl_sec": 30,
+        "lat_e7": -338688200,
+        "lon_e7": -1512093000,
+        "accuracy_dm": 120,
+        "seq": 42,
+        "loc_flags": 0
+      }
+    },
+    {
+      "id": "loc_a_to_b_flag_stop_revoke",
+      "shared_secret_hex": "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
+      "hkdf_salt_hex": "a1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2",
+      "hkdf_info_hex": "6c696e6b75702d6c6f632d7631a1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2",
+      "derived_key_hex": "2ccbd0853897a44344d3dda67376e9634e245ae3e29c7dc5df8b730e8eb9a2f0",
+      "nonce_hex": "202122232425262728292a2b",
+      "aad_header_hex": "01040000000040030203040506096b1d086c001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002c",
+      "plaintext_hex": "00000000000000000000000000020100",
+      "ciphertext_hex": "d1ac753e085ed5f3714c520e4619938e",
+      "gcm_tag_hex": "59dab793d96f0e959a3a600fe9dc765e",
+      "frame_hex": "01040000000040030203040506096b1d086c001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002c202122232425262728292a2bd1ac753e085ed5f3714c520e4619938e59dab793d96f0e959a3a600fe9dc765e",
+      "fields": {
+        "src_id": "a1a1a1a1a1a1a1a1",
+        "dst_id": "b2b2b2b2b2b2b2b2",
+        "msg_id": "4003020304050609",
+        "created_at": 1797064812,
+        "ttl_sec": 30,
+        "lat_e7": 0,
+        "lon_e7": 0,
+        "accuracy_dm": 0,
+        "seq": 2,
+        "loc_flags": 1
+      }
+    }
+  ],
+  "loc_negative_frames": [
+    {
+      "id": "loc_bad_gcm_tag",
+      "hex": "01040000000040010203040506076b1d0860001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002c000102030405060708090a0b25721e323cd46bd9cca9f970051b8f5a78ccee9ed8ba529f68b5784e169f7973",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "expected": "drop:bad_aead"
+    },
+    {
+      "id": "loc_max_hops_1",
+      "hex": "01040000010040010203040506076b1d0860001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002c000102030405060708090a0b25721e323cd46bd9cca9f970051b8f5a78ccee9ed8ba529f68b5784e169f7972",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "expected": "drop:max_hops"
+    },
+    {
+      "id": "loc_ttl_61",
+      "hex": "01040000000040010203040506076b1d0860003da1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002c000102030405060708090a0b25721e323cd46bd9cca9f970051b8f5a78ccee9ed8ba529f68b5784e169f7972",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "expected": "drop:ttl"
+    },
+    {
+      "id": "loc_broadcast_dst",
+      "hex": "01040000000040010203040506076b1d0860001ea1a1a1a1a1a1a1a1ffffffffffffffff002c000102030405060708090a0b25721e323cd46bd9cca9f970051b8f5a78ccee9ed8ba529f68b5784e169f7972",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "expected": "drop:destination"
+    },
+    {
+      "id": "loc_replay_seq_1",
+      "hex": "01040000000040010203040506076b1d0860001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002c000102030405060708090a0b25721e323cd46bd9cca9f970051b8f5a78ccee9ed8ba529f68b5784e169f7972",
+      "now_unix_sec": 1797064801,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "persisted_last_rx_seq": 1,
+      "expected": "drop:replay_seq"
+    }
+  ],
+  "friend_req_vectors": [
+    {
+      "id": "friend_req_origin_hop0",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "expected": "deliver",
+      "sender_ed25519_pk_hex": "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+      "qr_proof_hex": "c461856873463bb1",
+      "display_name": "Alex!",
+      "signed_bytes_hex": "01050000010050010203040506076b1d08600258a1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002e3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660cc461856873463bb105416c657821",
+      "signature_hex": "10d9410b319c0a27e500ed1cabddb241263fa1dea9c18d79adc1a06cc7f12fd1ade0b55d3c98c771cfa91d7e3cea5da9d1733504016e9331466767bdcf55de0c",
+      "frame_hex": "01050000010050010203040506076b1d08600258a1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002e3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660cc461856873463bb105416c65782110d9410b319c0a27e500ed1cabddb241263fa1dea9c18d79adc1a06cc7f12fd1ade0b55d3c98c771cfa91d7e3cea5da9d1733504016e9331466767bdcf55de0c"
+    },
+    {
+      "id": "friend_req_relayed_hop1_by_c",
+      "now_unix_sec": 1797064802,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "frame_hex": "01050001010050010203040506076b1d08600258a1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002ec3c3c3c3c3c3c3c33d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660cc461856873463bb105416c65782110d9410b319c0a27e500ed1cabddb241263fa1dea9c18d79adc1a06cc7f12fd1ade0b55d3c98c771cfa91d7e3cea5da9d1733504016e9331466767bdcf55de0c",
+      "expected": "deliver"
+    },
+    {
+      "id": "friend_req_bad_signature",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "frame_hex": "01050000010050010203040506076b1d08600258a1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002e3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660cc461856873463bb105416c65782110d9410b319c0a27e500ed1cabddb241263fa1dea9c18d79adc1a06cc7f12fd1ade0b55d3c98c771cfa91d7e3cea5da9d1733504016e9331466767bdcf55de0d",
+      "expected": "drop:bad_signature"
+    },
+    {
+      "id": "friend_req_max_hops_2",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "frame_hex": "01050000020050010203040506076b1d08600258a1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002e3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660cc461856873463bb105416c65782110d9410b319c0a27e500ed1cabddb241263fa1dea9c18d79adc1a06cc7f12fd1ade0b55d3c98c771cfa91d7e3cea5da9d1733504016e9331466767bdcf55de0c",
+      "expected": "drop:max_hops"
+    },
+    {
+      "id": "friend_req_broadcast_dst",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "frame_hex": "01050000010050010203040506076b1d08600258a1a1a1a1a1a1a1a1ffffffffffffffff002e3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660cc461856873463bb105416c65782110d9410b319c0a27e500ed1cabddb241263fa1dea9c18d79adc1a06cc7f12fd1ade0b55d3c98c771cfa91d7e3cea5da9d1733504016e9331466767bdcf55de0c",
+      "expected": "drop:destination"
+    }
+  ],
+  "bearing_math_vectors": [
+    {
+      "id": "due_north_facing_east",
+      "from_lat": 43.942,
+      "from_lon": 28.631,
+      "to_lat": 43.943,
+      "to_lon": 28.631,
+      "compass_heading_deg": 90.0,
+      "bearing_deg": 0.0,
+      "relative_arrow_deg": 270.0,
+      "distance_m": 111.1949
+    },
+    {
+      "id": "costinesti_main_to_camping",
+      "from_lat": 43.9421,
+      "from_lon": 28.63145,
+      "to_lat": 43.9435,
+      "to_lon": 28.633,
+      "compass_heading_deg": 315.0,
+      "bearing_deg": 38.56059,
+      "relative_arrow_deg": 83.56059,
+      "distance_m": 199.0846
+    },
+    {
+      "id": "southwest_facing_south",
+      "from_lat": 44.4268,
+      "from_lon": 26.1025,
+      "to_lat": 44.4258,
+      "to_lon": 26.101,
+      "compass_heading_deg": 180.0,
+      "bearing_deg": 226.970086,
+      "relative_arrow_deg": 46.970086,
+      "distance_m": 162.95
+    }
+  ]
+}

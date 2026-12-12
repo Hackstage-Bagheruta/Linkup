@@ -1,14 +1,16 @@
 # BLE-SPEC v1 — LinkUp wire contract
 
-Status: **v1.2** (SPEC_CHANGE after QA, iOS and Android review, see §12) (task `6787c989`) · Owner: BLE/crypto contract architect
-Reviewers required before dependents start: QA/interop owner, Android owner, iOS owner (`ACK` on the task thread).
+Status: **v1.3** (SPEC_CHANGE proposal for LOW-1 `1956db39` + LOW-2 `5ddf4461`, see §12; backward-compatible with v1.2) · Owner: BLE/crypto contract architect
+Reviewers required before implementation starts: Team lead (`alex-claude`), QA/interop owner, Android owner, iOS owner (`ACK` on the task thread).
 After approval, any change to this file is a `SPEC_CHANGE` to `@all`. Protocol freeze after hour 14.
 
 This document is the single source of truth for every byte that crosses the air between Android and iOS.
 If code and this file disagree, this file wins and the code is the bug.
 
 **v1 scope cuts (binding):** no general mesh routing (max 2 relays), no on-device ML, no end-to-end
-encryption of user messages, no user signatures. Only organizer broadcasts are signed.
+encryption of user chat messages (`MSG`). Organizer broadcasts (`BCAST`) and mutual friend requests
+(`FRIEND_REQ`, v1.3) are Ed25519-signed; opt-in direct friend location frames (`LOC`, v1.3) are
+pairwise AEAD-encrypted (`X25519 + HKDF-SHA256 + AES-256-GCM`).
 
 ---
 
@@ -113,10 +115,10 @@ Rules:
 | Offset | Size | Type | Field | Notes |
 |---|---|---|---|---|
 | 0 | 1 | `u8` | `version` | `0x01`. Unknown version → drop. |
-| 1 | 1 | `u8` | `type` | `0x01` MSG, `0x02` RECEIPT, `0x03` BCAST. Other → drop. |
-| 2 | 1 | `u8` | `flags` | bit 0 `NEEDS_RECEIPT` (MSG only). Bits 1–7 MUST be 0 on send, ignored on receive. |
-| 3 | 1 | `u8` | `hop_count` | Relays already traversed. `0` at origin. **Mutable** (incremented by each relay). |
-| 4 | 1 | `u8` | `max_hops` | Max relays allowed. MUST be 0..2. `> 2` → drop. Default `2`. |
+| 1 | 1 | `u8` | `type` | `0x01` MSG, `0x02` RECEIPT, `0x03` BCAST, `0x04` LOC (v1.3), `0x05` FRIEND_REQ (v1.3). Other → drop. |
+| 2 | 1 | `u8` | `flags` | bit 0 `NEEDS_RECEIPT` (MSG only; MUST be 0 for all other types). Bits 1–7 MUST be 0 on send, ignored on receive. |
+| 3 | 1 | `u8` | `hop_count` | Relays already traversed. `0` at origin. **Mutable** (incremented by each relay). MUST be `0` for `LOC`, `0..1` for `FRIEND_REQ`. |
+| 4 | 1 | `u8` | `max_hops` | Max relays allowed. MUST be 0..2 (`0` only for `LOC`, `0..1` for `FRIEND_REQ`). Over limit → drop. Default `2` (`0` for `LOC`, `1` for `FRIEND_REQ`). |
 | 5 | 1 | `u8` | `reserved` | `0x00` on send, ignored on receive. |
 | 6 | 8 | `bytes[8]` | `msg_id` | Dedup key, §6.1. |
 | 14 | 4 | `u32` | `created_at` | Unix seconds at origin. |
@@ -131,9 +133,9 @@ Rules:
 |---|---|---|
 | 38 | `8 × hop_count` | **Hop Trace**: `user_id` of each relay, in traversal order (first relay first). |
 | 38 + 8·`hop_count` | `payload_len` | Payload, §5.3. |
-| after payload | 64 | Ed25519 signature — **BCAST only**, §7. Not counted in `payload_len`. |
+| after payload | 64 | Ed25519 signature — **`BCAST` and `FRIEND_REQ` only**, §7. Not counted in `payload_len`. |
 
-Total frame length MUST equal `38 + 8·hop_count + payload_len (+ 64 if BCAST)`; any other length → drop.
+Total frame length MUST equal `38 + 8·hop_count + payload_len (+ 64 if BCAST or FRIEND_REQ)`; any other length → drop.
 `hop_count > max_hops` → drop. Max frame 512 bytes.
 
 ### 5.3 Payloads
@@ -153,6 +155,39 @@ still fits 512 bytes at hop 2 (`38 + 16 + 394 + 64 = 512`). Unknown `kind` → d
 | 1 | 1 | `u8` | `kind` — `0x01` alert text, `0x02` stage update JSON |
 | 2 | `payload_len − 2` | UTF-8 | body. Alert: 1..200 bytes text. Stage update: JSON object, 1..392 bytes, §5.4 |
 
+**LOC (`0x04`, v1.3 — opt-in direct friend location, `LOW-1`)** — pairwise AEAD-encrypted coarse GPS fix,
+direct 1-hop only (`max_hops = 0`, `hop_count = 0`, `flags = 0x00`, `ttl_sec` in `1..60`, default `30`,
+`dst_id` = paired friend's `user_id`, NEVER `BROADCAST_ID`). `payload_len` MUST be exactly **44** bytes
+(`12 B nonce || 16 B ciphertext || 16 B AES-256-GCM tag`; total frame **82** bytes). Relays MUST drop and
+NEVER enqueue `LOC`. Receivers MUST NOT emit `RECEIPT` for `LOC`. Plaintext (`16` bytes, big-endian, §7.3):
+
+| Offset in plaintext | Size | Type | Field |
+|---|---|---|---|
+| 0 | 4 | `i32` | `lat_e7` — latitude in `1e-7` deg (quantized to nearest `100` ≈ 1.1 m; `0` when `FLAG_STOP` set) |
+| 4 | 4 | `i32` | `lon_e7` — longitude in `1e-7` deg (quantized to nearest `100`; `0` when `FLAG_STOP` set) |
+| 8 | 2 | `u16` | `accuracy_dm` — horizontal accuracy in decimeters (`0..65535`; `0` when `FLAG_STOP` set) |
+| 10 | 4 | `u32` | `seq` — persisted per-peer per-direction monotonic counter (`≥ 1`; replay protection across restarts, §7.3) |
+| 14 | 1 | `u8` | `loc_flags` — bit 0 (`0x01`) = `FLAG_STOP` (sharing disabled / revoke; receiver MUST erase cached location immediately). Bits 1–7 MUST be `0`. |
+| 15 | 1 | `u8` | `reserved` — `0x00` on send, ignored on receive. |
+
+**FRIEND_REQ (`0x05`, v1.3 — mutual add after QR scan, `LOW-2`)** — signed friend-add frame sent by A to B
+after A scans B's QR (§8.1), so B can add A without scanning back. `flags = 0x00`, `max_hops` in `0..1`
+(default `1`; `> 1` → drop; never relayed beyond 1 hop), `hop_count` in `0..max_hops`, `ttl_sec` in
+`1..3600` (default `600`), `dst_id` = scanned friend's `user_id` (NEVER `BROADCAST_ID`). `payload_len`
+`42..73` bytes, followed by a 64-byte Ed25519 signature (§7.4; total length `38 + 8·hop_count + payload_len + 64`,
+max 183 bytes at hop 1):
+
+| Offset in payload | Size | Type | Field |
+|---|---|---|---|
+| 0 | 32 | `bytes[32]` | `sender_ed25519_pk` — sender's Ed25519 public key used to verify the trailing 64-byte signature |
+| 32 | 8 | `bytes[8]` | `qr_proof` — `SHA-256("linkup-qr-v1" \|\| dst_id \|\| dst_x25519_pk)[0..8]` when scanned QR included `&pk=`, else `00 00 00 00 00 00 00 00` |
+| 40 | 1 | `u8` | `name_len` — `1..32` (0 or > 32 → drop) |
+| 41 | `name_len` | UTF-8 | sender display name |
+
+`FRIEND_REQ` carries ONLY the sender's Ed25519 signing key for mutual chat/radar pairing; it NEVER carries
+or updates a peer's `LOC` X25519 key (§7.3). Receivers MUST verify the Ed25519 signature BEFORE dedup
+insertion, BEFORE display/auto-add, and BEFORE relaying.
+
 ### 5.4 Stage update JSON (BCAST kind `0x02`, feeds the attendee widget)
 
 ```json
@@ -170,14 +205,17 @@ never replaces it). Unknown keys ignored. The newest `created_at` per `stage` wi
 1. **Validate** header and lengths (§5). Drop on any failure.
 2. **Expiry:** `now > created_at + ttl_sec` → drop. `created_at > now + 300` (clock skew allowance) → drop.
 3. **Dedup check:** if `msg_id` is in the seen-set → drop silently. **Do not insert yet.**
-4. **BCAST:** verify `key_id`, `src_id` and the signature (§7) **before** display and **before** relaying.
-   Invalid → drop, do not relay, and do **not** insert its `msg_id` (a forged frame must not poison dedup
-   for the real one).
+4. **Signature / AEAD verification (before dedup insert & before relay):**
+   - **BCAST:** verify `key_id`, `src_id` and the Ed25519 signature (§7.1). Invalid → drop, do not relay, do **not** insert `msg_id`.
+   - **FRIEND_REQ (v1.3):** verify `max_hops <= 1`, `hop_count <= max_hops`, `name_len` in `1..32`, and Ed25519 signature under `sender_ed25519_pk` (§7.4). Invalid → drop, do not relay, do **not** insert `msg_id`.
+   - **LOC (v1.3):** verify `max_hops == 0`, `hop_count == 0`, `ttl_sec` in `1..60`, `dst_id == own user_id`, `src_id` is a paired friend with a **QR-scanned** `pk` (§7.3), AES-256-GCM tag valid, and `seq > persisted_last_rx_seq[src_id]`. Invalid → drop silently, do **not** relay, do **not** insert `msg_id`.
 5. **Dedup insert:** only now add `msg_id` to the seen-set. Entries live until `created_at + ttl_sec + 300`;
    cap 4096, evict the earliest-expiring first. Every frame a device originates is inserted when created.
-6. **Deliver** if `dst_id == own user_id` (MSG/RECEIPT) or `dst_id == BROADCAST_ID` (BCAST). For MSG with
-   `NEEDS_RECEIPT`, emit a RECEIPT. A BCAST is both delivered and relayed.
-7. **Relay** if `dst_id != own user_id` and `hop_count < max_hops`:
+6. **Deliver** if `dst_id == own user_id` (MSG/RECEIPT/LOC/FRIEND_REQ) or `dst_id == BROADCAST_ID` (BCAST).
+   For MSG with `NEEDS_RECEIPT`, emit a RECEIPT. A BCAST is both delivered and relayed. For valid LOC, persist
+   `last_rx_seq[src_id] = seq` and update in-memory peer location (or erase immediately if `FLAG_STOP` is set);
+   NEVER write coordinates to disk or logs.
+7. **Relay** if `type != LOC`, `dst_id != own user_id`, and `hop_count < max_hops`:
    - insert own `user_id` at offset `38 + 8·hop_count` (end of the current trace), then `hop_count += 1`;
    - do not change anything else (the BCAST signature stays valid, §7.1);
    - put it in the outbound queue.
@@ -223,6 +261,48 @@ seen via `IDENTITY`, otherwise the first 4 bytes in hex. Example: `Alex → b2b2
   - public `d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a`
   - `org_src_id` `21fe31dfa154a261`
 
+### 7.3 Direct friend location encryption & privacy (`LOC`, `0x04`, v1.3)
+
+- **Key source (binding):** Each device generates a 32-byte X25519 keypair stored locally (iOS Keychain /
+  Android Keystore-backed storage). A peer's `pk` is authenticated **exclusively by scanning their QR URI**
+  (`&pk=`, §8.1). **`LOC` MUST NEVER be sent to or accepted from a peer whose `pk` was not learned from a
+  scanned QR; no `LOC` `pk` may ever be learned over BLE.**
+- **Pairwise directional key derivation (`X25519 + HKDF-SHA256`, RFC 7748 / RFC 5869):**
+  - `shared = X25519(my_priv, peer_pub)` (32 bytes; reject all-zero shared secret)
+  - `salt = min_lex(src_id, dst_id) || max_lex(src_id, dst_id)` (16 bytes, lexicographical byte order)
+  - `info = "linkup-loc-v1" || src_id || dst_id` (29 bytes, ASCII prefix + directional IDs)
+  - `K_send = HKDF-SHA256(ikm = shared, salt = salt, info = info, L = 32)`
+- **AEAD (`AES-256-GCM`, NIST SP 800-38D):**
+  - `nonce`: 12 bytes from CSPRNG per frame.
+  - `AAD`: the exact 38-byte frame header (`version..payload_len`), binding `src_id`, `dst_id`, `msg_id`,
+    `created_at`, `ttl_sec`, `max_hops = 0`, and `type = 0x04`.
+  - Wire payload (44 B): `nonce (12 B) || ciphertext (16 B) || gcm_tag (16 B)`.
+- **Replay protection across restarts (binding):** Both sender (`next_tx_seq[peer_id]`, starting at `1`)
+  and receiver (`last_rx_seq[peer_id]`, starting at `0`) MUST **persist** their per-peer per-direction
+  sequence numbers across app restarts. Receiver drops any `LOC` with `seq <= last_rx_seq[src_id]`.
+  Counters reset to `0` only on explicit re-pair with a rotated `&pk=`.
+- **Threat model (explicit v1.3 acceptance):** Static X25519 keys do **not** provide forward secrecy. This
+  is explicitly accepted for coarse (~1.1 m), opt-in, ephemeral festival location sharing and mitigated by
+  **key rotation on re-pair** (re-scanning a friend's rotated QR `&pk=` replaces the stored key and resets
+  counters) plus strict consent controls: OFF by default, foreground-only GPS, 15-minute auto-expiry,
+  immediate `FLAG_STOP` + RAM purge on toggle-off/unpair/background, and **zero coordinates ever written to
+  `LOG-v1`, `logcat`, `os_log`, `transportLogs`, or persistent storage**.
+- **Bearing & distance math (`core/signal/` parity):** Great-circle initial bearing
+  `θ = atan2(sin(Δλ)·cos(φ₂), cos(φ₁)·sin(φ₂) − sin(φ₁)·cos(φ₂)·cos(Δλ))` normalized to `[0°, 360°)`;
+  relative arrow angle `α = (θ − compass_heading_deg + 360) mod 360`; Haversine distance (`R = 6371000 m`).
+  Canonical AEAD & bearing test vectors live in `fixtures/ble-v1.3.json`.
+
+### 7.4 Mutual friend-request signatures (`FRIEND_REQ`, `0x05`, v1.3)
+
+- **Algorithm:** Ed25519 (RFC 8032), pure, no prehash, no context — identical to §7.1.
+- **Signed bytes:** the 38-byte header with `hop_count` (offset 3) set to `0x00`, followed by the
+  `FRIEND_REQ` payload (`sender_ed25519_pk || qr_proof || name_len || display_name`). Excluding `hop_count`
+  and `hop_trace` preserves signature validity across the single allowed relay hop (`max_hops <= 1`).
+- **Verification (binding):** Receiver MUST verify the 64-byte signature against `sender_ed25519_pk`. At
+  final delivery (`dst_id == own user_id`), if `qr_proof != 00*8`, receiver MUST also verify
+  `qr_proof == SHA-256("linkup-qr-v1" || own_user_id || own_x25519_pk)[0..8]` (if receiver has a local
+  X25519 key). Receiver MUST NEVER add a friend from a `FRIEND_REQ` with an invalid signature.
+
 ## 8. QR payloads
 
 Both are URIs; parameters are case-sensitive; hex is lowercase. Percent-encoding per RFC 3986: space is
@@ -231,12 +311,20 @@ Both are URIs; parameters are case-sensitive; hex is lowercase. Percent-encoding
 ### 8.1 Friend pairing
 
 ```
-linkup://pair?v=1&id=<16 hex chars user_id>&n=<display name, percent-encoded UTF-8>
+linkup://pair?v=1&id=<16 hex chars user_id>&n=<display name, percent-encoded UTF-8>[&pk=<43-char base64url-no-pad 32B X25519 pubkey>]
 ```
 
-Example: `linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21`. Pairing is mutual: each phone scans the other's
-QR (or one scans and the demo pre-pairs the reverse). A paired friend is `(user_id, name)` stored locally;
-MSG is only composed to paired friends; relaying does not require pairing.
+Example (v1.2 legacy): `linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21`.
+Example (v1.3 with `pk`): `linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo`.
+
+- `pk` is **optional** for `v=1` backward compatibility (`43` unpadded base64url characters decoding to
+  exactly `32` bytes; invalid length or non-base64url characters → reject URI).
+- A friend paired **with** a QR-scanned `pk` unlocks opt-in `LOC` direction sharing (§7.3). Re-scanning a
+  friend's QR with a new `pk` rotates the stored key and resets `LOC` sequence counters.
+- After scanning B's QR, A adds B locally and MAY send a signed `FRIEND_REQ` (§5.3, §7.4) so B can add A
+  for chat & radar without scanning back (`LOW-2`). A friend added only via `FRIEND_REQ` has no QR-verified
+  `pk` and MUST scan QR out-of-band before `LOC` sharing is permitted.
+- MSG is only composed to paired friends; relaying does not require pairing.
 
 ### 8.2 Organizer key
 
@@ -357,6 +445,14 @@ The fixtures task derives one canonical vector per row from §9.
 | 9.4 with `payload_len` 395 (any content) | §5.3 BCAST cap |
 | 9.4 with `kind = 0x03` | §5.3 unknown kind |
 | forged 9.4 (bad sig, same `msg_id`), then real 9.4 | forged dropped; real one MUST still be accepted (§6.1 steps 3–5) |
+| `LOC` (`0x04`) with `max_hops = 1` or `hop_count = 1` | §5.3 `LOC` is strictly direct-only (`max_hops = 0`, `hop_count = 0`) |
+| `LOC` (`0x04`) with `ttl_sec = 61` or `payload_len != 44` | §5.3 `LOC` TTL cap (`1..60`) and fixed 44-byte AEAD payload |
+| `LOC` (`0x04`) with 1-bit flipped ciphertext/tag/header | §7.3 AES-256-GCM tag / AAD failure; dropped silently before dedup |
+| `LOC` (`0x04`) with `seq <= last_rx_seq` (incl. after restart) | §7.3 persisted per-peer monotonic replay check |
+| `LOC` (`0x04`) from friend without QR-scanned `pk` | §7.3 `pk` authenticated ONLY by QR scan, never BLE |
+| `FRIEND_REQ` (`0x05`) with `max_hops = 2` or `hop_count = 2` | §5.3 `FRIEND_REQ` max 1 relay hop |
+| `FRIEND_REQ` (`0x05`) with bad Ed25519 signature | §7.4 NEVER add friend or relay without valid signature |
+| `FRIEND_REQ` (`0x05`) with `dst_id = BROADCAST_ID` or `name_len = 0` | §5.1 / §5.3 unicast-only & valid display name required |
 
 ## 11. Resolved questions (v1.1)
 
@@ -367,6 +463,11 @@ The fixtures task derives one canonical vector per row from §9.
 
 ## 12. Changelog
 
+- **v1.3** (`SPEC_CHANGE` for `LOW-1` `1956db39` + `LOW-2` `5ddf4461`, incorporating `#1089` review notes; §9 v1.2 hex unchanged):
+  added `LOC` (`0x04`) direct-only (`max_hops = 0`, `ttl_sec 1..60`) pairwise AEAD-encrypted (`X25519 + HKDF-SHA256 + AES-256-GCM`, 12 B CSPRNG nonce, persisted per-peer `seq`, `FLAG_STOP` revoke, QR-only `pk`, zero coordinate logging) (§5.1, §5.3, §6.1, §7.3);
+  added `FRIEND_REQ` (`0x05`) Ed25519-signed mutual friend-add frame (`max_hops <= 1`, `qr_proof`, never carries `LOC` `pk`) (§5.1, §5.3, §6.1, §7.4);
+  extended `linkup://pair` with optional `&pk=<43-char base64url 32B X25519>` (§8.1);
+  added v1.3 negative cases (§10) and deterministic AEAD / Ed25519 / bearing parity test vectors in `fixtures/ble-v1.3.json`.
 - **v1.2** (Android review by rares-gemini; §9 hex unchanged): `W = min(mtu − 3, 512)` on Android for the
   Android 14+ MTU 517 case, `connectGatt` with `TRANSPORT_LE` (§3.3); no device name in the primary
   advertisement (§3.1).
