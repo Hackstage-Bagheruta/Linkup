@@ -45,9 +45,24 @@ final class ReleaseWordingTests: XCTestCase {
             ReleaseWording.worksOffline, ReleaseWording.officialBadge, ReleaseWording.fromOrganizers,
         ]
         for s in strings {
-            for banned in ["HLL", "dBm", "Ed25519", "BLE", "hop", "peer", "STAGE_UPDATE", "LOG-v1"] {
-                XCTAssertFalse(s.localizedCaseInsensitiveContains(banned), "\"\(s)\" contains \(banned)")
+            for banned in ["HLL", "dBm", "Ed25519", "BLE", "hop", "hops", "peer", "peers", "STAGE_UPDATE", "LOG-v1"] {
+                XCTAssertFalse(Self.containsWholeWord(s, banned), "\"\(s)\" contains \(banned)")
             }
         }
+    }
+
+    func testWholeWordMatchIgnoresTermsInsideWords() {
+        XCTAssertFalse(Self.containsWholeWord("Crowd estimate unavailable", "BLE"), "unavaila-ble is not BLE")
+        XCTAssertFalse(Self.containsWholeWord("Shopping area", "hop"))
+        XCTAssertTrue(Self.containsWholeWord("BLE scan", "BLE"))
+        XCTAssertTrue(Self.containsWholeWord("Via 2 hops", "hops"))
+        XCTAssertTrue(Self.containsWholeWord("raw STAGE_UPDATE frame", "STAGE_UPDATE"))
+        XCTAssertTrue(Self.containsWholeWord("export LOG-v1.", "LOG-v1"))
+    }
+
+    /// Case-insensitive match of `term` as a whole word: no letter or digit right before or after it.
+    private static func containsWholeWord(_ text: String, _ term: String) -> Bool {
+        let pattern = "(?<![A-Za-z0-9])" + NSRegularExpression.escapedPattern(for: term) + "(?![A-Za-z0-9])"
+        return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 }
