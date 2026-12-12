@@ -83,11 +83,14 @@ final class AppState: ObservableObject {
     @Published var organizerAlerts: [OrganizerBroadcast] = []
     @Published var stages: [StageUpdateRecord] = []
 
-    // Transient UI Feedback
+    // Transient UI Feedback & Event Logging
     @Published var statusBanner: String?
     @Published var errorMessage: String?
+    @Published var logByteCount: Int = 0
+    @Published var logEventCount: Int = 0
 
     // Core subsystems
+    let eventLogger: EventLogger
     let keyStore: OrganizerKeyStore
     let relayEngine: RelayEngine
     let bleManager: LinkUpBLEManager
@@ -116,19 +119,24 @@ final class AppState: ObservableObject {
         self.ownUserId = storedUserId
         self.displayName = storedName
 
+        let logger = EventLogger(deviceId: storedUserId)
+        self.eventLogger = logger
         self.stageStore = SharedStageStore()
         let loadedKeyStore = OrganizerKeyStore.loadBundled()
         Self.restoreScannedOrganizerKeys(into: loadedKeyStore, from: userDefaults)
         self.keyStore = loadedKeyStore
-        self.relayEngine = RelayEngine(ownUserId: storedUserId, keyStore: loadedKeyStore)
+        self.relayEngine = RelayEngine(ownUserId: storedUserId, keyStore: loadedKeyStore, eventLogger: logger)
         let localIdentity = (try? PeerIdentity(userId: storedUserId, displayName: storedName))
             ?? (try! PeerIdentity(userId: storedUserId, displayName: "FestivalGoer"))
-        self.bleManager = LinkUpBLEManager(localIdentity: localIdentity)
+        self.bleManager = LinkUpBLEManager(localIdentity: localIdentity, eventLogger: logger)
 
         self.pairedFriends = Self.loadPairedFriends(from: userDefaults)
         let initialStages = stageStore.loadStages()
         self.stages = initialStages
         self.hllCrowdCount = initialStages.compactMap(\.hllCount).max() ?? 0
+        let initialStats = logger.stats()
+        self.logByteCount = initialStats.byteCount
+        self.logEventCount = initialStats.lineCount
 
         configureCallbacks()
     }
@@ -200,12 +208,27 @@ final class AppState: ObservableObject {
         }
         .store(in: &cancellables)
 
+        eventLogger.onStatsChanged = { [weak self] bytes, lines in
+            Task { @MainActor in
+                self?.logByteCount = bytes
+                self?.logEventCount = lines
+            }
+        }
+
         let engine = self.relayEngine
         bleManager.eligibleFramesProvider = { peerUserId in
             let now = UInt64(Date().timeIntervalSince1970)
             return engine.eligibleFrames(for: peerUserId, now: now).compactMap { frame in
                 guard let wire = try? frame.encode() else { return nil }
-                return OutboundWireFrame(msgId: frame.msgId, wireData: wire)
+                return OutboundWireFrame(
+                    msgId: frame.msgId,
+                    wireData: wire,
+                    type: EventLogger.frameTypeName(frame.type),
+                    hop: Int(frame.hopCount),
+                    maxHops: Int(frame.maxHops),
+                    srcId: frame.srcId,
+                    dstId: frame.dstId
+                )
             }
         }
 
@@ -274,24 +297,44 @@ final class AppState: ObservableObject {
 
     private func recordPassiveCrowdObservation(_ deviceIdentifier: String) {
         hllEstimator.observe(address: deviceIdentifier)
-        if let primaryStage = stages.first?.stage {
+        let primaryStage = stages.first?.stage
+        if let primaryStage {
             stageCrowdAggregator.observe(stageId: primaryStage, deviceAddress: deviceIdentifier)
         }
         let estimate = hllEstimator.estimatedCount
         if estimate != hllCrowdCount {
             hllCrowdCount = estimate
-            if let primaryStage = stages.first?.stage {
+            eventLogger.logHLLEstimate(stage: primaryStage ?? "nearby", estimate: estimate)
+            if let primaryStage {
                 stages = stageStore.updateHLLCount(estimate, forStage: primaryStage)
             }
             WidgetCenter.shared.reloadAllTimelines()
         }
     }
 
+    // MARK: - LOG-v1 Export & Clear
+
+    var logFileURL: URL {
+        eventLogger.exportFileURL()
+    }
+
+    func refreshLogStats() {
+        let stats = eventLogger.stats()
+        logByteCount = stats.byteCount
+        logEventCount = stats.lineCount
+    }
+
+    func clearEventLog() {
+        eventLogger.clear()
+        logByteCount = 0
+        logEventCount = 0
+    }
+
     // MARK: - Frame Handling
 
     func handleIncomingRawFrame(_ rawFrame: Data, fromPeerId: Data? = nil) {
         let now = UInt32(Date().timeIntervalSince1970)
-        let outcome = relayEngine.receive(rawFrame: rawFrame, now: now)
+        let outcome = relayEngine.receive(rawFrame: rawFrame, now: now, peerId: fromPeerId)
 
         if let delivered = outcome.deliveredFrame {
             processDeliveredFrame(delivered)

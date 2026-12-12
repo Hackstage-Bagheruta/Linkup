@@ -92,6 +92,7 @@ public struct QueuedFrame: Equatable, Sendable {
 public final class RelayEngine {
     public let ownId: Data
     public let keyStore: OrganizerKeyStore
+    public let eventLogger: EventLogger?
 
     /// Internal lock protecting dedupSet & outboundQueue across MainActor and BLE queues.
     private let stateLock = NSLock()
@@ -102,13 +103,14 @@ public final class RelayEngine {
     /// Outbound queue preserving insertion order (cap 256, evicts earliest-expiring when full).
     private var outboundQueue: [QueuedFrame] = []
 
-    public init(ownId: Data, keyStore: OrganizerKeyStore) {
+    public init(ownId: Data, keyStore: OrganizerKeyStore, eventLogger: EventLogger? = nil) {
         self.ownId = ownId
         self.keyStore = keyStore
+        self.eventLogger = eventLogger
     }
 
-    public convenience init(ownUserId: Data, keyStore: OrganizerKeyStore) {
-        self.init(ownId: ownUserId, keyStore: keyStore)
+    public convenience init(ownUserId: Data, keyStore: OrganizerKeyStore, eventLogger: EventLogger? = nil) {
+        self.init(ownId: ownUserId, keyStore: keyStore, eventLogger: eventLogger)
     }
 
     public var dedupCount: Int {
@@ -156,11 +158,11 @@ public final class RelayEngine {
     /// 5. Dedup insert (cap 4096, earliest-expiring eviction)
     /// 6. Deliver (and emit RECEIPT if MSG with NEEDS_RECEIPT)
     /// 7. Relay if eligible and `src_id != ownId` and `!hopTrace.contains(ownId)`
-    public func receive(rawFrame: Data, now: UInt32) -> ReceiveOutcome {
-        receive(rawFrame: rawFrame, now: UInt64(now))
+    public func receive(rawFrame: Data, now: UInt32, peerId: Data? = nil) -> ReceiveOutcome {
+        receive(rawFrame: rawFrame, now: UInt64(now), peerId: peerId)
     }
 
-    public func receive(rawFrame: Data, now: UInt64) -> ReceiveOutcome {
+    public func receive(rawFrame: Data, now: UInt64, peerId: Data? = nil) -> ReceiveOutcome {
         stateLock.lock()
         defer { stateLock.unlock() }
         // Step 1: Validate header, lengths, and payload (§5)
@@ -168,8 +170,11 @@ public final class RelayEngine {
         do {
             frame = try LinkUpFrame.decode(rawFrame)
         } catch let error as FrameValidationError {
-            return .drop(mapValidationError(error))
+            let reason = mapValidationError(error)
+            eventLogger?.logDrop(reason: reason.rawValue, frame: nil, peerId: peerId)
+            return .drop(reason)
         } catch {
+            eventLogger?.logDrop(reason: DropReason.lengthMismatch.rawValue, frame: nil, peerId: peerId)
             return .drop(.lengthMismatch)
         }
 
@@ -177,28 +182,38 @@ public final class RelayEngine {
         let createdAt = UInt64(frame.createdAt)
         let expiresAt = frame.expiresAt
         if now > expiresAt {
+            eventLogger?.logDrop(reason: DropReason.expired.rawValue, frame: frame, peerId: peerId)
             return .drop(.expired)
         }
         if createdAt > now + BLEConstants.clockSkewSec {
+            eventLogger?.logDrop(reason: DropReason.clockSkew.rawValue, frame: frame, peerId: peerId)
             return .drop(.clockSkew)
         }
 
         // Step 3: Dedup check WITHOUT inserting (§6.1 step 3)
         pruneExpiredDedup(now: now)
         if dedupSet[frame.msgId] != nil {
+            eventLogger?.logDrop(reason: DropReason.duplicate.rawValue, frame: frame, peerId: peerId)
             return .drop(.duplicate)
         }
 
         // Step 4: BCAST verification BEFORE dedup insert (§6.1 step 4)
         if frame.type == .bcast {
+            let keyId = frame.broadcastPayload?.keyId ?? 0
             switch keyStore.verify(frame: frame) {
             case .valid:
-                break
-            case .unknownKey:
+                eventLogger?.logBcastVerify(frame: frame, ok: true, keyId: keyId, peerId: peerId)
+            case let .unknownKey(unknownKid):
+                eventLogger?.logBcastVerify(frame: frame, ok: false, keyId: unknownKid, peerId: peerId)
+                eventLogger?.logDrop(reason: DropReason.unknownKey.rawValue, frame: frame, peerId: peerId)
                 return .drop(.unknownKey)
             case .organizerSourceMismatch:
+                eventLogger?.logBcastVerify(frame: frame, ok: false, keyId: keyId, peerId: peerId)
+                eventLogger?.logDrop(reason: DropReason.organizerSource.rawValue, frame: frame, peerId: peerId)
                 return .drop(.organizerSource)
             case .badSignature, .notBroadcast:
+                eventLogger?.logBcastVerify(frame: frame, ok: false, keyId: keyId, peerId: peerId)
+                eventLogger?.logDrop(reason: DropReason.badSignature.rawValue, frame: frame, peerId: peerId)
                 return .drop(.badSignature)
             }
         }
@@ -214,6 +229,13 @@ public final class RelayEngine {
         // Step 6: Deliver (§6.1 step 6)
         let shouldDeliver = (frame.dstId == ownId) || (frame.dstId == BLEConstants.broadcastId)
         var receiptToSend: LinkUpFrame? = nil
+
+        if shouldDeliver {
+            if frame.type == .receipt {
+                eventLogger?.logReceiptRx(frame: frame, peerId: peerId)
+            }
+            eventLogger?.logDeliver(frame: frame, peerId: peerId)
+        }
 
         if shouldDeliver && frame.type == .msg && frame.flags.contains(.needsReceipt) {
             let receipt = LinkUpFrame(
@@ -244,6 +266,7 @@ public final class RelayEngine {
         if canRelay {
             if let relayed = try? frame.relayed(by: ownId) {
                 enqueueOutbound(relayed, now: now)
+                eventLogger?.logRelayEnqueue(frame: relayed, peerId: peerId)
                 relayedFrame = relayed
             }
         }
@@ -255,6 +278,7 @@ public final class RelayEngine {
         } else if let relayed = relayedFrame {
             return .relay(relayedFrame: relayed)
         } else {
+            eventLogger?.logDrop(reason: DropReason.cannotRelay.rawValue, frame: frame, peerId: peerId)
             return .drop(.cannotRelay)
         }
     }

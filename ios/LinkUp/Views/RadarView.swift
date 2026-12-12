@@ -3,6 +3,7 @@ import SwiftUI
 struct RadarView: View {
     @EnvironmentObject private var appState: AppState
     @State private var showingScannerSheet = false
+    @State private var showingLogSheet = false
     private let maxRadarDistance: Double = 25.0
 
     var body: some View {
@@ -17,11 +18,18 @@ struct RadarView: View {
             }
             .navigationTitle("Radar")
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
                     Button {
                         showingScannerSheet = true
                     } label: {
                         Label("Scan QR", systemImage: "qrcode.viewfinder")
+                    }
+
+                    Button {
+                        appState.refreshLogStats()
+                        showingLogSheet = true
+                    } label: {
+                        Label("Logs", systemImage: "doc.text")
                     }
                 }
 
@@ -40,6 +48,10 @@ struct RadarView: View {
             }
             .sheet(isPresented: $showingScannerSheet) {
                 QRScannerView()
+                    .environmentObject(appState)
+            }
+            .sheet(isPresented: $showingLogSheet) {
+                EventLogSheet()
                     .environmentObject(appState)
             }
         }
@@ -287,5 +299,66 @@ struct RadarView: View {
         let normalized = (degrees.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
         let idx = Int((normalized + 22.5) / 45.0) % 8
         return directions[idx]
+    }
+}
+
+// MARK: - Offline LOG-v1 Export & Clear Sheet
+
+private struct EventLogSheet: View {
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var clearedNotice = false
+
+    private var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: Int64(appState.logByteCount), countStyle: .file)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Gate 2 Event Log (LOG-v1)") {
+                    LabeledContent("Device ID", value: appState.eventLogger.deviceIdHex)
+                        .font(.caption.monospaced())
+                    LabeledContent("Events", value: "\(appState.logEventCount)")
+                    LabeledContent("File Size", value: "\(formattedSize) / 5 MB ring")
+                }
+
+                Section {
+                    ShareLink(item: appState.logFileURL) {
+                        Label("Export log (.jsonl)", systemImage: "square.and.arrow.up")
+                            .frame(maxWidth: .infinity)
+                            .fontWeight(.semibold)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+
+                    Button(role: .destructive) {
+                        appState.clearEventLog()
+                        clearedNotice = true
+                    } label: {
+                        Label("Clear log", systemImage: "trash")
+                            .frame(maxWidth: .infinity)
+                    }
+
+                    if clearedNotice {
+                        Label("Event log cleared.", systemImage: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    }
+                } footer: {
+                    Text("100% offline export via Files, AirDrop, or USB. No network upload.")
+                }
+            }
+            .navigationTitle("Event Log")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .onAppear {
+                appState.refreshLogStats()
+            }
+        }
     }
 }

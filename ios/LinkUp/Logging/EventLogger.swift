@@ -1,0 +1,557 @@
+import Foundation
+
+// MARK: - LOG-v1 Event Names & Detail Values
+
+/// Exact 14 event names defined by the LinkUp `LOG-v1` Gate 2 evidence schema.
+public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case advStart = "adv_start"
+    case scanStart = "scan_start"
+    case peerSeen = "peer_seen"
+    case gattConnect = "gatt_connect"
+    case gattDisconnect = "gatt_disconnect"
+    case txFrame = "tx_frame"
+    case txDone = "tx_done"
+    case rxFrame = "rx_frame"
+    case drop = "drop"
+    case deliver = "deliver"
+    case relayEnqueue = "relay_enqueue"
+    case receiptRx = "receipt_rx"
+    case bcastVerify = "bcast_verify"
+    case hllEstimate = "hll_estimate"
+}
+
+/// Typed JSON value for the `detail` dictionary of a `LOG-v1` record.
+public enum LogDetailValue: Encodable, Equatable, Sendable {
+    case string(String)
+    case int(Int)
+    case bool(Bool)
+    case stringArray([String])
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case let .string(value):
+            try container.encode(value)
+        case let .int(value):
+            try container.encode(value)
+        case let .bool(value):
+            try container.encode(value)
+        case let .stringArray(value):
+            try container.encode(value)
+        }
+    }
+}
+
+/// Single `LOG-v1` JSONL record.
+///
+/// Custom `encode(to:)` explicitly emits ALL 12 keys (`v`, `ts_ms`, `dev`, `os`, `ev`,
+/// `msg_id`, `type`, `hop`, `src`, `dst`, `peer`, `detail`) with explicit JSON `null`
+/// for optional fields that are `nil`.
+public struct LogEventRecord: Encodable, Equatable, Sendable {
+    public let v: Int
+    public let tsMs: Int64
+    public let dev: String
+    public let os: String
+    public let ev: LogEventName
+    public let msgId: String?
+    public let type: String?
+    public let hop: Int?
+    public let src: String?
+    public let dst: String?
+    public let peer: String?
+    public let detail: [String: LogDetailValue]
+
+    public enum CodingKeys: String, CodingKey {
+        case v
+        case tsMs = "ts_ms"
+        case dev
+        case os
+        case ev
+        case msgId = "msg_id"
+        case type
+        case hop
+        case src
+        case dst
+        case peer
+        case detail
+    }
+
+    public init(
+        tsMs: Int64,
+        dev: String,
+        ev: LogEventName,
+        msgId: String? = nil,
+        type: String? = nil,
+        hop: Int? = nil,
+        src: String? = nil,
+        dst: String? = nil,
+        peer: String? = nil,
+        detail: [String: LogDetailValue] = [:]
+    ) {
+        self.v = 1
+        self.tsMs = tsMs
+        self.dev = dev
+        self.os = "ios"
+        self.ev = ev
+        self.msgId = msgId
+        self.type = type
+        self.hop = hop
+        self.src = src
+        self.dst = dst
+        self.peer = peer
+        self.detail = detail
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(v, forKey: .v)
+        try container.encode(tsMs, forKey: .tsMs)
+        try container.encode(dev, forKey: .dev)
+        try container.encode(os, forKey: .os)
+        try container.encode(ev.rawValue, forKey: .ev)
+
+        if let msgId {
+            try container.encode(msgId, forKey: .msgId)
+        } else {
+            try container.encodeNil(forKey: .msgId)
+        }
+
+        if let type {
+            try container.encode(type, forKey: .type)
+        } else {
+            try container.encodeNil(forKey: .type)
+        }
+
+        if let hop {
+            try container.encode(hop, forKey: .hop)
+        } else {
+            try container.encodeNil(forKey: .hop)
+        }
+
+        if let src {
+            try container.encode(src, forKey: .src)
+        } else {
+            try container.encodeNil(forKey: .src)
+        }
+
+        if let dst {
+            try container.encode(dst, forKey: .dst)
+        } else {
+            try container.encodeNil(forKey: .dst)
+        }
+
+        if let peer {
+            try container.encode(peer, forKey: .peer)
+        } else {
+            try container.encodeNil(forKey: .peer)
+        }
+
+        try container.encode(detail, forKey: .detail)
+    }
+}
+
+// MARK: - EventLogger (Thread-Safe 5 MB Ring-Capped JSONL File)
+
+/// Thread-safe, offline-only `LOG-v1` JSONL event logger backed by a ring-capped file
+/// in the app's `Documents` directory (default cap: 5 MB).
+public final class EventLogger {
+    public static let defaultMaxBytes: Int = 5 * 1024 * 1024
+    public static let defaultFileName: String = "linkup-events.jsonl"
+
+    public let fileURL: URL
+    public let maxBytes: Int
+    public let deviceIdHex: String
+
+    private let queue = DispatchQueue(label: "org.linkup.eventlogger.v1", qos: .utility)
+    private let encoder: JSONEncoder
+
+    /// Optional callback invoked after writes/clears with updated `(byteCount, lineCount)`.
+    public var onStatsChanged: ((_ byteCount: Int, _ lineCount: Int) -> Void)?
+
+    public init(
+        deviceId: Data,
+        fileURL: URL? = nil,
+        maxBytes: Int = defaultMaxBytes
+    ) {
+        self.deviceIdHex = Self.hex16(deviceId)
+        self.maxBytes = max(256, maxBytes)
+
+        if let fileURL {
+            self.fileURL = fileURL
+        } else {
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            self.fileURL = docs.appendingPathComponent(Self.defaultFileName, isDirectory: false)
+        }
+
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.withoutEscapingSlashes]
+        self.encoder = enc
+    }
+
+    // MARK: - Core File Operations
+
+    /// Enqueues a `LOG-v1` record to be appended as one `\n`-terminated UTF-8 JSON line.
+    public func log(_ record: LogEventRecord) {
+        queue.async { [weak self] in
+            self?.appendLocked(record)
+        }
+    }
+
+    /// Blocks until all previously enqueued log writes have completed.
+    public func flush() {
+        queue.sync {}
+    }
+
+    /// Ensures the `.jsonl` file exists (even if empty) and returns its local URL for offline export.
+    public func exportFileURL() -> URL {
+        queue.sync {
+            ensureFileExistsLocked()
+            return fileURL
+        }
+    }
+
+    /// Truncates the `.jsonl` file cleanly to 0 bytes.
+    public func clear() {
+        queue.sync {
+            ensureParentDirectoryLocked()
+            try? Data().write(to: fileURL, options: .atomic)
+            onStatsChanged?(0, 0)
+        }
+    }
+
+    /// Returns the current file size in bytes and number of JSONL event lines.
+    public func stats() -> (byteCount: Int, lineCount: Int) {
+        queue.sync {
+            computeStatsLocked()
+        }
+    }
+
+    // MARK: - Typed Helpers for All 14 LOG-v1 Events
+
+    public func logAdvStart(nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .advStart,
+            detail: [:]
+        ))
+    }
+
+    public func logScanStart(nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .scanStart,
+            detail: [:]
+        ))
+    }
+
+    public func logPeerSeen(peerId: Data?, rssi: Int, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .peerSeen,
+            peer: peerId.map(Self.hex16),
+            detail: ["rssi": .int(rssi)]
+        ))
+    }
+
+    public func logGattConnect(peerId: Data?, mtu: Int, writeSize: Int, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .gattConnect,
+            peer: peerId.map(Self.hex16),
+            detail: ["mtu": .int(mtu), "w": .int(writeSize)]
+        ))
+    }
+
+    public func logGattDisconnect(peerId: Data?, reason: String, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .gattDisconnect,
+            peer: peerId.map(Self.hex16),
+            detail: ["reason": .string(reason)]
+        ))
+    }
+
+    public func logTxFrame(
+        msgId: Data,
+        type: String?,
+        hop: Int?,
+        srcId: Data?,
+        dstId: Data?,
+        peerId: Data,
+        chunks: Int,
+        maxHops: Int? = nil,
+        nowMs: Int64? = nil
+    ) {
+        var detail: [String: LogDetailValue] = ["chunks": .int(chunks)]
+        if let maxHops {
+            detail["max_hops"] = .int(maxHops)
+        }
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .txFrame,
+            msgId: Self.hex16(msgId),
+            type: type,
+            hop: hop,
+            src: srcId.map(Self.hex16),
+            dst: dstId.map(Self.hex16),
+            peer: Self.hex16(peerId),
+            detail: detail
+        ))
+    }
+
+    public func logTxDone(
+        msgId: Data,
+        type: String?,
+        hop: Int?,
+        srcId: Data?,
+        dstId: Data?,
+        peerId: Data,
+        nowMs: Int64? = nil
+    ) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .txDone,
+            msgId: Self.hex16(msgId),
+            type: type,
+            hop: hop,
+            src: srcId.map(Self.hex16),
+            dst: dstId.map(Self.hex16),
+            peer: Self.hex16(peerId),
+            detail: [:]
+        ))
+    }
+
+    public func logRxFrame(
+        byteCount: Int,
+        frame: LinkUpFrame? = nil,
+        peerId: Data? = nil,
+        nowMs: Int64? = nil
+    ) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .rxFrame,
+            msgId: frame.map { Self.hex16($0.msgId) },
+            type: frame.map { Self.frameTypeName($0.type) },
+            hop: frame.map { Int($0.hopCount) },
+            src: frame.map { Self.hex16($0.srcId) },
+            dst: frame.map { Self.hex16($0.dstId) },
+            peer: peerId.map(Self.hex16),
+            detail: ["bytes": .int(byteCount)]
+        ))
+    }
+
+    public func logDrop(
+        reason: String,
+        frame: LinkUpFrame? = nil,
+        peerId: Data? = nil,
+        nowMs: Int64? = nil
+    ) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .drop,
+            msgId: frame.map { Self.hex16($0.msgId) },
+            type: frame.map { Self.frameTypeName($0.type) },
+            hop: frame.map { Int($0.hopCount) },
+            src: frame.map { Self.hex16($0.srcId) },
+            dst: frame.map { Self.hex16($0.dstId) },
+            peer: peerId.map(Self.hex16),
+            detail: ["reason": .string(reason)]
+        ))
+    }
+
+    public func logDeliver(
+        frame: LinkUpFrame,
+        peerId: Data? = nil,
+        nowMs: Int64? = nil
+    ) {
+        let traceHex = frame.hopTrace.map(Self.hex16)
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .deliver,
+            msgId: Self.hex16(frame.msgId),
+            type: Self.frameTypeName(frame.type),
+            hop: Int(frame.hopCount),
+            src: Self.hex16(frame.srcId),
+            dst: Self.hex16(frame.dstId),
+            peer: peerId.map(Self.hex16),
+            detail: ["hop_trace": .stringArray(traceHex)]
+        ))
+    }
+
+    public func logRelayEnqueue(
+        frame: LinkUpFrame,
+        peerId: Data? = nil,
+        nowMs: Int64? = nil
+    ) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .relayEnqueue,
+            msgId: Self.hex16(frame.msgId),
+            type: Self.frameTypeName(frame.type),
+            hop: Int(frame.hopCount),
+            src: Self.hex16(frame.srcId),
+            dst: Self.hex16(frame.dstId),
+            peer: peerId.map(Self.hex16),
+            detail: ["max_hops": .int(Int(frame.maxHops))]
+        ))
+    }
+
+    public func logReceiptRx(
+        frame: LinkUpFrame,
+        peerId: Data? = nil,
+        nowMs: Int64? = nil
+    ) {
+        var detail: [String: LogDetailValue] = [:]
+        if let acked = frame.receiptAcknowledgedMsgId {
+            detail["acked_msg_id"] = .string(Self.hex16(acked))
+            detail["queue_pruned"] = .bool(true)
+        }
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .receiptRx,
+            msgId: Self.hex16(frame.msgId),
+            type: Self.frameTypeName(frame.type),
+            hop: Int(frame.hopCount),
+            src: Self.hex16(frame.srcId),
+            dst: Self.hex16(frame.dstId),
+            peer: peerId.map(Self.hex16),
+            detail: detail
+        ))
+    }
+
+    public func logBcastVerify(
+        frame: LinkUpFrame,
+        ok: Bool,
+        keyId: UInt8,
+        peerId: Data? = nil,
+        nowMs: Int64? = nil
+    ) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .bcastVerify,
+            msgId: Self.hex16(frame.msgId),
+            type: Self.frameTypeName(frame.type),
+            hop: Int(frame.hopCount),
+            src: Self.hex16(frame.srcId),
+            dst: Self.hex16(frame.dstId),
+            peer: peerId.map(Self.hex16),
+            detail: ["ok": .bool(ok), "key_id": .int(Int(keyId))]
+        ))
+    }
+
+    public func logHLLEstimate(stage: String, estimate: Int, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .hllEstimate,
+            detail: ["stage": .string(stage), "est": .int(estimate)]
+        ))
+    }
+
+    // MARK: - Formatting Helpers
+
+    public static func frameTypeName(_ type: FrameType) -> String {
+        switch type {
+        case .msg: return "MSG"
+        case .receipt: return "RECEIPT"
+        case .bcast: return "BCAST"
+        }
+    }
+
+    public static func hex16(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func currentTimeMillis() -> Int64 {
+        Int64((Date().timeIntervalSince1970 * 1000.0).rounded())
+    }
+
+    // MARK: - Private Ring-File Internals (called on `queue`)
+
+    private func ensureParentDirectoryLocked() {
+        let dir = fileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    private func ensureFileExistsLocked() {
+        ensureParentDirectoryLocked()
+        if !FileManager.default.fileExists(atPath: fileURL.path) {
+            FileManager.default.createFile(atPath: fileURL.path, contents: Data())
+        }
+    }
+
+    private func appendLocked(_ record: LogEventRecord) {
+        guard var lineData = try? encoder.encode(record) else { return }
+        lineData.append(0x0A) // '\n'
+        guard lineData.count <= maxBytes else { return }
+
+        ensureFileExistsLocked()
+
+        if let handle = try? FileHandle(forWritingTo: fileURL) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: lineData)
+        } else {
+            try? lineData.write(to: fileURL, options: .atomic)
+        }
+
+        trimIfNeededLocked()
+
+        if let onStatsChanged {
+            let current = computeStatsLocked()
+            onStatsChanged(current.byteCount, current.lineCount)
+        }
+    }
+
+    private func trimIfNeededLocked() {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+              let fileSize = attrs[.size] as? Int,
+              fileSize > maxBytes,
+              let data = try? Data(contentsOf: fileURL),
+              data.count > maxBytes
+        else {
+            return
+        }
+
+        let minStart = data.count - maxBytes
+        let sliceStart: Int
+
+        if minStart > 0 && data[minStart - 1] == 0x0A {
+            // Exact newline boundary already
+            sliceStart = minStart
+        } else if let nextNewline = data[minStart..<data.count].firstIndex(of: 0x0A) {
+            sliceStart = nextNewline + 1
+        } else {
+            // No newline found in the trailing window; truncate cleanly to empty
+            sliceStart = data.count
+        }
+
+        let trimmed = Data(data[sliceStart..<data.count])
+        try? trimmed.write(to: fileURL, options: .atomic)
+    }
+
+    private func computeStatsLocked() -> (byteCount: Int, lineCount: Int) {
+        guard let data = try? Data(contentsOf: fileURL) else {
+            return (0, 0)
+        }
+        var lines = 0
+        for byte in data where byte == 0x0A {
+            lines += 1
+        }
+        return (data.count, lines)
+    }
+}
