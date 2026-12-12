@@ -139,6 +139,23 @@ class NotificationPolicyTest {
                 isMuted = true,
             )
         )
+        // API < 33: no runtime permission, but notifications switched off in system settings.
+        assertTrue(
+            NotificationPolicy.shouldShowNotificationsOffBanner(
+                sdkInt = 32,
+                isPermissionGranted = true,
+                isMuted = false,
+                areNotificationsEnabled = false,
+            )
+        )
+        assertFalse(
+            NotificationPolicy.shouldShowNotificationsOffBanner(
+                sdkInt = 32,
+                isPermissionGranted = true,
+                isMuted = false,
+                areNotificationsEnabled = true,
+            )
+        )
     }
 
     @Test

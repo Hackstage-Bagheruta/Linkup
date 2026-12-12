@@ -32,8 +32,11 @@ object NotificationPolicy {
         sdkInt: Int,
         isPermissionGranted: Boolean,
         isMuted: Boolean,
+        areNotificationsEnabled: Boolean = true,
     ): Boolean {
         if (isMuted) return true
+        // Any API: the user can switch app notifications off in system settings.
+        if (!areNotificationsEnabled) return true
         return sdkInt >= ANDROID_TIRAMISU_API && !isPermissionGranted
     }
 
