@@ -54,6 +54,7 @@ final class PairingOverlayController {
 
     private var window: UIWindow?
     private var cancellable: AnyCancellable?
+    private var foregroundObserver: AnyCancellable?
     private weak var appState: AppState?
     private var lastHapticReqMsgId: Data?
 
@@ -68,6 +69,15 @@ final class PairingOverlayController {
             .sink { [weak self] responder, initiator in
                 self?.update(responder: responder, initiator: initiator)
             }
+        // If a prompt arrived while no window scene was available (e.g. app in background),
+        // present it once the app is active again.
+        foregroundObserver = NotificationCenter.default
+            .publisher(for: UIApplication.didBecomeActiveNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, let appState = self.appState else { return }
+                self.update(responder: appState.activeResponderPrompt, initiator: appState.activeInitiatorPairing)
+            }
     }
 
     private func update(responder: InboundPairingPrompt?, initiator: OutboundPairingSession?) {
@@ -80,6 +90,10 @@ final class PairingOverlayController {
             window?.isHidden = true
             window = nil
             return
+        }
+        if let existing = window, existing.windowScene == nil || existing.windowScene?.activationState == .unattached {
+            existing.isHidden = true
+            window = nil
         }
         guard window == nil, let appState else { return }
         guard let scene = Self.activeWindowScene() else { return }
