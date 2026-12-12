@@ -1,0 +1,611 @@
+{
+  "generator": "core/signal/gen_windowed.mjs",
+  "source": "docs/research/crowd-calibration.md §4.4, §5, §8, §9 items 1-3 (CAL-1 dcda5ca5)",
+  "constants": {
+    "bucketSec": 15,
+    "bucketCount": 8,
+    "precision": 11,
+    "minForegroundSec": 30,
+    "minDevices": 5,
+    "aPrior": 0.6,
+    "aMin": 0.35,
+    "aMax": 1,
+    "pDet": 0.9,
+    "nStatic": 0,
+    "uncalibrated": [
+      "aPrior",
+      "aMin",
+      "aMax",
+      "pDet",
+      "nStatic"
+    ]
+  },
+  "device_id_format": "02:00:01:%02x:%02x:%02x with (i>>16)&0xff, (i>>8)&0xff, i&0xff",
+  "window_rule": "bucket epoch = floor(t / bucketSec); the window ending at now holds epochs (epoch(now) - bucketCount, epoch(now)]; a slot holding an older epoch is reset on use; an observation for an epoch older than the slot's is ignored",
+  "display_rule": "devices = round(estimate); insufficient if foreground_sec < minForegroundSec or devices < minDevices or devices - nStatic <= 0; low = roundPeople((devices - nStatic) / (aMax * pDet)), high = roundPeople((devices - nStatic) / (aMin * pDet))",
+  "round_people_rule": "round to an integer (half up), then to 1 significant figure, or 2 when the leading digit is 1",
+  "round_people_vectors": [
+    {
+      "value": 0.4,
+      "expected": 0
+    },
+    {
+      "value": 1,
+      "expected": 1
+    },
+    {
+      "value": 5.56,
+      "expected": 6
+    },
+    {
+      "value": 9.5,
+      "expected": 10
+    },
+    {
+      "value": 14.4,
+      "expected": 14
+    },
+    {
+      "value": 15.87,
+      "expected": 16
+    },
+    {
+      "value": 99,
+      "expected": 100
+    },
+    {
+      "value": 149,
+      "expected": 150
+    },
+    {
+      "value": 150,
+      "expected": 150
+    },
+    {
+      "value": 777.8,
+      "expected": 800
+    },
+    {
+      "value": 1460,
+      "expected": 1500
+    },
+    {
+      "value": 1960,
+      "expected": 2000
+    },
+    {
+      "value": 2222.2,
+      "expected": 2000
+    },
+    {
+      "value": 9600,
+      "expected": 10000
+    },
+    {
+      "value": 19500,
+      "expected": 20000
+    }
+  ],
+  "display_vectors": [
+    {
+      "estimate": 700,
+      "foreground_sec": 120,
+      "expected": {
+        "state": "range",
+        "devices": 700,
+        "low": 800,
+        "high": 2000,
+        "text": "About 800–2,000 people around"
+      }
+    },
+    {
+      "estimate": 5,
+      "foreground_sec": 30,
+      "expected": {
+        "state": "range",
+        "devices": 5,
+        "low": 6,
+        "high": 16,
+        "text": "About 6–16 people around"
+      }
+    },
+    {
+      "estimate": 4,
+      "foreground_sec": 120,
+      "expected": {
+        "state": "insufficient",
+        "devices": 4
+      }
+    },
+    {
+      "estimate": 5,
+      "foreground_sec": 29.9,
+      "expected": {
+        "state": "insufficient",
+        "devices": 5
+      }
+    },
+    {
+      "estimate": 40,
+      "foreground_sec": 30,
+      "expected": {
+        "state": "range",
+        "devices": 40,
+        "low": 40,
+        "high": 130,
+        "text": "About 40–130 people around"
+      }
+    },
+    {
+      "estimate": 120,
+      "foreground_sec": 90,
+      "expected": {
+        "state": "range",
+        "devices": 120,
+        "low": 130,
+        "high": 400,
+        "text": "About 130–400 people around"
+      }
+    },
+    {
+      "estimate": 1000,
+      "foreground_sec": 120,
+      "expected": {
+        "state": "range",
+        "devices": 1000,
+        "low": 1100,
+        "high": 3000,
+        "text": "About 1,100–3,000 people around"
+      }
+    },
+    {
+      "estimate": 1460,
+      "foreground_sec": 120,
+      "expected": {
+        "state": "range",
+        "devices": 1460,
+        "low": 1600,
+        "high": 5000,
+        "text": "About 1,600–5,000 people around"
+      }
+    },
+    {
+      "estimate": 4500,
+      "foreground_sec": 120,
+      "expected": {
+        "state": "range",
+        "devices": 4500,
+        "low": 5000,
+        "high": 14000,
+        "text": "About 5,000–14,000 people around"
+      }
+    },
+    {
+      "estimate": 12000,
+      "foreground_sec": 120,
+      "expected": {
+        "state": "range",
+        "devices": 12000,
+        "low": 13000,
+        "high": 40000,
+        "text": "About 13,000–40,000 people around"
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "rotation_10_buckets_of_100_new_ids",
+      "steps": [
+        {
+          "op": "scan",
+          "start": 1797064800,
+          "end": 1797064815
+        },
+        {
+          "op": "add_range",
+          "t": 1797064803,
+          "first": 0,
+          "count": 100
+        },
+        {
+          "op": "check",
+          "now": 1797064814,
+          "estimate": 100.42231726408892,
+          "devices": 100,
+          "foreground_sec": 15,
+          "display": {
+            "state": "insufficient",
+            "devices": 100
+          }
+        },
+        {
+          "op": "scan",
+          "start": 1797064815,
+          "end": 1797064830
+        },
+        {
+          "op": "add_range",
+          "t": 1797064818,
+          "first": 100,
+          "count": 100
+        },
+        {
+          "op": "scan",
+          "start": 1797064830,
+          "end": 1797064845
+        },
+        {
+          "op": "add_range",
+          "t": 1797064833,
+          "first": 200,
+          "count": 100
+        },
+        {
+          "op": "scan",
+          "start": 1797064845,
+          "end": 1797064860
+        },
+        {
+          "op": "add_range",
+          "t": 1797064848,
+          "first": 300,
+          "count": 100
+        },
+        {
+          "op": "scan",
+          "start": 1797064860,
+          "end": 1797064875
+        },
+        {
+          "op": "add_range",
+          "t": 1797064863,
+          "first": 400,
+          "count": 100
+        },
+        {
+          "op": "scan",
+          "start": 1797064875,
+          "end": 1797064890
+        },
+        {
+          "op": "add_range",
+          "t": 1797064878,
+          "first": 500,
+          "count": 100
+        },
+        {
+          "op": "scan",
+          "start": 1797064890,
+          "end": 1797064905
+        },
+        {
+          "op": "add_range",
+          "t": 1797064893,
+          "first": 600,
+          "count": 100
+        },
+        {
+          "op": "scan",
+          "start": 1797064905,
+          "end": 1797064920
+        },
+        {
+          "op": "add_range",
+          "t": 1797064908,
+          "first": 700,
+          "count": 100
+        },
+        {
+          "op": "check",
+          "now": 1797064919,
+          "estimate": 780.5051115395426,
+          "devices": 781,
+          "foreground_sec": 120,
+          "display": {
+            "state": "range",
+            "devices": 781,
+            "low": 900,
+            "high": 2000,
+            "text": "About 900–2,000 people around"
+          }
+        },
+        {
+          "op": "scan",
+          "start": 1797064920,
+          "end": 1797064935
+        },
+        {
+          "op": "add_range",
+          "t": 1797064923,
+          "first": 800,
+          "count": 100
+        },
+        {
+          "op": "scan",
+          "start": 1797064935,
+          "end": 1797064950
+        },
+        {
+          "op": "add_range",
+          "t": 1797064938,
+          "first": 900,
+          "count": 100
+        },
+        {
+          "op": "check",
+          "now": 1797064949,
+          "estimate": 787.8377366301271,
+          "devices": 788,
+          "foreground_sec": 120,
+          "display": {
+            "state": "range",
+            "devices": 788,
+            "low": 900,
+            "high": 3000,
+            "text": "About 900–3,000 people around"
+          }
+        },
+        {
+          "op": "check",
+          "now": 1797065010,
+          "estimate": 302.2448923437098,
+          "devices": 302,
+          "foreground_sec": 45,
+          "display": {
+            "state": "range",
+            "devices": 302,
+            "low": 300,
+            "high": 1000,
+            "text": "About 300–1,000 people around"
+          }
+        },
+        {
+          "op": "check",
+          "now": 1797065055,
+          "estimate": 0,
+          "devices": 0,
+          "foreground_sec": 0,
+          "display": {
+            "state": "insufficient",
+            "devices": 0
+          }
+        },
+        {
+          "op": "check",
+          "now": 1797065070,
+          "estimate": 0,
+          "devices": 0,
+          "foreground_sec": 0,
+          "display": {
+            "state": "insufficient",
+            "devices": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "same_devices_every_bucket",
+      "steps": [
+        {
+          "op": "scan",
+          "start": 1797064800,
+          "end": 1797064815
+        },
+        {
+          "op": "add_range",
+          "t": 1797064800,
+          "first": 5000,
+          "count": 300
+        },
+        {
+          "op": "scan",
+          "start": 1797064815,
+          "end": 1797064830
+        },
+        {
+          "op": "add_range",
+          "t": 1797064815,
+          "first": 5000,
+          "count": 300
+        },
+        {
+          "op": "scan",
+          "start": 1797064830,
+          "end": 1797064845
+        },
+        {
+          "op": "add_range",
+          "t": 1797064830,
+          "first": 5000,
+          "count": 300
+        },
+        {
+          "op": "scan",
+          "start": 1797064845,
+          "end": 1797064860
+        },
+        {
+          "op": "add_range",
+          "t": 1797064845,
+          "first": 5000,
+          "count": 300
+        },
+        {
+          "op": "scan",
+          "start": 1797064860,
+          "end": 1797064875
+        },
+        {
+          "op": "add_range",
+          "t": 1797064860,
+          "first": 5000,
+          "count": 300
+        },
+        {
+          "op": "scan",
+          "start": 1797064875,
+          "end": 1797064890
+        },
+        {
+          "op": "add_range",
+          "t": 1797064875,
+          "first": 5000,
+          "count": 300
+        },
+        {
+          "op": "scan",
+          "start": 1797064890,
+          "end": 1797064905
+        },
+        {
+          "op": "add_range",
+          "t": 1797064890,
+          "first": 5000,
+          "count": 300
+        },
+        {
+          "op": "scan",
+          "start": 1797064905,
+          "end": 1797064920
+        },
+        {
+          "op": "add_range",
+          "t": 1797064905,
+          "first": 5000,
+          "count": 300
+        },
+        {
+          "op": "check",
+          "now": 1797064919,
+          "estimate": 296.457943028474,
+          "devices": 296,
+          "foreground_sec": 120,
+          "display": {
+            "state": "range",
+            "devices": 296,
+            "low": 300,
+            "high": 900,
+            "text": "About 300–900 people around"
+          }
+        }
+      ]
+    },
+    {
+      "id": "late_observation_ignored",
+      "steps": [
+        {
+          "op": "scan",
+          "start": 1797064800,
+          "end": 1797064830
+        },
+        {
+          "op": "add_range",
+          "t": 1797064920,
+          "first": 9000,
+          "count": 50
+        },
+        {
+          "op": "add_range",
+          "t": 1797064801,
+          "first": 9500,
+          "count": 50
+        },
+        {
+          "op": "check",
+          "now": 1797064920,
+          "estimate": 50.62047119544231,
+          "devices": 51,
+          "foreground_sec": 15,
+          "display": {
+            "state": "insufficient",
+            "devices": 51
+          }
+        }
+      ]
+    },
+    {
+      "id": "foreground_accounting",
+      "steps": [
+        {
+          "op": "add_range",
+          "t": 1797064805,
+          "first": 20000,
+          "count": 40
+        },
+        {
+          "op": "scan",
+          "start": 1797064810,
+          "end": 1797064822
+        },
+        {
+          "op": "check",
+          "now": 1797064822,
+          "estimate": 39.37612051346218,
+          "devices": 39,
+          "foreground_sec": 12,
+          "display": {
+            "state": "insufficient",
+            "devices": 39
+          }
+        },
+        {
+          "op": "scan",
+          "start": 1797064822,
+          "end": 1797064840
+        },
+        {
+          "op": "check",
+          "now": 1797064840,
+          "estimate": 39.37612051346218,
+          "devices": 39,
+          "foreground_sec": 30,
+          "display": {
+            "state": "range",
+            "devices": 39,
+            "low": 40,
+            "high": 120,
+            "text": "About 40–120 people around"
+          }
+        },
+        {
+          "op": "check",
+          "now": 1797064934,
+          "estimate": 0,
+          "devices": 0,
+          "foreground_sec": 25,
+          "display": {
+            "state": "insufficient",
+            "devices": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "below_min_devices",
+      "steps": [
+        {
+          "op": "scan",
+          "start": 1797064800,
+          "end": 1797064860
+        },
+        {
+          "op": "add_range",
+          "t": 1797064810,
+          "first": 30000,
+          "count": 4
+        },
+        {
+          "op": "check",
+          "now": 1797064859,
+          "estimate": 4.003911343725148,
+          "devices": 4,
+          "foreground_sec": 60,
+          "display": {
+            "state": "insufficient",
+            "devices": 4
+          }
+        }
+      ]
+    }
+  ]
+}

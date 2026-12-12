@@ -46,3 +46,14 @@ python3 tools/test_gate2_check.py
 ```
 
 Synthetic LOG-v1 fixtures live in `tools/samples/` (one 3-phone passing run + one failing fixture per check).
+
+## CAL-4 Calibration Fitter (`calibrate.py`)
+
+Fits the crowd and RSSI constants (txPower@1m, path-loss n, band thresholds, `N_static`, `a`, close-ring level thresholds) from `cal-v1.jsonl` logs that Debug builds write every 15 s, plus a labels file. The protocol and formats are in `docs/CALIBRATION_PLAN.md`.
+
+```bash
+python3 tools/calibrate.py --labels labels.json phone1-cal-v1.jsonl phone2-cal-v1.jsonl [--json report.json]
+python3 tools/calibrate.py --labels tools/samples/cal_synthetic_labels.json tools/samples/cal_synthetic.jsonl   # synthetic example
+python3 tools/calibrate.py --check-samples        # synthetic samples match the generator
+python3 -m unittest tools/test_calibrate.py
+```

@@ -30,3 +30,11 @@ export {
   rho64,
   classifyCrowdLevel,
 } from './hll.mjs';
+
+export {
+  CAL1_CONSTANTS,
+  WindowedHll,
+  crowdDisplay,
+  roundPeople,
+  formatThousands,
+} from './windowed_hll.mjs';

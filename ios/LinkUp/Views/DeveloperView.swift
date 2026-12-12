@@ -47,6 +47,8 @@ struct DeveloperView: View {
                 }
             }
 
+            CalibrationLogSection(logFile: appState.calibrationLog)
+
             Section("Radio (raw)") {
                 if appState.discoveredPeers.isEmpty {
                     Text("No peers discovered.")
@@ -93,6 +95,35 @@ struct DeveloperView: View {
         .onAppear {
             appState.refreshLogStats()
         }
+    }
+}
+
+/// CAL-4: export of the per-15 s calibration log (DEBUG builds only). See docs/CALIBRATION_PLAN.md.
+private struct CalibrationLogSection: View {
+    let logFile: CalibrationLogFile
+    @State private var lineCount = 0
+
+    var body: some View {
+        Section {
+            LabeledContent("15 s records", value: "\(lineCount)")
+            ShareLink(item: logFile.exportURL()) {
+                Label("Export calibration log (.jsonl)", systemImage: "square.and.arrow.up")
+                    .frame(maxWidth: .infinity)
+            }
+            Button(role: .destructive) {
+                logFile.clear()
+                lineCount = 0
+            } label: {
+                Label("Clear calibration log", systemImage: "trash")
+                    .frame(maxWidth: .infinity)
+            }
+            .tint(LUColor.alert)
+        } header: {
+            Text("Calibration (debug)")
+        } footer: {
+            Text("One line per 15 s: devices in the 2-minute window, close-ring count, RSSI per LinkUp peer, foreground seconds. Analyse with tools/calibrate.py.")
+        }
+        .onAppear { lineCount = logFile.lineCount() }
     }
 }
 #endif
