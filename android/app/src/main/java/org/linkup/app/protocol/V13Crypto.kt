@@ -168,6 +168,10 @@ object V13Crypto {
         val reserved: Int = 0,
     ) {
         val isStopRevoke: Boolean get() = (locFlags and 0x01) != 0
+        /** RADAR-3 v1.3.1: "my radar is open". */
+        val isRequest: Boolean get() = (locFlags and 0x02) != 0
+        /** RADAR-3 v1.3.1: no position in this frame (request-only / sharing off). */
+        val isNoFix: Boolean get() = (locFlags and 0x04) != 0
 
         fun encode(): ByteArray {
             val buf = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN)
@@ -190,7 +194,18 @@ object V13Crypto {
                 val seq = buf.int.toLong() and 0xFFFFFFFFL
                 val flags = buf.get().toInt() and 0xFF
                 val reserved = buf.get().toInt() and 0xFF
-                if ((flags and 0xFE) != 0 || seq == 0L) return null
+                // RADAR-3 v1.3.1: FLAG_STOP 0x01, FLAG_REQ 0x02, FLAG_NOFIX 0x04; bits 3-7 are unknown.
+                if ((flags and 0x07) != flags || seq == 0L) return null
+                val stop = (flags and 0x01) != 0
+                val noFix = (flags and 0x04) != 0
+                if (stop && flags != 0x01) return null
+                if (stop || noFix) {
+                    if (latE7 != 0 || lonE7 != 0 || accuracyDm != 0) return null
+                    return LocPlaintext(latE7, lonE7, accuracyDm, seq, flags, reserved)
+                }
+                if (accuracyDm == 0) return null
+                if (latE7 !in -900_000_000..900_000_000) return null
+                if (lonE7 !in -1_800_000_000..1_800_000_000) return null
                 return LocPlaintext(latE7, lonE7, accuracyDm, seq, flags, reserved)
             }
         }
