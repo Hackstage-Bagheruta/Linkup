@@ -46,13 +46,13 @@ final class POIMeetingMessageTests: XCTestCase {
 
     func testPOISelectionPrepopulatesExactPOINameWithoutCoordinates() {
         let stageDraft = POIMeetingDraftController(poiName: "Main Stage")
-        XCTAssertEqual(stageDraft.messageText, "Ne întâlnim la Main Stage?")
+        XCTAssertEqual(stageDraft.messageText, "Meet at Main Stage?")
         XCTAssertTrue(stageDraft.messageText.contains("Main Stage"))
         XCTAssertFalse(stageDraft.messageText.contains("43."))
         XCTAssertFalse(stageDraft.messageText.contains("28."))
 
         let medicalDraft = POIMeetingDraftController(poiName: "Medical Tent")
-        XCTAssertEqual(medicalDraft.messageText, "Ne întâlnim la Medical Tent?")
+        XCTAssertEqual(medicalDraft.messageText, "Meet at Medical Tent?")
     }
 
     // MARK: - 2. Edited Text Retained & Sent Verbatim Into Existing Conversation
@@ -62,7 +62,7 @@ final class POIMeetingMessageTests: XCTestCase {
         let controller = POIMeetingDraftController(poiName: "Main Stage")
 
         controller.selectedFriendId = friendA.id
-        controller.messageText = "Ne întâlnim la Main Stage lângă turnul de sunet în 10 min?"
+        controller.messageText = "Meet at Main Stage by the sound tower in 10 min?"
 
         XCTAssertTrue(controller.requestConfirmation(pairedFriends: appState.pairedFriends))
         XCTAssertTrue(controller.isConfirmationPresented)
@@ -80,7 +80,7 @@ final class POIMeetingMessageTests: XCTestCase {
         // Appears in Alex's existing conversation; Mia's conversation stays untouched
         let alexMessages = appState.messages(for: friendA)
         XCTAssertEqual(alexMessages.count, 1)
-        XCTAssertEqual(alexMessages[0].text, "Ne întâlnim la Main Stage lângă turnul de sunet în 10 min?")
+        XCTAssertEqual(alexMessages[0].text, "Meet at Main Stage by the sound tower in 10 min?")
         XCTAssertTrue(alexMessages[0].isOutgoing)
         XCTAssertTrue(appState.messages(for: friendB).isEmpty)
         XCTAssertEqual(appState.sortedPairedFriends.first?.id, friendA.id)
@@ -151,7 +151,7 @@ final class POIMeetingMessageTests: XCTestCase {
         let appState = try makeAppState(withFriends: [friendA])
         let controller = POIMeetingDraftController(poiName: "Water Station")
         controller.selectedFriendId = friendA.id
-        controller.messageText = "Ne întâlnim la Water Station după concert!"
+        controller.messageText = "Meet at Water Station after the set!"
 
         XCTAssertTrue(controller.requestConfirmation(pairedFriends: appState.pairedFriends))
         let result = controller.confirmAndSend(pairedFriends: appState.pairedFriends) { _, _ in
@@ -161,7 +161,7 @@ final class POIMeetingMessageTests: XCTestCase {
         XCTAssertFalse(result)
         XCTAssertFalse(controller.didSendSuccessfully)
         XCTAssertNotNil(controller.errorMessage)
-        XCTAssertEqual(controller.messageText, "Ne întâlnim la Water Station după concert!")
+        XCTAssertEqual(controller.messageText, "Meet at Water Station after the set!")
         XCTAssertTrue(appState.messages.isEmpty)
     }
 

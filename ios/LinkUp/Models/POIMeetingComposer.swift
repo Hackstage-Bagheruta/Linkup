@@ -1,15 +1,15 @@
 import Foundation
 
-/// Helper for composing editable Romanian festival POI meeting-point messages (task `10e71343`).
+/// Helper for composing editable English festival POI meeting-point messages (task `10e71343`).
 /// Uses only the POI display name — never shares GPS coordinates, never alters wire protocol or storage.
 public enum POIMeetingComposer {
-    /// Builds the default prefilled Romanian meeting message for a selected festival POI.
+    /// Builds the default prefilled meeting message for a selected festival POI.
     public static func defaultMessage(for poiName: String) -> String {
         let trimmed = poiName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return "Ne întâlnim aici?"
+            return "Meet here?"
         }
-        return "Ne întâlnim la \(trimmed)?"
+        return "Meet at \(trimmed)?"
     }
 }
 
@@ -58,19 +58,19 @@ final class POIMeetingDraftController: ObservableObject {
     func requestConfirmation(pairedFriends: [PairedFriend]) -> Bool {
         didSendSuccessfully = false
         guard !pairedFriends.isEmpty else {
-            errorMessage = "Nu ai prieteni adăugați încă. Scanează codul QR al unui prieten din tab-ul Conversations."
+            errorMessage = "No friends added yet. Scan a friend's LinkUp code in Conversations first."
             isConfirmationPresented = false
             return false
         }
         guard selectedFriend(in: pairedFriends) != nil else {
-            errorMessage = "Alege un prieten înainte de a trimite mesajul."
+            errorMessage = "Choose a friend before sending."
             isConfirmationPresented = false
             return false
         }
         let byteCount = trimmedUTF8ByteCount
         guard byteCount >= BLEConstants.minMsgPayloadSize,
               byteCount <= BLEConstants.maxMsgPayloadSize else {
-            errorMessage = "Mesajul trebuie să aibă între 1 și \(BLEConstants.maxMsgPayloadSize) de bytes UTF-8."
+            errorMessage = "Choose a shorter message (1 to \(BLEConstants.maxMsgPayloadSize) characters)."
             isConfirmationPresented = false
             return false
         }
@@ -103,7 +103,7 @@ final class POIMeetingDraftController: ObservableObject {
         isConfirmationPresented = false
 
         guard let friend = selectedFriend(in: pairedFriends) else {
-            errorMessage = "Prietenul selectat nu mai este în lista de prieteni."
+            errorMessage = "Selected friend is no longer in your friends list."
             didSendSuccessfully = false
             return false
         }
@@ -112,7 +112,7 @@ final class POIMeetingDraftController: ObservableObject {
         let byteCount = text.utf8.count
         guard byteCount >= BLEConstants.minMsgPayloadSize,
               byteCount <= BLEConstants.maxMsgPayloadSize else {
-            errorMessage = "Mesajul trebuie să aibă între 1 și \(BLEConstants.maxMsgPayloadSize) de bytes UTF-8."
+            errorMessage = "Choose a shorter message (1 to \(BLEConstants.maxMsgPayloadSize) characters)."
             didSendSuccessfully = false
             return false
         }
@@ -123,7 +123,7 @@ final class POIMeetingDraftController: ObservableObject {
             lastSentRecipientName = friend.displayName
             return true
         } else {
-            errorMessage = "Mesajul nu a putut fi trimis către \(friend.displayName). Încearcă din nou."
+            errorMessage = "Couldn't send message to \(friend.displayName). Please try again."
             didSendSuccessfully = false
             return false
         }

@@ -277,13 +277,13 @@ private struct MapFeatureDetailSheet: View {
             Button {
                 showingMeetingComposer = true
             } label: {
-                Label("Ne întâlnim aici · Trimite unui prieten", systemImage: "paperplane.fill")
+                Label("Meet here · Send to a friend", systemImage: "paperplane.fill")
                     .frame(maxWidth: .infinity)
             }
             .pillButton(primary: true)
-            .accessibilityLabel("Trimite loc de întâlnire pentru \(feature.displayName)")
+            .accessibilityLabel("Send meeting point for \(feature.displayName)")
 
-            Text("Trimite un mesaj text offline în conversația cu un prieten — fără coordonate GPS.")
+            Text("Sends an offline text message in your friend's conversation — no GPS coordinates shared.")
                 .font(.caption)
                 .foregroundStyle(LUColor.textSecondary)
         }
@@ -363,11 +363,11 @@ private struct POIMeetingSheet: View {
                 .padding()
             }
             .background(LUColor.background.ignoresSafeArea())
-            .navigationTitle("LOC DE ÎNTÂLNIRE")
+            .navigationTitle("MEETING POINT")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Anulează") {
+                    Button("Cancel") {
                         controller.cancelDraft()
                         dismiss()
                     }
@@ -375,26 +375,26 @@ private struct POIMeetingSheet: View {
                 }
             }
             .confirmationDialog(
-                "Confirmi trimiterea mesajului?",
+                "Send this message?",
                 isPresented: $controller.isConfirmationPresented,
                 titleVisibility: .visible
             ) {
-                Button("Trimite mesajul") {
+                Button("Send message") {
                     let sent = controller.confirmAndSend(pairedFriends: appState.pairedFriends) { friend, text in
                         appState.sendMessage(to: friend, text: text)
                     }
                     if sent {
-                        appState.statusBanner = "Mesaj de întâlnire trimis către \(controller.lastSentRecipientName ?? "prieten")."
+                        appState.statusBanner = "Meeting message sent to \(controller.lastSentRecipientName ?? "friend")."
                         dismiss()
                         onSent()
                     }
                 }
-                Button("Anulează", role: .cancel) {
+                Button("Cancel", role: .cancel) {
                     controller.cancelConfirmation()
                 }
             } message: {
                 if let friend = controller.selectedFriend(in: appState.pairedFriends) {
-                    Text("Către \(friend.displayName): „\(controller.trimmedMessage)”")
+                    Text("To \(friend.displayName): \"\(controller.trimmedMessage)\"")
                 }
             }
         }
@@ -402,11 +402,11 @@ private struct POIMeetingSheet: View {
 
     private var noFriendsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Nu ai prieteni adăugați încă", systemImage: "person.2.slash")
+            Label("No friends added yet", systemImage: "person.2.slash")
                 .font(LUFont.cardTitle)
                 .foregroundStyle(LUColor.textPrimary)
 
-            Text("Scanează codul QR al unui prieten din tab-ul Conversations, apoi revino aici pentru a trimite punctul de întâlnire „\(controller.poiName)”.")
+            Text("Scan a friend's LinkUp code in Conversations, then come back here to send \"\(controller.poiName)\" as a meeting point.")
                 .font(LUFont.secondary)
                 .foregroundStyle(LUColor.textSecondary)
         }
@@ -416,7 +416,7 @@ private struct POIMeetingSheet: View {
 
     private var recipientSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("ALEGE PRIETENUL")
+            Text("CHOOSE A FRIEND")
                 .font(LUFont.chip)
                 .foregroundStyle(LUColor.textSecondary)
 
@@ -452,11 +452,11 @@ private struct POIMeetingSheet: View {
     private var messageSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("MESAJ (EDITABIL)")
+                Text("MESSAGE (EDITABLE)")
                     .font(LUFont.chip)
                     .foregroundStyle(LUColor.textSecondary)
                 Spacer()
-                Text("\(controller.trimmedUTF8ByteCount)/\(BLEConstants.maxMsgPayloadSize) bytes")
+                Text("\(controller.trimmedUTF8ByteCount)/\(BLEConstants.maxMsgPayloadSize)")
                     .font(LUFont.mono)
                     .foregroundStyle(
                         controller.trimmedUTF8ByteCount > BLEConstants.maxMsgPayloadSize
@@ -465,7 +465,7 @@ private struct POIMeetingSheet: View {
                     )
             }
 
-            TextField("Scrie mesajul…", text: $controller.messageText, axis: .vertical)
+            TextField("Write your message…", text: $controller.messageText, axis: .vertical)
                 .lineLimit(2...5)
                 .foregroundStyle(LUColor.textPrimary)
                 .padding(12)
@@ -475,7 +475,7 @@ private struct POIMeetingSheet: View {
                         .stroke(LUColor.glassStroke, lineWidth: 1)
                 )
 
-            Text("Punct selectat: \(controller.poiName) · Nu se trimit coordonate GPS.")
+            Text("Selected place: \(controller.poiName) · No GPS coordinates are shared.")
                 .font(.caption2)
                 .foregroundStyle(LUColor.textTertiary)
         }
@@ -486,7 +486,7 @@ private struct POIMeetingSheet: View {
         Button {
             controller.requestConfirmation(pairedFriends: appState.pairedFriends)
         } label: {
-            Label("Trimite mesajul", systemImage: "paperplane.fill")
+            Label("Send message", systemImage: "paperplane.fill")
                 .frame(maxWidth: .infinity)
         }
         .pillButton(primary: true)
