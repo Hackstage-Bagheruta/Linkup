@@ -8,9 +8,10 @@ struct MessagesView: View {
     @State private var showingPairingSheet = false
     @State private var showingScannerSheet = false
     @State private var friendPendingDeletion: PairedFriend?
+    @State private var openFriendIds: [Data] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $openFriendIds) {
             Group {
                 if appState.pairedFriends.isEmpty {
                     emptyState
@@ -43,11 +44,9 @@ struct MessagesView: View {
                             }
                         }
 
-                        Section("Paired Friends") {
+                        Section("Recent Conversations") {
                             ForEach(appState.sortedPairedFriends) { friend in
-                                NavigationLink {
-                                    FriendChatView(friend: friend)
-                                } label: {
+                                NavigationLink(value: friend.id) {
                                     friendRow(friend)
                                 }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -75,7 +74,12 @@ struct MessagesView: View {
                     }
                 }
             }
-            .navigationTitle("Messages")
+            .navigationTitle("Conversations")
+            .navigationDestination(for: Data.self) { friendId in
+                if let friend = appState.pairedFriends.first(where: { $0.id == friendId }) {
+                    FriendChatView(friend: friend)
+                }
+            }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
