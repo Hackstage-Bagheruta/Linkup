@@ -1,15 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   HEAT_CONSTANTS,
   decodeHeatmapFrame,
   keyFromSeed,
   signUplink,
 } from '../../core/heatmap/heatmap.mjs';
-import { createHeatServer, DEMO_SIGNING_SEED_HEX } from './server.mjs';
+import {
+  createHeatServer,
+  DEMO_SIGNING_SEED_HEX,
+  DEFAULT_TRUSTED_PROXIES,
+  isTrustedProxy,
+  normalizeIp,
+  parseTrustedProxies,
+  resolveClientIp,
+} from './server.mjs';
 
 const T0 = 1_797_100_000;
+
+/**
+ * Public-keys-only trust table for the tests. `ios/LinkUp/Resources/org_keys.json` ships empty
+ * (AUDIT-1), so a deployment/test must point at its own table (`HEAT_ORG_KEYS_PATH`).
+ */
+const TEST_ORG_KEYS_PATH = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  'fixtures/org_keys.test.json',
+);
 
 function makeBody(ts, mid = '0123456789abcdef') {
   return {
@@ -27,6 +46,7 @@ test('HEAT-1 reference server', async (t) => {
   const install = keyFromSeed('11'.repeat(32));
   const heat = createHeatServer({
     port: 0,
+    orgKeysPath: TEST_ORG_KEYS_PATH,
     now: () => clock,
     nowMs: () => clock * 1000,
     organizerToken: 'test-token',
@@ -160,5 +180,185 @@ test('HEAT-1 reference server', async (t) => {
       body: JSON.stringify(makeBody(clock)),
     });
     assert.equal(res.status, 404);
+  });
+
+  await t.test('routing: 405 + Allow on a known path, 404 on an unknown one', async () => {
+    let res = await fetch(`${base}/health`, { method: 'DELETE' });
+    assert.equal(res.status, 405);
+    assert.equal((await res.json()).error, 'method_not_allowed');
+    assert.equal(res.headers.get('allow'), 'GET, OPTIONS');
+
+    res = await fetch(`${base}/crowd`, { method: 'PUT' });
+    assert.equal(res.status, 405);
+    assert.equal(res.headers.get('allow'), 'POST, OPTIONS');
+
+    res = await fetch(`${base}/nope`);
+    assert.equal(res.status, 404);
+    assert.equal((await res.json()).error, 'not_found');
+  });
+
+  await t.test('body caps: /crowd over 4 KiB and /loc over 2 KiB answer 413', async () => {
+    const bigCrowd = { v: 1, pad: 'x'.repeat(5000) };
+    let res = await post('/crowd', bigCrowd);
+    assert.equal(res.status, 413);
+    assert.equal((await res.json()).error, 'body_too_large');
+
+    res = await fetch(`${base}/loc/${'ef'.repeat(16)}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ v: 1, mid: 'x', ts: clock, n: 'y'.repeat(3000), c: 'z' }),
+    });
+    assert.equal(res.status, 413);
+  });
+
+  await t.test('/health advertises the service name', async () => {
+    const res = await fetch(base + '/health');
+    const body = await res.json();
+    assert.equal(body.service, 'linkup-uplink');
+    assert.equal(body.key_id, 1);
+  });
+});
+
+test('client IP behind a proxy: CF-Connecting-IP only from a trusted hop', async (t) => {
+  const fake = (peerAddress, cfHeader) => ({
+    socket: { remoteAddress: peerAddress },
+    headers: cfHeader === undefined ? {} : { 'cf-connecting-ip': cfHeader },
+  });
+
+  await t.test('normalizeIp / isTrustedProxy / parseTrustedProxies', () => {
+    assert.equal(normalizeIp('::ffff:198.51.100.7'), '198.51.100.7');
+    assert.equal(normalizeIp('[::1]'), '::1');
+    assert.equal(normalizeIp(undefined), '');
+    assert.equal(isTrustedProxy('127.0.0.1', DEFAULT_TRUSTED_PROXIES), true);
+    assert.equal(isTrustedProxy('::1', DEFAULT_TRUSTED_PROXIES), true);
+    assert.equal(isTrustedProxy('198.51.100.7', DEFAULT_TRUSTED_PROXIES), false);
+    assert.equal(isTrustedProxy('10.2.3.4', ['10.2.']), true);
+    assert.equal(isTrustedProxy('11.2.3.4', ['10.2.']), false);
+    assert.deepEqual(parseTrustedProxies(undefined), [...DEFAULT_TRUSTED_PROXIES]);
+    assert.deepEqual(parseTrustedProxies(''), [], 'an empty value trusts no hop');
+    assert.deepEqual(parseTrustedProxies('127.0.0.1, ::1'), ['127.0.0.1', '::1']);
+  });
+
+  await t.test('header from an untrusted peer is ignored', () => {
+    const resolved = resolveClientIp(fake('198.51.100.7', '203.0.113.9'), DEFAULT_TRUSTED_PROXIES);
+    assert.deepEqual(resolved, { ip: '198.51.100.7', viaProxy: false });
+  });
+
+  await t.test('header from a trusted loopback peer wins', () => {
+    const resolved = resolveClientIp(fake('127.0.0.1', '203.0.113.9'), DEFAULT_TRUSTED_PROXIES);
+    assert.deepEqual(resolved, { ip: '203.0.113.9', viaProxy: true });
+  });
+
+  await t.test('garbage or missing header falls back to the peer address', () => {
+    assert.deepEqual(resolveClientIp(fake('127.0.0.1', 'not-an-ip'), DEFAULT_TRUSTED_PROXIES), {
+      ip: '127.0.0.1',
+      viaProxy: false,
+    });
+    assert.deepEqual(resolveClientIp(fake('127.0.0.1'), DEFAULT_TRUSTED_PROXIES), {
+      ip: '127.0.0.1',
+      viaProxy: false,
+    });
+    assert.deepEqual(resolveClientIp(fake('::ffff:127.0.0.1', '203.0.113.9'), ['127.0.0.1']), {
+      ip: '203.0.113.9',
+      viaProxy: true,
+    });
+  });
+});
+
+test('the trusted proxy IP feeds the Sybil IP-prefix rules', async (t) => {
+  const org = keyFromSeed(DEMO_SIGNING_SEED_HEX);
+  const orgKeys = new Map([[1, org.publicKey]]);
+  let clock = T0;
+
+  const heat = createHeatServer({
+    port: 0,
+    orgKeysPath: TEST_ORG_KEYS_PATH,
+    now: () => clock,
+    nowMs: () => clock * 1000,
+    log: () => {},
+  });
+  const { port } = await heat.start();
+  const base = `http://127.0.0.1:${port}`;
+  t.after(() => heat.server.close());
+
+  const report = (seedHex, zoneId, cfIp) =>
+    fetch(`${base}/crowd`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': cfIp },
+      body: JSON.stringify(
+        signUplink({
+          zone_id: zoneId,
+          level: 3,
+          people_range_bucket: 3,
+          window_end: clock,
+          ...keyFromSeed(seedHex),
+        }),
+      ),
+    });
+
+  const levelOf = async (zoneId) => {
+    clock += HEAT_CONSTANTS.reemitSec;
+    const json = await (await fetch(`${base}/heatmap`)).json();
+    const decoded = decodeHeatmapFrame(json.frame_hex, orgKeys, { nowSec: clock });
+    assert.equal(decoded.ok, true, decoded.reason);
+    return decoded.frame.levels[zoneId];
+  };
+
+  await t.test('three Cloudflare client IPs in three /24s publish a level', async () => {
+    const seeds = ['21'.repeat(32), '22'.repeat(32), '23'.repeat(32)];
+    const ips = ['198.51.100.7', '203.0.113.9', '192.0.2.5'];
+    for (let i = 0; i < 3; i += 1) {
+      const res = await report(seeds[i], 5, ips[i]);
+      assert.equal(res.status, 204);
+    }
+    assert.equal(await levelOf(5), 3);
+  });
+
+  await t.test('three client IPs inside one /24 stay unknown (Sybil cap)', async () => {
+    const seeds = ['31'.repeat(32), '32'.repeat(32), '33'.repeat(32)];
+    const ips = ['198.51.100.7', '198.51.100.8', '198.51.100.9'];
+    for (let i = 0; i < 3; i += 1) {
+      const res = await report(seeds[i], 6, ips[i]);
+      assert.equal(res.status, 204);
+    }
+    assert.equal(await levelOf(6), null, 'decoded `null` == unknown nibble 0x0F');
+  });
+
+  await t.test('without a trusted hop the header is ignored, so 3 /24s collapse to loopback', async () => {
+    const noProxy = createHeatServer({
+      port: 0,
+      orgKeysPath: TEST_ORG_KEYS_PATH,
+      trustedProxies: [],
+      now: () => clock,
+      nowMs: () => clock * 1000,
+      log: () => {},
+    });
+    const other = await noProxy.start();
+    const otherBase = `http://127.0.0.1:${other.port}`;
+    t.after(() => noProxy.server.close());
+
+    const seeds = ['41'.repeat(32), '42'.repeat(32), '43'.repeat(32)];
+    const ips = ['198.51.100.7', '203.0.113.9', '192.0.2.5'];
+    for (let i = 0; i < 3; i += 1) {
+      const res = await fetch(`${otherBase}/crowd`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': ips[i] },
+        body: JSON.stringify(
+          signUplink({
+            zone_id: 7,
+            level: 3,
+            people_range_bucket: 3,
+            window_end: clock,
+            ...keyFromSeed(seeds[i]),
+          }),
+        ),
+      });
+      assert.equal(res.status, 204);
+    }
+    clock += HEAT_CONSTANTS.reemitSec;
+    const json = await (await fetch(`${otherBase}/heatmap`)).json();
+    const decoded = decodeHeatmapFrame(json.frame_hex, orgKeys, { nowSec: clock });
+    assert.equal(decoded.ok, true, decoded.reason);
+    assert.equal(decoded.frame.levels[7], null, 'loopback only => one prefix => unknown');
   });
 });
