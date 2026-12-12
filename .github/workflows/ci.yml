@@ -118,9 +118,15 @@ jobs:
           # "Linkup" (capital L, lowercase u) is never a valid spelling: display copy is "LinkUp",
           # technical identifiers stay lowercase "linkup" / UPPERCASE "LINKUP".
           # See docs/design/terminology.md §0.
-          # The two policy files below name the banned spelling on purpose, so they are excluded.
-          if git grep -n -I -F 'Linkup' -- . \
-               ':!docs/design/terminology.md' ':!.github/workflows/ci.yml'; then
+          # Two exclusions, for different reasons:
+          #  - the policy files below name the banned spelling on purpose;
+          #  - the GitHub slug "Hackstage-Bagheruta/Linkup" is immutable (renaming the repo needs a
+          #    human admin), so any line containing it is skipped by content, not by path.
+          hits=$(git grep -n -I -F 'Linkup' -- . \
+               ':!docs/design/terminology.md' ':!.github/workflows/ci.yml' 2>/dev/null || true)
+          hits=$(printf '%s\n' "$hits" | grep -v -F 'Hackstage-Bagheruta/Linkup' | grep -v '^$' || true)
+          if [ -n "$hits" ]; then
+            printf '%s\n' "$hits" | sed 's/^/  /'
             echo "::error::Mixed-case 'Linkup' found; display copy uses 'LinkUp' (docs/design/terminology.md §0)."
             exit 1
           fi
