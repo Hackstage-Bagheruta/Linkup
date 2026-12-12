@@ -261,9 +261,8 @@ struct MessagesView: View {
                         .font(.headline)
                         .foregroundStyle(LUColor.textPrimary)
                     if let peer = nearbyPeer {
-                        // Live distance stays green (tokens.md rule 2); always an estimate ("About").
-                        Text(ReleaseWording.aboutDistance(meters: peer.estimatedMeters))
-                            .monospacedDigit()
+                        // Live distance stays green (tokens.md rule 2). CAL-2 band words; meters only inside Very close.
+                        Text(peer.proximityText)
                             .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
                     }
                     Spacer()

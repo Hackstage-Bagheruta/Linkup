@@ -6,23 +6,10 @@ import Foundation
 enum ReleaseWording {
     // MARK: Distance
 
-    /// "About 3 m" — rounded to whole metres, never below 1 m (the estimate is not that precise).
-    static func aboutDistance(meters: Double) -> String {
-        guard meters.isFinite else { return "Distance unknown" }
-        let rounded = max(1, Int(meters.rounded()))
-        return "About \(rounded) m"
-    }
-
-    /// Proximity bucket word from the smoothed distance estimate.
-    static func proximity(meters: Double) -> String {
-        guard meters.isFinite else { return "Nearby" }
-        switch meters {
-        case ..<1.5: return "Very close"
-        case ..<5: return "Close"
-        case ..<12: return "Nearby"
-        default: return "Far"
-        }
-    }
+    // Proximity words come from the CAL-2 RSSI bands: see `ReleaseWording.proximity(band:)` and
+    // `proximityText(band:distanceM:)` in Signal/Cal2Rssi.swift (app target only; this file is also
+    // compiled into the widget, which has no radar). The earlier meter-based 4-word mapping with
+    // "Close" is gone: meters are off by ×2 or more beyond Very close.
 
     // MARK: Relay path
 

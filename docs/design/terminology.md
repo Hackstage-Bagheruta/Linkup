@@ -17,7 +17,7 @@ Rules:
 | Current (where) | Release wording | Notes |
 |---|---|---|
 | "Nearby Peers (N)" (radar list) | "Friends nearby (N)" / "Phones nearby (N)" | Friends vs. other LinkUp phones are listed separately; never "peer". |
-| "-67 dBm" (radar rows, both) | "Very close" / "Close" / "Nearby" / "Far" (+ "About 3 m") | Map from the existing smoothed RSSI distance buckets. Raw dBm → Developer only. |
+| "-67 dBm" (radar rows, both) | "Very close" / "Nearby" / "Far" / "Not nearby" (+ "About 1 m" inside Very close only) | CAL-2 (63ec22e0): RSSI bands on the filtered signal, Very close ≥ −62 dBm, Nearby ≥ −78 dBm, 3 dB hysteresis, Not nearby after 30 s without an advert. Meters are shown only inside Very close (rounded to 0.5 m), because beyond that they are off by ×2 or more. No 4th "Close" word. Raw dBm → Developer only. |
 | "Direct BLE · a1b2c3d4" (chat header) | "Connected directly" | Hex short id → Developer only. |
 | "✈ Airplane-Mode BLE Active" (header chip) | "Works offline · Bluetooth on" | Keep the airplane glyph; "BLE" → "Bluetooth". |
 | "⚠ BLE Paused · Tap to Start" | "⚠ Bluetooth paused · Tap to turn on" | |

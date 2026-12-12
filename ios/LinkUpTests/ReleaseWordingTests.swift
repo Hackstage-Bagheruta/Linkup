@@ -3,18 +3,21 @@ import XCTest
 
 /// Task 30f6662a: attendee wording (docs/design/terminology.md).
 final class ReleaseWordingTests: XCTestCase {
-    func testDistanceIsAlwaysAboutAndWholeMetres() {
-        XCTAssertEqual(ReleaseWording.aboutDistance(meters: 3.4), "About 3 m")
-        XCTAssertEqual(ReleaseWording.aboutDistance(meters: 0.2), "About 1 m")
-        XCTAssertEqual(ReleaseWording.aboutDistance(meters: 24.6), "About 25 m")
-        XCTAssertEqual(ReleaseWording.aboutDistance(meters: .infinity), "Distance unknown")
+    func testDistanceOnlyInsideVeryCloseAndAlwaysAbout() {
+        XCTAssertEqual(ReleaseWording.proximityText(band: .immediate, distanceM: 1.2), "Very close · About 1 m")
+        XCTAssertEqual(ReleaseWording.proximityText(band: .immediate, distanceM: 0.2), "Very close · About 0.5 m")
+        XCTAssertEqual(ReleaseWording.proximityText(band: .near, distanceM: 4.7), "Nearby")
+        XCTAssertEqual(ReleaseWording.proximityText(band: .far, distanceM: 24.6), "Far")
     }
 
-    func testProximityBuckets() {
-        XCTAssertEqual(ReleaseWording.proximity(meters: 0.8), "Very close")
-        XCTAssertEqual(ReleaseWording.proximity(meters: 3), "Close")
-        XCTAssertEqual(ReleaseWording.proximity(meters: 8), "Nearby")
-        XCTAssertEqual(ReleaseWording.proximity(meters: 20), "Far")
+    func testProximityBandWords() {
+        XCTAssertEqual(ReleaseWording.proximity(band: .immediate), "Very close")
+        XCTAssertEqual(ReleaseWording.proximity(band: .near), "Nearby")
+        XCTAssertEqual(ReleaseWording.proximity(band: .far), "Far")
+        XCTAssertEqual(ReleaseWording.proximity(band: .outOfRange), "Not nearby")
+        for band in [ProximityBucket.immediate, .near, .far, .outOfRange] {
+            XCTAssertNotEqual(ReleaseWording.proximity(band: band), "Close", "CAL-2 drops the 4th word")
+        }
     }
 
     func testRelayPath() {
@@ -38,7 +41,7 @@ final class ReleaseWordingTests: XCTestCase {
 
     func testNoEngineeringTermsInReleaseStrings() {
         let strings = [
-            ReleaseWording.aboutDistance(meters: 3), ReleaseWording.proximity(meters: 3),
+            ReleaseWording.proximityText(band: .immediate, distanceM: 1), ReleaseWording.proximity(band: .near),
             ReleaseWording.relayPath(relays: 2), ReleaseWording.peopleAround(5),
             ReleaseWording.peopleAround(5, bluetoothOn: false), ReleaseWording.crowdEstimateDisclaimer,
             ReleaseWording.queueWait(minutes: 5), ReleaseWording.crowdLevel(2), ReleaseWording.stagesFooter,

@@ -11,6 +11,7 @@ import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.signal.CompassGate
 import org.linkup.app.signal.CompassMath
 import org.linkup.app.signal.ProximityBucket
+import org.linkup.app.signal.RssiBandClassifier
 import org.linkup.app.ui.theme.LinkUpTheme
 import kotlin.math.cos
 import kotlin.math.min
@@ -162,8 +163,8 @@ class RadarCanvasView(context: Context) : View(context) {
         canvas.drawText("W", cx - cardOffset, cy + textCenterOffset, cardinalPaint)
         canvas.restore()
 
-        // 3 concentric distance rings: 5m (0.33), 12m (0.66), 25m (1.0) matching iOS radar.png
-        val rings = listOf(0.33f to "5m", 0.66f to "12m", 1.0f to "25m")
+        // 3 concentric band rings (CAL-2): Very close (0.33), Nearby (0.66), Far (1.0)
+        val rings = listOf(0.33f to "Very close", 0.66f to "Nearby", 1.0f to "Far")
         for ((frac, tag) in rings) {
             val r = maxR * frac
             canvas.drawCircle(cx, cy, r, ringPaint)
@@ -174,9 +175,10 @@ class RadarCanvasView(context: Context) : View(context) {
         canvas.drawCircle(cx, cy, 6f * density, selfPaint)
         canvas.drawCircle(cx, cy, 6f * density, selfStrokePaint)
 
-        // Plot paired friend blips using Kalman-filtered distance & relative compass angle (max 25m)
+        // Plot paired friend blips using CAL-2 RSSI bands (hide meters except Very close)
         for (peer in pairedPeers) {
-            val normDist = (peer.distanceM / 25.0).coerceIn(0.12, 0.94)
+            if (peer.proximity == ProximityBucket.OUT_OF_RANGE) continue
+            val normDist = RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm)
             val relDeg = CompassMath.shortestSignedAngleDiffDeg(headingDeg, peer.bearingDeg)
             val rad = Math.toRadians(relDeg - 90.0)
             val px = cx + (maxR * normDist * cos(rad)).toFloat()
@@ -186,7 +188,7 @@ class RadarCanvasView(context: Context) : View(context) {
             canvas.drawCircle(px, py, 5.5f * density, blipPaint)
             canvas.drawCircle(px, py, 5.5f * density, blipStrokePaint)
 
-            val label = "${peer.displayName} ${"%.1f".format(peer.distanceM)}m"
+            val label = "${peer.displayName} \u00B7 ${peer.proximityLabel}"
             val tw = blipTextPaint.measureText(label)
             val padH = 6f * density
             val padV = 3f * density

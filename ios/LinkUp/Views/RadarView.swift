@@ -308,12 +308,12 @@ struct RadarView: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 2) {
-                Text(ReleaseWording.proximity(meters: peer.estimatedMeters))
+                // CAL-2 band: "Very close · About 1 m" / "Nearby" / "Far" / "Not nearby" (meters only inside Very close).
+                Text(peer.proximityText)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(LUColor.textPrimary)
-                Text(ReleaseWording.aboutDistance(meters: peer.estimatedMeters))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(LUColor.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 #if DEBUG
                 // Raw radio value: Developer detail, absent from release builds.
                 Text("\(peer.rawRSSI) dBm")
