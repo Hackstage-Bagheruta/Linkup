@@ -223,6 +223,8 @@ final class AppState: ObservableObject {
     private let userDefaults: UserDefaults
     private let announcementNotificationClient: AnnouncementNotificationClient
     private let messageNotificationPoster: MessageNotificationPosting
+    private let forceQuitNotifications: ForceQuitNotificationCoordinator
+    private var lifecycleObservers: [NSObjectProtocol] = []
     private var notificationRouter: LinkUpNotificationRouter?
     /// False under XCTest: tests never start CoreBluetooth on their own.
     private let autoStartsTransport: Bool
@@ -248,7 +250,8 @@ final class AppState: ObservableObject {
         dedupStorageURL: URL? = nil,
         messageHistoryStorageURL: URL? = nil,
         announcementNotificationClient: AnnouncementNotificationClient? = nil,
-        messageNotificationPoster: MessageNotificationPosting? = nil
+        messageNotificationPoster: MessageNotificationPosting? = nil,
+        forceQuitNotificationScheduler: ForceQuitNotificationScheduling? = nil
     ) {
         self.userDefaults = userDefaults
         let underTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -267,6 +270,15 @@ final class AppState: ObservableObject {
         } else {
             self.messageNotificationPoster = UserNotificationMessagePoster()
         }
+        let forceQuitScheduler: ForceQuitNotificationScheduling
+        if let forceQuitNotificationScheduler {
+            forceQuitScheduler = forceQuitNotificationScheduler
+        } else if underTests {
+            forceQuitScheduler = NoopForceQuitNotificationScheduler()
+        } else {
+            forceQuitScheduler = UserNotificationForceQuitScheduler()
+        }
+        self.forceQuitNotifications = ForceQuitNotificationCoordinator(scheduler: forceQuitScheduler)
         self.notificationStepDone = userDefaults.bool(forKey: DefaultsKey.notificationStepDone)
         self.hideMessagePreviews = userDefaults.bool(forKey: DefaultsKey.hideMessagePreviews)
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
@@ -342,6 +354,22 @@ final class AppState: ObservableObject {
                 }
             }
             self.notificationRouter = router
+        }
+
+        if !underTests {
+            // NOTIF-2: only applicationWillTerminate. UIScene.didDisconnectNotification is NOT used:
+            // iOS also disconnects a scene to free memory while the process (and BLE) keeps running,
+            // which would post a false "LinkUp is closed". The coordinator arms after onboarding.
+            let coordinator = forceQuitNotifications
+            lifecycleObservers.append(
+                NotificationCenter.default.addObserver(
+                    forName: UIApplication.willTerminateNotification,
+                    object: nil,
+                    queue: nil
+                ) { _ in
+                    coordinator.scheduleIfNeeded()
+                }
+            )
         }
 
         configureCallbacks()
@@ -470,6 +498,7 @@ final class AppState: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
+        forceQuitNotifications.enable()
         bleManager.start()
         headingMonitor.start()
         refreshAnnouncementNotificationStatus()

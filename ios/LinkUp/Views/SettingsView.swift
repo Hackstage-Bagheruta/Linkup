@@ -42,7 +42,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Notifications")
                 } footer: {
-                    Text("Get friends' messages and official announcements while LinkUp is in the background. Don't swipe LinkUp away from the app switcher, or messages wait until you open it again.")
+                    Text(ReleaseWording.keepInBackgroundTip)
                 }
 
                 Section {

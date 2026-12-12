@@ -56,4 +56,13 @@ enum ReleaseWording {
     static let worksOffline = "Works offline · Bluetooth on"
     static let officialBadge = "Official"
     static let fromOrganizers = "From the organizers"
+
+    // MARK: Force-quit (NOTIF-2)
+
+    static let forceQuitNotificationTitle = "LinkUp"
+    static let forceQuitNotificationBody =
+        "LinkUp is closed — you won't get messages from friends nearby. Tap to reopen."
+    /// Shown in the notifications onboarding step and in Settings.
+    static let keepInBackgroundTip =
+        "Keep LinkUp in the background — don't swipe it away from the app switcher. If you do, messages wait until you open it again."
 }
