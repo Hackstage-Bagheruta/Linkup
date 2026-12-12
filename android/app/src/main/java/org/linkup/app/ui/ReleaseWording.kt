@@ -103,6 +103,9 @@ object ReleaseWording {
     const val INVALID_LINK_ERROR = "That link didn't work. Ask your friend to show their LinkUp code again."
     const val SCAN_QR_HINT = "Point camera at a friend's LinkUp code or organizer code"
     const val SCAN_QR_CAMERA_DENIED = "Camera permission denied \u2013 paste an invite link on the previous screen."
+    // AUDIT-3: v1 QR and own-QR import policy (QrScanPolicy).
+    const val OWN_QR_CODE = "That's your own LinkUp QR code."
+    const val UPDATE_LINKUP_FRIEND = "Ask your friend to update LinkUp."
 
     // Stages, Announcements & Organizer
     const val STAGES_FOOTER = "Crowd level from the organizers and nearby phones."

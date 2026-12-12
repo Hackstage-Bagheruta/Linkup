@@ -731,10 +731,10 @@ struct QRPairingSheet: View {
     @State private var feedbackMessage: String?
     @State private var isFeedbackError: Bool = false
     @State private var showingScanner: Bool = false
-    @State private var useLegacyV1QR: Bool = false
 
+    // AUDIT-3: only the v2 (LOW-2 keys) QR is generated; a v1 code produces keyless friends.
     private var activeQRURI: String {
-        useLegacyV1QR ? appState.ownPairingURI : appState.ownPairingV2URI
+        appState.ownPairingV2URI
     }
 
     private var nameByteCount: Int { UsernameValidator.byteCount(nameInput) }
@@ -794,8 +794,6 @@ struct QRPairingSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
 
-                    Toggle("Older version (v1 QR)", isOn: $useLegacyV1QR)
-                        .font(.subheadline)
                 }
 
                 Section {
