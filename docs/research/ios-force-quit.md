@@ -30,20 +30,25 @@ push (APNs), not the local Bluetooth link.
 1. `ForceQuitNotificationPolicy` posts one local notification per app session:
    - title: `LinkUp`
    - body: `LinkUp is closed — you won't get messages from friends nearby. Tap to reopen.`
-2. `AppState` observes `UIApplication.willTerminateNotification` and
-   `UIScene.didDisconnectNotification` and calls
-   `ForceQuitNotificationCoordinator.scheduleIfNeeded()`. The coordinator is armed only
-   after onboarding (`AppState.start()`), and locks a once-per-session flag.
+2. `AppState` observes `UIApplication.willTerminateNotification` only and calls
+   `ForceQuitNotificationCoordinator.scheduleIfNeeded()`. `UIScene.didDisconnectNotification`
+   is deliberately **not** used: iOS also disconnects a scene to free memory while the
+   process (and BLE, via `bluetooth-central`/`bluetooth-peripheral`) keeps running, which
+   would post a false "LinkUp is closed". The coordinator is armed only after onboarding
+   (`AppState.start()`), and locks a once-per-session flag.
+   The notification uses a `UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)`
+   so iOS can deliver it after the terminating process is gone; the code does not wait on
+   the notification-center completion.
 3. The notifications onboarding step and Settings use the shared tip:
    `Keep LinkUp in the background — don't swipe it away from the app switcher. If you do,
    messages wait until you open it again.` (`ReleaseWording.keepInBackgroundTip`).
 4. Tests: `ios/LinkUpTests/ForceQuitNotificationTests.swift` covers the wording, the
    once-per-session gate and the "armed only after onboarding" behaviour.
 
-This is **best effort**. iOS may not call either lifecycle callback on a swipe-up kill;
-in that case no local code can post a notification. The physical test is the source of
-truth: if the reminder does not appear on a force-quit, that is the platform limit, not a
-missing local hook.
+This is **best effort**. iOS may not call the termination callback on a swipe-up kill; in
+that case no local code can post a notification. The physical test is the source of truth:
+if the reminder does not appear on a force-quit, that is the platform limit, not a missing
+local hook.
 
 ## 4. The online path (not implemented)
 

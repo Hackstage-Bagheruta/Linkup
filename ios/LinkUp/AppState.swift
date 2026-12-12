@@ -357,17 +357,16 @@ final class AppState: ObservableObject {
         }
 
         if !underTests {
-            // NOTIF-2: UIKit gives no reliable callback on a swipe-up force-quit, so these are the
-            // last local moments we can post the reminder. The coordinator arms only after onboarding.
+            // NOTIF-2: only applicationWillTerminate. UIScene.didDisconnectNotification is NOT used:
+            // iOS also disconnects a scene to free memory while the process (and BLE) keeps running,
+            // which would post a false "LinkUp is closed". The coordinator arms after onboarding.
             let coordinator = forceQuitNotifications
-            let center = NotificationCenter.default
             lifecycleObservers.append(
-                center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: nil) { _ in
-                    coordinator.scheduleIfNeeded()
-                }
-            )
-            lifecycleObservers.append(
-                center.addObserver(forName: UIScene.didDisconnectNotification, object: nil, queue: nil) { _ in
+                NotificationCenter.default.addObserver(
+                    forName: UIApplication.willTerminateNotification,
+                    object: nil,
+                    queue: nil
+                ) { _ in
                     coordinator.scheduleIfNeeded()
                 }
             )

@@ -26,7 +26,8 @@ final class ForceQuitNotificationTests: XCTestCase {
         coordinator.scheduleIfNeeded()
         XCTAssertEqual(spy.scheduled.count, 1, "one reminder per app session")
         XCTAssertTrue(coordinator.hasScheduled)
-        XCTAssertEqual(spy.scheduled.first, ForceQuitNotificationPolicy.content())
+        XCTAssertEqual(spy.scheduled.first?.content, ForceQuitNotificationPolicy.content())
+        XCTAssertEqual(spy.scheduled.first?.triggerInterval, 1.0, "a 1 s trigger survives the terminating process")
     }
 
     func testPolicyNeverSchedulesTwice() {
