@@ -37,6 +37,7 @@ import org.linkup.app.protocol.RelayEngine
 import org.linkup.app.protocol.RelayEventListener
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.hexToBytes
+import org.linkup.app.signal.PeopleEstimate
 import org.linkup.app.signal.StageCrowdAggregator
 import org.linkup.app.signal.TotalCrowdEstimate
 import org.linkup.app.widget.LinkUpAppWidgetProvider
@@ -117,6 +118,9 @@ class LinkUpBleService : Service() {
     @Volatile
     var isTransportRunning: Boolean = false
         private set
+
+    @Volatile
+    private var appInForeground: Boolean = false
 
     @Volatile
     private var userStoppedTransport: Boolean = false
@@ -253,8 +257,8 @@ class LinkUpBleService : Service() {
                 val now = System.currentTimeMillis()
                 if (now - lastAmbientRefreshMs >= 1_500L) {
                     lastAmbientRefreshMs = now
-                    val est = stageWidgetStore.crowdAggregator.estimateStage(activeStageName).estimatedCount
-                    logV1.hllEstimate(activeStageName, est)
+                    val (est, _) = stageWidgetStore.windowedAggregator.estimateStage(activeStageName, now / 1000L)
+                    logV1.hllEstimate(activeStageName, est.estimatedCount)
                     persistAndRefreshWidget()
                     notifyUi()
                 }
@@ -335,6 +339,7 @@ class LinkUpBleService : Service() {
         val srvOk = gattServer?.start() ?: false
         val cliOk = gattClient?.startScanning() ?: false
         isTransportRunning = srvOk || cliOk
+        syncForegroundScanAccounting()
         appendLog("BLE transport start: srv=$srvOk cli=$cliOk running=$isTransportRunning")
         notifyUi()
         return isTransportRunning
@@ -346,8 +351,19 @@ class LinkUpBleService : Service() {
         gattClient?.stopScanning()
         gattServer?.stop()
         isTransportRunning = false
+        syncForegroundScanAccounting()
         appendLog("BLE transport stopped")
         notifyUi()
+    }
+
+    /** CAL-1: Track active foreground/screen-on BLE scanning for the >=30 s window gate. */
+    fun setAppForeground(inForeground: Boolean) {
+        appInForeground = inForeground
+        syncForegroundScanAccounting()
+    }
+
+    private fun syncForegroundScanAccounting() {
+        stageWidgetStore.setForegroundScanning(appInForeground && isTransportRunning)
     }
 
     fun ownPairQrUri(): String =
@@ -544,7 +560,10 @@ class LinkUpBleService : Service() {
         logV1.store.lineCount() to logV1.store.sizeBytes()
 
     fun crowdTotalEstimate(): TotalCrowdEstimate =
-        stageWidgetStore.crowdAggregator.estimateTotalUnique()
+        stageWidgetStore.windowedAggregator.estimateTotalUnique().first
+
+    fun crowdPeopleEstimate(): PeopleEstimate =
+        stageWidgetStore.windowedAggregator.estimateTotalUnique().second
 
     fun stageCardsSnapshot(): List<StageCardState> =
         stageWidgetStore.snapshot()

@@ -56,10 +56,10 @@ class LinkUpAppWidgetProvider : AppWidgetProvider() {
                     val s = stages.getJSONObject(i)
                     val name = s.optString("stage", "Stage")
                     val act = s.optString("act", "-")
-                    val q = if (s.has("queue_min")) "${s.optInt("queue_min")}m q" else ""
-                    val orgCrowd = if (s.has("crowd")) "Org:${s.optInt("crowd")}/4" else ""
-                    val hll = if (s.has("hll_count")) "HLL:${s.optInt("hll_count")}" else "HLL:0"
-                    val meta = listOf(q, orgCrowd, hll).filter { it.isNotEmpty() }.joinToString(" · ")
+                    val q = if (s.has("queue_min")) "~${s.optInt("queue_min")} min wait" else ""
+                    val orgCrowd = if (s.has("crowd")) "Crowd: ${s.optInt("crowd")}/4" else ""
+                    val people = s.optString("people_range", "").ifBlank { "\u2014" }
+                    val meta = listOf(q, orgCrowd, people).filter { it.isNotEmpty() }.joinToString(" · ")
                     lines.add("$name: $act ($meta)")
                 }
                 lines.joinToString("\n")
