@@ -206,7 +206,7 @@ object Radar3 {
         rssiDistanceM: Double?,
         uwb: UwbFix?,
     ): Plot {
-        if (uwb != null) {
+        if (uwb != null && uwb.bearingDeg.isFinite() && uwb.distanceM.isFinite() && uwb.distanceM >= 0.0) {
             val rel = normalize(headingDeg, uwb.bearingDeg)
             return Plot("bearing", "uwb", absolute = uwb.bearingDeg, relative = rel, distance = uwb.distanceM)
         }

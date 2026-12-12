@@ -221,6 +221,26 @@ class Radar3ModelTest {
     }
 
     @Test
+    fun distanceOnlyUwbWithoutFiniteBearingDoesNotShadowGps() {
+        // #6960 D1: UWB must not win when it has no measured bearing (NaN/∞); fall through to GPS/ring.
+        for (badBearing in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            val plot = Radar3.radarPlot(
+                now = 105,
+                headingDeg = 0.0,
+                ownFix = Radar3.OwnFix(age = 1, accuracyM = 5.0),
+                ownLat = 43.96585,
+                ownLon = 28.64305,
+                entry = null,
+                netFix = null,
+                rssiDistanceM = 12.0,
+                uwb = Radar3.UwbFix(badBearing, 3.0),
+            )
+            assertEquals("ring", plot.kind)
+            assertEquals("rssi", plot.source)
+        }
+    }
+
+    @Test
     fun gpsPrecisionVectorsMatchExactly() {
         val vectors = loadVectors().getJSONArray("gps_precision")
         for (i in 0 until vectors.length()) {
