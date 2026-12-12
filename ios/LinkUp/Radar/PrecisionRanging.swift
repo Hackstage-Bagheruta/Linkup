@@ -53,28 +53,38 @@ final class PrecisionRanging {
 
     private let native: NativePeerRanging
     private let exchange: AuthenticatedRangingExchange?
-    private let enabled: Bool
+    let isEnabled: Bool
     private let clock: () -> TimeInterval
-    private let freshness: TimeInterval = 2
+    private let freshness: TimeInterval
     private var generation = UUID()
     private var expiry: Task<Void, Never>?
     private var fix: (PrecisionObservation, TimeInterval)?
-    private var selectedFriend: Data?
+    private(set) var selectedFriend: Data?
     private var consentedFriends: Set<Data> = []
     private(set) var state: State = .bluetooth
     var onChange: (() -> Void)?
 
     init(native: NativePeerRanging, exchange: AuthenticatedRangingExchange? = nil,
-         enabled: Bool = false, clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+         enabled: Bool = false, freshness: TimeInterval = 2,
+         clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.native = native
         self.exchange = exchange
-        self.enabled = enabled
+        self.isEnabled = enabled
+        self.freshness = max(0.01, freshness)
         self.clock = clock
     }
 
+    var isHardwareAvailable: Bool { native.isAvailable }
+    var isExchangeAvailable: Bool { exchange?.isAvailable ?? false }
+
+    func hasConsent(for friendID: Data) -> Bool {
+        consentedFriends.contains(friendID)
+    }
+
     func estimate(for friendID: Data) -> PrecisionObservation? {
-        guard friendID == selectedFriend, let (observation, timestamp) = fix,
-              clock() - timestamp < freshness else { return nil }
+        guard friendID == selectedFriend, let (observation, timestamp) = fix else { return nil }
+        let age = clock() - timestamp
+        guard age >= 0, age < freshness else { return nil }
         return observation
     }
 
@@ -91,7 +101,7 @@ final class PrecisionRanging {
     /// Call from a deliberate foreground Radar action for a paired friend.
     func start(friendID: Data) async {
         stop()
-        guard enabled, consentedFriends.contains(friendID), native.isAvailable, let exchange, exchange.isAvailable,
+        guard isEnabled, consentedFriends.contains(friendID), native.isAvailable, let exchange, exchange.isAvailable,
               !Task.isCancelled else { return }
         let current = generation
         selectedFriend = friendID
@@ -155,10 +165,11 @@ final class PrecisionRanging {
                 setState(.waiting)
                 return
             }
+            let current = generation
             fix = (observation, clock())
             expiry = Task { [weak self, freshness] in
                 try? await Task.sleep(nanoseconds: UInt64(freshness * 1_000_000_000))
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, self.generation == current else { return }
                 self.fix = nil
                 self.setState(.waiting)
             }
