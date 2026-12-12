@@ -1,0 +1,116 @@
+[
+  {
+    "id": "q01",
+    "query": "nowhere to walk because of the throng",
+    "expected": ["r01", "r18", "r23"],
+    "note": "paraphrase; no report uses 'throng' or 'nowhere'"
+  },
+  {
+    "id": "q02",
+    "query": "how long until I can get inside",
+    "expected": ["r02", "r21", "r28"],
+    "note": "paraphrase of wait/entry delay; avoids 'queue'/'waiting'"
+  },
+  {
+    "id": "q03",
+    "query": "cannot get out that way",
+    "expected": ["r03", "r11", "r17"],
+    "note": "paraphrase of blocked egress"
+  },
+  {
+    "id": "q04",
+    "query": "someone needs an ambulance",
+    "expected": ["r04", "r12", "r19"],
+    "note": "literal medical anchor; tests keyword success"
+  },
+  {
+    "id": "q05",
+    "query": "child missing from their parents",
+    "expected": ["r05", "r13"],
+    "note": "paraphrase of separated child"
+  },
+  {
+    "id": "q06",
+    "query": "storm coming in",
+    "expected": ["r06", "r14", "r27"],
+    "note": "paraphrase; no report says 'storm'"
+  },
+  {
+    "id": "q07",
+    "query": "wheel chair route obstructed",
+    "expected": ["r08"],
+    "note": "spelling variant 'wheel chair' plus synonym 'obstructed'"
+  },
+  {
+    "id": "q08",
+    "query": "standing room only, being crushed",
+    "expected": ["r10", "r01", "r23"],
+    "note": "paraphrase of crowd surge/density"
+  },
+  {
+    "id": "q09",
+    "query": "boat shuttle line too long",
+    "expected": ["r09"],
+    "note": "paraphrase; report says 'ferry shuttle' and 'waiting line'"
+  },
+  {
+    "id": "q10",
+    "query": "leaking pipe making the ground slippery",
+    "expected": ["r16"],
+    "note": "morphology: leaking/leak, slippery/slip"
+  },
+  {
+    "id": "q11",
+    "query": "staff member hurt their ankle",
+    "expected": ["r19"],
+    "note": "report says 'steward' and 'sprained ankle'"
+  },
+  {
+    "id": "q12",
+    "query": "elderly relative wandered off",
+    "expected": ["r20"],
+    "note": "paraphrase; report says 'missing elderly attendee'"
+  },
+  {
+    "id": "q13",
+    "query": "scanner not working at the entrance",
+    "expected": ["r21", "r28"],
+    "note": "paraphrase of gate failure/backup"
+  },
+  {
+    "id": "q14",
+    "query": "nowhere to park the car",
+    "expected": ["r24"],
+    "note": "morphology: park/parking, car/car park"
+  },
+  {
+    "id": "q15",
+    "query": "need a quiet space but it is full",
+    "expected": ["r25"],
+    "note": "paraphrase of quiet room capacity"
+  },
+  {
+    "id": "q16",
+    "query": "wasps stinging visitors",
+    "expected": ["r26"],
+    "note": "morphology: wasps/wasp, stinging/stung"
+  },
+  {
+    "id": "q17",
+    "query": "ambulance",
+    "expected": ["r04", "r12"],
+    "note": "literal one-word query; keyword should succeed"
+  },
+  {
+    "id": "q18",
+    "query": "wheelchair ramp",
+    "expected": ["r08"],
+    "note": "literal accessibility query"
+  },
+  {
+    "id": "q19",
+    "query": "lost child",
+    "expected": ["r05", "r13"],
+    "note": "literal lost-person query"
+  }
+]

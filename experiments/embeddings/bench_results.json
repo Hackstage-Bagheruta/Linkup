@@ -1,0 +1,1114 @@
+{
+  "schema": 1,
+  "corpus": {
+    "reports": 28,
+    "queries": 19,
+    "k": 3
+  },
+  "config": {
+    "embeddingModel": {
+      "id": "linkup-hashed-ngram-tfidf",
+      "version": "1.0.0",
+      "dim": 512,
+      "features": "word unigram + word bigram + char 3-5 gram + compact 4-gram, signed feature hashing, sublinear tf, corpus idf, L2 normalized"
+    },
+    "keywordModel": {
+      "name": "bm25+prf",
+      "k1": 1.2,
+      "b": 0.75,
+      "stemming": "light-suffix",
+      "stopwords": true,
+      "prf": {
+        "docs": 3,
+        "expansionTerms": 4,
+        "weight": 0.5
+      }
+    }
+  },
+  "metrics": {
+    "keyword": {
+      "selected": "bm25+prf",
+      "k": 3,
+      "recallAtK": 0.6053,
+      "mrr": 0.6316,
+      "perQuery": [
+        {
+          "id": "q01",
+          "recallAtK": 0,
+          "reciprocalRank": 0,
+          "topK": [
+            "r07"
+          ],
+          "hits": []
+        },
+        {
+          "id": "q02",
+          "recallAtK": 0,
+          "reciprocalRank": 0,
+          "topK": [],
+          "hits": []
+        },
+        {
+          "id": "q03",
+          "recallAtK": 0.6666666666666666,
+          "reciprocalRank": 1,
+          "topK": [
+            "r11",
+            "r18",
+            "r03"
+          ],
+          "hits": [
+            "r03",
+            "r11"
+          ]
+        },
+        {
+          "id": "q04",
+          "recallAtK": 0.3333333333333333,
+          "reciprocalRank": 1,
+          "topK": [
+            "r04",
+            "r25",
+            "r26"
+          ],
+          "hits": [
+            "r04"
+          ]
+        },
+        {
+          "id": "q05",
+          "recallAtK": 0.5,
+          "reciprocalRank": 0.5,
+          "topK": [
+            "r20",
+            "r05"
+          ],
+          "hits": [
+            "r05"
+          ]
+        },
+        {
+          "id": "q06",
+          "recallAtK": 0,
+          "reciprocalRank": 0,
+          "topK": [],
+          "hits": []
+        },
+        {
+          "id": "q07",
+          "recallAtK": 0,
+          "reciprocalRank": 0,
+          "topK": [],
+          "hits": []
+        },
+        {
+          "id": "q08",
+          "recallAtK": 0,
+          "reciprocalRank": 0,
+          "topK": [
+            "r25",
+            "r09"
+          ],
+          "hits": []
+        },
+        {
+          "id": "q09",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r09",
+            "r21"
+          ],
+          "hits": [
+            "r09"
+          ]
+        },
+        {
+          "id": "q10",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r16",
+            "r07"
+          ],
+          "hits": [
+            "r16"
+          ]
+        },
+        {
+          "id": "q11",
+          "recallAtK": 1,
+          "reciprocalRank": 0.5,
+          "topK": [
+            "r05",
+            "r19",
+            "r13"
+          ],
+          "hits": [
+            "r19"
+          ]
+        },
+        {
+          "id": "q12",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r20"
+          ],
+          "hits": [
+            "r20"
+          ]
+        },
+        {
+          "id": "q13",
+          "recallAtK": 0.5,
+          "reciprocalRank": 1,
+          "topK": [
+            "r21",
+            "r02"
+          ],
+          "hits": [
+            "r21"
+          ]
+        },
+        {
+          "id": "q14",
+          "recallAtK": 1,
+          "reciprocalRank": 0.5,
+          "topK": [
+            "r13",
+            "r24",
+            "r17"
+          ],
+          "hits": [
+            "r24"
+          ]
+        },
+        {
+          "id": "q15",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r25",
+            "r09"
+          ],
+          "hits": [
+            "r25"
+          ]
+        },
+        {
+          "id": "q16",
+          "recallAtK": 1,
+          "reciprocalRank": 0.5,
+          "topK": [
+            "r04",
+            "r26",
+            "r21"
+          ],
+          "hits": [
+            "r26"
+          ]
+        },
+        {
+          "id": "q17",
+          "recallAtK": 0.5,
+          "reciprocalRank": 1,
+          "topK": [
+            "r04",
+            "r26",
+            "r24"
+          ],
+          "hits": [
+            "r04"
+          ]
+        },
+        {
+          "id": "q18",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r08",
+            "r17",
+            "r28"
+          ],
+          "hits": [
+            "r08"
+          ]
+        },
+        {
+          "id": "q19",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r13",
+            "r05"
+          ],
+          "hits": [
+            "r05",
+            "r13"
+          ]
+        }
+      ]
+    },
+    "keywordPlainBm25": {
+      "k": 3,
+      "recallAtK": 0.5877,
+      "mrr": 0.6754,
+      "perQuery": [
+        {
+          "id": "q01",
+          "recallAtK": 0,
+          "reciprocalRank": 0,
+          "topK": [
+            "r07"
+          ],
+          "hits": []
+        },
+        {
+          "id": "q02",
+          "recallAtK": 0,
+          "reciprocalRank": 0,
+          "topK": [],
+          "hits": []
+        },
+        {
+          "id": "q03",
+          "recallAtK": 0.3333333333333333,
+          "reciprocalRank": 1,
+          "topK": [
+            "r11",
+            "r18"
+          ],
+          "hits": [
+            "r11"
+          ]
+        },
+        {
+          "id": "q04",
+          "recallAtK": 0.3333333333333333,
+          "reciprocalRank": 0.5,
+          "topK": [
+            "r25",
+            "r04"
+          ],
+          "hits": [
+            "r04"
+          ]
+        },
+        {
+          "id": "q05",
+          "recallAtK": 0.5,
+          "reciprocalRank": 1,
+          "topK": [
+            "r05",
+            "r20"
+          ],
+          "hits": [
+            "r05"
+          ]
+        },
+        {
+          "id": "q06",
+          "recallAtK": 0,
+          "reciprocalRank": 0,
+          "topK": [],
+          "hits": []
+        },
+        {
+          "id": "q07",
+          "recallAtK": 0,
+          "reciprocalRank": 0,
+          "topK": [],
+          "hits": []
+        },
+        {
+          "id": "q08",
+          "recallAtK": 0,
+          "reciprocalRank": 0,
+          "topK": [
+            "r25"
+          ],
+          "hits": []
+        },
+        {
+          "id": "q09",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r09",
+            "r21"
+          ],
+          "hits": [
+            "r09"
+          ]
+        },
+        {
+          "id": "q10",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r16"
+          ],
+          "hits": [
+            "r16"
+          ]
+        },
+        {
+          "id": "q11",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r19",
+            "r05"
+          ],
+          "hits": [
+            "r19"
+          ]
+        },
+        {
+          "id": "q12",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r20"
+          ],
+          "hits": [
+            "r20"
+          ]
+        },
+        {
+          "id": "q13",
+          "recallAtK": 0.5,
+          "reciprocalRank": 1,
+          "topK": [
+            "r21",
+            "r02"
+          ],
+          "hits": [
+            "r21"
+          ]
+        },
+        {
+          "id": "q14",
+          "recallAtK": 1,
+          "reciprocalRank": 0.3333333333333333,
+          "topK": [
+            "r13",
+            "r17",
+            "r24"
+          ],
+          "hits": [
+            "r24"
+          ]
+        },
+        {
+          "id": "q15",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r25",
+            "r09"
+          ],
+          "hits": [
+            "r25"
+          ]
+        },
+        {
+          "id": "q16",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r26",
+            "r21",
+            "r04"
+          ],
+          "hits": [
+            "r26"
+          ]
+        },
+        {
+          "id": "q17",
+          "recallAtK": 0.5,
+          "reciprocalRank": 1,
+          "topK": [
+            "r04"
+          ],
+          "hits": [
+            "r04"
+          ]
+        },
+        {
+          "id": "q18",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r08"
+          ],
+          "hits": [
+            "r08"
+          ]
+        },
+        {
+          "id": "q19",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r05",
+            "r13"
+          ],
+          "hits": [
+            "r05",
+            "r13"
+          ]
+        }
+      ]
+    },
+    "embedding": {
+      "k": 3,
+      "recallAtK": 0.6316,
+      "mrr": 0.7018,
+      "perQuery": [
+        {
+          "id": "q01",
+          "recallAtK": 0,
+          "reciprocalRank": 0,
+          "topK": [
+            "r07",
+            "r22",
+            "r13"
+          ],
+          "hits": []
+        },
+        {
+          "id": "q02",
+          "recallAtK": 0,
+          "reciprocalRank": 0,
+          "topK": [
+            "r07",
+            "r14",
+            "r12"
+          ],
+          "hits": []
+        },
+        {
+          "id": "q03",
+          "recallAtK": 0.3333333333333333,
+          "reciprocalRank": 1,
+          "topK": [
+            "r11",
+            "r04",
+            "r25"
+          ],
+          "hits": [
+            "r11"
+          ]
+        },
+        {
+          "id": "q04",
+          "recallAtK": 0.3333333333333333,
+          "reciprocalRank": 1,
+          "topK": [
+            "r04",
+            "r25",
+            "r20"
+          ],
+          "hits": [
+            "r04"
+          ]
+        },
+        {
+          "id": "q05",
+          "recallAtK": 0.5,
+          "reciprocalRank": 1,
+          "topK": [
+            "r05",
+            "r20",
+            "r17"
+          ],
+          "hits": [
+            "r05"
+          ]
+        },
+        {
+          "id": "q06",
+          "recallAtK": 0,
+          "reciprocalRank": 0,
+          "topK": [
+            "r04",
+            "r12",
+            "r08"
+          ],
+          "hits": []
+        },
+        {
+          "id": "q07",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r08",
+            "r20",
+            "r03"
+          ],
+          "hits": [
+            "r08"
+          ]
+        },
+        {
+          "id": "q08",
+          "recallAtK": 0.3333333333333333,
+          "reciprocalRank": 0.5,
+          "topK": [
+            "r25",
+            "r23",
+            "r07"
+          ],
+          "hits": [
+            "r23"
+          ]
+        },
+        {
+          "id": "q09",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r09",
+            "r12",
+            "r21"
+          ],
+          "hits": [
+            "r09"
+          ]
+        },
+        {
+          "id": "q10",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r16",
+            "r24",
+            "r07"
+          ],
+          "hits": [
+            "r16"
+          ]
+        },
+        {
+          "id": "q11",
+          "recallAtK": 1,
+          "reciprocalRank": 0.3333333333333333,
+          "topK": [
+            "r05",
+            "r21",
+            "r19"
+          ],
+          "hits": [
+            "r19"
+          ]
+        },
+        {
+          "id": "q12",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r20",
+            "r16",
+            "r27"
+          ],
+          "hits": [
+            "r20"
+          ]
+        },
+        {
+          "id": "q13",
+          "recallAtK": 0.5,
+          "reciprocalRank": 1,
+          "topK": [
+            "r21",
+            "r04",
+            "r02"
+          ],
+          "hits": [
+            "r21"
+          ]
+        },
+        {
+          "id": "q14",
+          "recallAtK": 1,
+          "reciprocalRank": 0.5,
+          "topK": [
+            "r13",
+            "r24",
+            "r28"
+          ],
+          "hits": [
+            "r24"
+          ]
+        },
+        {
+          "id": "q15",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r25",
+            "r14",
+            "r09"
+          ],
+          "hits": [
+            "r25"
+          ]
+        },
+        {
+          "id": "q16",
+          "recallAtK": 0,
+          "reciprocalRank": 0,
+          "topK": [
+            "r04",
+            "r21",
+            "r03"
+          ],
+          "hits": []
+        },
+        {
+          "id": "q17",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r04",
+            "r20",
+            "r12"
+          ],
+          "hits": [
+            "r04",
+            "r12"
+          ]
+        },
+        {
+          "id": "q18",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r08",
+            "r20",
+            "r14"
+          ],
+          "hits": [
+            "r08"
+          ]
+        },
+        {
+          "id": "q19",
+          "recallAtK": 1,
+          "reciprocalRank": 1,
+          "topK": [
+            "r05",
+            "r13",
+            "r26"
+          ],
+          "hits": [
+            "r05",
+            "r13"
+          ]
+        }
+      ]
+    },
+    "delta": {
+      "recallAtK": 0.0263,
+      "mrr": 0.0702
+    }
+  },
+  "latencyMs": {
+    "keyword": {
+      "build": 1.4176,
+      "query": {
+        "samples": 1900,
+        "mean": 0.1386,
+        "p50": 0.1176,
+        "p95": 0.2791,
+        "min": 0.0168,
+        "max": 2.7258
+      }
+    },
+    "embedding": {
+      "build": 19.3656,
+      "query": {
+        "samples": 1900,
+        "mean": 0.1683,
+        "p50": 0.1646,
+        "p95": 0.2725,
+        "min": 0.036,
+        "max": 0.8191
+      }
+    }
+  },
+  "memory": {
+    "before": {
+      "rss": 43413504,
+      "heapUsed": 5161672,
+      "external": 2065889,
+      "arrayBuffers": 137503
+    },
+    "peak": {
+      "rss": 51404800,
+      "heapUsed": 7744608
+    },
+    "deltaHeapUsed": 2582936,
+    "vectorBytes": 57344,
+    "vectorBytesHuman": "56 KiB"
+  },
+  "perQuery": [
+    {
+      "id": "q01",
+      "query": "nowhere to walk because of the throng",
+      "expected": [
+        "r01",
+        "r18",
+        "r23"
+      ],
+      "keywordTopK": [
+        "r07"
+      ],
+      "keywordRecall": 0,
+      "embeddingTopK": [
+        "r07",
+        "r22",
+        "r13"
+      ],
+      "embeddingRecall": 0
+    },
+    {
+      "id": "q02",
+      "query": "how long until I can get inside",
+      "expected": [
+        "r02",
+        "r21",
+        "r28"
+      ],
+      "keywordTopK": [],
+      "keywordRecall": 0,
+      "embeddingTopK": [
+        "r07",
+        "r14",
+        "r12"
+      ],
+      "embeddingRecall": 0
+    },
+    {
+      "id": "q03",
+      "query": "cannot get out that way",
+      "expected": [
+        "r03",
+        "r11",
+        "r17"
+      ],
+      "keywordTopK": [
+        "r11",
+        "r18",
+        "r03"
+      ],
+      "keywordRecall": 0.6666666666666666,
+      "embeddingTopK": [
+        "r11",
+        "r04",
+        "r25"
+      ],
+      "embeddingRecall": 0.3333333333333333
+    },
+    {
+      "id": "q04",
+      "query": "someone needs an ambulance",
+      "expected": [
+        "r04",
+        "r12",
+        "r19"
+      ],
+      "keywordTopK": [
+        "r04",
+        "r25",
+        "r26"
+      ],
+      "keywordRecall": 0.3333333333333333,
+      "embeddingTopK": [
+        "r04",
+        "r25",
+        "r20"
+      ],
+      "embeddingRecall": 0.3333333333333333
+    },
+    {
+      "id": "q05",
+      "query": "child missing from their parents",
+      "expected": [
+        "r05",
+        "r13"
+      ],
+      "keywordTopK": [
+        "r20",
+        "r05"
+      ],
+      "keywordRecall": 0.5,
+      "embeddingTopK": [
+        "r05",
+        "r20",
+        "r17"
+      ],
+      "embeddingRecall": 0.5
+    },
+    {
+      "id": "q06",
+      "query": "storm coming in",
+      "expected": [
+        "r06",
+        "r14",
+        "r27"
+      ],
+      "keywordTopK": [],
+      "keywordRecall": 0,
+      "embeddingTopK": [
+        "r04",
+        "r12",
+        "r08"
+      ],
+      "embeddingRecall": 0
+    },
+    {
+      "id": "q07",
+      "query": "wheel chair route obstructed",
+      "expected": [
+        "r08"
+      ],
+      "keywordTopK": [],
+      "keywordRecall": 0,
+      "embeddingTopK": [
+        "r08",
+        "r20",
+        "r03"
+      ],
+      "embeddingRecall": 1
+    },
+    {
+      "id": "q08",
+      "query": "standing room only, being crushed",
+      "expected": [
+        "r10",
+        "r01",
+        "r23"
+      ],
+      "keywordTopK": [
+        "r25",
+        "r09"
+      ],
+      "keywordRecall": 0,
+      "embeddingTopK": [
+        "r25",
+        "r23",
+        "r07"
+      ],
+      "embeddingRecall": 0.3333333333333333
+    },
+    {
+      "id": "q09",
+      "query": "boat shuttle line too long",
+      "expected": [
+        "r09"
+      ],
+      "keywordTopK": [
+        "r09",
+        "r21"
+      ],
+      "keywordRecall": 1,
+      "embeddingTopK": [
+        "r09",
+        "r12",
+        "r21"
+      ],
+      "embeddingRecall": 1
+    },
+    {
+      "id": "q10",
+      "query": "leaking pipe making the ground slippery",
+      "expected": [
+        "r16"
+      ],
+      "keywordTopK": [
+        "r16",
+        "r07"
+      ],
+      "keywordRecall": 1,
+      "embeddingTopK": [
+        "r16",
+        "r24",
+        "r07"
+      ],
+      "embeddingRecall": 1
+    },
+    {
+      "id": "q11",
+      "query": "staff member hurt their ankle",
+      "expected": [
+        "r19"
+      ],
+      "keywordTopK": [
+        "r05",
+        "r19",
+        "r13"
+      ],
+      "keywordRecall": 1,
+      "embeddingTopK": [
+        "r05",
+        "r21",
+        "r19"
+      ],
+      "embeddingRecall": 1
+    },
+    {
+      "id": "q12",
+      "query": "elderly relative wandered off",
+      "expected": [
+        "r20"
+      ],
+      "keywordTopK": [
+        "r20"
+      ],
+      "keywordRecall": 1,
+      "embeddingTopK": [
+        "r20",
+        "r16",
+        "r27"
+      ],
+      "embeddingRecall": 1
+    },
+    {
+      "id": "q13",
+      "query": "scanner not working at the entrance",
+      "expected": [
+        "r21",
+        "r28"
+      ],
+      "keywordTopK": [
+        "r21",
+        "r02"
+      ],
+      "keywordRecall": 0.5,
+      "embeddingTopK": [
+        "r21",
+        "r04",
+        "r02"
+      ],
+      "embeddingRecall": 0.5
+    },
+    {
+      "id": "q14",
+      "query": "nowhere to park the car",
+      "expected": [
+        "r24"
+      ],
+      "keywordTopK": [
+        "r13",
+        "r24",
+        "r17"
+      ],
+      "keywordRecall": 1,
+      "embeddingTopK": [
+        "r13",
+        "r24",
+        "r28"
+      ],
+      "embeddingRecall": 1
+    },
+    {
+      "id": "q15",
+      "query": "need a quiet space but it is full",
+      "expected": [
+        "r25"
+      ],
+      "keywordTopK": [
+        "r25",
+        "r09"
+      ],
+      "keywordRecall": 1,
+      "embeddingTopK": [
+        "r25",
+        "r14",
+        "r09"
+      ],
+      "embeddingRecall": 1
+    },
+    {
+      "id": "q16",
+      "query": "wasps stinging visitors",
+      "expected": [
+        "r26"
+      ],
+      "keywordTopK": [
+        "r04",
+        "r26",
+        "r21"
+      ],
+      "keywordRecall": 1,
+      "embeddingTopK": [
+        "r04",
+        "r21",
+        "r03"
+      ],
+      "embeddingRecall": 0
+    },
+    {
+      "id": "q17",
+      "query": "ambulance",
+      "expected": [
+        "r04",
+        "r12"
+      ],
+      "keywordTopK": [
+        "r04",
+        "r26",
+        "r24"
+      ],
+      "keywordRecall": 0.5,
+      "embeddingTopK": [
+        "r04",
+        "r20",
+        "r12"
+      ],
+      "embeddingRecall": 1
+    },
+    {
+      "id": "q18",
+      "query": "wheelchair ramp",
+      "expected": [
+        "r08"
+      ],
+      "keywordTopK": [
+        "r08",
+        "r17",
+        "r28"
+      ],
+      "keywordRecall": 1,
+      "embeddingTopK": [
+        "r08",
+        "r20",
+        "r14"
+      ],
+      "embeddingRecall": 1
+    },
+    {
+      "id": "q19",
+      "query": "lost child",
+      "expected": [
+        "r05",
+        "r13"
+      ],
+      "keywordTopK": [
+        "r13",
+        "r05"
+      ],
+      "keywordRecall": 1,
+      "embeddingTopK": [
+        "r05",
+        "r13",
+        "r26"
+      ],
+      "embeddingRecall": 1
+    }
+  ]
+}

@@ -1,0 +1,142 @@
+[
+  {
+    "id": "r01",
+    "category": "crowd",
+    "text": "Crowd density at the north gate has reached shoulder-to-shoulder levels; people are unable to move forward for several minutes at a time."
+  },
+  {
+    "id": "r02",
+    "category": "queue",
+    "text": "Queue at the main entrance stretches past the ticket booths, with waiting time estimated at 45 minutes."
+  },
+  {
+    "id": "r03",
+    "category": "blocked_exit",
+    "text": "East exit is blocked by stacked barriers and a parked service van; attendees are being redirected to the west exit."
+  },
+  {
+    "id": "r04",
+    "category": "medical",
+    "text": "A visitor collapsed near the food court and is being attended by the on-site first aid team; ambulance access requested."
+  },
+  {
+    "id": "r05",
+    "category": "lost_person",
+    "text": "A child separated from their guardian was reported at the information tent; staff are keeping the child company."
+  },
+  {
+    "id": "r06",
+    "category": "weather",
+    "text": "Sudden heavy rain and gusting wind are pushing the crowd toward the covered stage area."
+  },
+  {
+    "id": "r07",
+    "category": "obstruction",
+    "text": "The south walkway is congested because a stall spilled crates across half the path."
+  },
+  {
+    "id": "r08",
+    "category": "accessibility",
+    "text": "Wheelchair users report the ramp at gate C is blocked by a generator cable."
+  },
+  {
+    "id": "r09",
+    "category": "queue",
+    "text": "Waiting line for the ferry shuttle exceeds capacity; the holding pen is full."
+  },
+  {
+    "id": "r10",
+    "category": "crowd",
+    "text": "Crowd surge near the main stage as the headline act begins; front barrier is under pressure."
+  },
+  {
+    "id": "r11",
+    "category": "blocked_exit",
+    "text": "Exit 4 is locked from the outside; marshals cannot open it."
+  },
+  {
+    "id": "r12",
+    "category": "medical",
+    "text": "Heat exhaustion cases rising at the water station; two people receiving cooling treatment."
+  },
+  {
+    "id": "r13",
+    "category": "lost_person",
+    "text": "Lost teenager found near the south car park; guardians paged over the PA."
+  },
+  {
+    "id": "r14",
+    "category": "weather",
+    "text": "Lightning spotted within 10 km; organisers considering pausing the outdoor programme."
+  },
+  {
+    "id": "r15",
+    "category": "queue",
+    "text": "Toilets on the west side have a 20-minute queue and are running low on supplies."
+  },
+  {
+    "id": "r16",
+    "category": "weather",
+    "text": "A burst pipe is flooding the path by the craft stalls, making it slippery."
+  },
+  {
+    "id": "r17",
+    "category": "blocked_exit",
+    "text": "Emergency lane blocked by parked bicycles near the first aid post."
+  },
+  {
+    "id": "r18",
+    "category": "crowd",
+    "text": "Crowd is packed tightly around the merchandise tents; stewards request a one-way flow."
+  },
+  {
+    "id": "r19",
+    "category": "medical",
+    "text": "Steward down with a sprained ankle after a fall on the wet steps."
+  },
+  {
+    "id": "r20",
+    "category": "lost_person",
+    "text": "Missing elderly attendee last seen near the rose garden; description shared with stewards."
+  },
+  {
+    "id": "r21",
+    "category": "queue",
+    "text": "Gate B scanner failure creating a slow-moving line of visitors."
+  },
+  {
+    "id": "r22",
+    "category": "weather",
+    "text": "Strong wind has loosened a lighting truss above the west concourse."
+  },
+  {
+    "id": "r23",
+    "category": "crowd",
+    "text": "Main avenue is impassable due to a dense mass of people waiting for the parade."
+  },
+  {
+    "id": "r24",
+    "category": "queue",
+    "text": "No available parking spaces; vehicles queuing on the access road."
+  },
+  {
+    "id": "r25",
+    "category": "accessibility",
+    "text": "The quiet room is full and people needing a calm space are being turned away."
+  },
+  {
+    "id": "r26",
+    "category": "medical",
+    "text": "A wasp nest disturbed near the picnic area; several people stung, first aid attending."
+  },
+  {
+    "id": "r27",
+    "category": "weather",
+    "text": "Torrential downpour has turned the lower field into mud; slip risk high."
+  },
+  {
+    "id": "r28",
+    "category": "blocked_exit",
+    "text": "Entry turnstiles at gate D are jammed, causing a backup onto the street."
+  }
+]
