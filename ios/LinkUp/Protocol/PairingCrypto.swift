@@ -103,7 +103,7 @@ public struct LocPlaintext: Equatable, Hashable, Sendable {
 /// stored in iOS Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) with an in-memory
 /// initializer for unit tests.
 public final class DeviceKeyStore: @unchecked Sendable {
-    private static let keychainService = "org.linkup.device.keys.v1"
+    public static let keychainService = "org.linkup.device.keys.v1"
     private static let ed25519Account = "ed25519_ik_private"
     private static let x25519Account = "x25519_pk_private"
 
@@ -154,7 +154,9 @@ public final class DeviceKeyStore: @unchecked Sendable {
             edKey = loaded
         } else {
             let created = Curve25519.Signing.PrivateKey()
-            _ = writeKeychainData(created.rawRepresentation, service: service, account: ed25519Account)
+            if !writeKeychainData(created.rawRepresentation, service: service, account: ed25519Account) {
+                NSLog("[LinkUp][Keychain] Failed to persist Ed25519 identity key; keeping in memory for this session.")
+            }
             edKey = created
         }
 
@@ -164,7 +166,9 @@ public final class DeviceKeyStore: @unchecked Sendable {
             xKey = loaded
         } else {
             let created = Curve25519.KeyAgreement.PrivateKey()
-            _ = writeKeychainData(created.rawRepresentation, service: service, account: x25519Account)
+            if !writeKeychainData(created.rawRepresentation, service: service, account: x25519Account) {
+                NSLog("[LinkUp][Keychain] Failed to persist X25519 location key; keeping in memory for this session.")
+            }
             xKey = created
         }
 
