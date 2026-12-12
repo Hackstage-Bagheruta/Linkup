@@ -211,6 +211,9 @@ export function decodeFrame(frameHex, orgKeys = {}) {
   const traceEnd = 38 + 8 * hopCount;
   if (f.length !== traceEnd + payloadLen + REPORT_CONSTANTS.signatureLen) return { ok: false, reason: 'length' };
   if (hex(f.subarray(28, 36)) !== REPORT_CONSTANTS.broadcastId) return { ok: false, reason: 'dst_id' };
+  // SPEC §5.1: all-00 / all-ff src_id is never valid (rares nit b; checked before any key lookup).
+  const srcHex = hex(f.subarray(20, 28));
+  if (srcHex === '0000000000000000' || srcHex === 'ffffffffffffffff') return { ok: false, reason: 'src_id_reserved' };
   const header = f.subarray(0, 38);
   const payload = f.subarray(traceEnd, traceEnd + payloadLen);
   const sig = f.subarray(traceEnd + payloadLen);
@@ -266,7 +269,7 @@ export function decodeFrame(frameHex, orgKeys = {}) {
 
 /**
  * Applies decoded REPORT / VOTE / RESOLVE events in arrival order. Deterministic.
- * - REPORT: rate limit 3 per reporter src_id per rolling 600 s (by created_at); duplicates ignored.
+ * - REPORT: rate limit 3 per reporter src_id within |Δcreated_at| < 600 s; duplicates ignored.
  * - VOTE: 1 per (report, voter src_id), first wins; the reporter's own vote is ignored; a vote for an
  *   unknown report waits in a pending buffer (cap 1024, oldest dropped) until the report arrives.
  * - RESOLVE: marks the report resolved (also when it arrives before the report).
@@ -290,8 +293,9 @@ export class ReportStore {
 
   #applyReport(e) {
     if (this.reports.has(e.msgId)) return 'duplicate';
+    // Symmetric window |t − created_at| < 600 s (rares nit a): order of arrival doesn't matter.
     const times = (this.acceptedByReporter.get(e.srcId) ?? []).filter(
-      (t) => t > e.createdAt - REPORT_CONSTANTS.rateLimitWindowSec && t <= e.createdAt,
+      (t) => Math.abs(e.createdAt - t) < REPORT_CONSTANTS.rateLimitWindowSec,
     );
     if (times.length >= REPORT_CONSTANTS.rateLimitReports) return 'rate_limited';
     this.acceptedByReporter.set(e.srcId, [...(this.acceptedByReporter.get(e.srcId) ?? []), e.createdAt]);
@@ -353,7 +357,7 @@ export class ReportStore {
 
 /** Sender side: may this device originate another REPORT at `now`, given its own past report times? */
 export function canSendReport(ownReportTimes, now) {
-  const recent = ownReportTimes.filter((t) => t > now - REPORT_CONSTANTS.rateLimitWindowSec && t <= now);
+  const recent = ownReportTimes.filter((t) => Math.abs(now - t) < REPORT_CONSTANTS.rateLimitWindowSec);
   return recent.length < REPORT_CONSTANTS.rateLimitReports;
 }
 

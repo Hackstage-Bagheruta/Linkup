@@ -98,6 +98,7 @@ All three kinds are well inside the BCAST cap (`payload_len` 3..394) and the 512
 - **REPORT / VOTE** (`key_id = 0x00`):
   - the public key is `reporter_pk` / `voter_pk` from the payload;
   - the receiver MUST check `src_id == SHA-256(pk)[0..8]` and the signature.
+  - An all-`00` or all-`ff` `src_id` is dropped before any key check (SPEC §5.1).
   - This proves the frame was not altered and binds it to one anonymous device. It does **not** prove who the person is. Anti-abuse is in §4.
 - **RESOLVE**: exactly as SPEC §7.1/§7.2, using the preloaded or scanned organizer key table.
   - `key_id = 0x00` or an unknown key → drop.
@@ -149,7 +150,7 @@ These are `ReportStore` in `report.mjs`. Events are applied in arrival order.
 
 1. **REPORT**
    - A duplicate `report_id` is ignored.
-   - **Rate limit:** at most **3 REPORTs per reporter `src_id` per rolling 600 s**, counted by `created_at` in `(t − 600, t]`. A 4th → `rate_limited`, not shown.
+   - **Rate limit:** at most **3 REPORTs per reporter `src_id` within 600 s**: a REPORT with `created_at = t` is rejected when 3 already accepted REPORTs from the same `src_id` have `|t − created_at| < 600`. The window is symmetric, so the result doesn't depend on arrival order. A 4th → `rate_limited`, not shown.
    - The sender enforces the same limit before sending (`canSendReport`) and tells the user to "Try again in a few minutes".
 2. **VOTE**
    - **1 vote per (report, voter `src_id`), first one wins.** Later votes from the same voter are ignored.
@@ -218,7 +219,7 @@ When online, a client posts the frames it originates and the frames it receives 
 | `constants`, `categories` | Every constant in this document. |
 | `keys` | Test key derivation (`seed = SHA-256("linkup-low6-test-" + label)`); the organizer test key `key_id 1` from SPEC §7.2. |
 | `frames` | REPORT (hop 0, 1, 2), VOTE Yes/No and RESOLVE: hex plus expected decode. |
-| `decode_errors` | Payload byte flipped (signature), REPORT with `key_id 1`, altered `src_id`, kind `0x06`, `ver 2`, category 10 and 255, out of bounds, wrong TTL, vote value 2, VOTE TTL > 1 h, RESOLVE with an unknown `key_id` or `key_id 0`. |
+| `decode_errors` | Payload byte flipped (signature), REPORT with `key_id 1`, altered `src_id`, all-`00`/all-`ff` `src_id`, kind `0x06`, `ver 2`, category 10 and 255, out of bounds, wrong TTL, vote value 2, VOTE TTL > 1 h, RESOLVE with an unknown `key_id` or `key_id 0`. |
 | `scenarios` | Each step lists the frame, `now`, the apply result and the state: Medical escalates at 3; Long queue at 25; duplicate voter and own vote ignored; expiry when `no > yes + 1`; TTL expiry; vote before report; organizer resolve; rate limit (4th rejected, accepted again after 600 s); duplicate relayed report. |
 | `prompt`, `rate_limit` | The 50 m rule (49 m yes, 51 m no) and its exclusions; sender rate-limit windows. |
 | `server` | POST / GET example bodies, consistent with the frames. |
