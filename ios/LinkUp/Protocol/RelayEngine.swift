@@ -502,6 +502,17 @@ public final class RelayEngine {
         originateLocked(frame, now: now)
     }
 
+    /// RADAR-3 §4: a newer own `LOC` to the same friend replaces the queued one (positions are not history).
+    /// Returns how many queued own `LOC` frames to `dstId` were removed.
+    @discardableResult
+    public func removeQueuedOwnLoc(to dstId: Data) -> Int {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        let before = outboundQueue.count
+        outboundQueue.removeAll { $0.frame.type == .loc && $0.frame.srcId == ownId && $0.frame.dstId == dstId }
+        return before - outboundQueue.count
+    }
+
     /// Creates, validates, and enqueues an outgoing `MSG` frame to a paired friend.
     public func originateMessage(
         to dstId: Data,

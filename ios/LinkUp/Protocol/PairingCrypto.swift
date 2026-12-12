@@ -18,6 +18,11 @@ public enum PairingCryptoError: Error, Equatable, Sendable {
 
 public struct LocPlaintext: Equatable, Hashable, Sendable {
     public static let flagStop: UInt8 = 0x01
+    /// SPEC v1.3.1 (RADAR-3): "my radar is open, please answer for 30 s".
+    public static let flagReq: UInt8 = 0x02
+    /// SPEC v1.3.1 (RADAR-3): no position in this frame (coordinates and accuracy MUST be 0).
+    public static let flagNoFix: UInt8 = 0x04
+    public static let knownFlagsMask: UInt8 = 0x07
 
     public let latE7: Int32
     public let lonE7: Int32
@@ -28,6 +33,32 @@ public struct LocPlaintext: Equatable, Hashable, Sendable {
 
     public var isStop: Bool {
         (locFlags & Self.flagStop) != 0
+    }
+
+    public var isRequest: Bool {
+        (locFlags & Self.flagReq) != 0
+    }
+
+    public var hasPosition: Bool {
+        (locFlags & (Self.flagStop | Self.flagNoFix)) == 0
+    }
+
+    /// SPEC v1.3.1 §5.3 `loc_flags` rules, checked after AEAD and before the seq replay window advances.
+    /// Error strings match `core/radar/radar.mjs` `decodePlaintext` (`radar3_vectors.json` `plaintext_errors`).
+    public var validationError: String? {
+        if (locFlags & ~Self.knownFlagsMask) != 0 { return "unknown_flag" }
+        if seq < 1 { return "seq_range" }
+        let stop = (locFlags & Self.flagStop) != 0
+        let noFix = (locFlags & Self.flagNoFix) != 0
+        if stop && locFlags != Self.flagStop { return "stop_not_alone" }
+        if stop || noFix {
+            if latE7 != 0 || lonE7 != 0 || accuracyDm != 0 { return "coords_with_stop_or_nofix" }
+            return nil
+        }
+        if latE7 < -900_000_000 || latE7 > 900_000_000 { return "lat_range" }
+        if lonE7 < -1_800_000_000 || lonE7 > 1_800_000_000 { return "lon_range" }
+        if accuracyDm == 0 { return "accuracy_zero" }
+        return nil
     }
 
     public init(
@@ -42,7 +73,7 @@ public struct LocPlaintext: Equatable, Hashable, Sendable {
         self.lonE7 = lonE7
         self.accuracyDm = accuracyDm
         self.seq = seq
-        self.locFlags = locFlags & Self.flagStop
+        self.locFlags = locFlags
         self.reserved = reserved
     }
 
@@ -83,9 +114,7 @@ public struct LocPlaintext: Equatable, Hashable, Sendable {
         let seq = (UInt32(b[10]) << 24) | (UInt32(b[11]) << 16) | (UInt32(b[12]) << 8) | UInt32(b[13])
         let locFlags = b[14]
         let reserved = b[15]
-        guard (locFlags & 0xFE) == 0 else {
-            throw PairingCryptoError.invalidPlaintext
-        }
+        // v1.3.1: flag rules are checked by `validationError` after decryption (RADAR-3), not here.
         return LocPlaintext(
             latE7: Int32(bitPattern: latBits),
             lonE7: Int32(bitPattern: lonBits),
@@ -184,7 +213,7 @@ public final class DeviceKeyStore: @unchecked Sendable {
 
     // MARK: - Keychain Helpers
 
-    private static func readKeychainData(service: String, account: String) -> Data? {
+    static func readKeychainData(service: String, account: String) -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -199,7 +228,7 @@ public final class DeviceKeyStore: @unchecked Sendable {
     }
 
     @discardableResult
-    private static func writeKeychainData(_ data: Data, service: String, account: String) -> OSStatus {
+    static func writeKeychainData(_ data: Data, service: String, account: String) -> OSStatus {
         let deleteQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

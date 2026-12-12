@@ -51,6 +51,15 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle(Radar3Wording.toggleTitle, isOn: $appState.shareLocationNearby)
+                        .accessibilityIdentifier("settings.shareLocationNearby")
+                } header: {
+                    Text("Friends on the radar")
+                } footer: {
+                    Text(Radar3Wording.settingsFooter)
+                }
+
+                Section {
                     Toggle("Share crowd data", isOn: $appState.shareCrowdData)
                         .accessibilityIdentifier("settings.shareCrowdData")
                 } header: {

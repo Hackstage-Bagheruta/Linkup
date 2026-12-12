@@ -153,7 +153,7 @@ in the radar model. The fix is never handed to the map and never persisted.
 
 Reference: `radarPlot`; vectors: `plot` (includes NET cases). It matches iOS `RadarDirectionMath.evaluate` on main.
 
-Precedence: **UWB** (RADAR-2) > **BLE GPS** (peer fix ≤ 30 s and own fix ≤ 10 s) > **NET GPS** (§NET, `created_at`
+Precedence: **UWB** (RADAR-2) > **BLE GPS** (peer fix ≤ 45 s and own fix ≤ 10 s) > **NET GPS** (§NET, `created_at`
 age ≤ 60 s and local receive age ≤ 60 s, own fix ≤ 10 s) > **RSSI ring**.
 
 - GPS gives a real arrow only if `2 × own_acc < distance` **and** `2 × peer_acc < distance`. Otherwise it is

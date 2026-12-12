@@ -1,43 +1,6 @@
 import CryptoKit
 import Foundation
-
-// MARK: - Volatile Peer Location Fix (RAM-Only, Never Persisted)
-
-/// In-memory peer GPS fix decrypted from a verified `LOC` (`0x04`) frame.
-/// Intentionally NOT `Codable` — coordinates MUST NEVER be written to disk or logs (SPEC §7.3).
-public struct PeerLocationFix: Equatable, Sendable {
-    public let peerId: Data
-    public let latitude: Double
-    public let longitude: Double
-    public let accuracyMeters: Double
-    public let capturedAt: UInt32
-    public let receivedAt: UInt32
-
-    public init(
-        peerId: Data,
-        latitude: Double,
-        longitude: Double,
-        accuracyMeters: Double,
-        capturedAt: UInt32,
-        receivedAt: UInt32
-    ) {
-        self.peerId = peerId
-        self.latitude = latitude
-        self.longitude = longitude
-        self.accuracyMeters = accuracyMeters
-        self.capturedAt = capturedAt
-        self.receivedAt = receivedAt
-    }
-}
-
-public enum PeerLocationFreshness: Equatable, Sendable {
-    /// `0...15` seconds old.
-    case fresh(ageSeconds: Int)
-    /// `16...60` seconds old.
-    case aging(ageSeconds: Int)
-    /// Missing, revoked (`FLAG_STOP`), or expired (`> 60` s).
-    case unknown
-}
+import Security
 
 // MARK: - Persisted Monotonic Sequence Counters (§7.3)
 
@@ -67,52 +30,37 @@ public enum LocDropReason: String, Equatable, Hashable, Sendable {
     case badAEAD = "bad_aead"
     case replaySeq = "replay_seq"
     case invalidPayload = "payload_len"
+    /// SPEC v1.3.1: AEAD-valid but `loc_flags`/coordinates break the §5.3 rules (seq not advanced).
+    case invalidFlags = "loc_flags"
 }
 
 public enum LocReceiveOutcome: Equatable, Sendable {
-    case updated(PeerLocationFix)
-    case stopped(peerId: Data)
+    /// Decrypted, flag-validated and replay-checked; `entry` is the friend's new RAM state.
+    case accepted(peerId: Data, plaintext: LocPlaintext, entry: Radar3.ReceiverEntry)
     case drop(LocDropReason)
 }
 
-// MARK: - LocationSharingEngine (LOW-1, BLE-SPEC v1.3 §5.3 & §7.3)
+// MARK: - RADAR-3 Location Sharing Engine (LOC 0x04, SPEC v1.3.1 §5.3/§7.3, docs/spec/RADAR-3.md)
 
-/// Opt-in, foreground-only, pairwise AEAD-encrypted direct friend location engine (`LOC`, `0x04`).
-///
-/// Privacy & safety invariants (SPEC §7.3):
-/// - Sharing is OFF by default and auto-expires after 15 minutes (`900` s).
-/// - Emits encrypted `FLAG_STOP` on disable, friend removal, or 15-minute expiry.
-/// - Persists ONLY key-fingerprint monotonic sequence counters (`txSeqByKeyFp` / `rxSeqByKeyFp`).
-/// - Coordinates live exclusively in volatile RAM (`cachedFixes`), auto-purged after 60 s or on `FLAG_STOP`.
-/// - Zero coordinates or accuracy values are ever logged.
+/// Builds and opens pairwise AEAD `LOC` frames and keeps the RAM-only per-friend radar state.
+/// Policy (when to send) lives in `Radar3.senderDecision`; this class only does crypto, seq and bookkeeping.
+/// Coordinates are never logged, never persisted, never handed to the map.
 public final class LocationSharingEngine {
-    public static let defaultTtlSec: UInt16 = 30
-    public static let sessionMaxDurationSec: UInt32 = 900
-    public static let minSendIntervalSec: UInt32 = 3
-    public static let heartbeatIntervalSec: UInt32 = 10
-    public static let minMoveMeters: Double = 2.0
-    public static let maxAcceptableAccuracyMeters: Double = 25.0
-    public static let maxFreshAgeSec: Int = 15
-    public static let maxAgingAgeSec: Int = 60
-
     public let ownId: Data
     public let deviceKeys: DeviceKeyStore
     public let sequenceStorageURL: URL?
+    /// SPEC §7.3: seq counters share the storage lifetime of the keys (Keychain, survives reinstall like
+    /// `DeviceKeyStore`), so a reinstall cannot restart `next_tx_seq` at 1 below the friend's `last_rx_seq`.
+    public let sequenceKeychainService: String?
+    public static let sequenceKeychainAccount = "loc.seq.v1"
 
     private let randomBytesProvider: (Int) -> Data
 
-    /// Currently active sharing recipient (default `nil` = OFF).
-    public private(set) var activeSharingPeerId: Data? = nil
-    /// Unix timestamp when the 15-minute sharing session auto-expires.
-    public private(set) var sharingExpiresAt: UInt32? = nil
-
-    private var activeSharingPeerXpk: Data? = nil
-    private var lastSentTimestamp: UInt32? = nil
-    private var lastSentLat: Double? = nil
-    private var lastSentLon: Double? = nil
-
-    /// Volatile RAM-only cache of received peer fixes (never persisted to disk).
-    private var cachedFixes: [Data: PeerLocationFix] = [:]
+    /// RAM-only per-friend receiver state (fix + request window).
+    public private(set) var entries: [Data: Radar3.ReceiverEntry] = [:]
+    /// Last `LOC` sent to each friend (any flags) and last one that carried coordinates.
+    public private(set) var lastTxAt: [Data: UInt32] = [:]
+    public private(set) var lastCoordsTxAt: [Data: UInt32] = [:]
 
     /// Persisted key-fingerprint monotonic sequence counters (`txSeqByKeyFp`, `rxSeqByKeyFp`).
     private var sequenceSnapshot: LocSequenceSnapshot
@@ -123,146 +71,72 @@ public final class LocationSharingEngine {
         ownId: Data,
         deviceKeys: DeviceKeyStore,
         sequenceStorageURL: URL? = nil,
+        sequenceKeychainService: String? = nil,
         randomBytesProvider: @escaping (Int) -> Data = PairingEngine.defaultRandomBytes
     ) {
         self.ownId = ownId
         self.deviceKeys = deviceKeys
         self.sequenceStorageURL = sequenceStorageURL
+        self.sequenceKeychainService = sequenceKeychainService
         self.randomBytesProvider = randomBytesProvider
-        if let url = sequenceStorageURL {
+        if let service = sequenceKeychainService,
+           let data = DeviceKeyStore.readKeychainData(service: service, account: Self.sequenceKeychainAccount),
+           let decoded = try? JSONDecoder().decode(LocSequenceSnapshot.self, from: data) {
+            self.sequenceSnapshot = decoded
+        } else if let url = sequenceStorageURL {
             self.sequenceSnapshot = Self.loadSequenceSnapshot(from: url)
         } else {
             self.sequenceSnapshot = LocSequenceSnapshot()
         }
     }
 
-    // MARK: - Opt-In Sharing Lifecycle
+    // MARK: Sending
 
-    /// Enables opt-in location sharing with a paired friend who has an authenticated 32-byte X25519 key.
-    /// Sets the 15-minute auto-expiry cap (`now + 900`).
-    @discardableResult
-    public func enableSharing(
-        with peerId: Data,
-        peerX25519PublicKey: Data,
-        now: UInt32
-    ) -> Bool {
-        guard PeerIdentity.isValidUserId(peerId),
-              peerX25519PublicKey.count == 32,
-              (try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: peerX25519PublicKey)) != nil else {
-            return false
-        }
-        activeSharingPeerId = peerId
-        activeSharingPeerXpk = peerX25519PublicKey
-        sharingExpiresAt = now &+ Self.sessionMaxDurationSec
-        lastSentTimestamp = nil
-        lastSentLat = nil
-        lastSentLon = nil
-        return true
-    }
-
-    /// Immediately disables sharing and emits an encrypted `FLAG_STOP` `LOC` frame (`lat=0, lon=0, acc=0`).
-    @discardableResult
-    public func disableSharing(now: UInt32) -> LinkUpFrame? {
-        guard let peerId = activeSharingPeerId,
-              let peerXpk = activeSharingPeerXpk else {
-            clearSharingState()
-            return nil
-        }
-        clearSharingState()
-        return buildEncryptedLocFrame(
-            to: peerId,
-            peerXpk: peerXpk,
-            latE7: 0,
-            lonE7: 0,
-            accuracyDm: 0,
-            locFlags: LocPlaintext.flagStop,
-            now: now
-        )
-    }
-
-    /// Erases any cached RAM fix for `peerId`, and if currently sharing with `peerId`, disables sharing
-    /// and emits an encrypted `FLAG_STOP` frame.
-    @discardableResult
-    public func handleFriendRemoved(_ peerId: Data, now: UInt32) -> LinkUpFrame? {
-        cachedFixes.removeValue(forKey: peerId)
-        if activeSharingPeerId == peerId {
-            return disableSharing(now: now)
-        }
-        return nil
-    }
-
-    // MARK: - Outgoing LOC Frame Production (§5.3, §7.3)
-
-    /// Produces an encrypted 82-byte `LOC` (`0x04`) frame if sharing is active, unexpired, accurate (`<= 25 m`),
-    /// and satisfies the cadence gate (`>= 3 s` since last send, and either moved `>= 2 m` or `>= 10 s` heartbeat).
-    /// Persists the incremented `next_tx_seq[fp_send]` **before** returning the frame.
-    public func produceLocationFrameIfDue(
-        latitude: Double,
-        longitude: Double,
-        accuracyMeters: Double,
+    /// Builds one `LOC` for `peerId` per a `Radar3.senderDecision` result. With `coords`, the position is
+    /// quantized here (SPEC §5.3); without, lat/lon/accuracy are 0 (`FLAG_NOFIX`). Records the send times.
+    public func makeFrame(
+        to peerId: Data,
+        peerXpk: Data,
+        flags: UInt8,
+        coords: (latitude: Double, longitude: Double, accuracyMeters: Double)?,
         now: UInt32
     ) -> LinkUpFrame? {
-        guard let peerId = activeSharingPeerId,
-              let peerXpk = activeSharingPeerXpk,
-              let expiresAt = sharingExpiresAt,
-              now < expiresAt else {
-            return nil
-        }
-
-        guard latitude.isFinite, longitude.isFinite,
-              abs(latitude) <= 90.0, abs(longitude) <= 180.0,
-              accuracyMeters.isFinite,
-              accuracyMeters >= 0.0,
-              accuracyMeters <= Self.maxAcceptableAccuracyMeters else {
-            return nil
-        }
-
-        // Cadence gate: min 3 s interval; < 10 s requires >= 2.0 m movement
-        if let lastSentAt = lastSentTimestamp {
-            let elapsed = now >= lastSentAt ? (now - lastSentAt) : 0
-            if elapsed < Self.minSendIntervalSec {
+        var latE7: Int32 = 0
+        var lonE7: Int32 = 0
+        var accDm: UInt16 = 0
+        if let c = coords {
+            guard c.latitude.isFinite, c.longitude.isFinite, abs(c.latitude) <= 90, abs(c.longitude) <= 180 else {
                 return nil
             }
-            if elapsed < Self.heartbeatIntervalSec,
-               let prevLat = lastSentLat,
-               let prevLon = lastSentLon {
-                let moved = FriendDirectionMath.haversineDistanceMeters(
-                    fromLat: prevLat,
-                    fromLon: prevLon,
-                    toLat: latitude,
-                    toLon: longitude
-                )
-                if moved < Self.minMoveMeters {
-                    return nil
-                }
-            }
+            latE7 = Radar3.quantizeE7(c.latitude)
+            lonE7 = Radar3.quantizeE7(c.longitude)
+            accDm = Radar3.accuracyDm(c.accuracyMeters)
+            guard accDm > 0 else { return nil }
         }
-
-        let latE7 = FriendDirectionMath.quantizeCoordE7(latitude)
-        let lonE7 = FriendDirectionMath.quantizeCoordE7(longitude)
-        let accuracyDm = UInt16(clamping: Int((accuracyMeters * 10.0).rounded()))
-
         guard let frame = buildEncryptedLocFrame(
-            to: peerId,
-            peerXpk: peerXpk,
-            latE7: latE7,
-            lonE7: lonE7,
-            accuracyDm: accuracyDm,
-            locFlags: 0,
-            now: now
+            to: peerId, peerXpk: peerXpk, latE7: latE7, lonE7: lonE7, accuracyDm: accDm, locFlags: flags, now: now
         ) else {
             return nil
         }
-
-        lastSentTimestamp = now
-        lastSentLat = latitude
-        lastSentLon = longitude
+        lastTxAt[peerId] = now
+        if coords != nil { lastCoordsTxAt[peerId] = now }
         return frame
     }
 
-    // MARK: - Incoming LOC Frame Handling (§6.1, §7.3)
+    /// `FLAG_STOP` (toggle OFF / unpair). Clears our send bookkeeping for that friend.
+    public func makeStopFrame(to peerId: Data, peerXpk: Data, now: UInt32) -> LinkUpFrame? {
+        let frame = buildEncryptedLocFrame(
+            to: peerId, peerXpk: peerXpk, latE7: 0, lonE7: 0, accuracyDm: 0, locFlags: LocPlaintext.flagStop, now: now
+        )
+        lastTxAt[peerId] = now
+        lastCoordsTxAt.removeValue(forKey: peerId)
+        return frame
+    }
 
-    /// Validates, authenticates, decrypts, and replay-checks an incoming `LOC` (`0x04`) frame.
+    // MARK: Receiving
+
+    /// Validates, authenticates, decrypts, flag-checks and replay-checks an incoming `LOC` (`0x04`) frame,
+    /// then applies it to the friend's RAM entry (`Radar3.applyReceived`).
     public func handleIncomingLocFrame(
         _ frame: LinkUpFrame,
         senderX25519PublicKey: Data?,
@@ -320,16 +194,19 @@ public final class LocationSharingEngine {
             return .drop(.badAEAD)
         }
 
+        // SPEC v1.3.1: invalid flags / coordinates are dropped WITHOUT advancing last_rx_seq.
+        if plaintext.validationError != nil {
+            return .drop(.invalidFlags)
+        }
+
         // Persisted key-fingerprint monotonic sequence replay protection (§7.3)
         let lastRxSeq = sequenceSnapshot.rxSeqByKeyFp[keyFpHex] ?? 0
         guard plaintext.seq > lastRxSeq else {
             return .drop(.replaySeq)
         }
         sequenceSnapshot.rxSeqByKeyFp[keyFpHex] = plaintext.seq
-        // Batch the persisted rx_seq update: one fsync per 10 s is enough to survive a
-        // restart without turning a 3 s location cadence into a disk-write loop. A
-        // STOP (revocation) always persists immediately, and the first frame after a
-        // launch has no throttle window, so the replay check is anchored right away.
+        // Batch the persisted rx_seq update: one write per 10 s survives a restart without a disk-write loop.
+        // A STOP (revocation) always persists immediately, as does the first frame after launch.
         let mustPersist = lastRxSeqPersistAt == nil
             || plaintext.isStop
             || now >= (lastRxSeqPersistAt ?? 0) &+ 10
@@ -338,70 +215,42 @@ public final class LocationSharingEngine {
             lastRxSeqPersistAt = now
         }
 
-        if plaintext.isStop {
-            cachedFixes.removeValue(forKey: frame.srcId)
-            return .stopped(peerId: frame.srcId)
+        let entry = Radar3.applyReceived(entries[frame.srcId], plaintext, now: now)
+        if entry == Radar3.ReceiverEntry() {
+            entries.removeValue(forKey: frame.srcId)
+        } else {
+            entries[frame.srcId] = entry
         }
-
-        let fix = PeerLocationFix(
-            peerId: frame.srcId,
-            latitude: Double(plaintext.latE7) / 1e7,
-            longitude: Double(plaintext.lonE7) / 1e7,
-            accuracyMeters: Double(plaintext.accuracyDm) / 10.0,
-            capturedAt: frame.createdAt,
-            receivedAt: now
-        )
-        cachedFixes[frame.srcId] = fix
-        return .updated(fix)
+        return .accepted(peerId: frame.srcId, plaintext: plaintext, entry: entry)
     }
 
-    // MARK: - Freshness & Auto-Expiry
+    // MARK: RAM state
 
-    /// Returns the volatile RAM fix and freshness state for `peerId`, auto-purging fixes older than 60 s.
-    public func freshness(
-        for peerId: Data,
-        now: UInt32
-    ) -> (fix: PeerLocationFix?, state: PeerLocationFreshness) {
-        guard let fix = cachedFixes[peerId] else {
-            return (nil, .unknown)
-        }
-        let age = now >= fix.receivedAt ? Int(now - fix.receivedAt) : 0
-        if age > Self.maxAgingAgeSec {
-            cachedFixes.removeValue(forKey: peerId)
-            return (nil, .unknown)
-        }
-        if age <= Self.maxFreshAgeSec {
-            return (fix, .fresh(ageSeconds: age))
-        }
-        return (fix, .aging(ageSeconds: age))
+    public func entry(for peerId: Data) -> Radar3.ReceiverEntry? {
+        entries[peerId]
     }
 
-    /// Purges any cached fixes older than 60 s and auto-stops sharing (emitting `FLAG_STOP`)
-    /// if the 15-minute session cap has expired.
-    @discardableResult
-    public func tickExpiry(now: UInt32) -> LinkUpFrame? {
-        cachedFixes = cachedFixes.filter { _, fix in
-            let age = now >= fix.receivedAt ? Int(now - fix.receivedAt) : 0
-            return age <= Self.maxAgingAgeSec
+    /// Drops expired fixes and finished request windows (RAM hygiene; `Radar3.cachedFix` already ignores them).
+    public func pruneExpired(now: UInt32) {
+        entries = entries.filter { _, e in
+            Radar3.cachedFix(e, now: now) != nil || Radar3.answersRequest(e, now: now)
         }
-        if let expiresAt = sharingExpiresAt, now >= expiresAt {
-            return disableSharing(now: now)
-        }
-        return nil
+    }
+
+    /// Friend removed: forget everything about them (RAM only; seq counters stay with the key fingerprint).
+    public func forgetPeer(_ peerId: Data) {
+        entries.removeValue(forKey: peerId)
+        lastTxAt.removeValue(forKey: peerId)
+        lastCoordsTxAt.removeValue(forKey: peerId)
+    }
+
+    public func clearAllReceived() {
+        entries.removeAll()
     }
 
     // MARK: - Private Helpers
 
-    private func clearSharingState() {
-        activeSharingPeerId = nil
-        activeSharingPeerXpk = nil
-        sharingExpiresAt = nil
-        lastSentTimestamp = nil
-        lastSentLat = nil
-        lastSentLon = nil
-    }
-
-    private func buildEncryptedLocFrame(
+    func buildEncryptedLocFrame(
         to peerId: Data,
         peerXpk: Data,
         latE7: Int32,
@@ -434,7 +283,7 @@ public final class LocationSharingEngine {
             maxHops: 0,
             msgId: msgId,
             createdAt: now,
-            ttlSec: Self.defaultTtlSec,
+            ttlSec: Radar3.ttlSec,
             srcId: ownId,
             dstId: peerId,
             hopTrace: [],
@@ -463,7 +312,7 @@ public final class LocationSharingEngine {
             maxHops: 0,
             msgId: msgId,
             createdAt: now,
-            ttlSec: Self.defaultTtlSec,
+            ttlSec: Radar3.ttlSec,
             srcId: ownId,
             dstId: peerId,
             hopTrace: [],
@@ -473,7 +322,7 @@ public final class LocationSharingEngine {
     }
 
     private func persistSequenceSnapshot() {
-        guard let url = sequenceStorageURL else {
+        guard sequenceStorageURL != nil || sequenceKeychainService != nil else {
             return
         }
         let data: Data
@@ -481,7 +330,16 @@ public final class LocationSharingEngine {
             data = try JSONEncoder().encode(sequenceSnapshot)
         } catch {
             // Never include coordinates or sequence values in the log line.
-            NSLog("LOW1 LOC sequence snapshot encode failed: %@", String(describing: error))
+            NSLog("RADAR3 LOC sequence snapshot encode failed: %@", String(describing: error))
+            return
+        }
+        if let service = sequenceKeychainService {
+            let status = DeviceKeyStore.writeKeychainData(data, service: service, account: Self.sequenceKeychainAccount)
+            if status != errSecSuccess {
+                NSLog("RADAR3 LOC sequence snapshot keychain write failed (status=%d)", Int(status))
+            }
+        }
+        guard let url = sequenceStorageURL else {
             return
         }
         let dir = url.deletingLastPathComponent()
@@ -489,7 +347,7 @@ public final class LocationSharingEngine {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
         } catch {
-            NSLog("LOW1 LOC sequence snapshot persist failed: %@", String(describing: error))
+            NSLog("RADAR3 LOC sequence snapshot persist failed: %@", String(describing: error))
         }
     }
 

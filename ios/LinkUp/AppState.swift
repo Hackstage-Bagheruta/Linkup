@@ -41,6 +41,11 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
         manager.stopUpdatingLocation()
     }
 
+    /// RADAR-3 §3.1: proximity sharing in the background only with an existing "Always" grant (never requested).
+    var hasAlwaysAuthorization: Bool {
+        manager.authorizationStatus == .authorizedAlways
+    }
+
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         if let last = locations.last { onLocationUpdate?(last) }
     }
@@ -193,6 +198,19 @@ final class AppState: ObservableObject {
     @Published var shareCrowdData: Bool {
         didSet { userDefaults.set(shareCrowdData, forKey: DefaultsKey.shareCrowdData) }
     }
+    /// RADAR-3 (docs/spec/RADAR-3.md §3): "Share my position with friends nearby". Default OFF until accepted.
+    /// Turning it OFF sends one encrypted FLAG_STOP to nearby friends that recently got our position.
+    @Published var shareLocationNearby: Bool {
+        didSet {
+            userDefaults.set(shareLocationNearby, forKey: DefaultsKey.shareLocationNearby)
+            if oldValue && !shareLocationNearby { sendRadar3Stops() }
+            if !oldValue && shareLocationNearby { radar3Tick() }
+        }
+    }
+    /// RADAR-3 §3: one-time prompt the first time the radar opens with sharing OFF and a keyed friend.
+    @Published private(set) var radar3SharePromptPending = false
+    /// RADAR-3: the radar screen is on screen (set by `RadarView`).
+    @Published private(set) var isRadarVisible = false
     /// HEAT-2: heatmap layer on the map (on/off button), on by default.
     @Published var showsHeatmapLayer: Bool {
         didSet { userDefaults.set(showsHeatmapLayer, forKey: DefaultsKey.showsHeatmapLayer) }
@@ -230,6 +248,8 @@ final class AppState: ObservableObject {
     let eventLogger: EventLogger
     let keyStore: OrganizerKeyStore
     let pairingEngine: PairingEngine
+    /// RADAR-3: LOC 0x04 crypto, seq counters and the RAM-only per-friend radar state.
+    let locationSharing: LocationSharingEngine
     let relayEngine: RelayEngine
     let bleManager: LinkUpBLEManager
     let stageStore: SharedStageStore
@@ -243,6 +263,12 @@ final class AppState: ObservableObject {
     private var crowdRefreshTimer: Timer?
     /// TE-1 / LOG-v1 relay counters: `relay_stats` every 60 s while the transport runs.
     private var relayStatsTimer: Timer?
+    /// RADAR-3: 1 s policy tick (cheap; sending is rate-limited per friend by `Radar3.senderDecision`).
+    private var radar3Timer: Timer?
+    /// RADAR-3 §7 LOG-v1 counters (cumulative, in `relay_stats`; never coordinates).
+    private(set) var radar3LocTx = 0
+    private(set) var radar3LocRx = 0
+    private(set) var radar3LocDrop = 0
     static let relayStatsIntervalSec: TimeInterval = 60
     private var lastCrowdTick: Date?
     private var lastCrowdWidgetReload: Date = .distantPast
@@ -318,6 +344,8 @@ final class AppState: ObservableObject {
         static let promptedIssueReportIds = "linkup.promptedIssueReportIds.v1"
         static let shareCrowdData = "linkup.shareCrowdData.v1"
         static let showsHeatmapLayer = "linkup.showsHeatmapLayer.v1"
+        static let shareLocationNearby = "linkup.radar3.shareNearby.v1"
+        static let radar3PromptSeen = "linkup.radar3.promptSeen.v1"
     }
 
     init(
@@ -367,6 +395,7 @@ final class AppState: ObservableObject {
         self.notificationStepDone = userDefaults.bool(forKey: DefaultsKey.notificationStepDone)
         self.hideMessagePreviews = userDefaults.bool(forKey: DefaultsKey.hideMessagePreviews)
         self.shareCrowdData = userDefaults.bool(forKey: DefaultsKey.shareCrowdData)
+        self.shareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
         self.showsHeatmapLayer = userDefaults.object(forKey: DefaultsKey.showsHeatmapLayer) as? Bool ?? true
         self.heatZones = heatZones ?? HeatZonesDocument.loadBundled()
         self.heatmapSync = heatmapSyncService
@@ -403,13 +432,17 @@ final class AppState: ObservableObject {
         }
 
         let resolvedDeviceKeys: DeviceKeyStore
+        let keysInKeychain: Bool
         if let deviceKeyStore {
             resolvedDeviceKeys = deviceKeyStore
+            keysInKeychain = false
         } else if userDefaults === UserDefaults.standard
             && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
             resolvedDeviceKeys = DeviceKeyStore.loadOrCreateFromKeychain()
+            keysInKeychain = true
         } else {
             resolvedDeviceKeys = DeviceKeyStore()
+            keysInKeychain = false
         }
 
         let resolvedConsumedTokensURL: URL?
@@ -429,6 +462,11 @@ final class AppState: ObservableObject {
             initialNow: UInt32(nowSec)
         )
         self.pairingEngine = pairing
+        self.locationSharing = LocationSharingEngine(
+            ownId: storedUserId,
+            deviceKeys: resolvedDeviceKeys,
+            sequenceKeychainService: keysInKeychain ? DeviceKeyStore.keychainService : nil
+        )
 
         let relay = RelayEngine(
             ownUserId: storedUserId,
@@ -653,6 +691,7 @@ final class AppState: ObservableObject {
         refreshAnnouncementNotificationStatus()
         startCrowdRefresh()
         startRelayStats()
+        startRadar3Timer()
     }
 
     func stop() {
@@ -666,6 +705,8 @@ final class AppState: ObservableObject {
         crowdRefreshTimer = nil
         relayStatsTimer?.invalidate()
         relayStatsTimer = nil
+        radar3Timer?.invalidate()
+        radar3Timer = nil
         lastCrowdTick = nil
     }
 
@@ -742,6 +783,150 @@ final class AppState: ObservableObject {
 
     func directionSource(for peer: RadarPeer) -> RadarDirectionSource {
         radarDirectionSources[peer.userId] ?? .rssiOnly(distanceMeters: peer.estimatedMeters)
+    }
+
+    // MARK: - RADAR-3 Friend GPS on the radar (docs/spec/RADAR-3.md; never on the map)
+
+    /// Called by `RadarView` on appear / disappear.
+    func setRadarVisible(_ visible: Bool) {
+        guard isRadarVisible != visible else { return }
+        isRadarVisible = visible
+        if visible {
+            if !shareLocationNearby,
+               !userDefaults.bool(forKey: DefaultsKey.radar3PromptSeen),
+               pairedFriends.contains(where: { $0.x25519PublicKey != nil }) {
+                radar3SharePromptPending = true
+            }
+            radar3Tick()
+        }
+    }
+
+    /// One-time prompt answer: [Share] turns sharing ON; [Not now] is remembered either way.
+    func answerRadar3SharePrompt(share: Bool) {
+        userDefaults.set(true, forKey: DefaultsKey.radar3PromptSeen)
+        radar3SharePromptPending = false
+        if share { shareLocationNearby = true }
+    }
+
+    private func startRadar3Timer() {
+        radar3Timer?.invalidate()
+        radar3Timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.radar3Tick()
+            }
+        }
+    }
+
+    /// Seconds since the friend's last BLE sighting, or nil when it is not in the discovered list.
+    func radar3SeenAgo(_ friendId: Data, now: Date) -> Double? {
+        discoveredPeers.first(where: { $0.userId == friendId }).map { max(0, now.timeIntervalSince($0.lastSeen)) }
+    }
+
+    private func radar3OwnPosition(now: Date) -> Radar3.OwnPosition? {
+        guard let location = lastLocation, location.horizontalAccuracy > 0 else { return nil }
+        return Radar3.OwnPosition(
+            latitude: location.coordinate.latitude,
+            longitude: location.coordinate.longitude,
+            accuracyMeters: location.horizontalAccuracy,
+            ageSec: now.timeIntervalSince(location.timestamp)
+        )
+    }
+
+    /// Runs `Radar3.senderDecision` for every keyed friend, sends what is due, and refreshes the radar sources.
+    func radar3Tick(now: Date = Date()) {
+        let ts = UInt32(now.timeIntervalSince1970)
+        locationSharing.pruneExpired(now: ts)
+        let foreground = isInForeground
+        let own = radar3OwnPosition(now: now)
+        for friend in pairedFriends {
+            guard let xpk = friend.x25519PublicKey else { continue }
+            let input = Radar3.SenderInput(
+                now: ts,
+                sharingEnabled: shareLocationNearby,
+                radarOpen: isRadarVisible && foreground,
+                appForeground: foreground,
+                backgroundLocation: headingMonitor.hasAlwaysAuthorization,
+                friendHasKey: true,
+                friendSeenAgo: radar3SeenAgo(friend.id, now: now),
+                lastTxAt: locationSharing.lastTxAt[friend.id],
+                reqUntil: locationSharing.entry(for: friend.id)?.reqUntil,
+                ownFix: own.map { Radar3.OwnFixState(ageSec: $0.ageSec, accuracyMeters: $0.accuracyMeters) }
+            )
+            guard case let .send(flags, coords, _) = Radar3.senderDecision(input) else { continue }
+            let position = coords ? own.map { (latitude: $0.latitude, longitude: $0.longitude, accuracyMeters: $0.accuracyMeters) } : nil
+            guard let frame = locationSharing.makeFrame(to: friend.id, peerXpk: xpk, flags: flags, coords: position, now: ts) else {
+                continue
+            }
+            originateLoc(frame)
+        }
+        refreshRadar3Sources(now: now)
+    }
+
+    private func originateLoc(_ frame: LinkUpFrame) {
+        relayEngine.removeQueuedOwnLoc(to: frame.dstId)
+        relayEngine.originate(frame, now: UInt64(frame.createdAt))
+        bleManager.notifyNewEligibleFrame(for: frame.dstId)
+        radar3LocTx += 1
+    }
+
+    private func sendRadar3Stops(now: Date = Date()) {
+        let ts = UInt32(now.timeIntervalSince1970)
+        let candidates = pairedFriends.compactMap { f -> Radar3.StopCandidate? in
+            guard f.x25519PublicKey != nil else { return nil }
+            return Radar3.StopCandidate(
+                id: f.id,
+                hasKey: true,
+                seenAgo: radar3SeenAgo(f.id, now: now),
+                lastCoordsTxAt: locationSharing.lastCoordsTxAt[f.id]
+            )
+        }
+        for id in Radar3.stopTargets(now: ts, friends: candidates) {
+            guard let xpk = pairedFriends.first(where: { $0.id == id })?.x25519PublicKey,
+                  let stop = locationSharing.makeStopFrame(to: id, peerXpk: xpk, now: ts) else { continue }
+            originateLoc(stop)
+        }
+    }
+
+    private func handleIncomingLoc(_ frame: LinkUpFrame, now: UInt64?) {
+        let ts = now.map { UInt32(truncatingIfNeeded: $0) } ?? UInt32(Date().timeIntervalSince1970)
+        let xpk = pairedFriends.first(where: { $0.id == frame.srcId })?.x25519PublicKey
+        switch locationSharing.handleIncomingLocFrame(frame, senderX25519PublicKey: xpk, now: ts) {
+        case let .accepted(_, plaintext, _):
+            radar3LocRx += 1
+            if plaintext.isRequest {
+                radar3Tick() // answer at the fast rate right away
+            } else {
+                refreshRadar3Sources(now: Date())
+            }
+        case let .drop(reason):
+            radar3LocDrop += 1
+            // Metadata only (msg_id / src / reason); the payload and coordinates are never logged.
+            eventLogger.logDrop(reason: "loc_\(reason.rawValue)", frame: frame, peerId: frame.srcId)
+        }
+    }
+
+    /// Feeds `radarDirectionSources` from the RAM fixes: `.gps` while both fixes are valid (§6), never the map.
+    /// A UWB source (RADAR-2) is left untouched.
+    func refreshRadar3Sources(now: Date = Date()) {
+        let ts = UInt32(now.timeIntervalSince1970)
+        let own = radar3OwnPosition(now: now)
+        for friend in pairedFriends where friend.x25519PublicKey != nil {
+            let current = radarDirectionSources[friend.id]
+            if case .uwb = current { continue }
+            let selection = Radar3.selectSource(
+                now: ts,
+                uwb: nil,
+                own: own,
+                entry: locationSharing.entry(for: friend.id),
+                netFix: nil,
+                rssiDistanceMeters: nil
+            )
+            if selection.kind == .gps {
+                if current != selection.source { radarDirectionSources[friend.id] = selection.source }
+            } else if case .gps = current {
+                radarDirectionSources.removeValue(forKey: friend.id)
+            }
+        }
     }
 
     // MARK: - Callbacks Wiring
@@ -995,10 +1180,15 @@ final class AppState: ObservableObject {
 
     /// Writes one LOG-v1 `relay_stats` record (cumulative counters, TE-0 addendum).
     func logRelayStats() {
+        let radar3: [String: LogDetailValue] = [
+            "loc_tx": .int(radar3LocTx),
+            "loc_rx": .int(radar3LocRx),
+            "loc_drop": .int(radar3LocDrop),
+        ]
         eventLogger.logRelayStats(Self.relayStatsDetail(
             engine: relayEngine.statsSnapshot(),
             transport: bleManager.relayTransportCountersSnapshot()
-        ))
+        ).merging(radar3) { current, _ in current })
     }
 
     static func relayStatsDetail(engine: RelayEngineStats, transport: RelayTransportCounters) -> [String: LogDetailValue] {
@@ -1261,8 +1451,7 @@ final class AppState: ObservableObject {
             }
 
         case .loc:
-            // Handled by LOW-1 (live encrypted location display).
-            break
+            handleIncomingLoc(frame, now: now)
 
         case .friendReq:
             let existingKeys: (ik: Data?, xpk: Data?)? = pairedFriends
@@ -1422,6 +1611,7 @@ final class AppState: ObservableObject {
     func handleLocationFix(_ location: CLLocation, now: Date = Date()) {
         lastLocation = location
         refreshIssueReports(now: now)
+        refreshRadar3Sources(now: now)
     }
 
     func issueReportAvailability(now: Date) -> IssueReportAvailability {
@@ -1773,6 +1963,13 @@ final class AppState: ObservableObject {
     @discardableResult
     func removeFriend(_ friendId: Data, deleteMessages: Bool) -> Bool {
         guard let index = pairedFriends.firstIndex(where: { $0.id == friendId }) else { return false }
+        // RADAR-3 §3: unpairing sends FLAG_STOP if the friend recently got our position, then forgets them.
+        if let xpk = pairedFriends[index].x25519PublicKey, locationSharing.lastCoordsTxAt[friendId] != nil {
+            let ts = UInt32(Date().timeIntervalSince1970)
+            if let stop = locationSharing.makeStopFrame(to: friendId, peerXpk: xpk, now: ts) { originateLoc(stop) }
+        }
+        locationSharing.forgetPeer(friendId)
+        radarDirectionSources.removeValue(forKey: friendId)
         pairedFriends.remove(at: index)
         savePairedFriends()
         peerHopTraces.removeValue(forKey: friendId)
