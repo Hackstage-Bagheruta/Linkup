@@ -1,6 +1,7 @@
 package org.linkup.app.ui
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -25,11 +26,14 @@ class RadarCanvasView(context: Context) : View(context) {
     private var pairedPeers: List<PeerSnapshot> = emptyList()
     private var selectedPeerIdx: Int = 0
 
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0B1020") }
+    private val density = resources.displayMetrics.density
+    private val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private val accent = Color.parseColor(if (night) "#0A84FF" else "#007AFF")
+    private val labelColor = Color.parseColor(if (night) "#EBEBF5" else "#3C3C43")
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 2f
-        color = Color.parseColor("#243454")
+        strokeWidth = density
+        color = (accent and 0xFFFFFF) or 0x48000000
     }
     private val conePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -40,20 +44,20 @@ class RadarCanvasView(context: Context) : View(context) {
         color = Color.argb(80, 34, 197, 94)
     }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#94A3B8")
-        textSize = 26f
+        color = labelColor
+        textSize = 9f * density
         textAlign = Paint.Align.CENTER
     }
     private val blipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
     private val blipTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 28f
+        color = labelColor
+        textSize = 11f * density
         textAlign = Paint.Align.CENTER
     }
     private val selfPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#38BDF8")
+        color = accent
         style = Paint.Style.FILL
     }
     private val oval = RectF()
@@ -67,8 +71,8 @@ class RadarCanvasView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        val size = if (w > 0) min(w, 720) else 560
-        setMeasuredDimension(w, size)
+        val size = min(w, (300 * density).toInt())
+        setMeasuredDimension(w, resolveSize(size, heightMeasureSpec))
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -77,10 +81,8 @@ class RadarCanvasView(context: Context) : View(context) {
         val h = height.toFloat()
         val cx = w / 2f
         val cy = h / 2f
-        val maxR = min(cx, cy) - 44f
+        val maxR = min(cx, cy) - 21f * density
         if (maxR <= 20f) return
-
-        canvas.drawRect(0f, 0f, w, h, bgPaint)
 
         // Evaluate compass gate for primary paired friend (if any)
         val primary = pairedPeers.getOrNull(selectedPeerIdx)
@@ -103,7 +105,7 @@ class RadarCanvasView(context: Context) : View(context) {
         for ((frac, tag) in rings) {
             val r = maxR * frac
             canvas.drawCircle(cx, cy, r, ringPaint)
-            canvas.drawText(tag, cx, cy - r + 26f, labelPaint)
+            canvas.drawText(tag, cx, cy - r + 11f * density, labelPaint)
         }
 
         // Crosshairs
@@ -111,7 +113,7 @@ class RadarCanvasView(context: Context) : View(context) {
         canvas.drawLine(cx, cy - maxR, cx, cy + maxR, ringPaint)
 
         // Center self dot
-        canvas.drawCircle(cx, cy, 10f, selfPaint)
+        canvas.drawCircle(cx, cy, 6f * density, selfPaint)
 
         // Plot paired friend blips using Kalman-filtered distance & relative compass angle
         for (peer in pairedPeers) {
@@ -132,17 +134,17 @@ class RadarCanvasView(context: Context) : View(context) {
                 peer.proximity == ProximityBucket.IMMEDIATE -> Color.parseColor("#F59E0B")
                 else -> Color.parseColor("#38BDF8")
             }
-            canvas.drawCircle(px, py, 14f, blipPaint)
+            canvas.drawCircle(px, py, 5.5f * density, blipPaint)
             val distLabel = "%.1fm %s".format(peer.distanceM, peer.proximity.name)
-            canvas.drawText("${peer.displayName} ($distLabel)", px, py - 20f, blipTextPaint)
+            canvas.drawText("${peer.displayName} ($distLabel)", px, py - 8f * density, blipTextPaint)
         }
 
         // Top heading / cone status pill
         val gateText = when {
-            primary == null -> "HDG ${headingDeg.toInt()}\u00B0 · Pair a friend to track"
+            primary == null -> "${headingDeg.toInt()}\u00B0"
             gateEval?.inGate == true -> "HDG ${headingDeg.toInt()}\u00B0 · IN CONE (${primary.displayName} ${"%.1f".format(primary.distanceM)}m)"
             else -> "HDG ${headingDeg.toInt()}\u00B0 · Turn ${"%.0f".format(gateEval?.signedErrorDeg ?: 0.0)}\u00B0 toward ${primary.displayName}"
         }
-        canvas.drawText(gateText, cx, h - 14f, blipTextPaint)
+        canvas.drawText(gateText, cx, h - 7f * density, blipTextPaint)
     }
 }
