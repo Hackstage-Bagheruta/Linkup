@@ -319,16 +319,9 @@ class LinkUpBleService : Service() {
         val loc = lastLocation
         val estimate = crowdPeopleEstimate()
         val level = localCrowdLevel
-        val zones = runCatching {
-            val array = org.json.JSONObject(assets.open("map/heat_zones.json").bufferedReader().use { it.readText() }).getJSONArray("zones")
-            (0 until array.length()).map { i ->
-                val polygon = array.getJSONObject(i).getJSONArray("polygon")
-                (0 until polygon.length()).map { r ->
-                    val ring = polygon.getJSONArray(r)
-                    (0 until ring.length()).map { p -> ring.getJSONArray(p).let { it.getDouble(0) to it.getDouble(1) } }
-                }
-            }
-        }.getOrNull()
+        // AUDIT-7: the asset is immutable, so HeatZonesAsset parses it once per process instead of on
+        // every heatmap sync tick.
+        val zones = org.linkup.app.map.HeatZonesAsset.polygons(this)
         val zone = if (loc != null && loc.hasAccuracy() && zones != null) {
             org.linkup.app.protocol.HeatZoneGeometry.attribute(zones, loc.longitude, loc.latitude, loc.accuracy.toDouble(), loc.time / 1000.0, now.toDouble())
         } else null
@@ -1286,15 +1279,6 @@ class LinkUpBleService : Service() {
         return cancelled
     }
 
-    fun pairFriendHex(userIdHex: String, name: String): String {
-        val uid = runCatching { Bytes8.fromHex(userIdHex.trim().lowercase(Locale.US)) }.getOrNull()
-            ?: return "Invalid 16-char hex user_id"
-        if (!uid.isValidUserId()) return "Reserved user_id rejected"
-        peerRegistry.pairFriend(uid, name.trim().ifBlank { uid.shortHex() })
-        appendLog("Paired friend (${uid.shortHex()})")
-        notifyUi()
-        return "Paired ${uid.shortHex()}"
-    }
 
     fun sendMessage(dstUserId: Bytes8, text: String): LinkUpFrame {
         val frame = relayEngine.originateMessage(dstUserId = dstUserId, text = text, needsReceipt = true)
@@ -1783,7 +1767,6 @@ class LinkUpBleService : Service() {
         }
     }
 
-    fun getMessagesSnapshot(): List<DeliveredMessageItem> = conversationStore.snapshot()
 
     /** Paired friends sorted by latest sent/received message timestamp descending (iOS parity). */
     fun getSortedPairedFriends(): List<PairedFriendRecord> {
@@ -1808,9 +1791,6 @@ class LinkUpBleService : Service() {
     fun getMessagesForPeer(peerUserId: Bytes8, friendName: String): List<DeliveredMessageItem> =
         conversationStore.messagesForPeer(peerUserId, friendName)
 
-    fun getBroadcastsSnapshot(): List<DeliveredBroadcastItem> = synchronized(messagesLock) {
-        deliveredBroadcasts.toList()
-    }
 
     /** Verified organizer announcements (`BcastKind.ALERT`), newest first (LOW-5). */
     fun getAnnouncementsSnapshot(): List<DeliveredBroadcastItem> = synchronized(messagesLock) {
@@ -2103,7 +2083,6 @@ class LinkUpBleService : Service() {
         private const val CHANNEL_MESSAGES = "linkup_messages"
         private const val CHANNEL_ORGANIZER = "linkup_organizer_alerts"
         private const val NOTIFICATION_ID_FOREGROUND = 1001
-        const val EXTRA_OPEN_CHAT_PEER_HEX = "org.linkup.app.OPEN_CHAT_PEER_HEX"
 
         /** Pure, unit-testable FGS type decision (RADAR-3 §3.1). */
         internal fun resolveForegroundServiceTypes(
