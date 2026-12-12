@@ -1,11 +1,13 @@
 # Deploying the LinkUp uplink backend (operator summary)
 
-Contract: [`docs/ops/UPLINK-API.md`](UPLINK-API.md) **v1** (frozen, approved 2026-12-13 by the human lead).
-Canonical host: **`https://linkup.zuik.us.to`**. `uplink.zuik.us.to` is retired (`NXDOMAIN`).
+Contract: [`docs/ops/UPLINK-API.md`](UPLINK-API.md) **v1.1** (frozen v1 approved 2026-12-13 by the human lead;
+v1.1 reconciles it with the hardened server, no wire change).
+Canonical host: **`https://linkup.zuik.us.to`**. `uplink.zuik.us.to` is retired (resolves to no address).
 
-This page is the short summary for a human operator. The procedure itself is
-**`deploy/uplink/RUNBOOK.md`** (deployment deliverable — it lands with the deployment change, not with this
-docs-only one); if that file is not in your checkout, take the deployed revision's copy.
+This page is the short summary for a human operator. The procedure itself — preflight, secrets, TLS, nginx,
+verification, day-2, rollback — is **`deploy/uplink/RUNBOOK.md`** (§0–§9), shipped with the deployment kit
+(`deploy/uplink/install.sh`, `linkup-uplink.conf`, `cloudflare-ips.conf`, `linkup-uplink.service`,
+`linkup-uplink.env.example`).
 
 ## What gets deployed
 
@@ -13,11 +15,21 @@ docs-only one); if that file is not in your checkout, take the deployed revision
 `linkup.zuik.us.to`, with:
 
 - Full (strict) origin TLS for `linkup.zuik.us.to` and a reverse-proxy route to the Node process;
-- `HEAT_SIGNING_SEED_HEX` and `HEAT_ORGANIZER_TOKEN` injected from an external secret store (never committed);
-- `HEAT_SIGNING_KEY_ID` matching the public key provisioned in `ios/LinkUp/Resources/org_keys.json` and
-  `android/app/src/main/assets/org_keys.json` (both are `[]` today — the server refuses to start without a
-  matching `key_id`, so `/heatmap` cannot be verified until this is done);
-- a listening host/port that is reachable only through the vhost (`HEAT_HOST`/`HEAT_PORT`, default `127.0.0.1:8787`).
+- `HEAT_SIGNING_SEED_HEX` and `HEAT_ORGANIZER_TOKEN` from `/etc/linkup-uplink/uplink.env` (root:root `0600`,
+  outside the repo; `install.sh` refuses to run if it is missing, still holds `REPLACE_WITH…`, or is
+  group/other-readable);
+- `HEAT_SIGNING_KEY_ID` matching the public key in `org_keys.json`. Both app copies are `[]` today, so `install.sh`
+  derives the public key from `HEAT_SIGNING_SEED_HEX` and writes `/opt/linkup-uplink/ios/LinkUp/Resources/org_keys.json`
+  — the app builds must then trust that `key_id` or they drop every `/heatmap` frame (contract §13.3);
+- a listening host/port reachable only through the vhost (`HEAT_HOST`/`HEAT_PORT`, default `127.0.0.1:8787`);
+- `CF-Connecting-IP: $remote_addr` set by the vhost **from a real-IP module restricted to Cloudflare ranges**
+  (`cloudflare-ips.conf`), with client `X-Forwarded-For`/`X-Real-IP` stripped — otherwise the `/loc` rate limit
+  and the IP-prefix Sybil rules collapse onto the proxy address (contract §13.5). `HEAT_TRUSTED_PROXIES` stays at
+  the proxy hop (`127.0.0.1,::1`), never `*`;
+- edge pacing in nginx in front of the origin limits: `/loc/` `120r/m burst=60`, `/health|/heatmap|/crowd`
+  `60r/m burst=30`, and `access_log off` on `/loc/` (the mailbox id is in the path).
+- `POST /organizer` is **not** published through the vhost (`return 404`); overrides go through the SSH tunnel in
+  `RUNBOOK.md` §5.
 
 ## Where the install happens — and where it does not
 
@@ -30,10 +42,11 @@ workstation; the artifacts and the runbook are the deliverable, and a human runs
 
 ```bash
 curl -sS -o /dev/null -w '%{http_code}\n' https://linkup.zuik.us.to/health      # expect 200
-curl -sS https://linkup.zuik.us.to/health                                       # {"ok":true,"zone_count":32,"key_id":1,"reemit_sec":90}
+curl -sS https://linkup.zuik.us.to/health   # {"ok":true,"service":"linkup-uplink","zone_count":32,"key_id":1,"reemit_sec":90}
+curl -sS -o /dev/null -w '%{http_code}\n' https://linkup.zuik.us.to/           # expect 200 (static organizer desk)
 curl -sS -o /dev/null -w '%{http_code}\n' https://linkup.zuik.us.to/heatmap     # expect 200
 curl -sS -o /dev/null -w '%{http_code}\n' https://linkup.zuik.us.to/api/health  # expect 404 (never an endpoint)
-curl -sS -o /dev/null -w '%{http_code}\n' https://linkup.zuik.us.to/organizer   # expect 404/405 for GET; POST needs the bearer token
+curl -sS -o /dev/null -w '%{http_code}\n' https://linkup.zuik.us.to/organizer   # expect 404 (not published by the vhost)
 ```
 
 Also confirmed at install time:
