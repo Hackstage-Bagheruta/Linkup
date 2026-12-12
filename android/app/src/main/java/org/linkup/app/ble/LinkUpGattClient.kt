@@ -23,6 +23,7 @@ import org.linkup.app.protocol.ChunkCodec
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.QueuedFrame
 import org.linkup.app.protocol.RelayEngine
+import org.linkup.app.signal.AdvertClassifier
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -86,15 +87,27 @@ class LinkUpGattClient(
      * Never opens GATT connections to non-LinkUp devices.
      */
     private val ambientScanCallback = object : ScanCallback() {
-        override fun onScanResult(callbackType: Int, result: ScanResult) {
+        private fun handleAmbient(result: ScanResult) {
             val addr = result.device?.address ?: return
+            val record = result.scanRecord
+            if (record != null) {
+                val applePayload = record.getManufacturerSpecificData(AdvertClassifier.APPLE_COMPANY_ID)
+                val svcUuids = record.serviceUuids?.map { it.uuid } ?: emptyList()
+                val svcDataUuids = record.serviceData?.keys?.map { it.uuid } ?: emptyList()
+                if (AdvertClassifier.isInfrastructureBeacon(applePayload, svcUuids, svcDataUuids)) {
+                    return
+                }
+            }
             onAmbientBleSeen(addr, result.rssi)
+        }
+
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            handleAmbient(result)
         }
 
         override fun onBatchScanResults(results: MutableList<ScanResult>) {
             for (r in results) {
-                val addr = r.device?.address ?: continue
-                onAmbientBleSeen(addr, r.rssi)
+                handleAmbient(r)
             }
         }
 
