@@ -32,6 +32,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -45,6 +47,7 @@ import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpUiListener
 import org.linkup.app.ble.FirstRunSequencer
 import org.linkup.app.ble.FirstRunStep
+import org.linkup.app.ble.LocalIdentityStore
 import org.linkup.app.ble.MessageDeliveryStatus
 import org.linkup.app.ble.MessageStatusMachine
 import org.linkup.app.ble.NotificationPolicy
@@ -56,6 +59,8 @@ import org.linkup.app.map.MapPalette
 import org.linkup.app.map.MapV1Feature
 import org.linkup.app.map.MeetMapPreviewView
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.UsernameValidationResult
+import org.linkup.app.protocol.UsernameValidator
 import org.linkup.app.signal.FusedCrowdLevel
 import org.linkup.app.ui.AnnouncementsNavController
 import org.linkup.app.ui.CompassSensorTracker
@@ -89,6 +94,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var currentHeadingDeg = 0.0
     private var notificationsAskedOnce = false
     private var notifExplainerShowing = false
+    private var usernameOnboardingShowing = false
     private var bluetoothRequestedThisSession = false
     private var lastQrUriRendered: String? = null
     private var lastQrStatus: String = ""
@@ -166,6 +172,11 @@ class MainActivity : Activity(), LinkUpUiListener {
     private val conversationNav = ConversationNavController()
 
     // Dedicated full-page conversation screen (P1 2a70c643 — never a modal/popup)
+    private lateinit var usernameOnboardingView: LinearLayout
+    private lateinit var onboardingNameInput: EditText
+    private lateinit var onboardingErrorView: TextView
+    private lateinit var onboardingByteCounterView: TextView
+    private lateinit var onboardingContinueBtn: Button
     private lateinit var topHeaderView: LinearLayout
     private lateinit var bottomNavWrapper: LinearLayout
     private lateinit var conversationPageView: LinearLayout
@@ -365,6 +376,10 @@ class MainActivity : Activity(), LinkUpUiListener {
     @Suppress("DEPRECATION")
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (usernameOnboardingShowing) {
+            finish()
+            return
+        }
         if (announcementsNav.isOpen()) {
             closeAnnouncementsPage()
             return
@@ -409,9 +424,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             .apply()
     }
 
-    /** Until LOW-8 (username onboarding) lands on main, USERNAME counts as done once a display name is stored. */
+    /** LOW-8: username counts as chosen once the user picked a name (or migrated from a real saved name). */
     private fun hasStoredUsername(): Boolean =
-        !getSharedPreferences("linkup_identity", Context.MODE_PRIVATE).getString("display_name", null).isNullOrBlank()
+        !LocalIdentityStore(this).needsUsernameOnboarding()
 
     private fun areAppNotificationsEnabled(): Boolean =
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
@@ -421,7 +436,7 @@ class MainActivity : Activity(), LinkUpUiListener {
      * Each step starts only after the previous one finished, so prompts never overlap.
      */
     private fun advanceFirstRun() {
-        if (notifExplainerShowing) return
+        if (notifExplainerShowing || usernameOnboardingShowing) return
         val step = FirstRunSequencer.nextStep(
             hasUsername = hasStoredUsername(),
             sdkInt = Build.VERSION.SDK_INT,
@@ -431,7 +446,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             bluetoothRequestedThisSession = bluetoothRequestedThisSession,
         )
         when (step) {
-            FirstRunStep.USERNAME -> Unit // username onboarding (LOW-8) calls advanceFirstRun() after save
+            FirstRunStep.USERNAME -> showUsernameOnboarding()
             FirstRunStep.NOTIFICATIONS -> showFirstLaunchNotificationExplainer()
             FirstRunStep.BLUETOOTH -> {
                 bluetoothRequestedThisSession = true
@@ -439,6 +454,191 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             FirstRunStep.DONE -> Unit
         }
+    }
+
+    private fun showUsernameOnboarding() {
+        if (usernameOnboardingShowing) return
+        usernameOnboardingShowing = true
+        onboardingNameInput.setText("")
+        onboardingErrorView.visibility = View.GONE
+        updateUsernameOnboardingState("")
+        syncFullPageVisibility()
+        onboardingNameInput.post {
+            onboardingNameInput.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(onboardingNameInput, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun updateUsernameOnboardingState(raw: String, explicitError: String? = null) {
+        val bytes = UsernameValidator.byteCount(raw)
+        val validation = UsernameValidator.validate(raw)
+        val valid = validation is UsernameValidationResult.Valid
+        onboardingContinueBtn.isEnabled = valid
+        onboardingContinueBtn.background = LinkUpTheme.pill(
+            this,
+            if (valid) accent else withAlpha(accent, 0.35f),
+        )
+        onboardingContinueBtn.setTextColor(if (valid) LinkUpTheme.onAccent else withAlpha(textColor, 0.55f))
+
+        if (DeveloperTools.IS_AVAILABLE) {
+            onboardingByteCounterView.text = "$bytes/${UsernameValidator.MAX_BYTES} B"
+            onboardingByteCounterView.setTextColor(if (bytes > UsernameValidator.MAX_BYTES) red else secondary)
+            onboardingByteCounterView.visibility = View.VISIBLE
+        } else {
+            onboardingByteCounterView.visibility = View.GONE
+        }
+
+        val message = when {
+            explicitError != null -> explicitError
+            bytes > UsernameValidator.MAX_BYTES && validation is UsernameValidationResult.Valid ->
+                ReleaseWording.shorterNamePreview(validation.value)
+            else -> null
+        }
+        if (message != null) {
+            onboardingErrorView.text = message
+            onboardingErrorView.visibility = View.VISIBLE
+        } else {
+            onboardingErrorView.visibility = View.GONE
+        }
+    }
+
+    private fun submitUsernameOnboarding() {
+        val raw = onboardingNameInput.text.toString()
+        val result = bleService?.completeUsernameOnboarding(raw)
+            ?: LocalIdentityStore(this).completeUsernameOnboarding(raw)
+        when (result) {
+            is UsernameValidationResult.Valid -> {
+                usernameOnboardingShowing = false
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.hideSoftInputFromWindow(onboardingNameInput.windowToken, 0)
+                syncFullPageVisibility()
+                renderState()
+                advanceFirstRun()
+            }
+            is UsernameValidationResult.Invalid -> {
+                updateUsernameOnboardingState(raw, explicitError = result.error.message)
+            }
+        }
+    }
+
+    private fun buildUsernameOnboardingPage(): LinearLayout {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(canvasColor)
+            setPadding(dp(20), dp(18), dp(20), dp(20))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+        }
+
+        page.addView(TextView(this).apply {
+            text = ReleaseWording.ONBOARDING_NAV_TITLE
+            setTextColor(secondary)
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(24) }
+        })
+
+        page.addView(TextView(this).apply {
+            text = "\u2726"
+            textSize = 42f
+            setTextColor(accent)
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(16) }
+        })
+
+        page.addView(TextView(this).apply {
+            text = ReleaseWording.ONBOARDING_HEADING
+            setTextColor(textColor)
+            textSize = 26f
+            LinkUpTheme.styleHeading(this)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(18) }
+        })
+
+        onboardingNameInput = styledEditText("Username", bgColor = surface).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_CAP_WORDS or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            maxLines = 1
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_DONE) {
+                    submitUsernameOnboarding()
+                    true
+                } else {
+                    false
+                }
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    updateUsernameOnboardingState(s?.toString().orEmpty())
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
+        }
+        page.addView(onboardingNameInput)
+
+        val metaRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(14) }
+        }
+        onboardingErrorView = TextView(this).apply {
+            setTextColor(red)
+            textSize = 12f
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        onboardingByteCounterView = TextView(this).apply {
+            setTextColor(secondary)
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+            visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
+        }
+        metaRow.addView(onboardingErrorView)
+        metaRow.addView(onboardingByteCounterView)
+        page.addView(metaRow)
+
+        page.addView(TextView(this).apply {
+            text = "\u24D8  ${ReleaseWording.ONBOARDING_HINT}"
+            setTextColor(secondary)
+            textSize = 13f
+            setLineSpacing(dp(2).toFloat(), 1f)
+        })
+
+        page.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(1, 0, 1f)
+        })
+
+        onboardingContinueBtn = pillButton(ReleaseWording.ONBOARDING_CONTINUE, primary = true) {
+            submitUsernameOnboarding()
+        }.apply {
+            isEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        page.addView(onboardingContinueBtn)
+        return page
     }
 
     private fun showFirstLaunchNotificationExplainer() {
@@ -1647,6 +1847,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         outer.addView(mapHostContainer)
 
+        // First-launch username onboarding (LOW-8 / a8b44212) — shown before tabs on fresh installs
+        usernameOnboardingView = buildUsernameOnboardingPage()
+        outer.addView(usernameOnboardingView)
+
         // Dedicated full-page Announcements destination (P1 574f3a66 — no AlertDialog/overlay)
         announcementsPageView = buildAnnouncementsPage()
         outer.addView(announcementsPageView)
@@ -2654,6 +2858,18 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun syncConversationPageVisibility() = syncFullPageVisibility()
 
     private fun syncFullPageVisibility() {
+        if (usernameOnboardingShowing) {
+            topHeaderView.visibility = View.GONE
+            stagesSegmentBar.visibility = View.GONE
+            mainScrollView.visibility = View.GONE
+            mapHostContainer.visibility = View.GONE
+            bottomNavWrapper.visibility = View.GONE
+            conversationPageView.visibility = View.GONE
+            announcementsPageView.visibility = View.GONE
+            usernameOnboardingView.visibility = View.VISIBLE
+            return
+        }
+        usernameOnboardingView.visibility = View.GONE
         val annOpen = announcementsNav.isOpen()
         val convOpen = !annOpen && conversationNav.isConversationOpen()
         if (annOpen) {
@@ -2768,6 +2984,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val cb = OnBackInvokedCallback {
                 when {
+                    usernameOnboardingShowing -> finish()
                     announcementsNav.isOpen() -> closeAnnouncementsPage()
                     conversationNav.isConversationOpen() -> closeConversationPage()
                     else -> finish()
@@ -3211,15 +3428,20 @@ class MainActivity : Activity(), LinkUpUiListener {
             background = rounded(Color.TRANSPARENT, 10)
             stateListAnimator = null
             setOnClickListener {
-                val edited = displayNameInput.text.toString().trim()
-                val byteLen = edited.toByteArray(Charsets.UTF_8).size
-                if (byteLen in 1..32) {
-                    bleService?.updateDisplayName(edited)
-                    lastQrStatus = "Display name saved: $edited"
-                    lastQrStatusIsError = false
-                } else {
-                    lastQrStatus = ReleaseWording.CHOOSE_SHORTER_NAME
-                    lastQrStatusIsError = true
+                val raw = displayNameInput.text.toString()
+                val res = bleService?.updateDisplayName(raw)
+                    ?: LocalIdentityStore(this@MainActivity).updateDisplayNameValidated(raw)
+                when (res) {
+                    is UsernameValidationResult.Valid -> {
+                        displayNameInput.setText(res.value)
+                        displayNameInput.setSelection(res.value.length)
+                        lastQrStatus = "Updated display name to ${res.value}."
+                        lastQrStatusIsError = false
+                    }
+                    is UsernameValidationResult.Invalid -> {
+                        lastQrStatus = res.error.message
+                        lastQrStatusIsError = true
+                    }
                 }
                 renderState()
             }
@@ -3227,6 +3449,12 @@ class MainActivity : Activity(), LinkUpUiListener {
         nameRow.addView(displayNameInput)
         nameRow.addView(saveNameBtn)
         addView(nameRow)
+        addView(TextView(this@MainActivity).apply {
+            text = ReleaseWording.DISPLAY_NAME_SYNC_NOTE
+            setTextColor(secondary)
+            textSize = 11.5f
+            setPadding(dp(4), dp(6), dp(4), dp(2))
+        })
 
         addView(sectionLabel(ReleaseWording.IMPORT_LINK_SECTION))
         val importCard = LinearLayout(this@MainActivity).apply {
