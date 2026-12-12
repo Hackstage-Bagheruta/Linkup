@@ -111,6 +111,20 @@ jobs:
       - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/netloc/netloc.test.mjs
       - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs
       - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js
+      - name: Naming guard (the product is called LinkUp)
+        shell: bash
+        run: |
+          set -uo pipefail
+          # "Linkup" (capital L, lowercase u) is never a valid spelling: display copy is "LinkUp",
+          # technical identifiers stay lowercase "linkup" / UPPERCASE "LINKUP".
+          # See docs/design/terminology.md §0.
+          # The two policy files below name the banned spelling on purpose, so they are excluded.
+          if git grep -n -I -F 'Linkup' -- . \
+               ':!docs/design/terminology.md' ':!.github/workflows/ci.yml'; then
+            echo "::error::Mixed-case 'Linkup' found; display copy uses 'LinkUp' (docs/design/terminology.md §0)."
+            exit 1
+          fi
+          echo "OK: no mixed-case 'Linkup' occurrences."
 
   android:
     needs: changes
