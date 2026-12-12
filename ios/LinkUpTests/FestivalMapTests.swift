@@ -1,5 +1,4 @@
 import Foundation
-import UIKit
 import XCTest
 @testable import LinkUp
 
@@ -259,82 +258,5 @@ final class FestivalMapTests: XCTestCase {
             let props = try XCTUnwrap(f["properties"] as? [String: Any])
             XCTAssertFalse((props["name"] as? String ?? "").isEmpty)
         }
-    }
-
-    // MARK: - 6. SAT-2b Offline Satellite Asset, Zero HTTP, Attribution & Mode Toggle
-
-    func testBundledSatelliteAssetExistsDecodesAndHasZeroHTTPURLs() throws {
-        // 1. Verify bundled asset inside LinkUp app bundle (copied by postBuildScripts)
-        let asset = try XCTUnwrap(
-            FestivalSatelliteAsset.loadBundled(bundle: .main),
-            "nibiru_sentinel2.json and nibiru_sentinel2.jpg must be bundled in LinkUp.app"
-        )
-        XCTAssertTrue(asset.imageURL.isFileURL)
-        XCTAssertEqual(asset.overlay.satV, 1)
-        XCTAssertTrue(
-            asset.overlay.attribution.contains("Contains modified Copernicus Sentinel data"),
-            "Satellite attribution must credit Copernicus Sentinel"
-        )
-
-        let image = try XCTUnwrap(UIImage(contentsOfFile: asset.imageURL.path))
-        XCTAssertEqual(Int(image.size.width * image.scale), asset.overlay.width)
-        XCTAssertEqual(Int(image.size.height * image.scale), asset.overlay.height)
-
-        let corners = try XCTUnwrap(asset.overlay.corners)
-        XCTAssertEqual(asset.overlay.bbox.count, 4)
-        let west = asset.overlay.bbox[0]
-        let south = asset.overlay.bbox[1]
-        let east = asset.overlay.bbox[2]
-        let north = asset.overlay.bbox[3]
-        XCTAssertEqual(corners.topLeft.longitude, west, accuracy: 1e-6)
-        XCTAssertEqual(corners.topLeft.latitude, north, accuracy: 1e-6)
-        XCTAssertEqual(corners.topRight.longitude, east, accuracy: 1e-6)
-        XCTAssertEqual(corners.topRight.latitude, north, accuracy: 1e-6)
-        XCTAssertEqual(corners.bottomRight.longitude, east, accuracy: 1e-6)
-        XCTAssertEqual(corners.bottomRight.latitude, south, accuracy: 1e-6)
-        XCTAssertEqual(corners.bottomLeft.longitude, west, accuracy: 1e-6)
-        XCTAssertEqual(corners.bottomLeft.latitude, south, accuracy: 1e-6)
-
-        // 2. Zero http:// or https:// URLs in bundled satellite JSON AND offline MapLibre style JSON
-        let metaURL = try XCTUnwrap(Bundle.main.url(forResource: "nibiru_sentinel2", withExtension: "json"))
-        let metaText = try String(contentsOf: metaURL, encoding: .utf8)
-        XCTAssertFalse(metaText.contains("http://"), "Offline satellite metadata must not reference http://")
-        XCTAssertFalse(metaText.contains("https://"), "Offline satellite metadata must not reference https://")
-
-        for dark in [false, true] {
-            let styleJSON = FestivalMapOfflineStyle.styleJSONString(isDarkMode: dark)
-            XCTAssertFalse(styleJSON.contains("http://"), "Offline MapLibre style must not reference http://")
-            XCTAssertFalse(styleJSON.contains("https://"), "Offline MapLibre style must not reference https://")
-        }
-    }
-
-    func testSatelliteModeDefaultsAttributionAndSemiTransparentExtrusions() {
-        XCTAssertEqual(FestivalMapMode.defaultMode, .satellite)
-
-        let satAttr = FestivalSatelliteOverlay.attributionText(
-            mapAttribution: "© OpenStreetMap contributors",
-            satelliteAttribution: "Contains modified Copernicus Sentinel data 2026",
-            mode: .satellite
-        )
-        XCTAssertTrue(satAttr.contains("Contains modified Copernicus Sentinel data 2026"))
-        XCTAssertTrue(satAttr.contains("© OpenStreetMap contributors"))
-
-        let mapAttr = FestivalSatelliteOverlay.attributionText(
-            mapAttribution: "© OpenStreetMap contributors",
-            satelliteAttribution: "Contains modified Copernicus Sentinel data 2026",
-            mode: .map
-        )
-        XCTAssertEqual(mapAttr, "© OpenStreetMap contributors")
-
-        // Extrusions are semi-transparent in Satellite mode so ground shows through, opaque-ish in Map mode
-        XCTAssertLessThan(
-            FestivalMapPalette.extrusionOpacity(for: .stage, mode: .satellite),
-            FestivalMapPalette.extrusionOpacity(for: .stage, mode: .map)
-        )
-        XCTAssertLessThan(
-            FestivalMapPalette.extrusionOpacity(for: .area, mode: .satellite),
-            FestivalMapPalette.extrusionOpacity(for: .stage, mode: .satellite)
-        )
-        XCTAssertEqual(FestivalMapPalette.extrusionOpacity(for: .stage, mode: .map), 0.88, accuracy: 0.0001)
     }
 }

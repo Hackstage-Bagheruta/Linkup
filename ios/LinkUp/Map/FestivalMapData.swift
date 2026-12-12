@@ -3,39 +3,12 @@ import Foundation
 
 // MARK: - Shared MAP-v1 Palette & Constants (Android MAP-4 Parity)
 
-public enum FestivalMapMode: String, CaseIterable, Equatable, Sendable {
-    case satellite
-    case map
-
-    public static let defaultMode: FestivalMapMode = .satellite
-
-    public var displayTitle: String {
-        switch self {
-        case .satellite: return "Satellite"
-        case .map: return "Map"
-        }
-    }
-}
-
 public enum FestivalMapPalette {
     public static let darkBackgroundHex = "#111318"
     public static let lightBackgroundHex = "#F2F2F7"
     public static let fillExtrusionOpacity: Double = 0.88
-    /// Semi-transparent 3D buildings/stages in Satellite mode so ground imagery shows through.
-    public static let satelliteFillExtrusionOpacity: Double = 0.72
-    /// Lightly tinted venue perimeter ground in Satellite mode so Sentinel-2 terrain stays legible.
-    public static let satelliteAreaExtrusionOpacity: Double = 0.18
     public static let defaultPitchDegrees: Double = 55.0
     public static let flatPitchDegrees: Double = 0.0
-
-    public static func extrusionOpacity(for kind: FestivalFeatureKind, mode: FestivalMapMode) -> Double {
-        switch mode {
-        case .map:
-            return fillExtrusionOpacity
-        case .satellite:
-            return kind == .area ? satelliteAreaExtrusionOpacity : satelliteFillExtrusionOpacity
-        }
-    }
 }
 
 public enum FestivalFeatureKind: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
@@ -497,129 +470,5 @@ public struct FestivalMapDocument: Codable, Equatable, Sendable {
 
     public func feature(withId id: String) -> FestivalMapFeature? {
         features.first { $0.id == id }
-    }
-}
-
-// MARK: - SAT-2a / SAT-2b Offline Satellite Overlay Contract
-
-public struct FestivalSatelliteCorners: Equatable, Sendable {
-    public let topLeft: CLLocationCoordinate2D
-    public let topRight: CLLocationCoordinate2D
-    public let bottomRight: CLLocationCoordinate2D
-    public let bottomLeft: CLLocationCoordinate2D
-
-    public static func == (lhs: FestivalSatelliteCorners, rhs: FestivalSatelliteCorners) -> Bool {
-        lhs.topLeft.latitude == rhs.topLeft.latitude &&
-            lhs.topLeft.longitude == rhs.topLeft.longitude &&
-            lhs.topRight.latitude == rhs.topRight.latitude &&
-            lhs.topRight.longitude == rhs.topRight.longitude &&
-            lhs.bottomRight.latitude == rhs.bottomRight.latitude &&
-            lhs.bottomRight.longitude == rhs.bottomRight.longitude &&
-            lhs.bottomLeft.latitude == rhs.bottomLeft.latitude &&
-            lhs.bottomLeft.longitude == rhs.bottomLeft.longitude
-    }
-}
-
-public struct FestivalSatelliteOverlay: Codable, Equatable, Sendable {
-    public let satV: Int
-    public let image: String
-    public let format: String
-    public let width: Int
-    public let height: Int
-    public let sizeBytes: Int
-    public let sha256: String
-    public let bbox: [Double]
-    public let coordinates: [[Double]]
-    public let source: String
-    public let license: String
-    public let attribution: String
-    public let sceneId: String
-    public let capturedAt: String
-
-    public enum CodingKeys: String, CodingKey {
-        case satV = "sat_v"
-        case image
-        case format
-        case width
-        case height
-        case sizeBytes = "size_bytes"
-        case sha256
-        case bbox
-        case coordinates
-        case source
-        case license
-        case attribution
-        case sceneId = "scene_id"
-        case capturedAt = "captured_at"
-    }
-
-    /// Parses the 4 `[lon, lat]` corners (`[TL, TR, BR, BL]`) into WGS84 coordinates.
-    public var corners: FestivalSatelliteCorners? {
-        guard coordinates.count == 4 else { return nil }
-        func coord(_ pair: [Double]) -> CLLocationCoordinate2D? {
-            guard pair.count >= 2 else { return nil }
-            let lon = pair[0]
-            let lat = pair[1]
-            guard lon.isFinite, lat.isFinite, (-180.0...180.0).contains(lon), (-90.0...90.0).contains(lat) else {
-                return nil
-            }
-            return CLLocationCoordinate2D(latitude: lat, longitude: lon)
-        }
-        guard let tl = coord(coordinates[0]),
-              let tr = coord(coordinates[1]),
-              let br = coord(coordinates[2]),
-              let bl = coord(coordinates[3]) else {
-            return nil
-        }
-        return FestivalSatelliteCorners(topLeft: tl, topRight: tr, bottomRight: br, bottomLeft: bl)
-    }
-
-    public static func decode(from data: Data) throws -> FestivalSatelliteOverlay {
-        try JSONDecoder().decode(FestivalSatelliteOverlay.self, from: data)
-    }
-
-    /// Combined attribution string: shows Copernicus Sentinel + OSM in Satellite mode, OSM in Map mode.
-    public static func attributionText(
-        mapAttribution: String,
-        satelliteAttribution: String?,
-        mode: FestivalMapMode
-    ) -> String {
-        let base = mapAttribution.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard mode == .satellite,
-              let sat = satelliteAttribution?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !sat.isEmpty else {
-            return base
-        }
-        if base.isEmpty {
-            return sat
-        }
-        return "\(sat) · \(base)"
-    }
-}
-
-public struct FestivalSatelliteAsset: Equatable, Sendable {
-    public let overlay: FestivalSatelliteOverlay
-    public let imageURL: URL
-
-    /// Loads bundled `nibiru_sentinel2.json` + local image file from `bundle` (100% offline, zero network).
-    public static func loadBundled(bundle: Bundle = .main) -> FestivalSatelliteAsset? {
-        guard let metaURL = bundle.url(forResource: "nibiru_sentinel2", withExtension: "json"),
-              let data = try? Data(contentsOf: metaURL),
-              let overlay = try? FestivalSatelliteOverlay.decode(from: data),
-              overlay.satV == 1,
-              overlay.corners != nil,
-              !overlay.attribution.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return nil
-        }
-        let imagePath = overlay.image as NSString
-        let ext = imagePath.pathExtension
-        let name = imagePath.deletingPathExtension
-        guard !name.isEmpty,
-              !ext.isEmpty,
-              let imageURL = bundle.url(forResource: name, withExtension: ext),
-              imageURL.isFileURL else {
-            return nil
-        }
-        return FestivalSatelliteAsset(overlay: overlay, imageURL: imageURL)
     }
 }
