@@ -145,16 +145,18 @@ struct RadarView: View {
 
     // MARK: - Concentric Proximity Radar
 
-    private var hasDistanceRingOnlyPeers: Bool {
-        appState.discoveredPeers.contains { peer in
-            if case .distanceRingOnly = RadarDirectionMath.evaluate(
-                source: appState.directionSource(for: peer),
-                deviceHeadingDegrees: appState.headingDegrees
-            ) {
-                return true
+    /// RADAR-4: dots, dashed rings, RADAR-1b slots and the "?" hint all come from paired friends only.
+    private var plotEntries: RadarPlotEntries {
+        RadarPlotEntries.make(
+            peers: appState.discoveredPeers,
+            isPaired: { appState.isPaired($0) },
+            plot: { peer in
+                RadarDirectionMath.evaluate(
+                    source: appState.directionSource(for: peer),
+                    deviceHeadingDegrees: appState.headingDegrees
+                )
             }
-            return false
-        }
+        )
     }
 
     private var orientationTogglePill: some View {
@@ -200,33 +202,9 @@ struct RadarView: View {
                 let radius = size / 2
                 let maxPlotRadius = radius - 18
                 let coneDiameter = size * 0.62
-                let evaluatedPeers: [(peer: RadarPeer, plot: RadarFriendPlot)] = appState.discoveredPeers.map { peer in
-                    (
-                        peer: peer,
-                        plot: RadarDirectionMath.evaluate(
-                            source: appState.directionSource(for: peer),
-                            deviceHeadingDegrees: appState.headingDegrees
-                        )
-                    )
-                }
-                let ringOnlyEntries: [(peer: RadarPeer, distanceMeters: Double)] = evaluatedPeers
-                    .compactMap { entry in
-                        guard case let .distanceRingOnly(distanceMeters) = entry.plot else { return nil }
-                        return (peer: entry.peer, distanceMeters: distanceMeters)
-                    }
-                    .sorted { lhs, rhs in
-                        let lhsPaired = appState.isPaired(lhs.peer.userId)
-                        let rhsPaired = appState.isPaired(rhs.peer.userId)
-                        if lhsPaired != rhsPaired {
-                            return lhsPaired
-                        }
-                        let lhsName = lhs.peer.displayName.lowercased()
-                        let rhsName = rhs.peer.displayName.lowercased()
-                        if lhsName != rhsName {
-                            return lhsName < rhsName
-                        }
-                        return lhs.peer.userId.hexString < rhs.peer.userId.hexString
-                    }
+                let entries = plotEntries
+                let evaluatedPeers = entries.evaluated
+                let ringOnlyEntries = entries.ringOnly
 
                 ZStack {
                     // Concentric distance rings (5m, 12m, 25m)
@@ -302,7 +280,6 @@ struct RadarView: View {
 
                     // 1. Dashed distance rings behind all dots (for .distanceRingOnly peers)
                     ForEach(ringOnlyEntries, id: \.peer.id) { entry in
-                        let isPaired = appState.isPaired(entry.peer.userId)
                         let ringR = RadarDirectionMath.ringRadius(
                             distanceMeters: entry.distanceMeters,
                             maxDistance: maxRadarDistance,
@@ -310,7 +287,7 @@ struct RadarView: View {
                         )
                         Circle()
                             .stroke(
-                                isPaired ? LUColor.violet.opacity(0.55) : LUColor.textSecondary.opacity(0.35),
+                                LUColor.violet.opacity(0.55),
                                 style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
                             )
                             .frame(width: ringR * 2, height: ringR * 2)
@@ -320,7 +297,6 @@ struct RadarView: View {
                     // 2. Ring-only dots at deterministic, evenly spread slots (no invented bearing, not compass-rotated)
                     ForEach(Array(ringOnlyEntries.enumerated()), id: \.element.peer.id) { slotIndex, entry in
                         let peer = entry.peer
-                        let isPaired = appState.isPaired(peer.userId)
                         let label = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
                         let point = RadarDirectionMath.unknownDirectionSlotPoint(
                             slotIndex: slotIndex,
@@ -329,7 +305,7 @@ struct RadarView: View {
                             maxDistance: maxRadarDistance,
                             maxRadius: maxPlotRadius
                         )
-                        ringOnlyPeerBlip(peer: peer, label: label, isPaired: isPaired)
+                        ringOnlyPeerBlip(peer: peer, label: label, isPaired: true)
                             .offset(x: point.x, y: point.y)
                     }
 
@@ -345,9 +321,8 @@ struct RadarView: View {
                                maxDistance: maxRadarDistance,
                                maxRadius: maxPlotRadius
                            ) {
-                            let isPaired = appState.isPaired(peer.userId)
                             let label = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
-                            reliablePeerBlip(peer: peer, label: label, isPaired: isPaired)
+                            reliablePeerBlip(peer: peer, label: label, isPaired: true)
                                 .offset(x: point.x, y: point.y)
                         }
                     }
@@ -357,7 +332,7 @@ struct RadarView: View {
             }
             .frame(height: 300)
 
-            if hasDistanceRingOnlyPeers {
+            if plotEntries.hasRingOnly {
                 HStack(spacing: 6) {
                     Image(systemName: "circle.dashed")
                         .font(.caption2)
@@ -378,14 +353,10 @@ struct RadarView: View {
         )
     }
 
-    // MARK: - Friends nearby / Phones nearby (30f6662a: never "peer")
+    // MARK: - Friends nearby (30f6662a: never "peer"; RADAR-4: no unpaired "Phones nearby" list)
 
     private var friendsNearby: [RadarPeer] {
-        appState.discoveredPeers.filter { appState.isPaired($0.userId) }
-    }
-
-    private var phonesNearby: [RadarPeer] {
-        appState.discoveredPeers.filter { !appState.isPaired($0.userId) }
+        RadarPlotEntries.friends(appState.discoveredPeers, isPaired: { appState.isPaired($0) })
     }
 
     private var peerListSection: some View {
@@ -428,13 +399,6 @@ struct RadarView: View {
                     }
                 }
 
-                if !phonesNearby.isEmpty {
-                    LUHeading(lead: "", highlight: "Phones", trail: "nearby (\(phonesNearby.count))")
-                        .padding(.top, LUSpacing.xs)
-                    ForEach(phonesNearby) { peer in
-                        peerRow(peer)
-                    }
-                }
             }
         }
     }
@@ -576,6 +540,40 @@ struct RadarView: View {
 }
 
 /// Find-My-style wedge radiating straight up from the center; caller rotates for North-up mode.
+/// RADAR-4 (123f37f3, human lead 2026-12-12: "I only want to see my friends' location"): what the radar
+/// plots. Unpaired LinkUp phones never reach the dots, the dashed rings, the RADAR-1b slots or the "?" hint.
+struct RadarPlotEntries {
+    let evaluated: [(peer: RadarPeer, plot: RadarFriendPlot)]
+    /// Ring-only friends in slot order (name, then user_id), so slots are spread over friends only.
+    let ringOnly: [(peer: RadarPeer, distanceMeters: Double)]
+
+    var hasRingOnly: Bool { !ringOnly.isEmpty }
+
+    static func friends(_ peers: [RadarPeer], isPaired: (Data) -> Bool) -> [RadarPeer] {
+        peers.filter { isPaired($0.userId) }
+    }
+
+    static func make(
+        peers: [RadarPeer],
+        isPaired: (Data) -> Bool,
+        plot: (RadarPeer) -> RadarFriendPlot
+    ) -> RadarPlotEntries {
+        let evaluated = friends(peers, isPaired: isPaired).map { (peer: $0, plot: plot($0)) }
+        let ringOnly = evaluated
+            .compactMap { entry -> (peer: RadarPeer, distanceMeters: Double)? in
+                guard case let .distanceRingOnly(distanceMeters) = entry.plot else { return nil }
+                return (peer: entry.peer, distanceMeters: distanceMeters)
+            }
+            .sorted { lhs, rhs in
+                let lhsName = lhs.peer.displayName.lowercased()
+                let rhsName = rhs.peer.displayName.lowercased()
+                if lhsName != rhsName { return lhsName < rhsName }
+                return lhs.peer.userId.hexString < rhs.peer.userId.hexString
+            }
+        return RadarPlotEntries(evaluated: evaluated, ringOnly: ringOnly)
+    }
+}
+
 private struct HeadingConeShape: Shape {
     var spreadDegrees: Double
 
