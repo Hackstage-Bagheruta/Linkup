@@ -56,6 +56,7 @@ public final class LinkUpBLEManager: NSObject,
     public static let maxConcurrentConnections: Int = 4
     public static let peerCooldownSeconds: TimeInterval = 10.0
     public static let unknownPeerRetryBackoffSeconds: TimeInterval = 5.0
+    public static let pairingErrorBackoffSeconds: TimeInterval = 60.0
     public static let maxFrameBytes: Int = 512
     public static let minWriteSizeBytes: Int = 20
 
@@ -137,6 +138,8 @@ public final class LinkUpBLEManager: NSObject,
     private var cooldownBypassUserIds: Set<Data> = []
     /// Short retry backoff for unknown peripherals whose `IDENTITY` could not be read.
     private var lastAttemptByUnknownPeripheralId: [UUID: Date] = [:]
+    /// Extended 60 s backoff for peripherals failing with `CBError.Code.peerRemovedPairingInformation` (code 14).
+    private var pairingErrorBackoffUntilByPeripheralId: [UUID: Date] = [:]
     /// Per-peripheral throttle timestamp for `peer_seen` LOG-v1 events (max 1 Hz per peer).
     private var lastPeerSeenLogByPeripheralId: [UUID: Date] = [:]
 
@@ -486,6 +489,7 @@ public final class LinkUpBLEManager: NSObject,
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         let peripheralId = peripheral.identifier
+        clearStaleBondBackoff(for: peripheralId)
         guard let session = activeSessions[peripheralId] else {
             central.cancelPeripheralConnection(peripheral)
             return
@@ -511,11 +515,15 @@ public final class LinkUpBLEManager: NSObject,
             lastAttemptByUnknownPeripheralId[peripheralId] = Date()
         }
         publishState(connectedCount: activeSessions.count)
-        eventLogger?.logGattDisconnect(
+        let isStaleBond = handleDisconnectError(
+            for: peripheralId,
             peerId: session?.identity?.userId,
-            reason: error?.localizedDescription ?? "connect_failed"
+            error: error,
+            defaultReason: "connect_failed"
         )
-        log("Failed to connect to \(peripheralId.uuidString.prefix(8)): \(error?.localizedDescription ?? "unknown")")
+        if !isStaleBond {
+            log("Failed to connect to \(peripheralId.uuidString.prefix(8)): \(error?.localizedDescription ?? "unknown")")
+        }
     }
 
     public func centralManager(
@@ -531,11 +539,15 @@ public final class LinkUpBLEManager: NSObject,
             lastAttemptByUnknownPeripheralId[peripheralId] = Date()
         }
         publishState(connectedCount: activeSessions.count)
-        eventLogger?.logGattDisconnect(
+        let isStaleBond = handleDisconnectError(
+            for: peripheralId,
             peerId: session?.identity?.userId,
-            reason: error?.localizedDescription ?? "normal"
+            error: error,
+            defaultReason: "normal"
         )
-        log("Disconnected from \(peripheralId.uuidString.prefix(8))\(error.map { " (\($0.localizedDescription))" } ?? "")")
+        if !isStaleBond {
+            log("Disconnected from \(peripheralId.uuidString.prefix(8))\(error.map { " (\($0.localizedDescription))" } ?? "")")
+        }
     }
 
     // MARK: - CBPeripheralDelegate (§3.2, §3.3, §4, §6.2)
@@ -719,6 +731,10 @@ public final class LinkUpBLEManager: NSObject,
             return
         }
 
+        if isInStaleBondBackoff(peripheralId: peripheralId) {
+            return
+        }
+
         if let lastAttempt = lastAttemptByUnknownPeripheralId[peripheralId],
            Date().timeIntervalSince(lastAttempt) < Self.unknownPeerRetryBackoffSeconds {
             return
@@ -764,6 +780,11 @@ public final class LinkUpBLEManager: NSObject,
             return
         }
 
+        // Respect 60 s stale-bond backoff even when new frames are eligible.
+        if isInStaleBondBackoff(peripheralId: peripheralId) {
+            return
+        }
+
         cooldownBypassUserIds.remove(userId)
         lastSeenEligibleMsgIdsByUserId[userId] = eligibleIds
 
@@ -771,6 +792,60 @@ public final class LinkUpBLEManager: NSObject,
         let session = OutboundSession(peripheral: peripheral, identity: identity)
         activeSessions[peripheralId] = session
         centralManager.connect(peripheral, options: nil)
+    }
+
+    // MARK: - Stale OS Bluetooth Bond Backoff Helpers (CBError 14)
+
+    /// Returns `true` iff `error` is `CBError.Code.peerRemovedPairingInformation` (code 14).
+    public static func isStaleBondError(_ error: Error?) -> Bool {
+        guard let error else { return false }
+        if let cbError = error as? CBError {
+            return cbError.code == .peerRemovedPairingInformation
+        }
+        let nsError = error as NSError
+        return nsError.domain == CBErrorDomain
+            && nsError.code == CBError.Code.peerRemovedPairingInformation.rawValue
+    }
+
+    /// Returns `true` if `peripheralId` is currently within the 60 s stale-bond backoff window at `now`.
+    internal func isInStaleBondBackoff(peripheralId: UUID, now: Date = Date()) -> Bool {
+        guard let backoffUntil = pairingErrorBackoffUntilByPeripheralId[peripheralId] else {
+            return false
+        }
+        return now < backoffUntil
+    }
+
+    /// Clears any active stale-bond backoff for `peripheralId` (invoked on successful `didConnect`).
+    internal func clearStaleBondBackoff(for peripheralId: UUID) {
+        pairingErrorBackoffUntilByPeripheralId.removeValue(forKey: peripheralId)
+    }
+
+    /// Processes a connect failure or disconnect error, applying the 60 s backoff and logging
+    /// `gatt_disconnect` with `reason == "stale_bond"` + `"Forget Device"` hint for `CBError 14`.
+    @discardableResult
+    internal func handleDisconnectError(
+        for peripheralId: UUID,
+        peerId: Data?,
+        error: Error?,
+        defaultReason: String,
+        now: Date = Date()
+    ) -> Bool {
+        if Self.isStaleBondError(error) {
+            pairingErrorBackoffUntilByPeripheralId[peripheralId] =
+                now.addingTimeInterval(Self.pairingErrorBackoffSeconds)
+            eventLogger?.logGattDisconnect(peerId: peerId, reason: "stale_bond")
+            log(
+                "Stale OS Bluetooth bond on \(peripheralId.uuidString.prefix(8)) (CBError 14); "
+                + "backing off \(Int(Self.pairingErrorBackoffSeconds))s — Forget Device in Settings > Bluetooth"
+            )
+            return true
+        }
+
+        eventLogger?.logGattDisconnect(
+            peerId: peerId,
+            reason: error?.localizedDescription ?? defaultReason
+        )
+        return false
     }
 
     private func startOutboundTransferOrDisconnect(for session: OutboundSession) {
