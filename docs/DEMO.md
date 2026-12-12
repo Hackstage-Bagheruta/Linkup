@@ -55,7 +55,7 @@ For A → B → C to really go through B, **A must be out of range of C** while 
 | T-8 | RF-shield pouch test: A in the pouch, 1 m from C | C stops seeing A on the radar within about 30 s |
 | T-6 | Smoke test on the backup pair D ↔ E: send one message | Arrives within 5 s |
 | T-5 | A and C: remove each other if they were paired from rehearsal; C: no chats with A. B paired with nobody | Clean start |
-| T-5 | Confirm which pairing flow this build has (§1): LOW-2 single scan, or two scans on current `main` | Presenters know which pairing beat they're doing |
+| T-4 | Confirm which pairing flow this build has (§1): LOW-2 single scan, or two scans on current `main` | Presenters know which pairing beat they're doing |
 | T-3 | C: Stages tab, switch to **Map** once so the map is loaded, then back to the list | Map tiles cached and drawn |
 | T-2 | All phones on the **Radar** tab, app in the foreground | C's people chip shows a range, not "—" (it needs 30 s of scanning and at least 5 devices) |
 | T-1 | Positions; stopwatch starts on the first spoken word | |
