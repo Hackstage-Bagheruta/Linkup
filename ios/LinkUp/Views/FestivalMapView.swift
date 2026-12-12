@@ -118,7 +118,7 @@ struct FestivalMapView: View {
         .sheet(item: $selectedFeature) { feature in
             MapFeatureDetailSheet(feature: feature)
                 .environmentObject(appState)
-                .presentationDetents([.medium])
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
     }
@@ -210,6 +210,7 @@ private struct MapFeatureDetailSheet: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
     let feature: FestivalMapFeature
+    @State private var showingMeetingComposer = false
 
     private var matchedStage: StageUpdateRecord? {
         guard let stageName = feature.matchedStageName else { return nil }
@@ -249,6 +250,8 @@ private struct MapFeatureDetailSheet: View {
                     poiDetailCard
                 }
 
+                meetingPointActionSection
+
                 Spacer()
             }
             .padding()
@@ -259,6 +262,30 @@ private struct MapFeatureDetailSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .sheet(isPresented: $showingMeetingComposer) {
+                POIMeetingSheet(poiName: feature.displayName) {
+                    dismiss()
+                }
+                .environmentObject(appState)
+                .luSheetChrome()
+            }
+        }
+    }
+
+    private var meetingPointActionSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                showingMeetingComposer = true
+            } label: {
+                Label("Meet here · Send to a friend", systemImage: "paperplane.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .pillButton(primary: true)
+            .accessibilityLabel("Send meeting point for \(feature.displayName)")
+
+            Text("Sends an offline text message in your friend's conversation — no GPS coordinates shared.")
+                .font(.caption)
+                .foregroundStyle(LUColor.textSecondary)
         }
     }
 
@@ -297,6 +324,173 @@ private struct MapFeatureDetailSheet: View {
         }
         .padding(16)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+// MARK: - POI Meeting Message Composer Sheet (task 10e71343)
+
+private struct POIMeetingSheet: View {
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var controller: POIMeetingDraftController
+    let onSent: () -> Void
+
+    init(poiName: String, onSent: @escaping () -> Void) {
+        _controller = StateObject(wrappedValue: POIMeetingDraftController(poiName: poiName))
+        self.onSent = onSent
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: LUSpacing.l) {
+                    if let error = controller.errorMessage {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(LUColor.alert)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .glassCard(padding: 12)
+                    }
+
+                    if appState.pairedFriends.isEmpty {
+                        noFriendsCard
+                    } else {
+                        recipientSection
+                        messageSection
+                        actionButtons
+                    }
+                }
+                .padding()
+            }
+            .background(LUColor.background.ignoresSafeArea())
+            .navigationTitle("MEETING POINT")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") {
+                        controller.cancelDraft()
+                        dismiss()
+                    }
+                    .foregroundStyle(LUColor.textSecondary)
+                }
+            }
+            .confirmationDialog(
+                "Send this message?",
+                isPresented: $controller.isConfirmationPresented,
+                titleVisibility: .visible
+            ) {
+                Button("Send message") {
+                    let sent = controller.confirmAndSend(pairedFriends: appState.pairedFriends) { friend, text in
+                        appState.sendMessage(to: friend, text: text)
+                    }
+                    if sent {
+                        appState.statusBanner = "Meeting message sent to \(controller.lastSentRecipientName ?? "friend")."
+                        dismiss()
+                        onSent()
+                    }
+                }
+                Button("Cancel", role: .cancel) {
+                    controller.cancelConfirmation()
+                }
+            } message: {
+                if let friend = controller.selectedFriend(in: appState.pairedFriends) {
+                    Text("To \(friend.displayName): \"\(controller.trimmedMessage)\"")
+                }
+            }
+        }
+    }
+
+    private var noFriendsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("No friends added yet", systemImage: "person.2.slash")
+                .font(LUFont.cardTitle)
+                .foregroundStyle(LUColor.textPrimary)
+
+            Text("Scan a friend's LinkUp code in Conversations, then come back here to send \"\(controller.poiName)\" as a meeting point.")
+                .font(LUFont.secondary)
+                .foregroundStyle(LUColor.textSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard()
+    }
+
+    private var recipientSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("CHOOSE A FRIEND")
+                .font(LUFont.chip)
+                .foregroundStyle(LUColor.textSecondary)
+
+            ForEach(appState.sortedPairedFriends) { friend in
+                let isSelected = controller.selectedFriendId == friend.id
+                Button {
+                    controller.selectedFriendId = friend.id
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(isSelected ? LUColor.accent : LUColor.textTertiary)
+                        Text(friend.displayName)
+                            .font(LUFont.bodyEmphasis)
+                            .foregroundStyle(LUColor.textPrimary)
+                        Spacer()
+                    }
+                    .padding(12)
+                    .background(
+                        isSelected ? LUColor.accentSoft : LUColor.surface1,
+                        in: RoundedRectangle(cornerRadius: LURadius.inner, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LURadius.inner, style: .continuous)
+                            .stroke(isSelected ? LUColor.accent : LUColor.glassStroke, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .glassCard()
+    }
+
+    private var messageSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("MESSAGE (EDITABLE)")
+                    .font(LUFont.chip)
+                    .foregroundStyle(LUColor.textSecondary)
+                Spacer()
+                Text("\(controller.trimmedUTF8ByteCount)/\(BLEConstants.maxMsgPayloadSize)")
+                    .font(LUFont.mono)
+                    .foregroundStyle(
+                        controller.trimmedUTF8ByteCount > BLEConstants.maxMsgPayloadSize
+                            ? LUColor.alert
+                            : LUColor.textSecondary
+                    )
+            }
+
+            TextField("Write your message…", text: $controller.messageText, axis: .vertical)
+                .lineLimit(2...5)
+                .foregroundStyle(LUColor.textPrimary)
+                .padding(12)
+                .background(LUColor.surface1, in: RoundedRectangle(cornerRadius: LURadius.inner, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LURadius.inner, style: .continuous)
+                        .stroke(LUColor.glassStroke, lineWidth: 1)
+                )
+
+            Text("Selected place: \(controller.poiName) · No GPS coordinates are shared.")
+                .font(.caption2)
+                .foregroundStyle(LUColor.textTertiary)
+        }
+        .glassCard()
+    }
+
+    private var actionButtons: some View {
+        Button {
+            controller.requestConfirmation(pairedFriends: appState.pairedFriends)
+        } label: {
+            Label("Send message", systemImage: "paperplane.fill")
+                .frame(maxWidth: .infinity)
+        }
+        .pillButton(primary: true)
+        .disabled(!controller.canRequestConfirmation(pairedFriends: appState.pairedFriends))
     }
 }
 
