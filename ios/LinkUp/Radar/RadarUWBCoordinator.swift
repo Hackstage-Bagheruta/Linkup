@@ -213,6 +213,22 @@ final class RadarUWBCoordinator {
         syncFromRanging()
     }
 
+    /// r6 Find mode (9ba33e47): iPhone↔iPhone NI session ONLY while Find is open, regardless of the
+    /// `linkup.radar2Uwb.v1` flag. Opening Find is the consent for that friend; closing it withdraws it.
+    /// Still needs NI hardware and an authenticated token exchange (inert while `exchange` is nil).
+    func startFind(for friendID: Data) async {
+        guard isPairedFriend(friendID) else { return }
+        ranging.setConsent(true, for: friendID)
+        await ranging.start(friendID: friendID, ignoringFlag: true)
+        syncFromRanging()
+    }
+
+    func stopFind(for friendID: Data) {
+        ranging.setConsent(false, for: friendID)
+        ranging.stop()
+        syncFromRanging()
+    }
+
     func setRadarVisible(_ visible: Bool) {
         isRadarVisible = visible
         if !visible {

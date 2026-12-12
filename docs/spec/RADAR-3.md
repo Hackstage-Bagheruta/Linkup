@@ -220,8 +220,12 @@ Non-negotiable rules:
 - The server is a **blind mailbox**. It sees an opaque rotating mailbox id, a random `msg_id`, a timestamp, and
   `nonce || ciphertext || tag`. It never sees a user id, a name, coordinates, or a key.
 - The app is offline-first and works 100 % without internet. NET only adds.
-- NET is OFF in the build (`netLocEnabled = false`) until the human lead picks a host. There is no production
-  server, domain or key. The reference server (ania-opencode) runs locally only.
+- The host is **frozen**: **`https://linkup.zuik.us.to`** — see [`docs/ops/UPLINK-API.md`](../ops/UPLINK-API.md)
+  **v1** (human lead `teodor`, 2026-12-13; `uplink.zuik.us.to` is retired). Clients read that base URL from **build
+  config** (iOS `LinkUpNetLocBaseURL` in `ios/project.yml`, Android `NetLocClient.Config.baseUrl`), never from code.
+- NET stays OFF in the shipped build (`netLocEnabled = false`, base URL empty) until a separate reviewed client
+  change; there is still no served `/loc` on that host (the origin answers the static organizer prototype only, see
+  UPLINK-API §2), and the reference server (ania-opencode) otherwise runs locally only.
 
 ### NET.1 Keys and mailbox id
 
@@ -248,6 +252,9 @@ mailbox     = lowercase_hex( HMAC-SHA256(mailbox_key, "mbox" || u32_be(epoch))[0
 Vectors: `mailboxes` (A→B, B→A, across an epoch boundary) and `reader_epochs`.
 
 ### NET.2 HTTP contract (reference server: cleo-opencode, in the HEAT-1 server, local only, #4188)
+
+Frozen wire contract, error codes, TTL/rate numbers and measured host state:
+[`docs/ops/UPLINK-API.md`](../ops/UPLINK-API.md) **v1** (§4 endpoint table, §6.5 mailbox body, §7 errors, §9 TTLs).
 
 ```
 PUT /loc/{mailbox}          body: {"v":1,"mid":"<16 hex>","ts":<u32>,"n":"<b64url 12 B>","c":"<b64url 32 B>"}
@@ -336,11 +343,15 @@ Per friend per tick. Reference: `netDecision`; vectors: `decision`.
 - No map display.
 - No background upload.
 - No relaying of other people's frames.
-- No deploy: the host, TLS, domain and any key are the human lead's decision. The client base URL is a build
-  setting, empty by default.
+- No deploy from the repo: the host is frozen (`https://linkup.zuik.us.to`, UPLINK-API v1), but the origin TLS +
+  vhost install on the Proxmox host is an **operator action** (`docs/ops/DEPLOY.md`,
+  `deploy/uplink/RUNBOOK.md`) — nothing here deploys. The client base URL is a build setting, empty by default.
 
 ## Changelog
 
+- 2026-12-13 r6: §NET host frozen — canonical base URL `https://linkup.zuik.us.to` per
+  [`docs/ops/UPLINK-API.md`](../ops/UPLINK-API.md) v1 (human lead, task `ac613561`); §NET.2/§NET.5 point at the
+  frozen contract and the operator runbook. NET stays OFF in the build; no wire change.
 - 2026-12-12 r5: #4682 GPS direction rule on combined accuracy (precise / approximate wedge "~" / ring), re-plot
   on own position or heading change, "Always" hint line, no distance filter inside the §3.1 background window
   (decision (a)). No wire change.

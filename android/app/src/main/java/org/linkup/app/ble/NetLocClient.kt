@@ -4,6 +4,7 @@ import org.json.JSONObject
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.LocationSharingEngine
 import org.linkup.app.protocol.NetLocProtocol
+import org.linkup.app.uplink.UplinkConfig
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.ArrayDeque
@@ -12,12 +13,19 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * NET-LOC blind-mailbox HTTP client + per-friend RAM state (docs/spec/RADAR-3.md §NET).
  *
- * Disabled by default (`enabled = false`, `baseUrl = ""`) until a host is configured.
+ * UPLINK-ANDROID: the host is no longer hard-off. [NetLocConfig.baseUrl] comes from the build config
+ * (`BuildConfig.UPLINK_BASE_URL` via [UplinkConfig]) and [NetLocConfig.enabled] is the user's
+ * "friend location over internet" opt-in, which stays **OFF by default**. `isEnabled()` still
+ * requires a usable HTTPS origin, so a bad override in gradle.properties simply yields a disabled
+ * client instead of plaintext traffic.
+ *
  * Keeps `last_net_mid` per friend in RAM so unchanged GET blobs do not trip replay counters.
  */
 data class NetLocConfig(
     val enabled: Boolean = false,
-    val baseUrl: String = "",
+    val baseUrl: String = UplinkConfig.baseUrl,
+    /** Connect/read timeout per request; short so a dead network cannot pile up work. */
+    val timeoutMs: Int = NetLocClient.DEFAULT_TIMEOUT_MS,
 )
 
 class NetLocClient(
@@ -41,12 +49,11 @@ class NetLocClient(
         val body: JSONObject?,
     )
 
-    /** Requires HTTPS so plaintext URLs cannot leak mailbox metadata or fail ATS. */
-    fun isEnabled(): Boolean {
-        if (!config.enabled) return false
-        val trimmed = config.baseUrl.trim()
-        return trimmed.startsWith("https://", ignoreCase = true) && trimmed.length > "https://".length
-    }
+    /**
+     * Enabled only when the user opted in **and** the build carries a usable HTTPS origin, so
+     * plaintext URLs cannot leak mailbox metadata. The HTTPS rule itself lives in [UplinkConfig].
+     */
+    fun isEnabled(): Boolean = config.enabled && UplinkConfig.isHttpsBaseUrl(config.baseUrl)
 
     fun currentFix(peerId: Bytes8, nowSec: Long): NetLocProtocol.NetFix? {
         val state = receiverStateByPeer[peerId.toHex()] ?: return null
@@ -60,8 +67,8 @@ class NetLocClient(
         val url = URL("${config.baseUrl.trimEnd('/')}${request.path}")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "PUT"
-            connectTimeout = TIMEOUT_MS
-            readTimeout = TIMEOUT_MS
+            connectTimeout = config.timeoutMs
+            readTimeout = config.timeoutMs
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
@@ -81,8 +88,8 @@ class NetLocClient(
         val url = URL("${config.baseUrl.trimEnd('/')}$path")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = TIMEOUT_MS
-            readTimeout = TIMEOUT_MS
+            connectTimeout = config.timeoutMs
+            readTimeout = config.timeoutMs
         }
         return try {
             netlocGetCount += 1
@@ -167,7 +174,14 @@ class NetLocClient(
     }
 
     companion object {
-        private const val TIMEOUT_MS = 5_000
+        const val DEFAULT_TIMEOUT_MS = 5_000
         private const val MAX_RECENT_MIDS = 4
+
+        /**
+         * The production construction path: `baseUrl` is the build's cloud origin and `enabledByUser`
+         * is the stored opt-in. Keeping it here means no Kotlin literal host exists anywhere.
+         */
+        fun forBuild(enabledByUser: Boolean): NetLocClient =
+            NetLocClient(NetLocConfig(enabled = enabledByUser, baseUrl = UplinkConfig.baseUrl))
     }
 }

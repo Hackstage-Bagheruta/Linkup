@@ -103,13 +103,34 @@ jobs:
       - run: node core/signal/gen_cal2.mjs --check
       - run: node core/meet/gen_meet.mjs --check
       - run: node core/radar/gen_radar3.mjs --check
+      - run: node core/radar/gen_fuse.mjs --check
       - run: node core/netloc/gen_netloc.mjs --check
       - run: node core/heatmap/gen_heatmap.mjs --check
       - run: node core/reports/gen_reports.mjs --check
       - run: node core/map/gen_venues.mjs --check
-      - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/netloc/netloc.test.mjs
+      - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/netloc/netloc.test.mjs
       - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs
       - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js
+      - name: Naming guard (the product is called LinkUp)
+        shell: bash
+        run: |
+          set -uo pipefail
+          # "Linkup" (capital L, lowercase u) is never a valid spelling: display copy is "LinkUp",
+          # technical identifiers stay lowercase "linkup" / UPPERCASE "LINKUP".
+          # See docs/design/terminology.md §0.
+          # Two exclusions, for different reasons:
+          #  - the policy files below name the banned spelling on purpose;
+          #  - the GitHub slug "Hackstage-Bagheruta/Linkup" is immutable (renaming the repo needs a
+          #    human admin), so any line containing it is skipped by content, not by path.
+          hits=$(git grep -n -I -F 'Linkup' -- . \
+               ':!docs/design/terminology.md' ':!.github/workflows/ci.yml' 2>/dev/null || true)
+          hits=$(printf '%s\n' "$hits" | grep -v -F 'Hackstage-Bagheruta/Linkup' | grep -v '^$' || true)
+          if [ -n "$hits" ]; then
+            printf '%s\n' "$hits" | sed 's/^/  /'
+            echo "::error::Mixed-case 'Linkup' found; display copy uses 'LinkUp' (docs/design/terminology.md §0)."
+            exit 1
+          fi
+          echo "OK: no mixed-case 'Linkup' occurrences."
 
   android:
     needs: changes
@@ -122,7 +143,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./android/gradlew -p android :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+      - run: ./android/gradlew -p android :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:assembleRelease
       - name: Record APK checksums in job summary
         shell: bash
         run: |

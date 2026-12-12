@@ -20,8 +20,12 @@ public enum NetLoc {
     public static let nonceLen = 12
     public static let ctLen = 32
 
-    /// Build switch: OFF until the human lead picks a host (§NET). Also needs a non-empty base URL.
-    public static let netLocEnabled = false
+    /// UPLINK-IOS: NET-LOC is **opt-in**, no longer compiled off. It runs only while the user shares their
+    /// position with friends nearby (§3, OFF by default) *and* the build configures a host; `NetLocClient`
+    /// applies exactly this rule (`CloudBackend.netLocEnabled`), so there is no second switch to drift.
+    public static func netLocEnabled(shareLocationNearby: Bool, baseURL: URL?) -> Bool {
+        CloudBackend.netLocEnabled(shareLocationNearby: shareLocationNearby, baseURL: baseURL)
+    }
 
     // MARK: - Mailbox (§NET.1)
 

@@ -3,6 +3,7 @@ package org.linkup.app.protocol
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,6 +23,17 @@ class Radar3ModelTest {
         )
         val file = candidates.firstOrNull { it.exists() }
             ?: error("Could not locate radar3_vectors.json from ${File(".").absolutePath}")
+        return JSONObject(file.readText(Charsets.UTF_8))
+    }
+
+    private fun loadRadar6Vectors(): JSONObject {
+        val candidates = listOf(
+            File("../../core/radar/traces/radar6_vectors.json"),
+            File("../core/radar/traces/radar6_vectors.json"),
+            File("core/radar/traces/radar6_vectors.json"),
+        )
+        val file = candidates.firstOrNull { it.exists() }
+            ?: error("Could not locate radar6_vectors.json from ${File(".").absolutePath}")
         return JSONObject(file.readText(Charsets.UTF_8))
     }
 
@@ -97,6 +109,75 @@ class Radar3ModelTest {
                 assertEquals("${v.getString("id")}: interval", exp.getLong("intervalSec"), decision.intervalSec)
             }
         }
+    }
+
+    @Test
+    fun findCadenceVectorsMatchCore() {
+        // RADAR-6 §Find replay: the 8 shared `find_cadence` vectors (age 0/2/3 -> 2 s,
+        // age 4/6 -> 5 s with radar open, and the 2 s rate boundary) must match core exactly.
+        val vectors = loadRadar6Vectors().getJSONArray("find_cadence")
+        assertTrue("expected 8 find-cadence vectors", vectors.length() == 8)
+        for (i in 0 until vectors.length()) {
+            val v = vectors.getJSONObject(i)
+            val input = v.getJSONObject("input")
+            val exp = v.getJSONObject("expected")
+            val id = v.getString("id")
+            val ownFix = input.optJSONObject("ownFix")?.let {
+                Radar3.OwnFix(age = it.getLong("age"), accuracyM = it.getDouble("accuracyM"))
+            }
+            val decision = Radar3.senderDecision(
+                now = input.getLong("now"),
+                sharingEnabled = input.getBoolean("sharingEnabled"),
+                radarOpen = input.getBoolean("radarOpen"),
+                appForeground = input.getBoolean("appForeground"),
+                backgroundLocation = input.getBoolean("backgroundLocation"),
+                friendHasKey = input.getBoolean("friendHasKey"),
+                friendSeenAgo = if (input.isNull("friendSeenAgo")) null else input.getLong("friendSeenAgo"),
+                lastTxAt = if (input.isNull("lastTxAt")) null else input.getLong("lastTxAt"),
+                reqUntil = if (input.isNull("reqUntil")) null else input.getLong("reqUntil"),
+                ownFix = ownFix,
+                lastReqAt = if (input.isNull("lastReqAt")) null else input.getLong("lastReqAt"),
+            )
+            assertEquals("$id: send", exp.getBoolean("send"), decision.send)
+            if (exp.has("intervalSec")) {
+                assertEquals("$id: interval", exp.getLong("intervalSec"), decision.intervalSec)
+                assertEquals("$id: flags", exp.getInt("flags"), decision.flags)
+                assertEquals("$id: coords", exp.getBoolean("coords"), decision.coords)
+            } else {
+                // The only vector without an interval is the 2 s rate boundary: lastTxAt 1 s ago.
+                assertEquals("$id: rate boundary is 2 s", 2L, decision.intervalSec)
+            }
+        }
+    }
+
+    @Test
+    fun findRequestDoesNotStarveCoordinateTx() {
+        // RADAR-6 B1 regression: a Find FLAG_REQ must NOT be recorded as a coordinate TX.
+        // With lastTxAt = t (the last coordinate answer) and a Find REQ at t, the normal 5 s
+        // radar-open gate stays open at t+5 and blocks at t+4.
+        val lastCoordTxAt = 1_000L
+        val findReqAt = 1_000L
+        fun decisionAt(now: Long) = Radar3.senderDecision(
+            now = now,
+            sharingEnabled = true,
+            radarOpen = true,
+            appForeground = true,
+            backgroundLocation = false,
+            friendHasKey = true,
+            friendSeenAgo = 2L,
+            lastTxAt = lastCoordTxAt,
+            reqUntil = null,
+            ownFix = Radar3.OwnFix(age = 1L, accuracyM = 5.0),
+            lastReqAt = findReqAt,
+        )
+
+        val atFour = decisionAt(1_004L)
+        assertFalse("4 s after the last coordinate TX must still be rate-limited", atFour.send)
+        assertEquals("rate", atFour.reason)
+
+        val atFive = decisionAt(1_005L)
+        assertTrue("5 s after the last coordinate TX must send again", atFive.send)
+        assertEquals(5L, atFive.intervalSec)
     }
 
     @Test
@@ -217,6 +298,26 @@ class Radar3ModelTest {
             } else {
                 assertNull("${v.getString("id")}: no precision for ${plot.kind}", plot.precision)
             }
+        }
+    }
+
+    @Test
+    fun distanceOnlyUwbWithoutFiniteBearingDoesNotShadowGps() {
+        // #6960 D1: UWB must not win when it has no measured bearing (NaN/∞); fall through to GPS/ring.
+        for (badBearing in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            val plot = Radar3.radarPlot(
+                now = 105,
+                headingDeg = 0.0,
+                ownFix = Radar3.OwnFix(age = 1, accuracyM = 5.0),
+                ownLat = 43.96585,
+                ownLon = 28.64305,
+                entry = null,
+                netFix = null,
+                rssiDistanceM = 12.0,
+                uwb = Radar3.UwbFix(badBearing, 3.0),
+            )
+            assertEquals("ring", plot.kind)
+            assertEquals("rssi", plot.source)
         }
     }
 

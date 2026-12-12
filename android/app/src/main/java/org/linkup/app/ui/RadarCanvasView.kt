@@ -11,6 +11,7 @@ import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
 import org.linkup.app.ble.PeerSnapshot
+import org.linkup.app.protocol.Radar6Plot
 import org.linkup.app.signal.CompassAccuracy
 import org.linkup.app.signal.CompassGate
 import org.linkup.app.signal.CompassMath
@@ -42,12 +43,27 @@ class RadarCanvasView(context: Context) : View(context) {
     private var pairedPeers: List<PeerSnapshot> = emptyList()
     private var selectedPeerIdx: Int = 0
 
+    /** RADAR-6 r6: when true the canvas draws GPS points + halos instead of r5 RSSI blips. */
+    private var r6Active: Boolean = false
+    private var r6Points: Map<String, Radar6Plot.Point> = emptyMap()
+    private var r6Names: Map<String, String> = emptyMap()
+    private var r6ListCount: Int = 0
+    private var r6RangeM: Int = 25
+
     /** RADAR-1b: tapping a dot opens the same friend screen as the list row. */
     var onPeerTap: ((PeerSnapshot) -> Unit)? = null
 
+    /** RADAR-6 Phase 2: tapping an r6 point opens its friend card / Find screen. Key = userId hex. */
+    var onR6PointTap: ((String) -> Unit)? = null
+
     private data class HitTarget(val peer: PeerSnapshot, val x: Float, val y: Float)
+
+    private data class R6HitTarget(val userIdHex: String, val x: Float, val y: Float)
+
     private val hitTargets = mutableListOf<HitTarget>()
+    private val r6HitTargets = mutableListOf<R6HitTarget>()
     private var pressedPeerId: String? = null
+    private var pressedR6Id: String? = null
 
     private val density = resources.displayMetrics.density
     // Colors from REDESIGN-2 theme tokens (LinkUpTheme / docs/design/tokens.md):
@@ -140,6 +156,33 @@ class RadarCanvasView(context: Context) : View(context) {
         style = Paint.Style.STROKE
         strokeWidth = 2f * density
     }
+
+    // RADAR-6 r6: translucent uncertainty halo around the point. Alpha grows as the fix gets
+    // less informative: exact 0.10, approximate 0.18, close by 0.24 (r6 §2).
+    private val r6HaloExactPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = LinkUpTheme.withAlpha(violet, 0.10f)
+    }
+    private val r6HaloApproxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = LinkUpTheme.withAlpha(violet, 0.18f)
+    }
+    private val r6HaloClosePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = LinkUpTheme.withAlpha(violet, 0.24f)
+    }
+    /** r6 §5: a clamped friend sits on the rim; a tiny arrow says "further this way". */
+    private val r6RimArrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = violet
+    }
+    private val r6FooterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = secondary
+        textSize = 10f * density
+        textAlign = Paint.Align.CENTER
+    }
+    private val r6RimArrow = Path()
+
     private val oval = RectF()
     private val pillRect = RectF()
     private val selfArrow = Path()
@@ -155,6 +198,32 @@ class RadarCanvasView(context: Context) : View(context) {
         this.headingUp = headingUp
         this.pairedPeers = pairedFriends
         if (selectedPeerIdx >= pairedPeers.size) selectedPeerIdx = 0
+        // r6 owns the canvas only when its caller (MainActivity, Phase 2) asks for it.
+        this.r6Active = false
+        invalidate()
+    }
+
+    /**
+     * RADAR-6 r6: draw GPS friends as points with an uncertainty halo, at the current range.
+     * [points] is keyed by userId hex; [names] is optional (falls back to the last [updateRadar]
+     * list so the pill can show "Name · 60 m"). Friends without GPS are NOT drawn here: the
+     * view exposes [listCount] for the "N nearby, no direction" footer and the Activity's list.
+     */
+    fun updateRadar6(
+        headingDeg: Double,
+        points: Map<String, Radar6Plot.Point>,
+        listCount: Int,
+        rangeM: Int,
+        headingUp: Boolean = true,
+        names: Map<String, String> = emptyMap(),
+    ) {
+        this.headingDeg = CompassMath.normalizeAngleDeg(headingDeg)
+        this.headingUp = headingUp
+        this.r6Points = points
+        this.r6Names = names
+        this.r6ListCount = listCount.coerceAtLeast(0)
+        this.r6RangeM = if (rangeM > 0) rangeM else 25
+        this.r6Active = true
         invalidate()
     }
 
@@ -169,12 +238,18 @@ class RadarCanvasView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         hitTargets.clear()
+        r6HitTargets.clear()
         val w = width.toFloat()
         val h = height.toFloat()
         val cx = w / 2f
         val cy = h / 2f
         val maxR = min(cx, cy) - 18f * density
         if (maxR <= 20f) return
+
+        if (r6Active) {
+            drawR6(canvas, cx, cy, maxR, h)
+            return
+        }
 
         // RADAR-1: the "Me" cone is always visible. Its width is the compass accuracy:
         // a wide cone means "the heading is uncertain", not a wider field of view.
@@ -194,20 +269,7 @@ class RadarCanvasView(context: Context) : View(context) {
             if (gateEval?.inGate == true) coneInGatePaint else conePaint,
         )
 
-        // Rotating compass crosshairs + N/E/S/W labels. North-up mode keeps the card fixed.
-        canvas.save()
-        if (headingUp) canvas.rotate(-headingDeg.toFloat(), cx, cy)
-        canvas.drawLine(cx - maxR, cy, cx + maxR, cy, axisPaint)
-        canvas.drawLine(cx, cy - maxR, cx, cy + maxR, axisPaint)
-
-        val cardOffset = maxR - 10f * density
-        val fm = northPaint.fontMetrics
-        val textCenterOffset = -(fm.ascent + fm.descent) / 2f
-        canvas.drawText("N", cx, cy - cardOffset + textCenterOffset, northPaint)
-        canvas.drawText("S", cx, cy + cardOffset + textCenterOffset, cardinalPaint)
-        canvas.drawText("E", cx + cardOffset, cy + textCenterOffset, cardinalPaint)
-        canvas.drawText("W", cx - cardOffset, cy + textCenterOffset, cardinalPaint)
-        canvas.restore()
+        drawCompassRose(canvas, cx, cy, maxR)
 
         // 3 concentric band rings (CAL-2): Very close (0.33), Nearby (0.66), Far (1.0)
         val rings = listOf(0.33f to "Very close", 0.66f to "Nearby", 1.0f to "Far")
@@ -217,18 +279,7 @@ class RadarCanvasView(context: Context) : View(context) {
             canvas.drawText(tag, cx, cy - r + 11f * density, ringLabelPaint)
         }
 
-        // Center self dot + a small forward triangle: the cone shows where "in front" is.
-        canvas.drawCircle(cx, cy, 6f * density, selfPaint)
-        canvas.drawCircle(cx, cy, 6f * density, selfStrokePaint)
-        canvas.save()
-        if (!headingUp) canvas.rotate(headingDeg.toFloat(), cx, cy)
-        selfArrow.reset()
-        selfArrow.moveTo(cx, cy - 15f * density)
-        selfArrow.lineTo(cx - 5.5f * density, cy - 4f * density)
-        selfArrow.lineTo(cx + 5.5f * density, cy - 4f * density)
-        selfArrow.close()
-        canvas.drawPath(selfArrow, selfPaint)
-        canvas.restore()
+        drawSelfDot(canvas, cx, cy)
 
         val reliablePeers = pairedPeers.filter {
             it.proximity != ProximityBucket.OUT_OF_RANGE && it.directionReliable && it.bearingDeg != null
@@ -297,7 +348,113 @@ class RadarCanvasView(context: Context) : View(context) {
         }
     }
 
+    /**
+     * RADAR-6 r6: GPS friend = point + halo (r6 §1/§2). Radius = distanceM / rangeM x maxR,
+     * clamped points sit on the rim with a small outward arrow; the halo radius is
+     * haloM / rangeM x maxR. Compass rose, range rings and the self dot are unchanged; there is
+     * no GPS ring/wedge.
+     */
+    private fun drawR6(canvas: Canvas, cx: Float, cy: Float, maxR: Float, h: Float) {
+        drawCompassRose(canvas, cx, cy, maxR)
+
+        // Metre rings: thirds of the current auto-zoom range (25/50/100/250 m).
+        val fractions = floatArrayOf(1f / 3f, 2f / 3f, 1f)
+        for (frac in fractions) {
+            val r = maxR * frac
+            canvas.drawCircle(cx, cy, r, ringPaint)
+            val metres = Math.round(r6RangeM * frac)
+            canvas.drawText("$metres m", cx, cy - r + 11f * density, ringLabelPaint)
+        }
+
+        drawSelfDot(canvas, cx, cy)
+
+        val rangeM = r6RangeM.coerceAtLeast(1)
+        for ((userIdHex, point) in r6Points) {
+            val relDeg = RadarHeading.relativeBearingDeg(point.bearingDeg, headingDeg, headingUp)
+            val rad = Math.toRadians(relDeg - 90.0)
+            val normDist = (point.distanceM / rangeM).coerceIn(0.0, 1.0).toFloat()
+            val r = maxR * normDist
+            val px = cx + (r * cos(rad)).toFloat()
+            val py = cy + (r * sin(rad)).toFloat()
+
+            // Halo first, so the dot and the label stay crisp on top of it.
+            val haloR = (point.haloM / rangeM * maxR).toFloat()
+            val haloPaint = when (point.labelKind) {
+                "exact" -> r6HaloExactPaint
+                "approx" -> r6HaloApproxPaint
+                else -> r6HaloClosePaint
+            }
+            canvas.drawCircle(px, py, haloR.coerceAtLeast(2f * density), haloPaint)
+
+            blipPaint.color = violet
+            canvas.drawCircle(px, py, 5.5f * density, blipPaint)
+            canvas.drawCircle(px, py, 5.5f * density, blipStrokePaint)
+            r6HitTargets.add(R6HitTarget(userIdHex, px, py))
+
+            if (point.clamped) drawRimArrow(canvas, px, py, rad)
+
+            val name = r6Names[userIdHex]
+                ?: pairedPeers.firstOrNull { it.userId.toHex() == userIdHex }?.displayName
+            val label = if (name.isNullOrBlank()) point.label else "$name \u00B7 ${point.label}"
+            drawPeerPill(canvas, px, py, label)
+        }
+
+        if (r6ListCount > 0) {
+            // The no-GPS list itself is rendered by the Activity (Phase 2); this is only the hint.
+            val text = "$r6ListCount nearby, no direction"
+            canvas.drawText(text, cx, h - 8f * density, r6FooterPaint)
+        }
+    }
+
+    /** Small outward triangle: "this friend is beyond the current range". */
+    private fun drawRimArrow(canvas: Canvas, px: Float, py: Float, rad: Double) {
+        val ux = cos(rad).toFloat()
+        val uy = sin(rad).toFloat()
+        val tip = 12f * density
+        val base = 4f * density
+        val half = 4f * density
+        r6RimArrow.reset()
+        r6RimArrow.moveTo(px + ux * tip, py + uy * tip)
+        r6RimArrow.lineTo(px + ux * base - uy * half, py + uy * base + ux * half)
+        r6RimArrow.lineTo(px + ux * base + uy * half, py + uy * base - ux * half)
+        r6RimArrow.close()
+        canvas.drawPath(r6RimArrow, r6RimArrowPaint)
+    }
+
+    private fun drawCompassRose(canvas: Canvas, cx: Float, cy: Float, maxR: Float) {
+        // Rotating compass crosshairs + N/E/S/W labels. North-up mode keeps the card fixed.
+        canvas.save()
+        if (headingUp) canvas.rotate(-headingDeg.toFloat(), cx, cy)
+        canvas.drawLine(cx - maxR, cy, cx + maxR, cy, axisPaint)
+        canvas.drawLine(cx, cy - maxR, cx, cy + maxR, axisPaint)
+
+        val cardOffset = maxR - 10f * density
+        val fm = northPaint.fontMetrics
+        val textCenterOffset = -(fm.ascent + fm.descent) / 2f
+        canvas.drawText("N", cx, cy - cardOffset + textCenterOffset, northPaint)
+        canvas.drawText("S", cx, cy + cardOffset + textCenterOffset, cardinalPaint)
+        canvas.drawText("E", cx + cardOffset, cy + textCenterOffset, cardinalPaint)
+        canvas.drawText("W", cx - cardOffset, cy + textCenterOffset, cardinalPaint)
+        canvas.restore()
+    }
+
+    private fun drawSelfDot(canvas: Canvas, cx: Float, cy: Float) {
+        // Center self dot + a small forward triangle: the active mode shows where "in front" is.
+        canvas.drawCircle(cx, cy, 6f * density, selfPaint)
+        canvas.drawCircle(cx, cy, 6f * density, selfStrokePaint)
+        canvas.save()
+        if (!headingUp) canvas.rotate(headingDeg.toFloat(), cx, cy)
+        selfArrow.reset()
+        selfArrow.moveTo(cx, cy - 15f * density)
+        selfArrow.lineTo(cx - 5.5f * density, cy - 4f * density)
+        selfArrow.lineTo(cx + 5.5f * density, cy - 4f * density)
+        selfArrow.close()
+        canvas.drawPath(selfArrow, selfPaint)
+        canvas.restore()
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (r6Active) return handleR6Touch(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val hit = findHit(event.x, event.y) ?: return false
@@ -321,6 +478,50 @@ class RadarCanvasView(context: Context) : View(context) {
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    /** r6 tap: report the userId hex so the Activity can open the friend card / Find (Phase 2). */
+    private fun handleR6Touch(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val hit = findR6Hit(event.x, event.y) ?: return false
+                pressedR6Id = hit
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val hit = findR6Hit(event.x, event.y)
+                val pressed = pressedR6Id
+                pressedR6Id = null
+                if (hit != null && pressed != null && hit == pressed) {
+                    performClick()
+                    onR6PointTap?.invoke(hit)
+                    return true
+                }
+                return false
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                pressedR6Id = null
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    private fun findR6Hit(x: Float, y: Float): String? {
+        val maxDist = 24f * density
+        val maxSq = maxDist * maxDist
+        var best: String? = null
+        var bestSq = maxSq
+        for (target in r6HitTargets) {
+            val dx = target.x - x
+            val dy = target.y - y
+            val sq = dx * dx + dy * dy
+            if (sq <= bestSq) {
+                bestSq = sq
+                best = target.userIdHex
+            }
+        }
+        return best
     }
 
     override fun performClick(): Boolean {

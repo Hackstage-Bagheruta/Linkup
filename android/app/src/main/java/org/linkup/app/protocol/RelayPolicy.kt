@@ -236,6 +236,10 @@ data class RelayStats(
     val netlocGet: Int = 0,
     val netlocRx: Int = 0,
     val netlocDrop: Int = 0,
+    /** RADAR-6 Phase 2: Find-mode sessions started, friends drawn as r6 points, list entries. */
+    val findSessions: Int = 0,
+    val r6Point: Int = 0,
+    val r6List: Int = 0,
 ) {
     fun toDetailMap(): Map<String, Any> = linkedMapOf(
         "policy" to policy,
@@ -259,6 +263,9 @@ data class RelayStats(
         "netloc_get" to netlocGet,
         "netloc_rx" to netlocRx,
         "netloc_drop" to netlocDrop,
+        "find_sessions" to findSessions,
+        "r6_point" to r6Point,
+        "r6_list" to r6List,
     )
 
     companion object {
@@ -272,6 +279,9 @@ data class RelayStats(
             netlocGet: Int = 0,
             netlocRx: Int = 0,
             netlocDrop: Int = 0,
+            findSessions: Int = 0,
+            r6Point: Int = 0,
+            r6List: Int = 0,
         ): RelayStats = RelayStats(
             policy = engine.policy,
             txFrames = transport.txFrames,
@@ -294,6 +304,9 @@ data class RelayStats(
             netlocGet = netlocGet,
             netlocRx = netlocRx,
             netlocDrop = netlocDrop,
+            findSessions = findSessions,
+            r6Point = r6Point,
+            r6List = r6List,
         )
     }
 }

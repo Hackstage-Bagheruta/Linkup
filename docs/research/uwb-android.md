@@ -2,7 +2,7 @@
 
 > **Task:** `5c4cc215` (Research-only — zero code, manifest, dependency, or protocol changes)  
 > **Scope:** Android platform feasibility for optional peer-to-peer Ultra-Wideband (UWB) ranging, primary evidence on direct Android <-> iPhone UWB interoperability, and Android IMU fusion limits for radar smoothing. Feeds synthesis task `ca95ed54`.  
-> **Baseline repo context:** `Linkup/android` currently targets `minSdk = 26`, `targetSdk = 35`, pure offline BLE GATT (`LinkUpBleService`, `foregroundServiceType="connectedDevice"`), and existing `CompassSensorTracker.kt`.
+> **Baseline repo context:** `android/` currently targets `minSdk = 26`, `targetSdk = 35`, pure offline BLE GATT (`LinkUpBleService`, `foregroundServiceType="connectedDevice"`), and existing `CompassSensorTracker.kt`.
 
 ---
 

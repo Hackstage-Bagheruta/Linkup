@@ -14,13 +14,18 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Binder
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.util.Log
 import org.linkup.app.BuildConfig
 import org.linkup.app.MainActivity
@@ -33,8 +38,10 @@ import org.linkup.app.protocol.FileSeenSetStore
 import org.linkup.app.protocol.FrameCodec
 import org.linkup.app.protocol.FrameType
 import org.linkup.app.protocol.FriendAckOutcome
+import org.linkup.app.protocol.FriendQrDecision
 import org.linkup.app.protocol.FriendConfirmOutcome
 import org.linkup.app.protocol.FriendReqOutcome
+import org.linkup.app.protocol.HeatmapSyncSettings
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
 import org.linkup.app.protocol.LocationSharingEngine
@@ -50,9 +57,14 @@ import org.linkup.app.protocol.PairingEngine
 import org.linkup.app.protocol.Radar3
 import org.linkup.app.protocol.PairingPromptState
 import org.linkup.app.protocol.PairingReplayStore
+import org.linkup.app.protocol.Radar6
+import org.linkup.app.protocol.Radar6FindController
+import org.linkup.app.protocol.Radar6FixHistory
+import org.linkup.app.protocol.Radar6Plot
 import org.linkup.app.protocol.QrParseResult
 import org.linkup.app.protocol.QrPayload
 import org.linkup.app.protocol.QrPayloadCodec
+import org.linkup.app.protocol.QrScanPolicy
 import org.linkup.app.protocol.ReceiveOutcome
 import org.linkup.app.protocol.RelayEngine
 import org.linkup.app.protocol.RelayEventListener
@@ -78,6 +90,9 @@ import org.linkup.app.signal.StageGeofence
 import org.linkup.app.signal.TotalCrowdEstimate
 import org.linkup.app.signal.WindowedHll
 import org.linkup.app.ui.ReleaseWording
+import org.linkup.app.uplink.HttpUplinkService
+import org.linkup.app.uplink.UplinkConfig
+import org.linkup.app.uplink.UplinkOptIn
 import org.linkup.app.widget.LinkUpAppWidgetProvider
 import java.io.File
 import java.text.SimpleDateFormat
@@ -135,7 +150,7 @@ interface LinkUpUiListener {
  * Foreground Service keeping Android BLE Peripheral + Central + 1-2 hop Relay alive
  * in Airplane Mode (Bluetooth ON, zero internet).
  */
-class LinkUpBleService : Service() {
+class LinkUpBleService : Service(), Radar6FindBridge {
     inner class LocalBinder : Binder() {
         val service: LinkUpBleService get() = this@LinkUpBleService
     }
@@ -153,7 +168,11 @@ class LinkUpBleService : Service() {
     val reportStore = ReportStore()
     /** Optional online sync adapter (LOW-6 §6); ships OFF by default until hosting is chosen. */
     var reportSyncService: ReportSyncService? = null
-    /** Optional HEAT-3 adapter; no server is configured in production. */
+    /**
+     * UPLINK-ANDROID: HEAT-3 adapter bound to the build's cloud backend ([UplinkConfig]). Wired in
+     * `onCreate` only when the build carries a usable HTTPS origin; uploads still require the user's
+     * "Share crowd data" opt-in (default OFF) and only ever run in the foreground.
+     */
     var heatmapSyncService: org.linkup.app.protocol.HeatmapSyncService? = null
         set(value) {
             field = value
@@ -177,9 +196,13 @@ class LinkUpBleService : Service() {
     /** RADAR-3: LOC (0x04) crypto, per-key seq, RAM-only received fixes. */
     lateinit var locSharing: LocationSharingEngine
         private set
-    /** NET-LOC: internet blind-mailbox client (disabled until HTTPS host is configured). */
+    /**
+     * NET-LOC: internet blind-mailbox client. The host is the build's cloud origin
+     * (`BuildConfig.UPLINK_BASE_URL` via [UplinkConfig]); the transport is OFF until the user opts in
+     * (default OFF), so BLE-only operation never opens a socket.
+     */
     @Volatile
-    var netLocClient: NetLocClient = NetLocClient()
+    var netLocClient: NetLocClient = NetLocClient.forBuild(enabledByUser = false)
         private set
     lateinit var stageWidgetStore: StageWidgetStore
         private set
@@ -206,6 +229,20 @@ class LinkUpBleService : Service() {
     /** AUDIT-4 (5cc265ec): single shared LocationManager source for Radar + FestivalMapView. */
     lateinit var sharedLocation: SharedLocationController
         private set
+
+    // RADAR-6 Phase 2: RAM-only r6 smoothing history + Find state machine. See Radar6FindBridge.
+    private val radar6History = Radar6FixHistory()
+    private val radar6Find = Radar6FindController()
+    @Volatile
+    private var findPeer: Bytes8? = null
+    private var findGpsMode = false
+    private var findGpsListener: LocationListener? = null
+    private var findLastRssi: Double? = null
+    private var findWarmerColder: Radar6FindController.WarmerColder = Radar6FindController.WarmerColder.NONE
+    private var r6LastPointIds: Set<String> = emptySet()
+    private var r6LastListIds: Set<String> = emptySet()
+    private var r6PointCount = 0
+    private var r6ListCount = 0
 
     private val crowdRefreshRunnable = object : Runnable {
         override fun run() {
@@ -236,6 +273,8 @@ class LinkUpBleService : Service() {
 
     /** RADAR-3 §4 rule 5: per-friend last LOC transmission (and last coordinate frame). */
     private val locLastTxAtSec = HashMap<Bytes8, Long>()
+    // RADAR-6 §Find: local receive time of each friend's last FLAG_REQ (2 s answer floor).
+    private val lastReqAtByPeer = HashMap<Bytes8, Long>()
     private val locLastCoordsTxAtSec = HashMap<Bytes8, Long>()
     private val netLastPutAtSec = java.util.concurrent.ConcurrentHashMap<Bytes8, Long>()
     private val netLastCoordsPutAtSec = java.util.concurrent.ConcurrentHashMap<Bytes8, Long>()
@@ -313,22 +352,20 @@ class LinkUpBleService : Service() {
     private var latestHeatmap: Pair<org.linkup.app.protocol.HeatmapSnapshot, Long>? = null
 
     private fun scheduleHeatmapSync() {
+        // UPLINK-ANDROID privacy invariants: the HEAT path is opt-in (default OFF), foreground-only
+        // (no background NET traffic) and skipped with no route, so a slow or dead network can never
+        // stall the BLE transport — the sync runs on the worker executor and never on the BLE threads.
+        if (!appInForeground || !isNetworkOnline()) return
+        val sharing = UplinkOptIn.isCrowdSharingEnabled(this)
+        if (!sharing) return
         if (heatmapSyncService == null || !heatmapSyncRunning.compareAndSet(false, true)) return
         val now = System.currentTimeMillis() / 1000L
-        val sharing = getSharedPreferences("heatmap", MODE_PRIVATE).getBoolean("share_crowd", false)
         val loc = lastLocation
         val estimate = crowdPeopleEstimate()
         val level = localCrowdLevel
-        val zones = runCatching {
-            val array = org.json.JSONObject(assets.open("map/heat_zones.json").bufferedReader().use { it.readText() }).getJSONArray("zones")
-            (0 until array.length()).map { i ->
-                val polygon = array.getJSONObject(i).getJSONArray("polygon")
-                (0 until polygon.length()).map { r ->
-                    val ring = polygon.getJSONArray(r)
-                    (0 until ring.length()).map { p -> ring.getJSONArray(p).let { it.getDouble(0) to it.getDouble(1) } }
-                }
-            }
-        }.getOrNull()
+        // AUDIT-7: the asset is immutable, so HeatZonesAsset parses it once per process instead of on
+        // every heatmap sync tick.
+        val zones = org.linkup.app.map.HeatZonesAsset.polygons(this)
         val zone = if (loc != null && loc.hasAccuracy() && zones != null) {
             org.linkup.app.protocol.HeatZoneGeometry.attribute(zones, loc.longitude, loc.latitude, loc.accuracy.toDouble(), loc.time / 1000.0, now.toDouble())
         } else null
@@ -412,6 +449,15 @@ class LinkUpBleService : Service() {
         sharedLocation = SharedLocationController(this) { msg -> appendLog(msg) }.apply {
             addListener { loc ->
                 this@LinkUpBleService.lastLocation = loc
+                // RADAR-6 r6: own fixes feed the RAM-only smoothing history (10 s TTL at read).
+                if (loc.hasAccuracy()) {
+                    radar6History.add(
+                        lat = loc.latitude,
+                        lon = loc.longitude,
+                        accuracyM = loc.accuracy.toDouble(),
+                        atSec = loc.time / 1000L,
+                    )
+                }
                 // r5 (#4682): a new own fix must move the radar dot even when no LOC arrives.
                 if (radarOpen) notifyUi()
             }
@@ -602,6 +648,10 @@ class LinkUpBleService : Service() {
         )
 
         persistAndRefreshWidget()
+        // UPLINK-ANDROID: bind both cloud transports to the one build-config origin. They stay inert
+        // until the user opts in, and a build whose value is not a usable HTTPS origin binds nothing.
+        netLocClient = NetLocClient.forBuild(UplinkOptIn.isNetLocationEnabled(this))
+        heatmapSyncService = if (HeatmapSyncSettings.ENABLED) HttpUplinkService() else null
         appendLog(ReleaseLogPolicy.formatServiceInitLog(ownUserId, identityStore.getDisplayName()))
     }
 
@@ -711,6 +761,16 @@ class LinkUpBleService : Service() {
         mainHandler.removeCallbacks(crowdRefreshRunnable)
         mainHandler.removeCallbacks(relayStatsRunnable)
         mainHandler.removeCallbacks(pairingTickRunnable)
+        // RADAR-6 Phase 2: end Find and drop the RAM-only smoothing history.
+        radar6Find.exit()
+        findPeer = null
+        findLastRssi = null
+        findWarmerColder = Radar6FindController.WarmerColder.NONE
+        setFindGpsMode(false)
+        radar6History.clearAll()
+        lastReqAtByPeer.clear()
+        r6LastPointIds = emptySet()
+        r6LastListIds = emptySet()
         if (::sharedLocation.isInitialized) {
             sharedLocation.setSharingEnabled(false)
         }
@@ -876,6 +936,22 @@ class LinkUpBleService : Service() {
                 appendLog(
                     "RX LOC req=${outcome.plaintext.isRequest} nofix=${outcome.plaintext.isNoFix}",
                 )
+                // RADAR-6 r6: accepted coordinate fixes feed the RAM-only history for smoothing.
+                val pt = outcome.plaintext
+                if (pt.isRequest) {
+                    // RADAR-6 §Find: remember when this friend last asked so the answer uses the
+                    // 2 s floor (senderDecision lastReqAt); this is NOT a coordinate TX.
+                    lastReqAtByPeer[frame.srcId] = nowSec
+                }
+                if (!pt.isNoFix && !pt.isStopRevoke && pt.accuracyDm > 0) {
+                    radar6History.add(
+                        peerId = frame.srcId.toHex(),
+                        lat = pt.latE7 / 1e7,
+                        lon = pt.lonE7 / 1e7,
+                        accuracyM = pt.accuracyDm / 10.0,
+                        atSec = nowSec,
+                    )
+                }
                 notifyUi()
             }
             is LocationSharingEngine.ReceiveOutcome.Dropped -> {
@@ -970,6 +1046,31 @@ class LinkUpBleService : Service() {
         netLocClient = NetLocClient(config)
     }
 
+    /**
+     * UPLINK-ANDROID: "Share crowd data" is a real opt-in now. ON => HEAT `POST /crowd` and
+     * `GET /heatmap` against [UplinkConfig.baseUrl] while the app is in the foreground; OFF (the
+     * default) => no crowd traffic at all, the local HLL/organizer heatmap keeps working.
+     */
+    fun setCrowdSharingEnabled(enabled: Boolean) {
+        UplinkOptIn.setCrowdSharingEnabled(this, enabled)
+        if (enabled) scheduleHeatmapSync()
+    }
+
+    fun isCrowdSharingEnabled(): Boolean = UplinkOptIn.isCrowdSharingEnabled(this)
+
+    /**
+     * UPLINK-ANDROID: "Friend location over internet" (RADAR-3 §NET). OFF by default: the blind
+     * mailbox is the only path that tells a server this phone exists, so it needs an explicit yes.
+     * RADAR-3 §NET.4 still applies on top (foreground only, BLE-first, sharing ON for coordinates).
+     */
+    fun setNetLocationEnabled(enabled: Boolean) {
+        UplinkOptIn.setNetLocationEnabled(this, enabled)
+        netLocClient = NetLocClient.forBuild(enabled)
+        if (enabled) ensureTickScheduled()
+    }
+
+    fun isNetLocationEnabled(): Boolean = UplinkOptIn.isNetLocationEnabled(this)
+
     /** Latest own fix for the radar plot: (lat, lon, accuracyM, ageSec). */
     fun ownRadarFix(nowSec: Long = System.currentTimeMillis() / 1000L): Radar3.OwnFixWithCoords? {
         val loc = lastLocation ?: return null
@@ -978,6 +1079,130 @@ class LinkUpBleService : Service() {
             fix = Radar3.OwnFix(age = (nowSec - loc.time / 1000L).coerceAtLeast(0L), accuracyM = loc.accuracy.toDouble()),
             lat = loc.latitude,
             lon = loc.longitude,
+        )
+    }
+
+    // --- RADAR-6 Phase 2: Radar6FindBridge (Find state is RAM only; nothing extra is persisted) ---
+
+    /** A peer fix plus the TTL that applies to it: 45 s for BLE LOC, 60 s for a NET mailbox fix. */
+    private data class Radar6PeerSource(val fix: Radar6.PeerFix, val maxAgeSec: Long)
+
+    /**
+     * RADAR-6 r6 radar for the Activity: every paired friend is either a point + halo (fresh GPS)
+     * or a no-direction list entry. NET mailbox fixes are added to the history on read so the
+     * same smoothing path serves BLE and NET (60 s at read time).
+     */
+    override fun radar6RadarData(nowSec: Long): Radar6RadarData {
+        val own = ownRadarFix(nowSec)
+        val ownFix = own?.let { Radar6.OwnFix(it.lat, it.lon, it.fix.accuracyM, it.fix.age) }
+        val ownHistory = radar6History.ownHistory()
+        val points = ArrayList<Radar6Point>()
+        val list = ArrayList<Radar6ListEntry>()
+        for (snap in peerRegistry.snapshots().filter { it.isPaired }) {
+            val peerIdHex = snap.userId.toHex()
+            val name = peerRegistry.resolveDisplayName(snap.userId) ?: snap.displayName
+            val source = radar6PeerFix(snap.userId, nowSec)
+            val plot = Radar6.plotR6(
+                now = nowSec,
+                own = ownFix,
+                peer = source?.fix,
+                ownHistory = ownHistory,
+                peerHistory = radar6History.history(peerIdHex),
+                rssiDistanceM = snap.distanceM,
+                rangeM = null,
+                peerMaxAgeSec = source?.maxAgeSec ?: Radar6.PEER_FIX_TTL_SEC,
+            )
+            when (plot) {
+                is Radar6Plot.Point -> points.add(plot.toRadar6Point(peerIdHex, name))
+                is Radar6Plot.ListEntry -> list.add(plot.toRadar6ListEntry(peerIdHex, name))
+            }
+        }
+        val sortedPoints = points.sortedWith(compareBy({ it.clamped }, { it.distanceM }))
+        val sortedList = list.sortedBy { it.name.lowercase() }
+        // Counters move only when the visible set changes, not on every 1 s render.
+        val pointIds = sortedPoints.map { it.peerIdHex }.toSet()
+        val listIds = sortedList.map { it.peerIdHex }.toSet()
+        if (pointIds != r6LastPointIds) {
+            r6PointCount += pointIds.size
+            r6LastPointIds = pointIds
+        }
+        if (listIds != r6LastListIds) {
+            r6ListCount += listIds.size
+            r6LastListIds = listIds
+        }
+        return Radar6RadarData(
+            points = sortedPoints,
+            nearbyNoDirection = sortedList,
+            rangeM = Radar6.pickRangeM(sortedPoints.firstOrNull()?.distanceM),
+        )
+    }
+
+    override fun radar6FindSnapshot(): Radar6FindSnapshot? {
+        val peerId = findPeer ?: return null
+        val nowSec = System.currentTimeMillis() / 1000L
+        val peerIdHex = peerId.toHex()
+        val name = peerRegistry.resolveDisplayName(peerId) ?: peerId.shortHex()
+        val own = ownRadarFix(nowSec)
+        val ownFix = own?.let { Radar6.OwnFix(it.lat, it.lon, it.fix.accuracyM, it.fix.age) }
+        val source = radar6PeerFix(peerId, nowSec)
+        val rssi = peerRegistry.snapshots().firstOrNull { it.userId == peerId }?.distanceM
+        val plot = Radar6.plotR6(
+            now = nowSec,
+            own = ownFix,
+            peer = source?.fix,
+            ownHistory = radar6History.ownHistory(),
+            peerHistory = radar6History.history(peerIdHex),
+            rssiDistanceM = rssi,
+            rangeM = null,
+            peerMaxAgeSec = source?.maxAgeSec ?: Radar6.PEER_FIX_TTL_SEC,
+        )
+        val ageSec = source?.fix?.rxAt?.let { (nowSec - it).coerceAtLeast(0L) }
+        return when (plot) {
+            is Radar6Plot.Point -> Radar6FindSnapshot(
+                peerIdHex = peerIdHex,
+                name = name,
+                distanceM = plot.distanceM,
+                trueDistanceM = plot.trueDistanceM,
+                haloM = plot.haloM,
+                label = plot.label,
+                labelKind = plot.labelKind,
+                ageSec = ageSec,
+                accuracyM = plot.peer.accuracyM,
+                warmerColder = findWarmerColder,
+                sessionCount = radar6Find.sessionCount,
+            )
+            is Radar6Plot.ListEntry -> Radar6FindSnapshot(
+                peerIdHex = peerIdHex,
+                name = name,
+                distanceM = plot.distanceM,
+                trueDistanceM = null,
+                haloM = null,
+                label = plot.label,
+                labelKind = null,
+                ageSec = ageSec,
+                accuracyM = null,
+                warmerColder = findWarmerColder,
+                sessionCount = radar6Find.sessionCount,
+            )
+        }
+    }
+
+    /** BLE LOC first (45 s), then a NET mailbox fix (60 s, also added to the r6 history). */
+    private fun radar6PeerFix(peerId: Bytes8, nowSec: Long): Radar6PeerSource? {
+        val entry = locSharing.entry(peerId)
+        val ble = Radar3.cachedFix(entry, nowSec)
+        if (ble != null) {
+            return Radar6PeerSource(
+                Radar6.PeerFix(ble.lat, ble.lon, ble.accuracyM, ble.rxAt),
+                Radar6.PEER_FIX_TTL_SEC,
+            )
+        }
+        val net = netLocationFix(peerId, nowSec) ?: return null
+        val rxAt = net.rxAt ?: nowSec
+        radar6History.add(peerId.toHex(), net.lat, net.lon, net.accuracyM, rxAt)
+        return Radar6PeerSource(
+            Radar6.PeerFix(net.lat, net.lon, net.accuracyM, rxAt),
+            Radar3.NET_FIX_MAX_AGE_SEC,
         )
     }
 
@@ -1148,12 +1373,17 @@ class LinkUpBleService : Service() {
     internal fun runLocationSharingTick(nowSec: Long = System.currentTimeMillis() / 1000L) {
         if (!isTransportRunning) return
         val snapshots = peerRegistry.snapshots().filter { it.isPaired }
-        if (snapshots.isEmpty()) return
+        if (snapshots.isEmpty()) {
+            runRadar6FindTick(nowSec)
+            return
+        }
         val sharing = isLocationSharingEnabled()
         val ownFix = ownRadarFix(nowSec)
         val backgroundLocation = canShareLocationInBackground()
         val nowMs = System.currentTimeMillis()
         locSharing.pruneExpired(nowSec)
+        // RADAR-6 §Find: stale REQ timestamps no longer affect the 2 s answer floor.
+        lastReqAtByPeer.entries.removeAll { nowSec - it.value > Radar6.FIND_REQ_MAX_AGE_SEC }
         var sentAny = false
         for (snap in snapshots) {
             val xpk = peerRegistry.friendKeysFor(snap.userId)?.x25519Pub ?: continue
@@ -1168,6 +1398,7 @@ class LinkUpBleService : Service() {
                 lastTxAt = locLastTxAtSec[snap.userId],
                 reqUntil = locSharing.entry(snap.userId)?.reqUntil,
                 ownFix = ownFix?.fix,
+                lastReqAt = lastReqAtByPeer[snap.userId],
             )
             if (!decision.send) continue
             val frame = locSharing.makeFrame(
@@ -1187,6 +1418,110 @@ class LinkUpBleService : Service() {
             appendLog("TX LOC flags=${decision.flags} coords=${decision.coords}")
         }
         if (sentAny) gattClient?.nudgeKnownPeers()
+        runRadar6FindTick(nowSec)
+    }
+
+    // --- RADAR-6 §Find (Phase 2): REQ cadence, high-accuracy GPS, vibration, state machine ---
+
+    override fun startRadar6Find(peerId: Bytes8) {
+        if (!isTransportRunning) {
+            appendLog("Find ignored: transport stopped")
+            return
+        }
+        findPeer = peerId
+        findLastRssi = null
+        findWarmerColder = Radar6FindController.WarmerColder.NONE
+        val nowSec = System.currentTimeMillis() / 1000L
+        radar6Find.enter(peerId.toHex(), nowSec)
+        // Take the location FGS type while Find needs GPS, then switch to the 1 s high-accuracy mode.
+        startForegroundCompat()
+        setFindGpsMode(true)
+        // First tick: the controller always requests a LOC on the first tick of a session.
+        runRadar6FindTick(nowSec)
+        gattClient?.nudgeKnownPeers()
+        // §7: no ids or coordinates in logs.
+        appendLog("Find started")
+        notifyUi()
+    }
+
+    override fun stopRadar6Find() {
+        if (findPeer == null && !radar6Find.isActive) return
+        radar6Find.exit()
+        findPeer = null
+        findLastRssi = null
+        findWarmerColder = Radar6FindController.WarmerColder.NONE
+        setFindGpsMode(false)
+        appendLog("Find stopped")
+        notifyUi()
+    }
+
+    /** One Find update: r6 plot -> controller.tick -> REQ / vibrate. Runs after the LOC loop. */
+    private fun runRadar6FindTick(nowSec: Long) {
+        val peerId = findPeer ?: return
+        if (!radar6Find.isActive) return
+        val snap = peerRegistry.snapshots().firstOrNull { it.userId == peerId }
+        findLastRssi = snap?.filteredRssiDbm
+        val own = ownRadarFix(nowSec)
+        val ownFix = own?.let { Radar6.OwnFix(it.lat, it.lon, it.fix.accuracyM, it.fix.age) }
+        val source = radar6PeerFix(peerId, nowSec)
+        val plot = Radar6.plotR6(
+            now = nowSec,
+            own = ownFix,
+            peer = source?.fix,
+            ownHistory = radar6History.ownHistory(),
+            peerHistory = radar6History.history(peerId.toHex()),
+            rssiDistanceM = snap?.distanceM,
+            rangeM = null,
+            peerMaxAgeSec = source?.maxAgeSec ?: Radar6.PEER_FIX_TTL_SEC,
+        )
+        val actions = when (plot) {
+            is Radar6Plot.Point -> radar6Find.tick(
+                nowSec = nowSec,
+                distanceM = plot.distanceM,
+                haloM = plot.haloM,
+                rssiDbm = findLastRssi?.toInt(),
+                labelKind = plot.labelKind,
+            )
+            is Radar6Plot.ListEntry -> radar6Find.tick(
+                nowSec = nowSec,
+                distanceM = plot.distanceM,
+                haloM = null,
+                rssiDbm = findLastRssi?.toInt(),
+                labelKind = null,
+            )
+        }
+        findWarmerColder = actions.warmerColder
+        if (actions.requestLoc) sendRadar6FindRequest(peerId, nowSec)
+        if (actions.shouldVibrate) vibrateRadar6Find()
+    }
+
+    /** §Find (no wire change): one FLAG_REQ|NOFIX LOC to the found friend only. No ids in logs. */
+    private fun sendRadar6FindRequest(peerId: Bytes8, nowSec: Long) {
+        val xpk = peerRegistry.friendKeysFor(peerId)?.x25519Pub ?: return
+        val flags = Radar3.FLAG_REQ or Radar3.FLAG_NOFIX
+        val frame = locSharing.makeFrame(
+            peerId = peerId,
+            peerX25519Pub32 = xpk,
+            nowSec = nowSec,
+            locFlags = flags,
+        ) ?: return
+        relayEngine.enqueueDirectFrame(frame)
+        gattClient?.nudgeKnownPeers()
+        appendLog("TX LOC flags=$flags coords=false")
+        // RADAR-6 B1: a Find REQ is NOT a coordinate TX. Writing locLastTxAtSec here would make
+        // Radar3.senderDecision see a fresh lastTxAt and starve our own coordinate answers.
+    }
+
+    /** Short 30 ms tick; guarded by the (normal) VIBRATE permission and device capability. */
+    private fun vibrateRadar6Find() {
+        if (checkSelfPermission(Manifest.permission.VIBRATE) != PackageManager.PERMISSION_GRANTED) return
+        val vibrator = getSystemService(Vibrator::class.java) ?: return
+        if (!vibrator.hasVibrator()) return
+        try {
+            vibrator.vibrate(VibrationEffect.createOneShot(30L, VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (_: Exception) {
+            // Vibrator can disappear (battery saver, OEM policy); Find continues silently.
+        }
     }
     /** CAL-1: Track active foreground/screen-on BLE scanning for the >=30 s window gate. */
     fun setAppForeground(inForeground: Boolean) {
@@ -1238,22 +1573,27 @@ class LinkUpBleService : Service() {
                 QrImportOutcome(ReleaseWording.INVALID_LINK_ERROR, isError = true)
             }
             is QrParseResult.Ok -> when (val p = res.payload) {
-                is QrPayload.FriendPair -> {
-                    if (p.isV2 && p.userId != ownUserId) {
-                        val reqFrame = pairingEngine.initiateFromV2Qr(p, identityStore.getDisplayName())
+                is QrPayload.FriendPair -> when (val decision = QrScanPolicy.decide(p, ownUserId)) {
+                    FriendQrDecision.OwnCode -> {
+                        appendLog("QR reject: own code")
+                        QrImportOutcome(ReleaseWording.OWN_QR_CODE, isError = true)
+                    }
+                    FriendQrDecision.V1NeedsUpdate -> {
+                        // AUDIT-3: v1 has no LOW-2 keys; adding it creates a friend with no direction.
+                        appendLog("QR reject: v1 code")
+                        QrImportOutcome(ReleaseWording.UPDATE_LINKUP_FRIEND, isError = true)
+                    }
+                    is FriendQrDecision.PairV2 -> {
+                        val payload = decision.payload
+                        val reqFrame = pairingEngine.initiateFromV2Qr(payload, identityStore.getDisplayName())
                         relayEngine.enqueueDirectFrame(reqFrame)
                         gattClient?.nudgeKnownPeers()
-                        appendLog("Sent FRIEND_REQ (v2) -> ${p.userId.shortHex()}")
+                        appendLog("Sent FRIEND_REQ (v2) -> ${payload.userId.shortHex()}")
                         notifyUi()
                         QrImportOutcome(
-                            "Request sent to ${p.displayName} \u2014 waiting for verification code\u2026",
+                            "Request sent to ${payload.displayName} \u2014 waiting for verification code\u2026",
                             isError = false,
                         )
-                    } else {
-                        peerRegistry.pairFriend(p.userId, p.displayName)
-                        appendLog("Paired friend (${p.userId.shortHex()})")
-                        notifyUi()
-                        QrImportOutcome(ReleaseWording.addedFriend(p.displayName), isError = false)
                     }
                 }
                 is QrPayload.OrgKey -> when (val ev = orgKeyImport.requestImport(p.keyId, p.publicKey, p.label)) {
@@ -1286,15 +1626,6 @@ class LinkUpBleService : Service() {
         return cancelled
     }
 
-    fun pairFriendHex(userIdHex: String, name: String): String {
-        val uid = runCatching { Bytes8.fromHex(userIdHex.trim().lowercase(Locale.US)) }.getOrNull()
-            ?: return "Invalid 16-char hex user_id"
-        if (!uid.isValidUserId()) return "Reserved user_id rejected"
-        peerRegistry.pairFriend(uid, name.trim().ifBlank { uid.shortHex() })
-        appendLog("Paired friend (${uid.shortHex()})")
-        notifyUi()
-        return "Paired ${uid.shortHex()}"
-    }
 
     fun sendMessage(dstUserId: Bytes8, text: String): LinkUpFrame {
         val frame = relayEngine.originateMessage(dstUserId = dstUserId, text = text, needsReceipt = true)
@@ -1397,17 +1728,6 @@ class LinkUpBleService : Service() {
         return removed
     }
 
-    /**
-     * Debug-only demo helper: signs and injects a test organizer alert using a caller-supplied
-     * seed (key_id=1). The seed lives only in the debug source set (AUDIT-1); release never
-     * contains it.
-     */
-    fun sendTestOrganizerAlert(alertText: String, seedHex: String): LinkUpFrame {
-        val seed32 = seedHex.hexToBytes()
-        require(seed32.size == 32) { "organizer seed must be 32 bytes" }
-        return originateAndRecordAlert(keyId = 1, seed32 = seed32, alertText = alertText)
-    }
-
     fun hasOrganizerSigningKey(): Boolean = synchronized(messagesLock) {
         unlockedOrganizerSigningKey != null
     }
@@ -1417,8 +1737,6 @@ class LinkUpBleService : Service() {
             orgKeyStore.get(kid)?.label ?: "Organizer #$kid"
         }
     }
-
-    fun hasDemoTestKey1(): Boolean = orgKeyStore.get(1) != null
 
     // --- LOW-6 Map Issue Reports (b5f734cf) ---
 
@@ -1575,7 +1893,7 @@ class LinkUpBleService : Service() {
         return originateAndRecordAlert(keyId = keyPair.first, seed32 = keyPair.second, alertText = alertText)
     }
 
-    private fun originateAndRecordAlert(keyId: Int, seed32: ByteArray, alertText: String): LinkUpFrame {
+    internal fun originateAndRecordAlert(keyId: Int, seed32: ByteArray, alertText: String): LinkUpFrame {
         val frame = relayEngine.originateSignedBroadcast(
             keyId = keyId,
             seed32 = seed32,
@@ -1598,12 +1916,6 @@ class LinkUpBleService : Service() {
         }
         notifyUi()
         return frame
-    }
-
-    fun setDemoBlockedPeer(userId: Bytes8, blocked: Boolean) {
-        peerRegistry.setBlocked(userId, blocked)
-        appendLog("Demo obstacle ${if (blocked) "ENABLED" else "DISABLED"} for peer ${userId.shortHex()}")
-        notifyUi()
     }
 
     fun setActiveStage(stageName: String) {
@@ -1713,15 +2025,85 @@ class LinkUpBleService : Service() {
         }
     }
 
-    private fun startPassiveLocationIfPermitted() {
+    /**
+     * AUDIT-4 gate + RADAR-6 §Find high-accuracy mode. The shared controller keeps its normal
+     * 2 s cadence; while Find is active this adds a dedicated 1 s GPS/NETWORK request (GPS first)
+     * so the arrow and warmer/colder hint update quickly. Defaults are 2000 ms / 0 m.
+     */
+    @SuppressLint("MissingPermission")
+    private fun startPassiveLocationIfPermitted(minTimeMs: Long = 2_000L, minDistanceM: Float = 0f) {
         if (!::sharedLocation.isInitialized) return
         // AUDIT-4: gate GPS on sharing ON or Radar/Map open; never run GPS unconditionally on BLE start.
         sharedLocation.setSharingEnabled(isLocationSharingEnabled())
+        if (!findGpsMode) {
+            stopFindLocationUpdates()
+            return
+        }
+        if (findGpsListener != null) return
+        val fine = LocationPermissionCompat.hasFineLocationPermission(this)
+        val coarse = LocationPermissionCompat.hasCoarseLocationPermission(this)
+        if (!fine && !coarse) return
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                lastLocation = location
+                if (location.hasAccuracy()) {
+                    radar6History.add(
+                        lat = location.latitude,
+                        lon = location.longitude,
+                        accuracyM = location.accuracy.toDouble(),
+                        atSec = location.time / 1000L,
+                    )
+                }
+                if (radarOpen) notifyUi()
+            }
+
+            @Deprecated("Deprecated in Android API 29")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+        }
+        // GPS_PROVIDER first: Find needs the most accurate fix available (PRIORITY_HIGH_ACCURACY
+        // semantics are LocationRequest-level; with LocationManager the equivalent is GPS + 1 s).
+        val providers = listOfNotNull(
+            if (fine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) LocationManager.GPS_PROVIDER else null,
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) LocationManager.NETWORK_PROVIDER else null,
+        )
+        if (providers.isEmpty()) return
+        try {
+            for (provider in providers) {
+                lm.requestLocationUpdates(provider, minTimeMs, minDistanceM, listener, Looper.getMainLooper())
+            }
+            findGpsListener = listener
+        } catch (e: Exception) {
+            appendLog("Find GPS skipped: ${e.message}")
+        }
+    }
+
+    /** Stops the Find-only listener; the shared controller keeps the normal radar cadence. */
+    private fun stopFindLocationUpdates() {
+        val listener = findGpsListener ?: return
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            lm?.removeUpdates(listener)
+        } catch (_: Exception) {
+            // ignore
+        } finally {
+            findGpsListener = null
+        }
+    }
+
+    /** Find ON -> 1 s high-accuracy listener; Find OFF -> back to the default 2 s gate. */
+    private fun setFindGpsMode(active: Boolean) {
+        findGpsMode = active
+        stopFindLocationUpdates()
+        startPassiveLocationIfPermitted(minTimeMs = if (active) 1_000L else 2_000L, minDistanceM = 0f)
     }
 
     private fun stopLocationUpdatesIfRegistered() {
         if (!::sharedLocation.isInitialized) return
         sharedLocation.stopAll()
+        stopFindLocationUpdates()
     }
 
     /**
@@ -1736,31 +2118,6 @@ class LinkUpBleService : Service() {
     fun stageCardsSnapshot(): List<StageCardState> =
         stageWidgetStore.snapshot()
 
-    /**
-     * Debug-only demo helper: signs & injects a §5.4 STAGE_UPDATE BCAST using a caller-supplied
-     * seed (key_id=1). The seed lives only in the debug source set (AUDIT-1).
-     */
-    fun sendTestStageUpdate(stage: String, act: String, queueMin: Int, crowd: Int, seedHex: String): LinkUpFrame {
-        val seed32 = seedHex.hexToBytes()
-        require(seed32.size == 32) { "organizer seed must be 32 bytes" }
-        val json = """{"stage":"${escapeJson(stage)}","act":"${escapeJson(act)}","queue_min":$queueMin,"crowd":$crowd}"""
-        val frame = relayEngine.originateSignedBroadcast(
-            keyId = 1,
-            seed32 = seed32,
-            kind = BcastKind.STAGE_UPDATE,
-            bodyUtf8 = json,
-        )
-        stageWidgetStore.applySignedStageUpdate(
-            StageUpdate(stage = stage, act = act, queueMin = queueMin, crowd = crowd, createdAt = frame.createdAt)
-        )
-        persistAndRefreshWidget()
-        notifyUi()
-        return frame
-    }
-
-    private fun escapeJson(s: String): String =
-        s.replace("\\", "\\\\").replace("\"", "\\\"")
-
     private fun loadWidgetSeed() {
         try {
             val json = assets.open("widget-seed.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -1771,7 +2128,7 @@ class LinkUpBleService : Service() {
         }
     }
 
-    private fun persistAndRefreshWidget() {
+    internal fun persistAndRefreshWidget() {
         try {
             val summary = stageWidgetStore.toWidgetSummaryJson()
             getSharedPreferences(LinkUpAppWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
@@ -1783,7 +2140,6 @@ class LinkUpBleService : Service() {
         }
     }
 
-    fun getMessagesSnapshot(): List<DeliveredMessageItem> = conversationStore.snapshot()
 
     /** Paired friends sorted by latest sent/received message timestamp descending (iOS parity). */
     fun getSortedPairedFriends(): List<PairedFriendRecord> {
@@ -1808,9 +2164,6 @@ class LinkUpBleService : Service() {
     fun getMessagesForPeer(peerUserId: Bytes8, friendName: String): List<DeliveredMessageItem> =
         conversationStore.messagesForPeer(peerUserId, friendName)
 
-    fun getBroadcastsSnapshot(): List<DeliveredBroadcastItem> = synchronized(messagesLock) {
-        deliveredBroadcasts.toList()
-    }
 
     /** Verified organizer announcements (`BcastKind.ALERT`), newest first (LOW-5). */
     fun getAnnouncementsSnapshot(): List<DeliveredBroadcastItem> = synchronized(messagesLock) {
@@ -2063,11 +2416,14 @@ class LinkUpBleService : Service() {
             netlocGet = netLocClient.netlocGetCount,
             netlocRx = locSharing.netlocRxCount,
             netlocDrop = locSharing.netlocDropCount,
+            findSessions = radar6Find.sessionCount,
+            r6Point = r6PointCount,
+            r6List = r6ListCount,
         )
         logV1.relayStats(stats.toDetailMap())
     }
 
-    private fun appendLog(line: String) {
+    internal fun appendLog(line: String) {
         ReleaseLogPolicy.emitLogcat(LOG_TAG, line)
         val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         synchronized(messagesLock) {
@@ -2077,7 +2433,7 @@ class LinkUpBleService : Service() {
         notifyUi()
     }
 
-    private fun notifyUi() {
+    internal fun notifyUi() {
         for (l in listeners) {
             l.onStateChanged()
         }
@@ -2103,7 +2459,6 @@ class LinkUpBleService : Service() {
         private const val CHANNEL_MESSAGES = "linkup_messages"
         private const val CHANNEL_ORGANIZER = "linkup_organizer_alerts"
         private const val NOTIFICATION_ID_FOREGROUND = 1001
-        const val EXTRA_OPEN_CHAT_PEER_HEX = "org.linkup.app.OPEN_CHAT_PEER_HEX"
 
         /** Pure, unit-testable FGS type decision (RADAR-3 §3.1). */
         internal fun resolveForegroundServiceTypes(

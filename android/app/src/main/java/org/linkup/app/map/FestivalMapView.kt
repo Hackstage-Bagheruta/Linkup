@@ -224,9 +224,8 @@ class FestivalMapView @JvmOverloads constructor(
             setOnClickListener { heatVisible = !heatVisible; refreshHeatmap() }
         }
         controlsCol.addView(heatButton, marginBottomParams(dp(8)))
-        heatZones = runCatching {
-            JSONObject(context.assets.open("map/heat_zones.json").bufferedReader().use { it.readText() }).getJSONArray("zones")
-        }.getOrNull()
+        // AUDIT-7: parsed once per process (HeatZonesAsset), not on every FestivalMapView construction.
+        heatZones = HeatZonesAsset.zones(context)
 
         val controlsParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.TOP or Gravity.END

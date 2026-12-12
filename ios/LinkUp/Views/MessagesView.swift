@@ -731,10 +731,10 @@ struct QRPairingSheet: View {
     @State private var feedbackMessage: String?
     @State private var isFeedbackError: Bool = false
     @State private var showingScanner: Bool = false
-    @State private var useLegacyV1QR: Bool = false
 
+    // AUDIT-3: only the v2 (LOW-2 keys) QR is generated; a v1 code produces keyless friends.
     private var activeQRURI: String {
-        useLegacyV1QR ? appState.ownPairingURI : appState.ownPairingV2URI
+        appState.ownPairingV2URI
     }
 
     private var nameByteCount: Int { UsernameValidator.byteCount(nameInput) }
@@ -794,8 +794,6 @@ struct QRPairingSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
 
-                    Toggle("Older version (v1 QR)", isOn: $useLegacyV1QR)
-                        .font(.subheadline)
                 }
 
                 Section {
@@ -871,9 +869,15 @@ struct QRPairingSheet: View {
                             let result = appState.handleURIString(uriInput)
                             switch result {
                             case .success(let message):
-                                feedbackMessage = message
-                                isFeedbackError = false
-                                uriInput = ""
+                                if appState.pendingOrganizerKeyImport != nil {
+                                    // AUDIT-2 (e9d18722): the confirmation alert takes over.
+                                    feedbackMessage = nil
+                                    isFeedbackError = false
+                                } else {
+                                    feedbackMessage = message
+                                    isFeedbackError = false
+                                    uriInput = ""
+                                }
                             case .failure:
                                 feedbackMessage = appState.errorMessage
                                     ?? "That link didn't work. Ask your friend to show their LinkUp code again."
@@ -913,6 +917,15 @@ struct QRPairingSheet: View {
                 QRScannerView()
                     .environmentObject(appState)
             }
+            // AUDIT-2 (e9d18722): organizer keys pasted here also need a confirmation first.
+            .organizerKeyImportConfirmation(
+                appState: appState,
+                onConfirmed: { message in
+                    feedbackMessage = message
+                    isFeedbackError = false
+                    uriInput = ""
+                }
+            )
         }
     }
 

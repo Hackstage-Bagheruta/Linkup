@@ -96,6 +96,13 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
         if manager.distanceFilter != filter { manager.distanceFilter = filter }
     }
 
+    /// r6 Find mode: best-for-navigation fixes, no distance filter (≈ 1 Hz). Off → back to ten-meter accuracy.
+    func setFindMode(_ on: Bool) {
+        let accuracy = on ? kCLLocationAccuracyBestForNavigation : kCLLocationAccuracyNearestTenMeters
+        if manager.desiredAccuracy != accuracy { manager.desiredAccuracy = accuracy }
+        if on { setContinuousFixes(true) }
+    }
+
     private func startHeading() {
         guard !headingRunning, CLLocationManager.headingAvailable() else { return }
         manager.startUpdatingHeading()
@@ -129,6 +136,8 @@ enum QRScanSuccess: Equatable, Sendable {
     case pairedFriend(PairedFriend)
     case pairingRequested(peerDisplayName: String)
     case addedOrganizerKey(keyId: UInt8, label: String)
+    /// AUDIT-2 (e9d18722): scanned organizer key staged until the attendee confirms it.
+    case organizerKeyNeedsConfirmation(label: String)
 
     var message: String {
         switch self {
@@ -139,6 +148,8 @@ enum QRScanSuccess: Equatable, Sendable {
         case let .addedOrganizerKey(_, label):
             // 30f6662a: no key number on release screens.
             return "Added organizer: \(label)."
+        case let .organizerKeyNeedsConfirmation(label):
+            return "Confirm organizer \(label) before it is added."
         }
     }
 }
@@ -249,8 +260,33 @@ final class AppState: ObservableObject {
     /// BUG d8aae86b: `reqMsgId` of the last responder prompt logged as shown (one haptic/notification per request).
     private var lastShownResponderReqMsgId: Data?
 
+    /// PAIR-ACK (field bug fe31fd99 / 362c3875): a `FRIEND_ACK` we queued for an initiator and still owe it.
+    struct PendingPairingAck: Equatable {
+        let msgId: Data
+        let hadIdentifiedLink: Bool
+        let queuedAt: Date
+    }
+
+    /// How a `FRIEND_ACK` leaves the phone (`pairing_ack_tx_path`). `SPEC.md §3` has no notify/indicate path
+    /// ("the sender is always the central"), so a frame can only leave by connecting to the peer's peripheral:
+    /// `identity-connect` means that connect had to read the peer's `IDENTITY` first because the peer was not
+    /// identified yet (the field failure); `same-link` and `pull` are named for completeness and are not
+    /// implementable on the v1 GATT profile.
+    enum PairingAckPath: String {
+        case sameLink = "same-link"
+        case pull = "pull"
+        case identityConnect = "identity-connect"
+    }
+
+    /// PAIR-ACK: queued ACKs by initiator `user_id`, cleared when the transport confirms the write.
+    private var pendingPairingAckByPeer: [Data: PendingPairingAck] = [:]
+
     // Organizer Broadcasts & Stages
     @Published var organizerAlerts: [OrganizerBroadcast] = []
+
+    /// AUDIT-2 (e9d18722): organizer key scanned from a QR code, waiting for the attendee's
+    /// confirmation (label + fingerprint). Nothing is stored while this is set.
+    @Published var pendingOrganizerKeyImport: PendingOrganizerKeyImport?
     @Published var stages: [StageUpdateRecord] = []
     @Published var stagesNavigationPath: [StagesDestination] = []
     /// VENUE-HALO: multi-venue catalog & active venue selection (manual override or GPS auto-select).
@@ -281,6 +317,9 @@ final class AppState: ObservableObject {
                 sendRadar3Stops()
                 sendRadar3NetStops()
             }
+            // UPLINK-IOS: this switch is also the NET-LOC opt-in (§NET), applied after the one last FLAG_STOP
+            // PUT so that opting out leaves no mailbox with our coordinates. OFF = no PUT and no GET at all.
+            netLocClient.setOptedIn(shareLocationNearby)
             if !oldValue && shareLocationNearby { radar3Tick() }
             refreshRadar3BackgroundLocation()
         }
@@ -343,6 +382,47 @@ final class AppState: ObservableObject {
     private var relayStatsTimer: Timer?
     /// RADAR-3: 1 s policy tick (cheap; sending is rate-limited per friend by `Radar3.senderDecision`).
     private var radar3Timer: Timer?
+
+    // MARK: RADAR r6 state (9ba33e47): friend as a point, Find mode
+
+    /// Own fixes of the last few seconds for `Radar6.smoothFixes` (RAM only, never logged / persisted).
+    private var radar6OwnHistory: [Radar6.Fix] = []
+    /// Friends' received fixes (BLE LOC or NET) for smoothing; `maxAge` = 45 s BLE / 60 s NET. RAM only.
+    private var radar6PeerHistory: [Data: [(fix: Radar6.Fix, maxAge: Double, viaInternet: Bool)]] = [:]
+    /// Friend currently open in Find mode (full screen), nil otherwise.
+    @Published private(set) var findFriendId: Data?
+    /// Kalman-smoothed RSSI of the found friend (last 10 s) for warmer / colder.
+    private(set) var findRssiSamples: [(t: Double, rssi: Double)] = []
+    private var findUsedUWB = false
+    private var findUWBTask: Task<Void, Never>?
+    private(set) var radar6FindSessions = 0
+    private(set) var radar6FindUWBUsed = 0
+    private(set) var radar6PointTicks = 0
+    private(set) var radar6ListTicks = 0
+
+    // MARK: LOC-RSSI-EST / LOC-FUSE state (finder-side only, RAM only, never logged or persisted)
+
+    /// LOC-RSSI-EST C1 input: the finder's own GPS track for the last 60 s (`maxWalkWindowSec`).
+    private var ownTrackForRssi: [RssiEst.TrackPoint] = []
+    /// LOC-RSSI-EST C1 input: this finder's BLE RSSI samples per friend for the last 60 s.
+    private var rssiSamplesByFriend: [Data: [(t: Double, rssi: Double)]] = [:]
+    /// LOC-RSSI-EST C1 output for the friend open in Find (method C `rssi` of LOC-FUSE).
+    private(set) var findWalkEstimate: RssiEst.WalkEstimate?
+    /// When the current walk estimate was computed (its LOC-FUSE `at`, local seconds).
+    private(set) var findWalkEstimateAt: Double?
+    private var findWalkEstimateKey: (count: Int, newest: Double)?
+    /// LOC-RSSI-EST C2: body-turn capture in progress (finder turns 360°, phone against the chest).
+    private(set) var findTurnStartedAt: Double?
+    private(set) var findTurnSamples: [(headingDeg: Double, rssi: Double)] = []
+    /// LOC-RSSI-EST C2 output: a bearing cone for Find, never a position.
+    private(set) var findTurnBearing: RssiEst.TurnBearing?
+    /// A body turn lasts this long (a slow 360°); the capture also stops early on full coverage.
+    static let findTurnDurationSec: Double = 12
+    #if DEBUG
+    /// UI tests: `-LinkUpUITestRadar6` seeds fake friends (no BLE, no location prompt).
+    let radar6UITestFixture = ProcessInfo.processInfo.arguments.contains("-LinkUpUITestRadar6")
+    private var radar6FixtureTimer: Timer?
+    #endif
     /// RADAR-3 §7 LOG-v1 counters (cumulative, in `relay_stats`; never coordinates).
     private(set) var radar3LocTx = 0
     private(set) var radar3LocRx = 0
@@ -353,10 +433,10 @@ final class AppState: ObservableObject {
     private(set) var radar3NetDrop = 0
     /// NET-LOC: friends currently drawn from a mailbox fix → its age in seconds ("via internet · N s").
     @Published private(set) var radar3NetAgeSec: [Data: UInt32] = [:]
-    /// NET-LOC transport; OFF unless `NetLoc.netLocEnabled` and `LinkUpNetLocBaseURL` is set (both off by default).
-    private let netLocClient = NetLocClient(
-        baseURLString: Bundle.main.object(forInfoDictionaryKey: NetLocClient.baseURLInfoKey) as? String
-    )
+    /// NET-LOC transport (docs/spec/RADAR-3.md §NET). Opt-in, never on by itself: inert until the user turns
+    /// "Share my position with friends nearby" on (§3, OFF by default) *and* the build configures a base URL.
+    /// The host comes from `CloudBackend` (`LinkUpNetLocBaseURL`, set once in ios/project.yml); no host here.
+    private let netLocClient: NetLocClient
     /// #4569: why no LOC was sent (cumulative friend-ticks per reason; never coordinates).
     private(set) var radar3SkipCounts: [String: Int] = [:]
     static let relayStatsIntervalSec: TimeInterval = 60
@@ -397,7 +477,8 @@ final class AppState: ObservableObject {
     /// Fixed Nibiru zones (fixtures/map/heat_zones.json), nil if the resource is missing.
     let heatZones: HeatZonesDocument?
     private var heatmapStore = HeatmapClientStore()
-    /// POST /crowd + GET /heatmap. nil in the app until hosting exists (HeatmapSyncSettings.isEnabled).
+    /// POST /crowd + GET /heatmap (`HeatmapSyncClient`) when the build has a crowd server; nil otherwise.
+    /// Whether it may actually be used is a separate, runtime consent gate (`heatmapSyncAllowed`).
     private let heatmapSync: HeatmapSyncService?
     private var lastCrowdUplinkAt: UInt64?
     private var lastHeatmapFetchAt: UInt64?
@@ -486,10 +567,22 @@ final class AppState: ObservableObject {
         self.notificationStepDone = userDefaults.bool(forKey: DefaultsKey.notificationStepDone)
         self.hideMessagePreviews = userDefaults.bool(forKey: DefaultsKey.hideMessagePreviews)
         self.shareCrowdData = userDefaults.bool(forKey: DefaultsKey.shareCrowdData)
-        self.shareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
+        let storedShareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
+        self.shareLocationNearby = storedShareLocationNearby
+        // UPLINK-IOS: the host comes from the build (`LinkUpNetLocBaseURL` ← `LINKUP_CLOUD_BASE_URL`), the
+        // opt-in from the switch above. Both must hold, and the switch is OFF by default.
+        self.netLocClient = NetLocClient(
+            baseURLString: Bundle.main.object(forInfoDictionaryKey: CloudBackend.baseURLInfoKey) as? String,
+            optedIn: storedShareLocationNearby
+        )
         self.showsHeatmapLayer = userDefaults.object(forKey: DefaultsKey.showsHeatmapLayer) as? Bool ?? true
         self.heatZones = heatZones ?? HeatZonesDocument.loadBundled()
+        // UPLINK-IOS: a real crowd transport as soon as the build has a host. Consent is checked per round by
+        // `heatmapSyncAllowed`, so having the object is not permission to use it. Tests inject their own mock
+        // and never get a real URLSession.
+        let cloudBaseURL: URL? = underTests ? nil : CloudBackend.baseURL()
         self.heatmapSync = heatmapSyncService
+            ?? cloudBaseURL.map { HeatmapSyncClient(baseURL: $0) as HeatmapSyncService }
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
         let showOnboarding = UsernameOnboardingPolicy.shouldShowOnboarding(
@@ -647,7 +740,10 @@ final class AppState: ObservableObject {
 
     /// username → notifications → Bluetooth (BLE starts, and asks for Bluetooth, only at `.done`).
     var firstRunStep: FirstRunStep {
-        FirstRunSequencer.step(
+        #if DEBUG
+        if radar6UITestFixture { return .done }
+        #endif
+        return FirstRunSequencer.step(
             needsUsername: needsUsernameOnboarding,
             notificationStepDone: notificationStepDone,
             authStatus: notificationStatusKnown ? announcementNotificationStatus : nil
@@ -783,6 +879,12 @@ final class AppState: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
+        #if DEBUG
+        if radar6UITestFixture {
+            startRadar6Fixture()
+            return
+        }
+        #endif
         forceQuitNotifications.enable()
         bleManager.start()
         headingMonitor.start()
@@ -952,7 +1054,9 @@ final class AppState: ObservableObject {
                 friendSeenAgo: radar3SeenAgo(friend.id, now: now),
                 lastTxAt: locationSharing.lastTxAt[friend.id],
                 reqUntil: locationSharing.entry(for: friend.id)?.reqUntil,
-                ownFix: own.map { Radar3.OwnFixState(ageSec: $0.ageSec, accuracyMeters: $0.accuracyMeters) }
+                ownFix: own.map { Radar3.OwnFixState(ageSec: $0.ageSec, accuracyMeters: $0.accuracyMeters) },
+                findMode: findFriendId == friend.id && foreground,
+                lastReqAt: locationSharing.entry(for: friend.id)?.lastReqAt
             )
             let decision = Radar3.senderDecision(input)
             if case let .skip(reason) = decision { radar3CountSkip(reason) }
@@ -967,6 +1071,7 @@ final class AppState: ObservableObject {
         radar3NetTick(now: now, own: own, foreground: foreground)
         refreshRadar3Sources(now: now)
         refreshRadar3BackgroundLocation(now: now)
+        radar6CountTick(now: now)
     }
 
     // MARK: - NET-LOC (docs/spec/RADAR-3.md §NET): the same LOC ciphertext through a blind mailbox
@@ -1089,7 +1194,7 @@ final class AppState: ObservableObject {
         // Background: only inside the window (sharing ON + Always + keyed friend seen ≤ 60 s); outside it
         // background GPS is stopped anyway and the 5 m filter is restored.
         headingMonitor.setContinuousFixes(
-            foreground ? (isRadarVisible || friendNearby) : headingMonitor.backgroundWindowOpen
+            foreground ? (isRadarVisible || friendNearby || findFriendId != nil) : headingMonitor.backgroundWindowOpen
         )
     }
 
@@ -1168,6 +1273,7 @@ final class AppState: ObservableObject {
     func refreshRadar3Sources(now: Date = Date()) {
         let ts = UInt32(now.timeIntervalSince1970)
         let own = radar3OwnPosition(now: now)
+        radar6RecordPeerFixes(now: ts)
         for friend in pairedFriends where friend.x25519PublicKey != nil {
             let selection = Radar3.selectSource(
                 now: ts,
@@ -1374,6 +1480,7 @@ final class AppState: ObservableObject {
             engine.markSent(msgId: msgId, to: peerUserId)
             Task { @MainActor in
                 self?.markMessageHandedOff(msgId)
+                self?.notePairingAckDelivered(msgId: msgId, peerId: peerUserId)
             }
         }
 
@@ -1408,6 +1515,20 @@ final class AppState: ObservableObject {
                 self?.handleIncomingRawFrame(rawFrame, fromPeerId: nil)
             }
         }
+    }
+
+    /// PAIR-ACK: the transport wrote the `FRIEND_ACK` to the initiator (`SPEC.md §6.2` `sent_to` arrived), so the
+    /// path is now known — log `pairing_ack_tx_path` with it and how long the ACK took to leave after the REQ.
+    private func notePairingAckDelivered(msgId: Data, peerId: Data) {
+        guard let pending = pendingPairingAckByPeer[peerId], pending.msgId == msgId else { return }
+        pendingPairingAckByPeer.removeValue(forKey: peerId)
+        eventLogger.logPairingAckTxPath(
+            msgId: msgId,
+            peerId: peerId,
+            path: PairingAckPath.identityConnect.rawValue,
+            hadIdentifiedLink: pending.hadIdentifiedLink,
+            msSinceReq: Int(Date().timeIntervalSince(pending.queuedAt) * 1000)
+        )
     }
 
     private func handlePeerDiscovered(userId: Data, name: String, rssi: Int, peripheralId: UUID) {
@@ -1452,6 +1573,13 @@ final class AppState: ObservableObject {
             discoveredPeers[idx].proximityText = reading.displayText
             discoveredPeers[idx].lastSeen = now
             discoveredPeers[idx].peripheralId = peripheralId
+            if findFriendId == userId {
+                findRssiSamples.append((t: now.timeIntervalSince1970, rssi: reading.filteredRssiDbm))
+                findRssiSamples.removeAll { now.timeIntervalSince1970 - $0.t > 10 }
+            }
+            // LOC-RSSI-EST (method C): the walk aperture pairs the finder's RSSI series with the finder's own
+            // GPS track, and a body-turn capture needs (heading, RSSI) while the finder rotates. RAM only.
+            radarRecordRssiSample(friendId: userId, t: now.timeIntervalSince1970, rssi: reading.filteredRssiDbm)
         } else {
             discoveredPeers.append(
                 RadarPeer(
@@ -1552,6 +1680,10 @@ final class AppState: ObservableObject {
             "net_tx": .int(radar3NetTx),
             "net_rx": .int(radar3NetRx),
             "net_drop": .int(radar3NetDrop),
+            "find_sessions": .int(radar6FindSessions),
+            "find_uwb_used": .int(radar6FindUWBUsed),
+            "r6_point": .int(radar6PointTicks),
+            "r6_list": .int(radar6ListTicks),
         ]
         for key in ["loc_skip_nokey", "loc_skip_nofix", "loc_skip_toggle", "loc_skip_notnearby",
                     "loc_skip_background", "loc_skip_buildfail"] {
@@ -1833,7 +1965,27 @@ final class AppState: ObservableObject {
             switch pairingEngine.handleIncomingFriendReq(frame, existingFriendKeys: existingKeys, now: ts) {
             case let .promptAndSendAck(prompt, ackFrame):
                 relayEngine.originate(ackFrame, now: UInt64(ackFrame.createdAt))
-                bleManager.notifyNewEligibleFrame(for: frame.srcId)
+                // PAIR-ACK (field bug fe31fd99 / 362c3875): at this instant the responder usually has never
+                // scanned the initiator, so `notifyNewEligibleFrame` had nothing to connect to and the ACK sat
+                // in the outbox until its 30 s TTL expired. Ask the transport for an urgent discovery +
+                // IDENTITY connect for this peer and record whether it already had a link, so the next field
+                // log names the cause.
+                let ackWindow = TimeInterval(PairingEngine.friendAckTTLSec)
+                let delivery = bleManager.requestUrgentDelivery(
+                    for: frame.srcId,
+                    windowSeconds: ackWindow
+                )
+                pendingPairingAckByPeer[frame.srcId] = PendingPairingAck(
+                    msgId: ackFrame.msgId,
+                    hadIdentifiedLink: delivery.hasIdentifiedLink,
+                    queuedAt: Date()
+                )
+                eventLogger.logPairingAckQueued(
+                    msgId: ackFrame.msgId,
+                    peerId: frame.srcId,
+                    context: delivery,
+                    windowSec: Int(ackWindow)
+                )
                 activeResponderPrompt = prompt
                 pairingStatusBanner = nil
                 updatePairingTimerState()
@@ -1869,7 +2021,12 @@ final class AppState: ObservableObject {
                     x25519PublicKey: peer.x25519PublicKey
                 )
                 relayEngine.originate(receiptFrame, now: UInt64(receiptFrame.createdAt))
-                bleManager.notifyNewEligibleFrame(for: frame.srcId)
+                // PAIR-ACK: the RECEIPT is the same one-shot situation as the ACK — `SPEC.md §7.4` says A keeps
+                // the friend only once this RECEIPT arrives, so it gets the same urgent delivery window.
+                bleManager.requestUrgentDelivery(
+                    for: frame.srcId,
+                    windowSeconds: TimeInterval(PairingEngine.friendAckTTLSec)
+                )
                 activeResponderPrompt = nil
                 updatePairingTimerState()
                 let notice = "Added \(friend.displayName)"
@@ -1883,10 +2040,18 @@ final class AppState: ObservableObject {
 
     // MARK: - HEAT-2 Crowd Heatmap (docs/spec/HEAT.md)
 
-    /// 2 s tick: organizer stage levels, the map rows, then (only with a sync service) uplink / GET.
+    /// UPLINK-IOS consent gate: a crowd server is configured **and** the user turned "Share crowd data" on
+    /// (HEAT.md §2 rule 1, §8.2). OFF by default, so no `POST /crowd` and no `GET /heatmap` until then.
+    private var heatmapSyncAllowed: Bool {
+        HeatmapSyncSettings.isEnabled(shareCrowdData: shareCrowdData, isConfigured: heatmapSync != nil)
+    }
+
+    /// 2 s tick: organizer stage levels, the map rows, then (only with a consenting user and a sync service)
+    /// uplink / GET. No crowd-server traffic while the app is in the background: LinkUp keeps running there for
+    /// BLE and location, but online uploads are foreground-only (`RADAR-3.md` §NET.4 rule 5, `HEAT.md` §1).
     func refreshHeatmap(now: Date = Date()) {
         updateHeatmapLayer(nowSec: UInt64(now.timeIntervalSince1970))
-        guard heatmapSync != nil, !heatmapSyncInFlight else { return }
+        guard heatmapSyncAllowed, appIsActive, !heatmapSyncInFlight else { return }
         heatmapSyncInFlight = true
         Task { @MainActor [weak self] in
             await self?.runHeatmapSync(now: now)
@@ -1925,8 +2090,9 @@ final class AppState: ObservableObject {
 
     /// One sync round: POST /crowd when the plan allows, GET /heatmap every re-emit period (90 s). A newer
     /// verified GET frame is also queued for BLE unchanged (hop 0, same signature), HEAT.md §6.
+    /// Both requests sit behind the opt-in gate: opted out (the default) → no network call at all.
     func runHeatmapSync(now: Date) async {
-        guard let heatmapSync else { return }
+        guard let heatmapSync, heatmapSyncAllowed else { return }
         let t = UInt64(now.timeIntervalSince1970)
         if case let .success(plan) = crowdUplinkPlan(now: now),
            let uplink = try? CrowdUplink.signed(plan, key: anonymousReportKeyStore.loadOrCreate()) {
@@ -1982,6 +2148,14 @@ final class AppState: ObservableObject {
     /// REPORT when the user taps Report.
     func handleLocationFix(_ location: CLLocation, now: Date = Date()) {
         lastLocation = location
+        if location.horizontalAccuracy > 0 {
+            radar6RecordOwnFix(Radar6.Fix(
+                latitude: location.coordinate.latitude,
+                longitude: location.coordinate.longitude,
+                accuracyM: location.horizontalAccuracy,
+                t: location.timestamp.timeIntervalSince1970
+            ))
+        }
         refreshIssueReports(now: now)
         refreshRadar3Sources(now: now)
     }
@@ -2348,6 +2522,8 @@ final class AppState: ObservableObject {
             radar3NetTx += 1
         }
         radar3NetAgeSec.removeValue(forKey: friendId)
+        if findFriendId == friendId { stopFind() }
+        radar6PeerHistory.removeValue(forKey: friendId)
         locationSharing.forgetPeer(friendId)
         uwbCoordinator.handleFriendUnpaired(friendId)
         radarDirectionSources.removeValue(forKey: friendId)
@@ -2516,7 +2692,11 @@ final class AppState: ObservableObject {
                 x25519PublicKey: peer.x25519PublicKey
             )
             relayEngine.originate(receiptFrame, now: UInt64(receiptFrame.createdAt))
-            bleManager.notifyNewEligibleFrame(for: peer.userId)
+            // PAIR-ACK: same one-shot RECEIPT situation as above (§7.4) — urgent, not just cooldown-bypassed.
+            bleManager.requestUrgentDelivery(
+                for: peer.userId,
+                windowSeconds: TimeInterval(PairingEngine.friendAckTTLSec)
+            )
             activeResponderPrompt = nil
             updatePairingTimerState()
             let notice = "Added \(friend.displayName)"
@@ -2638,11 +2818,17 @@ final class AppState: ObservableObject {
         do {
             let payload = try QRPayload.decodeURI(trimmed)
             switch payload {
-            case let .pair(userId, friendName):
-                let friend = addOrUpdateFriend(userId: userId, name: friendName)
-                let success = QRScanSuccess.pairedFriend(friend)
-                statusBanner = success.message
-                return .success(success)
+            case let .pair(userId, _):
+                // AUDIT-3: a v1 QR has no LOW-2 location keys. Do not add a keyless friend;
+                // refuse the scan and ask the friend to update. Own-QR is refused first.
+                let message: String
+                if userId == ownUserId {
+                    message = "That's your own LinkUp QR code."
+                } else {
+                    message = "Ask your friend to update LinkUp."
+                }
+                errorMessage = message
+                return .failure(QRScanError(message: message))
 
             case let .pairV2(userId, friendName, xpk, ik, token):
                 guard userId != ownUserId else {
@@ -2668,12 +2854,27 @@ final class AppState: ObservableObject {
                 return .success(success)
 
             case let .organizer(keyId, publicKey, label):
-                let orgKey = try OrganizerKey(keyId: keyId, publicKey: publicKey, label: label)
-                try keyStore.addKey(orgKey)
-                persistScannedOrganizerKey(orgKey)
-                let success = QRScanSuccess.addedOrganizerKey(keyId: keyId, label: label)
-                statusBanner = success.message
-                return .success(success)
+                // AUDIT-2 (e9d18722): a QR code alone must never add or replace a trusted organizer.
+                switch OrganizerKeyImportPlanner.decide(
+                    keyId: keyId,
+                    publicKey: publicKey,
+                    label: label,
+                    store: keyStore
+                ) {
+                case let .needsConfirmation(pending):
+                    pendingOrganizerKeyImport = pending
+                    let success = QRScanSuccess.organizerKeyNeedsConfirmation(label: pending.label)
+                    statusBanner = success.message
+                    return .success(success)
+                case let .alreadyImported(existingLabel):
+                    let success = QRScanSuccess.addedOrganizerKey(keyId: keyId, label: existingLabel)
+                    statusBanner = success.message
+                    return .success(success)
+                case .storeFull:
+                    let message = "Too many organizers saved on this phone."
+                    errorMessage = message
+                    return .failure(QRScanError(message: message))
+                }
             }
         } catch {
             let message = Self.describeQRError(error)
@@ -2830,6 +3031,34 @@ final class AppState: ObservableObject {
         for key in savedKeys {
             try? keyStore.addKey(key)
         }
+    }
+
+    // MARK: - AUDIT-2: confirmed organizer key imports (e9d18722)
+
+    /// Stores the scanned organizer key after the attendee confirmed label + fingerprint.
+    /// Returns the message to show; also sets `statusBanner`/`errorMessage`.
+    @discardableResult
+    func confirmPendingOrganizerKeyImport() -> String {
+        guard let pending = pendingOrganizerKeyImport else { return "Nothing to add." }
+        pendingOrganizerKeyImport = nil
+        do {
+            let orgKey = try pending.makeKey()
+            try keyStore.addKey(orgKey)
+            persistScannedOrganizerKey(orgKey)
+            let message = "Added organizer: \(orgKey.label)."
+            statusBanner = message
+            return message
+        } catch {
+            let message = Self.describeQRError(error)
+            errorMessage = message
+            return message
+        }
+    }
+
+    /// Drops the scanned organizer key; nothing is stored or persisted.
+    func cancelPendingOrganizerKeyImport() {
+        pendingOrganizerKeyImport = nil
+        statusBanner = nil
     }
 
     private func persistScannedOrganizerKey(_ key: OrganizerKey) {
@@ -3021,4 +3250,329 @@ final class AppState: ObservableObject {
         let encoded = readAnnouncementIds.map(\.hexString).sorted()
         userDefaults.set(encoded, forKey: DefaultsKey.readAnnouncementIds)
     }
+}
+
+// MARK: - RADAR r6 (SPEC_CHANGE #6814): friend always a POINT, "Nearby, no direction" list, Find mode
+
+/// One paired friend as the r6 radar shows it.
+struct Radar6Friend: Identifiable, Equatable {
+    let id: Data
+    let name: String
+    /// nil → no GPS / UWB / RSSI estimate: listed under "Nearby, no direction".
+    let plot: Radar6.Plot?
+    let rssiDistanceM: Double?
+    /// Seconds since the friend's position arrived (nil for UWB / RSSI only).
+    let updatedAgeSec: Int?
+    let viaInternet: Bool
+    let uwb: Bool
+    /// LOC-FUSE: the methods that produced this fix (`ble` / `net` / `rssi`, or `uwb`), shown as "GPS·NET·RSSI".
+    var sources: [String] = []
+    /// LOC-FUSE: the methods disagree — the fix survives, but the card says the location is imprecise.
+    var conflict: Bool = false
+}
+
+extension AppState {
+    private static let radar6HistoryKeepSec: Double = 60
+
+    func radar6RecordOwnFix(_ fix: Radar6.Fix) {
+        radar6OwnHistory.append(fix)
+        radar6OwnHistory.removeAll { fix.t - $0.t > Radar6.smoothWindowSec }
+        // LOC-RSSI-EST C1 pairs RSSI with the finder's own track over the whole walk window (60 s).
+        ownTrackForRssi.append(RssiEst.TrackPoint(latitude: fix.latitude, longitude: fix.longitude,
+                                                 t: fix.t, accuracyM: fix.accuracyM))
+        ownTrackForRssi.removeAll { fix.t - ($0.t ?? fix.t) > RssiEst.maxWalkWindowSec }
+    }
+
+    /// One BLE RSSI sample of `friendId` on the finder's clock; keeps the walk window and, while a body turn
+    /// is running for that friend, records the (heading, RSSI) pair the body-turn fit needs.
+    fileprivate func radarRecordRssiSample(friendId: Data, t: Double, rssi: Double) {
+        guard t.isFinite, rssi.isFinite else { return }
+        var list = rssiSamplesByFriend[friendId] ?? []
+        list.append((t: t, rssi: rssi))
+        list.removeAll { t - $0.t > RssiEst.maxWalkWindowSec }
+        rssiSamplesByFriend[friendId] = list
+        if friendId == findFriendId {
+            if findTurnStartedAt != nil, headingDegrees.isFinite, findTurnSamples.count < 240 {
+                // Body attenuation of the rotating finder: one (heading, RSSI) pair per sample.
+                findTurnSamples.append((headingDeg: headingDegrees, rssi: rssi))
+            }
+            refreshFindWalkEstimate(now: t)
+        }
+    }
+
+    /// LOC-RSSI-EST C1 for the friend open in Find (5–15 m accuracy, method C `rssi` of LOC-FUSE).
+    /// Recomputed only when a new sample arrives: the grid posterior is the expensive part of method C.
+    private func refreshFindWalkEstimate(now: Double) {
+        guard let id = findFriendId else {
+            findWalkEstimate = nil
+            findWalkEstimateAt = nil
+            findWalkEstimateKey = nil
+            return
+        }
+        let samples = rssiSamplesByFriend[id] ?? []
+        guard samples.count >= Int(RssiEst.minWalkSamples), let newest = samples.last?.t else {
+            findWalkEstimate = nil
+            findWalkEstimateAt = nil
+            findWalkEstimateKey = nil
+            return
+        }
+        if let key = findWalkEstimateKey, key.count == samples.count, key.newest == newest { return }
+        let estimate = RssiEst.estimateFromWalk(
+            samples.map { RssiEst.Sample(t: $0.t, rssi: $0.rssi) },
+            ownTrack: ownTrackForRssi
+        )
+        findWalkEstimate = estimate
+        findWalkEstimateAt = estimate == nil ? nil : newest
+        findWalkEstimateKey = (count: samples.count, newest: newest)
+    }
+
+    /// Copies the newest BLE / NET fix of every keyed friend into the smoothing history (once per fix).
+    fileprivate func radar6RecordPeerFixes(now: UInt32) {
+        for friend in pairedFriends where friend.x25519PublicKey != nil {
+            var list = radar6PeerHistory[friend.id] ?? []
+            if let f = Radar3.cachedFix(locationSharing.entry(for: friend.id), now: now) {
+                let fix = Radar6.Fix(latitude: f.latitude, longitude: f.longitude, accuracyM: f.accuracyMeters, t: Double(f.rxAt))
+                if !list.contains(where: { $0.fix == fix }) {
+                    list.append((fix, Double(Radar3.cacheTtlSec), false))
+                }
+            }
+            if let n = locationSharing.netEntry(for: friend.id)?.netFix, let rx = n.rxAt {
+                let fix = Radar6.Fix(latitude: n.latitude, longitude: n.longitude, accuracyM: n.accuracyMeters, t: Double(rx))
+                if !list.contains(where: { $0.fix == fix }) {
+                    list.append((fix, Double(Radar3.netFixMaxAgeSec), true))
+                }
+            }
+            list.removeAll { Double(now) - $0.fix.t > Self.radar6HistoryKeepSec }
+            radar6PeerHistory[friend.id] = list.isEmpty ? nil : list
+        }
+    }
+
+    /// LOC-FUSE §2: this friend's location methods on the local (finder) receive clock, in the reference's
+    /// order — A `ble` (RADAR-3 `LOC`), B `net` (NET-LOC mailbox), C `rssi` (LOC-RSSI-EST walk aperture).
+    /// Method C is computed on this phone only and only for the friend open in Find, so it costs no radio.
+    func fuseSources(for friendId: Data, now: Double) -> [LocFuse.Source] {
+        let ts = UInt32(max(0, min(now, Double(UInt32.max))))
+        var out: [LocFuse.Source] = []
+        if let ble = Radar3.cachedFix(locationSharing.entry(for: friendId), now: ts) {
+            out.append(LocFuse.Source(source: LocFuse.Method.ble, latitude: ble.latitude,
+                                      longitude: ble.longitude, accuracyM: ble.accuracyMeters,
+                                      at: Double(ble.rxAt)))
+        }
+        if let net = locationSharing.netEntry(for: friendId)?.netFix, let rx = net.rxAt {
+            out.append(LocFuse.Source(source: LocFuse.Method.net, latitude: net.latitude,
+                                      longitude: net.longitude, accuracyM: net.accuracyMeters, at: Double(rx)))
+        }
+        if friendId == findFriendId, let at = findWalkEstimateAt,
+           let source = RssiEst.toFuseSource(findWalkEstimate, at: at) {
+            out.append(source)
+        }
+        return out
+    }
+
+    /// r6 plot for one friend: UWB point if RADAR-2 ranges it, else the LOC-FUSE fix (weighted mean of the
+    /// methods, outliers eliminated) handed to `Radar6.plotGPS`, else nil ("Nearby, no direction").
+    /// With no NET / RSSI evidence the fusion returns the BLE fix itself, so the radar degrades to exactly the
+    /// GPS point it draws today — it never invents a fix.
+    func radar6Plot(for friendId: Data, now: Date = Date())
+        -> (plot: Radar6.Plot, ageSec: Int?, viaInternet: Bool, uwb: Bool, sources: [String], conflict: Bool)? {
+        if case let .uwb(bearing, distance) = radarDirectionSources[friendId],
+           let p = Radar6.plotUWB(bearingDeg: bearing, distanceM: distance) {
+            // UWB outranks the fusion at Find range (LOC-FUSE §1): shown as a source, never fused.
+            return (p, nil, false, true, ["uwb"], false)
+        }
+        let t = now.timeIntervalSince1970
+        guard let location = lastLocation, location.horizontalAccuracy > 0 else { return nil }
+        let ownNow = Radar6.OwnNow(
+            latitude: location.coordinate.latitude,
+            longitude: location.coordinate.longitude,
+            accuracyM: location.horizontalAccuracy,
+            ageSec: max(0, t - location.timestamp.timeIntervalSince1970)
+        )
+        let ownCurrentT = location.timestamp.timeIntervalSince1970
+        let ownHistory = radar6OwnHistory.filter { $0.t != ownCurrentT }
+        // Peer: the FUSED fix (LOC-FUSE §3–§6), not only the BLE one. `peerHistory` stays the raw history:
+        // r6's 10 s smoothing is about a moving friend, not about which transport delivered the fix.
+        let sources = fuseSources(for: friendId, now: t)
+        guard let fused = LocFuse.fuse(sources, now: t), let peer = LocFuse.peerFix(fused, now: t) else {
+            return nil
+        }
+        let viaInternet = !fused.used.contains(LocFuse.Method.ble)
+        let history = radar6PeerHistory[friendId] ?? []
+        let peerHistory = history.filter { $0.viaInternet == viaInternet }.map(\.fix)
+        guard let plot = Radar6.plotGPS(now: t, own: ownNow, peer: peer, ownHistory: ownHistory,
+                                        peerHistory: peerHistory) else { return nil }
+        // Age of the freshest method that contributed: the fused fix is stamped `now`, but the GPS reading
+        // inside it may be tens of seconds old, and the card must say so.
+        let contributing = sources.filter { fused.used.contains($0.source) }
+        let ageSec = Int(max(0, (contributing.map { t - $0.at }.min()) ?? 0).rounded())
+        if case let .uwb(_, uwbDistance) = radarDirectionSources[friendId], uwbDistance.isFinite {
+            // Distance-only UWB (bearing outside the NI field of view): GPS bearing, UWB distance.
+            var p = plot
+            p.distanceM = uwbDistance
+            p.precision = Radar6.precision(distanceM: uwbDistance, haloM: p.haloM)
+            p.label = Radar6.label(distanceM: uwbDistance, haloM: p.haloM)
+            return (p, ageSec, viaInternet, true, fused.used, fused.conflict)
+        }
+        return (plot, ageSec, viaInternet, false, fused.used, fused.conflict)
+    }
+
+    /// Every paired friend the radar can show: a point (fused GPS / UWB) or, if only seen over BLE, a list row.
+    func radar6Friends(now: Date = Date()) -> [Radar6Friend] {
+        let ble = Dictionary(discoveredPeers.map { ($0.userId, $0) }, uniquingKeysWith: { a, _ in a })
+        return pairedFriends.compactMap { f in
+            let peer = ble[f.id]
+            let name = f.displayName.isEmpty ? (peer?.displayName ?? "Friend") : f.displayName
+            if let r = radar6Plot(for: f.id, now: now) {
+                return Radar6Friend(id: f.id, name: name, plot: r.plot, rssiDistanceM: peer?.estimatedMeters,
+                                    updatedAgeSec: r.ageSec, viaInternet: r.viaInternet, uwb: r.uwb,
+                                    sources: r.sources, conflict: r.conflict)
+            }
+            guard let peer else { return nil }
+            return Radar6Friend(id: f.id, name: name, plot: nil, rssiDistanceM: peer.estimatedMeters,
+                                updatedAgeSec: nil, viaInternet: false, uwb: false)
+        }
+        .sorted { ($0.name.lowercased(), $0.id.hexString) < ($1.name.lowercased(), $1.id.hexString) }
+    }
+
+    fileprivate func radar6CountTick(now: Date) {
+        guard isRadarVisible || findFriendId != nil else { return }
+        for f in radar6Friends(now: now) {
+            if f.plot != nil { radar6PointTicks += 1 } else { radar6ListTicks += 1 }
+        }
+        if findFriendId != nil, !findUsedUWB, let id = findFriendId, radar6Plot(for: id, now: now)?.uwb == true {
+            findUsedUWB = true
+            radar6FindUWBUsed += 1
+        }
+        radar6AdvanceFindTurn(now: now)
+    }
+
+    // MARK: LOC-RSSI-EST C2: Find body turn ("Turn 360° to find the direction")
+
+    /// Ends the capture once a full turn is in the bag (or the window closes) and fits the cardioid.
+    private func radar6AdvanceFindTurn(now: Date) {
+        guard let startedAt = findTurnStartedAt else { return }
+        let elapsed = now.timeIntervalSince1970 - startedAt
+        let covered = findTurnCoverageDeg
+        guard elapsed >= Self.findTurnDurationSec || covered >= 330 else { return }
+        findTurnStartedAt = nil
+        // A cone, never a position: a body-turn bearing does not enter LOC-FUSE (LOC-FUSE §1).
+        findTurnBearing = RssiEst.estimateBearingFromTurn(findTurnSamples.map {
+            RssiEst.HeadingSample(headingDeg: $0.headingDeg, rssi: $0.rssi)
+        })
+    }
+
+    // MARK: Find mode
+
+    /// Opens Find for a paired friend: REQ every 2 s, best-for-navigation GPS, NI (UWB) for this friend only.
+    func startFind(_ friendId: Data) {
+        guard isPaired(friendId) else { return }
+        if findFriendId != nil { stopFind() }
+        findFriendId = friendId
+        findRssiSamples = []
+        findUsedUWB = false
+        findWalkEstimate = nil
+        findWalkEstimateAt = nil
+        findWalkEstimateKey = nil
+        findTurnStartedAt = nil
+        findTurnSamples = []
+        findTurnBearing = nil
+        radar6FindSessions += 1
+        headingMonitor.setFindMode(true)
+        findUWBTask?.cancel()
+        findUWBTask = Task { @MainActor [weak self] in
+            await self?.uwbCoordinator.startFind(for: friendId)
+        }
+        radar3Tick()
+    }
+
+    /// Leaves Find: no more 2 s REQ, GPS back to normal, NI session closed.
+    func stopFind() {
+        guard let id = findFriendId else { return }
+        findFriendId = nil
+        findRssiSamples = []
+        findWalkEstimate = nil
+        findWalkEstimateAt = nil
+        findWalkEstimateKey = nil
+        findTurnStartedAt = nil
+        findTurnSamples = []
+        findTurnBearing = nil
+        findUWBTask?.cancel()
+        findUWBTask = nil
+        uwbCoordinator.stopFind(for: id)
+        headingMonitor.setFindMode(false)
+        refreshRadar3BackgroundLocation()
+    }
+
+    /// Warmer / colder from the RSSI trend of the found friend.
+    var findTrend: Radar6.Trend {
+        Radar6.rssiTrend(findRssiSamples)
+    }
+
+    /// LOC-RSSI-EST C2: starts the "Turn 360° to find the direction" capture (finder turns with the phone
+    /// against the chest; body attenuation makes a cardioid whose peak points at the friend).
+    func startFindTurn(now: Date = Date()) {
+        guard findFriendId != nil else { return }
+        findTurnSamples = []
+        findTurnBearing = nil
+        findTurnStartedAt = now.timeIntervalSince1970
+    }
+
+    /// Cancels a running body turn without producing a cone.
+    func cancelFindTurn() {
+        findTurnStartedAt = nil
+        findTurnSamples = []
+        findTurnBearing = nil
+    }
+
+    var isFindingTurn: Bool { findTurnStartedAt != nil }
+
+    /// Heading coverage of the capture so far (deg of the 360°), so the UI can say "keep turning".
+    var findTurnCoverageDeg: Double {
+        guard findTurnStartedAt != nil, !findTurnSamples.isEmpty else { return 0 }
+        let width = 360.0 / RssiEst.turnSectorCount
+        let sectors = Set(findTurnSamples.map {
+            min(Int(RssiEst.turnSectorCount) - 1,
+                max(0, Int((RadarDirectionMath.normalizeDegrees($0.headingDeg) / width).rounded(.down))))
+        })
+        return Double(sectors.count) * width
+    }
+
+    // MARK: UI-test fixture (DEBUG only)
+
+    #if DEBUG
+    private func startRadar6Fixture() {
+        let ana = Data(hexString: "a1a1a1a1a1a1a1a1")!
+        let bob = Data(hexString: "b2b2b2b2b2b2b2b2")!
+        let key = Data(repeating: 9, count: 32)
+        pairedFriends = [
+            PairedFriend(id: ana, displayName: "Ana", pairedAt: Date(), ed25519PublicKey: nil, x25519PublicKey: key),
+            PairedFriend(id: bob, displayName: "Bob", pairedAt: Date(), ed25519PublicKey: nil, x25519PublicKey: key),
+        ]
+        let seed = { [weak self] in
+            guard let self else { return }
+            let t = Date().timeIntervalSince1970
+            self.lastLocation = CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: 43.9658, longitude: 28.6430), altitude: 0,
+                horizontalAccuracy: 5, verticalAccuracy: -1, timestamp: Date()
+            )
+            // Ana ~18 m north-east with GPS (RAM receiver entry, as if a LOC arrived); Bob only over Bluetooth.
+            self.locationSharing.debugSetReceivedFix(for: ana, Radar3.ReceivedFix(
+                latitude: 43.96592, longitude: 28.64315, accuracyMeters: 6, rxAt: UInt32(t)
+            ))
+            self.radarDirectionSources[ana] = .gps(selfLat: 43.9658, selfLon: 28.6430, selfAccuracyMeters: 5,
+                                                   peerLat: 43.96592, peerLon: 28.64315, peerAccuracyMeters: 6)
+            let now = Date()
+            self.discoveredPeers = [
+                RadarPeer(userId: ana, displayName: "Ana", rawRSSI: -60, smoothedRSSI: -60, estimatedMeters: 15,
+                          lastSeen: now, peripheralId: UUID()),
+                RadarPeer(userId: bob, displayName: "Bob", rawRSSI: -70, smoothedRSSI: -70, estimatedMeters: 8,
+                          lastSeen: now, peripheralId: UUID()),
+            ]
+        }
+        seed()
+        radar6FixtureTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+            Task { @MainActor in seed() }
+        }
+    }
+    #endif
 }

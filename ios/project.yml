@@ -8,6 +8,12 @@ settings:
     SWIFT_VERSION: "5.9"
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
+    # UPLINK-IOS: the ONE LinkUp cloud backend host. `settings.base` applies to Debug and Release alike, and
+    # the generated Info.plist expands this into `LinkUpNetLocBaseURL` (see the target's `info.properties`
+    # below). Every online feature — NET-LOC (docs/spec/RADAR-3.md §NET) and the crowd heatmap
+    # (docs/spec/HEAT.md §3/§6) — reads that one key through `CloudBackend`, so this literal is the only place
+    # the host exists: change it here and both features follow, in both configurations.
+    LINKUP_CLOUD_BASE_URL: "https://linkup.zuik.us.to"
 
 packages:
   MapLibre:
@@ -34,8 +40,10 @@ targets:
         NSCameraUsageDescription: LinkUp uses the camera offline to scan friend pairing and festival organizer QR codes.
         NSLocationWhenInUseUsageDescription: LinkUp uses compass heading and location to orient the friend radar and show your position on the offline festival map.
         UILaunchScreen: {}
-        # NET-LOC (docs/spec/RADAR-3.md §NET): mailbox server base URL. Empty = NET-LOC off (no host chosen).
-        LinkUpNetLocBaseURL: ""
+        # NET-LOC (docs/spec/RADAR-3.md §NET) and the crowd heatmap (docs/spec/HEAT.md §3/§6) both use this
+        # key. Expanded from LINKUP_CLOUD_BASE_URL (settings.base, so Debug and Release get the same host) —
+        # resolved by CloudBackend.baseURL(). Empty would mean "no cloud backend": both features stay inert.
+        LinkUpNetLocBaseURL: "$(LINKUP_CLOUD_BASE_URL)"
         NSLocationAlwaysAndWhenInUseUsageDescription: LinkUp uses your location in the background only while sharing with friends nearby is on, so friends nearby can find you on the radar while LinkUp is in the background. Never shown on a map, never stored.
         UIBackgroundModes:
           - bluetooth-central
@@ -46,6 +54,11 @@ targets:
             CFBundleURLName: org.linkup.app
             CFBundleURLSchemes:
               - linkup
+    # RADAR-6b: explicit scheme so `xcodebuild test -scheme LinkUp` runs unit + UI tests.
+    scheme:
+      testTargets:
+        - LinkUpTests
+        - LinkUpUITests
     dependencies:
       - target: LinkUpWidget
         embed: true
@@ -108,5 +121,19 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.linkup.app.tests
         GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: LinkUp
+
+  # RADAR-6b (9ba33e47): UI tests for radar tap → card → Find → exit (DEBUG fixture, no BLE / location).
+  LinkUpUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: LinkUpUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.linkup.app.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: LinkUp
     dependencies:
       - target: LinkUp
