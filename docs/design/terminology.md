@@ -35,6 +35,14 @@ Rules:
 | "~N HLL" / "Passive HLL: ~N" (stage cards) | "~N people around" | Algorithm name → Developer only. |
 | "Nm queue" | "~N min wait" | |
 | "Logs" toolbar button (Radar, both) | removed in release | Moves into Developer. |
+| "Org: X/4" + "HLL: N" (Android home-screen widget) | crowd word + "~N around" | `LinkUpAppWidgetProvider.kt`; same for the iOS widget. |
+| "LinkUp Offline BLE Active" / "ID <hex> · 0 internet · 1-2 hop relay ready" / channel "LinkUp BLE Transport" (Android foreground-service notification) | "LinkUp is active offline" / "Bluetooth on · no signal needed" / channel "Offline connection" | `LinkUpBleService.kt`. |
+| "$body · N hop(s) · 0 internet" / "Verified Ed25519 · N hop(s)" (announcement notification) | body + "Official · no signal needed" | Notifications are release-facing too. |
+| "Org: Busy (3/4)" + "HyperLogLog passive Bluetooth count" footer (Stages) | "Crowd: Busy" + "Crowd level from the organizers and nearby phones." | Combined with CROWD-COLORS ad291f0f. |
+| "Copy Pairing URI" / "Import Friend or Organizer URI" / "Import URI" / "Paste URI" | "Copy invite link" / "Import link" / "Import link" / "Paste link" | Both platforms (`QrScanActivity.kt`, iOS Pair & Keys). |
+| "My Display Name (1–32 UTF-8 bytes)" | "My display name" | Validation message keeps the limit in plain words: "Up to 32 characters". |
+| "ID <hex>" (Radar header), "ID: <hex>" (chat subtitle / conversation rows) | hidden in release | Developer only. |
+| "64-char hex Ed25519 seed (32 bytes)" / "org_keys" errors | "Invalid organizer key." / "Organizer key not recognized." | RFC 8032 test broadcaster → debug source set. |
 
 Intentionally kept technical (user safety): the Bluetooth permission explanation and the
 Settings → Bluetooth recovery hint, because the person must find the system setting by that name.
