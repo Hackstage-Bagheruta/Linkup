@@ -40,6 +40,11 @@ import org.linkup.app.protocol.QrPayloadCodec
 import org.linkup.app.protocol.ReceiveOutcome
 import org.linkup.app.protocol.RelayEngine
 import org.linkup.app.protocol.RelayEventListener
+import org.linkup.app.protocol.ReportCategory
+import org.linkup.app.protocol.ReportProtocol
+import org.linkup.app.protocol.ReportSnapshot
+import org.linkup.app.protocol.ReportStore
+import org.linkup.app.protocol.ReportSyncService
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.hexToBytes
 import org.linkup.app.signal.CrowdLevelConstants
@@ -108,6 +113,11 @@ class LinkUpBleService : Service() {
 
     lateinit var identityStore: LocalIdentityStore
         private set
+    lateinit var reportKeyStore: AnonymousReportKeyStore
+        private set
+    val reportStore = ReportStore()
+    /** Optional online sync adapter (LOW-6 §6); ships OFF by default until hosting is chosen. */
+    var reportSyncService: ReportSyncService? = null
     lateinit var ownUserId: Bytes8
         private set
     lateinit var orgKeyStore: OrgKeyStore
@@ -205,6 +215,7 @@ class LinkUpBleService : Service() {
         createNotificationChannels()
 
         identityStore = LocalIdentityStore(this)
+        reportKeyStore = AnonymousReportKeyStore(this)
         ownUserId = identityStore.getOrCreateUserId()
         orgKeyStore = loadPreloadedOrgKeys()
         peerRegistry = PeerSessionRegistry(
@@ -295,6 +306,13 @@ class LinkUpBleService : Service() {
                     ) {
                         postOfflineOrganizerNotification(key.label, body, frame.hopCount)
                     }
+                }
+
+                override fun onReportFrameDelivered(frame: LinkUpFrame) {
+                    val event = ReportProtocol.extractVerifiedEvent(frame) ?: return
+                    val result = reportStore.apply(event)
+                    appendLog("RX REPORT_EVENT ${event.kindName} msg=${frame.msgId.shortHex()} -> $result")
+                    notifyUi()
                 }
 
                 override fun onFrameQueued(frame: LinkUpFrame, isOriginated: Boolean) {
@@ -604,6 +622,127 @@ class LinkUpBleService : Service() {
     }
 
     fun hasDemoTestKey1(): Boolean = orgKeyStore.get(1) != null
+
+    // --- LOW-6 Map Issue Reports (b5f734cf) ---
+
+    sealed class MapReportSendResult {
+        data class Sent(val reportId: Bytes8) : MapReportSendResult()
+        data class RateLimited(val message: String) : MapReportSendResult()
+        data class InvalidLocation(val message: String) : MapReportSendResult()
+    }
+
+    fun canSendMapReportNow(nowSec: Long = System.currentTimeMillis() / 1000L): Boolean =
+        ReportProtocol.canSendReport(reportKeyStore.ownReportTimes(nowSec), nowSec)
+
+    fun sendMapReport(
+        category: ReportCategory,
+        lat: Double,
+        lon: Double,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): MapReportSendResult {
+        if (!ReportProtocol.inBounds(lat, lon)) {
+            return MapReportSendResult.InvalidLocation("You need to be inside the festival area to report.")
+        }
+        if (!canSendMapReportNow(nowSec)) {
+            return MapReportSendResult.RateLimited("Try again in a few minutes.")
+        }
+        val seed = reportKeyStore.getOrCreateSeed32()
+        val msgId = Bytes8.randomMsgId()
+        val frame = ReportProtocol.buildReportFrame(
+            seed32 = seed,
+            msgId = msgId,
+            createdAt = nowSec,
+            category = category,
+            lat = lat,
+            lon = lon,
+        )
+        ReportProtocol.extractVerifiedEvent(frame)?.let { reportStore.apply(it) }
+        reportKeyStore.recordOwnReportTime(nowSec)
+        relayEngine.enqueueSignedBroadcast(frame)
+        notifyUi()
+        return MapReportSendResult.Sent(msgId)
+    }
+
+    fun sendMapReportVote(
+        reportIdHex: String,
+        yes: Boolean,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Boolean {
+        val snap = reportStore.snapshot(reportIdHex, nowSec) ?: return false
+        if (snap.reporterSrcId == reportKeyStore.anonymousSrcIdHex()) return false
+        if (reportStore.hasVoted(reportIdHex, reportKeyStore.anonymousSrcIdHex())) return false
+        val reportId = runCatching { Bytes8.fromHex(reportIdHex) }.getOrNull() ?: return false
+        val ttl = ReportProtocol.voteTtlSec(snap.expiresAt, nowSec)
+        val frame = ReportProtocol.buildVoteFrame(
+            seed32 = reportKeyStore.getOrCreateSeed32(),
+            msgId = Bytes8.randomMsgId(),
+            createdAt = nowSec,
+            ttlSec = ttl,
+            reportId = reportId,
+            yes = yes,
+        )
+        ReportProtocol.extractVerifiedEvent(frame)?.let { reportStore.apply(it) }
+        reportKeyStore.markPrompted(reportIdHex, snap.expiresAt, nowSec)
+        relayEngine.enqueueSignedBroadcast(frame)
+        notifyUi()
+        return true
+    }
+
+    fun sendMapReportResolve(
+        reportIdHex: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Boolean {
+        val (keyId, seed) = synchronized(messagesLock) { unlockedOrganizerSigningKey } ?: return false
+        val reportId = runCatching { Bytes8.fromHex(reportIdHex) }.getOrNull() ?: return false
+        val frame = ReportProtocol.buildResolveFrame(
+            orgSeed32 = seed,
+            keyId = keyId,
+            msgId = Bytes8.randomMsgId(),
+            createdAt = nowSec,
+            reportId = reportId,
+        )
+        ReportProtocol.extractVerifiedEvent(frame)?.let { reportStore.apply(it) }
+        relayEngine.enqueueSignedBroadcast(frame)
+        notifyUi()
+        return true
+    }
+
+    fun activeMapReportsSnapshot(nowSec: Long = System.currentTimeMillis() / 1000L): List<ReportSnapshot> =
+        reportStore.visibleReports(nowSec)
+
+    fun mapReportSnapshot(reportIdHex: String, nowSec: Long = System.currentTimeMillis() / 1000L): ReportSnapshot? =
+        reportStore.snapshot(reportIdHex, nowSec)
+
+    fun isOwnMapReport(report: ReportSnapshot): Boolean =
+        report.reporterSrcId == reportKeyStore.anonymousSrcIdHex()
+
+    fun hasVotedOnMapReport(reportIdHex: String): Boolean =
+        reportStore.hasVoted(reportIdHex, reportKeyStore.anonymousSrcIdHex())
+
+    fun markMapReportPrompted(report: ReportSnapshot, nowSec: Long = System.currentTimeMillis() / 1000L) {
+        reportKeyStore.markPrompted(report.id, report.expiresAt, nowSec)
+    }
+
+    fun nextPromptableMapReport(
+        lat: Double,
+        lon: Double,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): ReportSnapshot? {
+        val ownSrc = reportKeyStore.anonymousSrcIdHex()
+        val visible = reportStore.visibleReports(nowSec)
+        return visible
+            .filter { r ->
+                val dist = ReportProtocol.distanceM(lat, lon, r.lat, r.lon)
+                ReportProtocol.shouldPrompt(
+                    status = r.status,
+                    distanceM = dist,
+                    isOwnReport = r.reporterSrcId == ownSrc,
+                    alreadyVoted = reportStore.hasVoted(r.id, ownSrc),
+                    alreadyPrompted = reportKeyStore.isPrompted(r.id, nowSec),
+                )
+            }
+            .minByOrNull { r -> ReportProtocol.distanceM(lat, lon, r.lat, r.lon) }
+    }
 
     /**
      * Unlocks the organizer compose capability only if [seed32Hex] derives a public key

@@ -62,6 +62,9 @@ import org.linkup.app.map.MapPalette
 import org.linkup.app.map.MapV1Feature
 import org.linkup.app.map.MeetMapPreviewView
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.ReportCategory
+import org.linkup.app.protocol.ReportSnapshot
+import org.linkup.app.protocol.ReportStatus
 import org.linkup.app.protocol.UsernameValidationResult
 import org.linkup.app.protocol.UsernameValidator
 import org.linkup.app.signal.FusedCrowdLevel
@@ -98,6 +101,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var notificationsAskedOnce = false
     private var notifExplainerShowing = false
     private var usernameOnboardingShowing = false
+    private var reportConfirmDialogShowing = false
     private var bluetoothRequestedThisSession = false
     private var lastQrUriRendered: String? = null
     private var lastQrStatus: String = ""
@@ -835,6 +839,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             onStageTap = { stageName -> showStageCardSheet(stageName) }
             onPoiFeatureTap = { feature -> showPoiSheet(feature.kind, feature.name, feature) }
             onPoiTap = { kind, name -> showPoiSheet(kind, name, null) }
+            onReportButtonTap = { freshFix -> showReportCategoryPicker(freshFix) }
+            onReportTap = { reportIdHex -> showReportDetailDialog(reportIdHex) }
+            onGpsFixChanged = { lat, lon -> maybePromptNearbyReport(lat, lon) }
         }
         mapHostContainer.removeAllViews()
         mapHostContainer.addView(
@@ -845,10 +852,124 @@ class MainActivity : Activity(), LinkUpUiListener {
             ),
         )
         festivalMapView = mv
+        bleService?.let { mv.setReports(it.activeMapReportsSnapshot()) }
         mv.onStart()
         mapLifecycleStarted = true
         mv.onResume()
         mapLifecycleResumed = true
+    }
+
+    private fun showReportCategoryPicker(freshFix: Pair<Double, Double>?) {
+        val svc = bleService ?: return
+        if (freshFix == null) {
+            Toast.makeText(
+                this,
+                "Need a recent GPS location inside the festival to report an issue.",
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        if (!svc.canSendMapReportNow()) {
+            Toast.makeText(this, "Try again in a few minutes.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val (lat, lon) = freshFix
+        val labels = ReportCategory.entries.map { "${it.iconGlyph}  ${it.label}" }.toTypedArray()
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle("Report an issue here")
+            .setItems(labels) { _, which ->
+                val cat = ReportCategory.entries[which]
+                when (val res = svc.sendMapReport(cat, lat, lon)) {
+                    is LinkUpBleService.MapReportSendResult.Sent -> {
+                        festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+                        showInlineBanner("Reported: ${cat.label}", isError = false)
+                    }
+                    is LinkUpBleService.MapReportSendResult.RateLimited -> {
+                        showInlineBanner(res.message, isError = true)
+                    }
+                    is LinkUpBleService.MapReportSendResult.InvalidLocation -> {
+                        showInlineBanner(res.message, isError = true)
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showReportDetailDialog(reportIdHex: String) {
+        val svc = bleService ?: return
+        val report = svc.mapReportSnapshot(reportIdHex) ?: return
+        if (report.status != ReportStatus.ACTIVE && report.status != ReportStatus.ESCALATED) {
+            festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+            return
+        }
+        val remMin = ((report.expiresAt - System.currentTimeMillis() / 1000L) / 60L).coerceAtLeast(1L)
+        val statusLine = if (report.status == ReportStatus.ESCALATED) {
+            "Confirmed (${report.countLabel()} confirmations)"
+        } else {
+            "${report.countLabel()} confirmations"
+        }
+        val isOwn = svc.isOwnMapReport(report)
+        val voted = svc.hasVotedOnMapReport(report.id)
+        val msg = buildString {
+            append(statusLine)
+            append("\nExpires in ~$remMin min")
+            if (isOwn) append("\nReported by you.")
+            else if (voted) append("\nYou already voted.")
+        }
+        val builder = AlertDialog.Builder(this, dialogTheme())
+            .setTitle("${report.category.iconGlyph} ${report.category.label}")
+            .setMessage(msg)
+        if (!isOwn && !voted) {
+            builder.setPositiveButton("Yes, still valid") { _, _ ->
+                if (svc.sendMapReportVote(report.id, yes = true)) {
+                    festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+                    Toast.makeText(this, "Confirmation sent.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            builder.setNegativeButton("No") { _, _ ->
+                if (svc.sendMapReportVote(report.id, yes = false)) {
+                    festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+                    Toast.makeText(this, "Response sent.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else {
+            builder.setPositiveButton("Close", null)
+        }
+        if (svc.hasOrganizerSigningKey()) {
+            builder.setNeutralButton("Resolved") { _, _ ->
+                if (svc.sendMapReportResolve(report.id)) {
+                    festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+                    showInlineBanner("Report marked resolved.", isError = false)
+                }
+            }
+        }
+        builder.show()
+    }
+
+    private fun maybePromptNearbyReport(lat: Double, lon: Double) {
+        if (reportConfirmDialogShowing || usernameOnboardingShowing || notifExplainerShowing) return
+        val svc = bleService ?: return
+        val report = svc.nextPromptableMapReport(lat, lon) ?: return
+        reportConfirmDialogShowing = true
+        svc.markMapReportPrompted(report)
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle("${report.category.iconGlyph} ${report.category.label}")
+            .setMessage("Is this still valid?\n\n${report.statusBadgeText()}")
+            .setPositiveButton("Yes") { _, _ ->
+                reportConfirmDialogShowing = false
+                if (svc.sendMapReportVote(report.id, yes = true)) {
+                    festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+                }
+            }
+            .setNegativeButton("No") { _, _ ->
+                reportConfirmDialogShowing = false
+                if (svc.sendMapReportVote(report.id, yes = false)) {
+                    festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+                }
+            }
+            .setOnDismissListener { reportConfirmDialogShowing = false }
+            .show()
     }
 
     private fun showStageCardSheet(stageName: String) {
@@ -1215,8 +1336,13 @@ class MainActivity : Activity(), LinkUpUiListener {
         // Tab 1: Messages
         renderMessagesTab(svc, pairedLive)
 
-        // Tab 2: Stages & Alerts
+        // Tab 2: Stages & Alerts + LOW-6 map report markers
         renderStagesTab(svc)
+        festivalMapView?.let { mv ->
+            mv.setReports(svc.activeMapReportsSnapshot())
+            mv.updateReportButtonState()
+            mv.currentFreshFix()?.let { (lat, lon) -> maybePromptNearbyReport(lat, lon) }
+        }
 
 
         val pairUri = svc.ownPairQrUri()
@@ -2526,6 +2652,15 @@ class MainActivity : Activity(), LinkUpUiListener {
         )
         root.addView(sendBtn)
 
+        // LOW-6 §5: Organizer-only active/confirmed reports list with one-tap Resolved
+        val orgReportsHeader = sectionLabel("Active Map Reports").apply { visibility = View.GONE }
+        val orgReportsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        root.addView(orgReportsHeader)
+        root.addView(orgReportsBox)
+
         fun refreshComposeState() {
             val unlocked = svc.hasOrganizerSigningKey()
             val label = svc.unlockedOrganizerKeyLabel()
@@ -2548,6 +2683,60 @@ class MainActivity : Activity(), LinkUpUiListener {
                     keyFeedback.visibility = View.VISIBLE
                     refreshComposeState()
                 }
+            }
+            orgReportsBox.removeAllViews()
+            if (unlocked) {
+                orgReportsHeader.visibility = View.VISIBLE
+                orgReportsBox.visibility = View.VISIBLE
+                val activeReports = svc.activeMapReportsSnapshot()
+                if (activeReports.isEmpty()) {
+                    orgReportsBox.addView(TextView(this).apply {
+                        text = "No active map reports."
+                        setTextColor(secondary)
+                        textSize = 12f
+                        setPadding(dp(4), dp(4), dp(4), dp(8))
+                    })
+                } else {
+                    for (rep in activeReports) {
+                        val row = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            background = rounded(surface, 12)
+                            setPadding(dp(10), dp(8), dp(10), dp(8))
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT,
+                            ).apply { bottomMargin = dp(6) }
+                        }
+                        val col = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        }
+                        col.addView(TextView(this).apply {
+                            text = "${rep.category.iconGlyph} ${rep.category.label}"
+                            setTextColor(textColor)
+                            textSize = 13f
+                            setTypeface(null, Typeface.BOLD)
+                        })
+                        col.addView(TextView(this).apply {
+                            text = rep.statusBadgeText()
+                            setTextColor(if (rep.status == ReportStatus.ESCALATED) red else orange)
+                            textSize = 11f
+                            setTypeface(null, Typeface.BOLD)
+                        })
+                        row.addView(col)
+                        row.addView(pillButton("Resolved", primary = false) {
+                            if (svc.sendMapReportResolve(rep.id)) {
+                                festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+                                refreshComposeState()
+                            }
+                        })
+                        orgReportsBox.addView(row)
+                    }
+                }
+            } else {
+                orgReportsHeader.visibility = View.GONE
+                orgReportsBox.visibility = View.GONE
             }
             val bytes = msgInput.text.toString().trim().toByteArray(Charsets.UTF_8).size
             counterView.text = "$bytes/200 characters"
