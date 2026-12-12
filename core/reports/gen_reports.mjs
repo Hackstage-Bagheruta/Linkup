@@ -103,7 +103,7 @@ const decodeErrors = [
   ['report_src_id_all_00', setSrc(reportFrame, 0x00), 'src_id_reserved'],
   ['report_src_id_all_ff', setSrc(reportFrame, 0xff), 'src_id_reserved'],
   ['vote_src_id_all_ff', setSrc(voteYes, 0xff), 'src_id_reserved'],
-  ['report_unknown_kind_6', mutate(reportFrame, 39, 0x06), 'unknown_kind'],
+  ['report_unknown_kind_7', mutate(reportFrame, 39, 0x07), 'unknown_kind'], // 0x06 = HEATMAP since BLE-SPEC v1.6 (HEAT-0)
   ['report_payload_version_2', mutate(reportFrame, 40, 0x02), 'payload_version'],
   ['report_category_10', hex(buildRaw({ category: 10 })), 'category'],
   ['report_category_255', hex(buildRaw({ category: 255 })), 'category'],
