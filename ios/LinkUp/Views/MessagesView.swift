@@ -314,6 +314,19 @@ struct QRPairingSheet: View {
     @State private var isFeedbackError: Bool = false
     @State private var showingScanner: Bool = false
 
+    private var nameByteCount: Int { UsernameValidator.byteCount(nameInput) }
+
+    private var isNameInputValid: Bool {
+        if case .success = UsernameValidator.validate(nameInput) { return true }
+        return false
+    }
+
+    /// Inline error for non-empty invalid input (empty just disables Save).
+    private var nameError: String? {
+        guard case .failure(let error) = UsernameValidator.validate(nameInput), error != .empty else { return nil }
+        return error.message
+    }
+
     private let ciContext = CIContext()
 
     var body: some View {
@@ -350,17 +363,37 @@ struct QRPairingSheet: View {
                     .padding(.vertical, 6)
                 }
 
-                Section("My Display Name (1–32 UTF-8 bytes)") {
+                Section {
                     HStack {
                         TextField("Display name", text: $nameInput)
                         Button("Save") {
-                            appState.updateDisplayName(nameInput)
-                            nameInput = appState.displayName
-                            feedbackMessage = "Updated display name to \(appState.displayName)."
-                            isFeedbackError = false
+                            switch appState.updateDisplayName(nameInput) {
+                            case .success:
+                                nameInput = appState.displayName
+                                feedbackMessage = "Updated display name to \(appState.displayName)."
+                                isFeedbackError = false
+                            case .failure(let error):
+                                feedbackMessage = error.message
+                                isFeedbackError = true
+                            }
                         }
-                        .disabled(nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(!isNameInputValid)
                     }
+                    HStack {
+                        if let nameError {
+                            Text(nameError)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+                        Spacer()
+                        Text("\(nameByteCount)/\(UsernameValidator.maxBytes) B")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(nameByteCount > UsernameValidator.maxBytes ? .orange : .secondary)
+                    }
+                } header: {
+                    Text("My Display Name (1–32 UTF-8 bytes)")
+                } footer: {
+                    Text("Friends who already scanned your QR will see the new name the next time you connect.")
                 }
 
                 Section("Import Friend or Organizer URI") {
