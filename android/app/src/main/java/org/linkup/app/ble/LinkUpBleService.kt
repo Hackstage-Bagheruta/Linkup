@@ -20,11 +20,13 @@ import android.os.Looper
 import android.util.Log
 import org.linkup.app.MainActivity
 import org.linkup.app.protocol.BcastKind
+import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.DropReason
 import org.linkup.app.protocol.Ed25519Crypto
 import org.linkup.app.protocol.FileSeenSetStore
 import org.linkup.app.protocol.FrameCodec
+import org.linkup.app.protocol.FrameType
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
 import org.linkup.app.protocol.OrgKeyStore
@@ -37,8 +39,10 @@ import org.linkup.app.protocol.RelayEngine
 import org.linkup.app.protocol.RelayEventListener
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.hexToBytes
+import org.linkup.app.signal.PeopleEstimate
 import org.linkup.app.signal.StageCrowdAggregator
 import org.linkup.app.signal.TotalCrowdEstimate
+import org.linkup.app.ui.ReleaseWording
 import org.linkup.app.widget.LinkUpAppWidgetProvider
 import java.io.File
 import java.text.SimpleDateFormat
@@ -56,6 +60,12 @@ data class DeliveredMessageItem(
     val isOutgoing: Boolean,
     var deliveredTrace: String? = null,
     val peerUserId: Bytes8? = null,
+    var deliveryStatus: MessageDeliveryStatus = if (deliveredTrace != null) {
+        MessageDeliveryStatus.DELIVERED
+    } else {
+        MessageDeliveryStatus.SENDING
+    },
+    val ttlSec: Int = BleSpec.DEFAULT_MSG_TTL_SEC,
 )
 
 data class DeliveredBroadcastItem(
@@ -119,6 +129,9 @@ class LinkUpBleService : Service() {
         private set
 
     @Volatile
+    private var appInForeground: Boolean = false
+
+    @Volatile
     private var userStoppedTransport: Boolean = false
 
     private val autoStartPollRunnable = object : Runnable {
@@ -129,6 +142,16 @@ class LinkUpBleService : Service() {
             } else {
                 mainHandler.postDelayed(this, AUTO_START_POLL_MS)
             }
+        }
+    }
+
+    private val expirySweepRunnable = object : Runnable {
+        override fun run() {
+            if (listeners.isEmpty()) return
+            if (conversationStore.expireStaleOutgoing() > 0) {
+                notifyUi()
+            }
+            mainHandler.postDelayed(this, EXPIRY_SWEEP_MS)
         }
     }
 
@@ -146,7 +169,9 @@ class LinkUpBleService : Service() {
         identityStore = LocalIdentityStore(this)
         ownUserId = identityStore.getOrCreateUserId()
         orgKeyStore = loadPreloadedOrgKeys()
-        peerRegistry = PeerSessionRegistry()
+        peerRegistry = PeerSessionRegistry(
+            friendStore = PairedFriendStore(File(filesDir, "friends/paired_v1.dat")),
+        )
         stageWidgetStore = StageWidgetStore(StageCrowdAggregator())
         logV1 = LogV1Logger(
             ownUserId = ownUserId,
@@ -185,6 +210,7 @@ class LinkUpBleService : Service() {
                     conversationStore.markDelivered(ackedMsgId, trace)
                     logV1.receiptRx(receiptFrame, ackedMsgId, queuePruned, currentRxPeerId)
                     appendLog("RX RECEIPT for msg=${ackedMsgId.shortHex()} (pruned=$queuePruned) via [$trace]")
+                    notifyUi()
                 }
 
                 override fun onBroadcastVerifyResult(frame: LinkUpFrame, ok: Boolean, keyId: Int, reason: DropReason?) {
@@ -253,9 +279,14 @@ class LinkUpBleService : Service() {
                 val now = System.currentTimeMillis()
                 if (now - lastAmbientRefreshMs >= 1_500L) {
                     lastAmbientRefreshMs = now
-                    val est = stageWidgetStore.crowdAggregator.estimateStage(activeStageName).estimatedCount
-                    logV1.hllEstimate(activeStageName, est)
+                    val (est, _) = stageWidgetStore.windowedAggregator.estimateStage(activeStageName, now / 1000L)
+                    logV1.hllEstimate(activeStageName, est.estimatedCount)
                     persistAndRefreshWidget()
+                    notifyUi()
+                }
+            },
+            onFrameHandedOver = { frame ->
+                if (frame.type == FrameType.MSG && conversationStore.markSent(frame.msgId)) {
                     notifyUi()
                 }
             },
@@ -287,6 +318,7 @@ class LinkUpBleService : Service() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(autoStartPollRunnable)
+        mainHandler.removeCallbacks(expirySweepRunnable)
         stopBleTransport()
         gattClient?.shutdown()
         workerExecutor.shutdownNow()
@@ -296,12 +328,15 @@ class LinkUpBleService : Service() {
     fun addListener(listener: LinkUpUiListener) {
         listeners.addIfAbsent(listener)
         scheduleAutoStartCheck()
+        mainHandler.removeCallbacks(expirySweepRunnable)
+        mainHandler.postDelayed(expirySweepRunnable, EXPIRY_SWEEP_MS)
     }
 
     fun removeListener(listener: LinkUpUiListener) {
         listeners.remove(listener)
         if (listeners.isEmpty()) {
             mainHandler.removeCallbacks(autoStartPollRunnable)
+            mainHandler.removeCallbacks(expirySweepRunnable)
         }
     }
 
@@ -335,6 +370,7 @@ class LinkUpBleService : Service() {
         val srvOk = gattServer?.start() ?: false
         val cliOk = gattClient?.startScanning() ?: false
         isTransportRunning = srvOk || cliOk
+        syncForegroundScanAccounting()
         appendLog("BLE transport start: srv=$srvOk cli=$cliOk running=$isTransportRunning")
         notifyUi()
         return isTransportRunning
@@ -346,8 +382,19 @@ class LinkUpBleService : Service() {
         gattClient?.stopScanning()
         gattServer?.stop()
         isTransportRunning = false
+        syncForegroundScanAccounting()
         appendLog("BLE transport stopped")
         notifyUi()
+    }
+
+    /** CAL-1: Track active foreground/screen-on BLE scanning for the >=30 s window gate. */
+    fun setAppForeground(inForeground: Boolean) {
+        appInForeground = inForeground
+        syncForegroundScanAccounting()
+    }
+
+    private fun syncForegroundScanAccounting() {
+        stageWidgetStore.setForegroundScanning(appInForeground && isTransportRunning)
     }
 
     fun ownPairQrUri(): String =
@@ -363,18 +410,18 @@ class LinkUpBleService : Service() {
         return when (val res = QrPayloadCodec.parse(uri)) {
             is QrParseResult.Error -> {
                 appendLog("QR reject: ${res.message}")
-                "Error: ${res.message}"
+                "Error: ${ReleaseWording.INVALID_LINK_ERROR}"
             }
             is QrParseResult.Ok -> when (val p = res.payload) {
                 is QrPayload.FriendPair -> {
                     peerRegistry.pairFriend(p.userId, p.displayName)
                     appendLog("Paired friend: ${p.displayName} (${p.userId.toHex()})")
                     notifyUi()
-                    "Paired ${p.displayName} (${p.userId.shortHex()})"
+                    ReleaseWording.addedFriend(p.displayName)
                 }
                 is QrPayload.OrgKey -> {
                     val ok = orgKeyStore.addOrReplace(OrganizerKey(p.keyId, p.publicKey, p.label))
-                    val msg = if (ok) "Added organizer key #${p.keyId} (${p.label})" else "Key store full (max 8)"
+                    val msg = if (ok) "Added organizer key (${p.label})." else "Error: Organizer key list is full."
                     appendLog(msg)
                     notifyUi()
                     msg
@@ -404,10 +451,51 @@ class LinkUpBleService : Service() {
                 timestampMs = System.currentTimeMillis(),
                 isOutgoing = true,
                 peerUserId = dstUserId,
+                deliveryStatus = MessageDeliveryStatus.SENDING,
+                ttlSec = frame.ttlSec,
             )
         )
         notifyUi()
         return frame
+    }
+
+    /**
+     * MSG-STATUS (489508d2): Retries a not-delivered outgoing message with a fresh msg_id & TTL,
+     * resetting its bubble status cleanly back to "Sending...".
+     */
+    fun retryMessage(oldMsgId: Bytes8): LinkUpFrame? {
+        val existing = conversationStore.findByMsgId(oldMsgId) ?: return null
+        val peerId = existing.peerUserId ?: return null
+        if (!existing.isOutgoing) return null
+        val frame = relayEngine.originateMessage(dstUserId = peerId, text = existing.text, needsReceipt = true)
+        conversationStore.replaceForRetry(
+            oldMsgId = oldMsgId,
+            newMsgId = frame.msgId,
+            newTimestampMs = System.currentTimeMillis(),
+            newTtlSec = frame.ttlSec,
+        )
+        notifyUi()
+        return frame
+    }
+
+    /**
+     * LOW-3 (edc5db89): Remove paired friend identity and local pairing keys from this phone.
+     * Deletes local message history ONLY when [deleteMessages] is true.
+     * Keeps the §6.1 persisted dedup set intact so old messages never replay.
+     */
+    fun removeFriend(peerUserId: Bytes8, deleteMessages: Boolean): FriendRemovalResult {
+        val result = FriendDeletionCoordinator.removeFriend(
+            peerRegistry = peerRegistry,
+            conversationStore = conversationStore,
+            peerUserId = peerUserId,
+            deleteMessages = deleteMessages,
+        )
+        appendLog(
+            "Removed friend ${peerUserId.shortHex()} (existed=${result.friendRemoved}, " +
+                "deleteMessages=$deleteMessages, deletedMsgs=${result.deletedMessagesCount})",
+        )
+        notifyUi()
+        return result
     }
 
     /**
@@ -459,17 +547,17 @@ class LinkUpBleService : Service() {
         val cleaned = seed32Hex.trim().lowercase(Locale.US)
         val seed32 = runCatching { cleaned.hexToBytes() }.getOrNull()
         if (seed32 == null || seed32.size != 32) {
-            return "Error: enter a 64-char hex Ed25519 seed (32 bytes)."
+            return "Error: ${ReleaseWording.INVALID_ORGANIZER_KEY}"
         }
         val derivedPk = Ed25519Crypto.publicKeyFromSeed(seed32)
         val matched = orgKeyStore.all().firstOrNull { it.publicKey.contentEquals(derivedPk) }
-            ?: return "Error: seed does not match any trusted key in org_keys."
+            ?: return "Error: ${ReleaseWording.ORGANIZER_KEY_NOT_RECOGNIZED}"
         synchronized(messagesLock) {
             unlockedOrganizerSigningKey = matched.keyId to seed32
         }
         appendLog("Organizer compose unlocked for key #${matched.keyId} (${matched.label})")
         notifyUi()
-        return "Unlocked ${matched.label} (#${matched.keyId})"
+        return "Unlocked ${matched.label}"
     }
 
     fun lockOrganizerSigningKey() {
@@ -544,7 +632,10 @@ class LinkUpBleService : Service() {
         logV1.store.lineCount() to logV1.store.sizeBytes()
 
     fun crowdTotalEstimate(): TotalCrowdEstimate =
-        stageWidgetStore.crowdAggregator.estimateTotalUnique()
+        stageWidgetStore.windowedAggregator.estimateTotalUnique().first
+
+    fun crowdPeopleEstimate(): PeopleEstimate =
+        stageWidgetStore.windowedAggregator.estimateTotalUnique().second
 
     fun stageCardsSnapshot(): List<StageCardState> =
         stageWidgetStore.snapshot()
@@ -598,6 +689,16 @@ class LinkUpBleService : Service() {
     fun getSortedPairedFriends(): List<PairedFriendRecord> {
         val friends = peerRegistry.pairedFriendRecords()
         return ConversationSorter.sortPairedFriends(
+            friends = friends,
+            messages = conversationStore.snapshot(),
+            interactionSequenceByPeerId = conversationStore.interactionSequences(),
+        )
+    }
+
+    /** BUG bed618ec: Active conversations (>= 1 msg) separated from paired friends with no messages. */
+    fun getPartitionedConversations(): PartitionedConversationList {
+        val friends = peerRegistry.pairedFriendRecords()
+        return ConversationSorter.partitionConversationsAndFriends(
             friends = friends,
             messages = conversationStore.snapshot(),
             interactionSequenceByPeerId = conversationStore.interactionSequences(),
@@ -690,8 +791,8 @@ class LinkUpBleService : Service() {
 
     private fun startForegroundCompat() {
         val notification = Notification.Builder(this, CHANNEL_TRANSPORT)
-            .setContentTitle("LinkUp Offline BLE Active")
-            .setContentText("ID ${ownUserId.shortHex()} · 0 internet · 1-2 hop relay ready")
+            .setContentTitle(ReleaseWording.FGS_TITLE)
+            .setContentText(ReleaseWording.FGS_TEXT)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setOngoing(true)
             .build()
@@ -730,9 +831,9 @@ class LinkUpBleService : Service() {
         )
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val note = Notification.Builder(this, CHANNEL_ORGANIZER)
-            .setContentTitle("\u2713 Announcement ($label)")
-            .setContentText("$body · $hops hop(s) · 0 internet")
-            .setStyle(Notification.BigTextStyle().bigText("$body\nVerified Ed25519 · $hops hop(s) · 0 internet"))
+            .setContentTitle("\u2713 Announcement")
+            .setContentText("$body \u00B7 ${ReleaseWording.ANNOUNCEMENT_NOTIF_FOOTER}")
+            .setStyle(Notification.BigTextStyle().bigText("$body\n${ReleaseWording.ANNOUNCEMENT_NOTIF_FOOTER}"))
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
@@ -744,12 +845,12 @@ class LinkUpBleService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val transportChannel = NotificationChannel(
             CHANNEL_TRANSPORT,
-            "LinkUp BLE Transport",
+            ReleaseWording.FGS_CHANNEL_NAME,
             NotificationManager.IMPORTANCE_LOW,
         )
         val orgChannel = NotificationChannel(
             CHANNEL_ORGANIZER,
-            "Verified Organizer Alerts",
+            "Official Announcements",
             NotificationManager.IMPORTANCE_HIGH,
         )
         nm.createNotificationChannel(transportChannel)
@@ -775,6 +876,7 @@ class LinkUpBleService : Service() {
     companion object {
         private const val LOG_TAG = "LinkUpBle"
         private const val AUTO_START_POLL_MS = 1_500L
+        private const val EXPIRY_SWEEP_MS = 15_000L
         private const val CHANNEL_TRANSPORT = "linkup_ble_transport"
         private const val CHANNEL_ORGANIZER = "linkup_organizer_alerts"
         private const val NOTIFICATION_ID_FOREGROUND = 1001

@@ -14,7 +14,7 @@ object PoiMeetingStrings {
     const val CONFIRM_SEND = "Send message"
     const val CANCEL = "Cancel"
     const val NO_FRIENDS_TITLE = "No friends added yet"
-    const val NO_FRIENDS_DETAIL = "No friends added yet. Scan a friend's LinkUp code in Messages first."
+    const val NO_FRIENDS_DETAIL = "No friends added yet. Scan a friend's LinkUp code in Conversations first."
     const val CHOOSE_FRIEND_ERROR = "Choose a friend before sending."
     const val FRIEND_REMOVED_ERROR = "Selected friend is no longer in your friends list."
 }
@@ -80,7 +80,7 @@ class PoiMeetingDraftController(
         }
         val bytes = trimmedUtf8ByteCount
         if (bytes !in BleSpec.MSG_PAYLOAD_MIN..BleSpec.MSG_PAYLOAD_MAX) {
-            errorMessage = "Choose a shorter message (1 to ${BleSpec.MSG_PAYLOAD_MAX} characters)."
+            errorMessage = "Choose a shorter message."
             isConfirmationPresented = false
             return false
         }
@@ -117,7 +117,7 @@ class PoiMeetingDraftController(
         val text = trimmedMessage
         val bytes = text.toByteArray(Charsets.UTF_8).size
         if (bytes !in BleSpec.MSG_PAYLOAD_MIN..BleSpec.MSG_PAYLOAD_MAX) {
-            errorMessage = "Choose a shorter message (1 to ${BleSpec.MSG_PAYLOAD_MAX} characters)."
+            errorMessage = "Choose a shorter message."
             didSendSuccessfully = false
             return false
         }

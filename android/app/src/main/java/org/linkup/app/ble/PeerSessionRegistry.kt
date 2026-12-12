@@ -35,6 +35,7 @@ data class PeerSnapshot(
 
 class PeerSessionRegistry(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val friendStore: PairedFriendStore? = null,
 ) {
     private class PeerRecord(
         val userId: Bytes8,
@@ -58,7 +59,16 @@ class PeerSessionRegistry(
     private val peers = LinkedHashMap<Bytes8, PeerRecord>()
     private val pairedFriends = LinkedHashMap<Bytes8, String>()
     private val pairedAtMsByUser = HashMap<Bytes8, Long>()
+    private val pairedKeysByUser = HashMap<Bytes8, ByteArray>()
     private val blockedPeers = HashSet<Bytes8>()
+
+    init {
+        friendStore?.all()?.forEach { rec ->
+            pairedFriends[rec.userId] = rec.displayName
+            pairedAtMsByUser[rec.userId] = rec.pairedAtMs
+            rec.pairingKeyBytes?.let { pairedKeysByUser[rec.userId] = it.copyOf() }
+        }
+    }
 
     @Synchronized
     fun userIdForAddress(address: String): Bytes8? = addressToUserId[address]
@@ -152,12 +162,35 @@ class PeerSessionRegistry(
     fun blockedPeerIds(): Set<Bytes8> = HashSet(blockedPeers)
 
     @Synchronized
-    fun pairFriend(userId: Bytes8, displayName: String) {
-        if (!pairedAtMsByUser.containsKey(userId)) {
-            pairedAtMsByUser[userId] = clockMs()
-        }
+    fun pairFriend(userId: Bytes8, displayName: String, pairingKeyBytes: ByteArray? = null) {
+        val pairedAt = pairedAtMsByUser.getOrPut(userId) { clockMs() }
         pairedFriends[userId] = displayName
+        if (pairingKeyBytes != null) {
+            pairedKeysByUser[userId] = pairingKeyBytes.copyOf()
+        }
+        friendStore?.upsert(userId, displayName, pairedAt, pairedKeysByUser[userId])
     }
+
+    /**
+     * LOW-3 (edc5db89): Remove [userId] from paired friends and wipe associated local
+     * pairing keys (in-memory + persisted [PairedFriendStore]).
+     * Leaves live BLE scan [peers] intact (so nearby peer renders as non-paired) and
+     * leaves message history / §6.1 dedup set untouched.
+     */
+    @Synchronized
+    fun removeFriend(userId: Bytes8): Boolean {
+        val existed = pairedFriends.remove(userId) != null
+        pairedAtMsByUser.remove(userId)
+        pairedKeysByUser.remove(userId)?.fill(0)
+        val removedFromStore = friendStore?.remove(userId) ?: false
+        return existed || removedFromStore
+    }
+
+    @Synchronized
+    fun isPaired(userId: Bytes8): Boolean = pairedFriends.containsKey(userId)
+
+    @Synchronized
+    fun pairingKeyFor(userId: Bytes8): ByteArray? = pairedKeysByUser[userId]?.copyOf()
 
     @Synchronized
     fun pairedFriends(): Map<Bytes8, String> = LinkedHashMap(pairedFriends)

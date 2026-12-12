@@ -208,4 +208,40 @@ class DeleteConversationTest {
         assertTrue(ConversationHistoryStore(file).snapshot().isEmpty())
         assertEquals(setOf(alice, bob), registry.pairedFriends().keys)
     }
+
+    @Test
+    fun afterDeleteConversationFriendLeavesConversationRowsButStaysInPairedFriends() {
+        val file = File(tmpDir.root, "messages/history_partition_v1.dat")
+        val alice = id("a1a1a1a1a1a1a1a1")
+        val bob = id("b2b2b2b2b2b2b2b2")
+        val friends = listOf(
+            org.linkup.app.ble.PairedFriendRecord(alice, "Alice", pairedAtMs = 100L),
+            org.linkup.app.ble.PairedFriendRecord(bob, "Bob", pairedAtMs = 200L),
+        )
+        val store = ConversationHistoryStore(file)
+        store.addMessage(DeliveredMessageItem(id("1000000000000001"), "hi alice", "me -> Alice", 1_000L, true, peerUserId = alice))
+        store.addMessage(DeliveredMessageItem(id("2000000000000001"), "hi bob", "me -> Bob", 2_000L, true, peerUserId = bob))
+
+        val before = org.linkup.app.ble.ConversationSorter.partitionConversationsAndFriends(friends, store.snapshot())
+        assertEquals(listOf(bob, alice), before.conversationRows.map { it.userId })
+        assertTrue(before.friendsWithoutMessages.isEmpty())
+
+        // Delete Bob's conversation -> Bob disappears from conversationRows, remains in friendsWithoutMessages
+        store.deleteConversation(bob)
+        val afterBobDelete = org.linkup.app.ble.ConversationSorter.partitionConversationsAndFriends(friends, store.snapshot())
+        assertEquals(listOf(alice), afterBobDelete.conversationRows.map { it.userId })
+        assertEquals(listOf(bob), afterBobDelete.friendsWithoutMessages.map { it.userId })
+
+        // Delete Alice's conversation -> conversationRows empty ("No conversations yet"), both still paired friends
+        store.deleteConversation(alice)
+        val afterAllDelete = org.linkup.app.ble.ConversationSorter.partitionConversationsAndFriends(friends, store.snapshot())
+        assertTrue(afterAllDelete.conversationRows.isEmpty())
+        assertEquals(listOf(bob, alice), afterAllDelete.friendsWithoutMessages.map { it.userId })
+
+        // New message to Bob puts Bob back into conversationRows
+        store.addMessage(DeliveredMessageItem(id("2000000000000002"), "back again", "me -> Bob", 3_000L, true, peerUserId = bob))
+        val afterNewMsg = org.linkup.app.ble.ConversationSorter.partitionConversationsAndFriends(friends, store.snapshot())
+        assertEquals(listOf(bob), afterNewMsg.conversationRows.map { it.userId })
+        assertEquals(listOf(alice), afterNewMsg.friendsWithoutMessages.map { it.userId })
+    }
 }

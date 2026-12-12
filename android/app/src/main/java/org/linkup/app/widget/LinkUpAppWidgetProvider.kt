@@ -7,6 +7,7 @@ import android.content.Context
 import android.widget.RemoteViews
 import org.json.JSONObject
 import org.linkup.app.R
+import org.linkup.app.ui.ReleaseWording
 
 /**
  * Offline Android Home Screen Attendee Widget (TEST_MATRIX F5-01..F5-04, F3-05).
@@ -56,10 +57,10 @@ class LinkUpAppWidgetProvider : AppWidgetProvider() {
                     val s = stages.getJSONObject(i)
                     val name = s.optString("stage", "Stage")
                     val act = s.optString("act", "-")
-                    val q = if (s.has("queue_min")) "${s.optInt("queue_min")}m q" else ""
-                    val orgCrowd = if (s.has("crowd")) "Org:${s.optInt("crowd")}/4" else ""
-                    val hll = if (s.has("hll_count")) "HLL:${s.optInt("hll_count")}" else "HLL:0"
-                    val meta = listOf(q, orgCrowd, hll).filter { it.isNotEmpty() }.joinToString(" · ")
+                    val q = if (s.has("queue_min")) ReleaseWording.queueWait(s.optInt("queue_min")) else ""
+                    val orgCrowd = if (s.has("crowd")) ReleaseWording.crowdLabel(s.optInt("crowd")) else ""
+                    val people = s.optString("people_range", "").ifBlank { "\u2014" }
+                    val meta = listOf(q, orgCrowd, people).filter { it.isNotEmpty() }.joinToString(" \u00B7 ")
                     lines.add("$name: $act ($meta)")
                 }
                 lines.joinToString("\n")

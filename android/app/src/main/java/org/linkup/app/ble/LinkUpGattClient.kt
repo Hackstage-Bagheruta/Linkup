@@ -42,6 +42,7 @@ class LinkUpGattClient(
     private val peerRegistry: PeerSessionRegistry,
     private val onPeerUpdated: () -> Unit,
     private val onAmbientBleSeen: (address: String, rssi: Int) -> Unit = { _, _ -> },
+    private val onFrameHandedOver: ((org.linkup.app.protocol.LinkUpFrame) -> Unit)? = null,
     private val logV1: LogV1Logger? = null,
     private val onLog: (String) -> Unit,
 ) {
@@ -418,6 +419,7 @@ class LinkUpGattClient(
                         // §6.2: Add P to sent_to ONLY when write response for LAST chunk arrives.
                         retryPolicy.recordSuccess(peer, device.address)
                         relayEngine.markSentTo(frame.msgId, peer)
+                        onFrameHandedOver?.invoke(frame.frame)
                         logV1?.txDone(frame.frame, peer)
                         onLog("TX sent ${frame.frame.type} msg=${frame.msgId.shortHex()} -> ${peer.shortHex()} (${currentChunks.size} chunks, W=$usableWriteSize)")
                         currentFrame = null
