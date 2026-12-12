@@ -264,14 +264,23 @@ final class NetLocVectorTests: XCTestCase {
         XCTAssertNil(a.lastNetCoordsPutAt[idB])
     }
 
-    func testClientIsOffByDefault() {
-        XCTAssertFalse(NetLoc.netLocEnabled)
+    /// UPLINK-IOS: the transport is opt-in, not compiled off. It still sends nothing by default: the user
+    /// privacy switch (RADAR-3 §3) is OFF, and a build without a host is inert even after opting in.
+    func testClientIsOptInAndOffByDefault() {
+        let host = "https://cloud.invalid"
         XCTAssertFalse(NetLocClient(baseURLString: "").isEnabled)
-        XCTAssertFalse(NetLocClient(baseURLString: "http://127.0.0.1:8787", enabled: false).isEnabled)
-        XCTAssertFalse(NetLocClient(baseURLString: nil, enabled: true).isEnabled)
-        XCTAssertTrue(NetLocClient(baseURLString: "http://127.0.0.1:8787", enabled: true).isEnabled)
+        XCTAssertFalse(NetLocClient(baseURLString: host).isEnabled, "the privacy switch is off by default")
+        XCTAssertFalse(NetLocClient(baseURLString: host, optedIn: false).isEnabled)
+        XCTAssertFalse(NetLocClient(baseURLString: nil, optedIn: true).isEnabled, "no host = inert")
+        XCTAssertTrue(NetLocClient(baseURLString: host, optedIn: true).isEnabled)
+        // Debug-only loopback over http, for the local reference server in `server/`.
+        XCTAssertTrue(NetLocClient(baseURLString: "http://127.0.0.1:8787", optedIn: true).isEnabled)
+        XCTAssertEqual(NetLocClient.baseURLInfoKey, "LinkUpNetLocBaseURL")
+        // The host lives in ios/project.yml (LINKUP_CLOUD_BASE_URL → this key), never in Swift; here we only
+        // prove that the app bundle carries a usable value (see CloudBackendTests for the full resolution).
         let configured = Bundle(for: AppState.self).object(forInfoDictionaryKey: NetLocClient.baseURLInfoKey) as? String
-        XCTAssertEqual(configured, "", "no NET-LOC host is configured in the build")
+        XCTAssertNotNil(CloudBackend.baseURL(infoValue: configured), "the build must configure a backend")
+        XCTAssertEqual(CloudBackend.baseURL(infoValue: configured)?.scheme, "https")
     }
 
     func testEpochGraceTwoBlobsDoNotPingPong() throws {

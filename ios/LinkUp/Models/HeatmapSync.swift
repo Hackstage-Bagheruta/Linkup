@@ -1,13 +1,17 @@
 import CryptoKit
 import Foundation
 
-// HEAT-2 (1212a965): POST /crowd and GET /heatmap (docs/spec/HEAT.md §3, §6), interface only. Same rule as
-// LOW-6 sync: no provider, URL or secret in the repo until the human lead picks hosting (HEAT.md §8.1), so
-// the app ships with sync off and only the mock exists.
+// HEAT-2 (1212a965): POST /crowd and GET /heatmap (docs/spec/HEAT.md §3, §6). UPLINK-IOS: the server is the
+// LinkUp cloud backend (`CloudBackend`, host set once in ios/project.yml) and the transport is opt-in — the app
+// only talks to it after the user turns "Share crowd data" on (HEAT.md §8.2, OFF by default).
 
 public enum HeatmapSyncSettings {
-    /// Off: no POST /crowd and no GET /heatmap. The heatmap arrives over BLE only.
-    public static let isEnabled = false
+    /// Consent gate for `POST /crowd` and `GET /heatmap` (HEAT.md §2 rule 1, §8.2): the user's "Share crowd
+    /// data" switch. OFF by default; `isConfigured` is false on a build without a crowd server. Until both hold,
+    /// nothing is uploaded and no snapshot is downloaded — the heatmap arrives over BLE only (HEAT.md §5).
+    public static func isEnabled(shareCrowdData: Bool, isConfigured: Bool) -> Bool {
+        CloudBackend.crowdSyncEnabled(shareCrowdData: shareCrowdData, isConfigured: isConfigured)
+    }
 }
 
 /// `POST /crowd` body (§3.1). Never carries a username, user_id, coordinates or BLE addresses.

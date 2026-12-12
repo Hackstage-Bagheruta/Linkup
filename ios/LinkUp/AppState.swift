@@ -296,6 +296,9 @@ final class AppState: ObservableObject {
                 sendRadar3Stops()
                 sendRadar3NetStops()
             }
+            // UPLINK-IOS: this switch is also the NET-LOC opt-in (§NET), applied after the one last FLAG_STOP
+            // PUT so that opting out leaves no mailbox with our coordinates. OFF = no PUT and no GET at all.
+            netLocClient.setOptedIn(shareLocationNearby)
             if !oldValue && shareLocationNearby { radar3Tick() }
             refreshRadar3BackgroundLocation()
         }
@@ -390,10 +393,10 @@ final class AppState: ObservableObject {
     private(set) var radar3NetDrop = 0
     /// NET-LOC: friends currently drawn from a mailbox fix → its age in seconds ("via internet · N s").
     @Published private(set) var radar3NetAgeSec: [Data: UInt32] = [:]
-    /// NET-LOC transport; OFF unless `NetLoc.netLocEnabled` and `LinkUpNetLocBaseURL` is set (both off by default).
-    private let netLocClient = NetLocClient(
-        baseURLString: Bundle.main.object(forInfoDictionaryKey: NetLocClient.baseURLInfoKey) as? String
-    )
+    /// NET-LOC transport (docs/spec/RADAR-3.md §NET). Opt-in, never on by itself: inert until the user turns
+    /// "Share my position with friends nearby" on (§3, OFF by default) *and* the build configures a base URL.
+    /// The host comes from `CloudBackend` (`LinkUpNetLocBaseURL`, set once in ios/project.yml); no host here.
+    private let netLocClient: NetLocClient
     /// #4569: why no LOC was sent (cumulative friend-ticks per reason; never coordinates).
     private(set) var radar3SkipCounts: [String: Int] = [:]
     static let relayStatsIntervalSec: TimeInterval = 60
@@ -434,7 +437,8 @@ final class AppState: ObservableObject {
     /// Fixed Nibiru zones (fixtures/map/heat_zones.json), nil if the resource is missing.
     let heatZones: HeatZonesDocument?
     private var heatmapStore = HeatmapClientStore()
-    /// POST /crowd + GET /heatmap. nil in the app until hosting exists (HeatmapSyncSettings.isEnabled).
+    /// POST /crowd + GET /heatmap (`HeatmapSyncClient`) when the build has a crowd server; nil otherwise.
+    /// Whether it may actually be used is a separate, runtime consent gate (`heatmapSyncAllowed`).
     private let heatmapSync: HeatmapSyncService?
     private var lastCrowdUplinkAt: UInt64?
     private var lastHeatmapFetchAt: UInt64?
@@ -523,10 +527,22 @@ final class AppState: ObservableObject {
         self.notificationStepDone = userDefaults.bool(forKey: DefaultsKey.notificationStepDone)
         self.hideMessagePreviews = userDefaults.bool(forKey: DefaultsKey.hideMessagePreviews)
         self.shareCrowdData = userDefaults.bool(forKey: DefaultsKey.shareCrowdData)
-        self.shareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
+        let storedShareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
+        self.shareLocationNearby = storedShareLocationNearby
+        // UPLINK-IOS: the host comes from the build (`LinkUpNetLocBaseURL` ← `LINKUP_CLOUD_BASE_URL`), the
+        // opt-in from the switch above. Both must hold, and the switch is OFF by default.
+        self.netLocClient = NetLocClient(
+            baseURLString: Bundle.main.object(forInfoDictionaryKey: CloudBackend.baseURLInfoKey) as? String,
+            optedIn: storedShareLocationNearby
+        )
         self.showsHeatmapLayer = userDefaults.object(forKey: DefaultsKey.showsHeatmapLayer) as? Bool ?? true
         self.heatZones = heatZones ?? HeatZonesDocument.loadBundled()
+        // UPLINK-IOS: a real crowd transport as soon as the build has a host. Consent is checked per round by
+        // `heatmapSyncAllowed`, so having the object is not permission to use it. Tests inject their own mock
+        // and never get a real URLSession.
+        let cloudBaseURL: URL? = underTests ? nil : CloudBackend.baseURL()
         self.heatmapSync = heatmapSyncService
+            ?? cloudBaseURL.map { HeatmapSyncClient(baseURL: $0) as HeatmapSyncService }
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
         let showOnboarding = UsernameOnboardingPolicy.shouldShowOnboarding(
@@ -1941,10 +1957,18 @@ final class AppState: ObservableObject {
 
     // MARK: - HEAT-2 Crowd Heatmap (docs/spec/HEAT.md)
 
-    /// 2 s tick: organizer stage levels, the map rows, then (only with a sync service) uplink / GET.
+    /// UPLINK-IOS consent gate: a crowd server is configured **and** the user turned "Share crowd data" on
+    /// (HEAT.md §2 rule 1, §8.2). OFF by default, so no `POST /crowd` and no `GET /heatmap` until then.
+    private var heatmapSyncAllowed: Bool {
+        HeatmapSyncSettings.isEnabled(shareCrowdData: shareCrowdData, isConfigured: heatmapSync != nil)
+    }
+
+    /// 2 s tick: organizer stage levels, the map rows, then (only with a consenting user and a sync service)
+    /// uplink / GET. No crowd-server traffic while the app is in the background: LinkUp keeps running there for
+    /// BLE and location, but online uploads are foreground-only (`RADAR-3.md` §NET.4 rule 5, `HEAT.md` §1).
     func refreshHeatmap(now: Date = Date()) {
         updateHeatmapLayer(nowSec: UInt64(now.timeIntervalSince1970))
-        guard heatmapSync != nil, !heatmapSyncInFlight else { return }
+        guard heatmapSyncAllowed, appIsActive, !heatmapSyncInFlight else { return }
         heatmapSyncInFlight = true
         Task { @MainActor [weak self] in
             await self?.runHeatmapSync(now: now)
@@ -1983,8 +2007,9 @@ final class AppState: ObservableObject {
 
     /// One sync round: POST /crowd when the plan allows, GET /heatmap every re-emit period (90 s). A newer
     /// verified GET frame is also queued for BLE unchanged (hop 0, same signature), HEAT.md §6.
+    /// Both requests sit behind the opt-in gate: opted out (the default) → no network call at all.
     func runHeatmapSync(now: Date) async {
-        guard let heatmapSync else { return }
+        guard let heatmapSync, heatmapSyncAllowed else { return }
         let t = UInt64(now.timeIntervalSince1970)
         if case let .success(plan) = crowdUplinkPlan(now: now),
            let uplink = try? CrowdUplink.signed(plan, key: anonymousReportKeyStore.loadOrCreate()) {
