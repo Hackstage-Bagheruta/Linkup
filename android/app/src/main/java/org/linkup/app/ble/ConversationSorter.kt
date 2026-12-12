@@ -9,7 +9,38 @@ import org.linkup.app.protocol.Bytes8
  * 2. Monotonic `interactionSequenceByPeerId` descending (tie-breaks same-millisecond messages).
  * 3. `pairedAtMs` descending, then `displayName` ascending (case-insensitive), then `userId.toHex()` ascending.
  */
+data class PartitionedConversationList(
+    val conversationRows: List<PairedFriendRecord>,
+    val friendsWithoutMessages: List<PairedFriendRecord>,
+)
+
 object ConversationSorter {
+
+    /**
+     * BUG bed618ec: Splits paired friends into:
+     * - [PartitionedConversationList.conversationRows]: ONLY friends with >= 1 message (sorted by latest interaction).
+     * - [PartitionedConversationList.friendsWithoutMessages]: remaining paired friends (shown under "Friends").
+     */
+    fun partitionConversationsAndFriends(
+        friends: List<PairedFriendRecord>,
+        messages: List<DeliveredMessageItem>,
+        interactionSequenceByPeerId: Map<Bytes8, Long> = emptyMap(),
+    ): PartitionedConversationList {
+        val sorted = sortPairedFriends(friends, messages, interactionSequenceByPeerId)
+        val withMsgs = ArrayList<PairedFriendRecord>()
+        val withoutMsgs = ArrayList<PairedFriendRecord>()
+        for (friend in sorted) {
+            if (messagesForPeer(friend.userId, friend.displayName, messages).isNotEmpty()) {
+                withMsgs.add(friend)
+            } else {
+                withoutMsgs.add(friend)
+            }
+        }
+        return PartitionedConversationList(
+            conversationRows = withMsgs,
+            friendsWithoutMessages = withoutMsgs,
+        )
+    }
 
     fun sortPairedFriends(
         friends: List<PairedFriendRecord>,

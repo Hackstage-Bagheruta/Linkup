@@ -1,5 +1,6 @@
 package org.linkup.app.ble
 
+import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
 import java.io.File
 import java.util.Base64
@@ -14,6 +15,7 @@ import java.util.Base64
  */
 class ConversationHistoryStore(
     private val file: File? = null,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private val messages = ArrayList<DeliveredMessageItem>()
     private val lastInteractionSequence = HashMap<Bytes8, Long>()
@@ -34,12 +36,84 @@ class ConversationHistoryStore(
     }
 
     @Synchronized
-    fun markDelivered(ackedMsgId: Bytes8, trace: String): Boolean {
-        val target = messages.firstOrNull { it.msgId == ackedMsgId } ?: return false
-        target.deliveredTrace = trace
+    fun markSent(msgId: Bytes8): Boolean {
+        val target = messages.firstOrNull { it.msgId == msgId && it.isOutgoing } ?: return false
+        val next = MessageStatusMachine.onHandedOver(target.deliveryStatus)
+        if (next == target.deliveryStatus) return false
+        target.deliveryStatus = next
         persistToDisk()
         return true
     }
+
+    @Synchronized
+    fun markDelivered(ackedMsgId: Bytes8, trace: String): Boolean {
+        val target = messages.firstOrNull { it.msgId == ackedMsgId } ?: return false
+        val wasDelivered = target.deliveryStatus == MessageDeliveryStatus.DELIVERED
+        target.deliveryStatus = MessageStatusMachine.onDelivered(target.deliveryStatus)
+        if (target.deliveredTrace.isNullOrBlank() && trace.isNotBlank()) {
+            target.deliveredTrace = trace
+        }
+        val changed = !wasDelivered || target.deliveredTrace == trace
+        if (changed) {
+            persistToDisk()
+        }
+        return !wasDelivered
+    }
+
+    /**
+     * Evaluates TTL expiration for all outgoing non-delivered messages at [nowMs] and
+     * persists any transitions to [MessageDeliveryStatus.NOT_DELIVERED].
+     */
+    @Synchronized
+    fun expireStaleOutgoing(nowMs: Long = clockMs()): Int {
+        var expired = 0
+        for (m in messages) {
+            if (!m.isOutgoing) continue
+            val eff = MessageStatusMachine.effectiveStatus(m.deliveryStatus, m.timestampMs, m.ttlSec, nowMs)
+            if (eff != m.deliveryStatus) {
+                m.deliveryStatus = eff
+                expired += 1
+            }
+        }
+        if (expired > 0) {
+            persistToDisk()
+        }
+        return expired
+    }
+
+    /**
+     * Replaces an expired/not-delivered outgoing message with a freshly originated retry frame
+     * (new [newMsgId], fresh [newTimestampMs] and [newTtlSec], state reset to SENDING).
+     */
+    @Synchronized
+    fun replaceForRetry(
+        oldMsgId: Bytes8,
+        newMsgId: Bytes8,
+        newTimestampMs: Long,
+        newTtlSec: Int = BleSpec.DEFAULT_MSG_TTL_SEC,
+    ): DeliveredMessageItem? {
+        val idx = messages.indexOfFirst { it.msgId == oldMsgId && it.isOutgoing }
+        if (idx < 0) return null
+        val old = messages[idx]
+        val updated = old.copy(
+            msgId = newMsgId,
+            timestampMs = newTimestampMs,
+            deliveredTrace = null,
+            deliveryStatus = MessageDeliveryStatus.SENDING,
+            ttlSec = newTtlSec,
+        )
+        messages[idx] = updated
+        updated.peerUserId?.let { peerId ->
+            nextInteractionSequence += 1L
+            lastInteractionSequence[peerId] = nextInteractionSequence
+        }
+        persistToDisk()
+        return updated.copy()
+    }
+
+    @Synchronized
+    fun findByMsgId(msgId: Bytes8): DeliveredMessageItem? =
+        messages.firstOrNull { it.msgId == msgId }?.copy()
 
     /**
      * Deletes all local messages for [peerUserId] (both in-memory and on disk) and clears
@@ -79,14 +153,24 @@ class ConversationHistoryStore(
     }
 
     @Synchronized
-    fun snapshot(): List<DeliveredMessageItem> = messages.map { it.copy() }
+    fun snapshot(): List<DeliveredMessageItem> {
+        val now = clockMs()
+        return messages.map { m ->
+            if (!m.isOutgoing) {
+                m.copy()
+            } else {
+                val eff = MessageStatusMachine.effectiveStatus(m.deliveryStatus, m.timestampMs, m.ttlSec, now)
+                m.copy(deliveryStatus = eff)
+            }
+        }
+    }
 
     @Synchronized
     fun interactionSequences(): Map<Bytes8, Long> = HashMap(lastInteractionSequence)
 
     @Synchronized
     fun messagesForPeer(peerUserId: Bytes8, friendName: String): List<DeliveredMessageItem> =
-        ConversationSorter.messagesForPeer(peerUserId, friendName, messages.map { it.copy() })
+        ConversationSorter.messagesForPeer(peerUserId, friendName, snapshot())
 
     private fun loadFromDisk() {
         val f = file ?: return
@@ -110,6 +194,14 @@ class ConversationHistoryStore(
                 } else {
                     runCatching { String(dec.decode(parts[6]), Charsets.UTF_8) }.getOrNull()
                 }
+                val parsedStatus = parts.getOrNull(7)?.let { MessageDeliveryStatus.fromWireCode(it) }
+                    ?: if (deliveredTrace != null) MessageDeliveryStatus.DELIVERED else MessageDeliveryStatus.SENDING
+                val ttlSec = parts.getOrNull(8)?.toIntOrNull()?.takeIf { it > 0 } ?: BleSpec.DEFAULT_MSG_TTL_SEC
+                val effectiveStatus = if (isOutgoing) {
+                    MessageStatusMachine.effectiveStatus(parsedStatus, tsMs, ttlSec, clockMs())
+                } else {
+                    parsedStatus
+                }
                 messages.add(
                     DeliveredMessageItem(
                         msgId = msgId,
@@ -119,6 +211,8 @@ class ConversationHistoryStore(
                         isOutgoing = isOutgoing,
                         deliveredTrace = deliveredTrace,
                         peerUserId = peerId,
+                        deliveryStatus = effectiveStatus,
+                        ttlSec = ttlSec,
                     ),
                 )
                 if (peerId != null) {
@@ -148,7 +242,9 @@ class ConversationHistoryStore(
                     .append(if (m.isOutgoing) '1' else '0').append('|')
                     .append(enc.encodeToString(m.hopTraceDisplay.toByteArray(Charsets.UTF_8))).append('|')
                     .append(enc.encodeToString(m.text.toByteArray(Charsets.UTF_8))).append('|')
-                    .append(m.deliveredTrace?.let { enc.encodeToString(it.toByteArray(Charsets.UTF_8)) } ?: "")
+                    .append(m.deliveredTrace?.let { enc.encodeToString(it.toByteArray(Charsets.UTF_8)) } ?: "").append('|')
+                    .append(m.deliveryStatus.wireCode).append('|')
+                    .append(m.ttlSec)
                     .append('\n')
             }
             val tmp = File(f.parentFile, "${f.name}.tmp")

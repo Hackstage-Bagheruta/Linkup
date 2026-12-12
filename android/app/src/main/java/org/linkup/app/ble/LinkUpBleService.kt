@@ -20,11 +20,13 @@ import android.os.Looper
 import android.util.Log
 import org.linkup.app.MainActivity
 import org.linkup.app.protocol.BcastKind
+import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.DropReason
 import org.linkup.app.protocol.Ed25519Crypto
 import org.linkup.app.protocol.FileSeenSetStore
 import org.linkup.app.protocol.FrameCodec
+import org.linkup.app.protocol.FrameType
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
 import org.linkup.app.protocol.OrgKeyStore
@@ -56,6 +58,12 @@ data class DeliveredMessageItem(
     val isOutgoing: Boolean,
     var deliveredTrace: String? = null,
     val peerUserId: Bytes8? = null,
+    var deliveryStatus: MessageDeliveryStatus = if (deliveredTrace != null) {
+        MessageDeliveryStatus.DELIVERED
+    } else {
+        MessageDeliveryStatus.SENDING
+    },
+    val ttlSec: Int = BleSpec.DEFAULT_MSG_TTL_SEC,
 )
 
 data class DeliveredBroadcastItem(
@@ -132,6 +140,16 @@ class LinkUpBleService : Service() {
         }
     }
 
+    private val expirySweepRunnable = object : Runnable {
+        override fun run() {
+            if (listeners.isEmpty()) return
+            if (conversationStore.expireStaleOutgoing() > 0) {
+                notifyUi()
+            }
+            mainHandler.postDelayed(this, EXPIRY_SWEEP_MS)
+        }
+    }
+
     private val messagesLock = Any()
     private var conversationStore: ConversationHistoryStore = ConversationHistoryStore(null)
     private val deliveredBroadcasts = ArrayList<DeliveredBroadcastItem>()
@@ -146,7 +164,9 @@ class LinkUpBleService : Service() {
         identityStore = LocalIdentityStore(this)
         ownUserId = identityStore.getOrCreateUserId()
         orgKeyStore = loadPreloadedOrgKeys()
-        peerRegistry = PeerSessionRegistry()
+        peerRegistry = PeerSessionRegistry(
+            friendStore = PairedFriendStore(File(filesDir, "friends/paired_v1.dat")),
+        )
         stageWidgetStore = StageWidgetStore(StageCrowdAggregator())
         logV1 = LogV1Logger(
             ownUserId = ownUserId,
@@ -185,6 +205,7 @@ class LinkUpBleService : Service() {
                     conversationStore.markDelivered(ackedMsgId, trace)
                     logV1.receiptRx(receiptFrame, ackedMsgId, queuePruned, currentRxPeerId)
                     appendLog("RX RECEIPT for msg=${ackedMsgId.shortHex()} (pruned=$queuePruned) via [$trace]")
+                    notifyUi()
                 }
 
                 override fun onBroadcastVerifyResult(frame: LinkUpFrame, ok: Boolean, keyId: Int, reason: DropReason?) {
@@ -259,6 +280,11 @@ class LinkUpBleService : Service() {
                     notifyUi()
                 }
             },
+            onFrameHandedOver = { frame ->
+                if (frame.type == FrameType.MSG && conversationStore.markSent(frame.msgId)) {
+                    notifyUi()
+                }
+            },
             logV1 = logV1,
             onLog = { appendLog(it) },
         )
@@ -287,6 +313,7 @@ class LinkUpBleService : Service() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(autoStartPollRunnable)
+        mainHandler.removeCallbacks(expirySweepRunnable)
         stopBleTransport()
         gattClient?.shutdown()
         workerExecutor.shutdownNow()
@@ -296,12 +323,15 @@ class LinkUpBleService : Service() {
     fun addListener(listener: LinkUpUiListener) {
         listeners.addIfAbsent(listener)
         scheduleAutoStartCheck()
+        mainHandler.removeCallbacks(expirySweepRunnable)
+        mainHandler.postDelayed(expirySweepRunnable, EXPIRY_SWEEP_MS)
     }
 
     fun removeListener(listener: LinkUpUiListener) {
         listeners.remove(listener)
         if (listeners.isEmpty()) {
             mainHandler.removeCallbacks(autoStartPollRunnable)
+            mainHandler.removeCallbacks(expirySweepRunnable)
         }
     }
 
@@ -404,10 +434,51 @@ class LinkUpBleService : Service() {
                 timestampMs = System.currentTimeMillis(),
                 isOutgoing = true,
                 peerUserId = dstUserId,
+                deliveryStatus = MessageDeliveryStatus.SENDING,
+                ttlSec = frame.ttlSec,
             )
         )
         notifyUi()
         return frame
+    }
+
+    /**
+     * MSG-STATUS (489508d2): Retries a not-delivered outgoing message with a fresh msg_id & TTL,
+     * resetting its bubble status cleanly back to "Sending...".
+     */
+    fun retryMessage(oldMsgId: Bytes8): LinkUpFrame? {
+        val existing = conversationStore.findByMsgId(oldMsgId) ?: return null
+        val peerId = existing.peerUserId ?: return null
+        if (!existing.isOutgoing) return null
+        val frame = relayEngine.originateMessage(dstUserId = peerId, text = existing.text, needsReceipt = true)
+        conversationStore.replaceForRetry(
+            oldMsgId = oldMsgId,
+            newMsgId = frame.msgId,
+            newTimestampMs = System.currentTimeMillis(),
+            newTtlSec = frame.ttlSec,
+        )
+        notifyUi()
+        return frame
+    }
+
+    /**
+     * LOW-3 (edc5db89): Remove paired friend identity and local pairing keys from this phone.
+     * Deletes local message history ONLY when [deleteMessages] is true.
+     * Keeps the §6.1 persisted dedup set intact so old messages never replay.
+     */
+    fun removeFriend(peerUserId: Bytes8, deleteMessages: Boolean): FriendRemovalResult {
+        val result = FriendDeletionCoordinator.removeFriend(
+            peerRegistry = peerRegistry,
+            conversationStore = conversationStore,
+            peerUserId = peerUserId,
+            deleteMessages = deleteMessages,
+        )
+        appendLog(
+            "Removed friend ${peerUserId.shortHex()} (existed=${result.friendRemoved}, " +
+                "deleteMessages=$deleteMessages, deletedMsgs=${result.deletedMessagesCount})",
+        )
+        notifyUi()
+        return result
     }
 
     /**
@@ -604,6 +675,16 @@ class LinkUpBleService : Service() {
         )
     }
 
+    /** BUG bed618ec: Active conversations (>= 1 msg) separated from paired friends with no messages. */
+    fun getPartitionedConversations(): PartitionedConversationList {
+        val friends = peerRegistry.pairedFriendRecords()
+        return ConversationSorter.partitionConversationsAndFriends(
+            friends = friends,
+            messages = conversationStore.snapshot(),
+            interactionSequenceByPeerId = conversationStore.interactionSequences(),
+        )
+    }
+
     fun getMessagesForPeer(peerUserId: Bytes8, friendName: String): List<DeliveredMessageItem> =
         conversationStore.messagesForPeer(peerUserId, friendName)
 
@@ -775,6 +856,7 @@ class LinkUpBleService : Service() {
     companion object {
         private const val LOG_TAG = "LinkUpBle"
         private const val AUTO_START_POLL_MS = 1_500L
+        private const val EXPIRY_SWEEP_MS = 15_000L
         private const val CHANNEL_TRANSPORT = "linkup_ble_transport"
         private const val CHANNEL_ORGANIZER = "linkup_organizer_alerts"
         private const val NOTIFICATION_ID_FOREGROUND = 1001
