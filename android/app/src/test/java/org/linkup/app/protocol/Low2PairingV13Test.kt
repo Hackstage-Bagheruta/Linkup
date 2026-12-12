@@ -389,6 +389,25 @@ class Low2PairingV13Test {
         assertEquals(aId, bDone.friend.userId)
         assertEquals(0, bDone.receiptFrame.maxHops)
 
+        // 3b. iOS retransmits FRIEND_CONFIRM with FRESH msg_ids until it receives the RECEIPT.
+        // Every retransmission of the same finalized transcript must be a no-op (no persist,
+        // notify or seq reset), but must ACK THAT retry: direct 0x02, max_hops=0,
+        // payload = the retry's own msg_id (SPEC §5.3).
+        val retry1 = engineB.onReceiveFriendConfirm(confirm2!!, nowSec = nowSec + 1)
+        assertTrue("first retry must be idempotent", retry1 is FriendConfirmOutcome.AlreadyFinalized)
+        val receipt1 = (retry1 as FriendConfirmOutcome.AlreadyFinalized).receiptFrame
+        assertArrayEquals("retry receipt must ACK confirm2", confirm2.msgId.bytes, receipt1.payload)
+        assertEquals(0, receipt1.maxHops)
+        assertEquals(FrameType.RECEIPT, receipt1.type)
+
+        // An older retransmission still gets a valid receipt for its own msg_id, still no re-finalize.
+        val retry2 = engineB.onReceiveFriendConfirm(confirm1, nowSec = nowSec + 2)
+        assertTrue("older retry after finalize must be idempotent too", retry2 is FriendConfirmOutcome.AlreadyFinalized)
+        val receipt2 = (retry2 as FriendConfirmOutcome.AlreadyFinalized).receiptFrame
+        assertArrayEquals("retry receipt must ACK confirm1", confirm1.msgId.bytes, receipt2.payload)
+        assertEquals(0, receipt2.maxHops)
+        assertTrue("no second persist/notice path", engineB.onReceiveFriendConfirm(confirm2, nowSec = nowSec + 3) is FriendConfirmOutcome.AlreadyFinalized)
+
         // 4. A receives B's RECEIPT -> ONLY NOW finalizes B!
         val aDone = engineA.onReceiveReceipt(bDone.receiptFrame, nowSec = nowSec)
         assertNotNull(aDone)
