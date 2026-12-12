@@ -30,16 +30,23 @@ import org.linkup.app.protocol.Ed25519Crypto
 import org.linkup.app.protocol.FileSeenSetStore
 import org.linkup.app.protocol.FrameCodec
 import org.linkup.app.protocol.FrameType
+import org.linkup.app.protocol.FriendAckOutcome
+import org.linkup.app.protocol.FriendConfirmOutcome
+import org.linkup.app.protocol.FriendReqOutcome
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
 import org.linkup.app.protocol.OrgKeyStore
 import org.linkup.app.protocol.OrganizerKey
+import org.linkup.app.protocol.PairingEngine
+import org.linkup.app.protocol.PairingPromptState
+import org.linkup.app.protocol.PairingReplayStore
 import org.linkup.app.protocol.QrParseResult
 import org.linkup.app.protocol.QrPayload
 import org.linkup.app.protocol.QrPayloadCodec
 import org.linkup.app.protocol.ReceiveOutcome
 import org.linkup.app.protocol.RelayEngine
 import org.linkup.app.protocol.RelayEventListener
+import org.linkup.app.protocol.ResponderConfirmOutcome
 import org.linkup.app.protocol.RelayPolicy
 import org.linkup.app.protocol.RelayStats
 import org.linkup.app.protocol.RelayTransportCounters
@@ -137,6 +144,8 @@ class LinkUpBleService : Service() {
         private set
     lateinit var relayEngine: RelayEngine
         private set
+    lateinit var pairingEngine: PairingEngine
+        private set
     lateinit var stageWidgetStore: StageWidgetStore
         private set
     lateinit var logV1: LogV1Logger
@@ -221,7 +230,32 @@ class LinkUpBleService : Service() {
         }
     }
 
+    private val pairingTickRunnable = object : Runnable {
+        override fun run() {
+            if (listeners.isEmpty()) return
+            val nowMs = System.currentTimeMillis()
+            val nowSec = nowMs / 1000L
+            var changed = false
+            pairingEngine.nextConfirmRetryIfDue(nowMs)?.let { retryFrame ->
+                relayEngine.enqueueDirectFrame(retryFrame)
+                gattClient?.nudgeKnownPeers()
+                changed = true
+            }
+            val timeouts = pairingEngine.tickTimeouts(nowSec)
+            if (timeouts.isNotEmpty()) {
+                synchronized(messagesLock) {
+                    pendingPairingNotice = timeouts.last().message to true
+                }
+                appendLog("Pairing timeout: ${timeouts.last().message}")
+                changed = true
+            }
+            if (changed) notifyUi()
+            mainHandler.postDelayed(this, PAIRING_TICK_MS)
+        }
+    }
+
     private val messagesLock = Any()
+    private var pendingPairingNotice: Pair<String, Boolean>? = null
     private var conversationStore: ConversationHistoryStore = ConversationHistoryStore(null)
     private val deliveredBroadcasts = ArrayList<DeliveredBroadcastItem>()
     private var latestHeatmap: Pair<org.linkup.app.protocol.HeatmapSnapshot, Long>? = null
@@ -321,6 +355,13 @@ class LinkUpBleService : Service() {
         val seenStore = FileSeenSetStore(File(filesDir, "relay/seen_dedup_v1.dat"))
         // Load persisted local message history (LOW-7 d33b313e; separate from dedup & friendships)
         conversationStore = ConversationHistoryStore(File(filesDir, "messages/history_v1.dat"))
+        // Load persisted v1.3 §7.4 pairing replay cache & Ed25519/X25519 keys (LOW-2 5ddf4461)
+        pairingEngine = PairingEngine(
+            ownUserId = ownUserId,
+            ownEd25519Seed32 = identityStore.getOrCreateEd25519Seed(),
+            ownX25519Priv32 = identityStore.getOrCreateX25519PrivateKey(),
+            replayStore = PairingReplayStore(File(filesDir, "pairing/replay_v1.dat")),
+        )
 
         // Load TE-1 local relay policy feature flags (both default OFF -> RelayPolicy.BASELINE)
         val te1Prefs = getSharedPreferences(RELAY_POLICY_PREFS_NAME, Context.MODE_PRIVATE)
@@ -365,12 +406,31 @@ class LinkUpBleService : Service() {
                     queuePruned: Boolean,
                     rttMs: Long?,
                 ) {
+                    val paired = pairingEngine.onReceiveReceipt(receiptFrame)
+                    if (paired != null) {
+                        peerRegistry.pairFriend(
+                            userId = paired.userId,
+                            displayName = paired.displayName,
+                            ed25519Pub = paired.ed25519Pub,
+                            x25519Pub = paired.x25519Pub,
+                        )
+                        synchronized(messagesLock) {
+                            pendingPairingNotice = "Paired with ${paired.displayName}" to false
+                        }
+                        appendLog("Mutual pairing finalized (A) with ${paired.displayName} (${paired.userId.shortHex()})")
+                        notifyUi()
+                        return
+                    }
                     val trace = FrameCodec.formatHopTrace(receiptFrame, ownUserId) { peerRegistry.resolveDisplayName(it) }
                     conversationStore.markDelivered(ackedMsgId, trace)
                     val extra = if (rttMs != null) mapOf("rtt_ms" to rttMs) else emptyMap()
                     logV1.receiptRx(receiptFrame, ackedMsgId, queuePruned, currentRxPeerId, extra = extra)
                     appendLog("RX RECEIPT for msg=${ackedMsgId.shortHex()} (pruned=$queuePruned) via [$trace]")
                     notifyUi()
+                }
+
+                override fun onDirectControlFrameDelivered(frame: LinkUpFrame) {
+                    handleDirectControlFrame(frame)
                 }
 
                 override fun onBroadcastVerifyResult(frame: LinkUpFrame, ok: Boolean, keyId: Int, reason: DropReason?) {
@@ -492,6 +552,7 @@ class LinkUpBleService : Service() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(autoStartPollRunnable)
         mainHandler.removeCallbacks(expirySweepRunnable)
+        mainHandler.removeCallbacks(pairingTickRunnable)
         mainHandler.removeCallbacks(crowdRefreshRunnable)
         mainHandler.removeCallbacks(relayStatsRunnable)
         stopLocationUpdatesIfRegistered()
@@ -506,6 +567,8 @@ class LinkUpBleService : Service() {
         scheduleAutoStartCheck()
         mainHandler.removeCallbacks(expirySweepRunnable)
         mainHandler.postDelayed(expirySweepRunnable, EXPIRY_SWEEP_MS)
+        mainHandler.removeCallbacks(pairingTickRunnable)
+        mainHandler.postDelayed(pairingTickRunnable, PAIRING_TICK_MS)
     }
 
     fun removeListener(listener: LinkUpUiListener) {
@@ -513,6 +576,7 @@ class LinkUpBleService : Service() {
         if (listeners.isEmpty()) {
             mainHandler.removeCallbacks(autoStartPollRunnable)
             mainHandler.removeCallbacks(expirySweepRunnable)
+            mainHandler.removeCallbacks(pairingTickRunnable)
         }
     }
 
@@ -573,6 +637,137 @@ class LinkUpBleService : Service() {
         notifyUi()
     }
 
+    /** §8.1: Defaults to v=2 QR (&pk, &ik, &t); toggle legacyV1=true for v1.2 fallback. */
+    fun ownPairQrUri(legacyV1: Boolean = false): String {
+        val name = identityStore.getDisplayName()
+        if (legacyV1) {
+            return QrPayloadCodec.encodeFriendPair(ownUserId, name)
+        }
+        val token = pairingEngine.currentQrToken()
+        return QrPayloadCodec.encodeFriendPairV2(
+            userId = ownUserId,
+            displayName = name,
+            x25519Pub32 = pairingEngine.ownX25519Pub,
+            ed25519Pub32 = pairingEngine.ownEd25519Pub,
+            qrToken16 = token.token16,
+        )
+    }
+
+    fun rotatePairQrToken() {
+        pairingEngine.generateOrRotateQrToken()
+        notifyUi()
+    }
+
+    fun activePairingPrompt(): PairingPromptState? = pairingEngine.activePrompt()
+
+    fun consumePairingNotice(): Pair<String, Boolean>? = synchronized(messagesLock) {
+        val n = pendingPairingNotice
+        pendingPairingNotice = null
+        n
+    }
+
+    fun confirmActivePairing() {
+        val prompt = pairingEngine.activePrompt() ?: return
+        when (prompt.role) {
+            PairingPromptState.Role.INITIATOR_A -> {
+                val confirmFrame = pairingEngine.onInitiatorUserConfirm()
+                if (confirmFrame != null) {
+                    relayEngine.enqueueDirectFrame(confirmFrame)
+                    gattClient?.nudgeKnownPeers()
+                    appendLog("Sent FRIEND_CONFIRM -> ${prompt.peerUserId.shortHex()} (waiting for RECEIPT)")
+                }
+            }
+            PairingPromptState.Role.RESPONDER_B -> {
+                when (val res = pairingEngine.onResponderUserConfirm()) {
+                    is ResponderConfirmOutcome.Completed -> {
+                        peerRegistry.pairFriend(
+                            userId = res.friend.userId,
+                            displayName = res.friend.displayName,
+                            ed25519Pub = res.friend.ed25519Pub,
+                            x25519Pub = res.friend.x25519Pub,
+                        )
+                        relayEngine.enqueueDirectFrame(res.receiptFrame)
+                        gattClient?.nudgeKnownPeers()
+                        synchronized(messagesLock) {
+                            pendingPairingNotice = "Paired with ${res.friend.displayName}" to false
+                        }
+                        appendLog("Mutual pairing finalized (B) with ${res.friend.displayName}")
+                    }
+                    ResponderConfirmOutcome.WaitingForPeerConfirm -> {
+                        appendLog("Confirmed SAS on B; waiting for FRIEND_CONFIRM from ${prompt.peerUserId.shortHex()}")
+                    }
+                    ResponderConfirmOutcome.NoActivePrompt -> Unit
+                }
+            }
+        }
+        notifyUi()
+    }
+
+    fun declineActivePairing() {
+        val prompt = pairingEngine.activePrompt() ?: return
+        when (prompt.role) {
+            PairingPromptState.Role.INITIATOR_A -> pairingEngine.onInitiatorUserDecline()
+            PairingPromptState.Role.RESPONDER_B -> pairingEngine.onResponderUserDecline()
+        }
+        appendLog("Declined pairing with ${prompt.peerDisplayName}")
+        notifyUi()
+    }
+
+    private fun handleDirectControlFrame(frame: LinkUpFrame) {
+        when (frame.type) {
+            FrameType.FRIEND_REQ -> {
+                val existing = peerRegistry.friendKeysFor(frame.srcId)
+                when (val outcome = pairingEngine.onReceiveFriendReq(frame, existingFriendKeys = existing)) {
+                    is FriendReqOutcome.PromptAndAck -> {
+                        relayEngine.enqueueDirectFrame(outcome.ackFrame)
+                        gattClient?.nudgeKnownPeers()
+                        appendLog("RX valid FRIEND_REQ from ${outcome.prompt.peerDisplayName} (SAS=${outcome.prompt.sasCode})")
+                        notifyUi()
+                    }
+                    is FriendReqOutcome.Drop -> {
+                        appendLog("drop:${outcome.reason.wireName} FRIEND_REQ from ${frame.srcId.shortHex()}")
+                    }
+                }
+            }
+            FrameType.FRIEND_ACK -> {
+                when (val outcome = pairingEngine.onReceiveFriendAck(frame)) {
+                    is FriendAckOutcome.ShowSas -> {
+                        appendLog("RX valid FRIEND_ACK from ${outcome.prompt.peerDisplayName} (SAS=${outcome.prompt.sasCode})")
+                        notifyUi()
+                    }
+                    is FriendAckOutcome.Drop -> {
+                        appendLog("drop:${outcome.reason.wireName} FRIEND_ACK from ${frame.srcId.shortHex()}")
+                    }
+                }
+            }
+            FrameType.FRIEND_CONFIRM -> {
+                when (val outcome = pairingEngine.onReceiveFriendConfirm(frame)) {
+                    is FriendConfirmOutcome.Completed -> {
+                        peerRegistry.pairFriend(
+                            userId = outcome.friend.userId,
+                            displayName = outcome.friend.displayName,
+                            ed25519Pub = outcome.friend.ed25519Pub,
+                            x25519Pub = outcome.friend.x25519Pub,
+                        )
+                        relayEngine.enqueueDirectFrame(outcome.receiptFrame)
+                        gattClient?.nudgeKnownPeers()
+                        synchronized(messagesLock) {
+                            pendingPairingNotice = "Paired with ${outcome.friend.displayName}" to false
+                        }
+                        appendLog("Mutual pairing finalized (B) with ${outcome.friend.displayName}")
+                        notifyUi()
+                    }
+                    is FriendConfirmOutcome.HeldPendingConfirm -> {
+                        appendLog("Held FRIEND_CONFIRM in pending_confirm for ${frame.srcId.shortHex()}")
+                    }
+                    is FriendConfirmOutcome.Drop -> {
+                        appendLog("drop:${outcome.reason.wireName} FRIEND_CONFIRM from ${frame.srcId.shortHex()}")
+                    }
+                }
+            }
+            else -> Unit
+        }
+    }
     /** CAL-1: Track active foreground/screen-on BLE scanning for the >=30 s window gate. */
     fun setAppForeground(inForeground: Boolean) {
         appInForeground = inForeground
@@ -583,8 +778,7 @@ class LinkUpBleService : Service() {
         stageWidgetStore.setForegroundScanning(appInForeground && isTransportRunning)
     }
 
-    fun ownPairQrUri(): String =
-        QrPayloadCodec.encodeFriendPair(ownUserId, identityStore.getDisplayName())
+
 
     fun updateDisplayName(name: String): org.linkup.app.protocol.UsernameValidationResult {
         val res = identityStore.updateDisplayNameValidated(name)
@@ -612,10 +806,19 @@ class LinkUpBleService : Service() {
             }
             is QrParseResult.Ok -> when (val p = res.payload) {
                 is QrPayload.FriendPair -> {
-                    peerRegistry.pairFriend(p.userId, p.displayName)
-                    appendLog("Paired friend: ${p.displayName} (${p.userId.toHex()})")
-                    notifyUi()
-                    ReleaseWording.addedFriend(p.displayName)
+                    if (p.isV2 && p.userId != ownUserId) {
+                        val reqFrame = pairingEngine.initiateFromV2Qr(p, identityStore.getDisplayName())
+                        relayEngine.enqueueDirectFrame(reqFrame)
+                        gattClient?.nudgeKnownPeers()
+                        appendLog("Sent FRIEND_REQ (v2) -> ${p.displayName} (${p.userId.shortHex()})")
+                        notifyUi()
+                        "Request sent to ${p.displayName} \u2014 waiting for verification code\u2026"
+                    } else {
+                        peerRegistry.pairFriend(p.userId, p.displayName)
+                        appendLog("Paired friend: ${p.displayName} (${p.userId.toHex()})")
+                        notifyUi()
+                        ReleaseWording.addedFriend(p.displayName)
+                    }
                 }
                 is QrPayload.OrgKey -> {
                     val ok = orgKeyStore.addOrReplace(OrganizerKey(p.keyId, p.publicKey, p.label))
@@ -1379,6 +1582,7 @@ class LinkUpBleService : Service() {
         private const val LOG_TAG = "LinkUpBle"
         private const val AUTO_START_POLL_MS = 1_500L
         private const val EXPIRY_SWEEP_MS = 15_000L
+        private const val PAIRING_TICK_MS = 1_000L
         private const val CROWD_REFRESH_MS = 2_000L
         private const val RELAY_STATS_INTERVAL_MS = 60_000L
         private const val WIDGET_RELOAD_MIN_MS = 60_000L
