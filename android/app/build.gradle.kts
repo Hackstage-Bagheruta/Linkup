@@ -59,11 +59,21 @@ dependencies {
 }
 
 val syncFestivalMapAsset by tasks.registering(Copy::class) {
-    val repoMapFile = rootProject.file("../fixtures/map/nibiru.geojson")
+    val repoNibiruFile = rootProject.file("../fixtures/map/nibiru.geojson")
+    val repoHaloFile = rootProject.file("../fixtures/map/halo.geojson")
+    val repoVenuesFile = rootProject.file("../fixtures/map/venues.json")
     val sampleMapFile = file("src/main/map_sample/nibiru_sample.geojson")
-    from(if (repoMapFile.exists()) repoMapFile else sampleMapFile)
+
+    from(if (repoNibiruFile.exists()) repoNibiruFile else sampleMapFile) {
+        rename { "nibiru.geojson" }
+    }
+    if (repoHaloFile.exists()) {
+        from(repoHaloFile)
+    }
+    if (repoVenuesFile.exists()) {
+        from(repoVenuesFile)
+    }
     into(layout.buildDirectory.dir("generated/mapAssets/map"))
-    rename { "nibiru.geojson" }
 }
 
 tasks.named("preBuild") {
