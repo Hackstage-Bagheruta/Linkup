@@ -39,8 +39,13 @@ import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
 import org.linkup.app.protocol.LocationSharingEngine
 import org.linkup.app.protocol.NetLocProtocol
+import org.linkup.app.protocol.FileOrgKeyPersistence
+import org.linkup.app.protocol.OrgKeyFingerprint
+import org.linkup.app.protocol.OrgKeyImportEvent
+import org.linkup.app.protocol.OrgKeyImportPrompt
 import org.linkup.app.protocol.OrgKeyStore
 import org.linkup.app.protocol.OrganizerKey
+import org.linkup.app.protocol.OrganizerKeyImportCoordinator
 import org.linkup.app.protocol.PairingEngine
 import org.linkup.app.protocol.Radar3
 import org.linkup.app.protocol.PairingPromptState
@@ -83,6 +88,19 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * AUDIT-2 (e9d18722): outcome of importing a scanned LinkUp link.
+ *
+ * [orgKeyConfirmation] is set when an organizer key needs a user decision before it is added: the UI
+ * shows that prompt and answers it with [LinkUpBleService.confirmOrgKeyImport] or
+ * [LinkUpBleService.cancelOrgKeyImport]. Nothing is written to the organizer key table until then.
+ */
+data class QrImportOutcome(
+    val message: String,
+    val isError: Boolean,
+    val orgKeyConfirmation: OrgKeyImportPrompt? = null,
+)
 
 data class DeliveredMessageItem(
     val msgId: Bytes8,
@@ -146,6 +164,9 @@ class LinkUpBleService : Service() {
     lateinit var ownUserId: Bytes8
         private set
     lateinit var orgKeyStore: OrgKeyStore
+        private set
+    /** AUDIT-2: confirm-before-import + persistence for QR-scanned organizer keys. */
+    lateinit var orgKeyImport: OrganizerKeyImportCoordinator
         private set
     lateinit var peerRegistry: PeerSessionRegistry
         private set
@@ -372,6 +393,11 @@ class LinkUpBleService : Service() {
         reportKeyStore = AnonymousReportKeyStore(this)
         ownUserId = identityStore.getOrCreateUserId()
         orgKeyStore = loadPreloadedOrgKeys()
+        // AUDIT-2 (e9d18722): restore QR-imported organizer keys so they survive a restart.
+        orgKeyImport = OrganizerKeyImportCoordinator(
+            store = orgKeyStore,
+            persistence = FileOrgKeyPersistence(File(filesDir, "orgkeys/imported_v1.json")),
+        ).also { it.restoreImported() }
         peerRegistry = PeerSessionRegistry(
             friendStore = PairedFriendStore(File(filesDir, "friends/paired_v1.dat")),
         )
@@ -1197,11 +1223,19 @@ class LinkUpBleService : Service() {
         return res
     }
 
-    fun importQrUri(uri: String): String {
+    /**
+     * AUDIT-2 (e9d18722): imports a scanned `linkup://pair` / `linkup://org` link.
+     *
+     * An organizer key is NEVER added silently: the result carries [QrImportOutcome.orgKeyConfirmation]
+     * and the key table is only touched once the attendee calls [confirmOrgKeyImport]. Re-scanning the
+     * same key is reported as already added; a different key under an existing key_id asks explicitly
+     * whether it replaces the saved organizer.
+     */
+    fun importQrUri(uri: String): QrImportOutcome {
         return when (val res = QrPayloadCodec.parse(uri)) {
             is QrParseResult.Error -> {
                 appendLog("QR reject: ${res.message}")
-                "Error: ${ReleaseWording.INVALID_LINK_ERROR}"
+                QrImportOutcome(ReleaseWording.INVALID_LINK_ERROR, isError = true)
             }
             is QrParseResult.Ok -> when (val p = res.payload) {
                 is QrPayload.FriendPair -> {
@@ -1211,23 +1245,45 @@ class LinkUpBleService : Service() {
                         gattClient?.nudgeKnownPeers()
                         appendLog("Sent FRIEND_REQ (v2) -> ${p.userId.shortHex()}")
                         notifyUi()
-                        "Request sent to ${p.displayName} \u2014 waiting for verification code\u2026"
+                        QrImportOutcome(
+                            "Request sent to ${p.displayName} \u2014 waiting for verification code\u2026",
+                            isError = false,
+                        )
                     } else {
                         peerRegistry.pairFriend(p.userId, p.displayName)
                         appendLog("Paired friend (${p.userId.shortHex()})")
                         notifyUi()
-                        ReleaseWording.addedFriend(p.displayName)
+                        QrImportOutcome(ReleaseWording.addedFriend(p.displayName), isError = false)
                     }
                 }
-                is QrPayload.OrgKey -> {
-                    val ok = orgKeyStore.addOrReplace(OrganizerKey(p.keyId, p.publicKey, p.label))
-                    val msg = if (ok) "Added organizer key (${p.label})." else "Error: Organizer key list is full."
-                    appendLog(msg)
-                    notifyUi()
-                    msg
+                is QrPayload.OrgKey -> when (val ev = orgKeyImport.requestImport(p.keyId, p.publicKey, p.label)) {
+                    is OrgKeyImportEvent.NeedsConfirmation -> {
+                        appendLog("QR organizer key ${OrgKeyFingerprint.of(p.publicKey)} - waiting for confirmation")
+                        QrImportOutcome("", isError = false, orgKeyConfirmation = ev.prompt)
+                    }
+                    is OrgKeyImportEvent.Applied -> {
+                        appendLog(ev.message)
+                        notifyUi()
+                        QrImportOutcome(ev.message, isError = ev.isError)
+                    }
                 }
             }
         }
+    }
+
+    /** Applies the organizer key the attendee just confirmed in the dialog. */
+    fun confirmOrgKeyImport(): QrImportOutcome {
+        val ev = orgKeyImport.confirmPending()
+        appendLog(ev.message)
+        notifyUi()
+        return QrImportOutcome(ev.message, isError = ev.isError)
+    }
+
+    /** Drops a pending organizer key import; nothing is stored or persisted. */
+    fun cancelOrgKeyImport(): Boolean {
+        val cancelled = orgKeyImport.cancelPending()
+        if (cancelled) appendLog("Organizer key import cancelled")
+        return cancelled
     }
 
     fun pairFriendHex(userIdHex: String, name: String): String {

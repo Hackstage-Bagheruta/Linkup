@@ -117,6 +117,7 @@ object ReleaseWording {
     const val ORGANIZER_TOOLBAR_LABEL = "Organizer"
     const val ORGANIZER_KEY_HINT = "Organizer key"
     const val INVALID_ORGANIZER_KEY = "Invalid organizer key."
+    const val SERVICE_NOT_READY_ERROR = "Service not ready."
     const val ORGANIZER_KEY_NOT_RECOGNIZED = "Organizer key not recognized."
     const val ANNOUNCEMENT_SENT = "Announcement sent."
     const val CROWD_UNAVAILABLE = "Crowd estimate unavailable"
