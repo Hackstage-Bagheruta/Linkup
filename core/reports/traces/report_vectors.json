@@ -85,18 +85,6 @@
     },
     {
       "code": 9,
-      "id": "broken_lighting",
-      "threshold": 25,
-      "ttlSec": 21600
-    },
-    {
-      "code": 10,
-      "id": "lost_and_found",
-      "threshold": 25,
-      "ttlSec": 21600
-    },
-    {
-      "code": 11,
       "id": "long_queue",
       "threshold": 25,
       "ttlSec": 1800
@@ -255,8 +243,16 @@
       }
     },
     {
-      "id": "report_category_12",
-      "frame": "0103000002000d654fb5045092c86b1d91e00708976b1f341cbdd4ffffffffffffffffff002c0003010c029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12cfeb92ae418e105cfa1ca43e9f0f9bf9f5497021793f8386090191d8e3cc75b1e1aad382410413406af83917e60d9087a50eb3b82a6f3f1d83de2587ff37230b",
+      "id": "report_category_10",
+      "frame": "0103000002000d654fb5045092c86b1d91e00708976b1f341cbdd4ffffffffffffffffff002c0003010a029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12cac8d81a9c49a8bafae107293d00e5c113501af331caf26b986f0af70680111ce919bad23a04b61e3fbe93eaa5860fbd7324db55c315425e4913420044ad8e01",
+      "expected": {
+        "ok": false,
+        "reason": "category"
+      }
+    },
+    {
+      "id": "report_category_255",
+      "frame": "0103000002000d654fb5045092c86b1d91e00708976b1f341cbdd4ffffffffffffffffff002c000301ff029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12b342bafd37c42ab897e97717db318ba83a03c94964f0e24a1215340e8cdeb66e2ff119c04d44758c9d5ac5b7c385df3a0053d8c73e2c0a60be2401a75f086507",
       "expected": {
         "ok": false,
         "reason": "category"
@@ -371,7 +367,7 @@
       "report_id": "3c84937cd0b1d28a",
       "steps": [
         {
-          "frame": "0103000002003c84937cd0b1d28a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c0003010b029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12ab00e47778f5c52bfab35aa5c91a6cd7b3e0ad0f3f89c2ad96b29a995af0dbd9b58d22adb3ce1e59837cd9768b5040bbfaa2281853629d3a561b023b62f89d04",
+          "frame": "0103000002003c84937cd0b1d28a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00030109029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12035790fd5150747a2d6acb3677daf2b8f9a2460c5a2e4e19903f3891e50c53b21ca35522173944b78e1f0746e00c05a6c5cd90189ba7134608885d8a7678130e",
           "now": 1797100000,
           "expected": {
             "result": "accepted",

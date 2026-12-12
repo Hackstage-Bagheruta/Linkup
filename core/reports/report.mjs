@@ -21,9 +21,7 @@ export const CATEGORIES = Object.freeze([
   { code: 6, id: 'toilets_unusable', threshold: 25, ttlSec: 10800 },
   { code: 7, id: 'no_water', threshold: 25, ttlSec: 10800 },
   { code: 8, id: 'spill_flooding', threshold: 25, ttlSec: 7200 },
-  { code: 9, id: 'broken_lighting', threshold: 25, ttlSec: 21600 },
-  { code: 10, id: 'lost_and_found', threshold: 25, ttlSec: 21600 },
-  { code: 11, id: 'long_queue', threshold: 25, ttlSec: 1800 },
+  { code: 9, id: 'long_queue', threshold: 25, ttlSec: 1800 },
 ].map(Object.freeze));
 
 export const REPORT_CONSTANTS = Object.freeze({

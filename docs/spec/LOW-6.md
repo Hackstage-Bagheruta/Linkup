@@ -9,7 +9,8 @@ Decisions by the human lead (2026-12-12):
 - **both transports**: BLE offline, plus a server when online;
 - no MAP-6 dependency;
 - per-category thresholds;
-- the 12 categories from 20231198.
+- the categories from 20231198, minus "Broken lighting / dark area" and "Lost & found object" (removed by the
+  human lead later the same day): **10 categories**.
 
 **This is a wire change** (SPEC_CHANGE). It is proposed as a backward-compatible **BLE-SPEC v1.4** addition. `docs/SPEC.md` is edited only after reviewers approve this document.
 
@@ -23,7 +24,7 @@ iOS, Android and the server mock MUST pass every vector byte for byte.
 
 | | |
 |---|---|
-| Report | An attendee picks one of 12 fixed categories (no free text). The position is **the phone's own GPS fix**; there is no map picking. |
+| Report | An attendee picks one of 10 fixed categories (no free text). The position is **the phone's own GPS fix**; there is no map picking. |
 | Map | Active reports show as an orange dot with the category icon. |
 | Validation | Within 50 m of an active report, the user is asked "Is this still valid?" (Yes / No) once per report. A device votes at most once per report. |
 | Escalation | At the category threshold of Yes votes, the report is marked **Confirmed** for organizers. |
@@ -64,7 +65,7 @@ All three kinds are well inside the BCAST cap (`payload_len` 3..394) and the 512
 | 0 | 1 | `u8` | `key_id` = `0x00` (self-signed) |
 | 1 | 1 | `u8` | `kind` = `0x03` |
 | 2 | 1 | `u8` | `ver` = `0x01`; any other value → drop |
-| 3 | 1 | `u8` | `category` 0..11 (§3); otherwise → drop |
+| 3 | 1 | `u8` | `category` 0..9 (§3); 10..255 → drop |
 | 4 | 4 | `i32` | `lat_e6`: latitude in 1e-6 degrees, half away from zero (as in MEET-1) |
 | 8 | 4 | `i32` | `lon_e6`: longitude in 1e-6 degrees |
 | 12 | 32 | `bytes[32]` | `reporter_pk`: the reporter's anonymous Ed25519 public key |
@@ -138,9 +139,7 @@ The thresholds are the human lead's decision.
 | 6 | `toilets_unusable` | Toilets unusable / out of service | 25 | 3 h |
 | 7 | `no_water` | Out of water / water point not working | 25 | 3 h |
 | 8 | `spill_flooding` | Spill / flooding / slippery ground | 25 | 2 h |
-| 9 | `broken_lighting` | Broken lighting / dark area | 25 | 6 h |
-| 10 | `lost_and_found` | Lost & found object | 25 | 6 h |
-| 11 | `long_queue` | Long queue (bar / food / entrance) | 25 | 30 min |
+| 9 | `long_queue` | Long queue (bar / food / entrance) | 25 | 30 min |
 
 The codes are wire values and are never reordered. New categories need a new `ver`.
 
@@ -219,7 +218,7 @@ When online, a client posts the frames it originates and the frames it receives 
 | `constants`, `categories` | Every constant in this document. |
 | `keys` | Test key derivation (`seed = SHA-256("linkup-low6-test-" + label)`); the organizer test key `key_id 1` from SPEC §7.2. |
 | `frames` | REPORT (hop 0, 1, 2), VOTE Yes/No and RESOLVE: hex plus expected decode. |
-| `decode_errors` | Payload byte flipped (signature), REPORT with `key_id 1`, altered `src_id`, kind `0x06`, `ver 2`, category 12, out of bounds, wrong TTL, vote value 2, VOTE TTL > 1 h, RESOLVE with an unknown `key_id` or `key_id 0`. |
+| `decode_errors` | Payload byte flipped (signature), REPORT with `key_id 1`, altered `src_id`, kind `0x06`, `ver 2`, category 10 and 255, out of bounds, wrong TTL, vote value 2, VOTE TTL > 1 h, RESOLVE with an unknown `key_id` or `key_id 0`. |
 | `scenarios` | Each step lists the frame, `now`, the apply result and the state: Medical escalates at 3; Long queue at 25; duplicate voter and own vote ignored; expiry when `no > yes + 1`; TTL expiry; vote before report; organizer resolve; rate limit (4th rejected, accepted again after 600 s); duplicate relayed report. |
 | `prompt`, `rate_limit` | The 50 m rule (49 m yes, 51 m no) and its exclusions; sender rate-limit windows. |
 | `server` | POST / GET example bodies, consistent with the frames. |

@@ -16,13 +16,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, 'traces', 'report_vectors.json'), 'utf8'));
 const orgKeys = { 1: vectors.keys.org_key_id_1_pk };
 
-test('human-lead thresholds and 12 categories', () => {
-  assert.equal(CATEGORIES.length, 12);
+test('human-lead thresholds and 10 categories', () => {
+  assert.equal(CATEGORIES.length, 10);
+  assert.deepEqual(CATEGORIES.map((c) => c.code), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   const t = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.threshold]));
   for (const id of ['medical', 'fire_smoke', 'lost_person', 'fight']) assert.equal(t[id], 3, id);
   for (const id of ['overcrowding', 'blocked_exit']) assert.equal(t[id], 10, id);
   const rest = CATEGORIES.filter((c) => ![3, 10].includes(c.threshold));
-  assert.equal(rest.length, 6);
+  assert.equal(rest.length, 4);
+  assert.equal(CATEGORIES[9].id, 'long_queue');
   for (const c of rest) assert.equal(c.threshold, 25, c.id);
   for (const c of CATEGORIES) assert.ok(c.ttlSec >= 1 && c.ttlSec <= 21600, `${c.id} ttl within SPEC §5.1`);
 });

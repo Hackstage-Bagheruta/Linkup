@@ -96,7 +96,8 @@ const decodeErrors = [
   ['report_src_id_altered', mutate(reportFrame, 20, 0x00), 'src_id'],
   ['report_unknown_kind_6', mutate(reportFrame, 39, 0x06), 'unknown_kind'],
   ['report_payload_version_2', mutate(reportFrame, 40, 0x02), 'payload_version'],
-  ['report_category_12', hex(buildRaw({ category: 12 })), 'category'],
+  ['report_category_10', hex(buildRaw({ category: 10 })), 'category'],
+  ['report_category_255', hex(buildRaw({ category: 255 })), 'category'],
   ['report_outside_bbox', hex(buildRaw({ latE6: 44426800, lonE6: 26102500 })), 'out_of_bounds'],
   ['report_wrong_ttl', hex(buildRaw({ ttlSec: 3600 })), 'ttl'],
   ['vote_value_2', hex(buildSigned(voter.seed, msgIdFor('v2bad'), T0, 600, (pk) => {
@@ -155,7 +156,7 @@ const report = (label, cat, at, seed = R) =>
   hex(buildReportFrame({ seedHex: seed, msgIdHex: msgIdFor(label), createdAt: at, category: cat, lat: MAIN.lat, lon: MAIN.lon }));
 
 const queueId = msgIdFor('q1');
-const queueReport = report('q1', 11, T0);
+const queueReport = report('q1', 9, T0);
 
 const scenarios = [
   scenario('medical_escalates_at_3_yes', [
