@@ -71,6 +71,13 @@ struct BroadcastsView: View {
                     .environmentObject(appState)
                     .luSheetChrome()
             }
+            // MEET-1 "Open on map": show the map; FestivalMapView focuses the camera and clears the request.
+            .onAppear {
+                if appState.mapFocusRequest != nil { viewMode = .map }
+            }
+            .onChange(of: appState.mapFocusRequest) { request in
+                if request != nil { viewMode = .map }
+            }
             .navigationDestination(for: StagesDestination.self) { destination in
                 switch destination {
                 case .announcements:
