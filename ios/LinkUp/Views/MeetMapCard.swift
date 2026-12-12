@@ -94,7 +94,8 @@ struct OpenOnMapTrigger: Equatable {
 
     /// Returns true when the action should run now.
     mutating func fire(now: Date) -> Bool {
-        if let lastFired, now.timeIntervalSince(lastFired) < Self.minInterval {
+        // abs(): a backwards clock jump must not block taps until the clock catches up.
+        if let lastFired, abs(now.timeIntervalSince(lastFired)) < Self.minInterval {
             return false
         }
         lastFired = now
