@@ -304,4 +304,48 @@ final class Low1FriendArrowTests: XCTestCase {
         XCTAssertFalse(logText.contains("444268"), "LOG-v1 MUST NOT contain quantized lat_e7")
         XCTAssertFalse(logText.contains("261025"), "LOG-v1 MUST NOT contain quantized lon_e7")
     }
+
+    // MARK: - 8. rx_seq persistence is throttled to one write per 10 s
+
+    func testRxSequencePersistIsThrottledToTenSeconds() throws {
+        let seqURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("linkup-loc-seq-throttle-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: seqURL) }
+
+        let (idA, idB, keysA, keysB) = try makeTestPair()
+        let now: UInt32 = 1_797_064_800
+        let engineA = LocationSharingEngine(ownId: idA, deviceKeys: keysA)
+        let engineB = LocationSharingEngine(ownId: idB, deviceKeys: keysB, sequenceStorageURL: seqURL)
+
+        func persistedRxSeqs() -> [String: UInt32] {
+            guard let data = try? Data(contentsOf: seqURL),
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let seqs = root["rxSeqByKeyFp"] as? [String: NSNumber] else {
+                return [:]
+            }
+            return seqs.mapValues { $0.uint32Value }
+        }
+
+        XCTAssertTrue(engineA.enableSharing(with: idB, peerX25519PublicKey: keysB.x25519PublicKeyData, now: now))
+
+        let frame1 = try XCTUnwrap(engineA.produceLocationFrameIfDue(latitude: 43.94210, longitude: 28.63145, accuracyMeters: 5.0, now: now))
+        guard case .updated = engineB.handleIncomingLocFrame(frame1, senderX25519PublicKey: keysA.x25519PublicKeyData, now: now + 1) else {
+            return XCTFail("Expected first fix")
+        }
+        XCTAssertEqual(persistedRxSeqs().values.max(), 1, "first frame must persist immediately")
+
+        // A second accepted frame 3 s later is kept in memory but throttled on disk.
+        let frame2 = try XCTUnwrap(engineA.produceLocationFrameIfDue(latitude: 43.94215, longitude: 28.63145, accuracyMeters: 5.0, now: now + 3))
+        guard case .updated = engineB.handleIncomingLocFrame(frame2, senderX25519PublicKey: keysA.x25519PublicKeyData, now: now + 4) else {
+            return XCTFail("Expected second fix")
+        }
+        XCTAssertEqual(persistedRxSeqs().values.max(), 1, "rx_seq write within 10 s must be throttled")
+
+        // >= 10 s after the last persisted write the next accepted frame flushes.
+        let frame3 = try XCTUnwrap(engineA.produceLocationFrameIfDue(latitude: 43.94220, longitude: 28.63145, accuracyMeters: 5.0, now: now + 13))
+        guard case .updated = engineB.handleIncomingLocFrame(frame3, senderX25519PublicKey: keysA.x25519PublicKeyData, now: now + 14) else {
+            return XCTFail("Expected third fix")
+        }
+        XCTAssertEqual(persistedRxSeqs().values.max(), 3, "throttle window elapsed, latest seq flushed")
+    }
 }
