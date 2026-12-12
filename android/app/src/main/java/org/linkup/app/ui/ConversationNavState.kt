@@ -3,6 +3,7 @@ package org.linkup.app.ui
 import org.linkup.app.ble.DeliveredMessageItem
 import org.linkup.app.ble.MessageDeliveryStatus
 import org.linkup.app.ble.MessageStatusMachine
+import org.linkup.app.ble.NotificationPolicy
 import org.linkup.app.protocol.Bytes8
 
 /**
@@ -179,7 +180,7 @@ object ConversationPreviewFormatter {
         }
         val parsedMeet = MeetLinkCodec.parseMessage(latestMessage.text)
         val rawDisplay = if (parsedMeet != null) {
-            parsedMeet.sentence.ifBlank { "Shared a meeting spot" }
+            parsedMeet.sentence.ifBlank { NotificationPolicy.MEETING_POINT_PREVIEW_TEXT }
         } else {
             latestMessage.text
         }

@@ -8,6 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import org.linkup.app.ble.NotificationPolicy
 import org.linkup.app.ble.PairedFriendRecord
 import org.linkup.app.map.MeetPreviewMapData
 import org.linkup.app.protocol.Bytes8
@@ -158,5 +159,15 @@ class MeetLinkCodecTest {
         assertTrue(data.lines.isNotEmpty())
         assertEquals("Main Stage", data.labelForPoi("stage-main"))
         assertEquals("Garden Stage", data.labelForPoi("stage-garden"))
+    }
+
+    @Test
+    fun notificationPreviewHidesMeetLinkAndShowsMeetingPointForLinkOnly() {
+        val withSentence = "Meet at Main Stage?\nlinkup://meet?poi=stage-main&lat=43.965850&lon=28.643050"
+        assertEquals("Meet at Main Stage?", NotificationPolicy.formatMessagePreview(withSentence, hidePreview = false))
+        assertEquals("New message", NotificationPolicy.formatMessagePreview(withSentence, hidePreview = true))
+
+        val linkOnly = "linkup://meet?poi=stage-main&lat=43.965850&lon=28.643050"
+        assertEquals("Meeting point", NotificationPolicy.formatMessagePreview(linkOnly, hidePreview = false))
     }
 }
