@@ -177,7 +177,13 @@ object ConversationPreviewFormatter {
         if (latestMessage == null) {
             return "ID: ${uid.shortHex()} \u00B7 Tap to chat"
         }
-        val cleanText = latestMessage.text.replace('\n', ' ').trim()
+        val parsedMeet = MeetLinkCodec.parseMessage(latestMessage.text)
+        val rawDisplay = if (parsedMeet != null) {
+            parsedMeet.sentence.ifBlank { "Shared a meeting spot" }
+        } else {
+            latestMessage.text
+        }
+        val cleanText = rawDisplay.replace('\n', ' ').trim()
         val prefix = if (latestMessage.isOutgoing) {
             val status = if (latestMessage.deliveredTrace != null) {
                 MessageDeliveryStatus.DELIVERED

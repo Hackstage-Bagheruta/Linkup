@@ -48,6 +48,8 @@ import org.linkup.app.ble.StageCardState
 import org.linkup.app.debug.DeveloperTools
 import org.linkup.app.map.FestivalMapView
 import org.linkup.app.map.MapPalette
+import org.linkup.app.map.MapV1Feature
+import org.linkup.app.map.MeetMapPreviewView
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.signal.FusedCrowdLevel
 import org.linkup.app.ui.AnnouncementsNavController
@@ -55,8 +57,11 @@ import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.ConversationNavController
 import org.linkup.app.ui.ConversationPreviewFormatter
 import org.linkup.app.ui.DestructiveConfirmDialog
+import org.linkup.app.ui.MeetLinkCodec
+import org.linkup.app.ui.ParsedMeetLink
 import org.linkup.app.ui.PoiMeetingDraftController
 import org.linkup.app.ui.PoiMeetingStrings
+import org.linkup.app.ui.PoiMeetingTarget
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
 import org.linkup.app.ui.RadarCanvasView
@@ -520,7 +525,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         if (festivalMapView != null) return
         val mv = FestivalMapView(this).apply {
             onStageTap = { stageName -> showStageCardSheet(stageName) }
-            onPoiTap = { kind, name -> showPoiSheet(kind, name) }
+            onPoiFeatureTap = { feature -> showPoiSheet(feature.kind, feature.name, feature) }
+            onPoiTap = { kind, name -> showPoiSheet(kind, name, null) }
         }
         mapHostContainer.removeAllViews()
         mapHostContainer.addView(
@@ -564,7 +570,11 @@ class MainActivity : Activity(), LinkUpUiListener {
         var sheetDialog: AlertDialog? = null
         wrapper.addView(pillButton(PoiMeetingStrings.ACTION_MEET_HERE, primary = true) {
             sheetDialog?.dismiss()
-            showPoiMeetingComposerDialog(card.stage)
+            val stageFeature = festivalMapView?.findStageFeature(card.stage)
+            val target = stageFeature?.let {
+                PoiMeetingTarget(it.id, card.stage, it.anchorLat, it.anchorLon)
+            }
+            showPoiMeetingComposerDialog(card.stage, target)
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -578,7 +588,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             .show()
     }
 
-    private fun showPoiSheet(kind: String, name: String?) {
+    private fun showPoiSheet(kind: String, name: String?, feature: MapV1Feature? = null) {
         val displayTitle = name?.takeIf { it.isNotBlank() } ?: MapPalette.humanKindLabel(kind)
         val kindColor = Color.parseColor(MapPalette.hexForKind(kind, night))
         val wrapper = LinearLayout(this).apply {
@@ -630,7 +640,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         var poiDialog: AlertDialog? = null
         wrapper.addView(pillButton(PoiMeetingStrings.ACTION_MEET_HERE, primary = true) {
             poiDialog?.dismiss()
-            showPoiMeetingComposerDialog(displayTitle)
+            val target = feature?.let {
+                PoiMeetingTarget(it.id, displayTitle, it.anchorLat, it.anchorLon)
+            }
+            showPoiMeetingComposerDialog(displayTitle, target)
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -650,10 +663,10 @@ class MainActivity : Activity(), LinkUpUiListener {
      * Uses existing paired friends and existing LinkUpBleService.sendMessage — zero GPS,
      * zero backend, zero wire changes, explicit recipient & confirmation gate.
      */
-    private fun showPoiMeetingComposerDialog(poiName: String) {
+    private fun showPoiMeetingComposerDialog(poiName: String, target: PoiMeetingTarget? = null) {
         val svc = bleService
         val friends = svc?.getSortedPairedFriends().orEmpty()
-        val controller = PoiMeetingDraftController(poiName)
+        val controller = PoiMeetingDraftController(poiName, target)
 
         val scroll = ScrollView(this)
         val body = LinearLayout(this).apply {
@@ -2692,13 +2705,18 @@ class MainActivity : Activity(), LinkUpUiListener {
                     dp(6),
                 )
             }
-            row.addView(TextView(this).apply {
-                text = m.text
-                setTextColor(if (m.isOutgoing) LinkUpTheme.onAccent else textColor)
-                textSize = 15f
-                background = rounded(if (m.isOutgoing) accent else surface, 16)
-                setPadding(dp(12), dp(8), dp(12), dp(8))
-            })
+            val meetCard = MeetLinkCodec.parseMessage(m.text)
+            if (meetCard != null) {
+                row.addView(buildMeetMessageBubble(meetCard, m.isOutgoing))
+            } else {
+                row.addView(TextView(this).apply {
+                    text = m.text
+                    setTextColor(if (m.isOutgoing) LinkUpTheme.onAccent else textColor)
+                    textSize = 15f
+                    background = rounded(if (m.isOutgoing) accent else surface, 16)
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                })
+            }
             val status = if (m.isOutgoing) {
                 MessageStatusMachine.effectiveStatus(m.deliveryStatus, m.timestampMs, m.ttlSec)
             } else {
@@ -2737,6 +2755,72 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             container.addView(row)
         }
+    }
+
+    private fun buildMeetMessageBubble(card: ParsedMeetLink, isOutgoing: Boolean): LinearLayout {
+        val bubbleBg = if (isOutgoing) accent else surface
+        val bubbleText = if (isOutgoing) LinkUpTheme.onAccent else textColor
+        val buttonText = if (isOutgoing) LinkUpTheme.onAccent else accent
+        val buttonBg = if (isOutgoing) withAlpha(Color.BLACK, 0.16f) else withAlpha(accent, 0.14f)
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(bubbleBg, 16)
+            setPadding(dp(6), dp(6), dp(6), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                dp(236),
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+
+            addView(
+                MeetMapPreviewView(
+                    context = this@MainActivity,
+                    targetLat = card.latValue,
+                    targetLon = card.lonValue,
+                    poiId = card.poiId,
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(124),
+                    )
+                },
+            )
+
+            addView(TextView(this@MainActivity).apply {
+                text = PoiMeetingStrings.OPEN_ON_MAP
+                setTextColor(buttonText)
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = rounded(buttonBg, 10)
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(6) }
+                setOnClickListener { openMeetLocationOnMap(card) }
+            })
+
+            if (card.sentence.isNotEmpty()) {
+                addView(TextView(this@MainActivity).apply {
+                    text = card.sentence
+                    setTextColor(bubbleText)
+                    textSize = 15f
+                    setPadding(dp(6), dp(8), dp(6), dp(2))
+                })
+            }
+        }
+    }
+
+    private fun openMeetLocationOnMap(card: ParsedMeetLink) {
+        if (conversationNav.isConversationOpen()) {
+            closeConversationPage()
+        }
+        selectTab(2)
+        setStagesMapMode(true)
+        festivalMapView?.focusMeetLocation(card.latValue, card.lonValue, card.poiId)
     }
 
     @Suppress("DEPRECATION")
