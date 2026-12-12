@@ -11,6 +11,9 @@ struct RadarView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     statusHeader
+                    if appState.bluetoothAvailability.showsPersistentWarning {
+                        BluetoothStatusBanner(availability: appState.bluetoothAvailability)
+                    }
                     radarScope
                     peerListSection
                 }

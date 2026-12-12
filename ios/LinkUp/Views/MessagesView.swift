@@ -18,6 +18,13 @@ struct MessagesView: View {
                     emptyState
                 } else {
                     List {
+                        if appState.bluetoothAvailability.showsPersistentWarning {
+                            Section {
+                                BluetoothStatusBanner(availability: appState.bluetoothAvailability, compact: true)
+                            }
+                            .listRowBackground(LUColor.alertSoft)
+                        }
+
                         if appState.showsNotificationsOffBanner {
                             Section {
                                 NotificationsOffBanner()
@@ -210,6 +217,11 @@ struct MessagesView: View {
 
     private var emptyState: some View {
         VStack(spacing: 16) {
+            if appState.bluetoothAvailability.showsPersistentWarning {
+                BluetoothStatusBanner(availability: appState.bluetoothAvailability)
+                    .padding(.horizontal, 16)
+            }
+
             Image(systemName: "qrcode.viewfinder")
                 .font(.system(size: 48))
                 .foregroundStyle(LUColor.violet)
@@ -316,6 +328,14 @@ private struct FriendChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if appState.bluetoothAvailability.showsPersistentWarning {
+                BluetoothStatusBanner(availability: appState.bluetoothAvailability, compact: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(LUColor.alertSoft)
+                Divider()
+            }
+
             if appState.hasStaleBondWarning || appState.staleBondPeerIds.contains(friend.id) {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")

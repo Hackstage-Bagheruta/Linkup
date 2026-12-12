@@ -115,6 +115,7 @@ final class AppState: ObservableObject {
 
     // BLE & Radar
     @Published var blePoweredOn: Bool = false
+    @Published var bluetoothAvailability: BluetoothAvailability = .starting
     /// Attendee wording for the Bluetooth state (30f6662a); `bleStatusDetail` keeps the scan/advertise split
     /// for the debug-only Developer screen.
     @Published var bleStatusText: String = "Bluetooth starting…"
@@ -512,6 +513,42 @@ final class AppState: ObservableObject {
         return result
     }
 
+    /// Rechecks CoreBluetooth radio availability (called on foreground return / return from Settings,
+    /// or directly with an `overrideState` in tests).
+    func refreshBluetoothState(overrideState: CBManagerState? = nil) {
+        if let overrideState {
+            applyBluetoothState(
+                overrideState,
+                scanning: bleManager.isScanning,
+                advertising: bleManager.isAdvertising
+            )
+        } else {
+            bleManager.refreshRadioState()
+        }
+    }
+
+    private func applyBluetoothState(_ state: CBManagerState, scanning: Bool, advertising: Bool) {
+        bluetoothAvailability = BluetoothAvailability(cbState: state)
+        blePoweredOn = (state == .poweredOn)
+        switch state {
+        case .poweredOn:
+            bleStatusText = "Bluetooth on"
+            bleStatusDetail = "poweredOn · scan=\(scanning) · adv=\(advertising)"
+        case .poweredOff:
+            bleStatusText = "Bluetooth is off"
+            bleStatusDetail = "poweredOff"
+        case .unauthorized:
+            bleStatusText = "Allow Bluetooth in Settings"
+            bleStatusDetail = "unauthorized"
+        case .unsupported:
+            bleStatusText = "Bluetooth unavailable on this phone"
+            bleStatusDetail = "unsupported"
+        default:
+            bleStatusText = "Bluetooth starting…"
+            bleStatusDetail = "state=\(state.rawValue)"
+        }
+    }
+
     // MARK: - Callbacks Wiring
 
     private func configureCallbacks() {
@@ -529,26 +566,16 @@ final class AppState: ObservableObject {
         .receive(on: DispatchQueue.main)
         .sink { [weak self] state, scanning, advertising in
             guard let self else { return }
-            self.blePoweredOn = (state == .poweredOn)
-            switch state {
-            case .poweredOn:
-                self.bleStatusText = "Bluetooth on"
-                self.bleStatusDetail = "poweredOn · scan=\(scanning) · adv=\(advertising)"
-            case .poweredOff:
-                self.bleStatusText = "Bluetooth is off"
-                self.bleStatusDetail = "poweredOff"
-            case .unauthorized:
-                self.bleStatusText = "Allow Bluetooth in Settings"
-                self.bleStatusDetail = "unauthorized"
-            case .unsupported:
-                self.bleStatusText = "Bluetooth unavailable on this phone"
-                self.bleStatusDetail = "unsupported"
-            default:
-                self.bleStatusText = "Bluetooth starting…"
-                self.bleStatusDetail = "state=\(state.rawValue)"
-            }
+            self.applyBluetoothState(state, scanning: scanning, advertising: advertising)
         }
         .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshBluetoothState()
+            }
+            .store(in: &cancellables)
 
         Publishers.CombineLatest(
             bleManager.$hasStaleBondError,
