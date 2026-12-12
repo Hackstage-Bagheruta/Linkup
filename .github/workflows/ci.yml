@@ -122,7 +122,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./android/gradlew -p android :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+      - run: ./android/gradlew -p android :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:assembleRelease
       - name: Record APK checksums in job summary
         shell: bash
         run: |
