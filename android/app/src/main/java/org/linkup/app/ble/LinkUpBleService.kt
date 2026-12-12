@@ -18,6 +18,7 @@ import android.util.Log
 import org.linkup.app.protocol.BcastKind
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.DropReason
+import org.linkup.app.protocol.FileSeenSetStore
 import org.linkup.app.protocol.FrameCodec
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
@@ -34,6 +35,7 @@ import org.linkup.app.protocol.hexToBytes
 import org.linkup.app.signal.StageCrowdAggregator
 import org.linkup.app.signal.TotalCrowdEstimate
 import org.linkup.app.widget.LinkUpAppWidgetProvider
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -144,9 +146,13 @@ class LinkUpBleService : Service() {
         )
         loadWidgetSeed()
 
+        // Load persisted §6.1 dedup seen set BEFORE BLE server/client start (task 7a8ff63f)
+        val seenStore = FileSeenSetStore(File(filesDir, "relay/seen_dedup_v1.dat"))
+
         relayEngine = RelayEngine(
             ownUserId = ownUserId,
             orgKeyStore = orgKeyStore,
+            seenPersistence = seenStore,
             listener = object : RelayEventListener {
                 override fun onMessageDelivered(frame: LinkUpFrame) {
                     val trace = FrameCodec.formatHopTrace(frame, ownUserId) { peerRegistry.resolveDisplayName(it) }
