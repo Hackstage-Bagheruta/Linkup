@@ -160,7 +160,7 @@ Passively counts unique BLE advertiser addresses (including phones/wearables **w
 For exact cross-language parity verification in Kotlin (`android/`) and Swift (`ios/`), `core/signal/traces/parity_vectors.json` is generated deterministically from the frozen defaults (`Q=0.125`, `R=4.0`, `txPowerDbm=-59.0`, `n=2.2`, `halfWindowDeg=22.5`, `hysteresisDeg=3.0`, `p=11`) by `core/signal/gen_parity.mjs`.
 
 - **Regenerate:** `node core/signal/gen_parity.mjs`
-- **Verify byte-for-byte:** `node core/signal/gen_parity.mjs --check` (also asserted by `node --test core/signal/signal.test.mjs`)
+- **Verify semantically:** `node core/signal/gen_parity.mjs --check` (also asserted by `node --test core/signal/signal.test.mjs` — exact match on integers/strings/hex/structure, relative & absolute `1e-12` tolerance on doubles to accommodate cross-platform libm 1-ULP differences)
 
 ### JSON Schema (`schema_version: 1`)
 - `frozen_defaults`: exact Kalman, Compass, and HLL parameters used to generate the file.

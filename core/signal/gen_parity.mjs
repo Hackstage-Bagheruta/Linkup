@@ -225,6 +225,113 @@ export function generateParityVectors() {
   };
 }
 
+export const FLOAT_REL_TOL = 1e-12;
+export const FLOAT_ABS_TOL = 1e-12;
+
+const FLOAT_FIELDS = new Set([
+  'filtered_rssi_dbm',
+  'distance_m',
+  'estimate',
+  'relative_error_pct',
+  'signed_error_deg',
+  'abs_error_deg',
+  'normalized_offset',
+  'heading_deg',
+  'target_bearing_deg',
+  'half_window_deg',
+  'hysteresis_deg',
+  'processNoiseQ',
+  'measurementNoiseR',
+  'txPowerDbm',
+  'pathLossExponent',
+  'minDistanceM',
+  'maxDistanceM',
+]);
+
+/**
+ * Semantically compare committed parity vectors against regenerated output:
+ * - Object keys, array lengths, booleans, nulls, strings (incl. hex), and integer fields: exact ===
+ * - Floating-point fields: |a - b| <= max(absTol, relTol * max(|a|, |b|)) (default 1e-12)
+ *
+ * Tolerates 1-ULP libm Math.pow/Math.log differences across OS/Node versions
+ * while keeping the committed parity_vectors.json golden file intact.
+ *
+ * @param {unknown} actual
+ * @param {unknown} expected
+ * @param {{ relTol?: number, absTol?: number }} [opts]
+ * @returns {{ ok: boolean, diffs: string[] }}
+ */
+export function compareParityVectors(actual, expected, opts = {}) {
+  const relTol = opts.relTol ?? FLOAT_REL_TOL;
+  const absTol = opts.absTol ?? FLOAT_ABS_TOL;
+  const diffs = [];
+
+  function walk(a, e, path, key) {
+    if (diffs.length >= 20) return;
+
+    if (e === null || a === null) {
+      if (a !== e) diffs.push(`${path}: actual=${JSON.stringify(a)} !== expected=${JSON.stringify(e)}`);
+      return;
+    }
+
+    if (Array.isArray(e)) {
+      if (!Array.isArray(a)) {
+        diffs.push(`${path}: expected array, got ${typeof a}`);
+        return;
+      }
+      if (a.length !== e.length) {
+        diffs.push(`${path}: array length actual=${a.length} !== expected=${e.length}`);
+        return;
+      }
+      for (let i = 0; i < e.length; i++) {
+        walk(a[i], e[i], `${path}[${i}]`, null);
+      }
+      return;
+    }
+
+    if (typeof e === 'object') {
+      if (typeof a !== 'object' || Array.isArray(a)) {
+        diffs.push(`${path}: expected object, got ${Array.isArray(a) ? 'array' : typeof a}`);
+        return;
+      }
+      const eKeys = Object.keys(e).sort();
+      const aKeys = Object.keys(a).sort();
+      if (aKeys.length !== eKeys.length || aKeys.some((k, idx) => k !== eKeys[idx])) {
+        diffs.push(`${path}: object keys mismatch actual=[${aKeys.join(',')}] expected=[${eKeys.join(',')}]`);
+        return;
+      }
+      for (const k of eKeys) {
+        walk(a[k], e[k], path ? `${path}.${k}` : k, k);
+      }
+      return;
+    }
+
+    if (typeof e === 'number') {
+      if (typeof a !== 'number' || !Number.isFinite(a) || !Number.isFinite(e)) {
+        diffs.push(`${path}: non-finite or non-number actual=${a}, expected=${e}`);
+        return;
+      }
+      if (key !== null && FLOAT_FIELDS.has(key)) {
+        const diff = Math.abs(a - e);
+        const bound = Math.max(absTol, relTol * Math.max(Math.abs(a), Math.abs(e)));
+        if (diff > bound) {
+          diffs.push(`${path}: float drift actual=${a}, expected=${e}, diff=${diff} > bound=${bound}`);
+        }
+      } else if (a !== e) {
+        diffs.push(`${path}: exact integer mismatch actual=${a} !== expected=${e}`);
+      }
+      return;
+    }
+
+    if (a !== e) {
+      diffs.push(`${path}: actual=${JSON.stringify(a)} !== expected=${JSON.stringify(e)}`);
+    }
+  }
+
+  walk(actual, expected, '$', null);
+  return { ok: diffs.length === 0, diffs };
+}
+
 /**
  * Serialize parity vectors as canonical UTF-8 JSON with LF line endings.
  * @returns {string}
@@ -240,18 +347,21 @@ const isMain =
 
 if (isMain) {
   const checkMode = process.argv.includes('--check');
-  const expected = Buffer.from(serializeParityVectors(), 'utf8');
 
   if (checkMode) {
-    const actual = readFileSync(PARITY_PATH);
-    if (Buffer.compare(actual, expected) !== 0) {
-      console.error(
-        `FAIL: ${PARITY_PATH} differs from regenerated output (actual=${actual.length}B, expected=${expected.length}B). Run: node core/signal/gen_parity.mjs`
-      );
+    const actualDoc = JSON.parse(readFileSync(PARITY_PATH, 'utf8'));
+    const expectedDoc = generateParityVectors();
+    const res = compareParityVectors(actualDoc, expectedDoc);
+    if (!res.ok) {
+      console.error(`FAIL: ${PARITY_PATH} differs semantically from regenerated output:`);
+      for (const d of res.diffs) console.error(`  - ${d}`);
       process.exit(1);
     }
-    console.log(`OK: parity_vectors.json matches byte-for-byte (${expected.length} bytes).`);
+    console.log(
+      `OK: parity_vectors.json matches semantically (exact ints/strings/hex, doubles within rel/abs ${FLOAT_REL_TOL}).`
+    );
   } else {
+    const expected = Buffer.from(serializeParityVectors(), 'utf8');
     writeFileSync(PARITY_PATH, expected);
     console.log(`Wrote ${PARITY_PATH} (${expected.length} bytes).`);
   }
