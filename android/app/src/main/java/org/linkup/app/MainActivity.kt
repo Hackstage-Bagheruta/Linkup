@@ -82,6 +82,7 @@ import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
 import org.linkup.app.ui.RadarCanvasView
 import org.linkup.app.ui.ReleaseWording
+import org.linkup.app.ui.theme.CrowdScale
 import org.linkup.app.ui.theme.LinkUpTheme
 import kotlin.math.roundToInt
 
@@ -1722,10 +1723,14 @@ class MainActivity : Activity(), LinkUpUiListener {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         card.queueMin?.let { q ->
+            val qColor = CrowdScale.colorForQueueMinutes(q)
             topRow.addView(TextView(this).apply {
                 text = "\u25F7 ${ReleaseWording.queueWait(q)}"
-                setTextColor(if (q >= 15) orange else secondary)
-                textSize = 12f
+                setTextColor(qColor)
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                background = rounded(withAlpha(qColor, 0.16f), 10)
+                setPadding(dp(8), dp(2), dp(8), dp(2))
             })
         }
         item.addView(topRow)
@@ -1753,13 +1758,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        val crowdLevel = (card.organizerCrowd ?: 0).coerceIn(0, 4)
-        val crowdBarColor = when (crowdLevel) {
-            0, 1 -> green
-            2 -> yellow
-            3 -> orange
-            else -> red
-        }
+        val crowdLevel = CrowdScale.clampedLevel(card.organizerCrowd ?: 0)
+        val crowdBarColor = CrowdScale.colorForLevel(crowdLevel)
         val meterRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1767,15 +1767,16 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         for (seg in 1..4) {
             meterRow.addView(View(this).apply {
-                val segColor = if (seg <= crowdLevel) crowdBarColor else withAlpha(secondary, 0.25f)
-                background = rounded(segColor, 2)
-                layoutParams = LinearLayout.LayoutParams(dp(10), dp(8)).apply { marginEnd = dp(4) }
+                val segColor = if (seg <= crowdLevel) crowdBarColor else LinkUpTheme.glassBorder
+                background = rounded(segColor, 4)
+                layoutParams = LinearLayout.LayoutParams(dp(18), dp(8)).apply { marginEnd = dp(4) }
             })
         }
         meterRow.addView(TextView(this).apply {
             text = ReleaseWording.crowdLabel(card.organizerCrowd)
-            setTextColor(secondary)
+            setTextColor(if (card.organizerCrowd != null) crowdBarColor else secondary)
             textSize = 11f
+            setTypeface(null, if (card.organizerCrowd != null) Typeface.BOLD else Typeface.NORMAL)
             setPadding(dp(4), 0, 0, 0)
         })
         bottomRow.addView(meterRow)
