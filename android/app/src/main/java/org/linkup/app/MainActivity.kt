@@ -4,12 +4,16 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationManager
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -46,6 +50,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.linkup.app.ble.BlePermissions
+import org.linkup.app.ble.BluetoothEnableRoute
+import org.linkup.app.ble.BluetoothStatePolicy
 import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpUiListener
 import org.linkup.app.ble.FirstRunSequencer
@@ -158,6 +164,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     // Tab 0: Radar
     private lateinit var bleStatusPill: TextView
+    private lateinit var radarBluetoothOffBanner: LinearLayout
     private lateinit var nearbyHllPill: TextView
     private lateinit var crowdLevelChipView: TextView
     private lateinit var meNameView: TextView
@@ -169,6 +176,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     // Tab 1: Conversations
     private lateinit var notificationsOffBanner: LinearLayout
+    private lateinit var messagesBluetoothOffBanner: LinearLayout
     private lateinit var pairedFriendsCard: LinearLayout
     private lateinit var messagesEmptyCard: LinearLayout
     private lateinit var noConversationsCard: LinearLayout
@@ -190,6 +198,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var conversationSubtitleView: TextView
     private lateinit var conversationThreadScroll: ScrollView
     private lateinit var conversationThreadBox: LinearLayout
+    private lateinit var chatBluetoothOffBanner: LinearLayout
     private lateinit var conversationInput: EditText
     private lateinit var conversationSendBtn: Button
     private lateinit var conversationByteCounter: TextView
@@ -228,6 +237,20 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     // Conversation navigation & full-page view state managed by conversationNav
     private var activityStarted: Boolean = false
+    private var bluetoothReceiverRegistered: Boolean = false
+
+    private val bluetoothStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            runOnUiThread {
+                if (state == BluetoothAdapter.STATE_ON) {
+                    maybeResumeTransportWhenBluetoothReady()
+                }
+                renderState()
+            }
+        }
+    }
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -292,6 +315,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     override fun onStart() {
         super.onStart()
         activityStarted = true
+        registerBluetoothStateReceiver()
         bleService?.setAppForeground(true)
         festivalMapView?.let {
             if (!mapLifecycleStarted) {
@@ -310,6 +334,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 mapLifecycleResumed = true
             }
         }
+        maybeResumeTransportWhenBluetoothReady()
         renderState()
         bleService?.setActiveChatPeer(conversationNav.openPeerId())
     }
@@ -328,6 +353,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     override fun onStop() {
         activityStarted = false
+        unregisterBluetoothStateReceiver()
         bleService?.setActiveChatPeer(null)
         bleService?.setAppForeground(false)
         festivalMapView?.let {
@@ -689,6 +715,91 @@ class MainActivity : Activity(), LinkUpUiListener {
             Uri.fromParts("package", packageName, null),
         )
         runCatching { startActivity(intent) }
+    }
+
+    private fun isBluetoothAdapterEnabled(): Boolean {
+        val mgr = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        return mgr?.adapter?.isEnabled == true
+    }
+
+    private fun hasBluetoothConnectPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    private fun registerBluetoothStateReceiver() {
+        if (bluetoothReceiverRegistered) return
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(bluetoothStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(bluetoothStateReceiver, filter)
+        }
+        bluetoothReceiverRegistered = true
+    }
+
+    private fun unregisterBluetoothStateReceiver() {
+        if (!bluetoothReceiverRegistered) return
+        runCatching { unregisterReceiver(bluetoothStateReceiver) }
+        bluetoothReceiverRegistered = false
+    }
+
+    private fun maybeResumeTransportWhenBluetoothReady() {
+        val svc = bleService ?: return
+        if (BluetoothStatePolicy.shouldAutoStartTransportOnResume(
+                hasUsername = hasStoredUsername(),
+                hasBlePermissions = BlePermissions.hasAllBlePermissions(this),
+                isBluetoothEnabled = isBluetoothAdapterEnabled(),
+                isTransportRunning = svc.isTransportRunning,
+            )
+        ) {
+            startForegroundService(Intent(this, LinkUpBleService::class.java))
+            svc.startBleTransport()
+        }
+    }
+
+    private fun openBluetoothEnableFlow() {
+        val route = BluetoothStatePolicy.enableRoute(
+            sdkInt = Build.VERSION.SDK_INT,
+            hasBluetoothConnectPermission = hasBluetoothConnectPermission(),
+        )
+        if (route == BluetoothEnableRoute.SYSTEM_ENABLE_PROMPT) {
+            val launched = runCatching {
+                startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            }.isSuccess
+            if (launched) return
+        }
+        runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+    }
+
+    private fun buildBluetoothOffBanner(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(surface, 14, withAlpha(red, 0.55f))
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        visibility = View.GONE
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(10) }
+
+        addView(TextView(this@MainActivity).apply {
+            text = "\u26A0 ${ReleaseWording.BLUETOOTH_OFF_WARNING}"
+            setTextColor(textColor)
+            textSize = 12.5f
+            setPadding(0, 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        addView(TextView(this@MainActivity).apply {
+            text = ReleaseWording.BLUETOOTH_OFF_ACTION
+            setTextColor(LinkUpTheme.onAccent)
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            background = LinkUpTheme.pill(this@MainActivity, red)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { openBluetoothEnableFlow() }
+        })
     }
 
     private fun startBleService() {
@@ -1147,17 +1258,30 @@ class MainActivity : Activity(), LinkUpUiListener {
         val svc = bleService ?: return
         val running = svc.isTransportRunning
 
-        // Radar top status pills (single row matching iOS radar.png)
+        // Radar top status pills (single row matching iOS radar.png) + 8c81b5d5 BT-off warning
         val hasBlePerms = BlePermissions.hasAllBlePermissions(this)
-        val pillState = ReleaseWording.radarStatusState(running, hasBlePerms)
-        bleStatusPill.text = ReleaseWording.radarStatusText(running, hasBlePerms)
-        if (pillState == ReleaseWording.RadarPillState.ACTIVE) {
-            bleStatusPill.setTextColor(green)
-            bleStatusPill.background = rounded(withAlpha(green, 0.16f), 20)
-        } else {
-            bleStatusPill.setTextColor(orange)
-            bleStatusPill.background = rounded(withAlpha(orange, 0.16f), 20)
+        val btEnabled = isBluetoothAdapterEnabled()
+        val pillState = ReleaseWording.radarStatusState(running, hasBlePerms, btEnabled)
+        bleStatusPill.text = ReleaseWording.radarStatusText(running, hasBlePerms, btEnabled)
+        when (pillState) {
+            ReleaseWording.RadarPillState.ACTIVE -> {
+                bleStatusPill.setTextColor(green)
+                bleStatusPill.background = rounded(withAlpha(green, 0.16f), 20)
+            }
+            ReleaseWording.RadarPillState.BLUETOOTH_OFF -> {
+                bleStatusPill.setTextColor(red)
+                bleStatusPill.background = rounded(LinkUpTheme.alertSoft, 20)
+            }
+            else -> {
+                bleStatusPill.setTextColor(orange)
+                bleStatusPill.background = rounded(withAlpha(orange, 0.16f), 20)
+            }
         }
+        val showBtOff = ReleaseWording.shouldShowBluetoothOffWarning(hasBlePerms, btEnabled)
+        val btBannerVis = if (showBtOff) View.VISIBLE else View.GONE
+        radarBluetoothOffBanner.visibility = btBannerVis
+        messagesBluetoothOffBanner.visibility = btBannerVis
+        chatBluetoothOffBanner.visibility = btBannerVis
 
         val peopleCrowd = svc.crowdPeopleEstimate()
         nearbyHllPill.text = peopleCrowd.displayText
@@ -1934,19 +2058,26 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         bleStatusPill = TextView(this@MainActivity).apply {
             val initialPerms = BlePermissions.hasAllBlePermissions(this@MainActivity)
-            text = ReleaseWording.radarStatusText(isTransportRunning = false, hasBlePermissions = initialPerms)
-            setTextColor(orange)
+            val initialBtOn = isBluetoothAdapterEnabled()
+            text = ReleaseWording.radarStatusText(
+                isTransportRunning = false,
+                hasBlePermissions = initialPerms,
+                isBluetoothEnabled = initialBtOn,
+            )
+            setTextColor(if (initialPerms && !initialBtOn) red else orange)
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            background = rounded(withAlpha(orange, 0.16f), 20)
+            background = rounded(if (initialPerms && !initialBtOn) LinkUpTheme.alertSoft else withAlpha(orange, 0.16f), 20)
             setPadding(dp(11), dp(6), dp(11), dp(6))
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                if (bleService?.isTransportRunning == true) {
-                    bleService?.stopBleTransport()
-                } else {
-                    startBleService()
+                val hasPerms = BlePermissions.hasAllBlePermissions(this@MainActivity)
+                val btOn = isBluetoothAdapterEnabled()
+                when (ReleaseWording.radarStatusState(bleService?.isTransportRunning == true, hasPerms, btOn)) {
+                    ReleaseWording.RadarPillState.ACTIVE -> bleService?.stopBleTransport()
+                    ReleaseWording.RadarPillState.BLUETOOTH_OFF -> openBluetoothEnableFlow()
+                    else -> startBleService()
                 }
             }
         }
@@ -1965,6 +2096,9 @@ class MainActivity : Activity(), LinkUpUiListener {
         statusRow.addView(pillSpacer)
         statusRow.addView(nearbyHllPill)
         addView(statusRow)
+
+        radarBluetoothOffBanner = buildBluetoothOffBanner()
+        addView(radarBluetoothOffBanner)
 
         // CAL-3: crowd level where you are (fresh organizer stage level wins, else local close ring).
         crowdLevelChipView = TextView(this@MainActivity).apply {
@@ -2076,6 +2210,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             textSize = 18f
         })
         addView(notificationsOffBanner)
+
+        messagesBluetoothOffBanner = buildBluetoothOffBanner()
+        addView(messagesBluetoothOffBanner)
 
         // Empty state card matching iOS MessagesView
         messagesEmptyCard = LinearLayout(this@MainActivity).apply {
@@ -2762,6 +2899,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             setBackgroundColor(canvasColor)
             setPadding(dp(12), dp(8), dp(12), dp(10))
         }
+        chatBluetoothOffBanner = buildBluetoothOffBanner()
+        composerWrap.addView(chatBluetoothOffBanner)
         val composerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -3258,13 +3397,21 @@ class MainActivity : Activity(), LinkUpUiListener {
             orientation = LinearLayout.VERTICAL
             background = rounded(surface, 14)
         }
+        val btEnabled = isBluetoothAdapterEnabled()
+        val btOn = svc?.isTransportRunning == true && btEnabled
         val btStatus = TextView(this).apply {
-            text = if (svc?.isTransportRunning == true) {
-                ReleaseWording.BLUETOOTH_STATUS_ON
-            } else {
-                ReleaseWording.BLUETOOTH_STATUS_PAUSED
+            text = when {
+                !btEnabled -> ReleaseWording.BLUETOOTH_STATUS_OFF
+                btOn -> ReleaseWording.BLUETOOTH_STATUS_ON
+                else -> ReleaseWording.BLUETOOTH_STATUS_PAUSED
             }
-            setTextColor(if (svc?.isTransportRunning == true) green else orange)
+            setTextColor(
+                when {
+                    !btEnabled -> red
+                    btOn -> green
+                    else -> orange
+                }
+            )
             textSize = 14f
         }
         val notifEnabled = (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)

@@ -16,27 +16,46 @@ object ReleaseWording {
     const val BLE_ACTIVE = "\u2708 Works offline \u00B7 Bluetooth on"
     const val BLE_PAUSED = "\u26A0 Bluetooth paused \u00B7 Tap to turn on"
     const val PERMISSIONS_NEEDED = "\u26A0 Allow nearby devices \u00B7 Tap to allow"
+    const val BLUETOOTH_OFF_PILL = "\u26A0 Bluetooth is off \u00B7 Turn on"
+    const val BLUETOOTH_OFF_WARNING =
+        "Bluetooth is off. Turn it on to find friends and send nearby messages."
+    const val BLUETOOTH_OFF_ACTION = "Turn on Bluetooth"
 
     enum class RadarPillState {
         ACTIVE,
         PERMISSIONS_NEEDED,
+        BLUETOOTH_OFF,
         BLUETOOTH_PAUSED,
     }
 
-    fun radarStatusState(isTransportRunning: Boolean, hasBlePermissions: Boolean): RadarPillState = when {
-        isTransportRunning -> RadarPillState.ACTIVE
+    fun radarStatusState(
+        isTransportRunning: Boolean,
+        hasBlePermissions: Boolean,
+        isBluetoothEnabled: Boolean = true,
+    ): RadarPillState = when {
         !hasBlePermissions -> RadarPillState.PERMISSIONS_NEEDED
+        !isBluetoothEnabled -> RadarPillState.BLUETOOTH_OFF
+        isTransportRunning -> RadarPillState.ACTIVE
         else -> RadarPillState.BLUETOOTH_PAUSED
     }
 
-    fun radarStatusText(isTransportRunning: Boolean, hasBlePermissions: Boolean): String = when (
-        radarStatusState(isTransportRunning, hasBlePermissions)
-    ) {
+    fun radarStatusText(
+        isTransportRunning: Boolean,
+        hasBlePermissions: Boolean,
+        isBluetoothEnabled: Boolean = true,
+    ): String = when (radarStatusState(isTransportRunning, hasBlePermissions, isBluetoothEnabled)) {
         RadarPillState.ACTIVE -> BLE_ACTIVE
         RadarPillState.PERMISSIONS_NEEDED -> PERMISSIONS_NEEDED
+        RadarPillState.BLUETOOTH_OFF -> BLUETOOTH_OFF_PILL
         RadarPillState.BLUETOOTH_PAUSED -> BLE_PAUSED
     }
+
+    /** Persistent unobtrusive warning shown only when permissions are granted and Bluetooth radio is off. */
+    fun shouldShowBluetoothOffWarning(hasBlePermissions: Boolean, isBluetoothEnabled: Boolean): Boolean =
+        hasBlePermissions && !isBluetoothEnabled
+
     const val BLUETOOTH_STATUS_ON = "Bluetooth on"
+    const val BLUETOOTH_STATUS_OFF = "Bluetooth off"
     const val BLUETOOTH_STATUS_PAUSED = "Bluetooth paused"
     const val CONNECTED_DIRECTLY = "Connected directly"
     const val SETTINGS_TITLE = "Settings"
