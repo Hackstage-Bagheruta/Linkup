@@ -337,6 +337,19 @@ public final class LinkUpBLEManager: NSObject,
         }
     }
 
+    /// Re-reads the current CoreBluetooth central manager state on `bleQueue` and publishes
+    /// any change on the main queue (safe to call on foreground return or before `start()`).
+    public func refreshRadioState() {
+        bleQueue.async { [weak self] in
+            guard let self, let central = self.centralManager else { return }
+            let state = central.state
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.centralState != state else { return }
+                self.centralState = state
+            }
+        }
+    }
+
     // MARK: - Peripheral Role Setup & Delegate (§3.1, §3.2, §4)
 
     private func ensurePeripheralRunning() {
