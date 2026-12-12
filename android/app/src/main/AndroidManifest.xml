@@ -22,6 +22,7 @@
 
     <!-- Required for BLE scan results on API <= 30 and full RSSI / ambient HLL discovery -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <!-- Camera for offline QR pairing (linkup://pair & linkup://org) -->
     <uses-permission android:name="android.permission.CAMERA" />
