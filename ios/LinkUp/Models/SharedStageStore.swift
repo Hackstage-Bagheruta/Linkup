@@ -233,6 +233,27 @@ public final class SharedStageStore {
         return stages
     }
 
+    /// Writes the local crowd estimate to exactly one stage (`stage`, or none when nil) and clears it
+    /// from every other stage, so a stage the user walked away from never keeps a stale range (CAL-1
+    /// review, ania). Organizer fields are untouched. Saves only when something changed.
+    @discardableResult
+    public func setLocalCrowd(_ count: Int, peopleRange: String?, forStage stage: String?) -> [StageUpdateRecord] {
+        var stages = loadStages()
+        var changed = false
+        for index in stages.indices {
+            let record = stages[index]
+            let isTarget = record.stage == stage
+            let newCount: Int? = isTarget ? max(0, count) : nil
+            let newRange: String? = isTarget ? peopleRange : nil
+            if record.hllCount != newCount || record.peopleRange != newRange {
+                stages[index] = record.withHLLCount(newCount, peopleRange: newRange)
+                changed = true
+            }
+        }
+        if changed { saveStages(stages) }
+        return stages
+    }
+
     /// Resets stored stages to the seed fixture and persists them.
     @discardableResult
     public func resetToSeed() -> [StageUpdateRecord] {

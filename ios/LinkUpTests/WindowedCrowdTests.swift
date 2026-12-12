@@ -99,6 +99,31 @@ final class WindowedCrowdTests: XCTestCase {
         }
     }
 
+    /// ania review: moving to another stage (or losing the stage fix) must not leave a stale range behind.
+    func testLocalCrowdLivesOnExactlyOneStage() throws {
+        let suite = "linkup.tests.localcrowd.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SharedStageStore(userDefaults: defaults)
+        store.saveStages([
+            StageUpdateRecord(stage: "Main Stage", act: "A", crowd: 3),
+            StageUpdateRecord(stage: "Garden Stage", act: "B", crowd: 1),
+        ])
+
+        var stages = store.setLocalCrowd(700, peopleRange: "800–2,000", forStage: "Main Stage")
+        XCTAssertEqual(stages.map(\.peopleRange), ["800–2,000", nil])
+        XCTAssertEqual(stages.map(\.hllCount), [700, nil])
+
+        stages = store.setLocalCrowd(90, peopleRange: "100–250", forStage: "Garden Stage")
+        XCTAssertEqual(stages.map(\.peopleRange), [nil, "100–250"])
+        XCTAssertEqual(stages.map(\.hllCount), [nil, 90])
+        XCTAssertEqual(stages.map(\.crowd), [3, 1], "organizer crowd untouched")
+
+        stages = store.setLocalCrowd(90, peopleRange: "100–250", forStage: nil)
+        XCTAssertEqual(stages.map(\.peopleRange), [nil, nil])
+        XCTAssertEqual(store.loadStages().compactMap(\.peopleRange), [], "persisted")
+    }
+
     func testStageRecordCarriesRangeButWirePayloadCannotSetIt() throws {
         let record = StageUpdateRecord(stage: "Main Stage", act: "Signal Coast").withHLLCount(700, peopleRange: "800–2,000")
         let decoded = try JSONDecoder().decode(StageUpdateRecord.self, from: JSONEncoder().encode(record))

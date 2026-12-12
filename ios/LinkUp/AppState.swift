@@ -128,6 +128,8 @@ final class AppState: ObservableObject {
     @Published private(set) var crowdDisplay: CrowdDisplay = .insufficient(devices: 0)
     /// Range last written to the shared stage store (widget), so it is only rewritten on change.
     private var storedPeopleRange: String?
+    /// Stage the local crowd estimate was last written to (nil = none).
+    private var storedCrowdStage: String?
 
     /// CAL-1 crowd chip text for release screens: the people range, "—" with too little data,
     /// or "Crowd estimate unavailable" with Bluetooth off. Never a single people number.
@@ -793,16 +795,16 @@ final class AppState: ObservableObject {
 
         let devices = display.devices
         let range = display.rangeText
-        guard devices != hllCrowdCount || range != storedPeopleRange else { return }
+        guard devices != hllCrowdCount || range != storedPeopleRange || stage != storedCrowdStage else { return }
         if devices != hllCrowdCount {
             hllCrowdCount = devices
             eventLogger.logHLLEstimate(stage: stage ?? "nearby", estimate: devices)
         }
         storedPeopleRange = range
-        // CAL-3: only the geofenced stage gets the count (no fix → "near you", no stage).
-        if let stage {
-            stages = stageStore.updateHLLCount(devices, peopleRange: range, forStage: stage)
-        }
+        storedCrowdStage = stage
+        // CAL-3: only the geofenced stage gets the count (no fix → "near you", no stage). Switching
+        // stage (or losing the fix) clears the previous stage's range so it never goes stale.
+        stages = stageStore.setLocalCrowd(devices, peopleRange: range, forStage: stage)
         if now.timeIntervalSince(lastCrowdWidgetReload) >= Self.crowdWidgetReloadMinIntervalSec {
             lastCrowdWidgetReload = now
             WidgetCenter.shared.reloadAllTimelines()
