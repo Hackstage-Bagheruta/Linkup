@@ -3,14 +3,18 @@ package org.linkup.app.ui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.View
 import org.linkup.app.ble.PeerSnapshot
+import org.linkup.app.signal.CompassAccuracy
 import org.linkup.app.signal.CompassGate
 import org.linkup.app.signal.CompassMath
 import org.linkup.app.signal.ProximityBucket
+import org.linkup.app.signal.RadarHeading
 import org.linkup.app.signal.RssiBandClassifier
 import org.linkup.app.ui.theme.LinkUpTheme
 import kotlin.math.cos
@@ -23,10 +27,17 @@ import kotlin.math.sin
  * Visual layout matches iOS RadarView (docs/ui-ref/ios/radar.png):
  * 3 concentric circles (5m/12m/25m), rotating compass crosshairs (red N, secondary S/E/W),
  * center accent dot with white border, green paired / orange unpaired blips.
+ *
+ * RADAR-1: the "Me" cone is drawn from the compass with a width based on sensor accuracy,
+ * and a friend's bearing is drawn ONLY when it is reliable (UWB, or GPS with both
+ * accuracies much smaller than the distance). Unknown-direction friends get a distance
+ * ring + "Direction unknown" label instead of an invented azimuth.
  */
 class RadarCanvasView(context: Context) : View(context) {
     private val compassGate = CompassGate()
     private var headingDeg: Double = 0.0
+    private var headingAccuracy: Int = CompassAccuracy.MEDIUM
+    private var headingUp: Boolean = true
     private var pairedPeers: List<PeerSnapshot> = emptyList()
     private var selectedPeerIdx: Int = 0
 
@@ -47,6 +58,12 @@ class RadarCanvasView(context: Context) : View(context) {
         strokeWidth = 1f * density
         color = (accent and 0x00FFFFFF) or 0x48000000
     }
+    private val unknownRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f * density
+        color = (violet and 0x00FFFFFF) or 0x66000000
+        pathEffect = DashPathEffect(floatArrayOf(7f * density, 5f * density), 0f)
+    }
     private val axisPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1f * density
@@ -64,6 +81,11 @@ class RadarCanvasView(context: Context) : View(context) {
         color = secondary
         typeface = Typeface.MONOSPACE
         textSize = 9f * density
+        textAlign = Paint.Align.CENTER
+    }
+    private val unknownFooterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = secondary
+        textSize = 9.5f * density
         textAlign = Paint.Align.CENTER
     }
     private val cardinalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -107,9 +129,17 @@ class RadarCanvasView(context: Context) : View(context) {
     }
     private val oval = RectF()
     private val pillRect = RectF()
+    private val selfArrow = Path()
 
-    fun updateRadar(headingDeg: Double, pairedFriends: List<PeerSnapshot>) {
+    fun updateRadar(
+        headingDeg: Double,
+        pairedFriends: List<PeerSnapshot>,
+        headingAccuracy: Int = CompassAccuracy.MEDIUM,
+        headingUp: Boolean = true,
+    ) {
         this.headingDeg = CompassMath.normalizeAngleDeg(headingDeg)
+        this.headingAccuracy = headingAccuracy
+        this.headingUp = headingUp
         this.pairedPeers = pairedFriends
         if (selectedPeerIdx >= pairedPeers.size) selectedPeerIdx = 0
         invalidate()
@@ -132,27 +162,27 @@ class RadarCanvasView(context: Context) : View(context) {
         val maxR = min(cx, cy) - 18f * density
         if (maxR <= 20f) return
 
-        // Evaluate compass gate for primary paired friend (if any)
-        val primary = pairedPeers.getOrNull(selectedPeerIdx)
-        val gateEval = primary?.let { compassGate.evaluate(headingDeg, it.bearingDeg) }
-
-        // Forward +/- 22.5 deg bearing cone (only highlighted when paired peers exist)
-        if (primary != null) {
-            oval.set(cx - maxR, cy - maxR, cx + maxR, cy + maxR)
-            val sweep = (compassGate.config.halfWindowDeg * 2.0).toFloat()
-            val startAngle = -90f - sweep / 2f
-            canvas.drawArc(
-                oval,
-                startAngle,
-                sweep,
-                true,
-                if (gateEval?.inGate == true) coneInGatePaint else conePaint,
-            )
+        // RADAR-1: the "Me" cone is always visible. Its width is the compass accuracy:
+        // a wide cone means "the heading is uncertain", not a wider field of view.
+        val reliablePrimary = pairedPeers.firstOrNull { it.directionReliable && it.bearingDeg != null }
+        val gateEval = reliablePrimary?.let {
+            compassGate.evaluate(headingDeg, it.bearingDeg ?: headingDeg)
         }
+        val halfAngle = CompassAccuracy.coneHalfAngleDeg(headingAccuracy).toFloat()
+        // Heading-up: the cone points at the top. North-up: it points at the real heading.
+        val coneCenter = if (headingUp) -90f else headingDeg.toFloat() - 90f
+        oval.set(cx - maxR, cy - maxR, cx + maxR, cy + maxR)
+        canvas.drawArc(
+            oval,
+            coneCenter - halfAngle,
+            halfAngle * 2f,
+            true,
+            if (gateEval?.inGate == true) coneInGatePaint else conePaint,
+        )
 
-        // Rotating compass crosshairs + N/E/S/W labels (rotated by -headingDeg, matching iOS radar.png)
+        // Rotating compass crosshairs + N/E/S/W labels. North-up mode keeps the card fixed.
         canvas.save()
-        canvas.rotate(-headingDeg.toFloat(), cx, cy)
+        if (headingUp) canvas.rotate(-headingDeg.toFloat(), cx, cy)
         canvas.drawLine(cx - maxR, cy, cx + maxR, cy, axisPaint)
         canvas.drawLine(cx, cy - maxR, cx, cy + maxR, axisPaint)
 
@@ -173,33 +203,58 @@ class RadarCanvasView(context: Context) : View(context) {
             canvas.drawText(tag, cx, cy - r + 11f * density, ringLabelPaint)
         }
 
-        // Center self dot (12dp accent circle + 2dp white border, matching iOS radar.png)
+        // Center self dot + a small forward triangle: the cone shows where "in front" is.
         canvas.drawCircle(cx, cy, 6f * density, selfPaint)
         canvas.drawCircle(cx, cy, 6f * density, selfStrokePaint)
+        canvas.save()
+        if (!headingUp) canvas.rotate(headingDeg.toFloat(), cx, cy)
+        selfArrow.reset()
+        selfArrow.moveTo(cx, cy - 15f * density)
+        selfArrow.lineTo(cx - 5.5f * density, cy - 4f * density)
+        selfArrow.lineTo(cx + 5.5f * density, cy - 4f * density)
+        selfArrow.close()
+        canvas.drawPath(selfArrow, selfPaint)
+        canvas.restore()
 
-        // Plot paired friend blips using CAL-2 RSSI bands (hide meters except Very close)
+        var unknownDirectionCount = 0
         for (peer in pairedPeers) {
             if (peer.proximity == ProximityBucket.OUT_OF_RANGE) continue
             val normDist = RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm)
-            val relDeg = CompassMath.shortestSignedAngleDiffDeg(headingDeg, peer.bearingDeg)
-            val rad = Math.toRadians(relDeg - 90.0)
-            val px = cx + (maxR * normDist * cos(rad)).toFloat()
-            val py = cy + (maxR * normDist * sin(rad)).toFloat()
+            val bearing = peer.bearingDeg
+            if (peer.directionReliable && bearing != null) {
+                val relDeg = RadarHeading.relativeBearingDeg(bearing, headingDeg, headingUp)
+                val rad = Math.toRadians(relDeg - 90.0)
+                val px = cx + (maxR * normDist * cos(rad)).toFloat()
+                val py = cy + (maxR * normDist * sin(rad)).toFloat()
 
-            blipPaint.color = if (peer.isPaired) violet else orange
-            canvas.drawCircle(px, py, 5.5f * density, blipPaint)
-            canvas.drawCircle(px, py, 5.5f * density, blipStrokePaint)
+                blipPaint.color = if (peer.isPaired) violet else orange
+                canvas.drawCircle(px, py, 5.5f * density, blipPaint)
+                canvas.drawCircle(px, py, 5.5f * density, blipStrokePaint)
 
-            val label = "${peer.displayName} \u00B7 ${peer.proximityLabel}"
-            val tw = blipTextPaint.measureText(label)
-            val padH = 6f * density
-            val padV = 3f * density
-            val bfm = blipTextPaint.fontMetrics
-            val th = bfm.descent - bfm.ascent
-            val pillTop = py - 9f * density - th - padV * 2f
-            pillRect.set(px - tw / 2f - padH, pillTop, px + tw / 2f + padH, pillTop + th + padV * 2f)
-            canvas.drawRoundRect(pillRect, pillRect.height() / 2f, pillRect.height() / 2f, pillBgPaint)
-            canvas.drawText(label, px, pillRect.centerY() - (bfm.ascent + bfm.descent) / 2f, blipTextPaint)
+                drawPeerPill(canvas, px, py, "${peer.displayName} \u00B7 ${peer.proximityLabel}")
+            } else {
+                // No reliable bearing: show only the distance ring. Never invent an azimuth.
+                unknownDirectionCount++
+                canvas.drawCircle(cx, cy, maxR * normDist, unknownRingPaint)
+            }
         }
+
+        if (unknownDirectionCount > 0) {
+            val label = ReleaseWording.DIRECTION_UNKNOWN
+            val y = cy + maxR - 5f * density
+            canvas.drawText(label, cx, y, unknownFooterPaint)
+        }
+    }
+
+    private fun drawPeerPill(canvas: Canvas, px: Float, py: Float, label: String) {
+        val tw = blipTextPaint.measureText(label)
+        val padH = 6f * density
+        val padV = 3f * density
+        val bfm = blipTextPaint.fontMetrics
+        val th = bfm.descent - bfm.ascent
+        val pillTop = py - 9f * density - th - padV * 2f
+        pillRect.set(px - tw / 2f - padH, pillTop, px + tw / 2f + padH, pillTop + th + padV * 2f)
+        canvas.drawRoundRect(pillRect, pillRect.height() / 2f, pillRect.height() / 2f, pillBgPaint)
+        canvas.drawText(label, px, pillRect.centerY() - (bfm.ascent + bfm.descent) / 2f, blipTextPaint)
     }
 }

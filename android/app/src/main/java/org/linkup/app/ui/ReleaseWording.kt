@@ -60,6 +60,13 @@ object ReleaseWording {
     const val CONNECTED_DIRECTLY = "Connected directly"
     const val SETTINGS_TITLE = "Settings"
 
+    // RADAR-1: honest direction wording (parity with iOS ReleaseWording).
+    const val DIRECTION_UNKNOWN = "Direction unknown \u2014 move apart or go outdoors"
+    const val DIRECTION_UNKNOWN_SHORT = "Direction unknown"
+
+    fun directionLabel(reliable: Boolean): String =
+        if (reliable) CONNECTED_DIRECTLY else DIRECTION_UNKNOWN_SHORT
+
     // Conversations & Messaging
     const val EMPTY_FRIENDS_TITLE = "No friends added yet"
     const val EMPTY_FRIENDS_DETAIL = "Scan a friend's LinkUp code to start chatting \u2013 no signal needed."

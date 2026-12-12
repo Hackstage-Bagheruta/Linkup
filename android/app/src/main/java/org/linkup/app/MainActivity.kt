@@ -73,6 +73,7 @@ import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStatus
 import org.linkup.app.protocol.UsernameValidationResult
 import org.linkup.app.protocol.UsernameValidator
+import org.linkup.app.signal.CompassAccuracy
 import org.linkup.app.signal.FusedCrowdLevel
 import org.linkup.app.ui.AnnouncementsNavController
 import org.linkup.app.ui.CompassSensorTracker
@@ -174,7 +175,10 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var crowdLevelChipView: TextView
     private lateinit var meNameView: TextView
     private lateinit var meIdView: TextView
+    private lateinit var radarHeadingToggle: TextView
     private lateinit var radarCanvas: RadarCanvasView
+    private var currentHeadingAccuracy: Int = CompassAccuracy.MEDIUM
+    private var radarHeadingUp: Boolean = true
     private lateinit var nearbyHeaderTitle: TextView
     private lateinit var nearbyHeadingLabel: TextView
     private lateinit var radarPeersContainer: LinearLayout
@@ -307,10 +311,17 @@ class MainActivity : Activity(), LinkUpUiListener {
         restoreNavigationState(savedInstanceState, intent)
         registerBackNavigation()
 
-        compassTracker = CompassSensorTracker(this) { heading ->
-            currentHeadingDeg = heading
-            runOnUiThread { updateRadarOnly() }
-        }
+        compassTracker = CompassSensorTracker(
+            context = this,
+            onHeadingChanged = { heading ->
+                currentHeadingDeg = heading
+                runOnUiThread { updateRadarOnly() }
+            },
+            onSensorAccuracyChanged = { accuracy ->
+                currentHeadingAccuracy = accuracy
+                runOnUiThread { updateRadarOnly() }
+            },
+        )
 
         val intent = Intent(this, LinkUpBleService::class.java)
         bindService(intent, connection, Context.BIND_AUTO_CREATE)
@@ -1369,7 +1380,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun updateRadarOnly() {
         val svc = bleService ?: return
         val pairedLive = svc.peerRegistry.snapshots().filter { it.isPaired }
-        radarCanvas.updateRadar(currentHeadingDeg, pairedLive)
+        radarCanvas.updateRadar(currentHeadingDeg, pairedLive, currentHeadingAccuracy, radarHeadingUp)
         val degInt = currentHeadingDeg.roundToInt()
         val card = cardinalDirection(currentHeadingDeg)
         compassChipView.text = "\u27A4 $card"
@@ -1446,7 +1457,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         val otherLive = allPeers.filter { !it.isPaired }
 
         // Tab 0: Radar
-        radarCanvas.updateRadar(currentHeadingDeg, pairedLive)
+        radarCanvas.updateRadar(currentHeadingDeg, pairedLive, currentHeadingAccuracy, radarHeadingUp)
         val degInt = currentHeadingDeg.roundToInt()
         val card = cardinalDirection(currentHeadingDeg)
         compassChipView.text = "\u27A4 $card"
@@ -1569,7 +1580,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             leftCol.addView(nameRow)
             leftCol.addView(TextView(this).apply {
-                text = DeveloperTools.formatDebugPeerMeta(p) ?: ReleaseWording.CONNECTED_DIRECTLY
+                text = DeveloperTools.formatDebugPeerMeta(p)
+                    ?: ReleaseWording.directionLabel(p.directionReliable)
                 setTextColor(secondary)
                 typeface = if (DeveloperTools.IS_AVAILABLE) Typeface.MONOSPACE else Typeface.DEFAULT
                 textSize = 11f
@@ -2262,6 +2274,26 @@ class MainActivity : Activity(), LinkUpUiListener {
             visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
         }
         idRow.addView(meNameView)
+        radarHeadingToggle = TextView(this@MainActivity).apply {
+            text = "Heading up"
+            setTextColor(accent)
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            background = rounded(withAlpha(accent, 0.16f), 12)
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                radarHeadingUp = !radarHeadingUp
+                text = if (radarHeadingUp) "Heading up" else "North up"
+                updateRadarOnly()
+            }
+        }
+        idRow.addView(radarHeadingToggle)
         idRow.addView(meIdView)
         addView(idRow)
 
