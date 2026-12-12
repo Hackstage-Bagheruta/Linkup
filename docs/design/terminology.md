@@ -35,6 +35,9 @@ Rules:
 | "~N HLL" / "Passive HLL: ~N" (stage cards) | "About N people around" | Algorithm name → Developer only. |
 | "Nm queue" | "~N min wait" | |
 | "Logs" toolbar button (Radar, both) | removed in release | Moves into Developer. |
+| iOS `AppState.bleStatusText`: "BLE Active (Scan + Adv)" / "BLE Scanning" / "BLE Advertising" / "BLE Unsupported" | "Bluetooth on" / "Bluetooth on" / "Bluetooth on" / "Bluetooth unavailable on this phone" | Scan/advertise split → Developer only. |
+| iOS AnnouncementsView (organizer compose): "EXPIRY (TTL)" / "0/200 bytes" / "Signed announcement queued for BLE relay (…)" / "No verified announcements yet." | "Expires" / "0/200 characters" / "Announcement sent." / "No announcements yet." | The 200-byte limit stays enforced; only the counter label changes. |
+| iOS Broadcasts toolbar "Org Key" label + sheet title | "Organizer" | Same on Android. |
 | "Org: X/4" + "HLL: N" (Android home-screen widget) | crowd word + "About N people around" | `LinkUpAppWidgetProvider.kt`. |
 | "Waiting for signed organizer stage updates…" (iOS Broadcasts) | "Waiting for stage updates from the organizers…" | |
 | "No verified broadcasts received yet." | "No announcements yet." | |
