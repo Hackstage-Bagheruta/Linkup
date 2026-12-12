@@ -259,6 +259,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
     /** RADAR-3 §4 rule 5: per-friend last LOC transmission (and last coordinate frame). */
     private val locLastTxAtSec = HashMap<Bytes8, Long>()
+    // RADAR-6 §Find: local receive time of each friend's last FLAG_REQ (2 s answer floor).
+    private val lastReqAtByPeer = HashMap<Bytes8, Long>()
     private val locLastCoordsTxAtSec = HashMap<Bytes8, Long>()
     private val netLastPutAtSec = java.util.concurrent.ConcurrentHashMap<Bytes8, Long>()
     private val netLastCoordsPutAtSec = java.util.concurrent.ConcurrentHashMap<Bytes8, Long>()
@@ -743,6 +745,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         findWarmerColder = Radar6FindController.WarmerColder.NONE
         setFindGpsMode(false)
         radar6History.clearAll()
+        lastReqAtByPeer.clear()
         r6LastPointIds = emptySet()
         r6LastListIds = emptySet()
         if (::sharedLocation.isInitialized) {
@@ -912,6 +915,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 )
                 // RADAR-6 r6: accepted coordinate fixes feed the RAM-only history for smoothing.
                 val pt = outcome.plaintext
+                if (pt.isRequest) {
+                    // RADAR-6 §Find: remember when this friend last asked so the answer uses the
+                    // 2 s floor (senderDecision lastReqAt); this is NOT a coordinate TX.
+                    lastReqAtByPeer[frame.srcId] = nowSec
+                }
                 if (!pt.isNoFix && !pt.isStopRevoke && pt.accuracyDm > 0) {
                     radar6History.add(
                         peerId = frame.srcId.toHex(),
@@ -1326,6 +1334,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         val backgroundLocation = canShareLocationInBackground()
         val nowMs = System.currentTimeMillis()
         locSharing.pruneExpired(nowSec)
+        // RADAR-6 §Find: stale REQ timestamps no longer affect the 2 s answer floor.
+        lastReqAtByPeer.entries.removeAll { nowSec - it.value > Radar6.FIND_REQ_MAX_AGE_SEC }
         var sentAny = false
         for (snap in snapshots) {
             val xpk = peerRegistry.friendKeysFor(snap.userId)?.x25519Pub ?: continue
@@ -1340,6 +1350,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 lastTxAt = locLastTxAtSec[snap.userId],
                 reqUntil = locSharing.entry(snap.userId)?.reqUntil,
                 ownFix = ownFix?.fix,
+                lastReqAt = lastReqAtByPeer[snap.userId],
             )
             if (!decision.send) continue
             val frame = locSharing.makeFrame(
@@ -1447,9 +1458,10 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             locFlags = flags,
         ) ?: return
         relayEngine.enqueueDirectFrame(frame)
-        locLastTxAtSec[peerId] = nowSec
         gattClient?.nudgeKnownPeers()
         appendLog("TX LOC flags=$flags coords=false")
+        // RADAR-6 B1: a Find REQ is NOT a coordinate TX. Writing locLastTxAtSec here would make
+        // Radar3.senderDecision see a fresh lastTxAt and starve our own coordinate answers.
     }
 
     /** Short 30 ms tick; guarded by the (normal) VIBRATE permission and device capability. */

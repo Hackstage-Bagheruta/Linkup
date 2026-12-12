@@ -400,6 +400,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     override fun onStop() {
         activityStarted = false
         syncLocationUiState()
+        // RADAR-6 B2: never keep the 1 s Find GPS listener + 2 s FLAG_REQ running in the background.
+        stopRadar6Find()
         unregisterBluetoothStateReceiver()
         bleService?.setActiveChatPeer(null)
         bleService?.setAppForeground(false)
@@ -975,6 +977,8 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     private fun selectTab(idx: Int) {
         activeTab = idx
+        // RADAR-6 B2: leaving the Radar tab ends Find (overlay, 1 s GPS, 2 s FLAG_REQ).
+        if (idx != 0) stopRadar6Find()
         if (conversationNav.isConversationOpen()) {
             conversationNav.selectTab(idx)
             syncConversationPageVisibility()
@@ -1581,6 +1585,9 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     private fun stopRadar6Find() {
+        // Guard: onStop and selectTab both call this; the service stop is idempotent, but repeated
+        // calls should not hide/relog anything.
+        if (radar6FindPeerId == null && radar6FindOverlay?.visibility != View.VISIBLE) return
         (bleService as? Radar6FindBridge)?.stopRadar6Find()
         radar6FindPeerId = null
         radar6FindPeerName = null
