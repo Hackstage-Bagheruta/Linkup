@@ -467,7 +467,7 @@ def _check_f1_07(records: List[LogRecord]) -> CheckResult:
 
 
 def _check_f1_08(records: List[LogRecord]) -> CheckResult:
-    """F1-08: No deliver/relay where src == dev or dev in hop_trace."""
+    """F1-08: No deliver/relay loop (src == dev, duplicate relay in hop_trace, or dev in prior hops)."""
     violations: List[str] = []
     checked = 0
 
@@ -479,10 +479,29 @@ def _check_f1_08(records: List[LogRecord]) -> CheckResult:
             violations.append(
                 f"loop/self-{r.ev}: dev={r.dev} == src={r.src} msg={r.msg_id} ({r.loc})"
             )
-        if r.dev in r.hop_trace:
+        ht = r.hop_trace
+        if len(set(ht)) < len(ht):
             violations.append(
-                f"loop {r.ev}: dev={r.dev} already in hop_trace={r.hop_trace} msg={r.msg_id} ({r.loc})"
+                f"loop {r.ev}: dev={r.dev} already in hop_trace={ht} (duplicate relay) msg={r.msg_id} ({r.loc})"
             )
+        elif r.ev == "deliver":
+            if r.dev in ht:
+                violations.append(
+                    f"loop deliver: dev={r.dev} already in hop_trace={ht} msg={r.msg_id} ({r.loc})"
+                )
+        else:
+            # Android relay_enqueue logs the post-append outbound frame where
+            # hop == len(hop_trace) and hop_trace[-1] == dev (single valid append).
+            is_valid_post_append = (
+                len(ht) >= 1
+                and ht[-1] == r.dev
+                and r.dev not in ht[:-1]
+                and (r.hop is None or r.hop == len(ht))
+            )
+            if r.dev in ht and not is_valid_post_append:
+                violations.append(
+                    f"loop relay_enqueue: dev={r.dev} already in hop_trace={ht} msg={r.msg_id} ({r.loc})"
+                )
 
     if violations:
         return CheckResult(
