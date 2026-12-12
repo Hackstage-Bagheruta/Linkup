@@ -20,6 +20,7 @@ import {
   applyReceived,
   cachedFix,
   radarPlot,
+  gpsPrecision,
   initialBearingDegrees,
   haversineMeters,
   normalizeDegrees,
@@ -137,6 +138,17 @@ test('receiver timelines', () => {
 
 test('radar plot', () => {
   for (const c of V.plot) close(radarPlot(c.input), c.expected, c.id);
+});
+
+test('r5 gps precision rule (combined accuracy, 1x / 2x)', () => {
+  for (const c of V.gps_precision) {
+    const { selfAcc, peerAcc, dist } = c.input;
+    assert.equal(gpsPrecision(selfAcc, peerAcc, dist), c.expected, JSON.stringify(c.input));
+  }
+  assert.equal(gpsPrecision(10, 10, 20), 'none');
+  assert.equal(gpsPrecision(10, 10, 30), 'approximate');
+  assert.equal(gpsPrecision(10, 10, 41), 'precise');
+  assert.equal(gpsPrecision(5, Number.NaN, 100), 'none');
 });
 
 test('privacy invariants of the reference model', () => {

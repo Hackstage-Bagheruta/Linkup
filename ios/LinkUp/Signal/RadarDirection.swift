@@ -192,21 +192,64 @@ public enum RadarDirectionMath {
         return normalizeDegrees(atan2(y, x) * 180.0 / .pi)
     }
 
-    /// GPS direction is reliable only when both devices have positive finite accuracy strictly better than half the separation.
-    public static func isGPSDirectionReliable(
+    public enum GPSPrecision: String, Equatable, Sendable {
+        case precise, approximate, none
+    }
+
+    /// RADAR-3 r5 (#4682, core `gpsPrecision`): combined = self + peer accuracy.
+    /// distance > 2 × combined → precise; combined < distance ≤ 2 × combined → approximate (dot with an
+    /// uncertainty wedge, "~"); distance ≤ combined or invalid input → none (distance ring, no direction).
+    public static func gpsPrecision(
         selfAccuracyMeters: Double,
         peerAccuracyMeters: Double,
         distanceMeters: Double
-    ) -> Bool {
+    ) -> GPSPrecision {
         guard selfAccuracyMeters.isFinite,
               peerAccuracyMeters.isFinite,
               distanceMeters.isFinite,
               selfAccuracyMeters > 0,
               peerAccuracyMeters > 0,
               distanceMeters > 0 else {
-            return false
+            return .none
         }
-        return selfAccuracyMeters * 2.0 < distanceMeters && peerAccuracyMeters * 2.0 < distanceMeters
+        let combined = selfAccuracyMeters + peerAccuracyMeters
+        if distanceMeters <= combined { return .none }
+        return distanceMeters > 2.0 * combined ? .precise : .approximate
+    }
+
+    /// Half-angle of the uncertainty wedge in degrees: asin(combined / distance), 90 when distance ≤ combined.
+    public static func uncertaintyDegrees(
+        selfAccuracyMeters: Double,
+        peerAccuracyMeters: Double,
+        distanceMeters: Double
+    ) -> Double {
+        let r = (selfAccuracyMeters + peerAccuracyMeters) / distanceMeters
+        guard r.isFinite, r < 1 else { return 90 }
+        return asin(r) * 180.0 / .pi
+    }
+
+    /// GPS direction is shown when the separation exceeds the combined accuracy (r5: 1×, was 2× per side).
+    public static func isGPSDirectionReliable(
+        selfAccuracyMeters: Double,
+        peerAccuracyMeters: Double,
+        distanceMeters: Double
+    ) -> Bool {
+        gpsPrecision(
+            selfAccuracyMeters: selfAccuracyMeters,
+            peerAccuracyMeters: peerAccuracyMeters,
+            distanceMeters: distanceMeters
+        ) != .none
+    }
+
+    /// For a GPS source plotted with a direction but only *approximately* (r5): the wedge half-angle in degrees.
+    /// nil for precise GPS, UWB, RSSI, or when no direction is shown.
+    public static func approximateUncertaintyDegrees(for source: RadarDirectionSource) -> Double? {
+        guard case let .gps(selfLat, selfLon, selfAcc, peerLat, peerLon, peerAcc) = source else { return nil }
+        let d = haversineDistanceMeters(lat1: selfLat, lon1: selfLon, lat2: peerLat, lon2: peerLon)
+        guard gpsPrecision(selfAccuracyMeters: selfAcc, peerAccuracyMeters: peerAcc, distanceMeters: d) == .approximate else {
+            return nil
+        }
+        return uncertaintyDegrees(selfAccuracyMeters: selfAcc, peerAccuracyMeters: peerAcc, distanceMeters: d)
     }
 
     /// Evaluates whether a peer should be plotted at an honest bearing or only as a distance ring.

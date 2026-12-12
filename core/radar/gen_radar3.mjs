@@ -28,6 +28,7 @@ import {
   applyReceived,
   cachedFix,
   radarPlot,
+  gpsPrecision,
 } from './radar.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -248,8 +249,11 @@ const own = (o = {}) => ({ lat: STAGE.lat, lon: STAGE.lon, accuracyM: 5, age: 1,
 const peerEntry = (o = {}) => ({ fix: { lat: quantizeE7(NE60.lat) / 1e7, lon: quantizeE7(NE60.lon) / 1e7, accuracyM: 6.1, rxAt: 100, ...o }, reqUntil: null });
 const plot = [
   ['gps_reliable_heading_up', { now: 105, headingDeg: 90, ownFix: own(), entry: peerEntry(), rssiDistanceM: 12 }],
-  ['gps_unreliable_own_accuracy', { now: 105, headingDeg: 0, ownFix: own({ accuracyM: 31 }), entry: peerEntry(), rssiDistanceM: 12 }],
-  ['gps_unreliable_peer_accuracy', { now: 105, headingDeg: 0, ownFix: own(), entry: peerEntry({ accuracyM: 40 }), rssiDistanceM: 12 }],
+  ['gps_approx_own_accuracy', { now: 105, headingDeg: 0, ownFix: own({ accuracyM: 31 }), entry: peerEntry(), rssiDistanceM: 12 }],
+  ['gps_approx_peer_accuracy', { now: 105, headingDeg: 0, ownFix: own(), entry: peerEntry({ accuracyM: 40 }), rssiDistanceM: 12 }],
+  ['gps_ring_combined_ge_distance', { now: 105, headingDeg: 0, ownFix: own({ accuracyM: 54 }), entry: peerEntry(), rssiDistanceM: 12 }],
+  ['gps_ring_peer_accuracy_huge', { now: 105, headingDeg: 0, ownFix: own(), entry: peerEntry({ accuracyM: 60 }), rssiDistanceM: 12 }],
+  ['gps_ble_range_typical_precise', { now: 105, headingDeg: 30, ownFix: own({ accuracyM: 12 }), entry: peerEntry({ accuracyM: 15 }), rssiDistanceM: 12 }],
   ['peer_fix_expired_rssi_ring', { now: 146, headingDeg: 0, ownFix: own(), entry: peerEntry(), rssiDistanceM: 12 }],
   ['own_fix_stale_rssi_ring', { now: 105, headingDeg: 0, ownFix: own({ age: 11 }), entry: peerEntry(), rssiDistanceM: 12 }],
   ['uwb_wins_over_gps', { now: 105, headingDeg: 350, uwb: { bearingDeg: 10, distanceM: 3.5 }, ownFix: own(), entry: peerEntry(), rssiDistanceM: 12 }],
@@ -258,11 +262,25 @@ const plot = [
   ['net_fix_when_no_ble_fix', { now: 105, headingDeg: 0, ownFix: own(), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 80 }, rssiDistanceM: null }],
   ['net_fix_age_60_shown', { now: 140, headingDeg: 0, ownFix: own(), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 80 }, rssiDistanceM: null }],
   ['net_fix_age_61_dropped', { now: 141, headingDeg: 0, ownFix: own(), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 80 }, rssiDistanceM: null }],
-  ['net_fix_unreliable_ring', { now: 105, headingDeg: 0, ownFix: own({ accuracyM: 120 }), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 100 }, rssiDistanceM: null }],
+  ['net_fix_approx', { now: 105, headingDeg: 0, ownFix: own({ accuracyM: 120 }), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 100 }, rssiDistanceM: null }],
+  ['net_fix_unreliable_ring', { now: 105, headingDeg: 0, ownFix: own({ accuracyM: 200 }), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 100 }, rssiDistanceM: null }],
   ['net_fix_future_skew_local_rx_61s', { now: 162, headingDeg: 0, ownFix: own(), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 340, rxAt: 101 }, rssiDistanceM: null }],
   ['net_fix_future_skew_local_rx_60s', { now: 161, headingDeg: 0, ownFix: own(), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 340, rxAt: 101 }, rssiDistanceM: null }],
   ['net_fix_needs_own_fix', { now: 105, headingDeg: 0, ownFix: own({ age: 12 }), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 100 }, rssiDistanceM: null }],
 ].map(([id, input]) => ({ id, input, expected: radarPlot(input) }));
+
+// r5 (#4682) precision rule boundaries: combined = self + peer accuracy.
+const gps_precision = [
+  [10, 10, 20],
+  [10, 10, 20.000001],
+  [10, 10, 40],
+  [10, 10, 40.000001],
+  [5, 15, 25],
+  [3, 3, 100],
+  [0, 5, 100],
+  [5, -1, 100],
+  [5, 5, 0],
+].map(([selfAcc, peerAcc, dist]) => ({ input: { selfAcc, peerAcc, dist }, expected: gpsPrecision(selfAcc, peerAcc, dist) }));
 
 // ---------------------------------------------------------------------------------------------
 
@@ -281,6 +299,7 @@ const doc = {
   stop,
   receiver,
   plot,
+  gps_precision,
 };
 
 const text = JSON.stringify(doc, null, 2) + '\n';

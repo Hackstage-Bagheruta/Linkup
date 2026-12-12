@@ -324,7 +324,27 @@ struct RadarView: View {
                             .offset(x: point.x, y: point.y)
                     }
 
-                    // 3. Reliable-bearing blips (UWB or reliable GPS)
+                    // 3a. r5: translucent uncertainty wedge behind approximate GPS dots
+                    ForEach(evaluatedPeers, id: \.peer.id) { entry in
+                        if case let .reliableBearing(absolute, relative, distance, _) = entry.plot,
+                           let halfAngle = RadarDirectionMath.approximateUncertaintyDegrees(
+                               for: appState.directionSource(for: entry.peer)
+                           ) {
+                            let r = RadarDirectionMath.ringRadius(
+                                distanceMeters: distance,
+                                maxDistance: maxRadarDistance,
+                                maxRadius: maxPlotRadius
+                            )
+                            HeadingConeShape(spreadDegrees: halfAngle * 2)
+                                .fill(LUColor.violet.opacity(0.18))
+                                .frame(width: r * 2, height: r * 2)
+                                .rotationEffect(.degrees(orientationMode == .headingUp ? relative : absolute))
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+
+                    // 3. Reliable-bearing blips (UWB or GPS; "~" when approximate)
                     ForEach(evaluatedPeers, id: \.peer.id) { entry in
                         let peer = entry.peer
                         let plot = entry.plot
@@ -336,7 +356,11 @@ struct RadarView: View {
                                maxDistance: maxRadarDistance,
                                maxRadius: maxPlotRadius
                            ) {
-                            let label = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
+                            let name = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
+                            let approximate = RadarDirectionMath.approximateUncertaintyDegrees(
+                                for: appState.directionSource(for: peer)
+                            ) != nil
+                            let label = approximate ? Radar3Wording.approximatePrefix + name : name
                             reliablePeerBlip(peer: peer, label: label, isPaired: true)
                                 .offset(x: point.x, y: point.y)
                         }
@@ -346,6 +370,20 @@ struct RadarView: View {
                 .frame(maxWidth: .infinity)
             }
             .frame(height: 300)
+
+            if appState.radar3NeedsAlwaysHint {
+                HStack(spacing: 6) {
+                    Image(systemName: "location")
+                        .font(.caption2)
+                        .foregroundStyle(LUColor.textSecondary)
+                    Text(Radar3Wording.alwaysHint)
+                        .font(.caption2)
+                        .foregroundStyle(LUColor.textSecondary)
+                        .accessibilityIdentifier("radar.alwaysHint")
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 4)
+            }
 
             if plotEntries.hasRingOnly {
                 HStack(spacing: 6) {
@@ -629,6 +667,10 @@ enum Radar3Wording {
     static let promptMessage = "While a paired friend is close (Bluetooth range), your phones exchange encrypted positions so each of you sees the other's direction on the radar. Never on the map, never stored, never sent to anyone else."
     static let rePairHint = "Re-pair (scan the code again) to see the direction"
     static let gpsImpreciseHint = "GPS imprecise here"
+    /// r5: shown before the name of a friend whose direction is approximate (uncertainty wedge).
+    static let approximatePrefix = "~ "
+    /// r5: sharing ON without "Always" (never requested automatically).
+    static let alwaysHint = "To stay visible with the screen off: Settings > Location > Always"
     static func hintText(_ hint: Radar3.RadarHint) -> String {
         switch hint {
         case .rePair: return rePairHint
