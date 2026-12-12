@@ -67,7 +67,7 @@ class LocationSharingEngine(
     ): LinkUpFrame? {
         val derived = V13Crypto.deriveLocKey(ownX25519Priv32, peerX25519Pub32, ownId, peerId)
             ?: return null
-        val fp = derived.keyFingerprint.toLowerHex()
+        val fp = derived.keyFingerprint.toHex()
         val seq = nextTxSeq(fp)
         val hasCoords = lat != null && lon != null && accuracyM != null &&
             (locFlags and (Radar3.FLAG_STOP or Radar3.FLAG_NOFIX)) == 0
@@ -110,7 +110,7 @@ class LocationSharingEngine(
         if (frame.type != FrameType.LOC) return drop(DropReason.TYPE)
         val derived = V13Crypto.deriveLocKey(ownX25519Priv32, peerX25519Pub32, frame.srcId, ownId)
             ?: return drop(DropReason.BAD_AEAD)
-        val fp = derived.keyFingerprint.toLowerHex()
+        val fp = derived.keyFingerprint.toHex()
         val lastRx = rxSeq[fp] ?: sequenceStore.loadRx(fp).also { rxSeq[fp] = it }
         when (val result = V13Crypto.decryptLocFrame(frame, ownX25519Priv32, peerX25519Pub32, nowSec, lastRx)) {
             is V13Crypto.LocDecryptResult.Ok -> {

@@ -238,16 +238,16 @@ class RadarCanvasView(context: Context) : View(context) {
             if (!peer.approximate) continue
             val halfAngle = (peer.uncertaintyDeg ?: continue).toFloat().coerceIn(2f, 90f)
             val normDist = peer.radarDistanceM?.let { gpsRingFraction(it) }
-                ?: RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm)
+                ?: RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm).toFloat()
             val bearing = peer.bearingDeg ?: continue
             val relDeg = RadarHeading.relativeBearingDeg(bearing, headingDeg, headingUp)
             val r = maxR * normDist
             val arcRect = RectF(cx - r, cy - r, cx + r, cy + r)
-            canvas.drawArc(arcRect, relDeg - 90f - halfAngle, halfAngle * 2f, true, wedgePaint)
+            canvas.drawArc(arcRect, (relDeg - 90.0).toFloat() - halfAngle, halfAngle * 2f, true, wedgePaint)
         }
         for (peer in reliablePeers) {
             val normDist = peer.radarDistanceM?.let { gpsRingFraction(it) }
-                ?: RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm)
+                ?: RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm).toFloat()
             val bearing = peer.bearingDeg ?: continue
             val relDeg = RadarHeading.relativeBearingDeg(bearing, headingDeg, headingUp)
             val rad = Math.toRadians(relDeg - 90.0)
@@ -271,7 +271,7 @@ class RadarCanvasView(context: Context) : View(context) {
         val slots = RadarHeading.unknownDirectionSlotAngles(unknownPeers.size)
         for ((index, peer) in unknownPeers.withIndex()) {
             val normDist = peer.radarDistanceM?.let { gpsRingFraction(it) }
-                ?: RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm)
+                ?: RssiBandClassifier.radarRingFraction(peer.proximity, peer.filteredRssiDbm).toFloat()
             val ringRadius = (maxR * normDist).toFloat()
             canvas.drawCircle(cx, cy, ringRadius, unknownRingPaint)
 
