@@ -391,8 +391,11 @@ final class AppState: ObservableObject {
     private var radar6PeerHistory: [Data: [(fix: Radar6.Fix, maxAge: Double, viaInternet: Bool)]] = [:]
     /// Friend currently open in Find mode (full screen), nil otherwise.
     @Published private(set) var findFriendId: Data?
-    /// Kalman-smoothed RSSI of the found friend (last 10 s) for warmer / colder.
-    private(set) var findRssiSamples: [(t: Double, rssi: Double)] = []
+    /// FIND-WARMTH (d4b9c76f): level by distance (2 s median + hysteresis) of the found friend; the Kalman RSSI
+    /// only drives the small secondary trend arrow. RAM only.
+    private var findWarmthTracker = FindWarmth.Tracker()
+    @Published private(set) var findWarmth: FindWarmth.Output?
+    private var findWarmthLastStepAt: Double?
     private var findUsedUWB = false
     private var findUWBTask: Task<Void, Never>?
     private(set) var radar6FindSessions = 0
@@ -1574,8 +1577,7 @@ final class AppState: ObservableObject {
             discoveredPeers[idx].lastSeen = now
             discoveredPeers[idx].peripheralId = peripheralId
             if findFriendId == userId {
-                findRssiSamples.append((t: now.timeIntervalSince1970, rssi: reading.filteredRssiDbm))
-                findRssiSamples.removeAll { now.timeIntervalSince1970 - $0.t > 10 }
+                radar6StepFindWarmth(now: now, kalmanRssi: reading.filteredRssiDbm)
             }
             // LOC-RSSI-EST (method C): the walk aperture pairs the finder's RSSI series with the finder's own
             // GPS track, and a body-turn capture needs (heading, RSSI) while the finder rotates. RAM only.
@@ -3444,6 +3446,8 @@ extension AppState {
             radar6FindUWBUsed += 1
         }
         radar6AdvanceFindTurn(now: now)
+        // FIND-WARMTH: a GPS-only friend sends no adverts, so the 1 s tick also samples the distance.
+        if findFriendId != nil { radar6StepFindWarmth(now: now) }
     }
 
     // MARK: LOC-RSSI-EST C2: Find body turn ("Turn 360° to find the direction")
@@ -3468,7 +3472,7 @@ extension AppState {
         guard isPaired(friendId) else { return }
         if findFriendId != nil { stopFind() }
         findFriendId = friendId
-        findRssiSamples = []
+        resetFindWarmth()
         findUsedUWB = false
         findWalkEstimate = nil
         findWalkEstimateAt = nil
@@ -3489,7 +3493,7 @@ extension AppState {
     func stopFind() {
         guard let id = findFriendId else { return }
         findFriendId = nil
-        findRssiSamples = []
+        resetFindWarmth()
         findWalkEstimate = nil
         findWalkEstimateAt = nil
         findWalkEstimateKey = nil
@@ -3503,9 +3507,33 @@ extension AppState {
         refreshRadar3BackgroundLocation()
     }
 
-    /// Warmer / colder from the RSSI trend of the found friend.
-    var findTrend: Radar6.Trend {
-        Radar6.rssiTrend(findRssiSamples)
+    // MARK: FIND-WARMTH (d4b9c76f, core/radar/warmth.mjs)
+
+    private func resetFindWarmth() {
+        findWarmthTracker = FindWarmth.Tracker()
+        findWarmthLastStepAt = nil
+        if findWarmth != nil { findWarmth = nil }
+    }
+
+    /// One warmth sample of the found friend: the best distance now (UWB, GPS/fused outside its halo, CAL-2 RSSI)
+    /// plus, on an advert, its Kalman RSSI. Called on each advert of the found friend and on the 1 s radar tick;
+    /// distance samples closer than 0.2 s apart are skipped (RSSI is still recorded for the trend).
+    func radar6StepFindWarmth(now: Date = Date(), kalmanRssi: Double? = nil) {
+        guard let id = findFriendId else { return }
+        let t = now.timeIntervalSince1970
+        var distance: Double?
+        if kalmanRssi == nil || findWarmthLastStepAt.map({ t - $0 >= 0.2 }) ?? true {
+            let friend = radar6Friends(now: now).first { $0.id == id }
+            distance = FindWarmth.bestDistance(
+                uwbM: friend?.uwb == true ? friend?.plot?.distanceM : nil,
+                gpsDistanceM: friend?.uwb == true ? nil : friend?.plot?.distanceM,
+                gpsHaloM: friend?.plot?.haloM,
+                rssiDistanceM: friend?.rssiDistanceM
+            )?.distanceM
+            findWarmthLastStepAt = t
+        }
+        let out = findWarmthTracker.step(now: t, distanceM: distance, rssi: kalmanRssi)
+        if out != findWarmth { findWarmth = out }
     }
 
     /// LOC-RSSI-EST C2: starts the "Turn 360° to find the direction" capture (finder turns with the phone

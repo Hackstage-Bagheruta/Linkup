@@ -68,11 +68,10 @@ struct Radar6FriendCard: View {
     }
 }
 
-/// Full-screen Find mode: big arrow relative to the compass, distance, age, accuracy; warmer / colder when close.
+/// Full-screen Find mode: big arrow relative to the compass, distance, age, accuracy; when close, the warmth
+/// LEVEL by distance (FIND-WARMTH d4b9c76f: Very hot ≤ 2 m … Cold > 50 m) with a small closer / farther arrow.
 struct FindFriendView: View {
     @EnvironmentObject private var appState: AppState
-    @State private var hapticAnchorM: Double?
-    private let haptic = UIImpactFeedbackGenerator(style: .medium)
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { context in
@@ -82,7 +81,6 @@ struct FindFriendView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
-            haptic.prepare()
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
@@ -126,15 +124,16 @@ struct FindFriendView: View {
                     .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundStyle(LUColor.textPrimary)
                     .accessibilityIdentifier("find.distance")
+                if let level = appState.findWarmth?.level {
+                    warmthTitle(level: level, trend: appState.findWarmth?.trend, size: 22)
+                }
             } else if let friend {
-                let trend = appState.findTrend
-                Image(systemName: Radar6Wording.trendSymbol(trend))
+                let level = appState.findWarmth?.level
+                Image(systemName: Radar6Wording.levelSymbol(level))
                     .font(.system(size: 120, weight: .bold))
-                    .foregroundStyle(trend == .colder ? LUColor.textSecondary : LUColor.violet)
-                    .accessibilityIdentifier("find.trend")
-                Text(Radar6Wording.trendTitle(trend))
-                    .font(.system(size: 36, weight: .bold, design: .rounded))
-                    .foregroundStyle(LUColor.textPrimary)
+                    .foregroundStyle(Radar6Wording.levelColor(level))
+                    .accessibilityIdentifier("find.level")
+                warmthTitle(level: level, trend: appState.findWarmth?.trend, size: 36)
                 Text(friend.plot?.label ?? Radar6.listLabel(rssiDistanceM: friend.rssiDistanceM))
                     .font(.title3.monospacedDigit())
                     .foregroundStyle(LUColor.textSecondary)
@@ -167,13 +166,27 @@ struct FindFriendView: View {
             }
         }
         .padding(24)
-        .onChange(of: Int(((friend?.plot?.distanceM ?? friend?.rssiDistanceM) ?? -1).rounded())) { _ in
-            let d = (friend?.plot?.distanceM ?? friend?.rssiDistanceM) ?? .nan
-            let step = Radar6.approachHaptic(distanceM: d, anchorM: hapticAnchorM)
-            hapticAnchorM = step.anchorM
-            // Haptic every 2 m of approach, only in the close (warmer / colder) zone.
-            let close = friend?.plot.map { Radar6.usesWarmerColder(distanceM: $0.distanceM, haloM: $0.haloM) } ?? true
-            if step.fire, close { haptic.impactOccurred() }
+        .onChange(of: appState.findWarmth?.level) { level in
+            // One haptic per level change (never on the first level), stronger the hotter it gets.
+            guard let level, appState.findWarmth?.changed == true else { return }
+            UIImpactFeedbackGenerator(style: Radar6Wording.levelHaptic(level)).impactOccurred()
+        }
+    }
+
+    /// Level title ("Hot") with the small secondary closer / farther arrow, which is never the main state.
+    private func warmthTitle(level: FindWarmth.Level?, trend: FindWarmth.Trend?, size: CGFloat) -> some View {
+        HStack(spacing: 10) {
+            Text(Radar6Wording.levelTitle(level))
+                .font(.system(size: size, weight: .bold, design: .rounded))
+                .foregroundStyle(LUColor.textPrimary)
+                .accessibilityIdentifier("find.levelTitle")
+            if let trend {
+                Image(systemName: Radar6Wording.trendArrow(trend))
+                    .font(.system(size: size * 0.6, weight: .semibold))
+                    .foregroundStyle(LUColor.textSecondary)
+                    .accessibilityLabel(Radar6Wording.trendTitle(trend))
+                    .accessibilityIdentifier("find.trend")
+            }
         }
     }
 
@@ -284,20 +297,56 @@ enum Radar6Wording {
         return "Precision: ±\(Int(p.haloM.rounded())) m"
     }
 
-    static func trendTitle(_ t: Radar6.Trend) -> String {
-        switch t {
-        case .warmer: return "Warmer"
-        case .colder: return "Colder"
-        case .steady: return "Close by"
+    // MARK: FIND-WARMTH (d4b9c76f): level by distance, trend only as a secondary arrow
+
+    static func levelTitle(_ level: FindWarmth.Level?) -> String {
+        switch level {
+        case .veryHot: return "Very hot"
+        case .hot: return "Hot"
+        case .warm: return "Warm"
+        case .cool: return "Cool"
+        case .cold: return "Cold"
+        case nil: return "Searching…"
         }
     }
 
-    static func trendSymbol(_ t: Radar6.Trend) -> String {
-        switch t {
-        case .warmer: return "flame.fill"
-        case .colder: return "snowflake"
-        case .steady: return "dot.radiowaves.left.and.right"
+    static func levelSymbol(_ level: FindWarmth.Level?) -> String {
+        switch level {
+        case .veryHot: return "flame.fill"
+        case .hot: return "flame"
+        case .warm: return "sun.max.fill"
+        case .cool: return "cloud.fill"
+        case .cold: return "snowflake"
+        case nil: return "dot.radiowaves.left.and.right"
         }
+    }
+
+    static func levelColor(_ level: FindWarmth.Level?) -> Color {
+        switch level {
+        case .veryHot: return .red
+        case .hot: return .orange
+        case .warm: return .yellow
+        case .cool: return .teal
+        case .cold: return .blue
+        case nil: return LUColor.textSecondary
+        }
+    }
+
+    static func levelHaptic(_ level: FindWarmth.Level) -> UIImpactFeedbackGenerator.FeedbackStyle {
+        switch level {
+        case .veryHot: return .heavy
+        case .hot: return .medium
+        case .warm: return .light
+        case .cool, .cold: return .soft
+        }
+    }
+
+    static func trendTitle(_ t: FindWarmth.Trend) -> String {
+        t == .closer ? "Getting closer" : "Getting farther"
+    }
+
+    static func trendArrow(_ t: FindWarmth.Trend) -> String {
+        t == .closer ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
     }
 
     // MARK: LOC-FUSE (docs/spec/LOC-FUSE.md) — which methods produced the fix
