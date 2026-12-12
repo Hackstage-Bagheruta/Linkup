@@ -38,8 +38,10 @@ import org.linkup.app.protocol.FileSeenSetStore
 import org.linkup.app.protocol.FrameCodec
 import org.linkup.app.protocol.FrameType
 import org.linkup.app.protocol.FriendAckOutcome
+import org.linkup.app.protocol.FriendQrDecision
 import org.linkup.app.protocol.FriendConfirmOutcome
 import org.linkup.app.protocol.FriendReqOutcome
+import org.linkup.app.protocol.HeatmapSyncSettings
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
 import org.linkup.app.protocol.LocationSharingEngine
@@ -62,6 +64,7 @@ import org.linkup.app.protocol.Radar6Plot
 import org.linkup.app.protocol.QrParseResult
 import org.linkup.app.protocol.QrPayload
 import org.linkup.app.protocol.QrPayloadCodec
+import org.linkup.app.protocol.QrScanPolicy
 import org.linkup.app.protocol.ReceiveOutcome
 import org.linkup.app.protocol.RelayEngine
 import org.linkup.app.protocol.RelayEventListener
@@ -87,6 +90,9 @@ import org.linkup.app.signal.StageGeofence
 import org.linkup.app.signal.TotalCrowdEstimate
 import org.linkup.app.signal.WindowedHll
 import org.linkup.app.ui.ReleaseWording
+import org.linkup.app.uplink.HttpUplinkService
+import org.linkup.app.uplink.UplinkConfig
+import org.linkup.app.uplink.UplinkOptIn
 import org.linkup.app.widget.LinkUpAppWidgetProvider
 import java.io.File
 import java.text.SimpleDateFormat
@@ -162,7 +168,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     val reportStore = ReportStore()
     /** Optional online sync adapter (LOW-6 §6); ships OFF by default until hosting is chosen. */
     var reportSyncService: ReportSyncService? = null
-    /** Optional HEAT-3 adapter; no server is configured in production. */
+    /**
+     * UPLINK-ANDROID: HEAT-3 adapter bound to the build's cloud backend ([UplinkConfig]). Wired in
+     * `onCreate` only when the build carries a usable HTTPS origin; uploads still require the user's
+     * "Share crowd data" opt-in (default OFF) and only ever run in the foreground.
+     */
     var heatmapSyncService: org.linkup.app.protocol.HeatmapSyncService? = null
         set(value) {
             field = value
@@ -186,9 +196,13 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     /** RADAR-3: LOC (0x04) crypto, per-key seq, RAM-only received fixes. */
     lateinit var locSharing: LocationSharingEngine
         private set
-    /** NET-LOC: internet blind-mailbox client (disabled until HTTPS host is configured). */
+    /**
+     * NET-LOC: internet blind-mailbox client. The host is the build's cloud origin
+     * (`BuildConfig.UPLINK_BASE_URL` via [UplinkConfig]); the transport is OFF until the user opts in
+     * (default OFF), so BLE-only operation never opens a socket.
+     */
     @Volatile
-    var netLocClient: NetLocClient = NetLocClient()
+    var netLocClient: NetLocClient = NetLocClient.forBuild(enabledByUser = false)
         private set
     lateinit var stageWidgetStore: StageWidgetStore
         private set
@@ -338,9 +352,14 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     private var latestHeatmap: Pair<org.linkup.app.protocol.HeatmapSnapshot, Long>? = null
 
     private fun scheduleHeatmapSync() {
+        // UPLINK-ANDROID privacy invariants: the HEAT path is opt-in (default OFF), foreground-only
+        // (no background NET traffic) and skipped with no route, so a slow or dead network can never
+        // stall the BLE transport — the sync runs on the worker executor and never on the BLE threads.
+        if (!appInForeground || !isNetworkOnline()) return
+        val sharing = UplinkOptIn.isCrowdSharingEnabled(this)
+        if (!sharing) return
         if (heatmapSyncService == null || !heatmapSyncRunning.compareAndSet(false, true)) return
         val now = System.currentTimeMillis() / 1000L
-        val sharing = getSharedPreferences("heatmap", MODE_PRIVATE).getBoolean("share_crowd", false)
         val loc = lastLocation
         val estimate = crowdPeopleEstimate()
         val level = localCrowdLevel
@@ -629,6 +648,10 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         )
 
         persistAndRefreshWidget()
+        // UPLINK-ANDROID: bind both cloud transports to the one build-config origin. They stay inert
+        // until the user opts in, and a build whose value is not a usable HTTPS origin binds nothing.
+        netLocClient = NetLocClient.forBuild(UplinkOptIn.isNetLocationEnabled(this))
+        heatmapSyncService = if (HeatmapSyncSettings.ENABLED) HttpUplinkService() else null
         appendLog(ReleaseLogPolicy.formatServiceInitLog(ownUserId, identityStore.getDisplayName()))
     }
 
@@ -1022,6 +1045,31 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     fun setNetLocConfig(config: NetLocConfig) {
         netLocClient = NetLocClient(config)
     }
+
+    /**
+     * UPLINK-ANDROID: "Share crowd data" is a real opt-in now. ON => HEAT `POST /crowd` and
+     * `GET /heatmap` against [UplinkConfig.baseUrl] while the app is in the foreground; OFF (the
+     * default) => no crowd traffic at all, the local HLL/organizer heatmap keeps working.
+     */
+    fun setCrowdSharingEnabled(enabled: Boolean) {
+        UplinkOptIn.setCrowdSharingEnabled(this, enabled)
+        if (enabled) scheduleHeatmapSync()
+    }
+
+    fun isCrowdSharingEnabled(): Boolean = UplinkOptIn.isCrowdSharingEnabled(this)
+
+    /**
+     * UPLINK-ANDROID: "Friend location over internet" (RADAR-3 §NET). OFF by default: the blind
+     * mailbox is the only path that tells a server this phone exists, so it needs an explicit yes.
+     * RADAR-3 §NET.4 still applies on top (foreground only, BLE-first, sharing ON for coordinates).
+     */
+    fun setNetLocationEnabled(enabled: Boolean) {
+        UplinkOptIn.setNetLocationEnabled(this, enabled)
+        netLocClient = NetLocClient.forBuild(enabled)
+        if (enabled) ensureTickScheduled()
+    }
+
+    fun isNetLocationEnabled(): Boolean = UplinkOptIn.isNetLocationEnabled(this)
 
     /** Latest own fix for the radar plot: (lat, lon, accuracyM, ageSec). */
     fun ownRadarFix(nowSec: Long = System.currentTimeMillis() / 1000L): Radar3.OwnFixWithCoords? {
@@ -1525,22 +1573,27 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 QrImportOutcome(ReleaseWording.INVALID_LINK_ERROR, isError = true)
             }
             is QrParseResult.Ok -> when (val p = res.payload) {
-                is QrPayload.FriendPair -> {
-                    if (p.isV2 && p.userId != ownUserId) {
-                        val reqFrame = pairingEngine.initiateFromV2Qr(p, identityStore.getDisplayName())
+                is QrPayload.FriendPair -> when (val decision = QrScanPolicy.decide(p, ownUserId)) {
+                    FriendQrDecision.OwnCode -> {
+                        appendLog("QR reject: own code")
+                        QrImportOutcome(ReleaseWording.OWN_QR_CODE, isError = true)
+                    }
+                    FriendQrDecision.V1NeedsUpdate -> {
+                        // AUDIT-3: v1 has no LOW-2 keys; adding it creates a friend with no direction.
+                        appendLog("QR reject: v1 code")
+                        QrImportOutcome(ReleaseWording.UPDATE_LINKUP_FRIEND, isError = true)
+                    }
+                    is FriendQrDecision.PairV2 -> {
+                        val payload = decision.payload
+                        val reqFrame = pairingEngine.initiateFromV2Qr(payload, identityStore.getDisplayName())
                         relayEngine.enqueueDirectFrame(reqFrame)
                         gattClient?.nudgeKnownPeers()
-                        appendLog("Sent FRIEND_REQ (v2) -> ${p.userId.shortHex()}")
+                        appendLog("Sent FRIEND_REQ (v2) -> ${payload.userId.shortHex()}")
                         notifyUi()
                         QrImportOutcome(
-                            "Request sent to ${p.displayName} \u2014 waiting for verification code\u2026",
+                            "Request sent to ${payload.displayName} \u2014 waiting for verification code\u2026",
                             isError = false,
                         )
-                    } else {
-                        peerRegistry.pairFriend(p.userId, p.displayName)
-                        appendLog("Paired friend (${p.userId.shortHex()})")
-                        notifyUi()
-                        QrImportOutcome(ReleaseWording.addedFriend(p.displayName), isError = false)
                     }
                 }
                 is QrPayload.OrgKey -> when (val ev = orgKeyImport.requestImport(p.keyId, p.publicKey, p.label)) {
