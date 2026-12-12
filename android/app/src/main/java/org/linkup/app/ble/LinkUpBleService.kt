@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.IBinder
 import org.linkup.app.protocol.BcastKind
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.DropReason
 import org.linkup.app.protocol.FrameCodec
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
@@ -85,6 +86,8 @@ class LinkUpBleService : Service() {
         private set
     lateinit var stageWidgetStore: StageWidgetStore
         private set
+    lateinit var logV1: LogV1Logger
+        private set
 
     @Volatile
     var activeStageName: String = "Main Stage"
@@ -92,6 +95,9 @@ class LinkUpBleService : Service() {
 
     @Volatile
     private var lastAmbientRefreshMs: Long = 0L
+
+    @Volatile
+    private var currentRxPeerId: Bytes8? = null
 
     private var gattServer: LinkUpGattServer? = null
     private var gattClient: LinkUpGattClient? = null
@@ -114,6 +120,10 @@ class LinkUpBleService : Service() {
         orgKeyStore = loadPreloadedOrgKeys()
         peerRegistry = PeerSessionRegistry()
         stageWidgetStore = StageWidgetStore(StageCrowdAggregator())
+        logV1 = LogV1Logger(
+            ownUserId = ownUserId,
+            store = JsonlRingLogStore(LinkUpLogFileProvider.resolveLogFile(this)),
+        )
         loadWidgetSeed()
 
         relayEngine = RelayEngine(
@@ -137,12 +147,17 @@ class LinkUpBleService : Service() {
                     appendLog("RX MSG DELIVERED [$trace]: \"$text\"")
                 }
 
-                override fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8) {
+                override fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean) {
                     val trace = FrameCodec.formatHopTrace(receiptFrame, ownUserId) { peerRegistry.resolveDisplayName(it) }
                     synchronized(messagesLock) {
                         deliveredMessages.firstOrNull { it.msgId == ackedMsgId }?.deliveredTrace = trace
                     }
-                    appendLog("RX RECEIPT for msg=${ackedMsgId.shortHex()} via [$trace]")
+                    logV1.receiptRx(receiptFrame, ackedMsgId, queuePruned, currentRxPeerId)
+                    appendLog("RX RECEIPT for msg=${ackedMsgId.shortHex()} (pruned=$queuePruned) via [$trace]")
+                }
+
+                override fun onBroadcastVerifyResult(frame: LinkUpFrame, ok: Boolean, keyId: Int, reason: DropReason?) {
+                    logV1.bcastVerify(frame, ok, keyId, currentRxPeerId, reason?.wireName)
                 }
 
                 override fun onBroadcastDelivered(frame: LinkUpFrame, key: OrganizerKey, stageUpdate: StageUpdate?) {
@@ -192,6 +207,7 @@ class LinkUpBleService : Service() {
             onFrameReassembled = { fromAddress, frameBytes ->
                 handleIncomingFrame(fromAddress, frameBytes)
             },
+            onAdvStarted = { logV1.advStart() },
             onLog = { appendLog(it) },
         )
 
@@ -206,10 +222,13 @@ class LinkUpBleService : Service() {
                 val now = System.currentTimeMillis()
                 if (now - lastAmbientRefreshMs >= 1_500L) {
                     lastAmbientRefreshMs = now
+                    val est = stageWidgetStore.crowdAggregator.estimateStage(activeStageName).estimatedCount
+                    logV1.hllEstimate(activeStageName, est)
                     persistAndRefreshWidget()
                     notifyUi()
                 }
             },
+            logV1 = logV1,
             onLog = { appendLog(it) },
         )
 
@@ -352,10 +371,23 @@ class LinkUpBleService : Service() {
 
     fun resetPassiveCrowdCounter() {
         stageWidgetStore.resetPassiveCrowd()
+        logV1.hllEstimate(activeStageName, 0)
         persistAndRefreshWidget()
         appendLog("Passive HLL crowd counter reset (0 devices)")
         notifyUi()
     }
+
+    fun clearEventLog() {
+        logV1.store.clear()
+        synchronized(messagesLock) {
+            transportLogs.clear()
+        }
+        appendLog("LOG-v1 file cleared")
+        notifyUi()
+    }
+
+    fun logV1Summary(): Pair<Int, Long> =
+        logV1.store.lineCount() to logV1.store.sizeBytes()
 
     fun crowdTotalEstimate(): TotalCrowdEstimate =
         stageWidgetStore.crowdAggregator.estimateTotalUnique()
@@ -419,26 +451,39 @@ class LinkUpBleService : Service() {
     }
 
     private fun handleIncomingFrame(fromAddress: String, frameBytes: ByteArray) {
-        // Optional Demo Obstacle Filter for 2m judging table A -> B -> C proof
         val senderPeerId = peerRegistry.userIdForAddress(fromAddress)
+        logV1.rxFrame(frameBytes, senderPeerId)
+
+        // Optional Demo Obstacle Filter for 2m judging table A -> B -> C proof
         if (senderPeerId != null && peerRegistry.isBlocked(senderPeerId)) {
+            logV1.drop(frameBytes, "demo_obstacle", senderPeerId)
             appendLog("Demo obstacle dropped direct RX from ${senderPeerId.shortHex()}")
             return
         }
 
-        val outcome = relayEngine.onReceiveRaw(frameBytes)
+        currentRxPeerId = senderPeerId
+        val outcome = try {
+            relayEngine.onReceiveRaw(frameBytes)
+        } finally {
+            currentRxPeerId = null
+        }
         when (outcome) {
             is ReceiveOutcome.Drop -> {
+                logV1.drop(frameBytes, outcome.reason.wireName, senderPeerId)
                 appendLog("RX DROP (${outcome.wireLabel}) from $fromAddress (${frameBytes.size} B)")
             }
             is ReceiveOutcome.Relay -> {
                 val f = outcome.relayedFrame
+                logV1.relayEnqueue(f, senderPeerId)
                 appendLog("RX RELAY msg=${f.msgId.shortHex()} type=${f.type} hop=${f.hopCount}/${f.maxHops}")
             }
             is ReceiveOutcome.Deliver -> {
+                logV1.deliver(outcome.frame, senderPeerId)
                 appendLog("RX DELIVER msg=${outcome.frame.msgId.shortHex()} type=${outcome.frame.type}")
             }
             is ReceiveOutcome.DeliverAndRelay -> {
+                logV1.deliver(outcome.deliveredFrame, senderPeerId)
+                logV1.relayEnqueue(outcome.relayedFrame, senderPeerId)
                 val f = outcome.relayedFrame
                 appendLog("RX DELIVER+RELAY msg=${f.msgId.shortHex()} hop=${f.hopCount}/${f.maxHops}")
             }

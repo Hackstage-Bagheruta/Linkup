@@ -65,5 +65,11 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/linkup_widget_info" />
         </receiver>
+
+        <provider
+            android:name=".ble.LinkUpLogFileProvider"
+            android:authorities="org.linkup.app.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

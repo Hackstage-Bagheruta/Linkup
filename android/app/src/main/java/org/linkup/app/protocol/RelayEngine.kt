@@ -49,7 +49,8 @@ data class QueuedFrame(
 
 interface RelayEventListener {
     fun onMessageDelivered(frame: LinkUpFrame) {}
-    fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8) {}
+    fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean = false) {}
+    fun onBroadcastVerifyResult(frame: LinkUpFrame, ok: Boolean, keyId: Int, reason: DropReason? = null) {}
     fun onBroadcastDelivered(frame: LinkUpFrame, key: OrganizerKey, stageUpdate: StageUpdate?) {}
     fun onFrameQueued(frame: LinkUpFrame, isOriginated: Boolean) {}
 }
@@ -202,9 +203,16 @@ class RelayEngine(
         // Step 4: BCAST verify BEFORE display, relay, or dedup insert (§6.1 step 4)
         var verifiedOrgKey: OrganizerKey? = null
         if (frame.type == FrameType.BCAST) {
+            val kid = frame.bcastKeyId ?: -1
             when (val v = orgKeyStore.verifyBroadcast(frame)) {
-                is BroadcastVerifyResult.Valid -> verifiedOrgKey = v.key
-                is BroadcastVerifyResult.Invalid -> return ReceiveOutcome.Drop(v.reason)
+                is BroadcastVerifyResult.Valid -> {
+                    verifiedOrgKey = v.key
+                    listener?.onBroadcastVerifyResult(frame, true, kid, null)
+                }
+                is BroadcastVerifyResult.Invalid -> {
+                    listener?.onBroadcastVerifyResult(frame, false, kid, v.reason)
+                    return ReceiveOutcome.Drop(v.reason)
+                }
             }
         }
 
@@ -213,8 +221,9 @@ class RelayEngine(
 
         // §6.2 + TEST_MATRIX F1-05: Any node (originator or relay) seeing a valid RECEIPT
         // prunes the acknowledged MSG from its outbound queue.
+        var receiptPrunedQueue = false
         if (frame.type == FrameType.RECEIPT) {
-            frame.receiptAckMsgId?.let { outboundQueue.remove(it) }
+            receiptPrunedQueue = frame.receiptAckMsgId?.let { outboundQueue.remove(it) != null } ?: false
         }
 
         // Step 6: Deliver if dst_id == ownUserId (MSG/RECEIPT) or dst_id == BROADCAST_ID (BCAST)
@@ -235,9 +244,7 @@ class RelayEngine(
                 FrameType.RECEIPT -> {
                     val ackedId = frame.receiptAckMsgId
                     if (ackedId != null) {
-                        // §6.2: A MSG stays queued until expiry or until its RECEIPT is seen.
-                        outboundQueue.remove(ackedId)
-                        listener?.onReceiptDelivered(frame, ackedId)
+                        listener?.onReceiptDelivered(frame, ackedId, receiptPrunedQueue)
                     }
                 }
                 FrameType.BCAST -> {

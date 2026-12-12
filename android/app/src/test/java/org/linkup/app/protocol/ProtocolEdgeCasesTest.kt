@@ -93,7 +93,7 @@ class ProtocolEdgeCasesTest {
             orgKeyStore = keys,
             clockSec = { now },
             listener = object : RelayEventListener {
-                override fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8) {
+                override fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean) {
                     receiptAtA.add(receiptFrame to ackedMsgId)
                 }
             },
