@@ -45,13 +45,17 @@ object LinkUpTheme {
     val alert: Int = 0xFFFF6A60.toInt()                   // #FF6A60 errors, announcements, urgent alerts
     val alertSoft: Int = 0x29FF6A60.toInt()               // #FF6A60 @ 16%
 
-    /** Active tab accent follows tab role: Radar = green, Conversations = violet, Stages = green. */
-    fun tabAccent(tabIndex: Int): Int = when (tabIndex) {
-        1 -> violet
-        else -> accent
-    }
+    /**
+     * REDESIGN-3 (tokens.md rule 2 + §6 Android): one active tab style for every tab — no per-tab
+     * colour. The pill is solid green and the icon/label on it is black, so the tab bar reads the
+     * same on Radar, Conversations and Stages.
+     */
+    fun tabAccent(tabIndex: Int): Int = accent
 
-    fun tabPillFill(tabIndex: Int): Int = withAlpha(tabAccent(tabIndex), 0.16f)
+    fun tabPillFill(tabIndex: Int): Int = tabAccent(tabIndex)
+
+    /** Icon/label colour drawn on the active tab pill (black on solid green, WCAG AA). */
+    fun tabActiveInk(tabIndex: Int): Int = onAccent
 
     /** Friend initial-letter avatar circle: violetSoft fill + thin violet@45% ring. */
     fun friendAvatar(context: Context): GradientDrawable =
