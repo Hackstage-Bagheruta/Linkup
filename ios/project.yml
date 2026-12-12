@@ -65,6 +65,7 @@ targets:
       - path: LinkUpWidget
       - path: LinkUp/Models/SharedStageStore.swift
       - path: LinkUp/Models/CrowdScale.swift
+      - path: LinkUp/Models/ReleaseWording.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.linkup.app.widget

@@ -61,7 +61,8 @@ struct LinkUpWidgetEntryView: View {
                     .foregroundStyle(.tint)
                 Spacer()
                 if let hll = entry.stages.first?.hllCount ?? entry.hllCount {
-                    Text("~\(hll)")
+                    Label("About \(hll)", systemImage: "person.3.fill")
+                        .accessibilityLabel(ReleaseWording.peopleAround(hll))
                         .font(.caption2.monospacedDigit().weight(.semibold))
                         .foregroundStyle(.blue)
                 }
@@ -81,7 +82,7 @@ struct LinkUpWidgetEntryView: View {
 
                 HStack(spacing: 6) {
                     if let queue = primary.queueMin {
-                        Label("\(queue)m", systemImage: "clock")
+                        Label("~\(queue) min", systemImage: "clock")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(CrowdScale.color(forQueueMinutes: queue))
                     }
@@ -119,7 +120,7 @@ struct LinkUpWidgetEntryView: View {
 
             if entry.stages.isEmpty {
                 Spacer()
-                Text("No stage broadcasts yet. Open LinkUp to receive offline BLE updates.")
+                Text("No stage updates yet. Open LinkUp to get them – no signal needed.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -140,7 +141,7 @@ struct LinkUpWidgetEntryView: View {
 
                         VStack(alignment: .trailing, spacing: 3) {
                             if let queue = stage.queueMin {
-                                Text("\(queue)m queue")
+                                Text(ReleaseWording.queueWait(minutes: queue))
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(CrowdScale.color(forQueueMinutes: queue))
                             }
@@ -168,8 +169,8 @@ struct LinkUpWidgetEntryView: View {
                     .fill(idx < clamped ? color : Color.secondary.opacity(0.25))
                     .frame(width: 6, height: 6)
             }
-            Text("\(clamped)/4")
-                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+            Text(CrowdScale.label(forLevel: clamped))
+                .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(.secondary)
         }
     }
@@ -194,7 +195,7 @@ struct LinkUpWidget: Widget {
             LinkUpWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("LinkUp Stages")
-        .description("Live festival stage acts, queue times, crowd level, and passive Bluetooth count.")
+        .description("Live stages and how crowded they are.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

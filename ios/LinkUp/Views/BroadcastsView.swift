@@ -55,11 +55,11 @@ struct BroadcastsView: View {
                     Button {
                         showingKeySheet = true
                     } label: {
-                        Label("Org Key", systemImage: "key.fill")
+                        Label("Organizer", systemImage: "key.fill")
                             .labelStyle(.iconOnly)
                     }
                     .pillButton(primary: false, compact: true)
-                    .accessibilityLabel("Org Key")
+                    .accessibilityLabel("Organizer")
                 }
             }
             .sheet(isPresented: $showingScannerSheet) {
@@ -164,11 +164,12 @@ struct BroadcastsView: View {
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
 
-                        Text("\(appState.organizerLabel(for: latest.keyId)) · \(latest.createdAt.formatted(date: .omitted, time: .shortened))")
+                        // 30f6662a: no key label / key id on release screens.
+                        Text("\(ReleaseWording.fromOrganizers) · \(latest.createdAt.formatted(date: .omitted, time: .shortened))")
                             .font(LUFont.mono)
                             .foregroundStyle(LUColor.textTertiary)
                     } else {
-                        Text("Verified organizer alerts & compose")
+                        Text("Official announcements")
                             .font(LUFont.secondary)
                             .foregroundStyle(LUColor.textSecondary)
                     }
@@ -206,12 +207,19 @@ struct BroadcastsView: View {
             HStack(alignment: .firstTextBaseline) {
                 LUHeading(lead: "", highlight: "Live", trail: "Stages")
                 Spacer()
-                Label("Passive HLL: ~\(appState.hllCrowdCount)", systemImage: "waveform.path.ecg")
-                    .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
+                Label(
+                    ReleaseWording.peopleAround(appState.hllCrowdCount, bluetoothOn: appState.blePoweredOn),
+                    systemImage: "person.3.fill"
+                )
+                .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
+                .accessibilityLabel(
+                    "\(ReleaseWording.crowdEstimateTitle): "
+                        + ReleaseWording.peopleAround(appState.hllCrowdCount, bluetoothOn: appState.blePoweredOn)
+                )
             }
 
             if appState.stages.isEmpty {
-                Text("Waiting for signed organizer stage updates…")
+                Text("Waiting for stage updates from the organizers…")
                     .font(.subheadline)
                     .foregroundStyle(LUColor.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -233,9 +241,12 @@ struct BroadcastsView: View {
                 }
             }
 
-            Text("Organizer crowd level (0–4) is shown alongside the on-device HyperLogLog passive Bluetooth count.")
-                .font(.caption)
-                .foregroundStyle(LUColor.textTertiary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(ReleaseWording.stagesFooter)
+                Text(ReleaseWording.crowdEstimateDisclaimer)
+            }
+            .font(.caption)
+            .foregroundStyle(LUColor.textTertiary)
         }
     }
 }
@@ -361,7 +372,7 @@ struct StageCardView: View {
                 Spacer()
                 if let queueMin = stage.queueMin {
                     // CROWD-COLORS: queue chip on the traffic-light scale (<5 / 5–14 / 15–29 / ≥30 min).
-                    Label("\(queueMin)m queue", systemImage: "clock")
+                    Label(ReleaseWording.queueWait(minutes: queueMin), systemImage: "clock")
                         .monospacedDigit()
                         .luChip(
                             tint: CrowdScale.color(forQueueMinutes: queueMin),
@@ -371,7 +382,7 @@ struct StageCardView: View {
             }
 
             if showVerifiedBadge {
-                Label("Verified STAGE_UPDATE", systemImage: "checkmark.seal.fill")
+                Label("Official stage update", systemImage: "checkmark.seal.fill")
                     .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
             }
 
@@ -396,9 +407,10 @@ struct StageCardView: View {
 
                 Spacer()
 
-                Label("~\(displayedHLL) HLL", systemImage: "person.3")
+                Label(ReleaseWording.peopleAround(displayedHLL), systemImage: "person.3")
                     .monospacedDigit()
                     .luChip()
+                    .accessibilityLabel("\(ReleaseWording.crowdEstimateTitle): \(ReleaseWording.peopleAround(displayedHLL))")
             }
         }
     }
@@ -414,13 +426,12 @@ struct StageCardView: View {
                     .fill(idx < clamped ? color : LUColor.glassStroke)
                     .frame(width: 18, height: 8)
             }
-            (Text("Org: ").foregroundColor(LUColor.textSecondary)
-                + Text(CrowdScale.label(forLevel: clamped)).foregroundColor(color)
-                + Text(" (\(clamped)/4)").foregroundColor(LUColor.textSecondary))
+            (Text("Crowd: ").foregroundColor(LUColor.textSecondary)
+                + Text(CrowdScale.label(forLevel: clamped)).foregroundColor(color))
                 .font(.caption2.weight(.medium))
                 .padding(.leading, 4)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Organizer crowd level: \(CrowdScale.label(forLevel: clamped)), \(clamped) of 4")
+        .accessibilityLabel(ReleaseWording.crowdLevel(clamped))
     }
 }
