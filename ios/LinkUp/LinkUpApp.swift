@@ -2,11 +2,15 @@ import SwiftUI
 
 @main
 struct LinkUpApp: App {
-    @StateObject private var appState = AppState()
+    @StateObject private var appState: AppState
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
         LUAppearance.configure()
+        // LOW-9: create AppState (and start BLE if onboarding is done) at launch, not when the first view is
+        // built, so a background relaunch by CoreBluetooth state restoration also restores the managers.
+        let state = AppState()
+        _appState = StateObject(wrappedValue: state)
     }
 
     var body: some Scene {

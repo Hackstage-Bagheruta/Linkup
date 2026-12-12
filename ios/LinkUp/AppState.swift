@@ -167,6 +167,8 @@ final class AppState: ObservableObject {
     private let announcementNotificationClient: AnnouncementNotificationClient
     private let messageNotificationPoster: MessageNotificationPosting
     private var notificationRouter: LinkUpNotificationRouter?
+    /// False under XCTest: tests never start CoreBluetooth on their own.
+    private let autoStartsTransport: Bool
     private let headingMonitor = HeadingMonitor()
     private var seenNamesByUserId: [Data: String] = [:]
     private var cancellables: Set<AnyCancellable> = []
@@ -193,6 +195,7 @@ final class AppState: ObservableObject {
     ) {
         self.userDefaults = userDefaults
         let underTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        self.autoStartsTransport = !underTests
         if let announcementNotificationClient {
             self.announcementNotificationClient = announcementNotificationClient
         } else if underTests {
@@ -286,6 +289,16 @@ final class AppState: ObservableObject {
 
         configureCallbacks()
         refreshAnnouncementNotificationStatus()
+        startTransportIfFirstRunDone()
+    }
+
+    /// LOW-9: once onboarding is finished, BLE starts at launch without waiting for the UI, so a background
+    /// relaunch by iOS (state restoration) recreates the CoreBluetooth managers right away. Before that, the
+    /// first-run order (username → notifications → Bluetooth) still decides when Bluetooth is first asked.
+    private func startTransportIfFirstRunDone() {
+        guard autoStartsTransport, !started, firstRunStep == .done else { return }
+        bleManager.setBackgroundScanMode(UIApplication.shared.applicationState == .background)
+        start()
     }
 
     // MARK: - First run (NOTIF-1)
@@ -332,7 +345,14 @@ final class AppState: ObservableObject {
 
     func setAppActive(_ active: Bool) {
         appIsActive = active
+        // iOS only delivers scan results for service-UUID scans in the background (LOW-9).
+        bleManager.setBackgroundScanMode(!active)
         if active { refreshAnnouncementNotificationStatus() }
+    }
+
+    /// The scene phase is not reported on a background relaunch, so the app state is checked as well.
+    private var isInForeground: Bool {
+        appIsActive && UIApplication.shared.applicationState == .active
     }
 
     func setOpenChat(_ friendId: Data?) {
@@ -359,7 +379,7 @@ final class AppState: ObservableObject {
             isNewMessage: isNew,
             friendName: pairedFriends.first(where: { $0.id == message.senderId })?.displayName,
             openChatFriendId: openChatFriendId,
-            appIsActive: appIsActive,
+            appIsActive: isInForeground,
             authorized: true,
             hidePreviews: hideMessagePreviews
         )
@@ -373,7 +393,7 @@ final class AppState: ObservableObject {
                 var current = input
                 current.authorized = status == .authorized
                 current.openChatFriendId = self.openChatFriendId
-                current.appIsActive = self.appIsActive
+                current.appIsActive = self.isInForeground
                 if let content = MessageNotificationPolicy.content(for: current) {
                     self.messageNotificationPoster.post(content)
                 }
@@ -1197,6 +1217,7 @@ final class AppState: ObservableObject {
             Task { @MainActor in
                 self?.announcementNotificationStatus = status
                 self?.notificationStatusKnown = true
+                self?.startTransportIfFirstRunDone()
             }
         }
     }

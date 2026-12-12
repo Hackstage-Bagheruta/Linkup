@@ -84,6 +84,25 @@ final class NotificationPolicyTests: XCTestCase {
         XCTAssertEqual(MessageNotificationPolicy.content(for: input(hidePreviews: true))?.title, "Ana")
     }
 
+    // MARK: Background delivery (LOW-9 part 2)
+
+    func testBackgroundMessageNotifiesEvenIfItsChatWasLeftOpen() {
+        let content = MessageNotificationPolicy.content(for: input(openChat: friendId, active: false))
+        XCTAssertEqual(content?.title, "Ana")
+        XCTAssertEqual(content?.body, "At the main stage")
+    }
+
+    func testRestoreIdentifiersAreStableAndDistinct() {
+        // Changing these breaks state restoration for installed apps: iOS matches them across launches.
+        XCTAssertEqual(LinkUpBLEManager.centralRestoreIdentifier, "org.linkup.app.central")
+        XCTAssertEqual(LinkUpBLEManager.peripheralRestoreIdentifier, "org.linkup.app.peripheral")
+    }
+
+    func testBackgroundModesDeclared() throws {
+        let modes = Bundle(for: AppState.self).object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
+        XCTAssertEqual(Set(try XCTUnwrap(modes)), ["bluetooth-central", "bluetooth-peripheral"])
+    }
+
     // MARK: AppState wiring
 
     @MainActor

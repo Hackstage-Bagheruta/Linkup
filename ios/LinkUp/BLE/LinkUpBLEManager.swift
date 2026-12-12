@@ -206,20 +206,33 @@ public final class LinkUpBLEManager: NSObject,
         // Bluetooth prompt, which must come after username onboarding and the notifications step.
     }
 
+    /// LOW-9: state-restoration identifiers. With the `bluetooth-central` / `bluetooth-peripheral` background
+    /// modes, iOS relaunches LinkUp in the background for a BLE event after it terminated the app for memory,
+    /// as long as the managers are recreated with the same identifiers at launch. A force-quit app is not
+    /// relaunched (Apple limitation).
+    public static let centralRestoreIdentifier = "org.linkup.app.central"
+    public static let peripheralRestoreIdentifier = "org.linkup.app.peripheral"
+
     /// Creates the CoreBluetooth managers on first use (shows the Bluetooth permission prompt once).
     private func ensureManagers() {
         if centralManager == nil {
             centralManager = CBCentralManager(
                 delegate: self,
                 queue: bleQueue,
-                options: [CBCentralManagerOptionShowPowerAlertKey: true]
+                options: [
+                    CBCentralManagerOptionShowPowerAlertKey: true,
+                    CBCentralManagerOptionRestoreIdentifierKey: Self.centralRestoreIdentifier,
+                ]
             )
         }
         if peripheralManager == nil {
             peripheralManager = CBPeripheralManager(
                 delegate: self,
                 queue: bleQueue,
-                options: [CBPeripheralManagerOptionShowPowerAlertKey: true]
+                options: [
+                    CBPeripheralManagerOptionShowPowerAlertKey: true,
+                    CBPeripheralManagerOptionRestoreIdentifierKey: Self.peripheralRestoreIdentifier,
+                ]
             )
         }
     }
@@ -359,6 +372,14 @@ public final class LinkUpBLEManager: NSObject,
         ])
     }
 
+    /// LOW-9: called before `peripheralManagerDidUpdateState` after a background relaunch. The GATT service is
+    /// re-added from scratch in `ensurePeripheralRunning` (it removes all services first), so nothing to adopt.
+    public func peripheralManager(_ peripheral: CBPeripheralManager, willRestoreState dict: [String: Any]) {
+        let services = (dict[CBPeripheralManagerRestoredStateServicesKey] as? [CBMutableService])?.count ?? 0
+        serviceAdded = false
+        log("Peripheral manager restored by iOS (\(services) services)")
+    }
+
     public func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
         let state = peripheral.state
         DispatchQueue.main.async { [weak self] in
@@ -467,6 +488,17 @@ public final class LinkUpBLEManager: NSObject,
         publishState(isScanning: true)
         eventLogger?.logScanStart()
         log("Started central scan (backgroundMode=\(isBackgroundScanMode))")
+    }
+
+    /// LOW-9: called before `centralManagerDidUpdateState` after a background relaunch. Per-connection state
+    /// (chunk queues, IDENTITY) did not survive, so restored connections are closed and peers are found again
+    /// by the normal scan/connect path.
+    public func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        let restored = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
+        for peripheral in restored where peripheral.state != .disconnected {
+            central.cancelPeripheralConnection(peripheral)
+        }
+        log("Central manager restored by iOS (\(restored.count) peripherals)")
     }
 
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
