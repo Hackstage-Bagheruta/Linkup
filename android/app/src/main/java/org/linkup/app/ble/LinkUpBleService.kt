@@ -279,7 +279,7 @@ class LinkUpBleService : Service() {
         if (decoded !is org.linkup.app.protocol.FrameDecodeResult.Ok || decoded.frame.bcastKind != BcastKind.HEATMAP) {
             return ReceiveOutcome.Drop(org.linkup.app.protocol.DropReason.BROADCAST_KIND)
         }
-        return relayEngine.onReceiveRaw(raw)
+        return relayEngine.onReceiveRaw(raw, locallyFetched = true)
     }
     private val readBroadcastIds = HashSet<Bytes8>()
     private var unlockedOrganizerSigningKey: Pair<Int, ByteArray>? = null

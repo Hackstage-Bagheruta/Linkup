@@ -202,7 +202,7 @@ class RelayEngine(
      * Exact §6.1 receive pipeline on raw reassembled bytes.
      */
     @Synchronized
-    fun onReceiveRaw(rawFrame: ByteArray, nowSec: Long = clockSec()): ReceiveOutcome {
+    fun onReceiveRaw(rawFrame: ByteArray, nowSec: Long = clockSec(), locallyFetched: Boolean = false): ReceiveOutcome {
         // Step 1: Validate header and lengths (§5)
         val frame = when (val decoded = FrameCodec.decode(rawFrame)) {
             is FrameDecodeResult.Ok -> decoded.frame
@@ -303,8 +303,8 @@ class RelayEngine(
 
         var relayedFrame: LinkUpFrame? = null
         if (canRelay) {
-            relayedFrame = FrameCodec.withRelayHop(frame, ownUserId)
-            enqueueLocked(relayedFrame, isOriginated = false)
+            relayedFrame = if (locallyFetched) frame else FrameCodec.withRelayHop(frame, ownUserId)
+            enqueueLocked(relayedFrame, isOriginated = locallyFetched)
         }
 
         return when {

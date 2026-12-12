@@ -62,4 +62,39 @@ class HeatmapProtocolTest {
         assertTrue(relay.onReceiveRaw(raw, 1797100010) is ReceiveOutcome.DeliverAndRelay)
         assertEquals(1, relay.outboundQueueSize(1797100010))
     }
+
+    @Test fun fetchedFrameIsQueuedUnchanged() {
+        val vectors = JSONObject(File("../../core/heatmap/traces/heatmap_vectors.json").readText())
+        val publicKey = bytes(vectors.getJSONObject("test_keys").getJSONObject("org_key_1").getString("pubkey_hex"))
+        val raw = bytes(vectors.getJSONArray("frames").getJSONObject(0).getString("frame_hex"))
+        val relay = RelayEngine(Bytes8(bytes("1111111111111111")), OrgKeyStore(listOf(OrganizerKey(1, publicKey, "test"))))
+        val result = relay.onReceiveRaw(raw, 1797100010, locallyFetched = true)
+        assertTrue(result is ReceiveOutcome.DeliverAndRelay)
+        assertArrayEquals(raw, FrameCodec.encode((result as ReceiveOutcome.DeliverAndRelay).relayedFrame))
+    }
+
+    @Test fun invalidSharedFramesAreRejectedByReceivePipeline() {
+        val vectors = JSONObject(File("../../core/heatmap/traces/heatmap_vectors.json").readText())
+        val pk = bytes(vectors.getJSONObject("test_keys").getJSONObject("org_key_1").getString("pubkey_hex"))
+        val cases = vectors.getJSONArray("decode_errors")
+        val reasons = mapOf("bad_key_id" to DropReason.BROADCAST_KIND, "unknown_key_id" to DropReason.UNKNOWN_KEY,
+            "bad_payload_ver" to DropReason.PAYLOAD_LEN, "timestamp_mismatch" to DropReason.PAYLOAD_LEN,
+            "invalid_level_nibble" to DropReason.PAYLOAD_LEN, "invalid_padding_nibble" to DropReason.PAYLOAD_LEN,
+            "invalid_zone_count" to DropReason.PAYLOAD_LEN, "src_id_reserved" to DropReason.SOURCE,
+            "bad_ttl" to DropReason.TTL, "bad_signature" to DropReason.BAD_SIGNATURE,
+            "expired" to DropReason.EXPIRED, "future_timestamp" to DropReason.CLOCK_SKEW)
+        for (i in 0 until cases.length()) {
+            val v = cases.getJSONObject(i); val raw = bytes(v.getString("frame_hex"))
+            val expected = v.getString("expected_reason")
+            // A GET response must be a HEATMAP; another valid BCAST kind belongs to another handler.
+            if (expected == "bad_kind") {
+                val decoded = FrameCodec.decode(raw)
+                assertTrue(decoded !is FrameDecodeResult.Ok || decoded.frame.bcastKind != BcastKind.HEATMAP)
+                continue
+            }
+            val engine = RelayEngine(Bytes8(bytes("1111111111111111")), OrgKeyStore(listOf(OrganizerKey(1, pk, "test"))))
+            assertEquals(v.getString("name"), ReceiveOutcome.Drop(reasons[expected] ?: error("unmapped $expected")), engine.onReceiveRaw(raw, v.getLong("now_sec")))
+            assertEquals(v.getString("name"), 0, engine.outboundQueueSize(v.getLong("now_sec")))
+        }
+    }
 }
