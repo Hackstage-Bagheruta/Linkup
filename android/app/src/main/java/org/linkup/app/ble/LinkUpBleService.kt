@@ -50,6 +50,7 @@ data class DeliveredMessageItem(
     val timestampMs: Long,
     val isOutgoing: Boolean,
     var deliveredTrace: String? = null,
+    val peerUserId: Bytes8? = null,
 )
 
 data class DeliveredBroadcastItem(
@@ -128,6 +129,8 @@ class LinkUpBleService : Service() {
 
     private val messagesLock = Any()
     private val deliveredMessages = ArrayList<DeliveredMessageItem>()
+    private val lastInteractionSequence = HashMap<Bytes8, Long>()
+    private var nextInteractionSequence = 0L
     private val deliveredBroadcasts = ArrayList<DeliveredBroadcastItem>()
     private val transportLogs = ArrayDeque<String>()
 
@@ -165,8 +168,10 @@ class LinkUpBleService : Service() {
                                 hopTraceDisplay = trace,
                                 timestampMs = System.currentTimeMillis(),
                                 isOutgoing = false,
+                                peerUserId = frame.srcId,
                             )
                         )
+                        recordInteractionLocked(frame.srcId)
                     }
                     appendLog("RX MSG DELIVERED [$trace]: \"$text\"")
                 }
@@ -397,8 +402,10 @@ class LinkUpBleService : Service() {
                     hopTraceDisplay = "me \u2192 $dstLabel",
                     timestampMs = System.currentTimeMillis(),
                     isOutgoing = true,
+                    peerUserId = dstUserId,
                 )
             )
+            recordInteractionLocked(dstUserId)
         }
         notifyUi()
         return frame
@@ -499,8 +506,27 @@ class LinkUpBleService : Service() {
         }
     }
 
+    private fun recordInteractionLocked(peerUserId: Bytes8) {
+        nextInteractionSequence += 1L
+        lastInteractionSequence[peerUserId] = nextInteractionSequence
+    }
+
     fun getMessagesSnapshot(): List<DeliveredMessageItem> = synchronized(messagesLock) {
         deliveredMessages.toList()
+    }
+
+    /** Paired friends sorted by latest sent/received message timestamp descending (iOS parity). */
+    fun getSortedPairedFriends(): List<PairedFriendRecord> {
+        val friends = peerRegistry.pairedFriendRecords()
+        val (msgs, seqs) = synchronized(messagesLock) {
+            deliveredMessages.toList() to HashMap(lastInteractionSequence)
+        }
+        return ConversationSorter.sortPairedFriends(friends, msgs, seqs)
+    }
+
+    fun getMessagesForPeer(peerUserId: Bytes8, friendName: String): List<DeliveredMessageItem> {
+        val msgs = getMessagesSnapshot()
+        return ConversationSorter.messagesForPeer(peerUserId, friendName, msgs)
     }
 
     fun getBroadcastsSnapshot(): List<DeliveredBroadcastItem> = synchronized(messagesLock) {

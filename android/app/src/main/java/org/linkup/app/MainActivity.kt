@@ -508,15 +508,16 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     private fun renderMessagesTab(svc: LinkUpBleService, pairedLive: List<PeerSnapshot>) {
         pairedFriendsCard.removeAllViews()
-        val pairedMap = svc.peerRegistry.pairedFriends()
-        if (pairedMap.isEmpty()) {
+        val entries = svc.getSortedPairedFriends()
+        if (entries.isEmpty()) {
             messagesEmptyCard.visibility = View.VISIBLE
             pairedFriendsCard.visibility = View.GONE
         } else {
             messagesEmptyCard.visibility = View.GONE
             pairedFriendsCard.visibility = View.VISIBLE
-            val entries = pairedMap.entries.toList()
-            entries.forEachIndexed { idx, (uid, name) ->
+            entries.forEachIndexed { idx, friend ->
+                val uid = friend.userId
+                val name = friend.displayName
                 val nearby = pairedLive.firstOrNull { it.userId == uid }
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -1270,11 +1271,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         friendName: String,
     ) {
         container.removeAllViews()
-        val peerShort = recipient.shortHex()
-        val all = svc.getMessagesSnapshot().filter { m ->
-            m.hopTraceDisplay.contains(friendName, ignoreCase = true) ||
-                m.hopTraceDisplay.contains(peerShort, ignoreCase = true)
-        }
+        val all = svc.getMessagesForPeer(recipient, friendName)
         if (all.isEmpty()) {
             container.addView(TextView(this).apply {
                 text = "No messages with $friendName yet."

@@ -12,6 +12,12 @@ import org.linkup.app.signal.SignalKalman
  * per-peer 1D Kalman RSSI filtering (core/signal Q=0.125 R=4.0), paired friends (§8.1),
  * 10 s reconnect cooldowns (§3.3), and optional Demo Obstacle Filter.
  */
+data class PairedFriendRecord(
+    val userId: Bytes8,
+    val displayName: String,
+    val pairedAtMs: Long,
+)
+
 data class PeerSnapshot(
     val userId: Bytes8,
     val displayName: String,
@@ -61,6 +67,7 @@ class PeerSessionRegistry(
     private val addressToUserId = HashMap<String, Bytes8>()
     private val peers = LinkedHashMap<Bytes8, PeerRecord>()
     private val pairedFriends = LinkedHashMap<Bytes8, String>()
+    private val pairedAtMsByUser = HashMap<Bytes8, Long>()
     private val blockedPeers = HashSet<Bytes8>()
 
     @Synchronized
@@ -156,11 +163,24 @@ class PeerSessionRegistry(
 
     @Synchronized
     fun pairFriend(userId: Bytes8, displayName: String) {
+        if (!pairedAtMsByUser.containsKey(userId)) {
+            pairedAtMsByUser[userId] = clockMs()
+        }
         pairedFriends[userId] = displayName
     }
 
     @Synchronized
     fun pairedFriends(): Map<Bytes8, String> = LinkedHashMap(pairedFriends)
+
+    @Synchronized
+    fun pairedFriendRecords(): List<PairedFriendRecord> =
+        pairedFriends.entries.map { (uid, name) ->
+            PairedFriendRecord(
+                userId = uid,
+                displayName = name,
+                pairedAtMs = pairedAtMsByUser[uid] ?: 0L,
+            )
+        }
 
     /** §6.3: Resolve user_id -> paired friend name or IDENTITY name, else null (caller uses shortHex). */
     @Synchronized
