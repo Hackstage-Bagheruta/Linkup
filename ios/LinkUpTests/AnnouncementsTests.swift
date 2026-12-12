@@ -382,17 +382,24 @@ final class AnnouncementsTests: XCTestCase {
         let appState = makeAppState(notificationClient: mockClient)
         let now: UInt32 = 1_750_000_500
 
-        appState.requestAnnouncementNotificationPermissionIfNeeded()
+        // Launching / initializing AppState must NOT prompt for notification permission on top of onboarding
+        await drainMainActor()
+        XCTAssertEqual(mockClient.requestAuthorizationCallCount, 0)
+
+        // Entering Announcements prompts once when status is .notDetermined
+        appState.setViewingAnnouncements(true)
         await drainMainActor()
         XCTAssertEqual(mockClient.requestAuthorizationCallCount, 1)
         XCTAssertEqual(appState.announcementNotificationStatus, .denied)
 
-        // Calling again does not re-prompt
-        appState.requestAnnouncementNotificationPermissionIfNeeded()
+        // Re-entering or calling again does not re-prompt
+        appState.setViewingAnnouncements(false)
+        appState.setViewingAnnouncements(true)
         await drainMainActor()
         XCTAssertEqual(mockClient.requestAuthorizationCallCount, 1)
 
         // Alert received after user denied permission does not schedule notification
+        appState.setViewingAnnouncements(false)
         let raw = try makeSignedAlertBytes(
             text: "Parking exit C open",
             createdAt: now,

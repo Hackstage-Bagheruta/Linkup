@@ -216,7 +216,7 @@ final class AppState: ObservableObject {
         started = true
         bleManager.start()
         headingMonitor.start()
-        requestAnnouncementNotificationPermissionIfNeeded()
+        refreshAnnouncementNotificationStatus()
     }
 
     func stop() {
