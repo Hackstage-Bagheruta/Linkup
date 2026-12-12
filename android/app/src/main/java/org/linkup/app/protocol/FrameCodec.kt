@@ -348,7 +348,7 @@ object FrameCodec {
                         }
                     }
                     BcastKind.HEATMAP -> {
-                        if (keyId !in 1..8) return FrameDecodeResult.Drop(DropReason.UNKNOWN_KEY)
+                        if (keyId !in 1..8) return FrameDecodeResult.Drop(DropReason.BROADCAST_KIND)
                         if (ttlSec > 300) return FrameDecodeResult.Drop(DropReason.TTL)
                         if (HeatmapProtocol.decodePayload(payload, createdAt) == null) {
                             return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)

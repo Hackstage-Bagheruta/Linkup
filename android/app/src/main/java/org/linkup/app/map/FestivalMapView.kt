@@ -26,6 +26,8 @@ import org.linkup.app.protocol.ReportConstants
 import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStatus
+import org.linkup.app.protocol.HeatmapSnapshot
+import org.linkup.app.ui.theme.CrowdScale
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -108,6 +110,19 @@ class FestivalMapView @JvmOverloads constructor(
     private var ownLocationSource: GeoJsonSource? = null
     private var meetPinSource: GeoJsonSource? = null
     private var reportsSource: GeoJsonSource? = null
+    private var heatSource: GeoJsonSource? = null
+    private var heatSnapshot: HeatmapSnapshot? = null
+    private var heatVisible = false
+    var heatmapProvider: (() -> HeatmapSnapshot?)? = null
+    private val heatRefresh = object : Runnable {
+        override fun run() {
+            setHeatmap(heatmapProvider?.invoke())
+            postDelayed(this, 30_000L)
+        }
+    }
+    private var heatZones: JSONArray? = null
+    private lateinit var heatButton: TextView
+    private lateinit var heatLegend: TextView
     private var lastReports: List<ReportSnapshot> = emptyList()
     private var pendingMeetFocus: Triple<Double, Double, String?>? = null
     private var mapDocument: MapV1Document? = null
@@ -180,6 +195,14 @@ class FestivalMapView @JvmOverloads constructor(
         controlsCol.addView(toggle3DButton, marginBottomParams(dp(8)))
         controlsCol.addView(recenterButton, marginBottomParams(dp(8)))
         controlsCol.addView(locationButton, LinearLayout.LayoutParams(dp(44), dp(40)))
+        heatButton = buildControlPill("Heat").apply {
+            contentDescription = "Toggle crowd heatmap"
+            setOnClickListener { heatVisible = !heatVisible; refreshHeatmap() }
+        }
+        controlsCol.addView(heatButton, marginBottomParams(dp(8)))
+        heatZones = runCatching {
+            JSONObject(context.assets.open("map/heat_zones.json").bufferedReader().use { it.readText() }).getJSONArray("zones")
+        }.getOrNull()
 
         val controlsParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.TOP or Gravity.END
@@ -207,6 +230,16 @@ class FestivalMapView @JvmOverloads constructor(
             marginEnd = dp(10)
         }
         addView(attributionView, attrParams)
+        heatLegend = TextView(context).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setBackgroundColor(Color.argb(210, 17, 19, 24))
+            visibility = GONE
+        }
+        addView(heatLegend, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.TOP or Gravity.START; topMargin = dp(12); marginStart = dp(10)
+        })
 
         // LOW-6 floating Report pill (bottom-end; enabled only with fresh GPS fix inside festival bounds)
         reportButton = TextView(context).apply {
@@ -232,6 +265,8 @@ class FestivalMapView @JvmOverloads constructor(
 
     fun onStart() {
         mapView?.onStart()
+        removeCallbacks(heatRefresh)
+        post(heatRefresh)
         requestLocationPermissionOnceOnOpen()
         gpsTracker.start()
     }
@@ -247,6 +282,7 @@ class FestivalMapView @JvmOverloads constructor(
     }
 
     fun onStop() {
+        removeCallbacks(heatRefresh)
         gpsTracker.stop()
         mapView?.onStop()
     }
@@ -272,6 +308,7 @@ class FestivalMapView @JvmOverloads constructor(
         ownLocationSource = null
         meetPinSource = null
         reportsSource = null
+        heatSource = null
     }
 
     /** VENUE-HALO: updates GPS fix and auto-switches venue when in Auto (GPS) mode. */
@@ -409,6 +446,33 @@ class FestivalMapView @JvmOverloads constructor(
     fun setReports(reports: List<ReportSnapshot>) {
         lastReports = reports
         reportsSource?.setGeoJson(buildReportsGeoJson(reports))
+    }
+
+    fun setHeatmap(snapshot: HeatmapSnapshot?) {
+        heatSnapshot = snapshot
+        refreshHeatmap()
+    }
+
+    private fun refreshHeatmap() {
+        val features = JSONArray()
+        val snapshot = heatSnapshot
+        if (heatVisible && snapshot != null) {
+            val zones = heatZones
+            if (zones != null) for (i in 0 until zones.length()) {
+                val zone = zones.getJSONObject(i)
+                val level = snapshot.levels.getOrNull(zone.getInt("id"))
+                val color = if (level == null) "#808080" else String.format("#%06X", CrowdScale.colorForLevel(level) and 0xffffff)
+                features.put(JSONObject().put("type", "Feature")
+                    .put("properties", JSONObject().put("color", color))
+                    .put("geometry", JSONObject().put("type", "Polygon").put("coordinates", zone.getJSONArray("polygon"))))
+            }
+        }
+        heatSource?.setGeoJson(JSONObject().put("type", "FeatureCollection").put("features", features).toString())
+        if (::heatLegend.isInitialized) {
+            heatLegend.visibility = if (heatVisible) VISIBLE else GONE
+            val age = snapshot?.let { ((System.currentTimeMillis() / 1000L - it.timestamp).coerceAtLeast(0) / 60) }
+            heatLegend.text = if (age == null) "Crowd: no current data" else "Quiet / Easy · Busy · Crowded · Packed\nUpdated ${age} min ago"
+        }
     }
 
     /** Call from host Activity's onRequestPermissionsResult when ACCESS_FINE_LOCATION is granted. */
@@ -618,6 +682,9 @@ class FestivalMapView @JvmOverloads constructor(
         val repSrc = GeoJsonSource(SOURCE_REPORTS, buildReportsGeoJson(lastReports))
         reportsSource = repSrc
         style.addSource(repSrc)
+        val heat = GeoJsonSource("heat-zones", "{\"type\":\"FeatureCollection\",\"features\":[]}")
+        heatSource = heat
+        style.addSource(heat)
 
         // 3. Flat festival area / camping ground polygons
         val areaLayer = FillLayer(MapStyleBuilder.LAYER_AREA_FILL, MapStyleBuilder.SOURCE_FESTIVAL).apply {
@@ -645,6 +712,10 @@ class FestivalMapView @JvmOverloads constructor(
             )
         }
         style.addLayer(areaLayer)
+        style.addLayer(FillLayer("heat-fill", "heat-zones").apply {
+            setProperties(PropertyFactory.fillColor(Expression.get("color")), PropertyFactory.fillOpacity(0.48f))
+        })
+        refreshHeatmap()
 
         // 4. Solid walkway paths
         val pathLayer = LineLayer(MapStyleBuilder.LAYER_PATH_LINE, MapStyleBuilder.SOURCE_FESTIVAL).apply {

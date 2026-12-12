@@ -2,6 +2,8 @@ package org.linkup.app.protocol
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.json.JSONObject
+import java.io.File
 
 class HeatmapProtocolTest {
     private fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
@@ -25,5 +27,39 @@ class HeatmapProtocolTest {
         assertNull(HeatmapProtocol.decodePayload(valid.copyOf().apply { this[0] = 0 }, timestamp))
         assertNull(HeatmapProtocol.decodePayload(valid.copyOf().apply { this[8] = 0x52 }, timestamp))
         assertNull(HeatmapProtocol.decodePayload(valid.copyOf().apply { this[9] = 0x00 }, timestamp))
+    }
+
+    @Test fun sharedFramesReplayAndVerify() {
+        val vectors = JSONObject(File("../../core/heatmap/traces/heatmap_vectors.json").readText())
+        val publicKey = bytes(vectors.getJSONObject("test_keys").getJSONObject("org_key_1").getString("pubkey_hex"))
+        val keys = OrgKeyStore(listOf(OrganizerKey(1, publicKey, "test")))
+        val frames = vectors.getJSONArray("frames")
+        for (i in 0 until frames.length()) {
+            val vector = frames.getJSONObject(i)
+            val raw = bytes(vector.getString("frame_hex"))
+            val decoded = FrameCodec.decode(raw)
+            assertTrue(vector.getString("name"), decoded is FrameDecodeResult.Ok)
+            val frame = (decoded as FrameDecodeResult.Ok).frame
+            assertArrayEquals(vector.getString("name"), raw, FrameCodec.encode(frame))
+            assertTrue(vector.getString("name"), keys.verifyBroadcast(frame) is BroadcastVerifyResult.Valid)
+            val snapshot = HeatmapProtocol.decodePayload(frame.payload, frame.createdAt)!!
+            val expected = vector.getJSONObject("expected").getJSONArray("levels")
+            assertEquals(expected.length(), snapshot.levels.size)
+            for (j in 0 until expected.length()) {
+                assertEquals(if (expected.isNull(j)) null else expected.getInt(j), snapshot.levels[j])
+            }
+        }
+    }
+
+    @Test fun tamperedFrameCannotPoisonDedupOrEnterRelayQueue() {
+        val vectors = JSONObject(File("../../core/heatmap/traces/heatmap_vectors.json").readText())
+        val publicKey = bytes(vectors.getJSONObject("test_keys").getJSONObject("org_key_1").getString("pubkey_hex"))
+        val raw = bytes(vectors.getJSONArray("frames").getJSONObject(0).getString("frame_hex"))
+        val relay = RelayEngine(Bytes8(bytes("1111111111111111")), OrgKeyStore(listOf(OrganizerKey(1, publicKey, "test"))))
+        val tampered = raw.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
+        assertEquals(ReceiveOutcome.Drop(DropReason.BAD_SIGNATURE), relay.onReceiveRaw(tampered, 1797100010))
+        assertEquals(0, relay.outboundQueueSize(1797100010))
+        assertTrue(relay.onReceiveRaw(raw, 1797100010) is ReceiveOutcome.DeliverAndRelay)
+        assertEquals(1, relay.outboundQueueSize(1797100010))
     }
 }

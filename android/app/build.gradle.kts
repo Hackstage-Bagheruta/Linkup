@@ -76,6 +76,12 @@ val syncFestivalMapAsset by tasks.registering(Copy::class) {
     into(layout.buildDirectory.dir("generated/mapAssets/map"))
 }
 
+val syncHeatZones by tasks.registering(Copy::class) {
+    from(rootProject.file("../fixtures/map/heat_zones.json"))
+    into(layout.buildDirectory.dir("generated/mapAssets/map"))
+}
+
 tasks.named("preBuild") {
     dependsOn(syncFestivalMapAsset)
+    dependsOn(syncHeatZones)
 }

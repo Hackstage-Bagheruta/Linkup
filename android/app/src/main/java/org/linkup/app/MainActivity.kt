@@ -959,6 +959,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun ensureFestivalMapViewCreated() {
         if (festivalMapView != null) return
         val mv = FestivalMapView(this).apply {
+            heatmapProvider = { bleService?.heatmapSnapshot() }
             onStageTap = { stageName -> showStageCardSheet(stageName) }
             onPoiFeatureTap = { feature -> showPoiSheet(feature.kind, feature.name, feature) }
             onPoiTap = { kind, name -> showPoiSheet(kind, name, null) }
@@ -1476,6 +1477,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         renderStagesTab(svc)
         festivalMapView?.let { mv ->
             mv.setReports(svc.activeMapReportsSnapshot())
+            mv.setHeatmap(svc.heatmapSnapshot())
             mv.updateReportButtonState()
             mv.currentFreshFix()?.let { (lat, lon) -> maybePromptNearbyReport(lat, lon) }
         }
@@ -3616,6 +3618,21 @@ class MainActivity : Activity(), LinkUpUiListener {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
+        panel.addView(sectionLabel("Crowd data"))
+        val crowdPrefs = getSharedPreferences("heatmap", MODE_PRIVATE)
+        panel.addView(android.widget.Switch(this).apply {
+            text = "Share crowd data"
+            setTextColor(textColor)
+            isChecked = crowdPrefs.getBoolean("share_crowd", false)
+            setOnCheckedChangeListener { _, checked ->
+                crowdPrefs.edit().putBoolean("share_crowd", checked).apply()
+            }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Crowd sharing is unavailable until a sync service is configured."
+            setTextColor(secondary)
+            textSize = 12f
+        })
         panel.addView(sectionLabel("Connection & Permissions"))
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
