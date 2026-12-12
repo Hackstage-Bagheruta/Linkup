@@ -116,6 +116,8 @@ public final class LocationSharingEngine {
 
     /// Persisted key-fingerprint monotonic sequence counters (`txSeqByKeyFp`, `rxSeqByKeyFp`).
     private var sequenceSnapshot: LocSequenceSnapshot
+    /// Throttles persisted `rx_seq` writes to at most one per 10 s (SPEC §7.3 review nit).
+    private var lastRxSeqPersistAt: UInt32? = nil
 
     public init(
         ownId: Data,
@@ -324,7 +326,17 @@ public final class LocationSharingEngine {
             return .drop(.replaySeq)
         }
         sequenceSnapshot.rxSeqByKeyFp[keyFpHex] = plaintext.seq
-        persistSequenceSnapshot()
+        // Batch the persisted rx_seq update: one fsync per 10 s is enough to survive a
+        // restart without turning a 3 s location cadence into a disk-write loop. A
+        // STOP (revocation) always persists immediately, and the first frame after a
+        // launch has no throttle window, so the replay check is anchored right away.
+        let mustPersist = lastRxSeqPersistAt == nil
+            || plaintext.isStop
+            || now >= (lastRxSeqPersistAt ?? 0) &+ 10
+        if mustPersist {
+            persistSequenceSnapshot()
+            lastRxSeqPersistAt = now
+        }
 
         if plaintext.isStop {
             cachedFixes.removeValue(forKey: frame.srcId)
@@ -461,13 +473,24 @@ public final class LocationSharingEngine {
     }
 
     private func persistSequenceSnapshot() {
-        guard let url = sequenceStorageURL,
-              let data = try? JSONEncoder().encode(sequenceSnapshot) else {
+        guard let url = sequenceStorageURL else {
+            return
+        }
+        let data: Data
+        do {
+            data = try JSONEncoder().encode(sequenceSnapshot)
+        } catch {
+            // Never include coordinates or sequence values in the log line.
+            NSLog("LOW1 LOC sequence snapshot encode failed: %@", String(describing: error))
             return
         }
         let dir = url.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            NSLog("LOW1 LOC sequence snapshot persist failed: %@", String(describing: error))
+        }
     }
 
     private static func loadSequenceSnapshot(from url: URL) -> LocSequenceSnapshot {
