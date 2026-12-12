@@ -128,10 +128,13 @@ struct BroadcastsView: View {
             HStack(spacing: 12) {
                 Image(systemName: "megaphone.fill")
                     .font(.title3.weight(.bold))
-                    // REDESIGN-2: announcements are coral, read or unread.
-                    .foregroundStyle(LUColor.alert)
+                    // REDESIGN-3: coral only while something is unread (urgency), green otherwise.
+                    .foregroundStyle(appState.unreadAnnouncementsCount > 0 ? LUColor.alert : LUColor.accent)
                     .frame(width: 36, height: 36)
-                    .background(LUColor.alertSoft, in: Circle())
+                    .background(
+                        appState.unreadAnnouncementsCount > 0 ? LUColor.alertSoft : LUColor.accentSoft,
+                        in: Circle()
+                    )
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
@@ -214,13 +217,19 @@ struct BroadcastsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .glassCard()
             } else {
-                ForEach(appState.stages) { stage in
-                    StageCardView(
+                ForEach(Array(appState.stages.enumerated()), id: \.element.id) { index, stage in
+                    let card = StageCardView(
                         stage: stage,
                         fallbackHLLCount: appState.hllCrowdCount,
                         showVerifiedBadge: stage.updatedAt != nil
                     )
                     .glassCard()
+                    // REDESIGN-3: the one featured card on Stages (first stage) gets the 7% pink tint.
+                    if index == 0 {
+                        card.luFeatured()
+                    } else {
+                        card
+                    }
                 }
             }
 

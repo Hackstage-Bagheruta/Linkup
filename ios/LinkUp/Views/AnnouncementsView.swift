@@ -129,8 +129,7 @@ struct AnnouncementsView: View {
 
     private var feedSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // REDESIGN-2: announcements are coral.
-            LUHeading(lead: "Signed", highlight: "Organizer", trail: "Broadcasts", highlightColor: LUColor.alert)
+            LUHeading(lead: "Signed", highlight: "Organizer", trail: "Broadcasts")
 
             if appState.organizerAlerts.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -143,9 +142,15 @@ struct AnnouncementsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .glassCard()
+                .luFeatured()
             } else {
-                ForEach(appState.organizerAlerts) { alert in
-                    announcementCard(alert)
+                // REDESIGN-3: the newest announcement is this screen's one featured (pink-tinted) card.
+                ForEach(Array(appState.organizerAlerts.enumerated()), id: \.element.id) { index, alert in
+                    if index == 0 {
+                        announcementCard(alert).luFeatured()
+                    } else {
+                        announcementCard(alert)
+                    }
                 }
             }
         }
@@ -155,7 +160,7 @@ struct AnnouncementsView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Label("Ed25519 Verified", systemImage: "checkmark.seal.fill")
-                    .luChip(tint: LUColor.alert, fill: LUColor.alertSoft)
+                    .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
 
                 Text("\(appState.organizerLabel(for: alert.keyId)) (#\(alert.keyId))")
                     .font(.caption2)
@@ -182,12 +187,6 @@ struct AnnouncementsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard()
-        .overlay(alignment: .leading) {
-            Capsule()
-                .fill(LUColor.alert)
-                .frame(width: 3)
-                .padding(.vertical, 18)
-        }
     }
 }
 

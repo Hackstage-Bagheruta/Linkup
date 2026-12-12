@@ -89,9 +89,15 @@ struct RadarView: View {
             }
 
             HStack {
-                Text("Me: \(appState.displayName)")
-                    .font(.caption)
-                    .foregroundStyle(LUColor.textSecondary)
+                // REDESIGN-3: small pink dose on the radar even with no friends nearby (you are a person).
+                HStack(spacing: 4) {
+                    Image(systemName: "person.crop.circle.fill")
+                        .foregroundStyle(LUColor.violet)
+                        .accessibilityHidden(true)
+                    Text("Me: ").foregroundColor(LUColor.textSecondary)
+                        + Text(appState.displayName).foregroundColor(LUColor.violet)
+                }
+                .font(.subheadline)
                 Spacer()
                 Text("ID \(Data(appState.ownUserId.prefix(4)).hexString)")
                     .font(.caption.monospaced())
@@ -176,7 +182,7 @@ struct RadarView: View {
                             .fill(isPaired ? LUColor.violet : LUColor.textSecondary)
                             .frame(width: 11, height: 11)
                             .overlay(Circle().stroke(LUColor.background, lineWidth: 1.5))
-                            .shadow(color: isPaired ? LUColor.violetGlow.opacity(0.7) : .clear, radius: 5)
+                            // REDESIGN-3: one glow per screen (the green centre dot), so friend blips get none.
                         Text(label)
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(LUColor.textPrimary)

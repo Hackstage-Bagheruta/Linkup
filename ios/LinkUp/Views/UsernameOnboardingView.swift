@@ -28,12 +28,8 @@ struct UsernameOnboardingView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 24)
 
-                LUHeading(
-                    lead: "Choose a",
-                    highlight: "username",
-                    trail: "others will see",
-                    highlightColor: LUColor.violet
-                )
+                // REDESIGN-3: white heading + one green word; pink stays on the person icon only.
+                LUHeading(lead: "Choose a", highlight: "username", trail: "others will see")
                 .multilineTextAlignment(.leading)
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -72,19 +68,19 @@ struct UsernameOnboardingView: View {
 
                 Spacer()
 
-                // REDESIGN-2: violet pill with a black label (was white on green, 1.37:1).
+                // Green primary pill with a black label (was white on green, 1.37:1).
                 Button(action: save) {
                     Text("Continue")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
-                .violetPillButton()
+                .pillButton(primary: true)
                 .disabled(!isValid)
             }
             .padding()
             .background(LUColor.background.ignoresSafeArea())
-            .luVioletGlow()
-            .tint(LUColor.violet)
+            .luGlow() // the one glow on this screen: pink, behind the person icon
+            .tint(LUColor.accent)
             .navigationTitle("Welcome to LinkUp")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear { fieldFocused = true }

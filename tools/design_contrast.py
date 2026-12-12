@@ -24,7 +24,9 @@ pairs=[
 # REDESIGN-2 violet pairs (tokens.md §1b)
 ("#E24CF8","#000",V,K),("#E24CF8","#161816",V,S1),("#E24CF8","glass on #000",V,glass),
 ("black","#E24CF8",K,V),("white","#E24CF8",W,V),
-("white","violetSoft bubble",W,blend(V,.16,K)),
+("white","surface2 own bubble",W,S2),
+("#E24CF8","featured card (7% #DF0BF6 over #161816)",V,blend((0xDF,0x0B,0xF6),.07,S1)),
+("white","featured card (7% #DF0BF6 over #161816)",W,blend((0xDF,0x0B,0xF6),.07,S1)),
 ("#E24CF8","violetSoft chip",V,blend(V,.16,K)),
 ("#E24CF8","violetSoft on #161816",V,blend(V,.16,S1)),
 ("#FF6A60","alertSoft chip",C,blend(C,.16,K)),
