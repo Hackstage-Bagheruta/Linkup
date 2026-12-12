@@ -42,6 +42,8 @@ class Gate2CheckTests(unittest.TestCase):
             "F1-05",
             "F1-07",
             "F1-08",
+            "F2-03",
+            "F3-03",
             "F4-03",
             "F4-04",
             "CLOCK-SKEW",
@@ -59,7 +61,7 @@ class Gate2CheckTests(unittest.TestCase):
             rc = gate2_check.main([str(p) for p in self.PASS_FILES])
         self.assertEqual(rc, 0)
         table = out.getvalue()
-        self.assertIn("SUMMARY: 9/9 checks PASS", table)
+        self.assertIn("SUMMARY: 11/11 checks PASS", table)
 
         # CLI JSON mode exits 0 and emits valid structured payload
         out_json = io.StringIO()
@@ -68,7 +70,7 @@ class Gate2CheckTests(unittest.TestCase):
         self.assertEqual(rc_json, 0)
         payload = json.loads(out_json.getvalue())
         self.assertTrue(payload["all_passed"])
-        self.assertEqual(len(payload["results"]), 9)
+        self.assertEqual(len(payload["results"]), 11)
 
     def test_fail_f1_01_no_direct(self):
         by_row = self._run_file(SAMPLES_DIR / "fail_f1_01_no_direct.jsonl")
@@ -146,6 +148,89 @@ class Gate2CheckTests(unittest.TestCase):
         with redirect_stdout(out):
             rc = gate2_check.main([str(path)])
         self.assertEqual(rc, 1)
+
+    def test_f2_03_discovery_pass_and_fail(self):
+        # Passing bidirectional cross-OS discovery (rx_frame on Android, peer_seen on iOS)
+        pass_rows = self._run_file(SAMPLES_DIR / "pass_f2_03_discovery.jsonl")
+        self.assertTrue(pass_rows["F2-03"].passed, pass_rows["F2-03"].evidence)
+        ev_text = " ".join(pass_rows["F2-03"].evidence)
+        self.assertIn("latency=1970ms", ev_text)
+        self.assertIn("latency=2300ms", ev_text)
+
+        # Failing: iOS never discovers Android -> missing direction reported
+        fail_rows = self._run_file(SAMPLES_DIR / "fail_f2_03_missing_direction.jsonl")
+        self.assertFalse(fail_rows["F2-03"].passed)
+        fail_ev = " ".join(fail_rows["F2-03"].evidence)
+        self.assertIn("MISSING ae8fd35fde82a541(ios) -> 339147686d1e4265(android)", fail_ev)
+
+        # Failing: discovery exceeds 5000 ms
+        slow_lines = [
+            json.dumps({"v": 1, "ts_ms": 1000, "dev": "aaaaaaaaaaaaaaaa", "os": "android", "ev": "scan_start", "msg_id": None, "type": None, "hop": None, "src": None, "dst": None, "peer": None, "detail": {}}),
+            json.dumps({"v": 1, "ts_ms": 1000, "dev": "cccccccccccccccc", "os": "ios", "ev": "scan_start", "msg_id": None, "type": None, "hop": None, "src": None, "dst": None, "peer": None, "detail": {}}),
+            json.dumps({"v": 1, "ts_ms": 7500, "dev": "aaaaaaaaaaaaaaaa", "os": "android", "ev": "peer_seen", "msg_id": None, "type": None, "hop": None, "src": None, "dst": None, "peer": "cccccccccccccccc", "detail": {"rssi": -70}}),
+            json.dumps({"v": 1, "ts_ms": 2000, "dev": "cccccccccccccccc", "os": "ios", "ev": "peer_seen", "msg_id": None, "type": None, "hop": None, "src": None, "dst": None, "peer": "aaaaaaaaaaaaaaaa", "detail": {"rssi": -68}}),
+        ]
+        slow_rows = {r.row_id: r for r in gate2_check.analyze_records(gate2_check.parse_jsonl_lines(slow_lines))}
+        self.assertFalse(slow_rows["F2-03"].passed)
+        self.assertIn("SLOW aaaaaaaaaaaaaaaa(android) -> cccccccccccccccc(ios)", " ".join(slow_rows["F2-03"].evidence))
+
+    def test_f2_03_real_log_rx_frame_null_peer_and_no_scan_start_fallback(self):
+        # Matches real Gate 2 logs (#675):
+        # - Android rx_frame has hop=0, src=iOS, peer=null
+        # - iOS after "Clear log" has 0 scan_start events, only peer_seen
+        # - Third iOS device (B) has no discovery of A yet -> still PASS because (A, C) succeeded both ways
+        real_lines = [
+            json.dumps({"v": 1, "ts_ms": 1797074977072, "dev": "339147686d1e4265", "os": "android", "ev": "scan_start", "msg_id": None, "type": None, "hop": None, "src": None, "dst": None, "peer": None, "detail": {}}),
+            json.dumps({"v": 1, "ts_ms": 1797074979042, "dev": "339147686d1e4265", "os": "android", "ev": "rx_frame", "msg_id": "1111111111111111", "type": "MSG", "hop": 0, "src": "ae8fd35fde82a541", "dst": "339147686d1e4265", "peer": None, "detail": {"bytes": 42}}),
+            json.dumps({"v": 1, "ts_ms": 1797074978000, "dev": "ae8fd35fde82a541", "os": "ios", "ev": "peer_seen", "msg_id": None, "type": None, "hop": None, "src": None, "dst": None, "peer": "339147686d1e4265", "detail": {"rssi": -59}}),
+            json.dumps({"v": 1, "ts_ms": 1797074978100, "dev": "93d711b39592c515", "os": "ios", "ev": "hll_estimate", "msg_id": None, "type": None, "hop": None, "src": None, "dst": None, "peer": None, "detail": {"stage": "Main Stage", "est": 6}}),
+        ]
+        rows = {r.row_id: r for r in gate2_check.analyze_records(gate2_check.parse_jsonl_lines(real_lines))}
+        self.assertTrue(rows["F2-03"].passed, rows["F2-03"].evidence)
+        ev_text = " ".join(rows["F2-03"].evidence)
+        self.assertIn("latency=1970ms", ev_text)
+        self.assertIn("no scan_start; unanchored latency", ev_text)
+        self.assertIn("MISSING", ev_text)  # B still reported transparently in evidence
+
+    def test_f3_03_hll_pass_and_fail(self):
+        pass_rows = self._run_file(SAMPLES_DIR / "pass_f3_03_hll.jsonl")
+        self.assertTrue(pass_rows["F3-03"].passed, pass_rows["F3-03"].evidence)
+        ev_text = " ".join(pass_rows["F3-03"].evidence)
+        self.assertIn("dev=339147686d1e4265(android): hll_estimate min=4, max=19", ev_text)
+        self.assertIn("dev=ae8fd35fde82a541(ios): hll_estimate min=7, max=7", ev_text)
+
+        fail_rows = self._run_file(SAMPLES_DIR / "fail_f3_03_hll_zero.jsonl")
+        self.assertFalse(fail_rows["F3-03"].passed)
+        self.assertIn("No device reported hll_estimate est > 0", " ".join(fail_rows["F3-03"].evidence))
+
+    def test_since_flag_ignores_older_events(self):
+        # Older run at ts=1000 has a hop>max_hops violation and stale scan_start;
+        # real run starts at ts=1797070000000.
+        stale_lines = [
+            json.dumps({"v": 1, "ts_ms": 1000, "dev": "aaaaaaaaaaaaaaaa", "os": "android", "ev": "scan_start", "msg_id": None, "type": None, "hop": None, "src": None, "dst": None, "peer": None, "detail": {}}),
+            json.dumps({"v": 1, "ts_ms": 1000, "dev": "cccccccccccccccc", "os": "ios", "ev": "scan_start", "msg_id": None, "type": None, "hop": None, "src": None, "dst": None, "peer": None, "detail": {}}),
+            json.dumps({"v": 1, "ts_ms": 2000, "dev": "dddddddddddddddd", "os": "android", "ev": "relay_enqueue", "msg_id": "9999999999999991", "type": "MSG", "hop": 4, "src": "aaaaaaaaaaaaaaaa", "dst": "eeeeeeeeeeeeeeee", "peer": "bbbbbbbbbbbbbbbb", "detail": {"max_hops": 2}}),
+        ]
+        combined = gate2_check.parse_jsonl_lines(stale_lines) + gate2_check.load_jsonl_files(self.PASS_FILES)
+
+        # Without since_ms: F1-03 fails (hop=4) and F2-03 fails (stale scan_start at ts=1000)
+        without_since = {r.row_id: r for r in gate2_check.analyze_records(combined)}
+        self.assertFalse(without_since["F1-03"].passed)
+        self.assertFalse(without_since["F2-03"].passed)
+
+        # With since_ms=1797070000000: all 11 checks pass!
+        with_since = {r.row_id: r for r in gate2_check.analyze_records(combined, since_ms=1797070000000)}
+        for row_id, res in with_since.items():
+            self.assertTrue(res.passed, f"Expected {row_id} PASS with --since, got {res.evidence}")
+
+        # CLI --since test
+        out_json = io.StringIO()
+        with redirect_stdout(out_json):
+            rc = gate2_check.main(["--json", "--since", "1797070000000", *(str(p) for p in self.PASS_FILES)])
+        self.assertEqual(rc, 0)
+        payload = json.loads(out_json.getvalue())
+        self.assertEqual(payload["since_ms"], 1797070000000)
+        self.assertTrue(payload["all_passed"])
 
     def test_malformed_jsonl_returns_exit_code_2(self):
         with self.assertRaises(gate2_check.LogParseError):

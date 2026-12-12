@@ -38,6 +38,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 PROTOCOL_MAX_HOPS_CEILING = 2
 DEFAULT_MAX_RELAY_LATENCY_MS = 10_000
+DEFAULT_MAX_DISCOVERY_LATENCY_MS = 5_000
 DEFAULT_MAX_CLOCK_SKEW_MS = 5_000
 
 
@@ -498,6 +499,166 @@ def _check_f1_08(records: List[LogRecord]) -> CheckResult:
     )
 
 
+def _check_f2_03(records: List[LogRecord], max_discovery_latency_ms: int) -> CheckResult:
+    """F2-03: Cross-OS discovery (peer_seen or rx_frame within 5000 ms of first scan_start, both directions)."""
+    os_by_dev: Dict[str, str] = {}
+    first_scan_by_dev: Dict[str, LogRecord] = {}
+    earliest_ev_by_dev: Dict[str, LogRecord] = {}
+    discoveries_by_dev_peer: Dict[Tuple[str, str], List[LogRecord]] = defaultdict(list)
+
+    for r in records:
+        if r.os_name and r.os_name != "unknown" and r.dev not in os_by_dev:
+            os_by_dev[r.dev] = r.os_name
+        prev_any = earliest_ev_by_dev.get(r.dev)
+        if prev_any is None or r.ts_ms < prev_any.ts_ms:
+            earliest_ev_by_dev[r.dev] = r
+        if r.ev == "scan_start":
+            prev = first_scan_by_dev.get(r.dev)
+            if prev is None or r.ts_ms < prev.ts_ms:
+                first_scan_by_dev[r.dev] = r
+        if r.ev in ("peer_seen", "rx_frame"):
+            # Android rx_frame may log peer=null with src=<sender> on hop=0
+            peer_id = r.peer or (r.src if (r.ev == "rx_frame" and (r.hop or 0) == 0) else None)
+            if peer_id and peer_id != r.dev:
+                discoveries_by_dev_peer[(r.dev, peer_id)].append(r)
+
+    devs = sorted(os_by_dev.keys())
+    cross_os_pairs: List[Tuple[str, str]] = []
+    for i in range(len(devs)):
+        for j in range(i + 1, len(devs)):
+            d1, d2 = devs[i], devs[j]
+            if os_by_dev[d1] != os_by_dev[d2]:
+                cross_os_pairs.append((d1, d2))
+
+    if not cross_os_pairs:
+        return CheckResult(
+            row_id="F2-03",
+            title=f"Cross-OS BLE discovery <= {max_discovery_latency_ms} ms (both directions)",
+            passed=False,
+            evidence=["No cross-OS device pair (e.g., android + ios) found in logs."],
+        )
+
+    passing_evidence: List[str] = []
+    failing_evidence: List[str] = []
+    complete_pair_count = 0
+
+    for d1, d2 in cross_os_pairs:
+        pair_ok = True
+        pair_lines: List[str] = []
+        for src_dev, target_dev in ((d1, d2), (d2, d1)):
+            pair_label = f"{src_dev}({os_by_dev[src_dev]}) -> {target_dev}({os_by_dev[target_dev]})"
+            scan_rec = first_scan_by_dev.get(src_dev)
+            unanchored = False
+            if scan_rec is None:
+                # Post-"Clear log" exports may lack scan_start; fall back to earliest event on src_dev
+                scan_rec = earliest_ev_by_dev.get(src_dev)
+                unanchored = True
+            if scan_rec is None:
+                pair_ok = False
+                pair_lines.append(f"MISSING {pair_label}: {src_dev} has no log events")
+                continue
+
+            events = discoveries_by_dev_peer.get((src_dev, target_dev), [])
+            post_scan = [e for e in events if e.ts_ms >= scan_rec.ts_ms]
+            if not post_scan:
+                pair_ok = False
+                anchor_note = "no scan_start; earliest event" if unanchored else "scan_start"
+                pair_lines.append(
+                    f"MISSING {pair_label}: no peer_seen/rx_frame for {target_dev} after {anchor_note}@{scan_rec.ts_ms} ({scan_rec.loc})"
+                )
+                continue
+
+            earliest = min(post_scan, key=lambda e: e.ts_ms)
+            latency_ms = earliest.ts_ms - scan_rec.ts_ms
+            anchor_tag = (
+                f"no scan_start; unanchored latency from {scan_rec.ev}@{scan_rec.loc}"
+                if unanchored
+                else f"scan@{scan_rec.loc}"
+            )
+            if latency_ms <= max_discovery_latency_ms:
+                pair_lines.append(
+                    f"{pair_label}: {earliest.ev} latency={latency_ms}ms <= {max_discovery_latency_ms}ms "
+                    f"({anchor_tag} -> {earliest.ev}@{earliest.loc})"
+                )
+            else:
+                pair_ok = False
+                pair_lines.append(
+                    f"SLOW {pair_label}: {earliest.ev} latency={latency_ms}ms > {max_discovery_latency_ms}ms "
+                    f"({anchor_tag} -> {earliest.ev}@{earliest.loc})"
+                )
+
+        if pair_ok:
+            complete_pair_count += 1
+            passing_evidence.extend(pair_lines)
+        else:
+            failing_evidence.extend(pair_lines)
+
+    if complete_pair_count > 0:
+        return CheckResult(
+            row_id="F2-03",
+            title=f"Cross-OS BLE discovery <= {max_discovery_latency_ms} ms (both directions)",
+            passed=True,
+            evidence=passing_evidence + failing_evidence,
+        )
+    return CheckResult(
+        row_id="F2-03",
+        title=f"Cross-OS BLE discovery <= {max_discovery_latency_ms} ms (both directions)",
+        passed=False,
+        evidence=failing_evidence + passing_evidence,
+    )
+
+
+def _check_f3_03(records: List[LogRecord]) -> CheckResult:
+    """F3-03: Passive HLL crowd estimate > 0 on at least one device; report min/max est per device."""
+    ests_by_dev: Dict[str, List[float]] = defaultdict(list)
+    os_by_dev: Dict[str, str] = {}
+
+    for r in records:
+        if r.ev != "hll_estimate":
+            continue
+        os_by_dev[r.dev] = r.os_name
+        raw_est = r.detail.get("est")
+        if isinstance(raw_est, bool) or not isinstance(raw_est, (int, float)):
+            continue
+        ests_by_dev[r.dev].append(float(raw_est))
+
+    if not ests_by_dev:
+        return CheckResult(
+            row_id="F3-03",
+            title="Passive HLL crowd estimate > 0",
+            passed=False,
+            evidence=["No hll_estimate event with numeric detail.est found in logs."],
+        )
+
+    any_positive = False
+    evidence: List[str] = []
+    for dev in sorted(ests_by_dev.keys()):
+        vals = ests_by_dev[dev]
+        lo = min(vals)
+        hi = max(vals)
+        if hi > 0:
+            any_positive = True
+        lo_str = str(int(lo)) if lo.is_integer() else f"{lo:.2f}"
+        hi_str = str(int(hi)) if hi.is_integer() else f"{hi:.2f}"
+        evidence.append(
+            f"dev={dev}({os_by_dev.get(dev, 'unknown')}): hll_estimate min={lo_str}, max={hi_str} ({len(vals)} sample(s))"
+        )
+
+    if not any_positive:
+        return CheckResult(
+            row_id="F3-03",
+            title="Passive HLL crowd estimate > 0",
+            passed=False,
+            evidence=["No device reported hll_estimate est > 0."] + evidence,
+        )
+    return CheckResult(
+        row_id="F3-03",
+        title="Passive HLL crowd estimate > 0",
+        passed=True,
+        evidence=evidence,
+    )
+
+
 def _check_f4_03(records: List[LogRecord]) -> CheckResult:
     """F4-03: BCAST verified on 2+ devices with ok=true."""
     ok_devs_by_msg: Dict[str, Dict[str, LogRecord]] = defaultdict(dict)
@@ -686,22 +847,36 @@ def _check_clock_skew(records: List[LogRecord], max_skew_ms: int) -> CheckResult
     )
 
 
+def filter_records_since(
+    records: Sequence[LogRecord],
+    since_ms: Optional[int],
+) -> List[LogRecord]:
+    if since_ms is None:
+        return list(records)
+    return [r for r in records if r.ts_ms >= since_ms]
+
+
 def analyze_records(
     records: List[LogRecord],
     *,
     max_relay_latency_ms: int = DEFAULT_MAX_RELAY_LATENCY_MS,
+    max_discovery_latency_ms: int = DEFAULT_MAX_DISCOVERY_LATENCY_MS,
     max_skew_ms: int = DEFAULT_MAX_CLOCK_SKEW_MS,
+    since_ms: Optional[int] = None,
 ) -> List[CheckResult]:
+    filtered = filter_records_since(records, since_ms)
     return [
-        _check_f1_01(records),
-        _check_f1_02(records, max_relay_latency_ms=max_relay_latency_ms),
-        _check_f1_03(records),
-        _check_f1_05(records),
-        _check_f1_07(records),
-        _check_f1_08(records),
-        _check_f4_03(records),
-        _check_f4_04(records),
-        _check_clock_skew(records, max_skew_ms=max_skew_ms),
+        _check_f1_01(filtered),
+        _check_f1_02(filtered, max_relay_latency_ms=max_relay_latency_ms),
+        _check_f1_03(filtered),
+        _check_f1_05(filtered),
+        _check_f1_07(filtered),
+        _check_f1_08(filtered),
+        _check_f2_03(filtered, max_discovery_latency_ms=max_discovery_latency_ms),
+        _check_f3_03(filtered),
+        _check_f4_03(filtered),
+        _check_f4_04(filtered),
+        _check_clock_skew(filtered, max_skew_ms=max_skew_ms),
     ]
 
 
@@ -749,6 +924,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default=DEFAULT_MAX_CLOCK_SKEW_MS,
         help=f"Maximum cross-device rx/tx clock skew delta in ms (default {DEFAULT_MAX_CLOCK_SKEW_MS}).",
     )
+    parser.add_argument(
+        "--since",
+        type=int,
+        default=None,
+        dest="since_ms",
+        metavar="TS_MS",
+        help="Ignore log events with ts_ms < TS_MS (useful when exports include older runs).",
+    )
     args = parser.parse_args(argv)
 
     paths = expand_input_paths(args.inputs)
@@ -762,8 +945,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
+    filtered_records = filter_records_since(records, args.since_ms)
     results = analyze_records(
-        records,
+        filtered_records,
         max_relay_latency_ms=args.max_relay_latency_ms,
         max_skew_ms=args.max_skew_ms,
     )
@@ -771,7 +955,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.as_json:
         payload = {
             "files": [str(p) for p in paths],
-            "event_count": len(records),
+            "since_ms": args.since_ms,
+            "event_count": len(filtered_records),
             "all_passed": all(r.passed for r in results),
             "results": [r.to_dict() for r in results],
         }

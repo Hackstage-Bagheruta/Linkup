@@ -11,7 +11,10 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.util.Log
 import org.linkup.app.protocol.BcastKind
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.DropReason
@@ -70,6 +73,7 @@ class LinkUpBleService : Service() {
     }
 
     private val binder = LocalBinder()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val workerExecutor = Executors.newSingleThreadExecutor()
     private val listeners = CopyOnWriteArrayList<LinkUpUiListener>()
     private val alertNotificationId = AtomicInteger(2000)
@@ -105,6 +109,20 @@ class LinkUpBleService : Service() {
     @Volatile
     var isTransportRunning: Boolean = false
         private set
+
+    @Volatile
+    private var userStoppedTransport: Boolean = false
+
+    private val autoStartPollRunnable = object : Runnable {
+        override fun run() {
+            if (isTransportRunning || userStoppedTransport || listeners.isEmpty()) return
+            if (BlePermissions.hasAllBlePermissions(this@LinkUpBleService)) {
+                autoStartIfPermitted()
+            } else {
+                mainHandler.postDelayed(this, AUTO_START_POLL_MS)
+            }
+        }
+    }
 
     private val messagesLock = Any()
     private val deliveredMessages = ArrayList<DeliveredMessageItem>()
@@ -244,9 +262,18 @@ class LinkUpBleService : Service() {
         return START_STICKY
     }
 
-    override fun onBind(intent: Intent?): IBinder = binder
+    override fun onBind(intent: Intent?): IBinder {
+        scheduleAutoStartCheck()
+        return binder
+    }
+
+    override fun onRebind(intent: Intent?) {
+        super.onRebind(intent)
+        scheduleAutoStartCheck()
+    }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(autoStartPollRunnable)
         stopBleTransport()
         gattClient?.shutdown()
         workerExecutor.shutdownNow()
@@ -255,13 +282,38 @@ class LinkUpBleService : Service() {
 
     fun addListener(listener: LinkUpUiListener) {
         listeners.addIfAbsent(listener)
+        scheduleAutoStartCheck()
     }
 
     fun removeListener(listener: LinkUpUiListener) {
         listeners.remove(listener)
+        if (listeners.isEmpty()) {
+            mainHandler.removeCallbacks(autoStartPollRunnable)
+        }
+    }
+
+    private fun scheduleAutoStartCheck() {
+        if (isTransportRunning || userStoppedTransport) return
+        mainHandler.removeCallbacks(autoStartPollRunnable)
+        mainHandler.post(autoStartPollRunnable)
+    }
+
+    private fun autoStartIfPermitted() {
+        if (isTransportRunning || userStoppedTransport) return
+        if (!BlePermissions.hasAllBlePermissions(this)) return
+        try {
+            startForegroundService(Intent(this, LinkUpBleService::class.java))
+        } catch (e: Exception) {
+            appendLog("autoStart startForegroundService deferred: ${e.message}")
+        }
+        if (!isTransportRunning) {
+            startBleTransport()
+        }
     }
 
     fun startBleTransport(): Boolean {
+        userStoppedTransport = false
+        mainHandler.removeCallbacks(autoStartPollRunnable)
         if (!BlePermissions.hasAllBlePermissions(this)) {
             appendLog("Cannot start BLE: missing runtime permissions")
             return false
@@ -270,11 +322,14 @@ class LinkUpBleService : Service() {
         val srvOk = gattServer?.start() ?: false
         val cliOk = gattClient?.startScanning() ?: false
         isTransportRunning = srvOk || cliOk
+        appendLog("BLE transport start: srv=$srvOk cli=$cliOk running=$isTransportRunning")
         notifyUi()
         return isTransportRunning
     }
 
     fun stopBleTransport() {
+        userStoppedTransport = true
+        mainHandler.removeCallbacks(autoStartPollRunnable)
         gattClient?.stopScanning()
         gattServer?.stop()
         isTransportRunning = false
@@ -509,14 +564,18 @@ class LinkUpBleService : Service() {
             .setOngoing(true)
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID_FOREGROUND,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID_FOREGROUND, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID_FOREGROUND,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID_FOREGROUND, notification)
+            }
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "startForeground deferred: ${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
@@ -550,6 +609,7 @@ class LinkUpBleService : Service() {
     }
 
     private fun appendLog(line: String) {
+        Log.i(LOG_TAG, line)
         val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         synchronized(messagesLock) {
             if (transportLogs.size >= 120) transportLogs.removeFirst()
@@ -565,6 +625,8 @@ class LinkUpBleService : Service() {
     }
 
     companion object {
+        private const val LOG_TAG = "LinkUpBle"
+        private const val AUTO_START_POLL_MS = 1_500L
         private const val CHANNEL_TRANSPORT = "linkup_ble_transport"
         private const val CHANNEL_ORGANIZER = "linkup_organizer_alerts"
         private const val NOTIFICATION_ID_FOREGROUND = 1001

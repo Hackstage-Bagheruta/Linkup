@@ -1,0 +1,644 @@
+import CoreLocation
+import MapLibre
+import SwiftUI
+import UIKit
+
+// MARK: - Location Permission Helper (My Location Only — No Friends on Map)
+
+private final class MapLocationController: NSObject, ObservableObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    @Published var authorizationStatus: CLAuthorizationStatus
+    @Published var lastCoordinate: CLLocationCoordinate2D?
+
+    var isAuthorized: Bool {
+        authorizationStatus == .authorizedWhenInUse || authorizationStatus == .authorizedAlways
+    }
+
+    override init() {
+        self.authorizationStatus = manager.authorizationStatus
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+    }
+
+    func requestLocationAccessAndUpdate() {
+        switch manager.authorizationStatus {
+        case .notDetermined:
+            manager.requestWhenInUseAuthorization()
+        case .authorizedWhenInUse, .authorizedAlways:
+            manager.startUpdatingLocation()
+        default:
+            break
+        }
+    }
+
+    func stopUpdating() {
+        manager.stopUpdatingLocation()
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        DispatchQueue.main.async { [weak self] in
+            self?.authorizationStatus = status
+            if status == .authorizedWhenInUse || status == .authorizedAlways {
+                manager.startUpdatingLocation()
+            }
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let coord = locations.last?.coordinate else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.lastCoordinate = coord
+        }
+    }
+}
+
+// MARK: - FestivalMapView (Offline 3D MapLibre View)
+
+struct FestivalMapView: View {
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.colorScheme) private var colorScheme
+
+    @StateObject private var locationController = MapLocationController()
+    @State private var document: FestivalMapDocument?
+    @State private var loadError: String?
+    @State private var is3D: Bool = true
+    @State private var showUserLocation: Bool = false
+    @State private var recenterToken: Int = 0
+    @State private var userCenterToken: Int = 0
+    @State private var selectedFeature: FestivalMapFeature?
+
+    var body: some View {
+        ZStack {
+            if let document {
+                MapLibreCanvasRepresentable(
+                    document: document,
+                    isDarkMode: colorScheme == .dark,
+                    is3D: is3D,
+                    showsUserLocation: showUserLocation && locationController.isAuthorized,
+                    recenterToken: recenterToken,
+                    userCenterToken: userCenterToken,
+                    userCoordinate: locationController.lastCoordinate,
+                    onSelectFeature: { feature in
+                        selectedFeature = feature
+                    }
+                )
+                .ignoresSafeArea(edges: .bottom)
+
+                floatingControlsOverlay(for: document)
+            } else if let loadError {
+                VStack(spacing: 12) {
+                    Image(systemName: "map.fill")
+                        .font(.system(size: 36))
+                        .foregroundStyle(.secondary)
+                    Text("Offline Map Unavailable")
+                        .font(.headline)
+                    Text(loadError)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(.systemBackground))
+            } else {
+                ProgressView("Loading offline festival map…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .onAppear {
+            if document == nil && loadError == nil {
+                loadMapDocument()
+            }
+        }
+        .onDisappear {
+            locationController.stopUpdating()
+        }
+        .sheet(item: $selectedFeature) { feature in
+            MapFeatureDetailSheet(feature: feature)
+                .environmentObject(appState)
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    // MARK: - Floating Controls & Attribution
+
+    private func floatingControlsOverlay(for document: FestivalMapDocument) -> some View {
+        VStack {
+            HStack(alignment: .top) {
+                Label(document.metadata.venue, systemImage: "map.fill")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
+
+                Spacer()
+
+                VStack(spacing: 10) {
+                    Button {
+                        is3D.toggle()
+                    } label: {
+                        Text(is3D ? "3D" : "2D")
+                            .font(.caption.weight(.bold))
+                            .frame(width: 38, height: 38)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    .accessibilityLabel(is3D ? "Switch to 2D map" : "Switch to 3D map")
+
+                    Button {
+                        recenterToken += 1
+                    } label: {
+                        Image(systemName: "scope")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 38, height: 38)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    .accessibilityLabel("Recenter venue")
+
+                    Button {
+                        showUserLocation = true
+                        locationController.requestLocationAccessAndUpdate()
+                        if locationController.isAuthorized {
+                            userCenterToken += 1
+                        }
+                    } label: {
+                        Image(systemName: (showUserLocation && locationController.isAuthorized) ? "location.fill" : "location")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 38, height: 38)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    .accessibilityLabel("Show my location")
+                }
+                .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+
+            Spacer()
+
+            HStack {
+                Text(document.metadata.attribution)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.ultraThinMaterial, in: Capsule())
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 10)
+        }
+    }
+
+    private func loadMapDocument() {
+        do {
+            let loaded = try FestivalMapDocument.loadBundled()
+            try loaded.validate()
+            document = loaded
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Feature / Stage Tap Detail Sheet
+
+private struct MapFeatureDetailSheet: View {
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+    let feature: FestivalMapFeature
+
+    private var matchedStage: StageUpdateRecord? {
+        guard let stageName = feature.matchedStageName else { return nil }
+        return appState.stages.first {
+            $0.stage.caseInsensitiveCompare(stageName) == .orderedSame
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                if feature.properties.kind == .stage {
+                    if let stage = matchedStage {
+                        StageCardView(
+                            stage: stage,
+                            fallbackHLLCount: appState.hllCrowdCount,
+                            showVerifiedBadge: stage.updatedAt != nil
+                        )
+                        .padding()
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+                    } else {
+                        StageCardView(
+                            stage: StageUpdateRecord(
+                                stage: feature.matchedStageName ?? feature.displayName,
+                                act: "Schedule pending",
+                                next: nil,
+                                queueMin: nil,
+                                crowd: nil
+                            ),
+                            fallbackHLLCount: appState.hllCrowdCount,
+                            showVerifiedBadge: false
+                        )
+                        .padding()
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+                    }
+                } else {
+                    poiDetailCard
+                }
+
+                Spacer()
+            }
+            .padding()
+            .navigationTitle(feature.displayName)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private var poiDetailCard: some View {
+        let kind = feature.properties.kind
+        let tintColor = Color(uiColor: UIColor(hexString: kind.hexColor))
+
+        return HStack(spacing: 14) {
+            Image(systemName: kind.sfSymbol)
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 48, height: 48)
+                .background(tintColor, in: RoundedRectangle(cornerRadius: 12))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(feature.displayName)
+                    .font(.headline)
+
+                HStack(spacing: 8) {
+                    Text(kind.displayTitle)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(tintColor.opacity(0.16), in: Capsule())
+                        .foregroundStyle(tintColor)
+
+                    if feature.resolvedHeightMeters > 0 {
+                        Text(String(format: "%.1f m", feature.resolvedHeightMeters))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Spacer()
+        }
+        .padding(16)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+// MARK: - MapLibre UIViewRepresentable
+
+private final class FestivalPointAnnotation: MLNPointAnnotation {
+    let feature: FestivalMapFeature
+
+    init(feature: FestivalMapFeature, coordinate: CLLocationCoordinate2D) {
+        self.feature = feature
+        super.init()
+        self.coordinate = coordinate
+        self.title = feature.displayName
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+private final class FestivalAnnotationView: MLNAnnotationView {
+    private let containerView = UIView()
+    private let iconView = UIImageView()
+    private let titleLabel = UILabel()
+
+    init(reuseIdentifier: String?, feature: FestivalMapFeature) {
+        super.init(reuseIdentifier: reuseIdentifier)
+        setupViews()
+        configure(with: feature)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setupViews() {
+        containerView.layer.cornerRadius = 11
+        containerView.layer.borderWidth = 1
+        containerView.layer.borderColor = UIColor.white.withAlphaComponent(0.75).cgColor
+        containerView.layer.shadowColor = UIColor.black.cgColor
+        containerView.layer.shadowOpacity = 0.25
+        containerView.layer.shadowRadius = 3
+        containerView.layer.shadowOffset = CGSize(width: 0, height: 1)
+        addSubview(containerView)
+
+        iconView.contentMode = .scaleAspectFit
+        iconView.tintColor = .white
+        containerView.addSubview(iconView)
+
+        titleLabel.font = UIFont.systemFont(ofSize: 11, weight: .semibold)
+        titleLabel.textColor = .white
+        titleLabel.lineBreakMode = .byTruncatingTail
+        containerView.addSubview(titleLabel)
+    }
+
+    func configure(with feature: FestivalMapFeature) {
+        let kind = feature.properties.kind
+        let tint = UIColor(hexString: kind.hexColor)
+        containerView.backgroundColor = tint.withAlphaComponent(0.92)
+        iconView.image = UIImage(systemName: kind.sfSymbol)
+        titleLabel.text = feature.displayName
+
+        let iconSize: CGFloat = 13
+        let hPad: CGFloat = 7
+        let vPad: CGFloat = 4
+        let spacing: CGFloat = 4
+
+        titleLabel.sizeToFit()
+        let labelWidth = min(titleLabel.bounds.width, 130)
+        let totalWidth = hPad + iconSize + spacing + labelWidth + hPad
+        let totalHeight = max(iconSize, titleLabel.bounds.height) + vPad * 2
+
+        bounds = CGRect(x: 0, y: 0, width: totalWidth, height: totalHeight)
+        containerView.frame = bounds
+        iconView.frame = CGRect(x: hPad, y: (totalHeight - iconSize) / 2, width: iconSize, height: iconSize)
+        titleLabel.frame = CGRect(
+            x: hPad + iconSize + spacing,
+            y: (totalHeight - titleLabel.bounds.height) / 2,
+            width: labelWidth,
+            height: titleLabel.bounds.height
+        )
+    }
+}
+
+private struct MapLibreCanvasRepresentable: UIViewRepresentable {
+    let document: FestivalMapDocument
+    let isDarkMode: Bool
+    let is3D: Bool
+    let showsUserLocation: Bool
+    let recenterToken: Int
+    let userCenterToken: Int
+    let userCoordinate: CLLocationCoordinate2D?
+    let onSelectFeature: (FestivalMapFeature) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(document: document, onSelectFeature: onSelectFeature)
+    }
+
+    func makeUIView(context: Context) -> MLNMapView {
+        let styleURL = Self.writeOfflineStyleJSON(isDarkMode: isDarkMode)
+        let mapView = MLNMapView(frame: .zero, styleURL: styleURL)
+        mapView.delegate = context.coordinator
+        mapView.allowsTilting = true
+        mapView.allowsRotating = true
+        mapView.allowsZooming = true
+        mapView.allowsScrolling = true
+        mapView.logoView.isHidden = true
+        mapView.attributionButton.isHidden = true
+        mapView.showsUserLocation = showsUserLocation
+
+        let tapRecognizer = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleMapTap(_:))
+        )
+        tapRecognizer.cancelsTouchesInView = false
+        mapView.addGestureRecognizer(tapRecognizer)
+
+        context.coordinator.mapView = mapView
+        context.coordinator.currentIs3D = is3D
+        context.coordinator.currentIsDarkMode = isDarkMode
+        context.coordinator.lastRecenterToken = recenterToken
+        context.coordinator.lastUserCenterToken = userCenterToken
+        return mapView
+    }
+
+    func updateUIView(_ mapView: MLNMapView, context: Context) {
+        let coordinator = context.coordinator
+        mapView.showsUserLocation = showsUserLocation
+
+        if coordinator.currentIsDarkMode != isDarkMode {
+            coordinator.currentIsDarkMode = isDarkMode
+            coordinator.updateBackgroundColor(on: mapView, isDarkMode: isDarkMode)
+        }
+
+        if coordinator.currentIs3D != is3D {
+            coordinator.currentIs3D = is3D
+            coordinator.updatePitch(on: mapView, is3D: is3D, animated: true)
+        }
+
+        if coordinator.lastRecenterToken != recenterToken {
+            coordinator.lastRecenterToken = recenterToken
+            coordinator.recenterToVenue(on: mapView, is3D: is3D, animated: true)
+        }
+
+        if coordinator.lastUserCenterToken != userCenterToken {
+            coordinator.lastUserCenterToken = userCenterToken
+            if let coord = userCoordinate {
+                let cam = mapView.camera
+                cam.centerCoordinate = coord
+                cam.pitch = CGFloat(is3D ? FestivalMapPalette.defaultPitchDegrees : FestivalMapPalette.flatPitchDegrees)
+                mapView.setCamera(cam, animated: true)
+            }
+        }
+    }
+
+    /// Writes a 100%-offline MapLibre v8 style JSON (empty sources, zero glyphs/sprites/tile URLs).
+    private static func writeOfflineStyleJSON(isDarkMode: Bool) -> URL {
+        let bgHex = isDarkMode ? FestivalMapPalette.darkBackgroundHex : FestivalMapPalette.lightBackgroundHex
+        let styleJSON = """
+        {
+          "version": 8,
+          "name": "LinkUp Offline Festival Style",
+          "sources": {},
+          "layers": [
+            {
+              "id": "festival-bg",
+              "type": "background",
+              "paint": {
+                "background-color": "\(bgHex)"
+              }
+            }
+          ]
+        }
+        """
+        let filename = isDarkMode ? "linkup-offline-style-dark.json" : "linkup-offline-style-light.json"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        try? Data(styleJSON.utf8).write(to: url, options: .atomic)
+        return url
+    }
+
+    final class Coordinator: NSObject, MLNMapViewDelegate {
+        let document: FestivalMapDocument
+        let onSelectFeature: (FestivalMapFeature) -> Void
+        weak var mapView: MLNMapView?
+        var currentIs3D: Bool = true
+        var currentIsDarkMode: Bool = false
+        var lastRecenterToken: Int = 0
+        var lastUserCenterToken: Int = 0
+        private var interactiveLayerIds: Set<String> = []
+        private var didConfigureLayers: Bool = false
+
+        init(document: FestivalMapDocument, onSelectFeature: @escaping (FestivalMapFeature) -> Void) {
+            self.document = document
+            self.onSelectFeature = onSelectFeature
+        }
+
+        func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
+            guard !didConfigureLayers else { return }
+            didConfigureLayers = true
+
+            do {
+                let sanitized = try document.sanitizedFeatureCollectionData()
+                let shape = try MLNShape(data: sanitized, encoding: String.Encoding.utf8.rawValue)
+                let source = MLNShapeSource(identifier: "festival-map", shape: shape, options: nil)
+                style.addSource(source)
+
+                // 1. Extruded 3D polygons per kind
+                for kind in FestivalFeatureKind.polygonExtrusionKinds {
+                    let layerId = "extrusion-\(kind.rawValue)"
+                    let layer = MLNFillExtrusionStyleLayer(identifier: layerId, source: source)
+                    layer.predicate = NSPredicate(format: "kind == %@", kind.rawValue)
+                    layer.fillExtrusionColor = NSExpression(forConstantValue: UIColor(hexString: kind.hexColor))
+                    layer.fillExtrusionHeight = NSExpression(forKeyPath: "height_m")
+                    layer.fillExtrusionBase = NSExpression(forConstantValue: 0)
+                    layer.fillExtrusionOpacity = NSExpression(forConstantValue: FestivalMapPalette.fillExtrusionOpacity)
+                    style.addLayer(layer)
+                    if kind != .area {
+                        interactiveLayerIds.insert(layerId)
+                    }
+                }
+
+                // 2. Solid walkways (`path`)
+                let pathLayer = MLNLineStyleLayer(identifier: "line-path", source: source)
+                pathLayer.predicate = NSPredicate(format: "kind == %@", FestivalFeatureKind.path.rawValue)
+                pathLayer.lineColor = NSExpression(forConstantValue: UIColor(hexString: FestivalFeatureKind.path.hexColor))
+                pathLayer.lineWidth = NSExpression(forConstantValue: 4.0)
+                pathLayer.lineCap = NSExpression(forConstantValue: "round")
+                pathLayer.lineJoin = NSExpression(forConstantValue: "round")
+                style.addLayer(pathLayer)
+
+                // 3. Dashed perimeter fence (`fence`)
+                let fenceLayer = MLNLineStyleLayer(identifier: "line-fence", source: source)
+                fenceLayer.predicate = NSPredicate(format: "kind == %@", FestivalFeatureKind.fence.rawValue)
+                fenceLayer.lineColor = NSExpression(forConstantValue: UIColor(hexString: FestivalFeatureKind.fence.hexColor))
+                fenceLayer.lineWidth = NSExpression(forConstantValue: 2.0)
+                fenceLayer.lineDashPattern = NSExpression(forConstantValue: [4, 3])
+                style.addLayer(fenceLayer)
+
+                // 4. Point circles (`wc`, `medical`, `info`, `entrance`, `exit`, `charging`, `water`)
+                for kind in FestivalFeatureKind.pointCircleKinds {
+                    let layerId = "point-\(kind.rawValue)"
+                    let layer = MLNCircleStyleLayer(identifier: layerId, source: source)
+                    layer.predicate = NSPredicate(format: "kind == %@", kind.rawValue)
+                    layer.circleColor = NSExpression(forConstantValue: UIColor(hexString: kind.hexColor))
+                    layer.circleRadius = NSExpression(forConstantValue: 7.0)
+                    layer.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
+                    layer.circleStrokeWidth = NSExpression(forConstantValue: 1.5)
+                    style.addLayer(layer)
+                    interactiveLayerIds.insert(layerId)
+                }
+
+                // 5. Native SF Symbol + UILabel point annotations (zero network font glyph PBFs)
+                let annotations: [FestivalPointAnnotation] = document.features.compactMap { feature in
+                    guard feature.shouldDisplayLabelAnnotation,
+                          let coord = feature.geometry.centroidCoordinate else {
+                        return nil
+                    }
+                    return FestivalPointAnnotation(feature: feature, coordinate: coord)
+                }
+                if !annotations.isEmpty {
+                    mapView.addAnnotations(annotations)
+                }
+            } catch {
+                // Keep empty offline canvas cleanly if GeoJSON parsing fails.
+            }
+
+            recenterToVenue(on: mapView, is3D: currentIs3D, animated: false)
+        }
+
+        func recenterToVenue(on mapView: MLNMapView, is3D: Bool, animated: Bool) {
+            let center = document.metadata.centerCoordinate
+            let zoom = document.metadata.defaultZoom
+            let bearing = document.metadata.bearingDeg
+            mapView.setCenter(center, zoomLevel: zoom, direction: bearing, animated: false)
+            let cam = mapView.camera
+            cam.pitch = CGFloat(is3D ? FestivalMapPalette.defaultPitchDegrees : FestivalMapPalette.flatPitchDegrees)
+            cam.heading = bearing
+            cam.centerCoordinate = center
+            mapView.setCamera(cam, animated: animated)
+        }
+
+        func updatePitch(on mapView: MLNMapView, is3D: Bool, animated: Bool) {
+            let cam = mapView.camera
+            cam.pitch = CGFloat(is3D ? FestivalMapPalette.defaultPitchDegrees : FestivalMapPalette.flatPitchDegrees)
+            mapView.setCamera(cam, animated: animated)
+        }
+
+        func updateBackgroundColor(on mapView: MLNMapView, isDarkMode: Bool) {
+            guard let bgLayer = mapView.style?.layer(withIdentifier: "festival-bg") as? MLNBackgroundStyleLayer else {
+                return
+            }
+            let hex = isDarkMode ? FestivalMapPalette.darkBackgroundHex : FestivalMapPalette.lightBackgroundHex
+            bgLayer.backgroundColor = NSExpression(forConstantValue: UIColor(hexString: hex))
+        }
+
+        @objc func handleMapTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, let mapView else { return }
+            let point = recognizer.location(in: mapView)
+            let hitFeatures = mapView.visibleFeatures(at: point, styleLayerIdentifiers: interactiveLayerIds)
+            for hit in hitFeatures {
+                if let featureId = hit.attribute(forKey: "id") as? String,
+                   let matched = document.feature(withId: featureId) {
+                    onSelectFeature(matched)
+                    return
+                }
+            }
+        }
+
+        func mapView(_ mapView: MLNMapView, viewFor annotation: MLNAnnotation) -> MLNAnnotationView? {
+            guard let festivalAnnotation = annotation as? FestivalPointAnnotation else {
+                return nil
+            }
+            let reuseId = "festival-pin-\(festivalAnnotation.feature.id)"
+            if let existing = mapView.dequeueReusableAnnotationView(withIdentifier: reuseId) as? FestivalAnnotationView {
+                existing.configure(with: festivalAnnotation.feature)
+                return existing
+            }
+            return FestivalAnnotationView(reuseIdentifier: reuseId, feature: festivalAnnotation.feature)
+        }
+
+        func mapView(_ mapView: MLNMapView, annotationCanShowCallout annotation: MLNAnnotation) -> Bool {
+            false
+        }
+
+        func mapView(_ mapView: MLNMapView, didSelect annotation: MLNAnnotation) {
+            guard let festivalAnnotation = annotation as? FestivalPointAnnotation else { return }
+            onSelectFeature(festivalAnnotation.feature)
+            mapView.deselectAnnotation(annotation, animated: false)
+        }
+    }
+}
+
+// MARK: - Hex UIColor Helper
+
+private extension UIColor {
+    convenience init(hexString: String) {
+        let cleaned = hexString.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        var rgb: UInt64 = 0
+        Scanner(string: cleaned).scanHexInt64(&rgb)
+        let r = CGFloat((rgb & 0xFF0000) >> 16) / 255.0
+        let g = CGFloat((rgb & 0x00FF00) >> 8) / 255.0
+        let b = CGFloat(rgb & 0x0000FF) / 255.0
+        self.init(red: r, green: g, blue: b, alpha: 1.0)
+    }
+}

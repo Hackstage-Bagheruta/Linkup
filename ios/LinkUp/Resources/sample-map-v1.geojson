@@ -1,0 +1,110 @@
+{
+  "type": "FeatureCollection",
+  "metadata": {
+    "map_v": 1,
+    "venue": "Nibiru Festival (Sample)",
+    "center": [28.634500, 43.938500],
+    "bearing_deg": 0,
+    "default_zoom": 16.5,
+    "attribution": "© OpenStreetMap contributors (sample MAP-v1)",
+    "generated_from": "sample-map-v1"
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "id": "stage-main",
+      "properties": {
+        "kind": "stage",
+        "name": "Main Stage",
+        "stage": "Main Stage",
+        "height_m": 8
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [28.634150, 43.938820],
+            [28.634650, 43.938820],
+            [28.634650, 43.939040],
+            [28.634150, 43.939040],
+            [28.634150, 43.938820]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "stage-garden",
+      "properties": {
+        "kind": "stage",
+        "name": "Garden Stage",
+        "stage": "Garden Stage",
+        "height_m": 8
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [28.634800, 43.938180],
+            [28.635180, 43.938180],
+            [28.635180, 43.938400],
+            [28.634800, 43.938400],
+            [28.634800, 43.938180]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bar-sunset",
+      "properties": {
+        "kind": "bar",
+        "name": "Sunset Bar",
+        "height_m": 3
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [28.633980, 43.938320],
+            [28.634200, 43.938320],
+            [28.634200, 43.938460],
+            [28.633980, 43.938460],
+            [28.633980, 43.938320]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "path-main-walkway",
+      "properties": {
+        "kind": "path",
+        "name": "Main Walkway",
+        "height_m": 0
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [28.634400, 43.938050],
+          [28.634400, 43.938500],
+          [28.634400, 43.938800],
+          [28.634820, 43.938400]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "wc-north",
+      "properties": {
+        "kind": "wc",
+        "name": "North WC",
+        "height_m": 2.5
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [28.634920, 43.938760]
+      }
+    }
+  ]
+}
