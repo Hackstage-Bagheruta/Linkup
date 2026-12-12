@@ -104,7 +104,7 @@ jobs:
       - run: node core/meet/gen_meet.mjs --check
       - run: node core/radar/gen_radar3.mjs --check
       - run: node core/netloc/gen_netloc.mjs --check
-      - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/netloc/netloc.test.mjs
+      - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/netloc/netloc.test.mjs
 
   android:
     needs: changes
