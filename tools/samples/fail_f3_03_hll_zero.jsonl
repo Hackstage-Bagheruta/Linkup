@@ -1,0 +1,2 @@
+{"v":1,"ts_ms":1797074980000,"dev":"339147686d1e4265","os":"android","ev":"hll_estimate","msg_id":null,"type":null,"hop":null,"src":null,"dst":null,"peer":null,"detail":{"stage":"Main Stage","est":0}}
+{"v":1,"ts_ms":1797074985000,"dev":"ae8fd35fde82a541","os":"ios","ev":"hll_estimate","msg_id":null,"type":null,"hop":null,"src":null,"dst":null,"peer":null,"detail":{"stage":"Main Stage","est":0}}

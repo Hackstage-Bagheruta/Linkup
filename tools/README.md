@@ -13,6 +13,9 @@ python3 tools/gate2_check.py path/to/gate2-logs/
 
 # Machine-readable JSON output
 python3 tools/gate2_check.py --json phone_a.jsonl phone_b.jsonl phone_c.jsonl
+
+# Ignore older runs in exported logs using --since <ts_ms>
+python3 tools/gate2_check.py --since 1797074977000 phone_a.jsonl phone_b.jsonl phone_c.jsonl
 ```
 
 Exit codes:
@@ -30,6 +33,8 @@ Exit codes:
 | `F1-05` | `receipt_rx` at origin & queue pruned | ≥1 `receipt_rx` at MSG origin, `queue_pruned != false`, and 0 post-receipt `tx_frame` for the acked `msg_id` |
 | `F1-07` | No duplicate `tx_frame` to same peer | 0 duplicate `(dev, msg_id, peer)` `tx_frame` events |
 | `F1-08` | Loop / self-deliver prevention | 0 `deliver` or `relay_enqueue` events where `src == dev` or `dev in hop_trace` |
+| `F2-03` | Cross-OS BLE discovery latency | For each cross-OS pair `(X, Y)`, `X` logs `peer_seen` or `rx_frame` (`peer=Y.dev`) `<= 5000 ms` from `X`'s first `scan_start` in both directions |
+| `F3-03` | Passive HLL crowd estimate | ≥1 device logs `hll_estimate` with `est > 0` (reports min/max `est` per device) |
 | `F4-03` | Signed `BCAST` verified | ≥1 `BCAST` `msg_id` with `bcast_verify` `ok=true` on ≥2 distinct devices |
 | `F4-04` | Dedup delivery | Every `(dev, msg_id)` delivered at most once |
 | `CLOCK-SKEW` | Cross-device clock skew | Max `|rx.ts_ms - tx.ts_ms|` across devices for same `msg_id` `<= 5000 ms` (`--max-skew-ms`) |
