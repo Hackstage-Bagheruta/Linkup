@@ -96,6 +96,8 @@ final class AppState: ObservableObject {
     /// LOW-2: pairing completion / timeout / key-mismatch feedback banner.
     @Published var pairingStatusBanner: String?
     private var pairingTimer: Timer?
+    /// BUG d8aae86b: `reqMsgId` of the last responder prompt logged as shown (one haptic/notification per request).
+    private var lastShownResponderReqMsgId: Data?
 
     // Organizer Broadcasts & Stages
     @Published var organizerAlerts: [OrganizerBroadcast] = []
@@ -600,6 +602,7 @@ final class AppState: ObservableObject {
                 activeResponderPrompt = prompt
                 pairingStatusBanner = nil
                 updatePairingTimerState()
+                responderPromptDidAppear(prompt)
             case .drop(.keyMismatch):
                 eventLogger.logDrop(reason: PairingDropReason.keyMismatch.rawValue, frame: frame, peerId: frame.srcId)
                 let peerName = resolveDisplayName(for: frame.srcId)
@@ -947,6 +950,9 @@ final class AppState: ObservableObject {
     }
 
     func confirmResponderSAS(now: UInt32? = nil) {
+        if let prompt = activeResponderPrompt {
+            eventLogger.logPairingPrompt(state: "confirmed", peerId: prompt.peerUserId, reqMsgId: prompt.reqMsgId)
+        }
         switch pairingEngine.confirmOnResponder(now: now) {
         case let .completed(peer, receiptFrame):
             let friend = addOrUpdateFriend(
@@ -971,7 +977,11 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Explicit Decline button only. Hiding the prompt (sheet, tab, app switch) must never call this.
     func declineResponderSAS(now: UInt32? = nil) {
+        if let prompt = activeResponderPrompt {
+            eventLogger.logPairingPrompt(state: "declined", peerId: prompt.peerUserId, reqMsgId: prompt.reqMsgId)
+        }
         pairingEngine.declineOnResponder(now: now)
         activeResponderPrompt = nil
         updatePairingTimerState()
@@ -979,6 +989,7 @@ final class AppState: ObservableObject {
 
     func tickPairing(now: UInt32? = nil) {
         let ts = now ?? UInt32(Date().timeIntervalSince1970)
+        let promptBeforeTick = pairingEngine.activeInboundPrompt
         let timeouts = pairingEngine.tickTimeouts(now: ts)
         for event in timeouts {
             switch event {
@@ -988,6 +999,11 @@ final class AppState: ObservableObject {
                 pairingStatusBanner = "Pairing with \(peerDisplayName) timed out. Scan their QR again."
             case .inboundPromptTimeout(let peerDisplayName):
                 pairingStatusBanner = "Friend request from \(peerDisplayName) timed out."
+                eventLogger.logPairingPrompt(
+                    state: "timeout",
+                    peerId: promptBeforeTick?.peerUserId,
+                    reqMsgId: promptBeforeTick?.reqMsgId
+                )
             }
         }
 
@@ -999,6 +1015,39 @@ final class AppState: ObservableObject {
         activeInitiatorPairing = pairingEngine.outboundSession
         activeResponderPrompt = pairingEngine.activeInboundPrompt
         updatePairingTimerState()
+    }
+
+    /// Called when a dismissal happens without Decline/Codes Match. The prompt stays pending
+    /// (PairingPromptPolicy.dismissOutcome) until the user chooses or the 60 s timeout fires.
+    func responderPromptDismissedWithoutChoice() {
+        switch PairingPromptPolicy.dismissOutcome {
+        case .keepPending:
+            break
+        }
+    }
+
+    /// Logs `shown` once per request and posts a local notification when the app isn't in the foreground.
+    private func responderPromptDidAppear(_ prompt: InboundPairingPrompt) {
+        guard PairingPromptPolicy.isNewResponderPrompt(prompt, previousReqMsgId: lastShownResponderReqMsgId) else {
+            return
+        }
+        lastShownResponderReqMsgId = prompt.reqMsgId
+        eventLogger.logPairingPrompt(state: "shown", peerId: prompt.peerUserId, reqMsgId: prompt.reqMsgId)
+
+        guard UIApplication.shared.applicationState != .active else { return }
+        let payload = AnnouncementNotificationPayload(
+            identifier: "linkup.pairing.\(prompt.reqMsgId.hexString)",
+            title: "Friend request",
+            body: "\(prompt.peerDisplayName) wants to add you. Open LinkUp to compare the code.",
+            announcementIdHex: "",
+            route: "pairing"
+        )
+        announcementNotificationClient.fetchAuthorizationStatus { [weak self] status in
+            Task { @MainActor in
+                guard let self, status == .authorized else { return }
+                self.announcementNotificationClient.schedule(payload, completion: nil)
+            }
+        }
     }
 
     private func updatePairingTimerState() {

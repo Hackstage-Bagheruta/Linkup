@@ -208,20 +208,6 @@ struct MessagesView: View {
                 QRPairingSheet()
                     .environmentObject(appState)
             }
-            .sheet(
-                isPresented: Binding(
-                    get: { appState.activeInitiatorPairing != nil },
-                    set: { if !$0 { appState.cancelInitiatorPairing() } }
-                )
-            ) {
-                if let session = appState.activeInitiatorPairing {
-                    InitiatorPairingSheet(session: session)
-                        .environmentObject(appState)
-                        .presentationDetents([.medium])
-                        .presentationDragIndicator(.visible)
-                }
-            }
-            .responderPairingPromptAlert(appState: appState)
         }
     }
 
@@ -658,120 +644,7 @@ private struct FriendAvatar: View {
     }
 }
 
-// MARK: - LOW-2 v1.3 Mutual Pairing SAS Views
-
-private struct ResponderPairingPromptModifier: ViewModifier {
-    @ObservedObject var appState: AppState
-
-    func body(content: Content) -> some View {
-        let pendingPrompt: InboundPairingPrompt? = {
-            guard let prompt = appState.activeResponderPrompt, !prompt.userConfirmed else {
-                return nil
-            }
-            return prompt
-        }()
-
-        content.alert(
-            "Add Friend?",
-            isPresented: Binding(
-                get: { pendingPrompt != nil },
-                set: { if !$0 { appState.declineResponderSAS() } }
-            ),
-            presenting: pendingPrompt
-        ) { _ in
-            Button("Codes Match") {
-                appState.confirmResponderSAS()
-            }
-            Button("Decline", role: .cancel) {
-                appState.declineResponderSAS()
-            }
-        } message: { prompt in
-            Text(
-                "\(prompt.peerDisplayName) (fp \(prompt.peerFingerprint8)) wants to add you.\nCompare the code with the phone of the person in front of you:\n\n\(prompt.sasCode)"
-            )
-        }
-    }
-}
-
-private extension View {
-    func responderPairingPromptAlert(appState: AppState) -> some View {
-        modifier(ResponderPairingPromptModifier(appState: appState))
-    }
-}
-
-private struct InitiatorPairingSheet: View {
-    @EnvironmentObject private var appState: AppState
-    let session: OutboundPairingSession
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 18) {
-                if let sasCode = session.sasCode {
-                    if session.userConfirmed {
-                        ProgressView()
-                            .scaleEffect(1.2)
-                        Text("Pending — waiting for \(session.peerDisplayName) to confirm…")
-                            .font(.headline)
-                            .multilineTextAlignment(.center)
-                        Text(sasCode)
-                            .font(.system(size: 32, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Image(systemName: "person.2.badge.key.fill")
-                            .font(.system(size: 36))
-                            .foregroundStyle(.tint)
-                        Text("Compare the code with the phone of the person in front of you:")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                        Text(sasCode)
-                            .font(.system(size: 40, weight: .bold, design: .monospaced))
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
-                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
-                        Text("\(session.peerDisplayName) · fp \(session.peerFingerprint8)")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-
-                        HStack(spacing: 12) {
-                            Button("Cancel", role: .cancel) {
-                                appState.cancelInitiatorPairing()
-                            }
-                            .buttonStyle(.bordered)
-
-                            Button {
-                                appState.confirmInitiatorSAS()
-                            } label: {
-                                Label("Codes Match", systemImage: "checkmark.circle.fill")
-                                    .fontWeight(.semibold)
-                            }
-                            .buttonStyle(.borderedProminent)
-                        }
-                    }
-                } else {
-                    ProgressView()
-                        .scaleEffect(1.2)
-                    Text("Connecting to \(session.peerDisplayName)…")
-                        .font(.headline)
-                    Text("Waiting for \(session.peerDisplayName)'s phone to respond over Bluetooth.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-
-                if session.sasCode == nil || session.userConfirmed {
-                    Button("Cancel", role: .cancel) {
-                        appState.cancelInitiatorPairing()
-                    }
-                    .buttonStyle(.bordered)
-                }
-            }
-            .padding(24)
-            .navigationTitle("Add \(session.peerDisplayName)")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-}
+// LOW-2 SAS prompts are presented app-wide by PairingOverlayController (PairingPromptOverlay.swift).
 
 // MARK: - QR Pairing & URI Import Sheet
 
@@ -949,7 +822,6 @@ struct QRPairingSheet: View {
                 QRScannerView()
                     .environmentObject(appState)
             }
-            .responderPairingPromptAlert(appState: appState)
         }
     }
 
