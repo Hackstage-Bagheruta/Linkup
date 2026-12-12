@@ -192,13 +192,23 @@ new seq. `chunk_count = ceil(value_len / (MTU − 3 − 4))`; at MTU 23 the payl
 512-byte value is 32 chunks. The current `LinkUpGattServer` rejects Prepared/Execute Write and offset
 writes, so nothing here depends on ATT long writes.
 
+**iOS central sizing (review r4, alex-gpt3 #4307).** The central decides whole-vs-fragment from the
+ATT payload budget `MTU − 3`, which is `maximumWriteValueLength(for: .withoutResponse)` on iOS — the
+same rule SPEC §3.3 v1.1 uses for `INBOX`. It MUST NOT use
+`maximumWriteValueLength(for: .withResponse)`: on iOS that returns 512 even at MTU 23 because
+CoreBluetooth silently converts a long `.withResponse` write into Prepared/Execute Write, which
+`LinkUpGattServer` rejects. Relying on it would make an iOS central write a 100-byte SUMMARY whole and
+the Android server drop it.
+
 **Who owns what (review r3c, rares #4395).** `SUMMARY` and the advertised `summary_tag` always
 describe the **peripheral's own** filter and are written only by the peripheral's app. A central's
 `SUMMARY_IN` write is data **about that central**, not about the peripheral: commit it into a
 per-connection `peerSummary` slot keyed by the BLE connection, use it only to decide what to notify to
 that central on `OUTBOX`, and clear it on disconnect. It MUST NOT replace or modify the peripheral's
-`SUMMARY` or `summary_tag`, and concurrent centrals have independent slots. If the same central
-reconnects, it writes its filter again.
+`SUMMARY` or `summary_tag`, and concurrent centrals have independent slots. **One assembler per
+central connection** (`CBATTRequest.central` on iOS, `BluetoothDevice` on Android), so two centrals
+writing fragments at the same time never share a buffer. If the same central reconnects, it writes its
+filter again.
 
 Rules:
 
@@ -258,12 +268,12 @@ the central's `owner_id`. It sends only frames that are eligible for that centra
    first. Always push `dst`-direct `MSG`/`RECEIPT` regardless of the filter. Add the peer to
    `sent_to` after the final chunk has been written per SPEC §3.3 (iOS INBOX writes are
    `.withoutResponse`, so there is no ATT response to wait for — review M2).
-4. **Pull.** Write the central's own SUMMARY to the peripheral's `SUMMARY_IN` (§4.2); the peripheral
-   stores it in the per-connection `peerSummary` slot and never publishes it. Enable `OUTBOX`
-   notifications. Receive frames until the window ends or the queue is drained. Count a SUMMARY hit
-   (“peer already holds this id”) as one duplicate observation toward TE-1's suppression counters
-   (`dupCount` toward C = 2 for MSG, 4 for BCAST); frames suppressed this way MUST NOT consume the
-   per-neighbour copy budget `L` (review M3).
+4. **Pull.** Write the central's own SUMMARY to the peripheral's `SUMMARY_IN` (§4.2), sizing chunks
+   from `MTU − 3` (never `.withResponse` long writes); the peripheral stores it in the per-connection
+   `peerSummary` slot and never publishes it. Enable `OUTBOX` notifications. Receive frames until the
+   window ends or the queue is drained. Count a SUMMARY hit (“peer already holds this id”) as one
+   duplicate observation toward TE-1's suppression counters (`dupCount` toward C = 2 for MSG, 4 for
+   BCAST); frames suppressed this way MUST NOT consume the per-neighbour copy budget `L` (review M3).
 5. **Finish.** If more local frames became eligible after the pull window, re-**write** the central's
    own SUMMARY (the peripheral cannot be read) and repeat once. Disconnect when nothing is eligible;
    keep the 10 s per-peer cooldown and 4-slot limit.
@@ -415,3 +425,6 @@ iPhone; attach the table and `LOG-v1`/logcat excerpts before approval.
   `peerSummary` slot (cleared on disconnect), used only for that central's OUTBOX; it never replaces
   the public `SUMMARY` or the tag, and concurrent centrals have independent slots. TE-2 is now
   **parked** until the S24 device spike; no more paper rounds.
+- **v1.5 r4 (alex-gpt3 #4307, folded in while parked):** the central sizes chunks from `MTU − 3`
+  (`maximumWriteValueLength(for: .withoutResponse)` on iOS), never from `.withResponse`, which
+  returns 512 and silently becomes Prepared/Execute Write; one assembler per central connection.
