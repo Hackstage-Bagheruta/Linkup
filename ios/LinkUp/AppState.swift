@@ -162,6 +162,11 @@ final class AppState: ObservableObject {
     @Published var organizerAlerts: [OrganizerBroadcast] = []
     @Published var stages: [StageUpdateRecord] = []
     @Published var stagesNavigationPath: [StagesDestination] = []
+    /// VENUE-HALO: multi-venue catalog & active venue selection (manual override or GPS auto-select).
+    @Published private(set) var venueCatalog: VenueCatalogDocument
+    @Published var manualVenueId: String? = nil
+    @Published private(set) var activeVenueSelection: VenueSelection
+    private var lastVenueGPSFix: (lat: Double, lon: Double)?
     /// MEET-1: set by "Open on map"; the Stages map consumes it (camera + pin) and clears it.
     @Published var mapFocusRequest: MapFocusRequest?
     @Published private(set) var readAnnouncementIds: Set<Data> = []
@@ -283,8 +288,11 @@ final class AppState: ObservableObject {
         announcementNotificationClient: AnnouncementNotificationClient? = nil,
         messageNotificationPoster: MessageNotificationPosting? = nil,
         forceQuitNotificationScheduler: ForceQuitNotificationScheduling? = nil,
-        anonymousReportKeyStore: AnonymousReportKeyStoring? = nil
+        anonymousReportKeyStore: AnonymousReportKeyStoring? = nil,
+        venueCatalog: VenueCatalogDocument = VenueCatalogDocument.loadBundled()
     ) {
+        self.venueCatalog = venueCatalog
+        self.activeVenueSelection = VenueSelector.selectVenue(venueCatalog)
         self.userDefaults = userDefaults
         let underTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         self.autoStartsTransport = !underTests
@@ -495,6 +503,33 @@ final class AppState: ObservableObject {
         stagesNavigationPath.removeAll()
         selectedTab = .stages
         mapFocusRequest = MapFocusRequest(place: place)
+    }
+
+    // MARK: - Multi-Venue Selection (VENUE-HALO)
+
+    var activeVenue: VenueEntry { activeVenueSelection.venue }
+    var activeVenueHasHeatmap: Bool { activeVenueSelection.hasHeatmap }
+    var activeVenueStages: [String] { activeVenueSelection.stages }
+
+    func selectManualVenue(_ venueId: String?) {
+        manualVenueId = venueId
+        recomputeVenueSelection()
+    }
+
+    func updateVenueSelectionForGPS(lat: Double, lon: Double) {
+        lastVenueGPSFix = (lat: lat, lon: lon)
+        recomputeVenueSelection()
+    }
+
+    private func recomputeVenueSelection() {
+        let updated = VenueSelector.selectVenue(
+            venueCatalog,
+            gpsFix: lastVenueGPSFix,
+            manualVenueId: manualVenueId
+        )
+        if updated != activeVenueSelection {
+            activeVenueSelection = updated
+        }
     }
 
     private func notifyIncomingMessage(_ message: ChatMessage, isNew: Bool) {
@@ -714,6 +749,10 @@ final class AppState: ObservableObject {
         headingMonitor.onLocationUpdate = { [weak self] location in
             Task { @MainActor in
                 self?.handleLocationFix(location)
+                self?.updateVenueSelectionForGPS(
+                    lat: location.coordinate.latitude,
+                    lon: location.coordinate.longitude
+                )
             }
         }
 

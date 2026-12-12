@@ -53,6 +53,8 @@ targets:
         script: |
           set -e
           SRC_NIBIRU="${SRCROOT}/../fixtures/map/nibiru.geojson"
+          SRC_HALO="${SRCROOT}/../fixtures/map/halo.geojson"
+          SRC_VENUES="${SRCROOT}/../fixtures/map/venues.json"
           SRC_SAMPLE="${SRCROOT}/LinkUp/Resources/sample-map-v1.geojson"
           DST_DIR="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
           mkdir -p "${DST_DIR}"
@@ -60,6 +62,12 @@ targets:
             cp -f "${SRC_NIBIRU}" "${DST_DIR}/nibiru.geojson"
           elif [ -f "${SRC_SAMPLE}" ]; then
             cp -f "${SRC_SAMPLE}" "${DST_DIR}/sample-map-v1.geojson"
+          fi
+          if [ -f "${SRC_HALO}" ]; then
+            cp -f "${SRC_HALO}" "${DST_DIR}/halo.geojson"
+          fi
+          if [ -f "${SRC_VENUES}" ]; then
+            cp -f "${SRC_VENUES}" "${DST_DIR}/venues.json"
           fi
 
   LinkUpWidget:

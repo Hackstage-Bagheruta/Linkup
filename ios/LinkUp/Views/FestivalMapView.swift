@@ -123,8 +123,12 @@ struct FestivalMapView: View {
         }
         .onAppear {
             if document == nil && loadError == nil {
-                loadMapDocument()
+                loadMapDocument(for: appState.activeVenue)
             }
+        }
+        .onChange(of: appState.activeVenue.id) { _ in
+            selectedFeature = nil
+            loadMapDocument(for: appState.activeVenue)
         }
         .onDisappear {
             locationController.stopUpdating()
@@ -201,12 +205,47 @@ struct FestivalMapView: View {
     private func floatingControlsOverlay(for document: FestivalMapDocument) -> some View {
         VStack {
             HStack(alignment: .top) {
-                Label(document.metadata.venue, systemImage: "map.fill")
+                Menu {
+                    Button {
+                        appState.selectManualVenue(nil)
+                    } label: {
+                        if appState.manualVenueId == nil {
+                            Label("Auto (GPS)", systemImage: "checkmark")
+                        } else {
+                            Label("Auto (GPS)", systemImage: "location")
+                        }
+                    }
+                    Divider()
+                    ForEach(appState.venueCatalog.venues) { venue in
+                        Button {
+                            appState.selectManualVenue(venue.id)
+                        } label: {
+                            if appState.manualVenueId == venue.id {
+                                Label(venue.name, systemImage: "checkmark")
+                            } else {
+                                Text(venue.name)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "map.fill")
+                        Text(appState.activeVenue.name)
+                        if appState.activeVenueSelection.mode == .autoGPS {
+                            Image(systemName: "location.fill")
+                                .font(.caption2)
+                        }
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(.ultraThinMaterial, in: Capsule())
                     .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
+                }
+                .accessibilityIdentifier("map.venuePicker")
 
                 Spacer()
 
@@ -273,10 +312,11 @@ struct FestivalMapView: View {
         }
     }
 
-    private func loadMapDocument() {
+    private func loadMapDocument(for venue: VenueEntry) {
         do {
-            let loaded = try FestivalMapDocument.loadBundled()
+            let loaded = try FestivalMapDocument.loadBundled(geojsonFilename: venue.geojson)
             try loaded.validate()
+            loadError = nil
             document = loaded
         } catch {
             loadError = error.localizedDescription
@@ -848,6 +888,10 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         let coordinator = context.coordinator
         mapView.showsUserLocation = showsUserLocation
 
+        if coordinator.document != document {
+            coordinator.updateDocument(document, on: mapView, is3D: is3D)
+        }
+
         if coordinator.currentIsDarkMode != isDarkMode {
             coordinator.currentIsDarkMode = isDarkMode
             coordinator.updateBackgroundColor(on: mapView, isDarkMode: isDarkMode)
@@ -912,7 +956,7 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, MLNMapViewDelegate {
-        let document: FestivalMapDocument
+        var document: FestivalMapDocument
         let onSelectFeature: (FestivalMapFeature) -> Void
         weak var mapView: MLNMapView?
         var currentIs3D: Bool = true
@@ -924,6 +968,7 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         var onFocusApplied: ((UUID) -> Void)?
         var onSelectIssueReport: ((Data) -> Void)?
         private var issueReportAnnotations: [Data: IssueReportAnnotation] = [:]
+        private var venueAnnotations: [FestivalPointAnnotation] = []
         private var focusAnnotation: MeetFocusAnnotation?
         private var interactiveLayerIds: Set<String> = []
         private var didConfigureLayers: Bool = false
@@ -997,6 +1042,7 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
                     return FestivalPointAnnotation(feature: feature, coordinate: coord)
                 }
                 if !annotations.isEmpty {
+                    venueAnnotations = annotations
                     mapView.addAnnotations(annotations)
                 }
             } catch {
@@ -1005,6 +1051,40 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
 
             recenterToVenue(on: mapView, is3D: currentIs3D, animated: false)
             applyPendingFocusIfReady(on: mapView, is3D: currentIs3D)
+        }
+
+        /// VENUE-HALO: reload GeoJSON shape source, POI label annotations, and camera when switching venues.
+        func updateDocument(_ newDocument: FestivalMapDocument, on mapView: MLNMapView, is3D: Bool) {
+            document = newDocument
+            guard didConfigureLayers, let style = mapView.style else { return }
+
+            do {
+                let sanitized = try newDocument.sanitizedFeatureCollectionData()
+                let shape = try MLNShape(data: sanitized, encoding: String.Encoding.utf8.rawValue)
+                if let source = style.source(withIdentifier: "festival-map") as? MLNShapeSource {
+                    source.shape = shape
+                }
+            } catch {
+                // Keep existing source cleanly if GeoJSON serialization fails.
+            }
+
+            if !venueAnnotations.isEmpty {
+                mapView.removeAnnotations(venueAnnotations)
+                venueAnnotations.removeAll()
+            }
+            let annotations: [FestivalPointAnnotation] = newDocument.features.compactMap { feature in
+                guard feature.shouldDisplayLabelAnnotation,
+                      let coord = feature.geometry.centroidCoordinate else {
+                    return nil
+                }
+                return FestivalPointAnnotation(feature: feature, coordinate: coord)
+            }
+            if !annotations.isEmpty {
+                venueAnnotations = annotations
+                mapView.addAnnotations(annotations)
+            }
+
+            recenterToVenue(on: mapView, is3D: is3D, animated: true)
         }
 
         /// MEET-1: fly to the place, zoomed in, with a pin (named after the POI when it is on the map).
