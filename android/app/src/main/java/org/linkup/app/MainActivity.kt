@@ -263,8 +263,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     private val bluetoothStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
-            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            val state = BluetoothStateReceiverCompat.extractAdapterState(intent) ?: return
             runOnUiThread {
                 if (state == BluetoothAdapter.STATE_ON) {
                     maybeResumeTransportWhenBluetoothReady()
@@ -759,12 +758,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     private fun registerBluetoothStateReceiver() {
         if (bluetoothReceiverRegistered) return
-        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(bluetoothStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(bluetoothStateReceiver, filter)
-        }
+        BluetoothStateReceiverCompat.register(this, bluetoothStateReceiver)
         bluetoothReceiverRegistered = true
     }
 
@@ -4274,5 +4268,30 @@ class MainActivity : Activity(), LinkUpUiListener {
         const val EXTRA_OPEN_ANNOUNCEMENTS = "org.linkup.app.OPEN_ANNOUNCEMENTS"
         const val EXTRA_OPEN_CONVERSATION_PEER_HEX = "org.linkup.app.EXTRA_OPEN_CONVERSATION_PEER_HEX"
         const val EXTRA_OPEN_CONVERSATION_NAME = "org.linkup.app.EXTRA_OPEN_CONVERSATION_NAME"
+    }
+}
+
+/**
+ * Registers for [BluetoothAdapter.ACTION_STATE_CHANGED] with [Context.RECEIVER_NOT_EXPORTED] on
+ * Android 13+ (protected system broadcasts are still delivered while blocking 3rd-party spoofing).
+ */
+internal object BluetoothStateReceiverCompat {
+    fun register(
+        context: Context,
+        receiver: BroadcastReceiver,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+    ) {
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            context.registerReceiver(receiver, filter)
+        }
+    }
+
+    fun extractAdapterState(intent: Intent?): Int? {
+        if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return null
+        return intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
     }
 }
