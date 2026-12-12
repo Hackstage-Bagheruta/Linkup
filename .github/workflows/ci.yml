@@ -28,7 +28,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle -p android :app:assembleDebug
+      - run: gradle -p android :app:testDebugUnitTest :app:assembleDebug
 
   ios:
     runs-on: macos-latest
