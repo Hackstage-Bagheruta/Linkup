@@ -238,7 +238,7 @@ class FestivalMapView @JvmOverloads constructor(
             visibility = GONE
         }
         addView(heatLegend, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-            gravity = Gravity.TOP or Gravity.START; topMargin = dp(12); marginStart = dp(10)
+            gravity = Gravity.TOP or Gravity.START; topMargin = dp(60); marginStart = dp(10)
         })
 
         // LOW-6 floating Report pill (bottom-end; enabled only with fresh GPS fix inside festival bounds)
@@ -334,6 +334,7 @@ class FestivalMapView @JvmOverloads constructor(
     fun setVenue(selection: VenueSelection) {
         activeVenueSelection = selection
         updateVenuePillLabel()
+        refreshHeatmap()
 
         val parsed = loadVenueGeoJson(selection.venue)
         if (parsed != null) {
@@ -456,7 +457,7 @@ class FestivalMapView @JvmOverloads constructor(
     private fun refreshHeatmap() {
         val features = JSONArray()
         val snapshot = heatSnapshot
-        if (heatVisible && snapshot != null) {
+        if (heatVisible && activeVenueHasHeatmap && snapshot != null) {
             val zones = heatZones
             if (zones != null) for (i in 0 until zones.length()) {
                 val zone = zones.getJSONObject(i)
@@ -468,8 +469,9 @@ class FestivalMapView @JvmOverloads constructor(
             }
         }
         heatSource?.setGeoJson(JSONObject().put("type", "FeatureCollection").put("features", features).toString())
+        if (::heatButton.isInitialized) heatButton.visibility = if (activeVenueHasHeatmap) VISIBLE else GONE
         if (::heatLegend.isInitialized) {
-            heatLegend.visibility = if (heatVisible) VISIBLE else GONE
+            heatLegend.visibility = if (heatVisible && activeVenueHasHeatmap) VISIBLE else GONE
             val age = snapshot?.let { ((System.currentTimeMillis() / 1000L - it.timestamp).coerceAtLeast(0) / 60) }
             heatLegend.text = if (age == null) "Crowd: no current data" else "Quiet / Easy · Busy · Crowded · Packed\nUpdated ${age} min ago"
         }
