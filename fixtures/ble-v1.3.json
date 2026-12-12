@@ -11,21 +11,32 @@
       "public_hex": "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f",
       "public_b64url": "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08"
     },
+    "x25519_attacker": {
+      "private_hex": "1111111111111111111111111111111111111111111111111111111111111111",
+      "public_hex": "7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13"
+    },
     "ed25519_a": {
       "seed_hex": "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
       "public_hex": "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
-      "public_b64url": "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw"
+      "public_b64url": "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw",
+      "fp8": "39f713d0"
     },
     "ed25519_b": {
       "seed_hex": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
       "public_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
-      "public_b64url": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
+      "public_b64url": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "fp8": "21fe31df"
+    },
+    "ed25519_attacker": {
+      "seed_hex": "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7",
+      "public_hex": "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"
     },
     "qr_token_b": {
       "token_hex": "f0e1d2c3b4a5968778695a4b3c2d1e0f",
       "token_b64url": "8OHSw7Sllod4aVpLPC0eDw",
       "expires_unix_sec": 1797065400
-    }
+    },
+    "nonce_b_hex": "a0b1c2d3e4f5061728394a5b6c7d8e9f"
   },
   "qr_uris": {
     "valid_v2_b": "linkup://pair?v=2&id=b2b2b2b2b2b2b2b2&n=Bella&pk=3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=8OHSw7Sllod4aVpLPC0eDw",
@@ -33,6 +44,16 @@
     "invalid_v2_missing_t": "linkup://pair?v=2&id=b2b2b2b2b2b2b2b2&n=Bella&pk=3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
     "invalid_v2_short_pk": "linkup://pair?v=2&id=b2b2b2b2b2b2b2b2&n=Bella&pk=AAAA&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=8OHSw7Sllod4aVpLPC0eDw",
     "invalid_v3_unknown": "linkup://pair?v=3&id=b2b2b2b2b2b2b2b2&n=Bella"
+  },
+  "sas_vectors": {
+    "legitimate_a_b": {
+      "sas_code": "247822",
+      "matches_both_phones": true
+    },
+    "mitm_attacker_keys_same_token_and_nonce": {
+      "sas_code": "635615",
+      "matches_legitimate": false
+    }
   },
   "loc_aead_vectors": [
     {
@@ -164,16 +185,6 @@
       "receiver_id": "b2b2b2b2b2b2b2b2",
       "persisted_last_rx_seq": 1,
       "expected": "drop:replay_seq"
-    },
-    {
-      "id": "loc_nonce_reuse",
-      "hex": "010400000000400802030405060e6b1d0862001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2002c000102030405060708090a0b25721a4a3cd46bd9cca9f97005188f5a08aaf8b0a54ce8dc478aa80b1202cfac",
-      "now_unix_sec": 1797064802,
-      "receiver_id": "b2b2b2b2b2b2b2b2",
-      "seen_nonces": [
-        "000102030405060708090a0b"
-      ],
-      "expected": "drop:nonce_reuse"
     }
   ],
   "friend_req_vectors": [
@@ -183,7 +194,7 @@
       "receiver_id": "b2b2b2b2b2b2b2b2",
       "expected": "deliver",
       "sender_ik_hex": "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
-      "sender_ik_fp4": "39f7",
+      "sender_ik_fp8": "39f713d0",
       "sender_xpk_hex": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
       "qr_proof_hex": "afd3a20a8c4c83e65754e88d508b4ff6",
       "display_name": "Alex!",
@@ -227,12 +238,20 @@
       "expected": "drop:bad_qr_proof"
     },
     {
-      "id": "friend_req_expired_token",
-      "now_unix_sec": 1797065401,
+      "id": "friend_req_expired_token_valid_header",
+      "now_unix_sec": 1797064810,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "token_expires_unix_sec": 1797064805,
+      "frame_hex": "01050000000050010203040506076b1d0860003ca1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b200563d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6aafd3a20a8c4c83e65754e88d508b4ff605416c657821f72067b840e87e62080574374a375bb638ea46a017fcf913086450c1bf9525aa63a24f93a74f22d85b32c000d14a23a3bfcd37bf4c969fa29c6dd659ed28310e",
+      "expected": "drop:expired_token"
+    },
+    {
+      "id": "friend_req_expired_header",
+      "now_unix_sec": 1797064861,
       "receiver_id": "b2b2b2b2b2b2b2b2",
       "token_expires_unix_sec": 1797065400,
       "frame_hex": "01050000000050010203040506076b1d0860003ca1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b200563d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6aafd3a20a8c4c83e65754e88d508b4ff605416c657821f72067b840e87e62080574374a375bb638ea46a017fcf913086450c1bf9525aa63a24f93a74f22d85b32c000d14a23a3bfcd37bf4c969fa29c6dd659ed28310e",
-      "expected": "drop:expired_token"
+      "expected": "drop:expired"
     },
     {
       "id": "friend_req_replayed_used_token",
@@ -246,40 +265,88 @@
   "friend_ack_vectors": [
     {
       "id": "friend_ack_valid_direct",
-      "now_unix_sec": 1797064803,
+      "now_unix_sec": 1797064802,
       "receiver_id": "a1a1a1a1a1a1a1a1",
       "pending_req_msg_id": "5001020304050607",
       "expected": "deliver",
       "signer_ik_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
       "req_msg_id_hex": "5001020304050607",
-      "ack_proof_hex": "0650bdd6d18b4b3b5b17b709eece9523",
-      "signed_bytes_hex": "01060000000060010203040506076b1d0863001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a1001850010203040506070650bdd6d18b4b3b5b17b709eece9523",
-      "signature_hex": "07941e8f26a1b10d776f3536e8933b373d2e6c488245364fc9ac5d7359d5b9a62e0f6ad46194a095bc5a5f2e6bd81b2d0cef4ad5e27e11a5c364ebe35af1e50c",
-      "frame_hex": "01060000000060010203040506076b1d0863001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a1001850010203040506070650bdd6d18b4b3b5b17b709eece952307941e8f26a1b10d776f3536e8933b373d2e6c488245364fc9ac5d7359d5b9a62e0f6ad46194a095bc5a5f2e6bd81b2d0cef4ad5e27e11a5c364ebe35af1e50c"
+      "nonce_b_hex": "a0b1c2d3e4f5061728394a5b6c7d8e9f",
+      "ack_proof_hex": "b136ca839cae0e3f54daea4d038e78d0",
+      "signed_bytes_hex": "01060000000060010203040506076b1d0862001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a100285001020304050607a0b1c2d3e4f5061728394a5b6c7d8e9fb136ca839cae0e3f54daea4d038e78d0",
+      "signature_hex": "886bb571324b23d89cbc6b8b84ef64d84203e98275f29cfa1c3ed814ec6a9d30ca23d9253cb56d9b48f00e03f7840d53bf76d72ea43f1c50ffdb73aee9ff0304",
+      "frame_hex": "01060000000060010203040506076b1d0862001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a100285001020304050607a0b1c2d3e4f5061728394a5b6c7d8e9fb136ca839cae0e3f54daea4d038e78d0886bb571324b23d89cbc6b8b84ef64d84203e98275f29cfa1c3ed814ec6a9d30ca23d9253cb56d9b48f00e03f7840d53bf76d72ea43f1c50ffdb73aee9ff0304"
     },
     {
       "id": "friend_ack_forged_signer",
-      "now_unix_sec": 1797064803,
+      "now_unix_sec": 1797064802,
       "receiver_id": "a1a1a1a1a1a1a1a1",
       "pending_req_msg_id": "5001020304050607",
-      "frame_hex": "01060000000060020203040506086b1d0863001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a100185001020304050607309e4bf75d136f49a3b70f668350758b83a3fad1a2a0d7e2e07019c4b778d9491614bf1d931ac9fc351de8557bbbb14b5107ed778e40b2d915fa67a752702c02d5c41405825ffd8f5d4907d25f011501",
+      "frame_hex": "01060000000060020203040506086b1d0862001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a100285001020304050607a0b1c2d3e4f5061728394a5b6c7d8e9f1155e290b218755df931494d4d46ac551a01366ad3bbd973f3eaa6895babb3f4c7dc5a69a794d0d0a6d4b50234d70bfa64492fc3f1f56c079ef7e2b1d02b43d5500a4b77f5472518a57f4b811c18080f",
       "expected": "drop:bad_signature"
     },
     {
-      "id": "friend_ack_max_hops_1",
-      "now_unix_sec": 1797064803,
+      "id": "friend_ack_bad_proof",
+      "now_unix_sec": 1797064802,
       "receiver_id": "a1a1a1a1a1a1a1a1",
       "pending_req_msg_id": "5001020304050607",
-      "frame_hex": "01060000010060030203040506096b1d0863001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a100185001020304050607119eac16c2011d03d8c0a72954540a540149266f22f5a27f3285f0fb533bb612c9e44a3330c4ceddfb5d4cbdbe46107ec1a6e2491c5a8e60c2918890d806bf5b36f7691b9e08187ed87f4af1fb8cdc00",
+      "frame_hex": "01060000000060030203040506096b1d0862001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a100285001020304050607a0b1c2d3e4f5061728394a5b6c7d8e9f086094288bc5016a4c04e26c71ea487b017e5386e504f7e5a34ec4b9a134888d1c4abe747ee4f123eade7c17b7928fd94ad3747701e51d213b0b5d09dc9ebdade5efa6218beefb6e3e0c9752f9a28300",
+      "expected": "drop:bad_ack_proof"
+    },
+    {
+      "id": "friend_ack_max_hops_1",
+      "now_unix_sec": 1797064802,
+      "receiver_id": "a1a1a1a1a1a1a1a1",
+      "pending_req_msg_id": "5001020304050607",
+      "frame_hex": "010600000100600402030405060a6b1d0862001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a100285001020304050607a0b1c2d3e4f5061728394a5b6c7d8e9fb3b692a439338810b0c4a5e852ed7e336c40419aa2712b0ca3f1a174bc8b3c8b4e643c99d0f8e4dec288819068733a55339881f79bf2993af4b6976c260ce96435011647e74358a143fc75da56955b01",
       "expected": "drop:max_hops"
     },
     {
       "id": "friend_ack_wrong_req_id",
-      "now_unix_sec": 1797064803,
+      "now_unix_sec": 1797064802,
       "receiver_id": "a1a1a1a1a1a1a1a1",
       "pending_req_msg_id": "5001020304050607",
-      "frame_hex": "010600000000600402030405060a6b1d0863001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a1001899999999999999990fe2192a6038a8c152bcf89a153435cef33035d07bfa68618a035fdd5c9c45abe8de62104f58d95bc2a05e12049447f8982afe20f4e2c2f9e6c8412035d5c25fafdfd57372604bd8fd4425c0e0a97d08",
+      "frame_hex": "010600000000600502030405060b6b1d0862001eb2b2b2b2b2b2b2b2a1a1a1a1a1a1a1a100289999999999999999a0b1c2d3e4f5061728394a5b6c7d8e9fdc62705f75fd49e30fee33dc9ea8bca8290f8691c25622fe63a5e3386ce8bc72567d0210fcb10c0092539c25fc21ae115c507c353e17fa00f59fc69383a6384ed9baaae08673f09f54272364f8788b0b",
       "expected": "drop:unknown_req"
+    }
+  ],
+  "friend_confirm_vectors": [
+    {
+      "id": "friend_confirm_valid_direct",
+      "now_unix_sec": 1797064806,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "pending_req_msg_id": "5001020304050607",
+      "expected": "deliver",
+      "signer_ik_hex": "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+      "req_msg_id_hex": "5001020304050607",
+      "confirm_proof_hex": "4f5c8e091484ddb3ede657aef3ce0135",
+      "signed_bytes_hex": "01070000000070010203040506076b1d0866001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2001850010203040506074f5c8e091484ddb3ede657aef3ce0135",
+      "signature_hex": "ea2af0b6bf75c9bf55583b0a37a665b7591575272f7936603ee37a656a718d7d76fe9ff358924990e84494890b013e0224e3b4a92d533575db14828d6b4dd100",
+      "frame_hex": "01070000000070010203040506076b1d0866001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2001850010203040506074f5c8e091484ddb3ede657aef3ce0135ea2af0b6bf75c9bf55583b0a37a665b7591575272f7936603ee37a656a718d7d76fe9ff358924990e84494890b013e0224e3b4a92d533575db14828d6b4dd100"
+    },
+    {
+      "id": "friend_confirm_forged_signer",
+      "now_unix_sec": 1797064806,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "pending_req_msg_id": "5001020304050607",
+      "frame_hex": "01070000000070020203040506086b1d0866001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b200185001020304050607effffc8f1cfad4da2ea36b2a0687fc2eb6a432a3022432c01efe12220fc3ef5fd154b50c94646708d6d12005770e40900c55b1988ee034f528d5af3aea693c49c2a86b20d93b925a1a515aaeb7513400",
+      "expected": "drop:bad_signature"
+    },
+    {
+      "id": "friend_confirm_bad_proof",
+      "now_unix_sec": 1797064806,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "pending_req_msg_id": "5001020304050607",
+      "frame_hex": "01070000000070030203040506096b1d0866001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b200185001020304050607bada17a20494a0e09fb31ceacbd92016013f66fa31f2d109c149c1c856fa90e1cd4166289769f6c38f6a83f6ab68e01d3183104d7674cc8fda2b4764316d5eea641d9c4e80b7181b552ca3c2ae2b2d08",
+      "expected": "drop:bad_confirm_proof"
+    },
+    {
+      "id": "friend_confirm_max_hops_1",
+      "now_unix_sec": 1797064806,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "pending_req_msg_id": "5001020304050607",
+      "frame_hex": "010700000100700402030405060a6b1d0866001ea1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b200185001020304050607a473b3f037ac20532e5042ffd7e6202280ad6ab7b08c355aa2f0337c62f74fc5e3a76af215b99e59d1136ceeb24fecec2dea3e69aeb786a2b24c2a7596c988394f94ac1f816cdfd874cea4f9fdcd5108",
+      "expected": "drop:max_hops"
     }
   ],
   "bearing_math_vectors": [

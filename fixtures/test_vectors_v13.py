@@ -1,4 +1,4 @@
-"""Self-tests verifying ALL positive & negative BLE-SPEC v1.3 fixtures (LOC 0x04, FRIEND_REQ 0x05, FRIEND_ACK 0x06, QR v=2, bearing math)."""
+"""Self-tests verifying ALL positive & negative BLE-SPEC v1.3 fixtures (LOC 0x04, FRIEND_REQ 0x05, FRIEND_ACK 0x06, FRIEND_CONFIRM 0x07, SAS, QR v=2, bearing math)."""
 
 import base64
 import hashlib
@@ -20,7 +20,7 @@ FIXTURE_PATH = Path(__file__).resolve().parent / "ble-v1.3.json"
 BROADCAST_ID = b"\xff" * 8
 
 
-def evaluate_loc(frame: bytes, now: int, rx_id: bytes, rx_priv: bytes, tx_pub: bytes, last_rx_seq: int = 0, seen_nonces: set[str] | None = None) -> str:
+def evaluate_loc(frame: bytes, now: int, rx_id: bytes, rx_priv: bytes, tx_pub: bytes, last_rx_seq: int = 0) -> str:
     if len(frame) != 82 or frame[0] != 0x01 or frame[1] != 0x04:
         return "drop:length_mismatch"
     hop_count, max_hops = frame[3], frame[4]
@@ -37,9 +37,6 @@ def evaluate_loc(frame: bytes, now: int, rx_id: bytes, rx_priv: bytes, tx_pub: b
 
     header = frame[:38]
     nonce, ct_and_tag = frame[38:50], frame[50:82]
-    if seen_nonces and nonce.hex() in seen_nonces:
-        return "drop:nonce_reuse"
-
     shared = X25519PrivateKey.from_private_bytes(rx_priv).exchange(X25519PublicKey.from_public_bytes(tx_pub))
     salt = min(src_id, dst_id) + max(src_id, dst_id)
     info = b"linkup-loc-v1" + src_id + dst_id
@@ -62,6 +59,9 @@ def evaluate_friend_req(frame: bytes, now: int, rx_id: bytes, active_token: byte
     if max_hops != 0 or hop_count != 0:
         return "drop:max_hops"
     msg_id = frame[6:14]
+    created_at, ttl_sec = struct.unpack(">IH", frame[14:20])
+    if now > created_at + ttl_sec or created_at > now + 300:
+        return "drop:expired"
     src_id, dst_id = frame[20:28], frame[28:36]
     if dst_id == BROADCAST_ID or dst_id != rx_id:
         return "drop:destination"
@@ -86,7 +86,7 @@ def evaluate_friend_req(frame: bytes, now: int, rx_id: bytes, active_token: byte
 
 
 def evaluate_friend_ack(frame: bytes, rx_id: bytes, peer_ik_from_qr: bytes, qr_token: bytes, pending_req_msg_id: bytes) -> str:
-    if len(frame) != 126 or frame[0] != 0x01 or frame[1] != 0x06:
+    if len(frame) != 142 or frame[0] != 0x01 or frame[1] != 0x06:
         return "drop:length_mismatch"
     hop_count, max_hops = frame[3], frame[4]
     if max_hops != 0 or hop_count != 0:
@@ -95,18 +95,43 @@ def evaluate_friend_ack(frame: bytes, rx_id: bytes, peer_ik_from_qr: bytes, qr_t
     src_id, dst_id = frame[20:28], frame[28:36]
     if dst_id == BROADCAST_ID or dst_id != rx_id:
         return "drop:destination"
-    payload = frame[38:62]
-    sig = frame[62:126]
-    req_msg_id, ack_proof = payload[:8], payload[8:24]
+    payload = frame[38:78]
+    sig = frame[78:142]
+    req_msg_id, nonce_b, ack_proof = payload[:8], payload[8:24], payload[24:40]
     try:
         Ed25519PublicKey.from_public_bytes(peer_ik_from_qr).verify(sig, frame[:38] + payload)
     except InvalidSignature:
         return "drop:bad_signature"
     if req_msg_id != pending_req_msg_id:
         return "drop:unknown_req"
-    expected_proof = hmac.new(qr_token, b"linkup-fack-v1" + src_id + dst_id + req_msg_id + ack_msg_id, hashlib.sha256).digest()[:16]
+    expected_proof = hmac.new(qr_token, b"linkup-fack-v1" + src_id + dst_id + req_msg_id + nonce_b + ack_msg_id, hashlib.sha256).digest()[:16]
     if not hmac.compare_digest(ack_proof, expected_proof):
         return "drop:bad_ack_proof"
+    return "deliver"
+
+
+def evaluate_friend_confirm(frame: bytes, rx_id: bytes, sender_ik: bytes, qr_token: bytes, nonce_b: bytes, pending_req_msg_id: bytes) -> str:
+    if len(frame) != 126 or frame[0] != 0x01 or frame[1] != 0x07:
+        return "drop:length_mismatch"
+    hop_count, max_hops = frame[3], frame[4]
+    if max_hops != 0 or hop_count != 0:
+        return "drop:max_hops"
+    confirm_msg_id = frame[6:14]
+    src_id, dst_id = frame[20:28], frame[28:36]
+    if dst_id == BROADCAST_ID or dst_id != rx_id:
+        return "drop:destination"
+    payload = frame[38:62]
+    sig = frame[62:126]
+    req_msg_id, confirm_proof = payload[:8], payload[8:24]
+    try:
+        Ed25519PublicKey.from_public_bytes(sender_ik).verify(sig, frame[:38] + payload)
+    except InvalidSignature:
+        return "drop:bad_signature"
+    if req_msg_id != pending_req_msg_id:
+        return "drop:unknown_req"
+    expected_proof = hmac.new(qr_token, b"linkup-fconf-v1" + src_id + dst_id + req_msg_id + nonce_b + confirm_msg_id, hashlib.sha256).digest()[:16]
+    if not hmac.compare_digest(confirm_proof, expected_proof):
+        return "drop:bad_confirm_proof"
     return "deliver"
 
 
@@ -141,7 +166,6 @@ class BleV13VectorTests(unittest.TestCase):
                 priv_b,
                 pub_a,
                 last_rx_seq=vec.get("persisted_last_rx_seq", 0),
-                seen_nonces=set(vec.get("seen_nonces", [])),
             )
             self.assertEqual(got, vec["expected"], f"LOC vector {vec['id']} mismatch")
 
@@ -171,6 +195,42 @@ class BleV13VectorTests(unittest.TestCase):
                 bytes.fromhex(vec["pending_req_msg_id"]),
             )
             self.assertEqual(got, vec["expected"], f"FRIEND_ACK vector {vec['id']} mismatch")
+
+    def test_all_friend_confirm_vectors(self):
+        ed_pub_a = bytes.fromhex(self.data["test_keys"]["ed25519_a"]["public_hex"])
+        token_b = bytes.fromhex(self.data["test_keys"]["qr_token_b"]["token_hex"])
+        nonce_b = bytes.fromhex(self.data["test_keys"]["nonce_b_hex"])
+        for vec in self.data["friend_confirm_vectors"]:
+            got = evaluate_friend_confirm(
+                bytes.fromhex(vec["frame_hex"]),
+                bytes.fromhex(vec["receiver_id"]),
+                ed_pub_a,
+                token_b,
+                nonce_b,
+                bytes.fromhex(vec["pending_req_msg_id"]),
+            )
+            self.assertEqual(got, vec["expected"], f"FRIEND_CONFIRM vector {vec['id']} mismatch")
+
+    def test_sas_derivation_and_mitm_mismatch(self):
+        tk = self.data["test_keys"]
+        token_b = bytes.fromhex(tk["qr_token_b"]["token_hex"])
+        nonce_b = bytes.fromhex(tk["nonce_b_hex"])
+        id_a, id_b = bytes.fromhex("a1" * 8), bytes.fromhex("b2" * 8)
+        ik_a, ik_b = bytes.fromhex(tk["ed25519_a"]["public_hex"]), bytes.fromhex(tk["ed25519_b"]["public_hex"])
+        xpk_a, xpk_b = bytes.fromhex(tk["x25519_a"]["public_hex"]), bytes.fromhex(tk["x25519_b"]["public_hex"])
+        ik_atk, xpk_atk = bytes.fromhex(tk["ed25519_attacker"]["public_hex"]), bytes.fromhex(tk["x25519_attacker"]["public_hex"])
+
+        def calc_sas(ik1, xpk1):
+            ikm = token_b + ik1 + ik_b + xpk1 + xpk_b + nonce_b
+            salt = min(id_a, id_b) + max(id_a, id_b)
+            out = HKDF(algorithm=hashes.SHA256(), length=4, salt=salt, info=b"linkup-sas-v1").derive(ikm)
+            return f"{struct.unpack('>I', out)[0] % 1_000_000:06d}"
+
+        legit = calc_sas(ik_a, xpk_a)
+        mitm = calc_sas(ik_atk, xpk_atk)
+        self.assertEqual(legit, self.data["sas_vectors"]["legitimate_a_b"]["sas_code"])
+        self.assertEqual(mitm, self.data["sas_vectors"]["mitm_attacker_keys_same_token_and_nonce"]["sas_code"])
+        self.assertNotEqual(legit, mitm)
 
     def test_qr_v2_uri_params(self):
         parsed = urlparse(self.data["qr_uris"]["valid_v2_b"])

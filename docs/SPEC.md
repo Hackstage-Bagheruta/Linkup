@@ -115,10 +115,10 @@ Rules:
 | Offset | Size | Type | Field | Notes |
 |---|---|---|---|---|
 | 0 | 1 | `u8` | `version` | `0x01`. Unknown version → drop. |
-| 1 | 1 | `u8` | `type` | `0x01` MSG, `0x02` RECEIPT, `0x03` BCAST, `0x04` LOC (v1.3), `0x05` FRIEND_REQ (v1.3), `0x06` FRIEND_ACK (v1.3). Other → drop. |
+| 1 | 1 | `u8` | `type` | `0x01` MSG, `0x02` RECEIPT, `0x03` BCAST, `0x04` LOC (v1.3), `0x05` FRIEND_REQ (v1.3), `0x06` FRIEND_ACK (v1.3), `0x07` FRIEND_CONFIRM (v1.3). Other → drop. |
 | 2 | 1 | `u8` | `flags` | bit 0 `NEEDS_RECEIPT` (MSG only; MUST be 0 for all other types). Bits 1–7 MUST be 0 on send, ignored on receive. |
-| 3 | 1 | `u8` | `hop_count` | Relays already traversed. `0` at origin. **Mutable** (incremented by each relay). MUST be `0` for `LOC`, `FRIEND_REQ`, and `FRIEND_ACK`. |
-| 4 | 1 | `u8` | `max_hops` | Max relays allowed. MUST be 0..2 (`0` only for `LOC`, `FRIEND_REQ`, and `FRIEND_ACK`). Over limit → drop. Default `2` (`0` for `LOC`/`FRIEND_REQ`/`FRIEND_ACK`). |
+| 3 | 1 | `u8` | `hop_count` | Relays already traversed. `0` at origin. **Mutable** (incremented by each relay). MUST be `0` for `LOC`, `FRIEND_REQ`, `FRIEND_ACK`, and `FRIEND_CONFIRM`. |
+| 4 | 1 | `u8` | `max_hops` | Max relays allowed. MUST be 0..2 (`0` only for `LOC`, `FRIEND_REQ`, `FRIEND_ACK`, `FRIEND_CONFIRM`). Over limit → drop. Default `2` (`0` for `LOC`/pairing frames). |
 | 5 | 1 | `u8` | `reserved` | `0x00` on send, ignored on receive. |
 | 6 | 8 | `bytes[8]` | `msg_id` | Dedup key, §6.1. |
 | 14 | 4 | `u32` | `created_at` | Unix seconds at origin. |
@@ -133,9 +133,9 @@ Rules:
 |---|---|---|
 | 38 | `8 × hop_count` | **Hop Trace**: `user_id` of each relay, in traversal order (first relay first). |
 | 38 + 8·`hop_count` | `payload_len` | Payload, §5.3. |
-| after payload | 64 | Ed25519 signature — **`BCAST`, `FRIEND_REQ`, and `FRIEND_ACK` only**, §7. Not counted in `payload_len`. |
+| after payload | 64 | Ed25519 signature — **`BCAST`, `FRIEND_REQ`, `FRIEND_ACK`, and `FRIEND_CONFIRM` only**, §7. Not counted in `payload_len`. |
 
-Total frame length MUST equal `38 + 8·hop_count + payload_len (+ 64 if BCAST, FRIEND_REQ, or FRIEND_ACK)`; any other length → drop.
+Total frame length MUST equal `38 + 8·hop_count + payload_len (+ 64 if BCAST, FRIEND_REQ, FRIEND_ACK, or FRIEND_CONFIRM)`; any other length → drop.
 `hop_count > max_hops` → drop. Max frame 512 bytes.
 
 ### 5.3 Payloads
@@ -184,20 +184,34 @@ by a 64-byte Ed25519 signature by `A.ik` (§7.4; total length `38 + payload_len 
 | 80 | 1 | `u8` | `name_len` — `1..32` (`0` or `> 32` → drop) |
 | 81 | `name_len` | UTF-8 | A's display name |
 
-**FRIEND_ACK (`0x06`, v1.3 — explicit mutual add acceptance, `LOW-2`)** — signed acceptance sent directly
-by B to A ONLY after B taps **Accept** on the prompt `"<name> (fp xxxx) wants to add you"` (§7.4).
-**Strictly direct-only:** `flags = 0x00`, `max_hops = 0`, `hop_count = 0` (`> 0` → drop; never relayed),
-`ttl_sec` in `1..60` (default `30`), `dst_id` = A's `user_id` (NEVER `BROADCAST_ID`). `payload_len`
-exactly **`24`** bytes, followed by a 64-byte Ed25519 signature by `B.ik` (total length **`126`** bytes):
+**FRIEND_ACK (`0x06`, v1.3 — SAS challenge & pairing ack, `LOW-2`)** — signed challenge/ack sent directly
+by B to A upon receiving a valid `FRIEND_REQ`, carrying a fresh 16-byte CSPRNG `nonce_B` so both phones
+compute the same 6-digit Short Authentication String (SAS, §7.4). **Strictly direct-only:** `flags = 0x00`,
+`max_hops = 0`, `hop_count = 0` (`> 0` → drop; never relayed), `ttl_sec` in `1..60` (default `30`),
+`dst_id` = A's `user_id` (NEVER `BROADCAST_ID`). `payload_len` exactly **`40`** bytes, followed by a
+64-byte Ed25519 signature by `B.ik` (total length **`142`** bytes):
 
 | Offset in payload | Size | Type | Field |
 |---|---|---|---|
-| 0 | 8 | `bytes[8]` | `req_msg_id` — `msg_id` of the `FRIEND_REQ` being accepted |
-| 8 | 16 | `bytes[16]` | `ack_proof` — **MANDATORY** `HMAC-SHA256(key = t, msg = "linkup-fack-v1" \|\| src_id \|\| dst_id \|\| req_msg_id \|\| msg_id)[0..16]` |
+| 0 | 8 | `bytes[8]` | `req_msg_id` — `msg_id` of the `FRIEND_REQ` being answered |
+| 8 | 16 | `bytes[16]` | `nonce_B` — fresh 16-byte CSPRNG nonce chosen by B for SAS derivation |
+| 24 | 16 | `bytes[16]` | `ack_proof` — **MANDATORY** `HMAC-SHA256(key = t, msg = "linkup-fack-v1" \|\| src_id \|\| dst_id \|\| req_msg_id \|\| nonce_B \|\| msg_id)[0..16]` |
 
-**No auto-add:** B persists A only on explicit user Accept + `FRIEND_ACK` sent; A persists B only after
-receiving and verifying `FRIEND_ACK` (using `B.ik` and `t` from B's scanned QR). If A receives no valid
-`FRIEND_ACK` within **30 s**, A cancels the pending add and displays `"The other person needs to update or scan your QR."`
+**FRIEND_CONFIRM (`0x07`, v1.3 — SAS user-verified finalization, `LOW-2`)** — signed confirmation sent
+directly by A to B ONLY after A's user visually verifies that the 6-digit SAS matches B's prompt and taps
+Confirm. **Strictly direct-only:** `flags = 0x00`, `max_hops = 0`, `hop_count = 0`, `ttl_sec` in `1..60`
+(default `30`), `dst_id` = B's `user_id`. `payload_len` exactly **`24`** bytes, followed by a 64-byte
+Ed25519 signature by `A.ik` (total length **`126`** bytes):
+
+| Offset in payload | Size | Type | Field |
+|---|---|---|---|
+| 0 | 8 | `bytes[8]` | `req_msg_id` — `msg_id` of A's original `FRIEND_REQ` |
+| 8 | 16 | `bytes[16]` | `confirm_proof` — **MANDATORY** `HMAC-SHA256(key = t, msg = "linkup-fconf-v1" \|\| src_id \|\| dst_id \|\| req_msg_id \|\| nonce_B \|\| msg_id)[0..16]` |
+
+**No auto-add & mutual consistency:** A persists B only after verifying `FRIEND_ACK` + user SAS confirmation
++ queuing `FRIEND_CONFIRM` (timeout **60 s measured from `FRIEND_ACK` receipt**; initial `FRIEND_ACK` wait
+timeout 30 s → `"The other person needs to update or scan your QR."`). B persists A only after BOTH user
+SAS confirmation on B AND receiving/verifying `FRIEND_CONFIRM` (`0x07`) from A.
 
 ### 5.4 Stage update JSON (BCAST kind `0x02`, feeds the attendee widget)
 
@@ -215,21 +229,23 @@ never replaces it). Unknown keys ignored. The newest `created_at` per `stage` wi
 
 1. **Validate** header and lengths (§5). Drop on any failure.
 2. **Expiry:**
-   - For `MSG`, `RECEIPT`, `BCAST`, `FRIEND_REQ`, `FRIEND_ACK`: `now > created_at + ttl_sec` → drop; `created_at > now + 300` → drop.
+   - For `MSG`, `RECEIPT`, `BCAST`, `FRIEND_REQ`, `FRIEND_ACK`, `FRIEND_CONFIRM`: `now > created_at + ttl_sec` → drop; `created_at > now + 300` → drop.
    - For `LOC` (v1.3, symmetric ±300 s offline clock skew): `created_at < now - ttl_sec - 300` or `created_at > now + 300` → drop (replay is strictly enforced by persisted monotonic `seq`, §7.3).
 3. **Dedup check:** if `msg_id` is in the seen-set → drop silently. **Do not insert yet.**
 4. **Signature / AEAD verification (before dedup insert & before relay):**
    - **BCAST:** verify `key_id`, `src_id` and the Ed25519 signature (§7.1). Invalid → drop, do not relay, do **not** insert `msg_id`.
-   - **FRIEND_REQ (v1.3):** verify `max_hops == 0`, `hop_count == 0`, `dst_id == own user_id`, `name_len` in `1..32`, Ed25519 signature under `sender_ik`, AND mandatory `qr_proof` matching an active, non-expired, unused local QR token `t` (§7.4). Invalid → drop, do **not** insert `msg_id`, do **not** consume `t`.
-   - **FRIEND_ACK (v1.3):** verify `max_hops == 0`, `hop_count == 0`, `dst_id == own user_id`, `payload_len == 24`, `req_msg_id` matches an active pending outbound `FRIEND_REQ` to `src_id`, Ed25519 signature under `B.ik` from the scanned QR, AND mandatory `ack_proof` under `t` from the scanned QR (§7.4). Invalid → drop, do **not** insert `msg_id`.
+   - **FRIEND_REQ (v1.3):** verify `max_hops == 0`, `hop_count == 0`, `dst_id == own user_id`, `name_len` in `1..32`, Ed25519 signature under `sender_ik`, mandatory `qr_proof` matching an active, non-expired, unused local QR token `t`, no other active pairing prompt open (rate limit: 1 prompt at a time), and if `src_id` is already paired with different `ik`/`xpk`, reject + log `drop:key_mismatch` (§7.4). Invalid → drop, do **not** insert `msg_id`.
+   - **FRIEND_ACK (v1.3):** verify `max_hops == 0`, `hop_count == 0`, `dst_id == own user_id`, `payload_len == 40`, `req_msg_id` matches an active pending outbound `FRIEND_REQ` to `src_id`, Ed25519 signature under `B.ik` from the scanned QR, AND mandatory `ack_proof` under `t` from the scanned QR (§7.4). Invalid → drop, do **not** insert `msg_id`.
+   - **FRIEND_CONFIRM (v1.3):** verify `max_hops == 0`, `hop_count == 0`, `dst_id == own user_id`, `payload_len == 24`, `req_msg_id` matches B's active SAS-confirmed pairing with `src_id`, Ed25519 signature under `A.ik` from `FRIEND_REQ`, AND mandatory `confirm_proof` under `t` + `nonce_B` (§7.4). Invalid → drop, do **not** insert `msg_id`.
    - **LOC (v1.3):** verify `max_hops == 0`, `hop_count == 0`, `ttl_sec` in `1..60`, `dst_id == own user_id`, `src_id` is a paired friend with an authenticated `pk` (§7.3), AES-256-GCM tag valid, and `seq > persisted_last_rx_seq[fp_recv]`. Invalid → drop silently, do **not** relay, do **not** insert `msg_id`.
 5. **Dedup & replay-cache insert:** only now add `msg_id` to the seen-set (persisted across restarts & friend deletions until `created_at + ttl_sec + 300`; cap 4096, evict earliest-expiring first). Every frame a device originates is inserted when created.
-6. **Deliver** if `dst_id == own user_id` (MSG/RECEIPT/LOC/FRIEND_REQ/FRIEND_ACK) or `dst_id == BROADCAST_ID` (BCAST).
+6. **Deliver** if `dst_id == own user_id` (MSG/RECEIPT/LOC/FRIEND_REQ/FRIEND_ACK/FRIEND_CONFIRM) or `dst_id == BROADCAST_ID` (BCAST).
    For MSG with `NEEDS_RECEIPT`, emit a RECEIPT. A BCAST is both delivered and relayed. For valid LOC, persist
    `last_rx_seq[fp_recv] = seq` and update in-memory peer location (or erase immediately if `FLAG_STOP` is set);
-   NEVER write coordinates to disk or logs. For valid `FRIEND_REQ`, prompt user to Accept/Decline (never auto-add);
-   on Accept, persist single-use token `t` as consumed, send `FRIEND_ACK`, and persist friend. For valid `FRIEND_ACK`,
-   complete pending pairing and persist friend.
+   NEVER write coordinates to disk or logs. For valid `FRIEND_REQ`, send `FRIEND_ACK` with `nonce_B` and display
+   the 6-digit SAS prompt (1 prompt per token; consume `t` on Accept, Decline, or timeout). For valid `FRIEND_ACK`,
+   display the 6-digit SAS on A (60 s timeout from `FRIEND_ACK`); on A confirm, send `FRIEND_CONFIRM` and persist B.
+   For valid `FRIEND_CONFIRM`, if B also confirmed the SAS, persist A.
 7. **Relay** if `type` is in `{MSG, RECEIPT, BCAST}`, `dst_id != own user_id`, and `hop_count < max_hops`:
    - insert own `user_id` at offset `38 + 8·hop_count` (end of the current trace), then `hop_count += 1`;
    - do not change anything else (the BCAST signature stays valid, §7.1);
@@ -301,17 +317,21 @@ seen via `IDENTITY`, otherwise the first 4 bytes in hex. Example: `Alex → b2b2
   - Wire payload (44 B): `nonce (12 B) || ciphertext (16 B) || gcm_tag (16 B)`.
 - **Replay protection across restarts (binding):** Sequence counters MUST be keyed by the derived key
   fingerprint (`next_tx_seq[fp_send]` starting at `1`, `last_rx_seq[fp_recv]` starting at `0`) and
-  **persisted across app restarts**. Sender MUST persist the incremented `next_tx_seq[fp_send]` **before**
-  transmitting the frame. Receiver drops any `LOC` with `seq <= last_rx_seq[fp_recv]`. App reinstall or
-  key rotation produces a new `K_send`/`K_recv` and therefore a new fingerprint, cleanly resetting counters
-  on both sides without collision.
+  **MUST share the same storage lifetime as `user_id` / `ik` / `pk`** (iOS Keychain — note Keychain items
+  survive app reinstall on iOS, so storing `seq` alongside keys prevents post-reinstall nonce/seq resets;
+  Android Keystore-backed storage). Sender MUST persist the incremented `next_tx_seq[fp_send]` **before**
+  transmitting the frame. Receiver drops any `LOC` with `seq <= last_rx_seq[fp_recv]`. Key rotation
+  produces a new `K_send`/`K_recv` and therefore a new fingerprint, cleanly resetting counters on both sides.
 - **Clock skew:** Receiver accepts `created_at` in `[now - ttl_sec - 300, now + 300]` (symmetric ±300 s
   offline skew; replay is blocked by persisted `seq`).
-- **Threat model & known limitations (explicit v1.3 acceptance):**
-  - Static X25519 keys do **not** provide forward secrecy; explicitly accepted for coarse (~1.1 m), opt-in,
-    ephemeral festival location sharing and mitigated by **key rotation on re-pair** (new QR).
-  - Frame header `src_id` and `dst_id` travel in cleartext over BLE (known v1.3 metadata limitation;
-    coordinates, accuracy, and `FLAG_STOP` are strictly encrypted inside the AEAD payload).
+- **Threat model & known privacy limitations (explicit v1.3 acceptance):**
+  - **No forward secrecy (static X25519 keys):** Compromise of a device's static X25519 private key allows
+    decrypting previously recorded `LOC` ciphertexts for that peer; explicitly accepted for coarse (~1.1 m),
+    opt-in, ephemeral festival location sharing and mitigated by **key rotation on re-pair** (new QR).
+  - **Cleartext header metadata & static key linkability:** Frame header `src_id` and `dst_id` (and `ik`/`pk`
+    during `v=2` pairing) travel in cleartext over BLE, so a passive observer can link a device's static ID
+    and see that `src_id` sent a `LOC` frame to `dst_id` (coordinates, accuracy, and `FLAG_STOP` remain
+    strictly encrypted inside the AEAD payload).
   - Consent & hygiene: OFF by default, foreground-only GPS, 15-minute auto-expiry, immediate `FLAG_STOP` +
     RAM purge on toggle-off/unpair/background, and **zero coordinates ever written to `LOG-v1`, `logcat`,
     `os_log`, `transportLogs`, or persistent storage**.
@@ -320,22 +340,40 @@ seen via `IDENTITY`, otherwise the first 4 bytes in hex. Example: `Alex → b2b2
   relative arrow angle `α = (θ − compass_heading_deg + 360) mod 360`; Haversine distance (`R = 6371000 m`).
   Canonical AEAD & bearing test vectors live in `fixtures/ble-v1.3.json`.
 
-### 7.4 Mutual Friend-Request & Ack Protocol (`FRIEND_REQ` `0x05`, `FRIEND_ACK` `0x06`, v1.3)
+### 7.4 Mutual Friend-Request, SAS & Confirmation Protocol (`0x05`, `0x06`, `0x07`, v1.3)
 
 - **Algorithm:** Ed25519 (RFC 8032), pure, no prehash, no context — identical to §7.1.
 - **Signed bytes:** `(38-byte header with hop_count = 0x00) || payload`.
 - **Pairing token (`t`):** B generates a fresh 16-byte CSPRNG token `t` every time B's QR is displayed.
-  `t` expires after **10 minutes (600 s)** and is **single-use**. B persists both consumed `SHA-256(t)`
-  entries and seen `FRIEND_REQ` `msg_id`s until expiry (surviving app restarts and friend deletions) so a
-  replayed `FRIEND_REQ` can never re-trigger a prompt or re-add a deleted friend.
+  `t` expires after **10 minutes (600 s)**, allows **at most 1 prompt**, and is **consumed on ANY decision
+  (Confirm, Decline, or timeout)**. B persists consumed `SHA-256(t)` entries and seen `FRIEND_REQ` `msg_id`s
+  until expiry (surviving app restarts and friend deletions).
+- **Anti-MITM 6-digit Short Authentication String (SAS, keeps 1-scan UX):** Because `t` is optically visible
+  in B's QR, an attacker M who photographs B's QR could send a spoofed `FRIEND_REQ` with `src_id = A` and
+  M's own keys. Both phones defeat this by deriving and visually comparing a 6-digit SAS using B's fresh
+  `nonce_B` from `FRIEND_ACK`:
+  ```
+  sas_bytes = HKDF-SHA256(
+      ikm  = t || A.ik || B.ik || A.xpk || B.xpk || nonce_B,
+      salt = min_lex(A.user_id, B.user_id) || max_lex(A.user_id, B.user_id),
+      info = "linkup-sas-v1",
+      L    = 4
+  )
+  sas_code = u32_be(sas_bytes) % 1_000_000   // 6 zero-padded decimal digits, e.g. "042819"
+  ```
 - **Mandatory QR-bound proofs:**
-  - `FRIEND_REQ` (`0x05`): `qr_proof = HMAC-SHA256(key = t, msg = "linkup-freq-v1" || src_id || sender_ik || sender_xpk || msg_id)[0..16]`. Proves A physically scanned B's current QR and binds A's identity, keys, and `msg_id` to `t`.
-  - `FRIEND_ACK` (`0x06`): `ack_proof = HMAC-SHA256(key = t, msg = "linkup-fack-v1" || src_id || dst_id || req_msg_id || msg_id)[0..16]`. Proves B accepted A's exact request.
-- **Confirmation UX (no auto-add):** On valid `FRIEND_REQ`, B displays `"<name> (fp xxxx) wants to add you"`
-  where `xxxx = SHA-256(sender_ik)[0..2]` (4 lowercase hex chars). B persists A ONLY after tapping Accept
-  and queuing `FRIEND_ACK`; A persists B ONLY after verifying `FRIEND_ACK` (signature by `B.ik` from QR +
-  `ack_proof` under `t` + matching `req_msg_id`). If no valid `FRIEND_ACK` arrives within **30 s**, A
-  aborts and prompts `"The other person needs to update or scan your QR."`
+  - `FRIEND_REQ` (`0x05`): `qr_proof = HMAC-SHA256(key = t, msg = "linkup-freq-v1" || A.user_id || A.ik || A.xpk || req_msg_id)[0..16]`.
+  - `FRIEND_ACK` (`0x06`): `ack_proof = HMAC-SHA256(key = t, msg = "linkup-fack-v1" || B.user_id || A.user_id || req_msg_id || nonce_B || ack_msg_id)[0..16]`.
+  - `FRIEND_CONFIRM` (`0x07`): `confirm_proof = HMAC-SHA256(key = t, msg = "linkup-fconf-v1" || A.user_id || B.user_id || req_msg_id || nonce_B || confirm_msg_id)[0..16]`.
+- **Confirmation UX, spam & key-overwrite protection:**
+  - Rate limit: B allows **at most 1 active pairing prompt** at a time (concurrent `FRIEND_REQ`s are dropped).
+  - Existing-friend protection: if `src_id` is already a paired friend with **different** `ik` or `xpk`, B
+    MUST reject and log `drop:key_mismatch` (never silently overwrite keys).
+  - B displays `"<name> (fp xxxxxxxx) wants to add you. Is the code on both phones 123456?"` where
+    `xxxxxxxx = SHA-256(A.ik)[0..4]` (≥ 32 bits, 8 lowercase hex chars).
+  - A displays `"Verify code 123456 on <B's name>'s phone"` with a **60 s timeout measured from `FRIEND_ACK`**;
+    on confirm, A sends `FRIEND_CONFIRM` (`0x07`) and persists B. B persists A ONLY after both B's user
+    confirm AND receiving/verifying `FRIEND_CONFIRM` (`0x07`).
 
 ## 8. QR payloads
 
@@ -345,19 +383,23 @@ Both are URIs; parameters are case-sensitive; hex is lowercase. Percent-encoding
 ### 8.1 Friend pairing (`v=1` legacy & `v=2` v1.3)
 
 ```
-# v=1 (legacy v1.2 — manual mutual scan fallback, no 0x05/0x06)
+# v=1 (legacy v1.2 — manual mutual scan fallback, no 0x05/0x06/0x07)
 linkup://pair?v=1&id=<16 hex chars user_id>&n=<display name, percent-encoded UTF-8>
 
-# v=2 (v1.3 — signals FRIEND_REQ 0x05 / FRIEND_ACK 0x06 + LOC 0x04 capability)
+# v=2 (v1.3 — signals FRIEND_REQ 0x05 / FRIEND_ACK 0x06 / FRIEND_CONFIRM 0x07 + LOC 0x04 capability)
 linkup://pair?v=2&id=<16 hex chars user_id>&n=<display name, percent-encoded UTF-8>&pk=<43-char b64url 32B X25519>&ik=<43-char b64url 32B Ed25519>&t=<22-char b64url 16B token>
 ```
 
 - `pk` (`43` unpadded base64url chars → 32 B X25519), `ik` (`43` unpadded base64url chars → 32 B Ed25519),
   and `t` (`22` unpadded base64url chars → 16 B rotating 10-min single-use token) are **all required** when
   `v=2` (missing/malformed → reject URI).
-- Capability negotiation: scanning a `v=2` QR starts the `FRIEND_REQ` (`0x05`) → `FRIEND_ACK` (`0x06`)
-  one-scan mutual pairing flow; scanning a `v=1` QR falls back to the manual v1.2 pairing flow (adds
-  locally without sending `0x05`). Unknown `v` (`!= 1` and `!= 2`) → reject with a visible error.
+- Capability negotiation & legacy interop:
+  - v1.3 apps default to showing `v=2` QR AND offer an `"Older version (v1 QR)"` toggle so a v1.2 peer can
+    still scan and pair manually.
+  - A v1.2 peer scanning a `v=2` QR rejects the unknown `v` with a clear visible error (§8.2), prompting
+    the sender to toggle `"Older version (v1 QR)"`.
+  - A v1.3 peer scanning a `v=1` QR falls back to manual v1.2 pairing (adds locally without sending `0x05`).
+  - Unknown `v` (`!= 1` and `!= 2`) → reject with a visible error.
 - Re-scanning a friend's rotated `v=2` QR updates `pk`/`ik` and automatically resets `LOC` sequence
   counters via the new key fingerprint (§7.3).
 - MSG is only composed to paired friends; relaying does not require pairing.
@@ -486,14 +528,16 @@ The fixtures task derives one canonical vector per row from §9.
 | `LOC` (`0x04`) with `created_at < now - ttl_sec - 300` | §6.1 / §7.3 expired beyond symmetric 300 s clock skew |
 | `LOC` (`0x04`) with 1-bit flipped ciphertext/tag/header or wrong key | §7.3 AES-256-GCM tag / AAD failure; dropped silently before dedup |
 | `LOC` (`0x04`) with `seq <= last_rx_seq[fp_recv]` (incl. after restart) | §7.3 persisted key-fingerprint monotonic replay check |
-| `LOC` (`0x04`) with reused nonce under same `K_send` | §7.3 nonce uniqueness violation |
-| `LOC` (`0x04`) from friend without authenticated `pk` | §7.3 `pk` authenticated ONLY via QR / accepted `FRIEND_REQ` |
+| `LOC` (`0x04`) from friend without authenticated `pk` | §7.3 `pk` authenticated ONLY via QR / SAS-confirmed `FRIEND_REQ` |
 | `FRIEND_REQ` (`0x05`) with `max_hops = 1` or `hop_count = 1` | §5.3 `FRIEND_REQ` is strictly direct-only (`max_hops = 0`) |
-| `FRIEND_REQ` (`0x05`) with bad Ed25519 signature | §7.4 NEVER prompt/add without valid signature |
+| `FRIEND_REQ` (`0x05`) with bad Ed25519 signature or expired header | §6.1 / §7.4 NEVER prompt/add without valid signature & fresh header |
 | `FRIEND_REQ` (`0x05`) with bad/missing `qr_proof` or expired/used token `t` | §7.4 mandatory HMAC-SHA256 proof against active single-use QR token |
+| `FRIEND_REQ` (`0x05`) for existing friend with different `ik`/`xpk` | §7.4 reject + log `drop:key_mismatch` (no silent key overwrite) |
 | `FRIEND_REQ` (`0x05`) with `dst_id = BROADCAST_ID` or `name_len = 0` | §5.1 / §5.3 unicast-only & valid display name required |
-| `FRIEND_ACK` (`0x06`) with forged Ed25519 signature or bad `ack_proof` | §7.4 A MUST verify `B.ik` + `t` from scanned QR before persisting B |
+| `FRIEND_ACK` (`0x06`) with forged Ed25519 signature or bad `ack_proof` | §7.4 A MUST verify `B.ik` + `t` from scanned QR |
 | `FRIEND_ACK` (`0x06`) with `max_hops = 1` or mismatched `req_msg_id` | §5.3 / §7.4 direct-only & must match active pending request |
+| `FRIEND_CONFIRM` (`0x07`) with forged sig, bad `confirm_proof`, or `max_hops = 1` | §7.4 B persists A ONLY after valid SAS-confirmed `FRIEND_CONFIRM` |
+| SAS mismatch (MITM substitutes keys for same `t`, `nonce_B`) | §7.4 6-digit SAS differs → user declines & consumes token `t` |
 
 ## 11. Resolved questions (v1.1)
 
@@ -504,11 +548,11 @@ The fixtures task derives one canonical vector per row from §9.
 
 ## 12. Changelog
 
-- **v1.3** (`SPEC_CHANGE` for `LOW-1` `1956db39` + `LOW-2` `5ddf4461`, incorporating `#1089` + `#1390` security review; §9 v1.2 hex unchanged):
-  added `LOC` (`0x04`) direct-only (`max_hops = 0`, `ttl_sec 1..60`, symmetric ±300 s clock skew) pairwise AEAD-encrypted (`X25519 + HKDF-SHA256 + AES-256-GCM`, 12 B CSPRNG nonce, persisted key-fingerprint `seq` written before send, `FLAG_STOP` revoke, zero coordinate logging) (§5.1, §5.3, §6.1, §7.3);
-  added direct-only (`max_hops = 0`) `FRIEND_REQ` (`0x05`) + `FRIEND_ACK` (`0x06`) mutual pairing protocol with mandatory 16 B HMAC-SHA256 `qr_proof`/`ack_proof` bound to rotating 10-min single-use QR token `&t=`, explicit Accept prompt (no auto-add, 30 s ACK timeout), and persisted replay cache (§5.1, §5.3, §6.1, §7.4);
-  added `linkup://pair?v=2` QR URI carrying `&pk=` (X25519), `&ik=` (Ed25519), and `&t=` (16 B token) with `v=1` fallback (§8.1);
-  added v1.3 negative cases (§10) and fully verified positive + re-encrypted/re-signed negative test vectors in `fixtures/ble-v1.3.json`.
+- **v1.3** (`SPEC_CHANGE` for `LOW-1` `1956db39` + `LOW-2` `5ddf4461`, incorporating `#1089` + `#1390` + `#1456` security reviews; §9 v1.2 hex unchanged):
+  added `LOC` (`0x04`) direct-only (`max_hops = 0`, `ttl_sec 1..60`, symmetric ±300 s clock skew) pairwise AEAD-encrypted (`X25519 + HKDF-SHA256 + AES-256-GCM`, 12 B CSPRNG nonce, key-fingerprint `seq` persisted alongside keys before send, `FLAG_STOP` revoke, zero coordinate logging) (§5.1, §5.3, §6.1, §7.3);
+  added direct-only (`max_hops = 0`) `FRIEND_REQ` (`0x05`) → `FRIEND_ACK` (`0x06`, `nonce_B`) → 6-digit HKDF SAS visual compare (≥ 32-bit `fp`, 1 prompt per token, consumed on accept/decline/timeout, 60 s timeout from ACK, existing-friend key-mismatch reject) → `FRIEND_CONFIRM` (`0x07`) mutual pairing protocol with mandatory 16 B HMAC-SHA256 proofs and persisted replay cache (§5.1, §5.3, §6.1, §7.4);
+  added `linkup://pair?v=2` QR URI (`&pk=`, `&ik=`, `&t=`) with `"Older version (v1 QR)"` toggle for v1.2 interop (§8.1);
+  added v1.3 negative cases (§10) and fully verified positive + negative + SAS mismatch test vectors in `fixtures/ble-v1.3.json`.
 - **v1.2** (Android review by rares-gemini; §9 hex unchanged): `W = min(mtu − 3, 512)` on Android for the
   Android 14+ MTU 517 case, `connectGatt` with `TRANSPORT_LE` (§3.3); no device name in the primary
   advertisement (§3.1).
