@@ -175,7 +175,8 @@ final class POIMeetingMessageTests: XCTestCase {
 
         XCTAssertFalse(controller.canRequestConfirmation(pairedFriends: appState.pairedFriends))
         XCTAssertFalse(controller.requestConfirmation(pairedFriends: appState.pairedFriends))
-        XCTAssertNotNil(controller.errorMessage)
+        // Byte limit, so no character count is promised (docs/design/terminology.md).
+        XCTAssertEqual(controller.errorMessage, "Choose a shorter message.")
         XCTAssertTrue(appState.messages.isEmpty)
     }
 }

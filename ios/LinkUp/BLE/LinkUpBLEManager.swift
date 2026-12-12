@@ -967,6 +967,18 @@ public final class LinkUpBLEManager: NSObject,
         bleQueue.sync {}
     }
 
+    /// Fires the pending connect watchdog for `peripheralId` now (instead of waiting for the timer), so
+    /// tests do not race a real deadline. Returns `false` if no watchdog was scheduled.
+    @discardableResult
+    internal func fireConnectWatchdogForTesting(peripheralId: UUID) -> Bool {
+        bleQueue.sync {
+            guard let workItem = self.connectWatchdogsByPeripheralId[peripheralId] else { return false }
+            workItem.cancel()
+            self.handleConnectWatchdogTimeout(for: peripheralId)
+            return true
+        }
+    }
+
     // MARK: - Stale OS Bluetooth Bond Backoff Helpers (CBError 14)
 
     /// Returns `true` iff `error` is `CBError.Code.peerRemovedPairingInformation` (code 14).

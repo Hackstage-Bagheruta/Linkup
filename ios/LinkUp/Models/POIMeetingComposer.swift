@@ -70,7 +70,7 @@ final class POIMeetingDraftController: ObservableObject {
         let byteCount = trimmedUTF8ByteCount
         guard byteCount >= BLEConstants.minMsgPayloadSize,
               byteCount <= BLEConstants.maxMsgPayloadSize else {
-            errorMessage = "Choose a shorter message (1 to \(BLEConstants.maxMsgPayloadSize) characters)."
+            errorMessage = "Choose a shorter message."
             isConfirmationPresented = false
             return false
         }
@@ -112,7 +112,7 @@ final class POIMeetingDraftController: ObservableObject {
         let byteCount = text.utf8.count
         guard byteCount >= BLEConstants.minMsgPayloadSize,
               byteCount <= BLEConstants.maxMsgPayloadSize else {
-            errorMessage = "Choose a shorter message (1 to \(BLEConstants.maxMsgPayloadSize) characters)."
+            errorMessage = "Choose a shorter message."
             didSendSuccessfully = false
             return false
         }
