@@ -78,12 +78,48 @@ public struct QueuedFrame: Equatable, Sendable {
     public let frame: LinkUpFrame
     public let expiresAt: UInt64
     public var sentTo: Set<Data>
+    // TE-1 local policy state (never on the air).
+    /// This phone originated the frame (`src_id == own`), including its own RECEIPTs.
+    public let isOwn: Bool
+    /// Unix seconds when the frame entered this queue (LOG-v1 `q_age_ms`).
+    public let enqueuedAt: UInt64
+    /// Duplicate receptions of this `msg_id` while queued (§4.1 suppression counter).
+    public var dupCount: Int = 0
+    /// Peers other than `dst_id` this frame has been handed to (§4.2 copy budget).
+    public var nonDstSends: Int = 0
+    /// `RelayPolicy.supersedeKey(for:)`, computed once at enqueue.
+    public let supersedeKey: String?
 
-    public init(frame: LinkUpFrame, expiresAt: UInt64, sentTo: Set<Data> = []) {
+    public init(
+        frame: LinkUpFrame,
+        expiresAt: UInt64,
+        sentTo: Set<Data> = [],
+        isOwn: Bool = false,
+        enqueuedAt: UInt64 = 0,
+        supersedeKey: String? = nil
+    ) {
         self.frame = frame
         self.expiresAt = expiresAt
         self.sentTo = sentTo
+        self.isOwn = isOwn
+        self.enqueuedAt = enqueuedAt
+        self.supersedeKey = supersedeKey
     }
+}
+
+/// Cumulative relay counters for the LOG-v1 `relay_stats` event (TE-0 addendum), queue side.
+public struct RelayEngineStats: Equatable, Sendable {
+    public var policy: String = RelayPolicy.baseline.name
+    public var rxFrames: Int = 0
+    public var rxDup: Int = 0
+    public var queueLen: Int = 0
+    public var evictedOwn: Int = 0
+    public var evictedRelayed: Int = 0
+    public var policyDropped: Int = 0
+    public var policyRefused: Int = 0
+    public var receiptPurges: Int = 0
+
+    public init() {}
 }
 
 // MARK: - RelayEngine (§6.1 & §6.2)
@@ -114,6 +150,18 @@ public final class RelayEngine {
 
     /// Outbound queue preserving insertion order (cap 256, evicts earliest-expiring when full).
     private var outboundQueue: [QueuedFrame] = []
+
+    // MARK: TE-1 local relay policy (guarded by `stateLock`)
+
+    /// `RelayPolicy.baseline` keeps the BLE-SPEC v1.2 queue exactly; TE-1 rules apply only when the flag is on.
+    private var policy: RelayPolicy = .baseline
+    /// LinkUp peers nearby (from `LinkUpBLEManager`), the copy-budget density input.
+    private var density: Int = 0
+    private var stats = RelayEngineStats()
+    /// Duplicate receptions per `msg_id` (LOG-v1 `dup_count`), bounded like the dedup set.
+    private var dupReceptionsByMsgId: [Data: Int] = [:]
+    /// Origination time of own MSGs awaiting a RECEIPT (LOG-v1 `rtt_ms`), bounded.
+    private var ownMsgOriginatedAt: [Data: UInt64] = [:]
 
     public init(
         ownId: Data,
@@ -182,6 +230,49 @@ public final class RelayEngine {
         stateLock.lock()
         defer { stateLock.unlock() }
         return outboundQueue
+    }
+
+    // MARK: - TE-1 Policy API
+
+    public var relayPolicy: RelayPolicy {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return policy
+    }
+
+    public func setRelayPolicy(_ newPolicy: RelayPolicy) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        policy = newPolicy
+        stats.policy = newPolicy.name
+    }
+
+    /// Updates the density input of the copy budget (distinct LinkUp peers nearby).
+    public func setLocalDensity(_ value: Int) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        density = max(0, value)
+    }
+
+    public func statsSnapshot() -> RelayEngineStats {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        var snapshot = stats
+        snapshot.queueLen = outboundQueue.count
+        return snapshot
+    }
+
+    /// LOG-v1 `tx_done` detail for a frame just handed to `peerId` (call after `markSent`).
+    public func txDoneDetail(msgId: Data, now: UInt64) -> [String: LogDetailValue] {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard let entry = outboundQueue.first(where: { $0.frame.msgId == msgId }) else { return [:] }
+        let ageSec = now >= entry.enqueuedAt ? now - entry.enqueuedAt : 0
+        return [
+            "sent_count": .int(entry.sentTo.count),
+            "own": .bool(entry.isOwn),
+            "q_age_ms": .int(Int(clamping: ageSec * 1000)),
+        ]
     }
 
     /// Returns whether `msgId` is currently present and unexpired in the dedup seen-set.
@@ -253,13 +344,40 @@ public final class RelayEngine {
 
         // Step 3: Dedup check WITHOUT inserting (§6.1 step 3)
         pruneExpiredDedup(now: now)
+        stats.rxFrames += 1
         if dedupSet[frame.msgId] != nil {
-            eventLogger?.logDrop(reason: DropReason.duplicate.rawValue, frame: frame, peerId: peerId)
+            let extra = recordDuplicateLocked(msgId: frame.msgId)
+            eventLogger?.logDrop(reason: DropReason.duplicate.rawValue, frame: frame, peerId: peerId, extra: extra)
             return .drop(.duplicate)
         }
 
         // Step 4: BCAST verification BEFORE dedup insert (§6.1 step 4)
-        if frame.type == .bcast {
+        if frame.type == .bcast, let kind = frame.broadcastPayload?.kind, kind.isIssueReportKind {
+            // LOW-6 §2.3/§2.4: REPORT/VOTE are self-signed (key_id 0), RESOLVE uses the organizer table.
+            let keyId = frame.broadcastPayload?.keyId ?? 0
+            switch IssueReportCodec.decode(frame: frame, keyStore: keyStore) {
+            case .success:
+                eventLogger?.logBcastVerify(frame: frame, ok: true, keyId: keyId, peerId: peerId)
+            case let .failure(error):
+                let reason = IssueReportCodec.dropReason(for: error)
+                eventLogger?.logBcastVerify(frame: frame, ok: false, keyId: keyId, peerId: peerId)
+                eventLogger?.logDrop(reason: reason.rawValue, frame: frame, peerId: peerId)
+                return .drop(reason)
+            }
+        } else if frame.type == .bcast, frame.broadcastPayload?.kind == .heatmap {
+            // HEAT-0 §5.5: key_id 1..8, src_id binding, payload layout and signature in one pass (HeatmapCodec).
+            // future_timestamp / expired are applied by the heatmap store, not here (SPEC §6.1 unchanged).
+            let keyId = frame.broadcastPayload?.keyId ?? 0
+            switch HeatmapCodec.decode(frame: frame, keyStore: keyStore) {
+            case .success:
+                eventLogger?.logBcastVerify(frame: frame, ok: true, keyId: keyId, peerId: peerId)
+            case let .failure(error):
+                let reason = HeatmapCodec.dropReason(for: error)
+                eventLogger?.logBcastVerify(frame: frame, ok: false, keyId: keyId, peerId: peerId)
+                eventLogger?.logDrop(reason: reason.rawValue, frame: frame, peerId: peerId)
+                return .drop(reason)
+            }
+        } else if frame.type == .bcast {
             let keyId = frame.broadcastPayload?.keyId ?? 0
             switch keyStore.verify(frame: frame) {
             case .valid:
@@ -283,8 +401,15 @@ public final class RelayEngine {
         insertDedup(msgId: frame.msgId, expiresAt: expiresAt + BLEConstants.clockSkewSec, now: now)
 
         // If a valid RECEIPT is seen, remove the acknowledged MSG from outbound queue (§6.2)
+        var receiptExtra: [String: LogDetailValue] = [:]
         if frame.type == .receipt, let ackedMsgId = frame.receiptAcknowledgedMsgId {
+            if outboundQueue.contains(where: { $0.frame.msgId == ackedMsgId }) {
+                stats.receiptPurges += 1
+            }
             removeQueuedFrameLocked(msgId: ackedMsgId)
+            if frame.dstId == ownId, let sentAt = ownMsgOriginatedAt.removeValue(forKey: ackedMsgId) {
+                receiptExtra["rtt_ms"] = .int(Int(clamping: (now >= sentAt ? now - sentAt : 0) * 1000))
+            }
         }
 
         // Step 6: Deliver (§6.1 step 6)
@@ -293,7 +418,7 @@ public final class RelayEngine {
 
         if shouldDeliver {
             if frame.type == .receipt {
-                eventLogger?.logReceiptRx(frame: frame, peerId: peerId)
+                eventLogger?.logReceiptRx(frame: frame, peerId: peerId, extra: receiptExtra)
             }
             eventLogger?.logDeliver(frame: frame, peerId: peerId)
         }
@@ -326,8 +451,8 @@ public final class RelayEngine {
 
         if canRelay {
             if let relayed = try? frame.relayed(by: ownId) {
-                enqueueOutbound(relayed, now: now)
-                eventLogger?.logRelayEnqueue(frame: relayed, peerId: peerId)
+                let result = enqueueOutbound(relayed, now: now)
+                eventLogger?.logRelayEnqueue(frame: relayed, peerId: peerId, extra: result.logDetail)
                 relayedFrame = relayed
             }
         }
@@ -388,6 +513,12 @@ public final class RelayEngine {
     private func originateLocked(_ frame: LinkUpFrame, now: UInt64) {
         let dedupExpiry = frame.expiresAt + BLEConstants.clockSkewSec
         insertDedup(msgId: frame.msgId, expiresAt: dedupExpiry, now: now)
+        if frame.type == .msg, frame.flags.contains(.needsReceipt) {
+            if ownMsgOriginatedAt.count >= BLEConstants.queueCap * 4 {
+                ownMsgOriginatedAt.removeAll()
+            }
+            ownMsgOriginatedAt[frame.msgId] = now
+        }
         enqueueOutbound(frame, now: now)
     }
 
@@ -407,6 +538,7 @@ public final class RelayEngine {
 
         var directFrames = [LinkUpFrame]()
         var relayFrames = [LinkUpFrame]()
+        let applyPolicy = !policy.isBaseline
 
         for entry in outboundQueue {
             let f = entry.frame
@@ -417,6 +549,18 @@ public final class RelayEngine {
             }
 
             if f.hopCount == f.maxHops && f.type != .bcast && f.dstId != peerId {
+                continue
+            }
+
+            // TE-1 §4.1/§4.2: duplicate suppression and copy budget (own frames and dst delivery never limited).
+            if applyPolicy, !policy.mayOffer(
+                frame: f,
+                isOwn: entry.isOwn,
+                to: peerId,
+                dupCount: entry.dupCount,
+                nonDstSends: entry.nonDstSends,
+                density: density
+            ) {
                 continue
             }
 
@@ -435,7 +579,10 @@ public final class RelayEngine {
         stateLock.lock()
         defer { stateLock.unlock() }
         for idx in outboundQueue.indices where outboundQueue[idx].frame.msgId == msgId {
-            outboundQueue[idx].sentTo.insert(peerId)
+            let inserted = outboundQueue[idx].sentTo.insert(peerId).inserted
+            if inserted && outboundQueue[idx].frame.dstId != peerId {
+                outboundQueue[idx].nonDstSends += 1
+            }
         }
     }
 
@@ -481,23 +628,136 @@ public final class RelayEngine {
         }
     }
 
-    private func enqueueOutbound(_ frame: LinkUpFrame, now: UInt64) {
+    /// What an enqueue did, for the LOG-v1 `relay_enqueue` counters.
+    struct EnqueueResult {
+        var queueLen: Int = 0
+        var evictedOwn: Bool? = nil
+        var policyDrop: String? = nil
+
+        var logDetail: [String: LogDetailValue] {
+            var detail: [String: LogDetailValue] = ["queue_len": .int(queueLen)]
+            if let evictedOwn { detail["evicted_own"] = .bool(evictedOwn) }
+            if let policyDrop { detail["policy_drop"] = .string(policyDrop) }
+            return detail
+        }
+    }
+
+    @discardableResult
+    private func enqueueOutbound(_ frame: LinkUpFrame, now: UInt64) -> EnqueueResult {
         pruneExpiredQueue(now: now)
+        var result = EnqueueResult()
 
         // Avoid duplicate queue entries for the same msg_id
         if outboundQueue.contains(where: { $0.frame.msgId == frame.msgId }) {
-            return
+            result.queueLen = outboundQueue.count
+            return result
         }
 
-        if outboundQueue.count >= BLEConstants.queueCap {
-            if let minIndex = outboundQueue.indices.min(by: {
-                outboundQueue[$0].expiresAt < outboundQueue[$1].expiresAt
-            }) {
-                outboundQueue.remove(at: minIndex)
+        let isOwn = frame.srcId == ownId
+        let supersedeKey = RelayPolicy.supersedeKey(for: frame)
+
+        // TE-1 §4.3: a newer update for the same stage replaces older queued ones; an older one is not queued.
+        if policy.supersede, let key = supersedeKey {
+            if outboundQueue.contains(where: { $0.supersedeKey == key && $0.frame.createdAt > frame.createdAt }) {
+                stats.policyRefused += 1
+                result.policyDrop = "refused"
+                result.queueLen = outboundQueue.count
+                return result
+            }
+            let before = outboundQueue.count
+            outboundQueue.removeAll { $0.supersedeKey == key && $0.frame.createdAt < frame.createdAt }
+            if outboundQueue.count != before {
+                stats.policyDropped += before - outboundQueue.count
+                result.policyDrop = "superseded"
             }
         }
 
-        outboundQueue.append(QueuedFrame(frame: frame, expiresAt: frame.expiresAt))
+        // TE-1 §4.4: per-source cap on relay copies (the soonest-expiring copy from that source makes room).
+        if let cap = policy.perSourceCap, !isOwn {
+            let sameSource = outboundQueue.indices.filter {
+                !outboundQueue[$0].isOwn && outboundQueue[$0].frame.srcId == frame.srcId
+            }
+            if sameSource.count >= cap,
+               let victim = sameSource.min(by: { outboundQueue[$0].expiresAt < outboundQueue[$1].expiresAt }) {
+                outboundQueue.remove(at: victim)
+                stats.policyDropped += 1
+                result.policyDrop = result.policyDrop ?? "source_cap"
+            }
+        }
+
+        if outboundQueue.count >= BLEConstants.queueCap {
+            let victimIndex: Int?
+            if policy.classEviction {
+                victimIndex = classEvictionIndexLocked(incomingIsOwn: isOwn)
+                if victimIndex == nil {
+                    // Never evict an own frame for a relayed one: refuse the relayed frame instead.
+                    stats.policyRefused += 1
+                    result.policyDrop = "refused"
+                    result.queueLen = outboundQueue.count
+                    return result
+                }
+            } else {
+                victimIndex = outboundQueue.indices.min(by: {
+                    outboundQueue[$0].expiresAt < outboundQueue[$1].expiresAt
+                })
+            }
+            if let victimIndex {
+                let victim = outboundQueue.remove(at: victimIndex)
+                if victim.isOwn { stats.evictedOwn += 1 } else { stats.evictedRelayed += 1 }
+                result.evictedOwn = victim.isOwn
+            }
+        }
+
+        outboundQueue.append(QueuedFrame(
+            frame: frame,
+            expiresAt: frame.expiresAt,
+            isOwn: isOwn,
+            enqueuedAt: now,
+            supersedeKey: supersedeKey
+        ))
+        result.queueLen = outboundQueue.count
+        return result
+    }
+
+    /// TE-1 §4.4 victim: lowest eviction class, then the source holding the most entries, then soonest expiry.
+    /// Returns nil when the only candidates are own frames and the incoming frame is relayed.
+    private func classEvictionIndexLocked(incomingIsOwn: Bool) -> Int? {
+        var perSource: [Data: Int] = [:]
+        for entry in outboundQueue where !entry.isOwn {
+            perSource[entry.frame.srcId, default: 0] += 1
+        }
+        var best: (index: Int, cls: Int, count: Int, expiresAt: UInt64)? = nil
+        for (index, entry) in outboundQueue.enumerated() {
+            let cls = RelayPolicy.evictionClass(frame: entry.frame, isOwn: entry.isOwn)
+            let count = entry.isOwn ? 0 : (perSource[entry.frame.srcId] ?? 0)
+            if let current = best {
+                if cls > current.cls { continue }
+                if cls == current.cls {
+                    if count < current.count { continue }
+                    if count == current.count && entry.expiresAt >= current.expiresAt { continue }
+                }
+            }
+            best = (index, cls, count, entry.expiresAt)
+        }
+        guard let best else { return nil }
+        if best.cls == 2 && !incomingIsOwn { return nil }
+        return best.index
+    }
+
+    /// Counts a duplicate reception (LOG-v1 `dup_count` / `queued`, §4.1 counter on the queued copy).
+    private func recordDuplicateLocked(msgId: Data) -> [String: LogDetailValue] {
+        stats.rxDup += 1
+        if dupReceptionsByMsgId[msgId] == nil && dupReceptionsByMsgId.count >= BLEConstants.dedupCap {
+            dupReceptionsByMsgId.removeAll()
+        }
+        let count = (dupReceptionsByMsgId[msgId] ?? 0) + 1
+        dupReceptionsByMsgId[msgId] = count
+        var queued = false
+        for idx in outboundQueue.indices where outboundQueue[idx].frame.msgId == msgId {
+            outboundQueue[idx].dupCount += 1
+            queued = true
+        }
+        return ["dup_count": .int(count), "queued": .bool(queued)]
     }
 
     private func pruneExpiredDedup(now: UInt64, persist: Bool = true) {

@@ -1,0 +1,101 @@
+import Foundation
+import NearbyInteraction
+import UIKit
+
+@MainActor
+final class NearbyInteractionPeerRanging: NSObject, NativePeerRanging {
+    private enum SetupError: Error { case unavailable, invalidToken }
+    private var session: NISession?
+    private var target: NIDiscoveryToken?
+    private var events: ((PrecisionRangingEvent) -> Void)?
+
+    var isAvailable: Bool {
+        guard #available(iOS 17.0, *) else { return false }
+        return UIApplication.shared.applicationState == .active
+            && NISession.deviceCapabilities.supportsPreciseDistanceMeasurement
+    }
+
+    func prepare(events: @escaping (PrecisionRangingEvent) -> Void) throws -> Data {
+        guard isAvailable else { throw SetupError.unavailable }
+        stop()
+        let newSession = NISession()
+        session = newSession
+        newSession.delegateQueue = .main
+        newSession.delegate = self
+        self.events = events
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(enteredBackground),
+            name: UIApplication.didEnterBackgroundNotification, object: nil
+        )
+        guard let discoveryToken = newSession.discoveryToken else { throw SetupError.unavailable }
+        return try NSKeyedArchiver.archivedData(withRootObject: discoveryToken, requiringSecureCoding: true)
+    }
+
+    func run(peerToken: Data) throws {
+        guard #available(iOS 17.0, *), isAvailable, let session else { throw SetupError.unavailable }
+        guard let token = try NSKeyedUnarchiver.unarchivedObject(
+            ofClass: NIDiscoveryToken.self, from: peerToken
+        ), token != session.discoveryToken, token.deviceCapabilities.supportsPreciseDistanceMeasurement else {
+            throw SetupError.invalidToken
+        }
+        target = token
+        // This call invokes the system's Nearby Interaction consent prompt when needed.
+        session.run(NINearbyPeerConfiguration(peerToken: token))
+    }
+
+    func stop() {
+        NotificationCenter.default.removeObserver(
+            self, name: UIApplication.didEnterBackgroundNotification, object: nil
+        )
+        events = nil
+        target = nil
+        session?.delegate = nil
+        session?.invalidate()
+        session = nil
+    }
+
+    @objc private func enteredBackground() {
+        events?(.lost)
+    }
+}
+
+extension NearbyInteractionPeerRanging: NISessionDelegate {
+    nonisolated func session(_ session: NISession, didUpdate nearbyObjects: [NINearbyObject]) {
+        // The adapter explicitly configures this delegate queue as .main.
+        MainActor.assumeIsolated {
+            guard self.session === session,
+                  let object = nearbyObjects.first(where: { $0.discoveryToken == target }) else { return }
+            guard let distance = object.distance else {
+                events?(.observation(nil))
+                return
+            }
+            let direction = object.direction.flatMap { value in
+                value.x.isFinite && value.y.isFinite && value.z.isFinite ? value : nil
+            }
+            events?(.observation(PrecisionObservation(meters: distance, direction: direction)))
+        }
+    }
+
+    nonisolated func session(_ session: NISession, didRemove nearbyObjects: [NINearbyObject],
+                             reason: NINearbyObject.RemovalReason) {
+        MainActor.assumeIsolated {
+            guard self.session === session,
+                  nearbyObjects.contains(where: { $0.discoveryToken == target }) else { return }
+            events?(.lost)
+        }
+    }
+
+    nonisolated func sessionWasSuspended(_ session: NISession) {
+        MainActor.assumeIsolated {
+            guard self.session === session else { return }
+            events?(.lost)
+        }
+    }
+
+    nonisolated func session(_ session: NISession, didInvalidateWith error: Error) {
+        MainActor.assumeIsolated {
+            guard self.session === session else { return }
+            events?((error as? NIError)?.code == .userDidNotAllow ? .denied : .lost)
+        }
+    }
+}

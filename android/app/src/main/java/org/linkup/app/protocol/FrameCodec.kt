@@ -25,7 +25,14 @@ enum class FrameType(val code: Byte) {
 
 enum class BcastKind(val code: Byte) {
     ALERT(BleSpec.BCAST_KIND_ALERT),
-    STAGE_UPDATE(BleSpec.BCAST_KIND_STAGE_UPDATE);
+    STAGE_UPDATE(BleSpec.BCAST_KIND_STAGE_UPDATE),
+    REPORT(BleSpec.BCAST_KIND_REPORT),
+    VOTE(BleSpec.BCAST_KIND_VOTE),
+    RESOLVE(BleSpec.BCAST_KIND_RESOLVE),
+    HEATMAP(BleSpec.BCAST_KIND_HEATMAP);
+
+    val isReportFamily: Boolean
+        get() = this == REPORT || this == VOTE || this == RESOLVE
 
     companion object {
         fun fromCode(code: Byte): BcastKind? = entries.firstOrNull { it.code == code }
@@ -298,23 +305,86 @@ object FrameCodec {
                 if (payloadLen !in BleSpec.BCAST_PAYLOAD_MIN..BleSpec.BCAST_PAYLOAD_MAX) {
                     return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
                 }
+                val keyId = payload[0].toInt() and 0xFF
                 val kind = BcastKind.fromCode(payload[1])
                     ?: return FrameDecodeResult.Drop(DropReason.BROADCAST_KIND)
                 val bodyLen = payloadLen - 2
                 when (kind) {
                     BcastKind.ALERT -> {
+                        if (keyId == ReportConstants.SELF_SIGNED_KEY_ID) {
+                            return FrameDecodeResult.Drop(DropReason.UNKNOWN_KEY)
+                        }
                         if (bodyLen !in BleSpec.BCAST_ALERT_BODY_MIN..BleSpec.BCAST_ALERT_BODY_MAX) {
                             return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
                         }
+                        if (IdentityCodec.decodeStrictUtf8(payload, 2, bodyLen) == null) {
+                            return FrameDecodeResult.Drop(DropReason.INVALID_UTF8)
+                        }
                     }
                     BcastKind.STAGE_UPDATE -> {
+                        if (keyId == ReportConstants.SELF_SIGNED_KEY_ID) {
+                            return FrameDecodeResult.Drop(DropReason.UNKNOWN_KEY)
+                        }
                         if (bodyLen !in BleSpec.BCAST_STAGE_JSON_MIN..BleSpec.BCAST_STAGE_JSON_MAX) {
                             return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
                         }
+                        if (IdentityCodec.decodeStrictUtf8(payload, 2, bodyLen) == null) {
+                            return FrameDecodeResult.Drop(DropReason.INVALID_UTF8)
+                        }
                     }
-                }
-                if (IdentityCodec.decodeStrictUtf8(payload, 2, bodyLen) == null) {
-                    return FrameDecodeResult.Drop(DropReason.INVALID_UTF8)
+                    BcastKind.REPORT -> {
+                        if (keyId != ReportConstants.SELF_SIGNED_KEY_ID) {
+                            return FrameDecodeResult.Drop(DropReason.BROADCAST_KIND)
+                        }
+                        if (payloadLen != ReportConstants.REPORT_PAYLOAD_LEN ||
+                            payload[2] != ReportConstants.PAYLOAD_VERSION
+                        ) {
+                            return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
+                        }
+                        val cat = ReportCategory.fromCode(payload[3].toInt() and 0xFF)
+                            ?: return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
+                        val pBuf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+                        if (!ReportProtocol.inBounds(pBuf.getInt(4), pBuf.getInt(8))) {
+                            return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
+                        }
+                        if (ttlSec != cat.ttlSec) {
+                            return FrameDecodeResult.Drop(DropReason.TTL)
+                        }
+                    }
+                    BcastKind.VOTE -> {
+                        if (keyId != ReportConstants.SELF_SIGNED_KEY_ID) {
+                            return FrameDecodeResult.Drop(DropReason.BROADCAST_KIND)
+                        }
+                        if (payloadLen != ReportConstants.VOTE_PAYLOAD_LEN ||
+                            payload[2] != ReportConstants.PAYLOAD_VERSION
+                        ) {
+                            return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
+                        }
+                        val voteVal = payload[3].toInt() and 0xFF
+                        if (voteVal > 1) {
+                            return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
+                        }
+                        if (ttlSec !in BleSpec.MIN_TTL_SEC..ReportConstants.MAX_VOTE_TTL_SEC) {
+                            return FrameDecodeResult.Drop(DropReason.TTL)
+                        }
+                    }
+                    BcastKind.RESOLVE -> {
+                        if (keyId == ReportConstants.SELF_SIGNED_KEY_ID) {
+                            return FrameDecodeResult.Drop(DropReason.UNKNOWN_KEY)
+                        }
+                        if (payloadLen != ReportConstants.RESOLVE_PAYLOAD_LEN ||
+                            payload[2] != ReportConstants.PAYLOAD_VERSION
+                        ) {
+                            return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
+                        }
+                    }
+                    BcastKind.HEATMAP -> {
+                        if (keyId !in 1..8) return FrameDecodeResult.Drop(DropReason.BROADCAST_KIND)
+                        if (ttlSec > 300) return FrameDecodeResult.Drop(DropReason.TTL)
+                        if (HeatmapProtocol.decodePayload(payload, createdAt) == null) {
+                            return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
+                        }
+                    }
                 }
             }
             FrameType.LOC -> {

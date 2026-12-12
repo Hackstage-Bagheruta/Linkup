@@ -71,7 +71,7 @@ class QrScanActivity : Activity() {
         )
 
         hintText = TextView(this).apply {
-            text = "Point camera at LinkUp QR (linkup://pair or linkup://org)"
+            text = ReleaseWording.SCAN_QR_HINT
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.argb(170, 11, 16, 32))
             setPadding(24, 24, 24, 24)
@@ -133,7 +133,7 @@ class QrScanActivity : Activity() {
         if (requestCode == REQ_CAMERA && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             if (textureView.isAvailable) openCamera() else textureView.surfaceTextureListener = surfaceListener
         } else {
-            hintText.text = "Camera permission denied — use paste URI on previous screen"
+            hintText.text = ReleaseWording.SCAN_QR_CAMERA_DENIED
         }
     }
 

@@ -165,6 +165,28 @@ final class POIMeetingMessageTests: XCTestCase {
         XCTAssertTrue(appState.messages.isEmpty)
     }
 
+    // MARK: - MEET-1: map place adds the link line; the sentence is shortened, never the link
+
+    func testMapPlaceAppendsMeetLinkAndFitsByteLimit() throws {
+        let appState = try makeAppState(withFriends: [friendA])
+        let place = MeetLink.Target(poiId: "stage-main", latitude: 43.96585, longitude: 28.64305)
+        let controller = POIMeetingDraftController(poiName: "Main Stage", place: place)
+        controller.selectedFriendId = friendA.id
+        XCTAssertEqual(controller.outgoingText,
+                       "Meet at Main Stage?\nlinkup://meet?poi=stage-main&lat=43.965850&lon=28.643050")
+
+        controller.messageText = String(repeating: "Meet at the very long garden lounge. ", count: 7)
+        XCTAssertLessThanOrEqual(controller.trimmedUTF8ByteCount, BLEConstants.maxMsgPayloadSize)
+        XCTAssertTrue(controller.requestConfirmation(pairedFriends: appState.pairedFriends))
+        XCTAssertTrue(controller.confirmAndSend(pairedFriends: appState.pairedFriends) { friend, text in
+            appState.sendMessage(to: friend, text: text)
+        })
+        let sent = try XCTUnwrap(appState.messages(for: friendA).first?.text)
+        XCTAssertLessThanOrEqual(sent.utf8.count, BLEConstants.maxMsgPayloadSize)
+        XCTAssertTrue(sent.hasSuffix("\nlinkup://meet?poi=stage-main&lat=43.965850&lon=28.643050"))
+        XCTAssertEqual(MeetLink.parse(sent)?.place.poiId, "stage-main")
+    }
+
     // MARK: - 7. Oversized Text Blocked Before Sending
 
     func testOversizedMessageBlockedWithoutSending() throws {
@@ -175,7 +197,8 @@ final class POIMeetingMessageTests: XCTestCase {
 
         XCTAssertFalse(controller.canRequestConfirmation(pairedFriends: appState.pairedFriends))
         XCTAssertFalse(controller.requestConfirmation(pairedFriends: appState.pairedFriends))
-        XCTAssertNotNil(controller.errorMessage)
+        // Byte limit, so no character count is promised (docs/design/terminology.md).
+        XCTAssertEqual(controller.errorMessage, "Choose a shorter message.")
         XCTAssertTrue(appState.messages.isEmpty)
     }
 }

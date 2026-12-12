@@ -1,25 +1,114 @@
 name: CI
+
 on:
   push:
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      fixtures: ${{ steps.filter.outputs.fixtures }}
+      android: ${{ steps.filter.outputs.android }}
+      ios: ${{ steps.filter.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Always run the full matrix on main pushes and manual dispatches.
+          if [[ "${GITHUB_REF}" == "refs/heads/main" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            echo "fixtures=true" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE_SHA="${{ github.event.before }}"
+          fi
+
+          # Safe fallback: if base commit is zero/unavailable (new branch or force-push),
+          # diff against origin/main if present, else run all jobs so nothing is silently skipped.
+          if [[ -z "${BASE_SHA}" || "${BASE_SHA}" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            if git rev-parse --verify origin/main >/dev/null 2>&1; then
+              BASE_SHA="$(git merge-base origin/main HEAD || true)"
+            else
+              BASE_SHA=""
+            fi
+          fi
+
+          if [[ -z "${BASE_SHA}" ]]; then
+            echo "fixtures=true" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED="$(git diff --name-only "${BASE_SHA}...HEAD" || true)"
+          echo "Changed files since ${BASE_SHA}:"
+          echo "${CHANGED}"
+
+          if [[ -z "${CHANGED}" ]]; then
+            echo "fixtures=true" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          FIXTURES=false
+          ANDROID=false
+          IOS=false
+
+          if echo "${CHANGED}" | grep -Eq '^(docs/|fixtures/|core/|tools/|\.github/workflows/ci\.yml$)'; then
+            FIXTURES=true
+          fi
+          if echo "${CHANGED}" | grep -Eq '^(android/|fixtures/|core/|\.github/workflows/ci\.yml$)'; then
+            ANDROID=true
+          fi
+          if echo "${CHANGED}" | grep -Eq '^(ios/|fixtures/|core/|\.github/workflows/ci\.yml$)'; then
+            IOS=true
+          fi
+
+          echo "fixtures=${FIXTURES}" >> "$GITHUB_OUTPUT"
+          echo "android=${ANDROID}" >> "$GITHUB_OUTPUT"
+          echo "ios=${IOS}" >> "$GITHUB_OUTPUT"
+
   fixtures:
+    needs: changes
+    if: needs.changes.outputs.fixtures == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: python3 docs/spec_examples.py
       - run: python3 fixtures/generate.py --check
       - run: python3 fixtures/test_vectors.py
-      - run: python3 tools/test_gate2_check.py
+      - run: python3 -m unittest tools/test_calibrate.py tools/test_gate2_check.py
       - run: python3 tools/map/build_map.py --check && python3 tools/map/test_build_map.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test core/signal/signal.test.mjs
+      - run: node core/signal/gen_windowed.mjs --check
+      - run: node core/signal/gen_cal2.mjs --check
+      - run: node core/meet/gen_meet.mjs --check
+      - run: node core/radar/gen_radar3.mjs --check
+      - run: node core/netloc/gen_netloc.mjs --check
+      - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/netloc/netloc.test.mjs
 
   android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,15 +117,35 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./android/gradlew -p android :app:testDebugUnitTest :app:assembleDebug
+      - run: ./android/gradlew -p android :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+      - name: Record APK checksums in job summary
+        shell: bash
+        run: |
+          DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          RELEASE_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          {
+            echo "### LinkUp Android APK Artifacts"
+            echo "| Artifact | Size (bytes) | SHA-256 |"
+            echo "|---|---|---|"
+            echo "| \`linkup-debug-apk\` | $(wc -c < "$DEBUG_APK") | \`$(sha256sum "$DEBUG_APK" | awk '{print $1}')\` |"
+            echo "| \`linkup-release-unsigned-apk\` | $(wc -c < "$RELEASE_APK") | \`$(sha256sum "$RELEASE_APK" | awk '{print $1}')\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: linkup-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linkup-release-unsigned-apk
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 14
 
   ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

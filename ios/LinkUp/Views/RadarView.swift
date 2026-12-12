@@ -3,7 +3,8 @@ import SwiftUI
 struct RadarView: View {
     @EnvironmentObject private var appState: AppState
     @State private var showingScannerSheet = false
-    @State private var showingLogSheet = false
+    @State private var showingSettings = false
+    @State private var orientationMode: RadarOrientationMode = .headingUp
     private let maxRadarDistance: Double = 25.0
 
     var body: some View {
@@ -11,6 +12,9 @@ struct RadarView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     statusHeader
+                    if appState.bluetoothAvailability.showsPersistentWarning {
+                        BluetoothStatusBanner(availability: appState.bluetoothAvailability)
+                    }
                     radarScope
                     peerListSection
                 }
@@ -23,21 +27,21 @@ struct RadarView: View {
                     Button {
                         showingScannerSheet = true
                     } label: {
-                        Label("Scan QR", systemImage: "qrcode.viewfinder")
+                        Label("Scan code", systemImage: "qrcode.viewfinder")
                             .labelStyle(.iconOnly)
                     }
                     .pillButton(primary: true, compact: true)
-                    .accessibilityLabel("Scan QR")
+                    .accessibilityLabel("Scan code")
 
+                    // 30f6662a: Settings (release). The event log moved to the debug-only Developer area.
                     Button {
-                        appState.refreshLogStats()
-                        showingLogSheet = true
+                        showingSettings = true
                     } label: {
-                        Label("Logs", systemImage: "doc.text")
+                        Label("Settings", systemImage: "gearshape.fill")
                             .labelStyle(.iconOnly)
                     }
                     .pillButton(primary: false, compact: true)
-                    .accessibilityLabel("Logs")
+                    .accessibilityLabel("Settings")
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
@@ -59,8 +63,8 @@ struct RadarView: View {
                 QRScannerView()
                     .environmentObject(appState)
             }
-            .sheet(isPresented: $showingLogSheet) {
-                EventLogSheet()
+            .sheet(isPresented: $showingSettings) {
+                SettingsView()
                     .environmentObject(appState)
                     .luSheetChrome()
             }
@@ -69,11 +73,24 @@ struct RadarView: View {
 
     // MARK: - Status Strip
 
+    private func crowdLevelChip(_ fused: FusedCrowdLevel) -> some View {
+        let color = CrowdScale.color(forLevel: fused.level)
+        let label = CrowdScale.label(forLevel: fused.level)
+        let place = appState.crowdStageName.map { "at \($0)" } ?? "near you"
+        let source = fused.source == .organizer ? " · from organizers" : ""
+        return (Text(label).foregroundColor(color) + Text(" \(place)\(source)").foregroundColor(LUColor.textSecondary))
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .luChip(tint: color, fill: color.opacity(0.16))
+            .accessibilityLabel("Crowd \(place): \(label), \(fused.level) of 4\(source)")
+    }
+
     private var statusHeader: some View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
                 Label {
-                    Text(appState.blePoweredOn ? "Airplane-Mode BLE Active" : appState.bleStatusText)
+                    Text(appState.blePoweredOn ? ReleaseWording.worksOffline : appState.bleStatusText)
                 } icon: {
                     Image(systemName: appState.blePoweredOn ? "airplane" : "antenna.radiowaves.left.and.right.slash")
                 }
@@ -84,8 +101,26 @@ struct RadarView: View {
 
                 Spacer()
 
-                Label("~\(appState.hllCrowdCount) nearby", systemImage: "person.3.fill")
+                // CAL-1: people range over the last 2 minutes; "—" until there is enough data
+                // (>= 30 s foreground scanning and >= 5 devices). Release-UX state when Bluetooth is off.
+                Label(appState.crowdChipText, systemImage: "person.3.fill")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                     .luChip()
+                    .accessibilityLabel(
+                        "\(ReleaseWording.crowdEstimateTitle): "
+                            + (appState.blePoweredOn
+                                ? (appState.crowdDisplay.text ?? "Not enough data yet")
+                                : appState.crowdChipText)
+                    )
+            }
+
+            // CAL-3: crowd level where you are (organizer level while fresh, else the close-ring estimate).
+            if let fused = appState.fusedCrowdLevel {
+                HStack {
+                    crowdLevelChip(fused)
+                    Spacer()
+                }
             }
 
             HStack {
@@ -99,106 +134,218 @@ struct RadarView: View {
                 }
                 .font(.subheadline)
                 Spacer()
+                #if DEBUG
                 Text("ID \(Data(appState.ownUserId.prefix(4)).hexString)")
                     .font(.caption.monospaced())
                     .foregroundStyle(LUColor.textSecondary)
+                #endif
             }
         }
     }
 
     // MARK: - Concentric Proximity Radar
 
-    private var radarScope: some View {
-        GeometryReader { proxy in
-            let size = min(proxy.size.width, 300)
-            let radius = size / 2
-
-            ZStack {
-                // Concentric distance rings (5m, 12m, 25m)
-                ForEach([0.33, 0.66, 1.0], id: \.self) { fraction in
-                    Circle()
-                        .stroke(LUColor.accent.opacity(fraction == 1.0 ? 0.55 : 0.32), lineWidth: 1)
-                        .frame(width: size * fraction, height: size * fraction)
-                }
-
-                // Crosshair axes rotated by device compass heading
-                ZStack {
-                    Rectangle()
-                        .fill(LUColor.accent.opacity(0.16))
-                        .frame(width: 1, height: size)
-                    Rectangle()
-                        .fill(LUColor.accent.opacity(0.16))
-                        .frame(width: size, height: 1)
-
-                    Text("N")
-                        .font(.caption2.bold())
-                        .foregroundStyle(LUColor.accent)
-                        .offset(y: -radius + 10)
-                    Text("S")
-                        .font(.caption2.bold())
-                        .foregroundStyle(LUColor.textTertiary)
-                        .offset(y: radius - 10)
-                    Text("E")
-                        .font(.caption2.bold())
-                        .foregroundStyle(LUColor.textTertiary)
-                        .offset(x: radius - 10)
-                    Text("W")
-                        .font(.caption2.bold())
-                        .foregroundStyle(LUColor.textTertiary)
-                        .offset(x: -radius + 10)
-                }
-                .rotationEffect(.degrees(-appState.headingDegrees))
-                .animation(.easeOut(duration: 0.2), value: appState.headingDegrees)
-
-                // Ring distance labels
-                Text("5m")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(LUColor.textTertiary)
-                    .offset(x: 16, y: -radius * 0.33)
-                Text("12m")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(LUColor.textTertiary)
-                    .offset(x: 18, y: -radius * 0.66)
-                Text("25m")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(LUColor.textTertiary)
-                    .offset(x: 18, y: -radius + 22)
-
-                // Center dot (me)
-                Circle()
-                    .fill(LUColor.accent)
-                    .frame(width: 12, height: 12)
-                    .overlay(Circle().stroke(LUColor.background, lineWidth: 2))
-                    .shadow(color: LUColor.accent.opacity(0.8), radius: 6)
-
-                // Discovered peer blips
-                ForEach(appState.discoveredPeers) { peer in
-                    let point = radarOffset(for: peer, maxRadius: radius - 18)
-                    let isPaired = appState.isPaired(peer.userId)
-                    let label = peer.displayName.isEmpty ? Data(peer.userId.prefix(4)).hexString : peer.displayName
-                    VStack(spacing: 2) {
-                        // REDESIGN-2: paired friends (people) are violet on the green radar.
-                        Circle()
-                            .fill(isPaired ? LUColor.violet : LUColor.textSecondary)
-                            .frame(width: 11, height: 11)
-                            .overlay(Circle().stroke(LUColor.background, lineWidth: 1.5))
-                            // REDESIGN-3: one glow per screen (the green centre dot), so friend blips get none.
-                        Text(label)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(LUColor.textPrimary)
-                            .lineLimit(1)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(LUColor.surface1.opacity(0.9), in: Capsule())
-                    }
-                    .offset(x: point.x, y: point.y)
-                }
+    /// RADAR-4: dots, dashed rings, RADAR-1b slots and the "?" hint all come from paired friends only.
+    private var plotEntries: RadarPlotEntries {
+        RadarPlotEntries.make(
+            peers: appState.discoveredPeers,
+            isPaired: { appState.isPaired($0) },
+            plot: { peer in
+                RadarDirectionMath.evaluate(
+                    source: appState.directionSource(for: peer),
+                    deviceHeadingDegrees: appState.headingDegrees
+                )
             }
-            .frame(width: size, height: size)
-            .frame(maxWidth: .infinity)
+        )
+    }
+
+    private var orientationTogglePill: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                orientationMode = orientationMode == .headingUp ? .northUp : .headingUp
+            }
+        } label: {
+            Label(
+                orientationMode == .headingUp ? "Heading up" : "North up",
+                systemImage: orientationMode == .headingUp ? "location.north.line.fill" : "safari.fill"
+            )
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(LUColor.textPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(LUColor.glassFill, in: Capsule())
+            .overlay(Capsule().strokeBorder(LUColor.glassStroke, lineWidth: 1))
         }
-        .frame(height: 300)
-        .padding(.vertical, 6)
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            orientationMode == .headingUp
+                ? "Radar orientation: Heading up"
+                : "Radar orientation: North up"
+        )
+        .accessibilityHint("Switch between Heading up and North up")
+    }
+
+    private var radarScope: some View {
+        let compassRotation = orientationMode == .headingUp ? -appState.headingDegrees : 0.0
+        let coneRotation = orientationMode == .headingUp ? 0.0 : appState.headingDegrees
+
+        return VStack(spacing: 6) {
+            HStack {
+                Spacer()
+                orientationTogglePill
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+
+            GeometryReader { proxy in
+                let size = min(proxy.size.width, 300)
+                let radius = size / 2
+                let maxPlotRadius = radius - 18
+                let coneDiameter = size * 0.62
+                let entries = plotEntries
+                let evaluatedPeers = entries.evaluated
+                let ringOnlyEntries = entries.ringOnly
+
+                ZStack {
+                    // Concentric distance rings (5m, 12m, 25m)
+                    ForEach([0.33, 0.66, 1.0], id: \.self) { fraction in
+                        Circle()
+                            .stroke(LUColor.accent.opacity(fraction == 1.0 ? 0.55 : 0.32), lineWidth: 1)
+                            .frame(width: size * fraction, height: size * fraction)
+                    }
+
+                    // Crosshair axes rotated by device compass heading in Heading-up mode (fixed North in North-up mode)
+                    ZStack {
+                        Rectangle()
+                            .fill(LUColor.accent.opacity(0.16))
+                            .frame(width: 1, height: size)
+                        Rectangle()
+                            .fill(LUColor.accent.opacity(0.16))
+                            .frame(width: size, height: 1)
+
+                        Text("N")
+                            .font(.caption2.bold())
+                            .foregroundStyle(LUColor.accent)
+                            .offset(y: -radius + 10)
+                        Text("S")
+                            .font(.caption2.bold())
+                            .foregroundStyle(LUColor.textTertiary)
+                            .offset(y: radius - 10)
+                        Text("E")
+                            .font(.caption2.bold())
+                            .foregroundStyle(LUColor.textTertiary)
+                            .offset(x: radius - 10)
+                        Text("W")
+                            .font(.caption2.bold())
+                            .foregroundStyle(LUColor.textTertiary)
+                            .offset(x: -radius + 10)
+                    }
+                    .rotationEffect(.degrees(compassRotation))
+
+                    // Ring distance labels
+                    Text("5m")
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(LUColor.textTertiary)
+                        .offset(x: 16, y: -radius * 0.33)
+                    Text("12m")
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(LUColor.textTertiary)
+                        .offset(x: 18, y: -radius * 0.66)
+                    Text("25m")
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(LUColor.textTertiary)
+                        .offset(x: 18, y: -radius + 22)
+
+                    // Find-My-style heading cone on "Me" dot (width reflects compass accuracy)
+                    HeadingConeShape(spreadDegrees: appState.headingConeSpreadDegrees)
+                        .fill(
+                            RadialGradient(
+                                colors: [LUColor.accent.opacity(0.45), LUColor.accent.opacity(0.0)],
+                                center: .center,
+                                startRadius: 4,
+                                endRadius: coneDiameter / 2
+                            )
+                        )
+                        .frame(width: coneDiameter, height: coneDiameter)
+                        .rotationEffect(.degrees(coneRotation))
+                        .animation(.easeOut(duration: 0.2), value: appState.headingConeSpreadDegrees)
+                        .allowsHitTesting(false)
+
+                    // Center dot (me)
+                    Circle()
+                        .fill(LUColor.accent)
+                        .frame(width: 12, height: 12)
+                        .overlay(Circle().stroke(LUColor.background, lineWidth: 2))
+                        .shadow(color: LUColor.accent.opacity(0.8), radius: 6)
+
+                    // 1. Dashed distance rings behind all dots (for .distanceRingOnly peers)
+                    ForEach(ringOnlyEntries, id: \.peer.id) { entry in
+                        let ringR = RadarDirectionMath.ringRadius(
+                            distanceMeters: entry.distanceMeters,
+                            maxDistance: maxRadarDistance,
+                            maxRadius: maxPlotRadius
+                        )
+                        Circle()
+                            .stroke(
+                                LUColor.violet.opacity(0.55),
+                                style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
+                            )
+                            .frame(width: ringR * 2, height: ringR * 2)
+                            .allowsHitTesting(false)
+                    }
+
+                    // 2. Ring-only dots at deterministic, evenly spread slots (no invented bearing, not compass-rotated)
+                    ForEach(Array(ringOnlyEntries.enumerated()), id: \.element.peer.id) { slotIndex, entry in
+                        let peer = entry.peer
+                        let label = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
+                        let point = RadarDirectionMath.unknownDirectionSlotPoint(
+                            slotIndex: slotIndex,
+                            totalCount: ringOnlyEntries.count,
+                            distanceMeters: entry.distanceMeters,
+                            maxDistance: maxRadarDistance,
+                            maxRadius: maxPlotRadius
+                        )
+                        ringOnlyPeerBlip(peer: peer, label: label, isPaired: true)
+                            .offset(x: point.x, y: point.y)
+                    }
+
+                    // 3. Reliable-bearing blips (UWB or reliable GPS)
+                    ForEach(evaluatedPeers, id: \.peer.id) { entry in
+                        let peer = entry.peer
+                        let plot = entry.plot
+                        if case .reliableBearing = plot,
+                           let point = RadarDirectionMath.radarPoint(
+                               for: plot,
+                               orientationMode: orientationMode,
+                               deviceHeadingDegrees: appState.headingDegrees,
+                               maxDistance: maxRadarDistance,
+                               maxRadius: maxPlotRadius
+                           ) {
+                            let label = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
+                            reliablePeerBlip(peer: peer, label: label, isPaired: true)
+                                .offset(x: point.x, y: point.y)
+                        }
+                    }
+                }
+                .frame(width: size, height: size)
+                .frame(maxWidth: .infinity)
+            }
+            .frame(height: 300)
+
+            if plotEntries.hasRingOnly {
+                HStack(spacing: 6) {
+                    Image(systemName: "circle.dashed")
+                        .font(.caption2)
+                        .foregroundStyle(LUColor.textSecondary)
+                    Text(ReleaseWording.directionUnknownHint)
+                        .font(.caption2)
+                        .foregroundStyle(LUColor.textSecondary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            }
+        }
+        .padding(.bottom, 6)
         .background(LUColor.background, in: RoundedRectangle(cornerRadius: LURadius.card, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: LURadius.card, style: .continuous)
@@ -206,12 +353,16 @@ struct RadarView: View {
         )
     }
 
-    // MARK: - Discovered Peer List
+    // MARK: - Friends nearby (30f6662a: never "peer"; RADAR-4: no unpaired "Phones nearby" list)
+
+    private var friendsNearby: [RadarPeer] {
+        RadarPlotEntries.friends(appState.discoveredPeers, isPaired: { appState.isPaired($0) })
+    }
 
     private var peerListSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                LUHeading(lead: "", highlight: "Nearby", trail: "Peers (\(appState.discoveredPeers.count))")
+                LUHeading(lead: "", highlight: "Friends", trail: "nearby (\(friendsNearby.count))")
                 Spacer()
                 Text("\(Int(appState.headingDegrees.rounded()))° \(cardinalDirection(for: appState.headingDegrees))")
                     .font(.caption.monospacedDigit())
@@ -223,11 +374,11 @@ struct RadarView: View {
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.title2)
                         .foregroundStyle(LUColor.accent)
-                    Text("Scanning for LinkUp devices over Bluetooth…")
+                    Text("Looking for LinkUp phones nearby…")
                         .font(.subheadline)
                         .foregroundStyle(LUColor.textSecondary)
                         .multilineTextAlignment(.center)
-                    Text("Keep the app in the foreground. Works with Airplane Mode ON and Bluetooth ON.")
+                    Text("Keep LinkUp open. Works without signal, even in Airplane Mode with Bluetooth on.")
                         .font(.caption)
                         .foregroundStyle(LUColor.textTertiary)
                         .multilineTextAlignment(.center)
@@ -236,17 +387,25 @@ struct RadarView: View {
                 .padding(.vertical, LUSpacing.s)
                 .glassCard()
             } else {
-                ForEach(appState.discoveredPeers) { peer in
-                    peerRow(peer)
+                if friendsNearby.isEmpty {
+                    Text("None of your friends are nearby right now.")
+                        .font(.subheadline)
+                        .foregroundStyle(LUColor.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .glassCard(padding: 14)
+                } else {
+                    ForEach(friendsNearby) { peer in
+                        peerRow(peer)
+                    }
                 }
+
             }
         }
     }
 
     private func peerRow(_ peer: RadarPeer) -> some View {
         let isPaired = appState.isPaired(peer.userId)
-        let shortId = Data(peer.userId.prefix(4)).hexString
-        let label = peer.displayName.isEmpty ? shortId : peer.displayName
+        let label = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
         let trace = appState.peerHopTraces[peer.userId] ?? []
 
         return HStack(spacing: 12) {
@@ -260,153 +419,183 @@ struct RadarView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(LUColor.textPrimary)
                     if isPaired {
-                        Text("Paired")
+                        Text("Friend")
                             .luChip(tint: LUColor.violet, fill: LUColor.violetSoft)
                     }
                 }
 
-                if trace.isEmpty {
-                    Label("Direct BLE · \(shortId)", systemImage: "arrow.left.arrow.right")
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(LUColor.textSecondary)
-                } else {
-                    Label(
-                        appState.formatHopTrace(srcId: peer.userId, hopTrace: trace),
-                        systemImage: "point.topleft.down.curvedto.point.bottomright.up"
-                    )
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(LUColor.accent)
-                }
+                Label(
+                    ReleaseWording.relayPath(relays: trace.count),
+                    systemImage: trace.isEmpty ? "arrow.left.arrow.right" : "point.topleft.down.curvedto.point.bottomright.up"
+                )
+                .font(.caption2)
+                .foregroundStyle(LUColor.textSecondary)
             }
 
             Spacer()
 
             VStack(alignment: .trailing, spacing: 2) {
-                Text(String(format: "%.1f m", peer.estimatedMeters))
-                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                // CAL-2 band: "Very close · About 1 m" / "Nearby" / "Far" / "Not nearby" (meters only inside Very close).
+                Text(peer.proximityText)
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(LUColor.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                #if DEBUG
+                // Raw radio value: Developer detail, absent from release builds.
                 Text("\(peer.rawRSSI) dBm")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(LUColor.textSecondary)
+                    .foregroundStyle(LUColor.textTertiary)
+                #endif
             }
         }
         .glassCard(padding: 14)
+        .accessibilityElement(children: .combine)
     }
 
-    // MARK: - Helpers
+    // MARK: - Radar Blips & Helpers
 
-    private func radarOffset(for peer: RadarPeer, maxRadius: CGFloat) -> CGPoint {
-        let clamped = min(max(peer.estimatedMeters, 0.5), maxRadarDistance)
-        let normalized = CGFloat(clamped / maxRadarDistance)
-        let r = max(22, normalized * maxRadius)
+    private func openChatIfPaired(_ peer: RadarPeer) {
+        guard appState.isPaired(peer.userId) else { return }
+        appState.pendingOpenChatFriendId = peer.userId
+        appState.selectedTab = .conversations
+    }
 
-        // Deterministic base bearing from userId, adjusted by live compass heading
-        let hashByte = peer.userId.first ?? 0
-        let baseDegrees = Double(hashByte) / 255.0 * 360.0
-        let relativeRadians = (baseDegrees - appState.headingDegrees) * .pi / 180.0
-        return CGPoint(
-            x: r * CGFloat(sin(relativeRadians)),
-            y: -r * CGFloat(cos(relativeRadians))
-        )
+    @ViewBuilder
+    private func reliablePeerBlip(peer: RadarPeer, label: String, isPaired: Bool) -> some View {
+        let content = VStack(spacing: 2) {
+            // REDESIGN-2: paired friends (people) are violet on the green radar.
+            Circle()
+                .fill(isPaired ? LUColor.violet : LUColor.textSecondary)
+                .frame(width: 11, height: 11)
+                .overlay(Circle().stroke(LUColor.background, lineWidth: 1.5))
+                // REDESIGN-3: one glow per screen (the green centre dot), so friend blips get none.
+            Text(label)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(LUColor.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(LUColor.surface1.opacity(0.9), in: Capsule())
+        }
+
+        if isPaired {
+            Button {
+                openChatIfPaired(peer)
+            } label: {
+                content
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .accessibilityHint("Open chat")
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private func ringOnlyPeerBlip(peer: RadarPeer, label: String, isPaired: Bool) -> some View {
+        let tint = isPaired ? LUColor.violet : LUColor.textSecondary
+        let content = VStack(spacing: 2) {
+            ZStack {
+                Circle()
+                    .fill(LUColor.background)
+                    .frame(width: 16, height: 16)
+                Circle()
+                    .stroke(tint, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                    .frame(width: 16, height: 16)
+                Text("?")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(tint)
+            }
+            Text(label)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(LUColor.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(LUColor.surface1.opacity(0.9), in: Capsule())
+        }
+
+        if isPaired {
+            Button {
+                openChatIfPaired(peer)
+            } label: {
+                content
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(label), direction unknown")
+            .accessibilityHint("Open chat")
+        } else {
+            content
+        }
     }
 
     private func cardinalDirection(for degrees: Double) -> String {
         let directions = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
-        let normalized = (degrees.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
+        let normalized = RadarDirectionMath.normalizeDegrees(degrees)
         let idx = Int((normalized + 22.5) / 45.0) % 8
         return directions[idx]
     }
 }
 
-// MARK: - Offline LOG-v1 Export & Clear Sheet
+/// Find-My-style wedge radiating straight up from the center; caller rotates for North-up mode.
+/// RADAR-4 (123f37f3, human lead 2026-12-12: "I only want to see my friends' location"): what the radar
+/// plots. Unpaired LinkUp phones never reach the dots, the dashed rings, the RADAR-1b slots or the "?" hint.
+struct RadarPlotEntries {
+    let evaluated: [(peer: RadarPeer, plot: RadarFriendPlot)]
+    /// Ring-only friends in slot order (name, then user_id), so slots are spread over friends only.
+    let ringOnly: [(peer: RadarPeer, distanceMeters: Double)]
 
-private struct EventLogSheet: View {
-    @EnvironmentObject private var appState: AppState
-    @Environment(\.dismiss) private var dismiss
-    @State private var clearedNotice = false
-    @State private var confirmingDeleteAllConversations = false
-    @State private var deletedConversationsNotice: String?
+    var hasRingOnly: Bool { !ringOnly.isEmpty }
 
-    private var formattedSize: String {
-        ByteCountFormatter.string(fromByteCount: Int64(appState.logByteCount), countStyle: .file)
+    static func friends(_ peers: [RadarPeer], isPaired: (Data) -> Bool) -> [RadarPeer] {
+        peers.filter { isPaired($0.userId) }
     }
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Gate 2 Event Log (LOG-v1)") {
-                    LabeledContent("Device ID", value: appState.eventLogger.deviceIdHex)
-                        .font(.caption.monospaced())
-                    LabeledContent("Events", value: "\(appState.logEventCount)")
-                    LabeledContent("File Size", value: "\(formattedSize) / 5 MB ring")
-                }
-
-                Section {
-                    ShareLink(item: appState.logFileURL) {
-                        Label("Export log (.jsonl)", systemImage: "square.and.arrow.up")
-                            .frame(maxWidth: .infinity)
-                            .fontWeight(.semibold)
-                    }
-                    .pillButton(primary: true)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-
-                    Button(role: .destructive) {
-                        appState.clearEventLog()
-                        clearedNotice = true
-                    } label: {
-                        Label("Clear log", systemImage: "trash")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .tint(LUColor.alert)
-
-                    if clearedNotice {
-                        Label("Event log cleared.", systemImage: "checkmark.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(LUColor.accent)
-                    }
-                } footer: {
-                    Text("100% offline export via Files, AirDrop, or USB. No network upload.")
-                }
-
-                Section {
-                    Button(role: .destructive) {
-                        confirmingDeleteAllConversations = true
-                    } label: {
-                        Label("Delete all conversations", systemImage: "trash")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .disabled(appState.messages.isEmpty)
-
-                    if let deletedConversationsNotice {
-                        Label(deletedConversationsNotice, systemImage: "checkmark.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(LUColor.accent)
-                    }
-                } header: {
-                    Text("Conversations")
-                } footer: {
-                    Text("Deletes local message history only. Paired friends stay saved.")
-                }
+    static func make(
+        peers: [RadarPeer],
+        isPaired: (Data) -> Bool,
+        plot: (RadarPeer) -> RadarFriendPlot
+    ) -> RadarPlotEntries {
+        let evaluated = friends(peers, isPaired: isPaired).map { (peer: $0, plot: plot($0)) }
+        let ringOnly = evaluated
+            .compactMap { entry -> (peer: RadarPeer, distanceMeters: Double)? in
+                guard case let .distanceRingOnly(distanceMeters) = entry.plot else { return nil }
+                return (peer: entry.peer, distanceMeters: distanceMeters)
             }
-            .alert("Delete all conversations?", isPresented: $confirmingDeleteAllConversations) {
-                Button("Delete all", role: .destructive) {
-                    let removed = appState.deleteAllConversations()
-                    deletedConversationsNotice = "Deleted all local conversations (\(removed) msgs)."
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This deletes all message histories on this phone only. Paired friends stay saved.")
+            .sorted { lhs, rhs in
+                let lhsName = lhs.peer.displayName.lowercased()
+                let rhsName = rhs.peer.displayName.lowercased()
+                if lhsName != rhsName { return lhsName < rhsName }
+                return lhs.peer.userId.hexString < rhs.peer.userId.hexString
             }
-            .navigationTitle("Event Log")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
-            .onAppear {
-                appState.refreshLogStats()
-            }
-        }
+        return RadarPlotEntries(evaluated: evaluated, ringOnly: ringOnly)
+    }
+}
+
+private struct HeadingConeShape: Shape {
+    var spreadDegrees: Double
+
+    var animatableData: Double {
+        get { spreadDegrees }
+        set { spreadDegrees = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = min(rect.width, rect.height) / 2
+        let halfSpread = max(10, min(170, spreadDegrees)) / 2
+        var path = Path()
+        path.move(to: center)
+        path.addArc(
+            center: center,
+            radius: radius,
+            startAngle: .degrees(-90 - halfSpread),
+            endAngle: .degrees(-90 + halfSpread),
+            clockwise: false
+        )
+        path.closeSubpath()
+        return path
     }
 }

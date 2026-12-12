@@ -1,25 +1,37 @@
 package org.linkup.app
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.NotificationManager
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.PowerManager
+import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import android.view.Gravity
@@ -27,6 +39,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -37,27 +51,48 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.linkup.app.ble.BlePermissions
+import org.linkup.app.ble.BluetoothEnableRoute
+import org.linkup.app.ble.BluetoothStatePolicy
 import org.linkup.app.ble.LinkUpBleService
-import org.linkup.app.ble.LinkUpLogFileProvider
 import org.linkup.app.ble.LinkUpUiListener
+import org.linkup.app.ble.FirstRunSequencer
+import org.linkup.app.ble.FirstRunStep
+import org.linkup.app.ble.LocalIdentityStore
 import org.linkup.app.ble.MessageDeliveryStatus
 import org.linkup.app.ble.MessageStatusMachine
+import org.linkup.app.ble.NotificationPolicy
 import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.ble.StageCardState
+import org.linkup.app.debug.DeveloperTools
 import org.linkup.app.map.FestivalMapView
 import org.linkup.app.map.MapPalette
+import org.linkup.app.map.MapV1Feature
+import org.linkup.app.map.MeetMapPreviewView
+import org.linkup.app.map.MeetMapClickBinder
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.PairingPromptState
+import org.linkup.app.protocol.ReportCategory
+import org.linkup.app.protocol.ReportSnapshot
+import org.linkup.app.protocol.ReportStatus
+import org.linkup.app.protocol.UsernameValidationResult
+import org.linkup.app.protocol.UsernameValidator
+import org.linkup.app.signal.CompassAccuracy
+import org.linkup.app.signal.FusedCrowdLevel
 import org.linkup.app.ui.AnnouncementsNavController
 import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.ConversationNavController
 import org.linkup.app.ui.ConversationPreviewFormatter
 import org.linkup.app.ui.DestructiveConfirmDialog
+import org.linkup.app.ui.MeetLinkCodec
+import org.linkup.app.ui.ParsedMeetLink
 import org.linkup.app.ui.PoiMeetingDraftController
 import org.linkup.app.ui.PoiMeetingStrings
+import org.linkup.app.ui.PoiMeetingTarget
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
 import org.linkup.app.ui.RadarCanvasView
+import org.linkup.app.ui.ReleaseWording
+import org.linkup.app.ui.theme.CrowdScale
 import org.linkup.app.ui.theme.LinkUpTheme
 import kotlin.math.roundToInt
 
@@ -75,6 +110,10 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var stagesMapMode = false
     private var currentHeadingDeg = 0.0
     private var notificationsAskedOnce = false
+    private var notifExplainerShowing = false
+    private var usernameOnboardingShowing = false
+    private var reportConfirmDialogShowing = false
+    private var bluetoothRequestedThisSession = false
     private var lastQrUriRendered: String? = null
     private var lastQrStatus: String = ""
     private var lastQrStatusIsError: Boolean = false
@@ -96,6 +135,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private val secondary get() = LinkUpTheme.textSecondary
     private val accent get() = LinkUpTheme.accent
     private val green get() = LinkUpTheme.accent
+    private val violet get() = LinkUpTheme.violet
+    private val violetSoft get() = LinkUpTheme.violetSoft
     private val yellow get() = Color.parseColor("#FFD60A")
     private val orange get() = Color.parseColor("#FF9F0A")
     private val red get() = LinkUpTheme.alert
@@ -135,20 +176,35 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     // Tab 0: Radar
     private lateinit var bleStatusPill: TextView
+    private lateinit var radarBluetoothOffBanner: LinearLayout
     private lateinit var nearbyHllPill: TextView
+    private lateinit var crowdLevelChipView: TextView
     private lateinit var meNameView: TextView
     private lateinit var meIdView: TextView
+    private lateinit var radarHeadingToggle: TextView
     private lateinit var radarCanvas: RadarCanvasView
+    private var currentHeadingAccuracy: Int = CompassAccuracy.MEDIUM
+    private var radarHeadingUp: Boolean = true
     private lateinit var nearbyHeaderTitle: TextView
     private lateinit var nearbyHeadingLabel: TextView
     private lateinit var radarPeersContainer: LinearLayout
 
     // Tab 1: Conversations
+    private lateinit var notificationsOffBanner: LinearLayout
+    private lateinit var messagesBluetoothOffBanner: LinearLayout
     private lateinit var pairedFriendsCard: LinearLayout
     private lateinit var messagesEmptyCard: LinearLayout
+    private lateinit var noConversationsCard: LinearLayout
+    private lateinit var friendsSectionLabel: TextView
+    private lateinit var friendsWithoutMsgsCard: LinearLayout
     private val conversationNav = ConversationNavController()
 
     // Dedicated full-page conversation screen (P1 2a70c643 — never a modal/popup)
+    private lateinit var usernameOnboardingView: LinearLayout
+    private lateinit var onboardingNameInput: EditText
+    private lateinit var onboardingErrorView: TextView
+    private lateinit var onboardingByteCounterView: TextView
+    private lateinit var onboardingContinueBtn: Button
     private lateinit var topHeaderView: LinearLayout
     private lateinit var bottomNavWrapper: LinearLayout
     private lateinit var conversationPageView: LinearLayout
@@ -157,6 +213,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var conversationSubtitleView: TextView
     private lateinit var conversationThreadScroll: ScrollView
     private lateinit var conversationThreadBox: LinearLayout
+    private lateinit var chatBluetoothOffBanner: LinearLayout
     private lateinit var conversationInput: EditText
     private lateinit var conversationSendBtn: Button
     private lateinit var conversationByteCounter: TextView
@@ -175,6 +232,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var mapLifecycleResumed = false
     private lateinit var stagesHllHeaderChip: TextView
     private lateinit var stageCardsContainer: LinearLayout
+    private lateinit var announcementsEntryCard: LinearLayout
+    private lateinit var announcementsIconView: TextView
     private lateinit var announcementsSubtitleView: TextView
     private lateinit var announcementsBadgeView: TextView
     private lateinit var announcementsPageView: LinearLayout
@@ -191,18 +250,22 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var pairInput: EditText
     private lateinit var qrStatusView: TextView
 
-    private lateinit var logsSheetView: LinearLayout
-    private lateinit var logDeviceIdValue: TextView
-    private lateinit var logEventsValue: TextView
-    private lateinit var logFileSizeValue: TextView
-    private lateinit var logActionFeedback: TextView
-    private lateinit var blockPeerInput: EditText
-    private lateinit var bcastTextInput: EditText
-    private lateinit var stageNameInput: EditText
-    private lateinit var stageActInput: EditText
-    private lateinit var logsView: TextView
-
     // Conversation navigation & full-page view state managed by conversationNav
+    private var activityStarted: Boolean = false
+    private var bluetoothReceiverRegistered: Boolean = false
+
+    private val bluetoothStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            runOnUiThread {
+                if (state == BluetoothAdapter.STATE_ON) {
+                    maybeResumeTransportWhenBluetoothReady()
+                }
+                renderState()
+            }
+        }
+    }
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -210,11 +273,13 @@ class MainActivity : Activity(), LinkUpUiListener {
             bleService = svc
             bound = true
             svc.addListener(this@MainActivity)
+            svc.setAppForeground(activityStarted)
             renderState()
             if (pendingOpenAnnouncements) {
                 pendingOpenAnnouncements = false
                 openAnnouncementsFromNotification()
             }
+            svc.setActiveChatPeer(conversationNav.openPeerId())
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -252,17 +317,28 @@ class MainActivity : Activity(), LinkUpUiListener {
         restoreNavigationState(savedInstanceState, intent)
         registerBackNavigation()
 
-        compassTracker = CompassSensorTracker(this) { heading ->
-            currentHeadingDeg = heading
-            runOnUiThread { updateRadarOnly() }
-        }
+        compassTracker = CompassSensorTracker(
+            context = this,
+            onHeadingChanged = { heading ->
+                currentHeadingDeg = heading
+                runOnUiThread { updateRadarOnly() }
+            },
+            onSensorAccuracyChanged = { accuracy ->
+                currentHeadingAccuracy = accuracy
+                runOnUiThread { updateRadarOnly() }
+            },
+        )
 
         val intent = Intent(this, LinkUpBleService::class.java)
         bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        advanceFirstRun()
     }
 
     override fun onStart() {
         super.onStart()
+        activityStarted = true
+        registerBluetoothStateReceiver()
+        bleService?.setAppForeground(true)
         festivalMapView?.let {
             if (!mapLifecycleStarted) {
                 it.onStart()
@@ -280,10 +356,13 @@ class MainActivity : Activity(), LinkUpUiListener {
                 mapLifecycleResumed = true
             }
         }
+        maybeResumeTransportWhenBluetoothReady()
         renderState()
+        bleService?.setActiveChatPeer(conversationNav.openPeerId())
     }
 
     override fun onPause() {
+        bleService?.setActiveChatPeer(null)
         compassTracker.stop()
         festivalMapView?.let {
             if (mapLifecycleResumed) {
@@ -295,6 +374,10 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     override fun onStop() {
+        activityStarted = false
+        unregisterBluetoothStateReceiver()
+        bleService?.setActiveChatPeer(null)
+        bleService?.setAppForeground(false)
         festivalMapView?.let {
             if (mapLifecycleStarted) {
                 it.onStop()
@@ -348,6 +431,10 @@ class MainActivity : Activity(), LinkUpUiListener {
     @Suppress("DEPRECATION")
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (usernameOnboardingShowing) {
+            finish()
+            return
+        }
         if (announcementsNav.isOpen()) {
             closeAnnouncementsPage()
             return
@@ -378,24 +465,378 @@ class MainActivity : Activity(), LinkUpUiListener {
         super.onDestroy()
     }
 
+    private fun isPostNotificationsGranted(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasPromptedNotificationsOnce(): Boolean =
+        getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_NOTIF_PROMPTED_ONCE, false)
+
+    private fun markNotificationsPromptedOnce() {
+        getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_NOTIF_PROMPTED_ONCE, true)
+            .apply()
+    }
+
+    /** LOW-8: username counts as chosen once the user picked a name (or migrated from a real saved name). */
+    private fun hasStoredUsername(): Boolean =
+        !LocalIdentityStore(this).needsUsernameOnboarding()
+
+    private fun areAppNotificationsEnabled(): Boolean =
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
+
+    /**
+     * NOTIF-1 first-run sequencer: username -> notifications card -> POST_NOTIFICATIONS -> Bluetooth.
+     * Each step starts only after the previous one finished, so prompts never overlap.
+     */
+    private fun advanceFirstRun() {
+        if (notifExplainerShowing || usernameOnboardingShowing) return
+        val step = FirstRunSequencer.nextStep(
+            hasUsername = hasStoredUsername(),
+            sdkInt = Build.VERSION.SDK_INT,
+            isNotificationPermissionGranted = isPostNotificationsGranted(),
+            notificationsAlreadyPrompted = hasPromptedNotificationsOnce(),
+            hasBluetoothPermissions = BlePermissions.hasAllBlePermissions(this),
+            bluetoothRequestedThisSession = bluetoothRequestedThisSession,
+        )
+        when (step) {
+            FirstRunStep.USERNAME -> showUsernameOnboarding()
+            FirstRunStep.NOTIFICATIONS -> showFirstLaunchNotificationExplainer()
+            FirstRunStep.BLUETOOTH -> {
+                bluetoothRequestedThisSession = true
+                startBleService()
+            }
+            FirstRunStep.DONE -> Unit
+        }
+    }
+
+    private fun showUsernameOnboarding() {
+        if (usernameOnboardingShowing) return
+        usernameOnboardingShowing = true
+        onboardingNameInput.setText("")
+        onboardingErrorView.visibility = View.GONE
+        updateUsernameOnboardingState("")
+        syncFullPageVisibility()
+        onboardingNameInput.post {
+            onboardingNameInput.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(onboardingNameInput, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun updateUsernameOnboardingState(raw: String, explicitError: String? = null) {
+        val bytes = UsernameValidator.byteCount(raw)
+        val validation = UsernameValidator.validate(raw)
+        val valid = validation is UsernameValidationResult.Valid
+        onboardingContinueBtn.isEnabled = valid
+        onboardingContinueBtn.background = LinkUpTheme.pill(
+            this,
+            if (valid) accent else withAlpha(accent, 0.35f),
+        )
+        onboardingContinueBtn.setTextColor(if (valid) LinkUpTheme.onAccent else withAlpha(textColor, 0.55f))
+
+        if (DeveloperTools.IS_AVAILABLE) {
+            onboardingByteCounterView.text = "$bytes/${UsernameValidator.MAX_BYTES} B"
+            onboardingByteCounterView.setTextColor(if (bytes > UsernameValidator.MAX_BYTES) red else secondary)
+            onboardingByteCounterView.visibility = View.VISIBLE
+        } else {
+            onboardingByteCounterView.visibility = View.GONE
+        }
+
+        val message = when {
+            explicitError != null -> explicitError
+            bytes > UsernameValidator.MAX_BYTES && validation is UsernameValidationResult.Valid ->
+                ReleaseWording.shorterNamePreview(validation.value)
+            else -> null
+        }
+        if (message != null) {
+            onboardingErrorView.text = message
+            onboardingErrorView.visibility = View.VISIBLE
+        } else {
+            onboardingErrorView.visibility = View.GONE
+        }
+    }
+
+    private fun submitUsernameOnboarding() {
+        val raw = onboardingNameInput.text.toString()
+        val result = bleService?.completeUsernameOnboarding(raw)
+            ?: LocalIdentityStore(this).completeUsernameOnboarding(raw)
+        when (result) {
+            is UsernameValidationResult.Valid -> {
+                usernameOnboardingShowing = false
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.hideSoftInputFromWindow(onboardingNameInput.windowToken, 0)
+                syncFullPageVisibility()
+                renderState()
+                advanceFirstRun()
+            }
+            is UsernameValidationResult.Invalid -> {
+                updateUsernameOnboardingState(raw, explicitError = result.error.message)
+            }
+        }
+    }
+
+    private fun buildUsernameOnboardingPage(): LinearLayout {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(canvasColor)
+            setPadding(dp(20), dp(18), dp(20), dp(20))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+        }
+
+        page.addView(TextView(this).apply {
+            text = ReleaseWording.ONBOARDING_NAV_TITLE
+            setTextColor(secondary)
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(24) }
+        })
+
+        page.addView(TextView(this).apply {
+            text = "\u2726"
+            textSize = 42f
+            setTextColor(violet)
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(16) }
+        })
+
+        page.addView(TextView(this).apply {
+            text = ReleaseWording.ONBOARDING_HEADING
+            setTextColor(textColor)
+            textSize = 26f
+            LinkUpTheme.styleHeading(this)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(18) }
+        })
+
+        onboardingNameInput = styledEditText("Username", bgColor = surface).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_CAP_WORDS or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            maxLines = 1
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_DONE) {
+                    submitUsernameOnboarding()
+                    true
+                } else {
+                    false
+                }
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    updateUsernameOnboardingState(s?.toString().orEmpty())
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
+        }
+        page.addView(onboardingNameInput)
+
+        val metaRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(14) }
+        }
+        onboardingErrorView = TextView(this).apply {
+            setTextColor(red)
+            textSize = 12f
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        onboardingByteCounterView = TextView(this).apply {
+            setTextColor(secondary)
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+            visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
+        }
+        metaRow.addView(onboardingErrorView)
+        metaRow.addView(onboardingByteCounterView)
+        page.addView(metaRow)
+
+        page.addView(TextView(this).apply {
+            text = "\u24D8  ${ReleaseWording.ONBOARDING_HINT}"
+            setTextColor(secondary)
+            textSize = 13f
+            setLineSpacing(dp(2).toFloat(), 1f)
+        })
+
+        page.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(1, 0, 1f)
+        })
+
+        onboardingContinueBtn = pillButton(ReleaseWording.ONBOARDING_CONTINUE, primary = true) {
+            submitUsernameOnboarding()
+        }.apply {
+            isEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        page.addView(onboardingContinueBtn)
+        return page
+    }
+
+    private fun showFirstLaunchNotificationExplainer() {
+        if (notifExplainerShowing) return
+        notifExplainerShowing = true
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle("Stay in the loop")
+            .setMessage(
+                "Get notified when friends message you \u2014 even without signal.\n\n" +
+                    "Works while the app is closed as long as Bluetooth is active (not after Force stop)."
+            )
+            .setCancelable(false)
+            .setPositiveButton("Allow notifications") { _, _ ->
+                notifExplainerShowing = false
+                markNotificationsPromptedOnce()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF_PERM)
+                } else {
+                    advanceFirstRun()
+                }
+            }
+            .setNegativeButton("Not now") { _, _ ->
+                notifExplainerShowing = false
+                markNotificationsPromptedOnce()
+                renderState()
+                advanceFirstRun()
+            }
+            .show()
+    }
+
+    private fun openAppNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        runCatching { startActivity(intent) }
+    }
+
+    private fun openAppDetailsSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null),
+        )
+        runCatching { startActivity(intent) }
+    }
+
+    private fun isBluetoothAdapterEnabled(): Boolean {
+        val mgr = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        return mgr?.adapter?.isEnabled == true
+    }
+
+    private fun hasBluetoothConnectPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    private fun registerBluetoothStateReceiver() {
+        if (bluetoothReceiverRegistered) return
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(bluetoothStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(bluetoothStateReceiver, filter)
+        }
+        bluetoothReceiverRegistered = true
+    }
+
+    private fun unregisterBluetoothStateReceiver() {
+        if (!bluetoothReceiverRegistered) return
+        runCatching { unregisterReceiver(bluetoothStateReceiver) }
+        bluetoothReceiverRegistered = false
+    }
+
+    private fun maybeResumeTransportWhenBluetoothReady() {
+        val svc = bleService ?: return
+        if (BluetoothStatePolicy.shouldAutoStartTransportOnResume(
+                hasUsername = hasStoredUsername(),
+                hasBlePermissions = BlePermissions.hasAllBlePermissions(this),
+                isBluetoothEnabled = isBluetoothAdapterEnabled(),
+                isTransportRunning = svc.isTransportRunning,
+            )
+        ) {
+            startForegroundService(Intent(this, LinkUpBleService::class.java))
+            svc.startBleTransport()
+        }
+    }
+
+    private fun openBluetoothEnableFlow() {
+        val route = BluetoothStatePolicy.enableRoute(
+            sdkInt = Build.VERSION.SDK_INT,
+            hasBluetoothConnectPermission = hasBluetoothConnectPermission(),
+        )
+        if (route == BluetoothEnableRoute.SYSTEM_ENABLE_PROMPT) {
+            val launched = runCatching {
+                startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            }.isSuccess
+            if (launched) return
+        }
+        runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+    }
+
+    private fun buildBluetoothOffBanner(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(surface, 14, withAlpha(red, 0.55f))
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        visibility = View.GONE
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(10) }
+
+        addView(TextView(this@MainActivity).apply {
+            text = "\u26A0 ${ReleaseWording.BLUETOOTH_OFF_WARNING}"
+            setTextColor(textColor)
+            textSize = 12.5f
+            setPadding(0, 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        addView(TextView(this@MainActivity).apply {
+            text = ReleaseWording.BLUETOOTH_OFF_ACTION
+            setTextColor(LinkUpTheme.onAccent)
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            background = LinkUpTheme.pill(this@MainActivity, red)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { openBluetoothEnableFlow() }
+        })
+    }
+
     private fun startBleService() {
         val missingBle = BlePermissions.missingBlePermissions(this)
         if (missingBle.isNotEmpty()) {
-            val ask = if (!notificationsAskedOnce) {
-                notificationsAskedOnce = true
-                BlePermissions.missingPermissions(this, includeOptionalNotifications = true)
+            val prefs = getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
+            val promptedBefore = prefs.getBoolean(KEY_BLE_PROMPTED_ONCE, false)
+            val permanentlyDenied = promptedBefore && missingBle.none { shouldShowRequestPermissionRationale(it) }
+            if (permanentlyDenied) {
+                openAppDetailsSettings()
             } else {
-                missingBle
+                prefs.edit().putBoolean(KEY_BLE_PROMPTED_ONCE, true).apply()
+                requestPermissions(missingBle.toTypedArray(), REQ_BLE_PERMS)
             }
-            requestPermissions(ask.toTypedArray(), REQ_BLE_PERMS)
             return
-        }
-        if (!notificationsAskedOnce) {
-            notificationsAskedOnce = true
-            val missingOpt = BlePermissions.missingPermissions(this, includeOptionalNotifications = true)
-            if (missingOpt.isNotEmpty()) {
-                requestPermissions(missingOpt.toTypedArray(), REQ_BLE_PERMS)
-            }
         }
         val intent = Intent(this, LinkUpBleService::class.java)
         startForegroundService(intent)
@@ -413,6 +854,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             val intent = Intent(this, LinkUpBleService::class.java)
             startForegroundService(intent)
             bleService?.startBleTransport()
+        } else if (requestCode == REQ_NOTIF_PERM) {
+            // Notifications step finished (granted or denied) -> continue with Bluetooth.
+            advanceFirstRun()
         } else if (requestCode == FestivalMapView.REQ_CODE_MAP_LOCATION &&
             grantResults.isNotEmpty() &&
             grantResults[0] == PackageManager.PERMISSION_GRANTED
@@ -431,9 +875,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             if (!uri.isNullOrEmpty()) {
                 val res = bleService?.importQrUri(uri) ?: "Error: Service not ready"
                 val isErr = res.startsWith("Error", ignoreCase = true)
-                lastQrStatus = res
+                val display = ReleaseWording.stripErrorPrefix(res)
+                lastQrStatus = display
                 lastQrStatusIsError = isErr
-                showInlineBanner(res, isErr)
+                showInlineBanner(display, isErr)
                 renderState()
             }
         }
@@ -483,13 +928,14 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         tabButtons.forEachIndexed { i, btn ->
             val selected = i == idx
+            val tabColor = LinkUpTheme.tabAccent(i)
             btn.isSelected = selected
             btn.background = if (selected) {
-                LinkUpTheme.pill(this, withAlpha(accent, 0.14f))
+                LinkUpTheme.pill(this, LinkUpTheme.tabPillFill(i))
             } else {
                 rounded(Color.TRANSPARENT, 22)
             }
-            val tint = if (selected) accent else secondary
+            val tint = if (selected) tabColor else secondary
             btn.setTextColor(tint)
             btn.compoundDrawables.filterNotNull().forEach { it.mutate().setTint(tint) }
         }
@@ -519,8 +965,13 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun ensureFestivalMapViewCreated() {
         if (festivalMapView != null) return
         val mv = FestivalMapView(this).apply {
+            heatmapProvider = { bleService?.heatmapSnapshot() }
             onStageTap = { stageName -> showStageCardSheet(stageName) }
-            onPoiTap = { kind, name -> showPoiSheet(kind, name) }
+            onPoiFeatureTap = { feature -> showPoiSheet(feature.kind, feature.name, feature) }
+            onPoiTap = { kind, name -> showPoiSheet(kind, name, null) }
+            onReportButtonTap = { freshFix -> showReportCategoryPicker(freshFix) }
+            onReportTap = { reportIdHex -> showReportDetailDialog(reportIdHex) }
+            onGpsFixChanged = { lat, lon -> maybePromptNearbyReport(lat, lon) }
         }
         mapHostContainer.removeAllViews()
         mapHostContainer.addView(
@@ -531,10 +982,124 @@ class MainActivity : Activity(), LinkUpUiListener {
             ),
         )
         festivalMapView = mv
+        bleService?.let { mv.setReports(it.activeMapReportsSnapshot()) }
         mv.onStart()
         mapLifecycleStarted = true
         mv.onResume()
         mapLifecycleResumed = true
+    }
+
+    private fun showReportCategoryPicker(freshFix: Pair<Double, Double>?) {
+        val svc = bleService ?: return
+        if (freshFix == null) {
+            Toast.makeText(
+                this,
+                "Need a recent GPS location inside the festival to report an issue.",
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        if (!svc.canSendMapReportNow()) {
+            Toast.makeText(this, "Try again in a few minutes.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val (lat, lon) = freshFix
+        val labels = ReportCategory.entries.map { "${it.iconGlyph}  ${it.label}" }.toTypedArray()
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle("Report an issue here")
+            .setItems(labels) { _, which ->
+                val cat = ReportCategory.entries[which]
+                when (val res = svc.sendMapReport(cat, lat, lon)) {
+                    is LinkUpBleService.MapReportSendResult.Sent -> {
+                        festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+                        showInlineBanner("Reported: ${cat.label}", isError = false)
+                    }
+                    is LinkUpBleService.MapReportSendResult.RateLimited -> {
+                        showInlineBanner(res.message, isError = true)
+                    }
+                    is LinkUpBleService.MapReportSendResult.InvalidLocation -> {
+                        showInlineBanner(res.message, isError = true)
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showReportDetailDialog(reportIdHex: String) {
+        val svc = bleService ?: return
+        val report = svc.mapReportSnapshot(reportIdHex) ?: return
+        if (report.status != ReportStatus.ACTIVE && report.status != ReportStatus.ESCALATED) {
+            festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+            return
+        }
+        val remMin = ((report.expiresAt - System.currentTimeMillis() / 1000L) / 60L).coerceAtLeast(1L)
+        val statusLine = if (report.status == ReportStatus.ESCALATED) {
+            "Confirmed (${report.countLabel()} confirmations)"
+        } else {
+            "${report.countLabel()} confirmations"
+        }
+        val isOwn = svc.isOwnMapReport(report)
+        val voted = svc.hasVotedOnMapReport(report.id)
+        val msg = buildString {
+            append(statusLine)
+            append("\nExpires in ~$remMin min")
+            if (isOwn) append("\nReported by you.")
+            else if (voted) append("\nYou already voted.")
+        }
+        val builder = AlertDialog.Builder(this, dialogTheme())
+            .setTitle("${report.category.iconGlyph} ${report.category.label}")
+            .setMessage(msg)
+        if (!isOwn && !voted) {
+            builder.setPositiveButton("Yes, still valid") { _, _ ->
+                if (svc.sendMapReportVote(report.id, yes = true)) {
+                    festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+                    Toast.makeText(this, "Confirmation sent.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            builder.setNegativeButton("No") { _, _ ->
+                if (svc.sendMapReportVote(report.id, yes = false)) {
+                    festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+                    Toast.makeText(this, "Response sent.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else {
+            builder.setPositiveButton("Close", null)
+        }
+        if (svc.hasOrganizerSigningKey()) {
+            builder.setNeutralButton("Resolved") { _, _ ->
+                if (svc.sendMapReportResolve(report.id)) {
+                    festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+                    showInlineBanner("Report marked resolved.", isError = false)
+                }
+            }
+        }
+        builder.show()
+    }
+
+    private fun maybePromptNearbyReport(lat: Double, lon: Double) {
+        if (reportConfirmDialogShowing || usernameOnboardingShowing || notifExplainerShowing) return
+        val svc = bleService ?: return
+        val report = svc.nextPromptableMapReport(lat, lon) ?: return
+        reportConfirmDialogShowing = true
+        svc.markMapReportPrompted(report)
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle("${report.category.iconGlyph} ${report.category.label}")
+            .setMessage("Is this still valid?\n\n${report.statusBadgeText()}")
+            .setPositiveButton("Yes") { _, _ ->
+                reportConfirmDialogShowing = false
+                if (svc.sendMapReportVote(report.id, yes = true)) {
+                    festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+                }
+            }
+            .setNegativeButton("No") { _, _ ->
+                reportConfirmDialogShowing = false
+                if (svc.sendMapReportVote(report.id, yes = false)) {
+                    festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+                }
+            }
+            .setOnDismissListener { reportConfirmDialogShowing = false }
+            .show()
     }
 
     private fun showStageCardSheet(stageName: String) {
@@ -564,7 +1129,11 @@ class MainActivity : Activity(), LinkUpUiListener {
         var sheetDialog: AlertDialog? = null
         wrapper.addView(pillButton(PoiMeetingStrings.ACTION_MEET_HERE, primary = true) {
             sheetDialog?.dismiss()
-            showPoiMeetingComposerDialog(card.stage)
+            val stageFeature = festivalMapView?.findStageFeature(card.stage)
+            val target = stageFeature?.let {
+                PoiMeetingTarget(it.id, card.stage, it.anchorLat, it.anchorLon)
+            }
+            showPoiMeetingComposerDialog(card.stage, target)
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -578,7 +1147,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             .show()
     }
 
-    private fun showPoiSheet(kind: String, name: String?) {
+    private fun showPoiSheet(kind: String, name: String?, feature: MapV1Feature? = null) {
         val displayTitle = name?.takeIf { it.isNotBlank() } ?: MapPalette.humanKindLabel(kind)
         val kindColor = Color.parseColor(MapPalette.hexForKind(kind, night))
         val wrapper = LinearLayout(this).apply {
@@ -630,7 +1199,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         var poiDialog: AlertDialog? = null
         wrapper.addView(pillButton(PoiMeetingStrings.ACTION_MEET_HERE, primary = true) {
             poiDialog?.dismiss()
-            showPoiMeetingComposerDialog(displayTitle)
+            val target = feature?.let {
+                PoiMeetingTarget(it.id, displayTitle, it.anchorLat, it.anchorLon)
+            }
+            showPoiMeetingComposerDialog(displayTitle, target)
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -650,10 +1222,10 @@ class MainActivity : Activity(), LinkUpUiListener {
      * Uses existing paired friends and existing LinkUpBleService.sendMessage — zero GPS,
      * zero backend, zero wire changes, explicit recipient & confirmation gate.
      */
-    private fun showPoiMeetingComposerDialog(poiName: String) {
+    private fun showPoiMeetingComposerDialog(poiName: String, target: PoiMeetingTarget? = null) {
         val svc = bleService
         val friends = svc?.getSortedPairedFriends().orEmpty()
-        val controller = PoiMeetingDraftController(poiName)
+        val controller = PoiMeetingDraftController(poiName, target)
 
         val scroll = ScrollView(this)
         val body = LinearLayout(this).apply {
@@ -815,7 +1387,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun updateRadarOnly() {
         val svc = bleService ?: return
         val pairedLive = svc.peerRegistry.snapshots().filter { it.isPaired }
-        radarCanvas.updateRadar(currentHeadingDeg, pairedLive)
+        radarCanvas.updateRadar(currentHeadingDeg, pairedLive, currentHeadingAccuracy, radarHeadingUp)
         val degInt = currentHeadingDeg.roundToInt()
         val card = cardinalDirection(currentHeadingDeg)
         compassChipView.text = "\u27A4 $card"
@@ -826,52 +1398,95 @@ class MainActivity : Activity(), LinkUpUiListener {
         val svc = bleService ?: return
         val running = svc.isTransportRunning
 
-        // Radar top status pills (single row matching iOS radar.png)
-        if (running) {
-            bleStatusPill.text = "\u2708 Airplane-Mode BLE Active"
-            bleStatusPill.setTextColor(green)
-            bleStatusPill.background = rounded(withAlpha(green, 0.16f), 20)
+        // Radar top status pills (single row matching iOS radar.png) + 8c81b5d5 BT-off warning
+        val hasBlePerms = BlePermissions.hasAllBlePermissions(this)
+        val btEnabled = isBluetoothAdapterEnabled()
+        val pillState = ReleaseWording.radarStatusState(running, hasBlePerms, btEnabled)
+        bleStatusPill.text = ReleaseWording.radarStatusText(running, hasBlePerms, btEnabled)
+        when (pillState) {
+            ReleaseWording.RadarPillState.ACTIVE -> {
+                bleStatusPill.setTextColor(green)
+                bleStatusPill.background = rounded(withAlpha(green, 0.16f), 20)
+            }
+            ReleaseWording.RadarPillState.BLUETOOTH_OFF -> {
+                bleStatusPill.setTextColor(red)
+                bleStatusPill.background = rounded(LinkUpTheme.alertSoft, 20)
+            }
+            else -> {
+                bleStatusPill.setTextColor(orange)
+                bleStatusPill.background = rounded(withAlpha(orange, 0.16f), 20)
+            }
+        }
+        val showBtOff = ReleaseWording.shouldShowBluetoothOffWarning(hasBlePerms, btEnabled)
+        val btBannerVis = if (showBtOff) View.VISIBLE else View.GONE
+        radarBluetoothOffBanner.visibility = btBannerVis
+        messagesBluetoothOffBanner.visibility = btBannerVis
+        chatBluetoothOffBanner.visibility = btBannerVis
+
+        val peopleCrowd = svc.crowdPeopleEstimate()
+        nearbyHllPill.text = peopleCrowd.displayText
+        stagesHllHeaderChip.text = peopleCrowd.displayText
+
+        val fusedCrowd = svc.fusedCrowdLevel()
+        if (fusedCrowd != null) {
+            val chipColor = when (fusedCrowd.level) {
+                0, 1 -> green
+                2 -> yellow
+                3 -> orange
+                else -> red
+            }
+            val levelWord = ReleaseWording.crowdLevelWord(fusedCrowd.level)
+            val place = svc.crowdStageName()?.let { "at $it" } ?: "near you"
+            val srcSuffix = if (fusedCrowd.source == FusedCrowdLevel.Source.ORGANIZER) " \u00B7 from organizers" else ""
+            crowdLevelChipView.text = "$levelWord $place$srcSuffix"
+            crowdLevelChipView.setTextColor(chipColor)
+            crowdLevelChipView.background = rounded(withAlpha(chipColor, 0.16f), 16)
+            crowdLevelChipView.visibility = View.VISIBLE
         } else {
-            bleStatusPill.text = "\u26A0 BLE Paused \u00B7 Tap to Start"
-            bleStatusPill.setTextColor(orange)
-            bleStatusPill.background = rounded(withAlpha(orange, 0.16f), 20)
+            crowdLevelChipView.visibility = View.GONE
         }
 
-        val totalCrowd = svc.crowdTotalEstimate()
-        nearbyHllPill.text = "~${totalCrowd.estimatedCount} nearby"
-        stagesHllHeaderChip.text = "Passive HLL: ~${totalCrowd.estimatedCount}"
-
         val ownName = svc.identityStore.getDisplayName()
-        meNameView.text = "Me: $ownName"
-        meIdView.text = "ID ${svc.ownUserId.shortHex()}"
+        val meSpan = SpannableString("Me: $ownName").apply {
+            setSpan(ForegroundColorSpan(violet), 4, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        meNameView.text = meSpan
+        val debugId = DeveloperTools.formatDebugOwnId(svc.ownUserId)
+        if (debugId != null) {
+            meIdView.text = debugId
+            meIdView.visibility = View.VISIBLE
+        } else {
+            meIdView.visibility = View.GONE
+        }
 
         val allPeers = svc.peerRegistry.snapshots()
         val pairedLive = allPeers.filter { it.isPaired }
 
-        // Tab 0: Radar
-        radarCanvas.updateRadar(currentHeadingDeg, pairedLive)
+        // Tab 0: Radar (RADAR-4: only paired friends; unpaired LinkUp phones are not shown here).
+        radarCanvas.updateRadar(currentHeadingDeg, pairedLive, currentHeadingAccuracy, radarHeadingUp)
         val degInt = currentHeadingDeg.roundToInt()
         val card = cardinalDirection(currentHeadingDeg)
         compassChipView.text = "\u27A4 $card"
         nearbyHeadingLabel.text = "$degInt\u00B0 $card"
-        nearbyHeaderTitle.text = "Nearby Peers (${allPeers.size})"
-        renderRadarPeers(allPeers)
+        nearbyHeaderTitle.text = ReleaseWording.friendsNearbyHeader(pairedLive.size)
+        renderRadarPeers(pairedLive, emptyList())
 
         // Tab 1: Messages
         renderMessagesTab(svc, pairedLive)
 
-        // Tab 2: Stages & Alerts
+        // Tab 2: Stages & Alerts + LOW-6 map report markers
         renderStagesTab(svc)
+        festivalMapView?.let { mv ->
+            mv.setReports(svc.activeMapReportsSnapshot())
+            mv.setHeatmap(svc.heatmapSnapshot())
+            mv.updateReportButtonState()
+            mv.currentFreshFix()?.let { (lat, lon) -> maybePromptNearbyReport(lat, lon) }
+        }
 
-        // Modal sheets (updated silently so they open with live data)
-        val (logLines, logBytes) = svc.logV1Summary()
-        logDeviceIdValue.text = svc.ownUserId.toHex()
-        logEventsValue.text = "$logLines"
-        logFileSizeValue.text = "${logBytes / 1024} KB / 5 MB ring"
-        logsView.text = svc.getLogsSnapshot().takeLast(20).joinToString("\n")
 
         val pairUri = svc.ownPairQrUri(legacyV1 = useLegacyV1Qr)
         qrUriView.text = pairUri
+        qrUriView.visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
         if (pairUri != lastQrUriRendered) {
             lastQrUriRendered = pairUri
             runCatching { QrCodeRenderer.renderQrBitmap(pairUri, 440) }.getOrNull()?.let {
@@ -903,9 +1518,9 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
     }
 
-    private fun renderRadarPeers(peers: List<PeerSnapshot>) {
+    private fun renderRadarPeers(friends: List<PeerSnapshot>, others: List<PeerSnapshot>) {
         radarPeersContainer.removeAllViews()
-        if (peers.isEmpty()) {
+        if (friends.isEmpty() && others.isEmpty()) {
             val emptyCard = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -913,13 +1528,13 @@ class MainActivity : Activity(), LinkUpUiListener {
                 setPadding(dp(18), dp(22), dp(18), dp(22))
             }
             emptyCard.addView(TextView(this).apply {
-                text = "Scanning for LinkUp devices over Bluetooth\u2026"
+                text = "Scanning for friends over Bluetooth\u2026"
                 setTextColor(secondary)
                 textSize = 14f
                 gravity = Gravity.CENTER
             })
             emptyCard.addView(TextView(this).apply {
-                text = "Keep the app in the foreground. Works with Airplane Mode ON and Bluetooth ON."
+                text = "Keep the app open. Works with Airplane Mode on and Bluetooth on."
                 setTextColor(withAlpha(secondary, 0.75f))
                 textSize = 12f
                 gravity = Gravity.CENTER
@@ -929,7 +1544,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             return
         }
 
-        for (p in peers) {
+        fun addPeerRow(p: PeerSnapshot) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -941,7 +1556,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 ).apply { bottomMargin = dp(8) }
             }
             val dot = View(this).apply {
-                background = rounded(if (p.isPaired) green else orange, 5)
+                background = rounded(if (p.isPaired) violet else secondary, 5)
                 layoutParams = LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(10) }
             }
             val leftCol = LinearLayout(this).apply {
@@ -954,17 +1569,17 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             nameRow.addView(TextView(this).apply {
                 text = p.displayName
-                setTextColor(textColor)
+                setTextColor(if (p.isPaired) violet else textColor)
                 textSize = 15f
                 setTypeface(null, Typeface.BOLD)
             })
             if (p.isPaired) {
                 nameRow.addView(TextView(this).apply {
-                    text = "Paired"
-                    setTextColor(green)
+                    text = "Friend"
+                    setTextColor(violet)
                     textSize = 11f
                     setTypeface(null, Typeface.BOLD)
-                    background = rounded(withAlpha(green, 0.16f), 10)
+                    background = rounded(violetSoft, 10)
                     setPadding(dp(7), dp(2), dp(7), dp(2))
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -974,9 +1589,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             leftCol.addView(nameRow)
             leftCol.addView(TextView(this).apply {
-                text = "Direct BLE \u00B7 ${p.userId.shortHex()}"
+                text = DeveloperTools.formatDebugPeerMeta(p)
+                    ?: ReleaseWording.directionLabel(p.directionReliable)
                 setTextColor(secondary)
-                typeface = Typeface.MONOSPACE
+                typeface = if (DeveloperTools.IS_AVAILABLE) Typeface.MONOSPACE else Typeface.DEFAULT
                 textSize = 11f
                 setPadding(0, dp(3), 0, 0)
             })
@@ -986,16 +1602,10 @@ class MainActivity : Activity(), LinkUpUiListener {
                 gravity = Gravity.END
             }
             rightCol.addView(TextView(this).apply {
-                text = "${"%.1f".format(p.distanceM)} m"
+                text = p.proximityLabel
                 setTextColor(textColor)
                 textSize = 14f
                 setTypeface(null, Typeface.BOLD)
-            })
-            rightCol.addView(TextView(this).apply {
-                text = "${p.lastRssi} dBm"
-                setTextColor(secondary)
-                typeface = Typeface.MONOSPACE
-                textSize = 11f
             })
 
             row.addView(dot)
@@ -1003,19 +1613,53 @@ class MainActivity : Activity(), LinkUpUiListener {
             row.addView(rightCol)
             radarPeersContainer.addView(row)
         }
+
+        for (p in friends) addPeerRow(p)
+        if (others.isNotEmpty()) {
+            if (friends.isNotEmpty()) {
+                radarPeersContainer.addView(sectionLabel(ReleaseWording.phonesNearbyHeader(others.size)))
+            }
+            for (p in others) addPeerRow(p)
+        }
     }
 
     private fun renderMessagesTab(svc: LinkUpBleService, pairedLive: List<PeerSnapshot>) {
+        notificationsOffBanner.visibility = if (
+            NotificationPolicy.shouldShowNotificationsOffBanner(
+                sdkInt = Build.VERSION.SDK_INT,
+                isPermissionGranted = isPostNotificationsGranted(),
+                isMuted = svc.isNotificationsMuted(),
+                areNotificationsEnabled = areAppNotificationsEnabled(),
+            )
+        ) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
         pairedFriendsCard.removeAllViews()
-        val entries = svc.getSortedPairedFriends()
+        friendsWithoutMsgsCard.removeAllViews()
+        val partitioned = svc.getPartitionedConversations()
+        val conversations = partitioned.conversationRows
+        val friendsOnly = partitioned.friendsWithoutMessages
         val selectedPeerHex = conversationNav.snapshot().lastSelectedPeerHex
-        if (entries.isEmpty()) {
+
+        if (conversations.isEmpty() && friendsOnly.isEmpty()) {
             messagesEmptyCard.visibility = View.VISIBLE
+            noConversationsCard.visibility = View.GONE
+            pairedFriendsCard.visibility = View.GONE
+            friendsSectionLabel.visibility = View.GONE
+            friendsWithoutMsgsCard.visibility = View.GONE
+            return
+        }
+
+        messagesEmptyCard.visibility = View.GONE
+        if (conversations.isEmpty()) {
+            noConversationsCard.visibility = View.VISIBLE
             pairedFriendsCard.visibility = View.GONE
         } else {
-            messagesEmptyCard.visibility = View.GONE
+            noConversationsCard.visibility = View.GONE
             pairedFriendsCard.visibility = View.VISIBLE
-            entries.forEachIndexed { idx, friend ->
+            conversations.forEachIndexed { idx, friend ->
                 val uid = friend.userId
                 val name = friend.displayName
                 val nearby = pairedLive.firstOrNull { it.userId == uid }
@@ -1026,7 +1670,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(16), dp(14), dp(16), dp(14))
                     if (isSelected) {
-                        background = rounded(withAlpha(accent, 0.12f), 10)
+                        background = rounded(withAlpha(violet, 0.14f), 10)
                     }
                     isClickable = true
                     isFocusable = true
@@ -1037,6 +1681,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                         true
                     }
                 }
+                row.addView(friendAvatarView(name))
                 val textCol = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -1047,16 +1692,22 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
                 topRow.addView(TextView(this).apply {
                     text = name
-                    setTextColor(textColor)
+                    setTextColor(violet)
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 })
-                if (nearby != null) {
+                if (latestMsg != null && !latestMsg.isOutgoing) {
+                    topRow.addView(View(this).apply {
+                        background = rounded(violet, 4)
+                        layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginStart = dp(6) }
+                    })
+                }
+                if (nearby != null && nearby.proximity != org.linkup.app.signal.ProximityBucket.OUT_OF_RANGE) {
                     topRow.addView(TextView(this).apply {
-                        text = "${"%.1f".format(nearby.distanceM)} m"
+                        text = nearby.proximityLabel
                         setTextColor(green)
                         textSize = 11f
                         setTypeface(null, Typeface.BOLD)
@@ -1088,7 +1739,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 row.addView(chevron)
                 pairedFriendsCard.addView(row)
 
-                if (idx < entries.lastIndex) {
+                if (idx < conversations.lastIndex) {
                     pairedFriendsCard.addView(View(this).apply {
                         setBackgroundColor(dividerColor)
                         layoutParams = LinearLayout.LayoutParams(
@@ -1099,6 +1750,98 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
             }
         }
+
+        if (friendsOnly.isEmpty()) {
+            friendsSectionLabel.visibility = View.GONE
+            friendsWithoutMsgsCard.visibility = View.GONE
+        } else {
+            friendsSectionLabel.visibility = View.VISIBLE
+            friendsWithoutMsgsCard.visibility = View.VISIBLE
+            friendsOnly.forEachIndexed { idx, friend ->
+                val uid = friend.userId
+                val name = friend.displayName
+                val nearby = pairedLive.firstOrNull { it.userId == uid }
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(16), dp(14), dp(16), dp(14))
+                    isClickable = true
+                    isFocusable = true
+                    isLongClickable = true
+                    setOnClickListener { openConversationPage(uid, name) }
+                    setOnLongClickListener {
+                        showFriendOnlyRowActions(uid, name)
+                        true
+                    }
+                }
+                row.addView(friendAvatarView(name))
+                val textCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val topRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                topRow.addView(TextView(this).apply {
+                    text = name
+                    setTextColor(violet)
+                    textSize = 16f
+                    setTypeface(null, Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                if (nearby != null) {
+                    topRow.addView(TextView(this).apply {
+                        text = ReleaseWording.proximitySummary(nearby.proximity, nearby.distanceM)
+                        setTextColor(green)
+                        textSize = 11f
+                        setTypeface(null, Typeface.BOLD)
+                        background = rounded(withAlpha(green, 0.16f), 10)
+                        setPadding(dp(7), dp(2), dp(7), dp(2))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply { marginStart = dp(8) }
+                    })
+                }
+                textCol.addView(topRow)
+                textCol.addView(TextView(this).apply {
+                    text = if (DeveloperTools.IS_AVAILABLE) {
+                        "ID: ${uid.shortHex()} \u00B7 ${ReleaseWording.TAP_TO_CHAT}"
+                    } else {
+                        ReleaseWording.TAP_TO_CHAT
+                    }
+                    setTextColor(secondary)
+                    typeface = if (DeveloperTools.IS_AVAILABLE) Typeface.MONOSPACE else Typeface.DEFAULT
+                    textSize = 13f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(3), dp(8), 0)
+                })
+
+                val chevron = TextView(this).apply {
+                    text = "\u203A"
+                    setTextColor(secondary)
+                    textSize = 20f
+                }
+                row.addView(textCol)
+                row.addView(chevron)
+                friendsWithoutMsgsCard.addView(row)
+
+                if (idx < friendsOnly.lastIndex) {
+                    friendsWithoutMsgsCard.addView(View(this).apply {
+                        setBackgroundColor(dividerColor)
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            dp(1),
+                        ).apply { marginStart = dp(16) }
+                    })
+                }
+            }
+        }
+
     }
 
     private fun buildStageCardItemView(card: StageCardState, clickable: Boolean): LinearLayout {
@@ -1125,10 +1868,14 @@ class MainActivity : Activity(), LinkUpUiListener {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         card.queueMin?.let { q ->
+            val qColor = CrowdScale.colorForQueueMinutes(q)
             topRow.addView(TextView(this).apply {
-                text = "\u25F7 ${q}m queue"
-                setTextColor(if (q >= 15) orange else secondary)
-                textSize = 12f
+                text = "\u25F7 ${ReleaseWording.queueWait(q)}"
+                setTextColor(qColor)
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                background = rounded(withAlpha(qColor, 0.16f), 10)
+                setPadding(dp(8), dp(2), dp(8), dp(2))
             })
         }
         item.addView(topRow)
@@ -1156,20 +1903,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        val crowdLevel = (card.organizerCrowd ?: 0).coerceIn(0, 4)
-        val crowdBarColor = when (crowdLevel) {
-            0, 1 -> green
-            2 -> yellow
-            3 -> orange
-            else -> red
-        }
-        val crowdWord = when (crowdLevel) {
-            0 -> "Quiet"
-            1 -> "Light"
-            2 -> "Moderate"
-            3 -> "Busy"
-            else -> "Packed"
-        }
+        val crowdLevel = CrowdScale.clampedLevel(card.organizerCrowd ?: 0)
+        val crowdBarColor = CrowdScale.colorForLevel(crowdLevel)
         val meterRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1177,21 +1912,22 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         for (seg in 1..4) {
             meterRow.addView(View(this).apply {
-                val segColor = if (seg <= crowdLevel) crowdBarColor else withAlpha(secondary, 0.25f)
-                background = rounded(segColor, 2)
-                layoutParams = LinearLayout.LayoutParams(dp(10), dp(8)).apply { marginEnd = dp(4) }
+                val segColor = if (seg <= crowdLevel) crowdBarColor else LinkUpTheme.glassBorder
+                background = rounded(segColor, 4)
+                layoutParams = LinearLayout.LayoutParams(dp(18), dp(8)).apply { marginEnd = dp(4) }
             })
         }
         meterRow.addView(TextView(this).apply {
-            text = if (card.organizerCrowd != null) "Org: $crowdWord ($crowdLevel/4)" else "Org: \u2014"
-            setTextColor(secondary)
+            text = ReleaseWording.crowdLabel(card.organizerCrowd)
+            setTextColor(if (card.organizerCrowd != null) crowdBarColor else secondary)
             textSize = 11f
+            setTypeface(null, if (card.organizerCrowd != null) Typeface.BOLD else Typeface.NORMAL)
             setPadding(dp(4), 0, 0, 0)
         })
         bottomRow.addView(meterRow)
 
         bottomRow.addView(TextView(this).apply {
-            text = "~${card.localHllCount} HLL"
+            text = card.peopleEstimate.displayText
             setTextColor(accent)
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
@@ -1202,7 +1938,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         if (card.createdAt > 0) {
             item.addView(TextView(this).apply {
-                text = "\u2713 Ed25519 Verified"
+                text = ReleaseWording.OFFICIAL_STAGE_UPDATE
                 setTextColor(green)
                 textSize = 11f
                 setTypeface(null, Typeface.BOLD)
@@ -1222,9 +1958,13 @@ class MainActivity : Activity(), LinkUpUiListener {
         val announcements = svc.getAnnouncementsSnapshot()
         val unread = svc.unreadAnnouncementsCount()
         announcementsSubtitleView.text = announcements.firstOrNull()?.let { a ->
-            "${a.organizerLabel}: ${a.body}"
-        } ?: "Organizer alerts · 0 internet"
-        if (unread > 0) {
+            "${ReleaseWording.FROM_ORGANIZERS}: ${a.body}"
+        } ?: ReleaseWording.ANNOUNCEMENTS_CARD_SUBTITLE
+        val hasUnreadAnn = unread > 0
+        announcementsEntryCard.background = LinkUpTheme.announcementCard(this, hasUnread = hasUnreadAnn)
+        announcementsIconView.setTextColor(if (hasUnreadAnn) red else accent)
+        announcementsIconView.background = LinkUpTheme.pill(this, if (hasUnreadAnn) LinkUpTheme.alertSoft else LinkUpTheme.accentSoft)
+        if (hasUnreadAnn) {
             announcementsBadgeView.text = unread.toString()
             announcementsBadgeView.visibility = View.VISIBLE
         } else {
@@ -1266,18 +2006,14 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
 
         pairingSheetView = buildPairAndKeysSheet()
-        logsSheetView = buildEventLogSheet()
 
         toolbarRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        // Per-tab icon pills matching iOS toolbars (docs/ui-ref/ios/*.png):
-        // Radar = leading [Scan QR | Logs] + trailing compass; Messages = trailing [Scan QR | My QR];
-        // Stages = trailing [Scan QR | Org Key] (Org Key opens the same Pair & Keys sheet as iOS).
         radarToolPill = toolbarIconPill(
             R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
-            R.drawable.ic_tb_logs to "Logs" to { showSheet("Event Log", logsSheetView) },
+            R.drawable.ic_tb_logs to ReleaseWording.SETTINGS_TITLE to { openSettingsSheet() },
         )
         messagesToolPill = toolbarIconPill(
             R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
@@ -1285,7 +2021,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         )
         stagesToolPill = toolbarIconPill(
             R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
-            R.drawable.ic_tb_key to "Org Key" to { openPairAndKeysSheet() },
+            R.drawable.ic_tb_key to ReleaseWording.ORGANIZER_TOOLBAR_LABEL to { openPairAndKeysSheet() },
         )
 
         val spacer = View(this).apply {
@@ -1406,6 +2142,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         outer.addView(mapHostContainer)
 
+        // First-launch username onboarding (LOW-8 / a8b44212) — shown before tabs on fresh installs
+        usernameOnboardingView = buildUsernameOnboardingPage()
+        outer.addView(usernameOnboardingView)
+
         // Dedicated full-page Announcements destination (P1 574f3a66 — no AlertDialog/overlay)
         announcementsPageView = buildAnnouncementsPage()
         outer.addView(announcementsPageView)
@@ -1465,19 +2205,27 @@ class MainActivity : Activity(), LinkUpUiListener {
             setPadding(0, dp(2), 0, dp(8))
         }
         bleStatusPill = TextView(this@MainActivity).apply {
-            text = "\u2708 Airplane-Mode BLE Active"
-            setTextColor(green)
+            val initialPerms = BlePermissions.hasAllBlePermissions(this@MainActivity)
+            val initialBtOn = isBluetoothAdapterEnabled()
+            text = ReleaseWording.radarStatusText(
+                isTransportRunning = false,
+                hasBlePermissions = initialPerms,
+                isBluetoothEnabled = initialBtOn,
+            )
+            setTextColor(if (initialPerms && !initialBtOn) red else orange)
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            background = rounded(withAlpha(green, 0.16f), 20)
+            background = rounded(if (initialPerms && !initialBtOn) LinkUpTheme.alertSoft else withAlpha(orange, 0.16f), 20)
             setPadding(dp(11), dp(6), dp(11), dp(6))
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                if (bleService?.isTransportRunning == true) {
-                    bleService?.stopBleTransport()
-                } else {
-                    startBleService()
+                val hasPerms = BlePermissions.hasAllBlePermissions(this@MainActivity)
+                val btOn = isBluetoothAdapterEnabled()
+                when (ReleaseWording.radarStatusState(bleService?.isTransportRunning == true, hasPerms, btOn)) {
+                    ReleaseWording.RadarPillState.ACTIVE -> bleService?.stopBleTransport()
+                    ReleaseWording.RadarPillState.BLUETOOTH_OFF -> openBluetoothEnableFlow()
+                    else -> startBleService()
                 }
             }
         }
@@ -1485,7 +2233,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         }
         nearbyHllPill = TextView(this@MainActivity).apply {
-            text = "~0 nearby"
+            text = ReleaseWording.CROWD_UNAVAILABLE
             setTextColor(accent)
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
@@ -1496,6 +2244,25 @@ class MainActivity : Activity(), LinkUpUiListener {
         statusRow.addView(pillSpacer)
         statusRow.addView(nearbyHllPill)
         addView(statusRow)
+
+        radarBluetoothOffBanner = buildBluetoothOffBanner()
+        addView(radarBluetoothOffBanner)
+
+        // CAL-3: crowd level where you are (fresh organizer stage level wins, else local close ring).
+        crowdLevelChipView = TextView(this@MainActivity).apply {
+            text = ""
+            setTextColor(green)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            background = rounded(withAlpha(green, 0.16f), 16)
+            setPadding(dp(11), dp(5), dp(11), dp(5))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        addView(crowdLevelChipView)
 
         // Row 2: Me: <name>  |  ID <shortHex>
         val idRow = LinearLayout(this@MainActivity).apply {
@@ -1509,18 +2276,41 @@ class MainActivity : Activity(), LinkUpUiListener {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         meIdView = TextView(this@MainActivity).apply {
-            text = "ID --------"
+            text = ""
             setTextColor(secondary)
             typeface = Typeface.MONOSPACE
             textSize = 12f
+            visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
         }
         idRow.addView(meNameView)
+        radarHeadingToggle = TextView(this@MainActivity).apply {
+            text = "Heading up"
+            setTextColor(accent)
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            background = rounded(withAlpha(accent, 0.16f), 12)
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                radarHeadingUp = !radarHeadingUp
+                text = if (radarHeadingUp) "Heading up" else "North up"
+                updateRadarOnly()
+            }
+        }
+        idRow.addView(radarHeadingToggle)
         idRow.addView(meIdView)
         addView(idRow)
 
         // Radar scope card (300dp height, 20dp corner radius)
         radarCanvas = RadarCanvasView(this@MainActivity).apply {
             background = LinkUpTheme.glassCard(this@MainActivity)
+            isClickable = true
+            onPeerTap = { peer -> openConversationPage(peer.userId, peer.displayName) }
         }
         addView(radarCanvas)
 
@@ -1531,7 +2321,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             setPadding(dp(2), dp(18), dp(2), dp(10))
         }
         nearbyHeaderTitle = TextView(this@MainActivity).apply {
-            text = "Nearby Peers (0)"
+            text = ReleaseWording.friendsNearbyHeader(0)
             setTextColor(textColor)
             textSize = 17f
             setTypeface(null, Typeface.BOLD)
@@ -1556,6 +2346,44 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         addView(sectionLabel(ConversationNavController.SECTION_LABEL_RECENT_CONVERSATIONS))
 
+        notificationsOffBanner = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(surface, 14, withAlpha(red, 0.45f))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(10) }
+            setOnClickListener {
+                val svc = bleService
+                if (svc != null && svc.isNotificationsMuted()) {
+                    svc.setNotificationsMuted(false)
+                }
+                if (!isPostNotificationsGranted()) {
+                    openAppNotificationSettings()
+                }
+                renderState()
+            }
+        }
+        notificationsOffBanner.addView(TextView(this@MainActivity).apply {
+            text = "Notifications are off \u00B7 Turn on"
+            setTextColor(red)
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        notificationsOffBanner.addView(TextView(this@MainActivity).apply {
+            text = "\u203A"
+            setTextColor(red)
+            textSize = 18f
+        })
+        addView(notificationsOffBanner)
+
+        messagesBluetoothOffBanner = buildBluetoothOffBanner()
+        addView(messagesBluetoothOffBanner)
+
         // Empty state card matching iOS MessagesView
         messagesEmptyCard = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
@@ -1564,14 +2392,14 @@ class MainActivity : Activity(), LinkUpUiListener {
             setPadding(dp(20), dp(26), dp(20), dp(26))
         }
         messagesEmptyCard.addView(TextView(this@MainActivity).apply {
-            text = "No Paired Friends Yet"
+            text = ReleaseWording.EMPTY_FRIENDS_TITLE
             setTextColor(textColor)
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
         })
         messagesEmptyCard.addView(TextView(this@MainActivity).apply {
-            text = "Scan a friend's LinkUp QR code offline to start messaging over BLE relay."
+            text = ReleaseWording.EMPTY_FRIENDS_DETAIL
             setTextColor(secondary)
             textSize = 13f
             gravity = Gravity.CENTER
@@ -1591,22 +2419,60 @@ class MainActivity : Activity(), LinkUpUiListener {
         messagesEmptyCard.addView(ctaRow)
         addView(messagesEmptyCard)
 
-        // Grouped recent conversations card ordered by latest sent/received message
+        // Empty conversations card when friends exist but all conversations are empty/deleted (BUG bed618ec)
+        noConversationsCard = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = rounded(surface, 14)
+            setPadding(dp(18), dp(20), dp(18), dp(20))
+            visibility = View.GONE
+        }
+        noConversationsCard.addView(TextView(this@MainActivity).apply {
+            text = "No conversations yet"
+            setTextColor(textColor)
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        })
+        noConversationsCard.addView(TextView(this@MainActivity).apply {
+            text = "Tap a friend below to start a chat."
+            setTextColor(secondary)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, 0)
+        })
+        addView(noConversationsCard)
+
+        // Grouped recent conversations card ordered by latest sent/received message (>= 1 msg only)
         pairedFriendsCard = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(surface, 14)
         }
         addView(pairedFriendsCard)
+
+        // Paired friends with no messages yet (kept visible after deleting a conversation)
+        friendsSectionLabel = sectionLabel("Friends").apply {
+            visibility = View.GONE
+            setPadding(dp(4), dp(18), dp(4), dp(8))
+        }
+        addView(friendsSectionLabel)
+
+        friendsWithoutMsgsCard = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surface, 14)
+            visibility = View.GONE
+        }
+        addView(friendsWithoutMsgsCard)
     }
 
     private fun buildStagesTab(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
 
-        // Dedicated Announcements entry card at top of Stages (LOW-5)
-        val announcementsCard = LinearLayout(this@MainActivity).apply {
+        // Dedicated Announcements entry card at top of Stages (LOW-5, REDESIGN-2 coral accent)
+        announcementsEntryCard = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(surface, 14)
+            background = LinkUpTheme.announcementCard(this@MainActivity, hasUnread = false)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1617,6 +2483,15 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             setOnClickListener { openAnnouncementsPage(fromNotification = false) }
         }
+        announcementsIconView = TextView(this@MainActivity).apply {
+            text = "\uD83D\uDCE2"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(accent)
+            background = LinkUpTheme.pill(this@MainActivity, LinkUpTheme.accentSoft)
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) }
+        }
+        announcementsEntryCard.addView(announcementsIconView)
         val annTextCol = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -1628,7 +2503,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             setTypeface(null, Typeface.BOLD)
         })
         announcementsSubtitleView = TextView(this@MainActivity).apply {
-            text = "Organizer alerts \u00B7 0 internet"
+            text = ReleaseWording.ANNOUNCEMENTS_CARD_SUBTITLE
             setTextColor(secondary)
             textSize = 12f
             maxLines = 1
@@ -1636,14 +2511,14 @@ class MainActivity : Activity(), LinkUpUiListener {
             setPadding(0, dp(2), dp(8), 0)
         }
         annTextCol.addView(announcementsSubtitleView)
-        announcementsCard.addView(annTextCol)
+        announcementsEntryCard.addView(annTextCol)
 
         announcementsBadgeView = TextView(this@MainActivity).apply {
             text = "0"
-            setTextColor(Color.WHITE)
+            setTextColor(LinkUpTheme.onAccent)
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
-            background = rounded(red, 12)
+            background = LinkUpTheme.pill(this@MainActivity, red)
             setPadding(dp(8), dp(2), dp(8), dp(2))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
@@ -1651,13 +2526,13 @@ class MainActivity : Activity(), LinkUpUiListener {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { marginEnd = dp(8) }
         }
-        announcementsCard.addView(announcementsBadgeView)
-        announcementsCard.addView(TextView(this@MainActivity).apply {
+        announcementsEntryCard.addView(announcementsBadgeView)
+        announcementsEntryCard.addView(TextView(this@MainActivity).apply {
             text = "\u203A"
             setTextColor(secondary)
             textSize = 20f
         })
-        addView(announcementsCard)
+        addView(announcementsEntryCard)
 
         // Header row: Live Stages + Passive HLL: ~N (matches iOS stages.png)
         val headerRow = LinearLayout(this@MainActivity).apply {
@@ -1673,7 +2548,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         stagesHllHeaderChip = TextView(this@MainActivity).apply {
-            text = "Passive HLL: ~0"
+            text = "\u2014"
             setTextColor(accent)
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
@@ -1689,12 +2564,13 @@ class MainActivity : Activity(), LinkUpUiListener {
         addView(stageCardsContainer)
 
         addView(TextView(this@MainActivity).apply {
-            text = "Organizer crowd level (0\u20134) is shown alongside the on-device HyperLogLog passive Bluetooth count."
+            text = ReleaseWording.STAGES_FOOTER
             setTextColor(secondary)
             textSize = 12f
             setPadding(dp(4), dp(8), dp(4), dp(14))
         })
     }
+
 
     private fun openAnnouncementsFromNotification() {
         selectTab(2)
@@ -1726,8 +2602,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             isAllCaps = false
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(accent)
-            background = rounded(surface, 18, dividerColor)
+            setTextColor(red)
+            background = rounded(surface, 18, withAlpha(red, 0.45f))
             stateListAnimator = null
             minHeight = dp(38)
             minimumHeight = dp(38)
@@ -1749,7 +2625,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             ellipsize = TextUtils.TruncateAt.END
         })
         titleCol.addView(TextView(this).apply {
-            text = "Ed25519-verified organizer alerts"
+            text = ReleaseWording.OFFICIAL_ANNOUNCEMENTS_SUBTITLE
             setTextColor(secondary)
             textSize = 11f
             maxLines = 1
@@ -1823,12 +2699,12 @@ class MainActivity : Activity(), LinkUpUiListener {
                 setPadding(dp(16), dp(16), dp(16), dp(16))
             }
             emptyBox.addView(TextView(this).apply {
-                text = "No announcements yet."
+                text = ReleaseWording.NO_ANNOUNCEMENTS_TITLE
                 setTextColor(secondary)
                 textSize = 14f
             })
             emptyBox.addView(TextView(this).apply {
-                text = "Ed25519-signed organizer alerts will appear here and relay up to 2 hops."
+                text = ReleaseWording.NO_ANNOUNCEMENTS_DETAIL
                 setTextColor(withAlpha(secondary, 0.75f))
                 textSize = 12f
                 setPadding(0, dp(4), 0, 0)
@@ -1840,7 +2716,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         for (b in items) {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = rounded(surface, 14)
+                background = LinkUpTheme.announcementCard(this@MainActivity, hasUnread = true)
                 setPadding(dp(14), dp(12), dp(14), dp(12))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1852,15 +2728,15 @@ class MainActivity : Activity(), LinkUpUiListener {
                 gravity = Gravity.CENTER_VERTICAL
             }
             head.addView(TextView(this).apply {
-                text = "\u2713 Ed25519 Verified"
-                setTextColor(green)
+                text = ReleaseWording.OFFICIAL_BADGE
+                setTextColor(red)
                 textSize = 11f
                 setTypeface(null, Typeface.BOLD)
-                background = rounded(withAlpha(green, 0.16f), 10)
+                background = rounded(LinkUpTheme.alertSoft, 10)
                 setPadding(dp(8), dp(3), dp(8), dp(3))
             })
             head.addView(TextView(this).apply {
-                text = b.organizerLabel
+                text = if (DeveloperTools.IS_AVAILABLE) b.organizerLabel else ReleaseWording.FROM_ORGANIZERS
                 setTextColor(secondary)
                 textSize = 11f
                 setPadding(dp(8), 0, 0, 0)
@@ -1878,12 +2754,14 @@ class MainActivity : Activity(), LinkUpUiListener {
                 textSize = 15f
                 setPadding(0, dp(8), 0, dp(6))
             })
-            card.addView(TextView(this).apply {
-                text = b.hopTraceDisplay
-                setTextColor(secondary)
-                typeface = Typeface.MONOSPACE
-                textSize = 11f
-            })
+            DeveloperTools.formatDebugHopTrace(b.hopTraceDisplay)?.let { debugTrace ->
+                card.addView(TextView(this).apply {
+                    text = debugTrace
+                    setTextColor(secondary)
+                    typeface = Typeface.MONOSPACE
+                    textSize = 11f
+                })
+            }
             container.addView(card)
         }
     }
@@ -1907,7 +2785,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         root.addView(keyStatusView)
 
-        val seedInput = styledEditText("Organizer Ed25519 seed (64 hex chars)").apply {
+        val seedInput = styledEditText(ReleaseWording.ORGANIZER_KEY_HINT).apply {
             inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_VARIATION_PASSWORD or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -1922,13 +2800,11 @@ class MainActivity : Activity(), LinkUpUiListener {
             ).apply { bottomMargin = dp(12) }
         }
         val unlockBtn = pillButton("Unlock Key", primary = false) {}
-        val lockOrDemoBtn = pillButton("Use Demo Key #1", primary = false) {}
-        unlockBtn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginEnd = dp(8)
-        }
-        lockOrDemoBtn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        val lockBtn = pillButton("Lock Key", primary = false) {}
+        unlockBtn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        lockBtn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         keyBtnRow.addView(unlockBtn)
-        keyBtnRow.addView(lockOrDemoBtn)
+        keyBtnRow.addView(lockBtn)
         root.addView(keyBtnRow)
 
         val keyFeedback = TextView(this).apply {
@@ -1938,48 +2814,113 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         root.addView(keyFeedback)
 
-        root.addView(sectionLabel("New Announcement (1..200 B)"))
+        root.addView(sectionLabel("New Announcement"))
         val msgInput = styledEditText("Announcement text for all attendees...")
         root.addView(msgInput)
 
         val counterView = TextView(this).apply {
-            text = "0/200 B"
+            text = "0/200 characters"
             setTextColor(secondary)
-            typeface = Typeface.MONOSPACE
             textSize = 11f
             setPadding(dp(4), 0, dp(4), dp(10))
         }
         root.addView(counterView)
 
-        val sendBtn = pillButton("Sign & Broadcast Announcement", primary = true) {}
+        val sendBtn = pillButton("Send Announcement", primary = true) {}
         sendBtn.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
         )
         root.addView(sendBtn)
 
+        // LOW-6 §5: Organizer-only active/confirmed reports list with one-tap Resolved
+        val orgReportsHeader = sectionLabel("Active Map Reports").apply { visibility = View.GONE }
+        val orgReportsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        root.addView(orgReportsHeader)
+        root.addView(orgReportsBox)
+
         fun refreshComposeState() {
             val unlocked = svc.hasOrganizerSigningKey()
             val label = svc.unlockedOrganizerKeyLabel()
+            keyBtnRow.removeAllViews()
             if (unlocked) {
                 keyStatusView.text = "\u2713 Unlocked: $label"
                 keyStatusView.setTextColor(green)
                 keyStatusView.background = rounded(withAlpha(green, 0.14f), 12)
                 seedInput.visibility = View.GONE
-                unlockBtn.visibility = View.GONE
-                lockOrDemoBtn.text = "Lock Key"
-                lockOrDemoBtn.visibility = View.VISIBLE
+                keyBtnRow.addView(lockBtn)
             } else {
                 keyStatusView.text = "\uD83D\uDD12 Organizer Key Required"
                 keyStatusView.setTextColor(orange)
                 keyStatusView.background = rounded(withAlpha(orange, 0.14f), 12)
                 seedInput.visibility = View.VISIBLE
-                unlockBtn.visibility = View.VISIBLE
-                lockOrDemoBtn.text = "Use Demo Key #1"
-                lockOrDemoBtn.visibility = if (svc.hasDemoTestKey1()) View.VISIBLE else View.GONE
+                keyBtnRow.addView(unlockBtn)
+                DeveloperTools.attachDemoKeyButton(this, svc, keyBtnRow) { res ->
+                    keyFeedback.text = ReleaseWording.stripErrorPrefix(res)
+                    keyFeedback.setTextColor(if (res.startsWith("Error", ignoreCase = true)) red else green)
+                    keyFeedback.visibility = View.VISIBLE
+                    refreshComposeState()
+                }
+            }
+            orgReportsBox.removeAllViews()
+            if (unlocked) {
+                orgReportsHeader.visibility = View.VISIBLE
+                orgReportsBox.visibility = View.VISIBLE
+                val activeReports = svc.activeMapReportsSnapshot()
+                if (activeReports.isEmpty()) {
+                    orgReportsBox.addView(TextView(this).apply {
+                        text = "No active map reports."
+                        setTextColor(secondary)
+                        textSize = 12f
+                        setPadding(dp(4), dp(4), dp(4), dp(8))
+                    })
+                } else {
+                    for (rep in activeReports) {
+                        val row = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            background = rounded(surface, 12)
+                            setPadding(dp(10), dp(8), dp(10), dp(8))
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT,
+                            ).apply { bottomMargin = dp(6) }
+                        }
+                        val col = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        }
+                        col.addView(TextView(this).apply {
+                            text = "${rep.category.iconGlyph} ${rep.category.label}"
+                            setTextColor(textColor)
+                            textSize = 13f
+                            setTypeface(null, Typeface.BOLD)
+                        })
+                        col.addView(TextView(this).apply {
+                            text = rep.statusBadgeText()
+                            setTextColor(if (rep.status == ReportStatus.ESCALATED) red else orange)
+                            textSize = 11f
+                            setTypeface(null, Typeface.BOLD)
+                        })
+                        row.addView(col)
+                        row.addView(pillButton("Resolved", primary = false) {
+                            if (svc.sendMapReportResolve(rep.id)) {
+                                festivalMapView?.setReports(svc.activeMapReportsSnapshot())
+                                refreshComposeState()
+                            }
+                        })
+                        orgReportsBox.addView(row)
+                    }
+                }
+            } else {
+                orgReportsHeader.visibility = View.GONE
+                orgReportsBox.visibility = View.GONE
             }
             val bytes = msgInput.text.toString().trim().toByteArray(Charsets.UTF_8).size
-            counterView.text = "$bytes/200 B"
+            counterView.text = "$bytes/200 characters"
             counterView.setTextColor(if (bytes > 200) red else secondary)
             val canSend = unlocked && bytes in 1..200
             msgInput.isEnabled = unlocked
@@ -1990,26 +2931,17 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         unlockBtn.setOnClickListener {
             val res = svc.unlockOrganizerSigningKey(seedInput.text.toString())
-            keyFeedback.text = res
-            keyFeedback.setTextColor(if (res.startsWith("Error")) red else green)
+            keyFeedback.text = ReleaseWording.stripErrorPrefix(res)
+            keyFeedback.setTextColor(if (res.startsWith("Error", ignoreCase = true)) red else green)
             keyFeedback.visibility = View.VISIBLE
             seedInput.text.clear()
             refreshComposeState()
         }
-        lockOrDemoBtn.setOnClickListener {
-            if (svc.hasOrganizerSigningKey()) {
-                svc.lockOrganizerSigningKey()
-                keyFeedback.text = "Organizer key locked."
-                keyFeedback.setTextColor(secondary)
-                keyFeedback.visibility = View.VISIBLE
-            } else {
-                val res = svc.unlockOrganizerSigningKey(
-                    "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
-                )
-                keyFeedback.text = res
-                keyFeedback.setTextColor(if (res.startsWith("Error")) red else green)
-                keyFeedback.visibility = View.VISIBLE
-            }
+        lockBtn.setOnClickListener {
+            svc.lockOrganizerSigningKey()
+            keyFeedback.text = "Organizer key locked."
+            keyFeedback.setTextColor(secondary)
+            keyFeedback.visibility = View.VISIBLE
             refreshComposeState()
         }
         msgInput.addTextChangedListener(object : TextWatcher {
@@ -2033,6 +2965,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             if (svc.hasOrganizerSigningKey() && txt.toByteArray(Charsets.UTF_8).size in 1..200) {
                 svc.sendOrganizerAnnouncement(txt)
                 msgInput.text.clear()
+                showInlineBanner(ReleaseWording.ANNOUNCEMENT_SENT, isError = false)
                 dialog.dismiss()
             }
         }
@@ -2084,7 +3017,26 @@ class MainActivity : Activity(), LinkUpUiListener {
             displayNameInput.setSelection(displayNameInput.text.length)
         }
         renderState()
-        showSheet("Pair & Keys", pairingSheetView)
+        showSheet(ReleaseWording.PAIR_SHEET_TITLE, pairingSheetView)
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+            val direct = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            val appDetails = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null),
+            )
+            val chosen = if (direct.resolveActivity(packageManager) != null) direct else appDetails
+            runCatching { startActivity(chosen) }
+        } else {
+            Toast.makeText(
+                this,
+                "Battery optimization already unrestricted for LinkUp.",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
     }
 
     private fun showSheet(title: String, panel: View) {
@@ -2125,8 +3077,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             isAllCaps = false
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(accent)
-            background = rounded(surface, 18, dividerColor)
+            setTextColor(violet)
+            background = rounded(surface, 18, withAlpha(violet, 0.40f))
             stateListAnimator = null
             minHeight = dp(38)
             minimumHeight = dp(38)
@@ -2142,7 +3094,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         conversationTitleView = TextView(this).apply {
             text = ""
-            setTextColor(textColor)
+            setTextColor(violet)
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
@@ -2176,7 +3128,12 @@ class MainActivity : Activity(), LinkUpUiListener {
             setOnClickListener {
                 val peer = conversationNav.openPeerId() ?: return@setOnClickListener
                 val name = conversationTitleView.text?.toString()?.takeIf { it.isNotBlank() } ?: peer.shortHex()
-                showFriendRowActions(peer, name)
+                val hasMsgs = bleService?.getMessagesForPeer(peer, name)?.isNotEmpty() == true
+                if (hasMsgs) {
+                    showFriendRowActions(peer, name)
+                } else {
+                    showFriendOnlyRowActions(peer, name)
+                }
             }
         }
         header.addView(moreConvBtn)
@@ -2214,6 +3171,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             setBackgroundColor(canvasColor)
             setPadding(dp(12), dp(8), dp(12), dp(10))
         }
+        chatBluetoothOffBanner = buildBluetoothOffBanner()
+        composerWrap.addView(chatBluetoothOffBanner)
         val composerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2229,7 +3188,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = rounded(withAlpha(accent, 0.35f), 20)
+            background = rounded(withAlpha(violet, 0.35f), 20)
             isEnabled = false
             stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
@@ -2243,7 +3202,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             setPadding(dp(2), dp(6), dp(2), 0)
         }
         metaRow.addView(TextView(this).apply {
-            text = "Hop Trace & delivery receipt enabled"
+            text = ReleaseWording.DELIVERY_RECEIPT_HINT
             setTextColor(secondary)
             textSize = 11f
             maxLines = 1
@@ -2255,6 +3214,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             setTextColor(secondary)
             typeface = Typeface.MONOSPACE
             textSize = 11f
+            visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
         }
         metaRow.addView(conversationByteCounter)
         composerWrap.addView(metaRow)
@@ -2292,7 +3252,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         conversationByteCounter.setTextColor(if (bytes > 280) red else secondary)
         val valid = bytes in 1..280
         conversationSendBtn.isEnabled = valid
-        conversationSendBtn.background = rounded(if (valid) accent else withAlpha(accent, 0.35f), 20)
+        conversationSendBtn.background = rounded(if (valid) violet else withAlpha(violet, 0.35f), 20)
         conversationSendBtn.setTextColor(if (valid) LinkUpTheme.onAccent else Color.WHITE)
     }
 
@@ -2302,6 +3262,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         val currentScrollY = if (activeTab == ConversationNavController.TAB_CONVERSATIONS) mainScrollView.scrollY else 0
         conversationNav.openConversation(recipient, friendName, currentScrollY)
+        bleService?.setActiveChatPeer(recipient)
         activeTab = ConversationNavController.TAB_CONVERSATIONS
         lastRenderedConversationKey = null
         lastRenderedConversationMsgCount = -1
@@ -2324,6 +3285,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun closeConversationPage() {
         val closed = conversationNav.closeConversation()
         if (!closed.wasOpen) return
+        bleService?.setActiveChatPeer(null)
         lastRenderedConversationKey = null
         lastRenderedConversationMsgCount = -1
         activeTab = ConversationNavController.TAB_CONVERSATIONS
@@ -2339,6 +3301,18 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun syncConversationPageVisibility() = syncFullPageVisibility()
 
     private fun syncFullPageVisibility() {
+        if (usernameOnboardingShowing) {
+            topHeaderView.visibility = View.GONE
+            stagesSegmentBar.visibility = View.GONE
+            mainScrollView.visibility = View.GONE
+            mapHostContainer.visibility = View.GONE
+            bottomNavWrapper.visibility = View.GONE
+            conversationPageView.visibility = View.GONE
+            announcementsPageView.visibility = View.GONE
+            usernameOnboardingView.visibility = View.VISIBLE
+            return
+        }
+        usernameOnboardingView.visibility = View.GONE
         val annOpen = announcementsNav.isOpen()
         val convOpen = !annOpen && conversationNav.isConversationOpen()
         if (annOpen) {
@@ -2453,6 +3427,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val cb = OnBackInvokedCallback {
                 when {
+                    usernameOnboardingShowing -> finish()
                     announcementsNav.isOpen() -> closeAnnouncementsPage()
                     conversationNav.isConversationOpen() -> closeConversationPage()
                     else -> finish()
@@ -2473,6 +3448,17 @@ class MainActivity : Activity(), LinkUpUiListener {
             title = friendName,
             actions = listOf(
                 "Delete conversation" to { confirmDeleteConversation(peerId, friendName) },
+                "Remove friend" to { confirmRemoveFriend(peerId, friendName) },
+            ),
+        )
+    }
+
+    private fun showFriendOnlyRowActions(peerId: Bytes8, friendName: String) {
+        DestructiveConfirmDialog.showRowActions(
+            context = this,
+            themeResId = dialogTheme(),
+            title = friendName,
+            actions = listOf(
                 "Remove friend" to { confirmRemoveFriend(peerId, friendName) },
             ),
         )
@@ -2515,6 +3501,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             confirmLabel = "Delete conversation",
         ) { _ ->
             bleService?.deleteConversation(peerId)
+            if (conversationNav.openPeerId() == peerId) {
+                closeConversationPage()
+            }
             onDeleted?.invoke()
             renderState()
             Toast.makeText(this, "Conversation with $friendName deleted", Toast.LENGTH_SHORT).show()
@@ -2548,47 +3537,125 @@ class MainActivity : Activity(), LinkUpUiListener {
                     dp(6),
                 )
             }
-            row.addView(TextView(this).apply {
-                text = m.text
-                setTextColor(if (m.isOutgoing) LinkUpTheme.onAccent else textColor)
-                textSize = 15f
-                background = rounded(if (m.isOutgoing) accent else surface, 16)
-                setPadding(dp(12), dp(8), dp(12), dp(8))
-            })
+            val meetCard = MeetLinkCodec.parseMessage(m.text)
+            if (meetCard != null) {
+                row.addView(buildMeetMessageBubble(meetCard, m.isOutgoing))
+            } else {
+                row.addView(TextView(this).apply {
+                    text = m.text
+                    setTextColor(textColor)
+                    textSize = 15f
+                    background = if (m.isOutgoing) LinkUpTheme.violetBubble(this@MainActivity) else rounded(surface, 16)
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                })
+            }
             val status = if (m.isOutgoing) {
                 MessageStatusMachine.effectiveStatus(m.deliveryStatus, m.timestampMs, m.ttlSec)
             } else {
                 null
             }
-            val caption = if (status != null) {
-                MessageStatusMachine.bubbleLabel(status, m.deliveredTrace)
-            } else {
-                m.hopTraceDisplay
+            val caption = when (status) {
+                MessageDeliveryStatus.DELIVERED ->
+                    DeveloperTools.formatDebugHopTrace(MessageStatusMachine.bubbleLabel(status, m.deliveredTrace))
+                        ?: ReleaseWording.deliveredCaption(m.deliveredTrace ?: "")
+                null -> DeveloperTools.formatDebugHopTrace(m.hopTraceDisplay) ?: ""
+                else -> MessageStatusMachine.bubbleLabel(status, m.deliveredTrace)
             }
             val captionColor = when (status) {
                 MessageDeliveryStatus.SENDING -> secondary
                 MessageDeliveryStatus.SENT -> secondary
-                MessageDeliveryStatus.DELIVERED -> accent
+                MessageDeliveryStatus.DELIVERED -> violet
                 MessageDeliveryStatus.NOT_DELIVERED -> red
                 null -> secondary
             }
-            row.addView(TextView(this).apply {
-                text = caption
-                setTextColor(captionColor)
-                typeface = Typeface.MONOSPACE
-                textSize = 10f
-                setPadding(dp(4), dp(3), dp(4), 0)
-                if (status == MessageDeliveryStatus.NOT_DELIVERED) {
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener {
-                        bleService?.retryMessage(m.msgId)
-                        Toast.makeText(this@MainActivity, "Retrying message\u2026", Toast.LENGTH_SHORT).show()
+            if (caption.isNotEmpty()) {
+                row.addView(TextView(this).apply {
+                    text = caption
+                    setTextColor(captionColor)
+                    typeface = if (DeveloperTools.IS_AVAILABLE) Typeface.MONOSPACE else Typeface.DEFAULT
+                    textSize = 10f
+                    setPadding(dp(4), dp(3), dp(4), 0)
+                    if (status == MessageDeliveryStatus.NOT_DELIVERED) {
+                        isClickable = true
+                        isFocusable = true
+                        setOnClickListener {
+                            bleService?.retryMessage(m.msgId)
+                            Toast.makeText(this@MainActivity, "Retrying message\u2026", Toast.LENGTH_SHORT).show()
+                        }
                     }
-                }
-            })
+                })
+            }
             container.addView(row)
         }
+    }
+
+    private fun buildMeetMessageBubble(card: ParsedMeetLink, isOutgoing: Boolean): LinearLayout {
+        val bubbleBg = if (isOutgoing) LinkUpTheme.violetBubble(this) else rounded(surface, 16)
+        val buttonText = if (isOutgoing) textColor else accent
+        val buttonBg = if (isOutgoing) withAlpha(violet, 0.28f) else withAlpha(accent, 0.14f)
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = bubbleBg
+            setPadding(dp(6), dp(6), dp(6), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                dp(236),
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+
+            val mapPreview = MeetMapPreviewView(
+                    context = this@MainActivity,
+                    targetLat = card.latValue,
+                    targetLon = card.lonValue,
+                    poiId = card.poiId,
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(124),
+                    )
+                }
+            addView(mapPreview)
+
+            val openButton = TextView(this@MainActivity).apply {
+                text = PoiMeetingStrings.OPEN_ON_MAP
+                setTextColor(buttonText)
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = rounded(buttonBg, 10)
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(6) }
+            }
+            addView(openButton)
+
+            if (card.sentence.isNotEmpty()) {
+                addView(TextView(this@MainActivity).apply {
+                    text = card.sentence
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    setTextColor(textColor)
+                    textSize = 15f
+                    setPadding(dp(6), dp(8), dp(6), dp(2))
+                })
+            }
+            MeetMapClickBinder.bind(this, mapPreview, openButton,
+                listOf(card.sentence, PoiMeetingStrings.OPEN_ON_MAP).filter { it.isNotBlank() }.joinToString(". ")) {
+                openMeetLocationOnMap(card)
+            }
+        }
+    }
+
+    private fun openMeetLocationOnMap(card: ParsedMeetLink) {
+        if (conversationNav.isConversationOpen()) {
+            closeConversationPage()
+        }
+        selectTab(2)
+        setStagesMapMode(true)
+        festivalMapView?.focusMeetLocation(card.latValue, card.lonValue, card.poiId)
     }
 
     @Suppress("DEPRECATION")
@@ -2596,211 +3663,205 @@ class MainActivity : Activity(), LinkUpUiListener {
         startActivityForResult(Intent(this, QrScanActivity::class.java), REQ_QR_SCAN)
     }
 
-    private fun buildEventLogSheet(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-
-        addView(sectionLabel("Gate 2 Event Log (LOG-v1)"))
-        val statsCard = LinearLayout(this@MainActivity).apply {
+    private fun openSettingsSheet() {
+        val svc = bleService
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        panel.addView(sectionLabel("Crowd data"))
+        val crowdPrefs = getSharedPreferences("heatmap", MODE_PRIVATE)
+        panel.addView(android.widget.Switch(this).apply {
+            text = "Share crowd data"
+            setTextColor(textColor)
+            isChecked = crowdPrefs.getBoolean("share_crowd", false)
+            setOnCheckedChangeListener { _, checked ->
+                crowdPrefs.edit().putBoolean("share_crowd", checked).apply()
+            }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Crowd sharing is unavailable until a sync service is configured."
+            setTextColor(secondary)
+            textSize = 12f
+        })
+        panel.addView(sectionLabel("Connection & Permissions"))
+        val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(surface, 14)
         }
-        logDeviceIdValue = TextView(this@MainActivity).apply {
-            text = "—"
-            setTextColor(secondary)
-            typeface = Typeface.MONOSPACE
-            textSize = 11f
-        }
-        logEventsValue = TextView(this@MainActivity).apply {
-            text = "0"
-            setTextColor(secondary)
+        val btEnabled = isBluetoothAdapterEnabled()
+        val btOn = svc?.isTransportRunning == true && btEnabled
+        val btStatus = TextView(this).apply {
+            text = when {
+                !btEnabled -> ReleaseWording.BLUETOOTH_STATUS_OFF
+                btOn -> ReleaseWording.BLUETOOTH_STATUS_ON
+                else -> ReleaseWording.BLUETOOTH_STATUS_PAUSED
+            }
+            setTextColor(
+                when {
+                    !btEnabled -> red
+                    btOn -> green
+                    else -> orange
+                }
+            )
             textSize = 14f
         }
-        logFileSizeValue = TextView(this@MainActivity).apply {
-            text = "0 KB / 5 MB ring"
-            setTextColor(secondary)
+        val notifEnabled = (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+            ?.areNotificationsEnabled() == true
+        val notifStatus = TextView(this).apply {
+            text = if (notifEnabled) "On" else "Off"
+            setTextColor(if (notifEnabled) green else orange)
             textSize = 14f
         }
-        statsCard.addView(kvRow("Device ID", logDeviceIdValue, showDivider = true))
-        statsCard.addView(kvRow("Events", logEventsValue, showDivider = true))
-        statsCard.addView(kvRow("File Size", logFileSizeValue, showDivider = false))
-        addView(statsCard)
+        statusCard.addView(kvRow("Bluetooth", btStatus, showDivider = true))
+        statusCard.addView(kvRow("Notifications", notifStatus, showDivider = false))
+        panel.addView(statusCard)
 
-        // Actions card matching iOS logs.png
-        val actionsCard = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(surface, 14)
-            setPadding(dp(12), dp(12), dp(12), dp(8))
+        panel.addView(pillButton("Open Bluetooth settings", primary = false) {
+            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+        }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(14) }
-        }
-        actionsCard.addView(pillButton("Export log (.jsonl)", primary = true) {
-            val svc = bleService ?: return@pillButton
-            val shareIntent = LinkUpLogFileProvider.buildExportIntent(this@MainActivity, svc.ownUserId.shortHex())
-            startActivity(shareIntent)
+            ).apply { topMargin = dp(12) }
+        })
+
+        panel.addView(pillButton("Open notification settings", primary = false) {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+            startActivity(intent)
         }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        })
+
+        panel.addView(TextView(this).apply {
+            text = ReleaseWording.BLUETOOTH_RECOVERY_HINT
+            setTextColor(secondary)
+            textSize = 12f
+            setPadding(dp(4), dp(10), dp(4), dp(8))
+        })
+
+        panel.addView(sectionLabel("Messages"))
+        panel.addView(pillButton("Delete all conversations", primary = false) {
+            DestructiveConfirmDialog.showConfirm(
+                context = this@MainActivity,
+                themeResId = dialogTheme(),
+                title = "Delete all conversations",
+                message = "This deletes all local message histories from this phone only. Friends stay saved.",
+                confirmLabel = "Delete all",
+            ) { _ ->
+                bleService?.deleteAllConversations()
+                renderState()
+                Toast.makeText(this@MainActivity, "All conversations deleted", Toast.LENGTH_SHORT).show()
+            }
+        }.apply {
+            setTextColor(red)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
         })
-        actionsCard.addView(Button(this@MainActivity).apply {
-            text = "Clear log"
-            isAllCaps = false
-            setTextColor(red)
-            background = rounded(Color.TRANSPARENT, 12)
-            stateListAnimator = null
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(4) }
-            setOnClickListener {
-                bleService?.clearEventLog()
-                logActionFeedback.text = "Event log cleared."
-                logActionFeedback.visibility = View.VISIBLE
-            }
-        })
-        addView(actionsCard)
 
-        logActionFeedback = TextView(this@MainActivity).apply {
-            setTextColor(green)
-            textSize = 12f
-            visibility = View.GONE
-            setPadding(dp(4), dp(6), dp(4), 0)
+        // Debug-only Developer entry point (absent in release builds — compiled via src/release stub)
+        if (DeveloperTools.IS_AVAILABLE) {
+            panel.addView(sectionLabel("Developer"))
+            panel.addView(pillButton("Open Developer Tools", primary = false) {
+                DeveloperTools.openDeveloperScreen(this@MainActivity, bleService) { renderState() }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                )
+            })
         }
-        addView(logActionFeedback)
 
-        addView(TextView(this@MainActivity).apply {
-            text = "100% offline export via Files, AirDrop, or USB. No network upload."
-            setTextColor(secondary)
-            textSize = 12f
-            setPadding(dp(4), dp(8), dp(4), dp(12))
-        })
-
-        // Hidden Demo & Diagnostic Tools (kept off main tabs for iOS parity)
-        addView(sectionLabel("Demo & Diagnostic Tools"))
-        addView(pillButton("Delete All Conversations", primary = false) {
-            DestructiveConfirmDialog.showConfirm(
-                context = this@MainActivity,
-                themeResId = dialogTheme(),
-                title = "Delete all conversations",
-                message = "This deletes all local message histories from this phone only. Paired friends stay saved.",
-                confirmLabel = "Delete all",
-            ) { _ ->
-                val removed = bleService?.deleteAllConversations() ?: 0
-                logActionFeedback.text = "Deleted all local conversations ($removed msgs)."
-                logActionFeedback.visibility = View.VISIBLE
-                renderState()
-            }
-        }.apply {
-            setTextColor(red)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(8) }
-        })
-        addView(pillButton("Reset Passive HLL Counter", primary = false) {
-            bleService?.resetPassiveCrowdCounter()
-            logActionFeedback.text = "Passive HLL counter reset."
-            logActionFeedback.visibility = View.VISIBLE
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(10) }
-        })
-
-        blockPeerInput = styledEditText("Obstacle filter: peer user_id (16 hex)")
-        addView(blockPeerInput)
-        val blkRow = LinearLayout(this@MainActivity).apply {
+        // Offline Notifications & Background Battery Optimization (LOW-9)
+        panel.addView(sectionLabel("Notifications & Background"))
+        val notifRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(12) }
+            ).apply { bottomMargin = dp(8) }
         }
-        blkRow.addView(pillButton("Block Direct", primary = false) {
-            runCatching { Bytes8.fromHex(blockPeerInput.text.toString().trim()) }.getOrNull()?.let {
-                bleService?.setDemoBlockedPeer(it, true)
-                logActionFeedback.text = "Blocked direct RX from ${it.shortHex()}"
-                logActionFeedback.visibility = View.VISIBLE
-            }
+        lateinit var hidePreviewBtn: Button
+        hidePreviewBtn = pillButton(
+            if (svc?.isHideNotificationPreview() == true) "Hide Previews: ON" else "Hide Previews: OFF",
+            primary = false,
+        ) {
+            val s = bleService ?: return@pillButton
+            val next = !s.isHideNotificationPreview()
+            s.setHideNotificationPreview(next)
+            hidePreviewBtn.text = if (next) "Hide Previews: ON" else "Hide Previews: OFF"
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(8)
             }
-        })
-        blkRow.addView(pillButton("Unblock", primary = false) {
-            runCatching { Bytes8.fromHex(blockPeerInput.text.toString().trim()) }.getOrNull()?.let {
-                bleService?.setDemoBlockedPeer(it, false)
-                logActionFeedback.text = "Unblocked ${it.shortHex()}"
-                logActionFeedback.visibility = View.VISIBLE
-            }
+        }
+        lateinit var muteNotifBtn: Button
+        muteNotifBtn = pillButton(
+            if (svc?.isNotificationsMuted() == true) "Mute Alerts: ON" else "Mute Alerts: OFF",
+            primary = false,
+        ) {
+            val s = bleService ?: return@pillButton
+            val next = !s.isNotificationsMuted()
+            s.setNotificationsMuted(next)
+            muteNotifBtn.text = if (next) "Mute Alerts: ON" else "Mute Alerts: OFF"
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        addView(blkRow)
-
-        addView(sectionLabel("Test Organizer Broadcasts (RFC 8032 Key 1)"))
-        bcastTextInput = styledEditText("Organizer alert text (1..200 B)")
-        addView(bcastTextInput)
-        addView(pillButton("Sign & Broadcast Alert", primary = true, customBg = red) {
-            val txt = bcastTextInput.text.toString().trim()
-            if (txt.isNotEmpty()) {
-                bleService?.sendTestOrganizerAlert(txt)
-                bcastTextInput.text.clear()
-                logActionFeedback.text = "Signed alert queued (Ed25519 Key #1)."
-                logActionFeedback.visibility = View.VISIBLE
-            }
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(10) }
-        })
-
-        stageNameInput = styledEditText("Stage name (e.g. Main Stage)")
-        stageActInput = styledEditText("Current act (e.g. Midnight Pulse)")
-        addView(stageNameInput)
-        addView(stageActInput)
-        addView(pillButton("Sign & Broadcast Stage Update", primary = true) {
-            val st = stageNameInput.text.toString().trim().ifBlank { "Main Stage" }
-            val act = stageActInput.text.toString().trim().ifBlank { "Live Set" }
-            bleService?.sendTestStageUpdate(st, act, queueMin = 8, crowd = 3)
-            stageActInput.text.clear()
-            logActionFeedback.text = "Signed stage update queued for $st."
-            logActionFeedback.visibility = View.VISIBLE
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(12) }
-        })
-
-        addView(sectionLabel("Recent Transport Events"))
-        logsView = TextView(this@MainActivity).apply {
-            typeface = Typeface.MONOSPACE
-            textSize = 10f
-            setTextColor(secondary)
-            background = rounded(surface, 12)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
         }
-        addView(logsView)
+        notifRow.addView(hidePreviewBtn)
+        notifRow.addView(muteNotifBtn)
+        panel.addView(notifRow)
+
+        panel.addView(pillButton("Disable Battery Optimization", primary = false) {
+            openBatteryOptimizationSettings()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(4) }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Samsung/Android may sleep background apps; set LinkUp battery to Unrestricted so messages arrive when closed."
+            setTextColor(secondary)
+            textSize = 11f
+            setPadding(dp(4), 0, dp(4), dp(12))
+        })
+
+        showSheet(ReleaseWording.SETTINGS_TITLE, panel)
+    }
+
+    private fun friendAvatarView(displayName: String): TextView {
+        val initial = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+        return TextView(this).apply {
+            text = initial
+            setTextColor(violet)
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = LinkUpTheme.friendAvatar(this@MainActivity)
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+                marginEnd = dp(12)
+            }
+        }
     }
 
     private fun buildPairAndKeysSheet(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
 
-        addView(sectionLabel("My LinkUp QR Code"))
+        addView(sectionLabel(ReleaseWording.MY_CODE_SECTION))
         val qrCard = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = rounded(surface, 14)
+            background = LinkUpTheme.featuredVioletCard(this@MainActivity)
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
         qrImageView = ImageView(this@MainActivity).apply {
-            background = rounded(Color.WHITE, 12)
+            background = LinkUpTheme.qrFrame(this@MainActivity)
             setPadding(dp(10), dp(10), dp(10), dp(10))
             layoutParams = LinearLayout.LayoutParams(dp(210), dp(210)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -2816,6 +3877,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             setTextColor(secondary)
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(10))
+            visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
         }
         qrCard.addView(qrUriView)
         qrCard.addView(CheckBox(this@MainActivity).apply {
@@ -2830,17 +3892,17 @@ class MainActivity : Activity(), LinkUpUiListener {
                 renderState()
             }
         })
-        qrCard.addView(pillButton("Copy Pairing URI", primary = false) {
+        qrCard.addView(pillButton(ReleaseWording.COPY_INVITE_LINK, primary = false) {
             val uri = bleService?.ownPairQrUri(legacyV1 = useLegacyV1Qr) ?: return@pillButton
             getSystemService(ClipboardManager::class.java)
-                .setPrimaryClip(ClipData.newPlainText("LinkUp pairing URI", uri))
-            lastQrStatus = "Copied pairing URI"
+                .setPrimaryClip(ClipData.newPlainText("LinkUp invite link", uri))
+            lastQrStatus = ReleaseWording.INVITE_LINK_COPIED
             lastQrStatusIsError = false
             renderState()
         })
         addView(qrCard)
 
-        addView(sectionLabel("My Display Name (1\u201332 UTF-8 bytes)"))
+        addView(sectionLabel(ReleaseWording.MY_DISPLAY_NAME))
         val nameRow = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2862,15 +3924,20 @@ class MainActivity : Activity(), LinkUpUiListener {
             background = rounded(Color.TRANSPARENT, 10)
             stateListAnimator = null
             setOnClickListener {
-                val edited = displayNameInput.text.toString().trim()
-                val byteLen = edited.toByteArray(Charsets.UTF_8).size
-                if (byteLen in 1..32) {
-                    bleService?.updateDisplayName(edited)
-                    lastQrStatus = "Display name saved: $edited"
-                    lastQrStatusIsError = false
-                } else {
-                    lastQrStatus = "Display name must be 1\u201332 UTF-8 bytes (got $byteLen)"
-                    lastQrStatusIsError = true
+                val raw = displayNameInput.text.toString()
+                val res = bleService?.updateDisplayName(raw)
+                    ?: LocalIdentityStore(this@MainActivity).updateDisplayNameValidated(raw)
+                when (res) {
+                    is UsernameValidationResult.Valid -> {
+                        displayNameInput.setText(res.value)
+                        displayNameInput.setSelection(res.value.length)
+                        lastQrStatus = "Updated display name to ${res.value}."
+                        lastQrStatusIsError = false
+                    }
+                    is UsernameValidationResult.Invalid -> {
+                        lastQrStatus = res.error.message
+                        lastQrStatusIsError = true
+                    }
                 }
                 renderState()
             }
@@ -2878,8 +3945,14 @@ class MainActivity : Activity(), LinkUpUiListener {
         nameRow.addView(displayNameInput)
         nameRow.addView(saveNameBtn)
         addView(nameRow)
+        addView(TextView(this@MainActivity).apply {
+            text = ReleaseWording.DISPLAY_NAME_SYNC_NOTE
+            setTextColor(secondary)
+            textSize = 11.5f
+            setPadding(dp(4), dp(6), dp(4), dp(2))
+        })
 
-        addView(sectionLabel("Import Friend or Organizer URI"))
+        addView(sectionLabel(ReleaseWording.IMPORT_LINK_SECTION))
         val importCard = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(surface, 14)
@@ -2891,7 +3964,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { bottomMargin = dp(10) }
         })
-        pairInput = styledEditText("linkup://pair?v=1&id=... or linkup://org?v=1&...", bgColor = canvasColor)
+        pairInput = styledEditText(ReleaseWording.PASTE_INVITE_HINT, bgColor = canvasColor)
         importCard.addView(pairInput)
 
         val importBtns = LinearLayout(this@MainActivity).apply {
@@ -2901,7 +3974,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(4) }
         }
-        importBtns.addView(pillButton("Paste", primary = false) {
+        importBtns.addView(pillButton(ReleaseWording.PASTE_LINK, primary = false) {
             val clip = getSystemService(ClipboardManager::class.java)
                 ?.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()?.trim()
             if (!clip.isNullOrEmpty()) {
@@ -2912,15 +3985,16 @@ class MainActivity : Activity(), LinkUpUiListener {
                 marginEnd = dp(8)
             }
         })
-        importBtns.addView(pillButton("Import URI", primary = true) {
+        importBtns.addView(pillButton(ReleaseWording.IMPORT_LINK, primary = true) {
             val uri = pairInput.text.toString().trim()
             if (uri.isNotEmpty()) {
                 val res = bleService?.importQrUri(uri) ?: "Error: Service not ready"
                 val isErr = res.startsWith("Error", ignoreCase = true)
-                lastQrStatus = res
+                val display = ReleaseWording.stripErrorPrefix(res)
+                lastQrStatus = display
                 lastQrStatusIsError = isErr
                 if (!isErr) pairInput.text.clear()
-                showInlineBanner(res, isErr)
+                showInlineBanner(display, isErr)
                 renderState()
             }
         }.apply {
@@ -3036,6 +4110,10 @@ class MainActivity : Activity(), LinkUpUiListener {
     companion object {
         private const val REQ_BLE_PERMS = 101
         private const val REQ_QR_SCAN = 102
+        private const val REQ_NOTIF_PERM = 103
+        private const val NOTIF_PREFS_NAME = "linkup_notification_prefs"
+        private const val KEY_NOTIF_PROMPTED_ONCE = "notif_prompted_once"
+        private const val KEY_BLE_PROMPTED_ONCE = "ble_prompted_once"
         const val EXTRA_OPEN_ANNOUNCEMENTS = "org.linkup.app.OPEN_ANNOUNCEMENTS"
         const val EXTRA_OPEN_CONVERSATION_PEER_HEX = "org.linkup.app.EXTRA_OPEN_CONVERSATION_PEER_HEX"
         const val EXTRA_OPEN_CONVERSATION_NAME = "org.linkup.app.EXTRA_OPEN_CONVERSATION_NAME"

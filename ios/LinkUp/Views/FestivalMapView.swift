@@ -68,6 +68,15 @@ struct FestivalMapView: View {
     @State private var recenterToken: Int = 0
     @State private var userCenterToken: Int = 0
     @State private var selectedFeature: FestivalMapFeature?
+    /// LOW-6: Report picker, tapped report, organizer list.
+    @State private var showingReportPicker = false
+    @State private var selectedIssueReport: IssueReportSelection?
+    @State private var showingOrganizerReports = false
+
+    /// HEAT-2: the heatmap exists for Nibiru only (VENUE-HALO: hidden when the venue has no heatmap).
+    private var showsHeatmap: Bool {
+        appState.showsHeatmapLayer && appState.heatZones != nil && appState.activeVenueHasHeatmap
+    }
 
     var body: some View {
         ZStack {
@@ -80,8 +89,20 @@ struct FestivalMapView: View {
                     recenterToken: recenterToken,
                     userCenterToken: userCenterToken,
                     userCoordinate: locationController.lastCoordinate,
+                    focusRequest: appState.mapFocusRequest,
+                    issueReports: appState.issueReportPins,
+                    heatZones: appState.heatZones?.zones ?? [],
+                    heatmapLevels: showsHeatmap ? appState.heatmapZoneLevels : [],
                     onSelectFeature: { feature in
                         selectedFeature = feature
+                    },
+                    onSelectIssueReport: { id in
+                        selectedIssueReport = IssueReportSelection(id: id)
+                    },
+                    onFocusApplied: { token in
+                        if appState.mapFocusRequest?.token == token {
+                            appState.mapFocusRequest = nil
+                        }
                     }
                 )
                 .ignoresSafeArea(edges: .bottom)
@@ -109,8 +130,12 @@ struct FestivalMapView: View {
         }
         .onAppear {
             if document == nil && loadError == nil {
-                loadMapDocument()
+                loadMapDocument(for: appState.activeVenue)
             }
+        }
+        .onChange(of: appState.activeVenue.id) { _ in
+            selectedFeature = nil
+            loadMapDocument(for: appState.activeVenue)
         }
         .onDisappear {
             locationController.stopUpdating()
@@ -121,6 +146,65 @@ struct FestivalMapView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showingReportPicker) {
+            IssueReportPickerSheet()
+                .environmentObject(appState)
+                .presentationDetents([.large])
+        }
+        .sheet(item: $selectedIssueReport) { selection in
+            IssueReportDetailSheet(reportId: selection.id)
+                .environmentObject(appState)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showingOrganizerReports) {
+            IssueReportOrganizerListSheet()
+                .environmentObject(appState)
+        }
+    }
+
+    // MARK: - LOW-6 Report controls
+
+    private var issueReportControls: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            if appState.canResolveIssueReports {
+                Button {
+                    showingOrganizerReports = true
+                } label: {
+                    Label("Reports (\(appState.issueReportPins.count))", systemImage: "list.bullet.rectangle.fill")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                .accessibilityIdentifier("report.organizerList")
+            }
+
+            Button {
+                showingReportPicker = true
+            } label: {
+                Label("Report", systemImage: "exclamationmark.bubble.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(IssueReportStyle.orange, in: Capsule())
+            }
+            .disabled(appState.issueReportAvailability != .ready)
+            .opacity(appState.issueReportAvailability == .ready ? 1 : 0.5)
+            .accessibilityHint("Report an issue at your current position")
+            .accessibilityIdentifier("report.open")
+
+            if let message = appState.issueReportAvailability.message {
+                Text(message)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
+        }
+        .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
     }
 
     // MARK: - Floating Controls & Attribution
@@ -128,12 +212,47 @@ struct FestivalMapView: View {
     private func floatingControlsOverlay(for document: FestivalMapDocument) -> some View {
         VStack {
             HStack(alignment: .top) {
-                Label(document.metadata.venue, systemImage: "map.fill")
+                Menu {
+                    Button {
+                        appState.selectManualVenue(nil)
+                    } label: {
+                        if appState.manualVenueId == nil {
+                            Label("Auto (GPS)", systemImage: "checkmark")
+                        } else {
+                            Label("Auto (GPS)", systemImage: "location")
+                        }
+                    }
+                    Divider()
+                    ForEach(appState.venueCatalog.venues) { venue in
+                        Button {
+                            appState.selectManualVenue(venue.id)
+                        } label: {
+                            if appState.manualVenueId == venue.id {
+                                Label(venue.name, systemImage: "checkmark")
+                            } else {
+                                Text(venue.name)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "map.fill")
+                        Text(appState.activeVenue.name)
+                        if appState.activeVenueSelection.mode == .autoGPS {
+                            Image(systemName: "location.fill")
+                                .font(.caption2)
+                        }
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(.ultraThinMaterial, in: Capsule())
                     .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
+                }
+                .accessibilityIdentifier("map.venuePicker")
 
                 Spacer()
 
@@ -171,6 +290,10 @@ struct FestivalMapView: View {
                             .background(.ultraThinMaterial, in: Circle())
                     }
                     .accessibilityLabel("Show my location")
+
+                    if appState.heatZones != nil, appState.activeVenueHasHeatmap {
+                        HeatmapToggleButton(isOn: $appState.showsHeatmapLayer)
+                    }
                 }
                 .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
             }
@@ -178,6 +301,17 @@ struct FestivalMapView: View {
             .padding(.top, 12)
 
             Spacer()
+
+            HStack(alignment: .bottom) {
+                if showsHeatmap {
+                    HeatmapLegend(updatedAt: appState.heatmapUpdatedAt)
+                        .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
+                }
+                Spacer()
+                issueReportControls
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 6)
 
             HStack {
                 Text(document.metadata.attribution)
@@ -193,10 +327,11 @@ struct FestivalMapView: View {
         }
     }
 
-    private func loadMapDocument() {
+    private func loadMapDocument(for venue: VenueEntry) {
         do {
-            let loaded = try FestivalMapDocument.loadBundled()
+            let loaded = try FestivalMapDocument.loadBundled(geojsonFilename: venue.geojson)
             try loaded.validate()
+            loadError = nil
             document = loaded
         } catch {
             loadError = error.localizedDescription
@@ -226,7 +361,7 @@ private struct MapFeatureDetailSheet: View {
                     if let stage = matchedStage {
                         StageCardView(
                             stage: stage,
-                            fallbackHLLCount: appState.hllCrowdCount,
+                            fallbackPeopleRange: appState.crowdDisplay.rangeText,
                             showVerifiedBadge: stage.updatedAt != nil
                         )
                         .padding()
@@ -240,7 +375,7 @@ private struct MapFeatureDetailSheet: View {
                                 queueMin: nil,
                                 crowd: nil
                             ),
-                            fallbackHLLCount: appState.hllCrowdCount,
+                            fallbackPeopleRange: appState.crowdDisplay.rangeText,
                             showVerifiedBadge: false
                         )
                         .padding()
@@ -263,7 +398,7 @@ private struct MapFeatureDetailSheet: View {
                 }
             }
             .sheet(isPresented: $showingMeetingComposer) {
-                POIMeetingSheet(poiName: feature.displayName) {
+                POIMeetingSheet(poiName: feature.displayName, place: MeetLink.Target(feature: feature)) {
                     dismiss()
                 }
                 .environmentObject(appState)
@@ -283,7 +418,7 @@ private struct MapFeatureDetailSheet: View {
             .pillButton(primary: true)
             .accessibilityLabel("Send meeting point for \(feature.displayName)")
 
-            Text("Sends an offline text message in your friend's conversation — no GPS coordinates shared.")
+            Text("Sends an offline message with this place on the festival map. Your own location is never shared.")
                 .font(.caption)
                 .foregroundStyle(LUColor.textSecondary)
         }
@@ -335,8 +470,8 @@ private struct POIMeetingSheet: View {
     @StateObject private var controller: POIMeetingDraftController
     let onSent: () -> Void
 
-    init(poiName: String, onSent: @escaping () -> Void) {
-        _controller = StateObject(wrappedValue: POIMeetingDraftController(poiName: poiName))
+    init(poiName: String, place: MeetLink.Target?, onSent: @escaping () -> Void) {
+        _controller = StateObject(wrappedValue: POIMeetingDraftController(poiName: poiName, place: place))
         self.onSent = onSent
     }
 
@@ -475,7 +610,7 @@ private struct POIMeetingSheet: View {
                         .stroke(LUColor.glassStroke, lineWidth: 1)
                 )
 
-            Text("Selected place: \(controller.poiName) · No GPS coordinates are shared.")
+            Text("Selected place: \(controller.poiName) · Your own location is never shared.")
                 .font(.caption2)
                 .foregroundStyle(LUColor.textTertiary)
         }
@@ -491,6 +626,150 @@ private struct POIMeetingSheet: View {
         }
         .pillButton(primary: true)
         .disabled(!controller.canRequestConfirmation(pairedFriends: appState.pairedFriends))
+    }
+}
+
+// MARK: - MEET-1 focus pin
+
+private final class MeetFocusAnnotation: MLNPointAnnotation {
+    init(title: String, coordinate: CLLocationCoordinate2D) {
+        super.init()
+        self.title = title
+        self.coordinate = coordinate
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+    }
+}
+
+/// Pink pin with the place name above it; drawn above the POI labels.
+private final class MeetFocusAnnotationView: MLNAnnotationView {
+    init(annotation: MeetFocusAnnotation, reuseIdentifier: String) {
+        super.init(reuseIdentifier: reuseIdentifier)
+        self.annotation = annotation
+        frame = CGRect(x: 0, y: 0, width: 160, height: 74)
+        centerOffset = CGVector(dx: 0, dy: -37)
+        layer.zPosition = 1000
+
+        let label = PaddedLabel()
+        label.text = annotation.title ?? "Meeting point"
+        label.font = .systemFont(ofSize: 13, weight: .semibold)
+        label.textColor = .white
+        label.textAlignment = .center
+        label.backgroundColor = UIColor(red: 1.0, green: 0.22, blue: 0.53, alpha: 1)
+        label.layer.cornerRadius = 9
+        label.layer.masksToBounds = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        let pin = UIImageView(image: UIImage(systemName: "mappin.circle.fill"))
+        pin.tintColor = UIColor(red: 1.0, green: 0.22, blue: 0.53, alpha: 1)
+        pin.preferredSymbolConfiguration = .init(pointSize: 30, weight: .bold)
+        pin.backgroundColor = .white
+        pin.layer.cornerRadius = 17
+        pin.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(label)
+        addSubview(pin)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: topAnchor),
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
+            label.heightAnchor.constraint(equalToConstant: 26),
+            pin.bottomAnchor.constraint(equalTo: bottomAnchor),
+            pin.centerXAnchor.constraint(equalTo: centerXAnchor),
+            pin.widthAnchor.constraint(equalToConstant: 34),
+            pin.heightAnchor.constraint(equalToConstant: 34),
+        ])
+        accessibilityLabel = "Meeting point: \(annotation.title ?? "")"
+        isAccessibilityElement = true
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+    }
+
+    private final class PaddedLabel: UILabel {
+        override func drawText(in rect: CGRect) {
+            super.drawText(in: rect.insetBy(dx: 8, dy: 0))
+        }
+
+        override var intrinsicContentSize: CGSize {
+            let size = super.intrinsicContentSize
+            return CGSize(width: size.width + 16, height: size.height)
+        }
+    }
+}
+
+// MARK: - LOW-6 report dots
+
+struct IssueReportSelection: Identifiable, Equatable {
+    let id: Data
+}
+
+private final class IssueReportAnnotation: MLNPointAnnotation {
+    let pin: IssueReportPin
+
+    init(pin: IssueReportPin) {
+        self.pin = pin
+        super.init()
+        coordinate = CLLocationCoordinate2D(latitude: pin.latitude, longitude: pin.longitude)
+        title = pin.category.label
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+/// Orange dot with the category icon; red with a "!" badge once Confirmed.
+private final class IssueReportAnnotationView: MLNAnnotationView {
+    init(annotation: IssueReportAnnotation) {
+        super.init(reuseIdentifier: nil)
+        self.annotation = annotation
+        let pin = annotation.pin
+        let size: CGFloat = 34
+        frame = CGRect(x: 0, y: 0, width: size + 8, height: size + 8)
+        layer.zPosition = 900
+
+        let dot = UIView(frame: CGRect(x: 4, y: 4, width: size, height: size))
+        dot.backgroundColor = pin.isConfirmed
+            ? UIColor(red: 0.86, green: 0.15, blue: 0.15, alpha: 1)
+            : UIColor(red: 1.0, green: 0.52, blue: 0.0, alpha: 1)
+        dot.layer.cornerRadius = size / 2
+        dot.layer.borderWidth = 2
+        dot.layer.borderColor = UIColor.white.cgColor
+        dot.layer.shadowColor = UIColor.black.cgColor
+        dot.layer.shadowOpacity = 0.3
+        dot.layer.shadowRadius = 3
+        dot.layer.shadowOffset = CGSize(width: 0, height: 1)
+        addSubview(dot)
+
+        let icon = UIImageView(image: UIImage(systemName: pin.category.symbol))
+        icon.tintColor = .white
+        icon.contentMode = .scaleAspectFit
+        icon.frame = dot.bounds.insetBy(dx: 8, dy: 8)
+        dot.addSubview(icon)
+
+        if pin.isConfirmed {
+            let badge = UILabel(frame: CGRect(x: size - 8, y: 0, width: 16, height: 16))
+            badge.text = "!"
+            badge.textAlignment = .center
+            badge.font = .systemFont(ofSize: 12, weight: .heavy)
+            badge.textColor = UIColor(red: 0.86, green: 0.15, blue: 0.15, alpha: 1)
+            badge.backgroundColor = .white
+            badge.layer.cornerRadius = 8
+            badge.layer.masksToBounds = true
+            addSubview(badge)
+        }
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityLabel = "Report: \(pin.category.label), \(pin.confirmationsText) confirmed\(pin.isConfirmed ? ", Confirmed" : "")"
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 }
 
@@ -583,7 +862,14 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
     let recenterToken: Int
     let userCenterToken: Int
     let userCoordinate: CLLocationCoordinate2D?
+    let focusRequest: MapFocusRequest?
+    let issueReports: [IssueReportPin]
+    /// HEAT-2: zone polygons and their levels; an empty `heatmapLevels` hides the layer.
+    let heatZones: [HeatZone]
+    let heatmapLevels: [HeatmapZoneLevel]
     let onSelectFeature: (FestivalMapFeature) -> Void
+    let onSelectIssueReport: (Data) -> Void
+    let onFocusApplied: (UUID) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(document: document, onSelectFeature: onSelectFeature)
@@ -620,6 +906,10 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         let coordinator = context.coordinator
         mapView.showsUserLocation = showsUserLocation
 
+        if coordinator.document != document {
+            coordinator.updateDocument(document, on: mapView, is3D: is3D)
+        }
+
         if coordinator.currentIsDarkMode != isDarkMode {
             coordinator.currentIsDarkMode = isDarkMode
             coordinator.updateBackgroundColor(on: mapView, isDarkMode: isDarkMode)
@@ -633,6 +923,21 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         if coordinator.lastRecenterToken != recenterToken {
             coordinator.lastRecenterToken = recenterToken
             coordinator.recenterToVenue(on: mapView, is3D: is3D, animated: true)
+        }
+
+        // LOW-6: orange report dots.
+        coordinator.onSelectIssueReport = onSelectIssueReport
+        coordinator.syncIssueReports(issueReports, on: mapView)
+
+        // HEAT-2: crowd heatmap fill (applied now, or once the style finished loading).
+        coordinator.syncHeatmap(zones: heatZones, levels: heatmapLevels, on: mapView)
+
+        // MEET-1: "Open on map" focus (applied now, or once the style finished loading).
+        coordinator.onFocusApplied = onFocusApplied
+        if let focusRequest, coordinator.lastFocusToken != focusRequest.token {
+            coordinator.lastFocusToken = focusRequest.token
+            coordinator.pendingFocus = focusRequest
+            coordinator.applyPendingFocusIfReady(on: mapView, is3D: is3D)
         }
 
         if coordinator.lastUserCenterToken != userCenterToken {
@@ -672,15 +977,25 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, MLNMapViewDelegate {
-        let document: FestivalMapDocument
+        var document: FestivalMapDocument
         let onSelectFeature: (FestivalMapFeature) -> Void
         weak var mapView: MLNMapView?
         var currentIs3D: Bool = true
         var currentIsDarkMode: Bool = false
         var lastRecenterToken: Int = 0
         var lastUserCenterToken: Int = 0
+        var lastFocusToken: UUID?
+        var pendingFocus: MapFocusRequest?
+        var onFocusApplied: ((UUID) -> Void)?
+        var onSelectIssueReport: ((Data) -> Void)?
+        private var issueReportAnnotations: [Data: IssueReportAnnotation] = [:]
+        private var venueAnnotations: [FestivalPointAnnotation] = []
+        private var focusAnnotation: MeetFocusAnnotation?
         private var interactiveLayerIds: Set<String> = []
         private var didConfigureLayers: Bool = false
+        private var heatmapZones: [HeatZone] = []
+        private var heatmapLevels: [HeatmapZoneLevel] = []
+        private var appliedHeatmapLevels: [HeatmapZoneLevel]?
 
         init(document: FestivalMapDocument, onSelectFeature: @escaping (FestivalMapFeature) -> Void) {
             self.document = document
@@ -751,6 +1066,7 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
                     return FestivalPointAnnotation(feature: feature, coordinate: coord)
                 }
                 if !annotations.isEmpty {
+                    venueAnnotations = annotations
                     mapView.addAnnotations(annotations)
                 }
             } catch {
@@ -758,6 +1074,117 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
             }
 
             recenterToVenue(on: mapView, is3D: currentIs3D, animated: false)
+            applyPendingFocusIfReady(on: mapView, is3D: currentIs3D)
+            applyHeatmap(on: mapView)
+        }
+
+        static let heatmapSourceId = "heatmap-zones"
+        static let heatmapFillLayerId = "heatmap-fill"
+
+        /// HEAT-2: keeps the requested zones/levels and applies them when the style is ready.
+        func syncHeatmap(zones: [HeatZone], levels: [HeatmapZoneLevel], on mapView: MLNMapView) {
+            heatmapZones = zones
+            heatmapLevels = levels
+            applyHeatmap(on: mapView)
+        }
+
+        /// One semi-transparent fill layer above the map layers (annotations stay on top).
+        private func applyHeatmap(on mapView: MLNMapView) {
+            guard didConfigureLayers, let style = mapView.style, appliedHeatmapLevels != heatmapLevels else { return }
+            appliedHeatmapLevels = heatmapLevels
+            let shape = MLNShapeCollectionFeature(shapes: HeatmapStyle.features(zones: heatmapZones, levels: heatmapLevels))
+            if let source = style.source(withIdentifier: Self.heatmapSourceId) as? MLNShapeSource {
+                source.shape = shape
+            } else {
+                let source = MLNShapeSource(identifier: Self.heatmapSourceId, shape: shape, options: nil)
+                style.addSource(source)
+                let fill = MLNFillStyleLayer(identifier: Self.heatmapFillLayerId, source: source)
+                fill.fillColor = HeatmapStyle.fillColorExpression
+                fill.fillOpacity = HeatmapStyle.fillOpacityExpression
+                fill.fillOutlineColor = HeatmapStyle.fillColorExpression
+                // On top of the extrusions: below them the "area" blocks hide most zones. Semi-transparent,
+                // so buildings and paths stay readable.
+                style.addLayer(fill)
+            }
+            style.layer(withIdentifier: Self.heatmapFillLayerId)?.isVisible = !heatmapLevels.isEmpty
+        }
+
+        /// VENUE-HALO: reload GeoJSON shape source, POI label annotations, and camera when switching venues.
+        func updateDocument(_ newDocument: FestivalMapDocument, on mapView: MLNMapView, is3D: Bool) {
+            document = newDocument
+            guard didConfigureLayers, let style = mapView.style else { return }
+
+            do {
+                let sanitized = try newDocument.sanitizedFeatureCollectionData()
+                let shape = try MLNShape(data: sanitized, encoding: String.Encoding.utf8.rawValue)
+                if let source = style.source(withIdentifier: "festival-map") as? MLNShapeSource {
+                    source.shape = shape
+                }
+            } catch {
+                // Keep existing source cleanly if GeoJSON serialization fails.
+            }
+
+            if !venueAnnotations.isEmpty {
+                mapView.removeAnnotations(venueAnnotations)
+                venueAnnotations.removeAll()
+            }
+            let annotations: [FestivalPointAnnotation] = newDocument.features.compactMap { feature in
+                guard feature.shouldDisplayLabelAnnotation,
+                      let coord = feature.geometry.centroidCoordinate else {
+                    return nil
+                }
+                return FestivalPointAnnotation(feature: feature, coordinate: coord)
+            }
+            if !annotations.isEmpty {
+                venueAnnotations = annotations
+                mapView.addAnnotations(annotations)
+            }
+
+            recenterToVenue(on: mapView, is3D: is3D, animated: true)
+        }
+
+        /// MEET-1: fly to the place, zoomed in, with a pin (named after the POI when it is on the map).
+        func applyPendingFocusIfReady(on mapView: MLNMapView, is3D: Bool) {
+            guard didConfigureLayers, let request = pendingFocus else { return }
+            pendingFocus = nil
+            let place = request.place
+            let coordinate = CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
+            let feature = document.feature(withId: place.poiId)
+
+            if let focusAnnotation {
+                mapView.removeAnnotation(focusAnnotation)
+            }
+            let pin = MeetFocusAnnotation(title: feature?.displayName ?? "Meeting point", coordinate: coordinate)
+            focusAnnotation = pin
+            mapView.addAnnotation(pin)
+
+            let pitch = CGFloat(is3D ? FestivalMapPalette.defaultPitchDegrees : FestivalMapPalette.flatPitchDegrees)
+            let size = mapView.bounds.size == .zero ? CGSize(width: 390, height: 600) : mapView.bounds.size
+            let altitude = MLNAltitudeForZoomLevel(Self.focusZoom, pitch, coordinate.latitude, size)
+            let camera = MLNMapCamera(
+                lookingAtCenter: coordinate,
+                altitude: altitude,
+                pitch: pitch,
+                heading: document.metadata.bearingDeg
+            )
+            mapView.fly(to: camera, withDuration: 1.2, completionHandler: nil)
+            onFocusApplied?(request.token)
+        }
+
+        static let focusZoom: Double = 18.3
+
+        /// LOW-6: adds, updates (status / counts) and removes report dots to match `pins`.
+        func syncIssueReports(_ pins: [IssueReportPin], on mapView: MLNMapView) {
+            let wanted = Dictionary(uniqueKeysWithValues: pins.map { ($0.id, $0) })
+            for (id, annotation) in issueReportAnnotations where wanted[id] != annotation.pin {
+                mapView.removeAnnotation(annotation)
+                issueReportAnnotations[id] = nil
+            }
+            for pin in pins where issueReportAnnotations[pin.id] == nil {
+                let annotation = IssueReportAnnotation(pin: pin)
+                issueReportAnnotations[pin.id] = annotation
+                mapView.addAnnotation(annotation)
+            }
         }
 
         func recenterToVenue(on mapView: MLNMapView, is3D: Bool, animated: Bool) {
@@ -789,6 +1216,14 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         @objc func handleMapTap(_ recognizer: UITapGestureRecognizer) {
             guard recognizer.state == .ended, let mapView else { return }
             let point = recognizer.location(in: mapView)
+            // LOW-6: a report dot sits above the stage/POI layers, so it wins the tap.
+            for annotation in issueReportAnnotations.values {
+                if let view = mapView.view(for: annotation), !view.isHidden,
+                   view.convert(view.bounds, to: mapView).insetBy(dx: -6, dy: -6).contains(point) {
+                    onSelectIssueReport?(annotation.pin.id)
+                    return
+                }
+            }
             let hitFeatures = mapView.visibleFeatures(at: point, styleLayerIdentifiers: interactiveLayerIds)
             for hit in hitFeatures {
                 if let featureId = hit.attribute(forKey: "id") as? String,
@@ -800,6 +1235,12 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, viewFor annotation: MLNAnnotation) -> MLNAnnotationView? {
+            if let focus = annotation as? MeetFocusAnnotation {
+                return MeetFocusAnnotationView(annotation: focus, reuseIdentifier: "meet-focus-pin")
+            }
+            if let report = annotation as? IssueReportAnnotation {
+                return IssueReportAnnotationView(annotation: report)
+            }
             guard let festivalAnnotation = annotation as? FestivalPointAnnotation else {
                 return nil
             }
@@ -816,6 +1257,11 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, didSelect annotation: MLNAnnotation) {
+            if let report = annotation as? IssueReportAnnotation {
+                onSelectIssueReport?(report.pin.id)
+                mapView.deselectAnnotation(annotation, animated: false)
+                return
+            }
             guard let festivalAnnotation = annotation as? FestivalPointAnnotation else { return }
             onSelectFeature(festivalAnnotation.feature)
             mapView.deselectAnnotation(annotation, animated: false)

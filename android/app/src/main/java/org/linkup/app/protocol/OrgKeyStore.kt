@@ -108,7 +108,26 @@ class OrgKeyStore(initialKeys: Collection<OrganizerKey> = emptyList()) {
             return BroadcastVerifyResult.Invalid(DropReason.TYPE)
         }
         val keyId = frame.bcastKeyId ?: return BroadcastVerifyResult.Invalid(DropReason.PAYLOAD_LEN)
+        val kind = frame.bcastKind ?: return BroadcastVerifyResult.Invalid(DropReason.BROADCAST_KIND)
         val sig = frame.signature ?: return BroadcastVerifyResult.Invalid(DropReason.BAD_SIGNATURE)
+        if (kind == BcastKind.REPORT || kind == BcastKind.VOTE) {
+            if (keyId != ReportConstants.SELF_SIGNED_KEY_ID || frame.payload.size < 44) {
+                return BroadcastVerifyResult.Invalid(DropReason.UNKNOWN_KEY)
+            }
+            val pk = frame.payload.copyOfRange(12, 44)
+            if (frame.srcId != Ed25519Crypto.orgSrcId(pk)) {
+                return BroadcastVerifyResult.Invalid(DropReason.ORGANIZER_SOURCE)
+            }
+            val signed = FrameCodec.signedBytes(frame)
+            return if (Ed25519Crypto.verify(pk, signed, sig)) {
+                BroadcastVerifyResult.Valid(OrganizerKey(ReportConstants.SELF_SIGNED_KEY_ID, pk, "Anonymous"))
+            } else {
+                BroadcastVerifyResult.Invalid(DropReason.BAD_SIGNATURE)
+            }
+        }
+        if (keyId == ReportConstants.SELF_SIGNED_KEY_ID) {
+            return BroadcastVerifyResult.Invalid(DropReason.UNKNOWN_KEY)
+        }
         val key = get(keyId) ?: return BroadcastVerifyResult.Invalid(DropReason.UNKNOWN_KEY)
         if (frame.srcId != key.expectedSrcId) {
             return BroadcastVerifyResult.Invalid(DropReason.ORGANIZER_SOURCE)

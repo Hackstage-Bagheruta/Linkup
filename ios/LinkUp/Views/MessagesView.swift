@@ -18,6 +18,20 @@ struct MessagesView: View {
                     emptyState
                 } else {
                     List {
+                        if appState.bluetoothAvailability.showsPersistentWarning {
+                            Section {
+                                BluetoothStatusBanner(availability: appState.bluetoothAvailability, compact: true)
+                            }
+                            .listRowBackground(LUColor.alertSoft)
+                        }
+
+                        if appState.showsNotificationsOffBanner {
+                            Section {
+                                NotificationsOffBanner()
+                            }
+                            .listRowBackground(LUColor.surface1)
+                        }
+
                         if let banner = appState.statusBanner {
                             Section {
                                 Label(banner, systemImage: "checkmark.circle.fill")
@@ -152,6 +166,18 @@ struct MessagesView: View {
             .onChange(of: appState.pairedFriends.map(\.id)) { pairedIds in
                 openFriendIds = Self.prunedPath(openFriendIds, pairedIds: pairedIds)
             }
+            // NOTIF-1: a message-notification tap opens that chat.
+            .onChange(of: appState.pendingOpenChatFriendId) { friendId in
+                guard let friendId else { return }
+                openFriendIds = [friendId]
+                appState.pendingOpenChatFriendId = nil
+            }
+            .onAppear {
+                if let friendId = appState.pendingOpenChatFriendId {
+                    openFriendIds = [friendId]
+                    appState.pendingOpenChatFriendId = nil
+                }
+            }
             .navigationDestination(for: Data.self) { friendId in
                 if let friend = appState.pairedFriends.first(where: { $0.id == friendId }) {
                     FriendChatView(friend: friend)
@@ -162,13 +188,13 @@ struct MessagesView: View {
                     Button {
                         showingScannerSheet = true
                     } label: {
-                        Label("Scan QR", systemImage: "qrcode.viewfinder")
+                        Label("Scan code", systemImage: "qrcode.viewfinder")
                     }
 
                     Button {
                         showingPairingSheet = true
                     } label: {
-                        Label("My QR", systemImage: "qrcode")
+                        Label("My code", systemImage: "qrcode")
                     }
                 }
             }
@@ -191,11 +217,16 @@ struct MessagesView: View {
 
     private var emptyState: some View {
         VStack(spacing: 16) {
+            if appState.bluetoothAvailability.showsPersistentWarning {
+                BluetoothStatusBanner(availability: appState.bluetoothAvailability)
+                    .padding(.horizontal, 16)
+            }
+
             Image(systemName: "qrcode.viewfinder")
                 .font(.system(size: 48))
                 .foregroundStyle(LUColor.violet)
             LUHeading(lead: "No", highlight: "Friends", trail: "yet")
-            Text("Scan a friend's LinkUp QR code or show yours to start messaging offline with up to 2 relays.")
+            Text("Scan a friend's LinkUp code to start chatting – no signal needed. Chats work without signal: messages hop through phones nearby.")
                 .font(.subheadline)
                 .foregroundStyle(LUColor.textSecondary)
                 .multilineTextAlignment(.center)
@@ -213,14 +244,14 @@ struct MessagesView: View {
                 Button {
                     showingScannerSheet = true
                 } label: {
-                    Label("Scan QR", systemImage: "qrcode.viewfinder")
+                    Label("Scan code", systemImage: "qrcode.viewfinder")
                 }
                 .pillButton(primary: true)
 
                 Button {
                     showingPairingSheet = true
                 } label: {
-                    Label("My QR", systemImage: "qrcode")
+                    Label("My code", systemImage: "qrcode")
                 }
                 .pillButton(primary: false)
             }
@@ -242,9 +273,8 @@ struct MessagesView: View {
                         .font(.headline)
                         .foregroundStyle(LUColor.textPrimary)
                     if let peer = nearbyPeer {
-                        // Live BLE distance stays green (tokens.md rule 2).
-                        Text(String(format: "%.1f m", peer.estimatedMeters))
-                            .monospacedDigit()
+                        // Live distance stays green (tokens.md rule 2). CAL-2 band words; meters only inside Very close.
+                        Text(peer.proximityText)
                             .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
                     }
                     Spacer()
@@ -263,7 +293,7 @@ struct MessagesView: View {
                                 .foregroundStyle(FriendChatView.statusColor(state))
                                 .accessibilityLabel(state.title)
                         }
-                        Text(last.text)
+                        Text(MeetLink.previewText(last.text))
                             .font(.subheadline)
                             .foregroundStyle(LUColor.textSecondary)
                             .lineLimit(1)
@@ -298,11 +328,19 @@ private struct FriendChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if appState.bluetoothAvailability.showsPersistentWarning {
+                BluetoothStatusBanner(availability: appState.bluetoothAvailability, compact: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(LUColor.alertSoft)
+                Divider()
+            }
+
             if appState.hasStaleBondWarning || appState.staleBondPeerIds.contains(friend.id) {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(LUColor.alert)
-                    Text("Forget this device in Settings → Bluetooth if messages stay queued.")
+                    Text("Messages stuck on Sending? Open Settings → Bluetooth, forget this phone, then try again.")
                         .font(.caption)
                         .foregroundStyle(LUColor.textPrimary)
                     Spacer(minLength: 0)
@@ -337,6 +375,8 @@ private struct FriendChatView: View {
         }
         .background(LUColor.background.ignoresSafeArea())
         .navigationTitle(friend.displayName)
+        .onAppear { appState.setOpenChat(friend.id) }
+        .onDisappear { appState.clearOpenChat(friend.id) }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // REDESIGN-3: the friend's pink avatar ring keeps a small pink dose on every chat.
@@ -381,8 +421,7 @@ private struct FriendChatView: View {
             if message.isOutgoing { Spacer(minLength: 40) }
 
             VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
-                Text(message.text)
-                    .font(.body)
+                bubbleContent(message)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     // REDESIGN-3: own bubble = surface2 + 1pt green hairline; incoming = surface1.
@@ -403,17 +442,50 @@ private struct FriendChatView: View {
                         deliveryStatusLine(message, now: context.date)
                     }
                 } else {
-                    Label(
-                        appState.formatHopTrace(srcId: message.senderId, hopTrace: message.hopTrace),
-                        systemImage: "point.topleft.down.curvedto.point.bottomright.up"
-                    )
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(LUColor.textSecondary)
+                    // 30f6662a: release shows how it arrived in plain words; the id-level hop trace is debug-only.
+                    Label(incomingPathText(message), systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+                        .font(.caption2)
+                        .foregroundStyle(LUColor.textSecondary)
                 }
             }
 
             if !message.isOutgoing { Spacer(minLength: 40) }
         }
+    }
+
+    /// MEET-1: a valid "Meet here" link line becomes a map card at the top; the link line is hidden.
+    @ViewBuilder
+    private func bubbleContent(_ message: ChatMessage) -> some View {
+        if let meet = MeetLink.parse(message.text) {
+            VStack(alignment: .leading, spacing: 8) {
+                MeetMapCard(messageId: message.id, place: meet.place)
+                if !meet.sentence.isEmpty {
+                    Text(meet.sentence)
+                        .font(.body)
+                }
+            }
+        } else {
+            Text(message.text)
+                .font(.body)
+        }
+    }
+
+    private func incomingPathText(_ message: ChatMessage) -> String {
+        #if DEBUG
+        return appState.formatHopTrace(srcId: message.senderId, hopTrace: message.hopTrace)
+        #else
+        return ReleaseWording.relayPath(relays: message.hopTrace.count)
+        #endif
+    }
+
+    /// Secondary text after "Delivered": "via 2 phones" in release, the id-level receipt trace in debug.
+    private func deliveredDetail(_ message: ChatMessage) -> String? {
+        let trace = message.receiptTrace ?? []
+        #if DEBUG
+        return appState.formatHopTrace(srcId: friend.id, hopTrace: trace)
+        #else
+        return trace.isEmpty ? nil : ReleaseWording.relayPath(relays: trace.count).lowercased()
+        #endif
     }
 
     @ViewBuilder
@@ -423,9 +495,9 @@ private struct FriendChatView: View {
             DeliveryStatusIcon(state: state)
             switch state {
             case .delivered:
-                // Hop trace of the returning receipt stays as secondary detail.
+                // How the receipt came back stays as secondary detail ("via 2 phones").
                 Text(state.title).foregroundColor(LUColor.violet)
-                    + Text(" · " + appState.formatHopTrace(srcId: friend.id, hopTrace: message.receiptTrace ?? []))
+                    + Text(deliveredDetail(message).map { " · " + $0 } ?? "")
                     .foregroundColor(LUColor.textSecondary)
             case .notDelivered:
                 Text(state.title)
@@ -473,13 +545,15 @@ private struct FriendChatView: View {
             }
 
             HStack {
-                Text("Hop Trace & delivery receipt enabled")
+                Text(byteCount > 280 ? "Message is too long." : "You'll see when your message is delivered")
                     .font(.caption2)
-                    .foregroundStyle(LUColor.textSecondary)
+                    .foregroundStyle(byteCount > 280 ? LUColor.alert : LUColor.textSecondary)
                 Spacer()
+                #if DEBUG
                 Text("\(byteCount)/280 B")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(byteCount > 280 ? LUColor.alert : LUColor.textSecondary)
+                #endif
             }
         }
         .padding(.horizontal)
@@ -638,7 +712,7 @@ struct QRPairingSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("My LinkUp QR Code") {
+                Section("Show this code to a friend") {
                     VStack(spacing: 12) {
                         if let qrImage = generateQRCode(from: appState.ownPairingURI) {
                             // Quiet zone stays white for scanners; pink corner brackets mark the QR (REDESIGN-3).
@@ -656,18 +730,21 @@ struct QRPairingSheet: View {
                                 )
                         }
 
+                        #if DEBUG
+                        // 30f6662a: the raw pairing URI is a developer detail; release shows only the QR + copy button.
                         Text(appState.ownPairingURI)
                             .font(.caption2.monospaced())
                             .foregroundStyle(LUColor.textSecondary)
                             .multilineTextAlignment(.center)
                             .textSelection(.enabled)
+                        #endif
 
                         Button {
                             UIPasteboard.general.string = appState.ownPairingURI
-                            feedbackMessage = "Copied pairing URI to clipboard."
+                            feedbackMessage = "Invite link copied."
                             isFeedbackError = false
                         } label: {
-                            Label("Copy Pairing URI", systemImage: "doc.on.doc")
+                            Label("Copy invite link", systemImage: "doc.on.doc")
                         }
                         .pillButton(primary: false)
                     }
@@ -691,38 +768,51 @@ struct QRPairingSheet: View {
                         }
                         .disabled(!isNameInputValid)
                     }
+                    #if DEBUG
+                    let showNameStatusRow = true
+                    #else
+                    let showNameStatusRow = nameError != nil || nameByteCount > UsernameValidator.maxBytes
+                    #endif
+                    if showNameStatusRow {
                     HStack {
                         if let nameError {
                             Text(nameError)
                                 .font(.caption)
                                 .foregroundStyle(LUColor.alert)
+                        } else if nameByteCount > UsernameValidator.maxBytes {
+                            Text("Choose a shorter name")
+                                .font(.caption)
+                                .foregroundStyle(LUColor.alert)
                         }
                         Spacer()
+                        #if DEBUG
                         Text("\(nameByteCount)/\(UsernameValidator.maxBytes) B")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(nameByteCount > UsernameValidator.maxBytes ? LUColor.alert : LUColor.textSecondary)
+                        #endif
+                    }
                     }
                 } header: {
-                    Text("My Display Name (1–32 UTF-8 bytes)")
+                    Text("My display name")
                 } footer: {
-                    Text("Friends who already scanned your QR will see the new name the next time you connect.")
+                    Text("Friends who already scanned your code will see the new name the next time you're nearby.")
                 }
 
-                Section("Import Friend or Organizer URI") {
+                Section("Import link") {
                     Button {
                         showingScanner = true
                     } label: {
-                        Label("Scan QR Code with Camera", systemImage: "qrcode.viewfinder")
+                        Label("Scan a LinkUp code", systemImage: "qrcode.viewfinder")
                             .fontWeight(.semibold)
                     }
 
-                    TextField("linkup://pair?v=1&id=... or linkup://org?v=1&...", text: $uriInput, axis: .vertical)
+                    TextField("Paste an invite link", text: $uriInput, axis: .vertical)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .font(.caption.monospaced())
+                        .font(.caption)
 
                     HStack {
-                        Button("Paste") {
+                        Button("Paste link") {
                             if let clip = UIPasteboard.general.string {
                                 uriInput = clip
                             }
@@ -731,7 +821,7 @@ struct QRPairingSheet: View {
 
                         Spacer()
 
-                        Button("Import URI") {
+                        Button("Import link") {
                             let result = appState.handleURIString(uriInput)
                             switch result {
                             case .success(let message):
@@ -739,7 +829,8 @@ struct QRPairingSheet: View {
                                 isFeedbackError = false
                                 uriInput = ""
                             case .failure:
-                                feedbackMessage = appState.errorMessage ?? "Failed to import URI."
+                                feedbackMessage = appState.errorMessage
+                                    ?? "That link didn't work. Ask your friend to show their LinkUp code again."
                                 isFeedbackError = true
                             }
                         }
@@ -761,7 +852,7 @@ struct QRPairingSheet: View {
             .background(LUColor.background.ignoresSafeArea())
             .luGlow() // the one glow on this sheet: pink behind the QR
             .tint(LUColor.accent)
-            .navigationTitle("Pair & Keys")
+            .navigationTitle("My LinkUp code")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

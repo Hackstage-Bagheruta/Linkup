@@ -1,6 +1,6 @@
 # BLE-SPEC v1 — LinkUp wire contract
 
-Status: **v1.3** (SPEC_CHANGE proposal for LOW-1 `1956db39` + LOW-2 `5ddf4461`, see §12; backward-compatible with v1.2) · Owner: BLE/crypto contract architect
+Status: **v1.3.1** (v1.3 SPEC_CHANGE for LOW-1 `1956db39` + LOW-2 `5ddf4461`, plus v1.3.1 `LOC` flags for RADAR-3 `932ebc1a`, see §12; backward-compatible with v1.2) · Owner: BLE/crypto contract architect
 Reviewers required before implementation starts: Team lead (`alex-claude`), QA/interop owner, Android owner, iOS owner (`ACK` on the task thread).
 After approval, any change to this file is a `SPEC_CHANGE` to `@all`. Protocol freeze after hour 14.
 
@@ -167,7 +167,7 @@ NEVER enqueue `LOC`. Receivers MUST NOT emit `RECEIPT` for `LOC`. Plaintext (`16
 | 4 | 4 | `i32` | `lon_e7` — longitude in `1e-7` deg (quantized to nearest `100`; `0` when `FLAG_STOP` set) |
 | 8 | 2 | `u16` | `accuracy_dm` — horizontal accuracy in decimeters (`0..65535`; `0` when `FLAG_STOP` set) |
 | 10 | 4 | `u32` | `seq` — persisted per-peer per-direction monotonic counter (`≥ 1`; replay protection across restarts, §7.3) |
-| 14 | 1 | `u8` | `loc_flags` — bit 0 (`0x01`) = `FLAG_STOP` (sharing disabled / revoke; receiver MUST erase cached location immediately). Bits 1–7 MUST be `0`. |
+| 14 | 1 | `u8` | `loc_flags` — bit 0 (`0x01`) = `FLAG_STOP` (sharing disabled / revoke; receiver MUST erase cached location immediately; MUST be the only bit set). v1.3.1 (`RADAR-3`, `docs/spec/RADAR-3.md`): bit 1 (`0x02`) = `FLAG_REQ` (sender's radar is open: receiver with sharing ON answers for 30 s); bit 2 (`0x04`) = `FLAG_NOFIX` (no coordinates in this frame: `lat_e7`/`lon_e7`/`accuracy_dm` MUST be `0`). Bits 3–7 MUST be `0`; an invalid combination or unknown bit → drop after decryption without advancing `last_rx_seq`. |
 | 15 | 1 | `u8` | `reserved` — `0x00` on send, ignored on receive. |
 
 **FRIEND_REQ (`0x05`, v1.3 — mutual add request after `v=2` QR scan, `LOW-2`)** — signed, QR-token-bound
@@ -273,6 +273,23 @@ never replaces it). Unknown keys ignored. The newest `created_at` per `stage` wi
   write response for the frame's **last chunk** arrives.
 - A frame stays queued (another peer may be a better path) until it expires or, for MSG, until its RECEIPT
   is seen. `sent_to` prevents resending it to the same peer, so the queue for a peer does drain.
+- **Local relay policy (TE-1, informative).** Relayed frames MAY be limited by local policy. Examples:
+  - suppressing a relay copy after duplicate receptions;
+  - a density-dependent copy budget;
+  - purging a STAGE_UPDATE or HEATMAP superseded by a newer one from the same signer;
+  - per-source queue quotas;
+  - never evicting an own frame for a relayed one;
+  - ranking connection targets.
+
+  Such a policy MUST NOT:
+  - change any byte on the air;
+  - stop offering a queued frame to its `dst_id`;
+  - stop offering a frame this phone originated to any eligible peer.
+
+  Queue rules may still drop a superseded frame or one over a quota.
+
+  Phones with and without a local policy interoperate unchanged. Defaults and evidence:
+  `docs/research/relay-sim-results.md`; iOS: `RelayPolicy.swift`.
 
 ### 6.3 Hop Trace display
 
@@ -546,6 +563,7 @@ The fixtures task derives one canonical vector per row from §9.
 | `LOC` (`0x04`) with 1-bit flipped ciphertext/tag/header or wrong key | §7.3 AES-256-GCM tag / AAD failure; dropped silently before dedup |
 | `LOC` (`0x04`) with `seq <= last_rx_seq[fp_recv]` (incl. after restart) | §7.3 persisted key-fingerprint monotonic replay check |
 | `LOC` (`0x04`) from friend without authenticated `pk` | §7.3 `pk` authenticated ONLY via QR / SAS-confirmed `FRIEND_REQ` |
+| `LOC` (`0x04`) with `loc_flags` bit 3–7 set, `FLAG_STOP` with another bit, or `FLAG_STOP`/`FLAG_NOFIX` with non-zero coordinates (v1.3.1) | §5.3 `loc_flags` rules; drop without advancing `last_rx_seq` (`core/radar/traces/radar3_vectors.json` `plaintext_errors`, `aead_drop`) |
 | `FRIEND_REQ` (`0x05`) with `max_hops = 1` or `hop_count = 1` | §5.3 `FRIEND_REQ` is strictly direct-only (`max_hops = 0`) |
 | `FRIEND_REQ` (`0x05`) with bad Ed25519 signature or expired header | §6.1 / §7.4 NEVER prompt/add without valid signature & fresh header |
 | `FRIEND_REQ` (`0x05`) with bad/missing `qr_proof` or expired/used token `t` | §7.4 mandatory HMAC-SHA256 proof against active single-use QR token |
@@ -565,6 +583,10 @@ The fixtures task derives one canonical vector per row from §9.
 
 ## 12. Changelog
 
+- **v1.3.1** (`SPEC_CHANGE` for `RADAR-3` `932ebc1a`, approved by `alex-claude` #4087; additive, no `LOC` implementation was on main; §9 hex and every `fixtures/ble-v1.3.json` vector unchanged):
+  `LOC` `loc_flags` bit 1 `FLAG_REQ` and bit 2 `FLAG_NOFIX`, `FLAG_STOP` must stand alone, invalid flags dropped after decryption (§5.3, §10).
+  Radar-only application profile (when to send, 5 s rate, 30 s request window and receive TTL, default-OFF toggle) in `docs/spec/RADAR-3.md`;
+  vectors in `core/radar/traces/radar3_vectors.json` (`node core/radar/gen_radar3.mjs --check`).
 - **v1.3** (`SPEC_CHANGE` for `LOW-1` `1956db39` + `LOW-2` `5ddf4461`, incorporating `#1089` + `#1390` + `#1456` security reviews; §9 v1.2 hex unchanged):
   added `LOC` (`0x04`) direct-only (`max_hops = 0`, `ttl_sec 1..60`, symmetric ±300 s clock skew) pairwise AEAD-encrypted (`X25519 + HKDF-SHA256 + AES-256-GCM`, 12 B CSPRNG nonce, key-fingerprint `seq` persisted alongside keys before send, `FLAG_STOP` revoke, zero coordinate logging) (§5.1, §5.3, §6.1, §7.3);
   added direct-only (`max_hops = 0`) `FRIEND_REQ` (`0x05`) → `FRIEND_ACK` (`0x06`, `nonce_B`) → 6-digit HKDF SAS visual compare (≥ 32-bit `fp`, 1 prompt per token, consumed on accept/decline/timeout, 60 s timeout from ACK, existing-friend key-mismatch reject) → `FRIEND_CONFIRM` (`0x07`) mutual pairing protocol with mandatory 16 B HMAC-SHA256 proofs and persisted replay cache (§5.1, §5.3, §6.1, §7.4);

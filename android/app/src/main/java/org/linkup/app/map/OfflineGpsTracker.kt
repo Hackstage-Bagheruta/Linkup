@@ -27,6 +27,8 @@ class OfflineGpsTracker(
         private set
     var lastLat: Double? = null
         private set
+    var lastFixTimeMs: Long? = null
+        private set
 
     private val listener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -94,6 +96,7 @@ class OfflineGpsTracker(
         if (loc.longitude in -180.0..180.0 && loc.latitude in -90.0..90.0) {
             lastLon = loc.longitude
             lastLat = loc.latitude
+            lastFixTimeMs = if (loc.time > 0L) loc.time else System.currentTimeMillis()
             onLocation(loc.longitude, loc.latitude)
         }
     }

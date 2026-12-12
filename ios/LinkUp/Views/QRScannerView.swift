@@ -53,14 +53,14 @@ struct QRScannerView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: toast)
-            .navigationTitle("SCAN LINKUP QR")
+            .navigationTitle("SCAN LINKUP CODE")
             .navigationBarTitleDisplayMode(.inline)
             .tint(LUColor.accent)
             .preferredColorScheme(.dark)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if isCameraHardwareAvailable && authorizationStatus == .authorized {
-                        Button(showingManualEntry ? "Camera" : "Paste URI") {
+                        Button(showingManualEntry ? "Camera" : "Paste link") {
                             showingManualEntry.toggle()
                         }
                     }
@@ -109,7 +109,7 @@ struct QRScannerView: View {
                     .background(Color.black.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
                     .shadow(color: .black.opacity(0.35), radius: 8)
 
-                Text("Point at a friend's LinkUp QR or Organizer Key QR")
+                Text("Point at a friend's LinkUp code or an organizer code")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
@@ -130,7 +130,7 @@ struct QRScannerView: View {
                     Button {
                         showingManualEntry = true
                     } label: {
-                        Label("Paste URI", systemImage: "doc.on.clipboard")
+                        Label("Paste link", systemImage: "doc.on.clipboard")
                             .font(.caption.weight(.semibold))
                     }
                     .pillButton(primary: true)
@@ -164,7 +164,7 @@ struct QRScannerView: View {
                 Text("Camera Unavailable")
                     .font(LUFont.cardTitle)
                     .textCase(.uppercase)
-                Text("Running without camera hardware (e.g., iOS Simulator). Paste a linkup://pair or linkup://org URI below to test offline.")
+                Text("This device has no camera. Paste an invite link below instead.")
                     .font(.subheadline)
                     .foregroundStyle(LUColor.textSecondary)
                     .multilineTextAlignment(.center)
@@ -179,7 +179,7 @@ struct QRScannerView: View {
                 Text("Camera Permission Needed")
                     .font(LUFont.cardTitle)
                     .textCase(.uppercase)
-                Text("Enable Camera access in Settings > LinkUp to scan QR codes offline, or paste a linkup:// URI below.")
+                Text("Allow Camera access in Settings → LinkUp to scan codes, or paste an invite link below.")
                     .font(.subheadline)
                     .foregroundStyle(LUColor.textSecondary)
                     .multilineTextAlignment(.center)
@@ -207,10 +207,10 @@ struct QRScannerView: View {
             .glassCard(padding: 18)
         } else {
             VStack(spacing: 8) {
-                Label("Manual Offline URI Entry", systemImage: "keyboard")
+                Label("Paste an invite link", systemImage: "keyboard")
                     .font(LUFont.cardTitle)
                     .textCase(.uppercase)
-                Text("Paste a friend pairing URI or organizer key URI if stage lighting prevents camera scanning.")
+                Text("Can't scan in the stage lights? Paste an invite link instead.")
                     .font(.caption)
                     .foregroundStyle(LUColor.textSecondary)
                     .multilineTextAlignment(.center)
@@ -222,14 +222,14 @@ struct QRScannerView: View {
 
     private var manualURIEntryCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            LUHeading(lead: "Paste", highlight: "LinkUp", trail: "URI", font: LUFont.cardTitle)
+            LUHeading(lead: "Paste", highlight: "invite", trail: "link", font: LUFont.cardTitle)
 
-            Text("Accepts linkup://pair?v=1&id=…&n=… or linkup://org?v=1&kid=…&pk=…&l=…")
+            Text("Ask your friend to copy their LinkUp invite link and send it to you.")
                 .font(.caption)
                 .foregroundStyle(LUColor.textSecondary)
 
             TextField(
-                "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%20Doe%21",
+                "Paste an invite link",
                 text: $manualURI,
                 axis: .vertical
             )
@@ -243,7 +243,7 @@ struct QRScannerView: View {
             )
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .font(.caption.monospaced())
+            .font(.caption)
 
             HStack(spacing: 12) {
                 Button {
@@ -260,7 +260,7 @@ struct QRScannerView: View {
                 Button {
                     applyURI(manualURI, clearInputOnSuccess: true)
                 } label: {
-                    Label("Apply URI", systemImage: "checkmark.circle.fill")
+                    Label("Add friend", systemImage: "checkmark.circle.fill")
                 }
                 .pillButton(primary: true)
                 .disabled(manualURI.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -460,31 +460,31 @@ private struct CameraQRPreviewRepresentable: UIViewRepresentable {
             defer { session.commitConfiguration() }
 
             guard let device = AVCaptureDevice.default(for: .video) else {
-                notifyFailure("No camera device available. Use Paste URI instead.")
+                notifyFailure("No camera available. Use Paste link instead.")
                 return false
             }
 
             do {
                 let input = try AVCaptureDeviceInput(device: device)
                 guard session.canAddInput(input) else {
-                    notifyFailure("Could not attach camera input. Use Paste URI instead.")
+                    notifyFailure("The camera couldn't start. Use Paste link instead.")
                     return false
                 }
                 session.addInput(input)
             } catch {
-                notifyFailure("Camera initialization failed: \(error.localizedDescription)")
+                notifyFailure("The camera couldn't start. Use Paste link instead.")
                 return false
             }
 
             let metadataOutput = AVCaptureMetadataOutput()
             guard session.canAddOutput(metadataOutput) else {
-                notifyFailure("Could not configure QR metadata output. Use Paste URI instead.")
+                notifyFailure("Scanning isn't available right now. Use Paste link instead.")
                 return false
             }
             session.addOutput(metadataOutput)
             metadataOutput.setMetadataObjectsDelegate(self, queue: DispatchQueue.main)
             guard metadataOutput.availableMetadataObjectTypes.contains(.qr) else {
-                notifyFailure("QR code scanning is not supported on this device.")
+                notifyFailure("This device can't scan codes. Use Paste link instead.")
                 return false
             }
             metadataOutput.metadataObjectTypes = [.qr]

@@ -24,6 +24,10 @@ android {
         versionName = "1.0"
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
@@ -52,16 +56,33 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }
 
 val syncFestivalMapAsset by tasks.registering(Copy::class) {
-    val repoMapFile = rootProject.file("../fixtures/map/nibiru.geojson")
+    val repoNibiruFile = rootProject.file("../fixtures/map/nibiru.geojson")
+    val repoHaloFile = rootProject.file("../fixtures/map/halo.geojson")
+    val repoVenuesFile = rootProject.file("../fixtures/map/venues.json")
     val sampleMapFile = file("src/main/map_sample/nibiru_sample.geojson")
-    from(if (repoMapFile.exists()) repoMapFile else sampleMapFile)
+
+    from(if (repoNibiruFile.exists()) repoNibiruFile else sampleMapFile) {
+        rename { "nibiru.geojson" }
+    }
+    if (repoHaloFile.exists()) {
+        from(repoHaloFile)
+    }
+    if (repoVenuesFile.exists()) {
+        from(repoVenuesFile)
+    }
     into(layout.buildDirectory.dir("generated/mapAssets/map"))
-    rename { "nibiru.geojson" }
+}
+
+val syncHeatZones by tasks.registering(Copy::class) {
+    from(rootProject.file("../fixtures/map/heat_zones.json"))
+    into(layout.buildDirectory.dir("generated/mapAssets/map"))
 }
 
 tasks.named("preBuild") {
     dependsOn(syncFestivalMapAsset)
+    dependsOn(syncHeatZones)
 }

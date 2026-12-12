@@ -11,29 +11,43 @@ import WidgetKit
 
 private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
-    var onHeadingUpdate: ((Double) -> Void)?
+    var onHeadingUpdate: ((Double, Double) -> Void)?
+    /// CAL-3: location fixes for the offline stage geofence (stays on the device).
+    var onLocationUpdate: ((CLLocation) -> Void)?
 
     override init() {
         super.init()
         manager.delegate = self
         manager.headingFilter = 2
+        manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+        manager.distanceFilter = 5
     }
 
     func start() {
-        guard CLLocationManager.headingAvailable() else { return }
         if manager.authorizationStatus == .notDetermined {
             manager.requestWhenInUseAuthorization()
         }
-        manager.startUpdatingHeading()
+        if CLLocationManager.headingAvailable() {
+            manager.startUpdatingHeading()
+        }
+        // CAL-3: with When-In-Use permission, fixes place the phone inside a stage polygon. No permission →
+        // no fixes → crowd shown as "Near you" without a stage. LOW-6: the Report button and the 50 m prompt
+        // need fixes too, also on devices without a compass (so location no longer waits for heading).
+        manager.startUpdatingLocation()
     }
 
     func stop() {
         manager.stopUpdatingHeading()
+        manager.stopUpdatingLocation()
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        if let last = locations.last { onLocationUpdate?(last) }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
         let heading = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
-        onHeadingUpdate?(heading)
+        onHeadingUpdate?(heading, newHeading.headingAccuracy)
     }
 }
 
@@ -46,9 +60,34 @@ enum QRScanSuccess: Equatable, Sendable {
     var message: String {
         switch self {
         case .pairedFriend(let friend):
-            return "Paired with \(friend.displayName) (\(Data(friend.id.prefix(4)).hexString))"
-        case let .addedOrganizerKey(keyId, label):
-            return "Added organizer key #\(keyId): \(label)"
+            return "Added \(friend.displayName) as a friend."
+        case let .addedOrganizerKey(_, label):
+            // 30f6662a: no key number on release screens.
+            return "Added organizer: \(label)."
+        }
+    }
+}
+
+// MARK: - Attendee wording for organizer compose errors (30f6662a)
+
+extension OrganizerComposeError {
+    /// Plain message for release screens; `errorDescription` keeps the technical text for logs/tests.
+    var userMessage: String {
+        switch self {
+        case .composeLocked:
+            return "Unlock your organizer key first."
+        case .invalidSeedFormat:
+            return "Invalid organizer key."
+        case .untrustedSigningKey:
+            return "Organizer key not recognized."
+        case .emptyMessage:
+            return "Write an announcement first."
+        case .messageTooLong:
+            return "Announcement is too long. Make it shorter."
+        case .invalidTTL:
+            return "Choose how long the announcement stays up."
+        case .signingFailed:
+            return "Couldn't send the announcement. Try again."
         }
     }
 }
@@ -61,6 +100,13 @@ struct QRScanError: LocalizedError, Equatable, Sendable {
 
 // MARK: - AppState
 
+/// Root tabs, so a notification tap can switch to the right one.
+enum AppTab: Hashable {
+    case radar
+    case conversations
+    case stages
+}
+
 @MainActor
 final class AppState: ObservableObject {
     // Identity
@@ -71,11 +117,36 @@ final class AppState: ObservableObject {
 
     // BLE & Radar
     @Published var blePoweredOn: Bool = false
+    @Published var bluetoothAvailability: BluetoothAvailability = .starting
+    /// Attendee wording for the Bluetooth state (30f6662a); `bleStatusDetail` keeps the scan/advertise split
+    /// for the debug-only Developer screen.
     @Published var bleStatusText: String = "Bluetooth starting…"
+    @Published private(set) var bleStatusDetail: String = "starting"
     @Published var headingDegrees: Double = 0
+    @Published var headingAccuracyDegrees: Double = -1
+    @Published var headingConeSpreadDegrees: Double = HeadingSmoother.coneSpreadDegrees(forAccuracy: -1)
+    @Published var radarDirectionSources: [Data: RadarDirectionSource] = [:]
+    private var headingSmoother = HeadingSmoother()
     @Published var discoveredPeers: [RadarPeer] = []
     @Published var peerHopTraces: [Data: [Data]] = [:]
+    /// CAL-1: devices seen in the last 2-minute window (not cumulative).
     @Published var hllCrowdCount: Int = 0
+    /// CAL-1: what the UI shows for "people around now" ("—" until enough foreground scanning / devices).
+    @Published private(set) var crowdDisplay: CrowdDisplay = .insufficient(devices: 0)
+    /// Range last written to the shared stage store (widget), so it is only rewritten on change.
+    private var storedPeopleRange: String?
+    /// Stage the local crowd estimate was last written to (nil = none).
+    private var storedCrowdStage: String?
+
+    /// CAL-1 crowd chip text for release screens: the people range, "—" with too little data,
+    /// or "Crowd estimate unavailable" with Bluetooth off. Never a single people number.
+    var crowdChipText: String {
+        ReleaseWording.peopleRange(crowdDisplay.rangeText, bluetoothOn: blePoweredOn)
+    }
+    /// CAL-3: local crowd level 0…4 from the close ring (after hysteresis), `nil` without enough data.
+    @Published private(set) var localCrowdLevel: Int?
+    /// CAL-3: stage whose polygon contains the latest location fix; `nil` → "Near you".
+    @Published private(set) var crowdStageName: String?
 
     // Messaging & Pairing
     @Published var pairedFriends: [PairedFriend] = []
@@ -91,9 +162,48 @@ final class AppState: ObservableObject {
     @Published var organizerAlerts: [OrganizerBroadcast] = []
     @Published var stages: [StageUpdateRecord] = []
     @Published var stagesNavigationPath: [StagesDestination] = []
+    /// VENUE-HALO: multi-venue catalog & active venue selection (manual override or GPS auto-select).
+    @Published private(set) var venueCatalog: VenueCatalogDocument
+    @Published var manualVenueId: String? = nil
+    @Published private(set) var activeVenueSelection: VenueSelection
+    private var lastVenueGPSFix: (lat: Double, lon: Double)?
+    /// MEET-1: set by "Open on map"; the Stages map consumes it (camera + pin) and clears it.
+    @Published var mapFocusRequest: MapFocusRequest?
     @Published private(set) var readAnnouncementIds: Set<Data> = []
     @Published private(set) var unlockedOrganizerKey: UnlockedOrganizerSigningKey?
+    /// LOW-6: active and Confirmed issue reports for the map (orange dots) and the organizer list.
+    @Published private(set) var issueReportPins: [IssueReportPin] = []
+    /// LOW-6 §5: whether the Report button can be used (fresh GPS fix inside the festival, rate limit).
+    @Published private(set) var issueReportAvailability: IssueReportAvailability = .noFix
+    /// LOW-6 §5: "Is this still valid?" for a report within 50 m, asked once per report.
+    @Published private(set) var issueReportPrompt: IssueReportPin?
+    /// HEAT-2: "Share crowd data" (docs/spec/HEAT.md §2 rule 1). Default OFF (opt-in, HEAT.md §8.2 proposal).
+    @Published var shareCrowdData: Bool {
+        didSet { userDefaults.set(shareCrowdData, forKey: DefaultsKey.shareCrowdData) }
+    }
+    /// HEAT-2: heatmap layer on the map (on/off button), on by default.
+    @Published var showsHeatmapLayer: Bool {
+        didSet { userDefaults.set(showsHeatmapLayer, forKey: DefaultsKey.showsHeatmapLayer) }
+    }
+    /// HEAT-2: one row per heat zone (organizer level > snapshot level > unknown).
+    @Published private(set) var heatmapZoneLevels: [HeatmapZoneLevel] = []
+    /// HEAT-2: newest `updated_at` / `snapshot_at` behind the levels shown, nil with nothing to show.
+    @Published private(set) var heatmapUpdatedAt: Date?
     @Published private(set) var announcementNotificationStatus: AnnouncementNotificationAuthStatus = .notDetermined
+    /// False until the system notification status was read once (the first-run step waits for it).
+    @Published private(set) var notificationStatusKnown = false
+    /// NOTIF-1: the first-launch notifications card was answered ("Allow" or "Not now"); asked once.
+    @Published private(set) var notificationStepDone: Bool
+    /// "Hide previews": message notifications say "New message" instead of the text.
+    @Published var hideMessagePreviews: Bool {
+        didSet { userDefaults.set(hideMessagePreviews, forKey: DefaultsKey.hideMessagePreviews) }
+    }
+    @Published var selectedTab: AppTab = .radar
+    /// Set by a message-notification tap; MessagesView opens that chat and clears it.
+    @Published var pendingOpenChatFriendId: Data?
+    /// Chat currently on screen (no notification for it while the app is active).
+    private(set) var openChatFriendId: Data?
+    private(set) var appIsActive = true
     private(set) var isViewingAnnouncements: Bool = false
 
     // Transient UI Feedback & Event Logging
@@ -110,12 +220,70 @@ final class AppState: ObservableObject {
     let relayEngine: RelayEngine
     let bleManager: LinkUpBLEManager
     let stageStore: SharedStageStore
-    private var hllEstimator = HyperLogLogCrowdEstimator()
+    /// CAL-1: ring of 8 × 15 s sketches; replaces the cumulative sketch that never forgot rotated addresses.
+    private var windowedCrowd = WindowedCrowdEstimator()
+    #if DEBUG
+    /// CAL-4: per-15 s calibration records (DEBUG builds only), see docs/CALIBRATION_PLAN.md.
+    private var calibrationRecorder = CalibrationRecorder()
+    let calibrationLog = CalibrationLogFile()
+    #endif
+    private var crowdRefreshTimer: Timer?
+    /// TE-1 / LOG-v1 relay counters: `relay_stats` every 60 s while the transport runs.
+    private var relayStatsTimer: Timer?
+    static let relayStatsIntervalSec: TimeInterval = 60
+    private var lastCrowdTick: Date?
+    private var lastCrowdWidgetReload: Date = .distantPast
     private var stageCrowdAggregator = StageCrowdAggregator()
-    private var rssiFiltersByPeer: [Data: RSSIKalmanFilter] = [:]
+    /// CAL-2: per-peer p75 prefilter + dtSec Kalman + RSSI bands.
+    private var rssiTrackersByPeer: [Data: Cal2RssiTracker] = [:]
+    /// Bucket of the last batcher drain (see ingestFinishedBucketAdverts).
+    private var lastAdvertFlushEpoch: Int64?
+    /// CAL-3: adverts are collected on the BLE queue and drained by the 2 s refresh (no Task per advert).
+    /// DEBUG keeps raw samples so the CAL-4 calibration log still sees every advert.
+    #if DEBUG
+    private let advertBatcher = PassiveAdvertBatcher(keepsSamples: true)
+    #else
+    private let advertBatcher = PassiveAdvertBatcher()
+    #endif
+    /// CAL-3: same 2-minute ring, fed only with close-ring adverts (≥ −70 dBm after the offset).
+    private var closeRingCrowd = WindowedCrowdEstimator()
+    private var crowdLevelHysteresis = CrowdLevelHysteresis()
+    private let stageGeofence = StageGeofence.bundled
+    private var lastLocation: CLLocation?
+    // LOW-6 issue reports (docs/spec/LOW-6.md §4, §5)
+    private var issueReportStore = IssueReportStore()
+    private let anonymousReportKeyStore: AnonymousReportKeyStoring
+    private lazy var anonymousReportSourceId: Data = IssueReportCodec.sourceId(
+        for: anonymousReportKeyStore.loadOrCreate().publicKey.rawRepresentation
+    )
+    /// created_at of the REPORTs this phone sent (sender-side rate limit), persisted.
+    private var ownIssueReportTimes: [UInt32] = []
+    /// report_id → report expires_at, persisted until expiry.
+    private var votedIssueReportIds: [Data: UInt32] = [:]
+    private var promptedIssueReportIds: [Data: UInt32] = [:]
+    /// Verified REPORT/VOTE/RESOLVE frames in arrival order (hex, expires_at), replayed on launch.
+    private var storedIssueReportFrames: [(hex: String, expiresAt: UInt32)] = []
+    private static let maxStoredIssueReportFrames = 1_024
+    // HEAT-2 crowd heatmap (docs/spec/HEAT.md)
+    /// Fixed Nibiru zones (fixtures/map/heat_zones.json), nil if the resource is missing.
+    let heatZones: HeatZonesDocument?
+    private var heatmapStore = HeatmapClientStore()
+    /// POST /crowd + GET /heatmap. nil in the app until hosting exists (HeatmapSyncSettings.isEnabled).
+    private let heatmapSync: HeatmapSyncService?
+    private var lastCrowdUplinkAt: UInt64?
+    private var lastHeatmapFetchAt: UInt64?
+    private var heatmapSyncInFlight = false
+    /// A location fix older than this no longer places the phone at a stage.
+    private static let maxLocationAgeSec: TimeInterval = 120
 
     private let userDefaults: UserDefaults
     private let announcementNotificationClient: AnnouncementNotificationClient
+    private let messageNotificationPoster: MessageNotificationPosting
+    private let forceQuitNotifications: ForceQuitNotificationCoordinator
+    private var lifecycleObservers: [NSObjectProtocol] = []
+    private var notificationRouter: LinkUpNotificationRouter?
+    /// False under XCTest: tests never start CoreBluetooth on their own.
+    private let autoStartsTransport: Bool
     private let headingMonitor = HeadingMonitor()
     private var seenNamesByUserId: [Data: String] = [:]
     private var cancellables: Set<AnyCancellable> = []
@@ -129,22 +297,64 @@ final class AppState: ObservableObject {
         static let pairedFriends = "linkup.pairedFriends.v1"
         static let scannedOrgKeys = "linkup.scannedOrgKeys.v1"
         static let readAnnouncementIds = "linkup.readAnnouncementIds.v1"
+        static let notificationStepDone = "linkup.notificationStepDone.v1"
+        static let hideMessagePreviews = "linkup.hideMessagePreviews.v1"
+        static let issueReportFrames = "linkup.issueReportFrames.v1"
+        static let ownIssueReportTimes = "linkup.ownIssueReportTimes.v1"
+        static let votedIssueReportIds = "linkup.votedIssueReportIds.v1"
+        static let promptedIssueReportIds = "linkup.promptedIssueReportIds.v1"
+        static let shareCrowdData = "linkup.shareCrowdData.v1"
+        static let showsHeatmapLayer = "linkup.showsHeatmapLayer.v1"
     }
 
     init(
         userDefaults: UserDefaults = .standard,
         dedupStorageURL: URL? = nil,
         messageHistoryStorageURL: URL? = nil,
-        announcementNotificationClient: AnnouncementNotificationClient? = nil
+        announcementNotificationClient: AnnouncementNotificationClient? = nil,
+        messageNotificationPoster: MessageNotificationPosting? = nil,
+        forceQuitNotificationScheduler: ForceQuitNotificationScheduling? = nil,
+        anonymousReportKeyStore: AnonymousReportKeyStoring? = nil,
+        venueCatalog: VenueCatalogDocument = VenueCatalogDocument.loadBundled(),
+        heatmapSyncService: HeatmapSyncService? = nil,
+        heatZones: HeatZonesDocument? = nil
     ) {
+        self.venueCatalog = venueCatalog
+        self.activeVenueSelection = VenueSelector.selectVenue(venueCatalog)
         self.userDefaults = userDefaults
+        let underTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        self.autoStartsTransport = !underTests
+        self.anonymousReportKeyStore = anonymousReportKeyStore
+            ?? (underTests ? InMemoryAnonymousReportKeyStore() : KeychainAnonymousReportKeyStore())
         if let announcementNotificationClient {
             self.announcementNotificationClient = announcementNotificationClient
-        } else if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+        } else if underTests {
             self.announcementNotificationClient = NoopAnnouncementNotificationClient()
         } else {
             self.announcementNotificationClient = UserNotificationAnnouncementClient()
         }
+        if let messageNotificationPoster {
+            self.messageNotificationPoster = messageNotificationPoster
+        } else if underTests {
+            self.messageNotificationPoster = NoopMessageNotificationPoster()
+        } else {
+            self.messageNotificationPoster = UserNotificationMessagePoster()
+        }
+        let forceQuitScheduler: ForceQuitNotificationScheduling
+        if let forceQuitNotificationScheduler {
+            forceQuitScheduler = forceQuitNotificationScheduler
+        } else if underTests {
+            forceQuitScheduler = NoopForceQuitNotificationScheduler()
+        } else {
+            forceQuitScheduler = UserNotificationForceQuitScheduler()
+        }
+        self.forceQuitNotifications = ForceQuitNotificationCoordinator(scheduler: forceQuitScheduler)
+        self.notificationStepDone = userDefaults.bool(forKey: DefaultsKey.notificationStepDone)
+        self.hideMessagePreviews = userDefaults.bool(forKey: DefaultsKey.hideMessagePreviews)
+        self.shareCrowdData = userDefaults.bool(forKey: DefaultsKey.shareCrowdData)
+        self.showsHeatmapLayer = userDefaults.object(forKey: DefaultsKey.showsHeatmapLayer) as? Bool ?? true
+        self.heatZones = heatZones ?? HeatZonesDocument.loadBundled()
+        self.heatmapSync = heatmapSyncService
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
         let showOnboarding = UsernameOnboardingPolicy.shouldShowOnboarding(
@@ -195,6 +405,7 @@ final class AppState: ObservableObject {
         )
         restoreConversationHistory()
         self.readAnnouncementIds = Self.loadReadAnnouncementIds(from: userDefaults)
+        restoreIssueReports(now: UInt32(Date().timeIntervalSince1970))
         let initialStages = stageStore.loadStages()
         self.stages = initialStages
         self.hllCrowdCount = initialStages.compactMap(\.hllCount).max() ?? 0
@@ -204,11 +415,184 @@ final class AppState: ObservableObject {
 
         self.announcementNotificationClient.onOpenAnnouncements = { [weak self] in
             Task { @MainActor in
+                self?.selectedTab = .stages
                 self?.openAnnouncementsDestination()
             }
         }
+        if !underTests, announcementNotificationClient == nil,
+           let announcementDelegate = self.announcementNotificationClient as? UNUserNotificationCenterDelegate {
+            // Message taps open the chat; announcement taps keep going to the announcement client.
+            let router = LinkUpNotificationRouter(forwardingTo: announcementDelegate)
+            router.onOpenChat = { [weak self] friendId in
+                Task { @MainActor in
+                    self?.openChatFromNotification(friendId)
+                }
+            }
+            self.notificationRouter = router
+        }
+
+        if !underTests {
+            // NOTIF-2: only applicationWillTerminate. UIScene.didDisconnectNotification is NOT used:
+            // iOS also disconnects a scene to free memory while the process (and BLE) keeps running,
+            // which would post a false "LinkUp is closed". The coordinator arms after onboarding.
+            let coordinator = forceQuitNotifications
+            lifecycleObservers.append(
+                NotificationCenter.default.addObserver(
+                    forName: UIApplication.willTerminateNotification,
+                    object: nil,
+                    queue: nil
+                ) { _ in
+                    coordinator.scheduleIfNeeded()
+                }
+            )
+        }
 
         configureCallbacks()
+        refreshAnnouncementNotificationStatus()
+        startTransportIfFirstRunDone()
+    }
+
+    /// LOW-9: once onboarding is finished, BLE starts at launch without waiting for the UI, so a background
+    /// relaunch by iOS (state restoration) recreates the CoreBluetooth managers right away. Before that, the
+    /// first-run order (username → notifications → Bluetooth) still decides when Bluetooth is first asked.
+    private func startTransportIfFirstRunDone() {
+        guard autoStartsTransport, !started, firstRunStep == .done else { return }
+        bleManager.setBackgroundScanMode(UIApplication.shared.applicationState == .background)
+        start()
+    }
+
+    // MARK: - First run (NOTIF-1)
+
+    /// username → notifications → Bluetooth (BLE starts, and asks for Bluetooth, only at `.done`).
+    var firstRunStep: FirstRunStep {
+        FirstRunSequencer.step(
+            needsUsername: needsUsernameOnboarding,
+            notificationStepDone: notificationStepDone,
+            authStatus: notificationStatusKnown ? announcementNotificationStatus : nil
+        )
+    }
+
+    var showsNotificationsOffBanner: Bool {
+        FirstRunSequencer.showsNotificationsOffBanner(
+            authStatus: notificationStatusKnown ? announcementNotificationStatus : nil
+        )
+    }
+
+    /// Answers the first-launch notifications card. "Allow" shows the system prompt first and moves on
+    /// only after it, so the Bluetooth prompt never stacks on top of it.
+    func completeNotificationStep(allow: Bool) {
+        guard allow else {
+            finishNotificationStep()
+            return
+        }
+        didRequestNotificationPermission = true
+        announcementNotificationClient.requestAuthorization { [weak self] granted in
+            Task { @MainActor in
+                guard let self else { return }
+                self.announcementNotificationStatus = granted ? .authorized : .denied
+                self.notificationStatusKnown = true
+                self.finishNotificationStep()
+            }
+        }
+    }
+
+    private func finishNotificationStep() {
+        notificationStepDone = true
+        userDefaults.set(true, forKey: DefaultsKey.notificationStepDone)
+    }
+
+    // MARK: - Message notifications (NOTIF-1 / LOW-9)
+
+    func setAppActive(_ active: Bool) {
+        appIsActive = active
+        // iOS only delivers scan results for service-UUID scans in the background (LOW-9).
+        bleManager.setBackgroundScanMode(!active)
+        if active { refreshAnnouncementNotificationStatus() }
+    }
+
+    /// The scene phase is not reported on a background relaunch, so the app state is checked as well.
+    private var isInForeground: Bool {
+        appIsActive && UIApplication.shared.applicationState == .active
+    }
+
+    func setOpenChat(_ friendId: Data?) {
+        openChatFriendId = friendId
+    }
+
+    /// Closes the chat only if it is still the one on screen (onDisappear can run after the next onAppear).
+    func clearOpenChat(_ friendId: Data) {
+        if openChatFriendId == friendId { openChatFriendId = nil }
+    }
+
+    func openChatFromNotification(_ friendId: Data) {
+        guard pairedFriends.contains(where: { $0.id == friendId }) else { return }
+        selectedTab = .conversations
+        pendingOpenChatFriendId = friendId
+    }
+
+    /// MEET-1 "Open on map": switch to the Stages tab's map and focus the camera on the place.
+    func openOnMap(_ place: MeetLink.Place) {
+        stagesNavigationPath.removeAll()
+        selectedTab = .stages
+        mapFocusRequest = MapFocusRequest(place: place)
+    }
+
+    // MARK: - Multi-Venue Selection (VENUE-HALO)
+
+    var activeVenue: VenueEntry { activeVenueSelection.venue }
+    var activeVenueHasHeatmap: Bool { activeVenueSelection.hasHeatmap }
+    var activeVenueStages: [String] { activeVenueSelection.stages }
+
+    func selectManualVenue(_ venueId: String?) {
+        manualVenueId = venueId
+        recomputeVenueSelection()
+    }
+
+    func updateVenueSelectionForGPS(lat: Double, lon: Double) {
+        lastVenueGPSFix = (lat: lat, lon: lon)
+        recomputeVenueSelection()
+    }
+
+    private func recomputeVenueSelection() {
+        let updated = VenueSelector.selectVenue(
+            venueCatalog,
+            gpsFix: lastVenueGPSFix,
+            manualVenueId: manualVenueId
+        )
+        if updated != activeVenueSelection {
+            activeVenueSelection = updated
+        }
+    }
+
+    private func notifyIncomingMessage(_ message: ChatMessage, isNew: Bool) {
+        let input = MessageNotificationPolicy.Input(
+            msgIdHex: message.id.hexString,
+            senderId: message.senderId,
+            text: MeetLink.previewText(message.text),
+            isOutgoing: message.isOutgoing,
+            isNewMessage: isNew,
+            friendName: pairedFriends.first(where: { $0.id == message.senderId })?.displayName,
+            openChatFriendId: openChatFriendId,
+            appIsActive: isInForeground,
+            authorized: true,
+            hidePreviews: hideMessagePreviews
+        )
+        // Cheap checks first; the authorization status is read only when a notification would be shown.
+        guard MessageNotificationPolicy.content(for: input) != nil else { return }
+        announcementNotificationClient.fetchAuthorizationStatus { [weak self, input] status in
+            Task { @MainActor in
+                guard let self else { return }
+                self.announcementNotificationStatus = status
+                self.notificationStatusKnown = true
+                var current = input
+                current.authorized = status == .authorized
+                current.openChatFriendId = self.openChatFriendId
+                current.appIsActive = self.isInForeground
+                if let content = MessageNotificationPolicy.content(for: current) {
+                    self.messageNotificationPoster.post(content)
+                }
+            }
+        }
     }
 
     // MARK: - Lifecycle
@@ -216,9 +600,12 @@ final class AppState: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
+        forceQuitNotifications.enable()
         bleManager.start()
         headingMonitor.start()
         refreshAnnouncementNotificationStatus()
+        startCrowdRefresh()
+        startRelayStats()
     }
 
     func stop() {
@@ -226,6 +613,11 @@ final class AppState: ObservableObject {
         started = false
         bleManager.stop()
         headingMonitor.stop()
+        crowdRefreshTimer?.invalidate()
+        crowdRefreshTimer = nil
+        relayStatsTimer?.invalidate()
+        relayStatsTimer = nil
+        lastCrowdTick = nil
     }
 
     /// Validates and applies a new display name. The BLE manager re-encodes IDENTITY immediately and the
@@ -254,12 +646,61 @@ final class AppState: ObservableObject {
         return result
     }
 
+    /// Rechecks CoreBluetooth radio availability (called on foreground return / return from Settings,
+    /// or directly with an `overrideState` in tests).
+    func refreshBluetoothState(overrideState: CBManagerState? = nil) {
+        if let overrideState {
+            applyBluetoothState(
+                overrideState,
+                scanning: bleManager.isScanning,
+                advertising: bleManager.isAdvertising
+            )
+        } else {
+            bleManager.refreshRadioState()
+        }
+    }
+
+    private func applyBluetoothState(_ state: CBManagerState, scanning: Bool, advertising: Bool) {
+        bluetoothAvailability = BluetoothAvailability(cbState: state)
+        blePoweredOn = (state == .poweredOn)
+        switch state {
+        case .poweredOn:
+            bleStatusText = "Bluetooth on"
+            bleStatusDetail = "poweredOn · scan=\(scanning) · adv=\(advertising)"
+        case .poweredOff:
+            bleStatusText = "Bluetooth is off"
+            bleStatusDetail = "poweredOff"
+        case .unauthorized:
+            bleStatusText = "Allow Bluetooth in Settings"
+            bleStatusDetail = "unauthorized"
+        case .unsupported:
+            bleStatusText = "Bluetooth unavailable on this phone"
+            bleStatusDetail = "unsupported"
+        default:
+            bleStatusText = "Bluetooth starting…"
+            bleStatusDetail = "state=\(state.rawValue)"
+        }
+    }
+
+    // MARK: - RADAR-1 Heading & Direction
+
+    func applyHeadingUpdate(rawDegrees: Double, accuracyDegrees: Double) {
+        let sample = headingSmoother.update(rawHeadingDegrees: rawDegrees, accuracyDegrees: accuracyDegrees)
+        headingDegrees = sample.degrees
+        headingAccuracyDegrees = sample.accuracyDegrees
+        headingConeSpreadDegrees = sample.coneSpreadDegrees
+    }
+
+    func directionSource(for peer: RadarPeer) -> RadarDirectionSource {
+        radarDirectionSources[peer.userId] ?? .rssiOnly(distanceMeters: peer.estimatedMeters)
+    }
+
     // MARK: - Callbacks Wiring
 
     private func configureCallbacks() {
-        headingMonitor.onHeadingUpdate = { [weak self] heading in
+        headingMonitor.onHeadingUpdate = { [weak self] rawHeading, accuracy in
             Task { @MainActor in
-                self?.headingDegrees = heading
+                self?.applyHeadingUpdate(rawDegrees: rawHeading, accuracyDegrees: accuracy)
             }
         }
 
@@ -271,29 +712,16 @@ final class AppState: ObservableObject {
         .receive(on: DispatchQueue.main)
         .sink { [weak self] state, scanning, advertising in
             guard let self else { return }
-            self.blePoweredOn = (state == .poweredOn)
-            switch state {
-            case .poweredOn:
-                if scanning && advertising {
-                    self.bleStatusText = "BLE Active (Scan + Adv)"
-                } else if scanning {
-                    self.bleStatusText = "BLE Scanning"
-                } else if advertising {
-                    self.bleStatusText = "BLE Advertising"
-                } else {
-                    self.bleStatusText = "Bluetooth Ready"
-                }
-            case .poweredOff:
-                self.bleStatusText = "Bluetooth Off"
-            case .unauthorized:
-                self.bleStatusText = "Bluetooth Permission Needed"
-            case .unsupported:
-                self.bleStatusText = "BLE Unsupported"
-            default:
-                self.bleStatusText = "Bluetooth Starting…"
-            }
+            self.applyBluetoothState(state, scanning: scanning, advertising: advertising)
         }
         .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshBluetoothState()
+            }
+            .store(in: &cancellables)
 
         Publishers.CombineLatest(
             bleManager.$hasStaleBondError,
@@ -314,6 +742,11 @@ final class AppState: ObservableObject {
         }
 
         let engine = self.relayEngine
+        // TE-1 local relay policy: baseline unless `linkup.te1RelayPolicy.v1` is set (no wire change).
+        let relayPolicy = RelayPolicy.fromDefaults(userDefaults)
+        engine.setRelayPolicy(relayPolicy)
+        bleManager.setRelayPolicy(relayPolicy)
+
         bleManager.eligibleFramesProvider = { peerUserId in
             let now = UInt64(Date().timeIntervalSince1970)
             return engine.eligibleFrames(for: peerUserId, now: now).compactMap { frame in
@@ -328,6 +761,14 @@ final class AppState: ObservableObject {
                     dstId: frame.dstId
                 )
             }
+        }
+
+        bleManager.txDoneDetailProvider = { msgId, _ in
+            engine.txDoneDetail(msgId: msgId, now: UInt64(Date().timeIntervalSince1970))
+        }
+
+        bleManager.onLinkUpDensityChanged = { density in
+            engine.setLocalDensity(density)
         }
 
         bleManager.onFrameDeliveredToPeer = { [weak self] msgId, peerUserId in
@@ -348,9 +789,18 @@ final class AppState: ObservableObject {
             }
         }
 
-        bleManager.onPassiveDeviceObserved = { [weak self] deviceIdentifier, _ in
+        // CAL-3: runs on the BLE queue for every advert; only a locked dictionary write, no main-actor hop.
+        bleManager.onPassiveDeviceObserved = { [advertBatcher] deviceIdentifier, rssi in
+            advertBatcher.record(deviceId: deviceIdentifier, rssi: rssi, at: Date().timeIntervalSince1970)
+        }
+
+        headingMonitor.onLocationUpdate = { [weak self] location in
             Task { @MainActor in
-                self?.recordPassiveCrowdObservation(deviceIdentifier)
+                self?.handleLocationFix(location)
+                self?.updateVenueSelectionForGPS(
+                    lat: location.coordinate.latitude,
+                    lon: location.coordinate.longitude
+                )
             }
         }
 
@@ -367,16 +817,40 @@ final class AppState: ObservableObject {
             seenNamesByUserId[userId] = name
         }
 
-        var filter = rssiFiltersByPeer[userId] ?? RSSIKalmanFilter()
-        let reading = filter.update(rssi: rssi)
-        rssiFiltersByPeer[userId] = filter
-
         let now = Date()
+        #if DEBUG
+        let t = now.timeIntervalSince1970
+        // CAL-3 batching: the finished bucket's ambient adverts may still be in the batcher; feed them
+        // before this peer advert rolls the bucket (only on the first peer advert of a new bucket).
+        if windowedCrowd.epoch(of: t) != lastAdvertFlushEpoch {
+            let current = ingestFinishedBucketAdverts(now: t, stage: crowdStageName)
+            // CAL-4 ordering: credit scan time up to the bucket boundary before the roll.
+            let boundary = Double(windowedCrowd.epoch(of: t)) * windowedCrowd.constants.bucketSec
+            if let last = lastCrowdTick, isScanningInForeground {
+                let from = max(last.timeIntervalSince1970, t - Self.maxCreditedScanGapSec)
+                if from < boundary {
+                    windowedCrowd.recordScanInterval(from: from, to: boundary)
+                    lastCrowdTick = Date(timeIntervalSince1970: boundary)
+                }
+            }
+            rollCalibrationBucketIfNeeded(now: t)
+            ingestAdvertBatch(current, stage: crowdStageName)
+        }
+        rollCalibrationBucketIfNeeded(now: t)
+        calibrationRecorder.observePeer(idHex: EventLogger.hex16(userId), rssi: rssi, at: t)
+        #endif
+
+        var tracker = rssiTrackersByPeer[userId] ?? Cal2RssiTracker()
+        let reading = tracker.update(rawRssiDbm: Double(rssi), at: now.timeIntervalSince1970)
+        rssiTrackersByPeer[userId] = tracker
+
         if let idx = discoveredPeers.firstIndex(where: { $0.userId == userId }) {
             discoveredPeers[idx].displayName = name.isEmpty ? discoveredPeers[idx].displayName : name
             discoveredPeers[idx].rawRSSI = rssi
-            discoveredPeers[idx].smoothedRSSI = reading.smoothedRSSI
-            discoveredPeers[idx].estimatedMeters = reading.estimatedMeters
+            discoveredPeers[idx].smoothedRSSI = reading.filteredRssiDbm
+            discoveredPeers[idx].estimatedMeters = reading.distanceM
+            discoveredPeers[idx].proximity = reading.band
+            discoveredPeers[idx].proximityText = reading.displayText
             discoveredPeers[idx].lastSeen = now
             discoveredPeers[idx].peripheralId = peripheralId
         } else {
@@ -385,33 +859,219 @@ final class AppState: ObservableObject {
                     userId: userId,
                     displayName: name,
                     rawRSSI: rssi,
-                    smoothedRSSI: reading.smoothedRSSI,
-                    estimatedMeters: reading.estimatedMeters,
+                    smoothedRSSI: reading.filteredRssiDbm,
+                    estimatedMeters: reading.distanceM,
                     lastSeen: now,
                     hopCount: 0,
-                    peripheralId: peripheralId
+                    peripheralId: peripheralId,
+                    proximity: reading.band,
+                    proximityText: reading.displayText
                 )
             )
         }
-        discoveredPeers.sort { $0.estimatedMeters < $1.estimatedMeters }
+        discoveredPeers.sort { $0.smoothedRSSI > $1.smoothedRSSI }
     }
 
-    private func recordPassiveCrowdObservation(_ deviceIdentifier: String) {
-        hllEstimator.observe(address: deviceIdentifier)
-        let primaryStage = stages.first?.stage
-        if let primaryStage {
-            stageCrowdAggregator.observe(stageId: primaryStage, deviceAddress: deviceIdentifier)
+    /// CAL-3: stage the phone is in, from the latest fresh location fix and the map's stage polygons.
+    private func geofencedStageName(now: Date) -> String? {
+        guard let location = lastLocation,
+              now.timeIntervalSince(location.timestamp) <= Self.maxLocationAgeSec,
+              let stageGeofence else { return nil }
+        return stageGeofence.stageName(at: location.coordinate)
+    }
+
+    /// Drains the batcher and feeds adverts from finished buckets first, oldest bucket first. In DEBUG each
+    /// bucket is rolled (CAL-4) only after all its adverts are in and before a newer bucket reaches the
+    /// estimator. Returns the current bucket's adverts for the caller to feed after its own roll.
+    private func ingestFinishedBucketAdverts(now t: Double, stage: String?) -> [PassiveAdvertBatcher.Advert] {
+        let currentEpoch = windowedCrowd.epoch(of: t)
+        lastAdvertFlushEpoch = currentEpoch
+        let batch = advertBatcher.drain()
+        let olderByEpoch = Dictionary(grouping: batch.filter { $0.epoch < currentEpoch }, by: \.epoch)
+        for epoch in olderByEpoch.keys.sorted() {
+            #if DEBUG
+            rollCalibrationBucketIfNeeded(now: Double(epoch) * windowedCrowd.constants.bucketSec)
+            #endif
+            ingestAdvertBatch(olderByEpoch[epoch] ?? [], stage: stage)
         }
-        let estimate = hllEstimator.estimatedCount
-        if estimate != hllCrowdCount {
-            hllCrowdCount = estimate
-            eventLogger.logHLLEstimate(stage: primaryStage ?? "nearby", estimate: estimate)
-            if let primaryStage {
-                stages = stageStore.updateHLLCount(estimate, forStage: primaryStage)
+        return batch.filter { $0.epoch >= currentEpoch }
+    }
+
+    /// Feeds one drained batch into the crowd estimators.
+    private func ingestAdvertBatch(_ batch: [PassiveAdvertBatcher.Advert], stage: String?) {
+        for advert in batch {
+            #if DEBUG
+            // CAL-4: the recorder still sees every advert (raw samples, at most 16 per device per bucket).
+            for rssi in advert.samples {
+                calibrationRecorder.observeAmbient(address: advert.deviceId, rssi: rssi, at: advert.seenAt)
             }
+            #endif
+            windowedCrowd.observe(address: advert.deviceId, at: advert.seenAt)
+            if CrowdLevelModel.isInCloseRing(rssi: advert.rssi) {
+                closeRingCrowd.observe(address: advert.deviceId, at: advert.seenAt)
+            }
+            if let stage {
+                stageCrowdAggregator.observe(stageId: stage, deviceAddress: advert.deviceId)
+            }
+        }
+    }
+
+    /// CAL-3: the level to show for where the phone is. The organizer level of the geofenced stage wins while
+    /// fresh (< 15 min); otherwise the local close-ring level.
+    var fusedCrowdLevel: FusedCrowdLevel? {
+        let organizer = crowdStageName.flatMap { name in stages.first { $0.stage == name } }
+        return FusedCrowdLevel.fuse(
+            organizerLevel: organizer?.crowd,
+            organizerUpdatedAt: organizer?.updatedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) },
+            localLevel: localCrowdLevel,
+            now: Date()
+        )
+    }
+
+    // MARK: - CAL-1 Crowd Window Refresh
+
+    private static let crowdRefreshIntervalSec: TimeInterval = 2
+    /// Longest gap credited as scanning per tick, so time spent suspended is never counted.
+    private static let maxCreditedScanGapSec: TimeInterval = 5
+    private static let crowdWidgetReloadMinIntervalSec: TimeInterval = 60
+
+    private func startRelayStats() {
+        relayStatsTimer?.invalidate()
+        relayStatsTimer = Timer.scheduledTimer(withTimeInterval: Self.relayStatsIntervalSec, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.logRelayStats()
+            }
+        }
+    }
+
+    /// Writes one LOG-v1 `relay_stats` record (cumulative counters, TE-0 addendum).
+    func logRelayStats() {
+        eventLogger.logRelayStats(Self.relayStatsDetail(
+            engine: relayEngine.statsSnapshot(),
+            transport: bleManager.relayTransportCountersSnapshot()
+        ))
+    }
+
+    static func relayStatsDetail(engine: RelayEngineStats, transport: RelayTransportCounters) -> [String: LogDetailValue] {
+        [
+            "policy": .string(engine.policy),
+            "tx_frames": .int(transport.txFrames),
+            "rx_frames": .int(engine.rxFrames),
+            "rx_dup": .int(engine.rxDup),
+            "connects": .int(transport.connects),
+            "identity_connects": .int(transport.identityConnects),
+            "connect_failures": .int(transport.connectFailures),
+            "queue_len": .int(engine.queueLen),
+            "evicted_own": .int(engine.evictedOwn),
+            "evicted_relayed": .int(engine.evictedRelayed),
+            "policy_dropped": .int(engine.policyDropped),
+            "policy_refused": .int(engine.policyRefused),
+            "receipt_purges": .int(engine.receiptPurges),
+            "density": .int(transport.density),
+        ]
+    }
+
+    private func startCrowdRefresh() {
+        crowdRefreshTimer?.invalidate()
+        lastCrowdTick = Date()
+        crowdRefreshTimer = Timer.scheduledTimer(withTimeInterval: Self.crowdRefreshIntervalSec, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshCrowdDisplay()
+                self?.refreshIssueReports()
+                self?.refreshHeatmap()
+            }
+        }
+    }
+
+    /// Foreground accounting: only active, unfiltered scanning counts (iOS background scans are filtered).
+    private var isScanningInForeground: Bool {
+        bleManager.isScanning && UIApplication.shared.applicationState == .active
+    }
+
+    func refreshCrowdDisplay(now: Date = Date()) {
+        let t = now.timeIntervalSince1970
+        // CAL-3: geofenced stage (nil = "Near you") replaces stages.first.
+        let stage = geofencedStageName(now: now)
+        if stage != crowdStageName {
+            crowdStageName = stage
+        }
+        let currentBucketAdverts = ingestFinishedBucketAdverts(now: t, stage: stage)
+
+        var creditFrom: Double? = nil
+        if let last = lastCrowdTick, isScanningInForeground {
+            creditFrom = max(last.timeIntervalSince1970, t - Self.maxCreditedScanGapSec)
+        }
+        #if DEBUG
+        // CAL-4: credit scan time up to the bucket boundary first, so the finished bucket's fg_sec is complete.
+        let boundary = Double(windowedCrowd.epoch(of: t)) * windowedCrowd.constants.bucketSec
+        if let from = creditFrom, from < boundary {
+            windowedCrowd.recordScanInterval(from: from, to: boundary)
+            creditFrom = boundary
+        }
+        rollCalibrationBucketIfNeeded(now: t)
+        #endif
+        if let from = creditFrom {
+            windowedCrowd.recordScanInterval(from: from, to: t)
+        }
+        lastCrowdTick = now
+
+        ingestAdvertBatch(currentBucketAdverts, stage: stage)
+
+        let display = windowedCrowd.display(at: t)
+        if display != crowdDisplay {
+            crowdDisplay = display
+        }
+        // Same minimum-data rule as the people range: no level while the display shows "—".
+        let rawLevel: Int? = display.text == nil
+            ? nil
+            : CrowdLevelModel.level(closeRingCount: Int(closeRingCrowd.estimate(at: t).rounded()))
+        let level = crowdLevelHysteresis.update(rawLevel: rawLevel, epoch: windowedCrowd.epoch(of: t))
+        if level != localCrowdLevel {
+            localCrowdLevel = level
+        }
+
+        let devices = display.devices
+        let range = display.rangeText
+        guard devices != hllCrowdCount || range != storedPeopleRange || stage != storedCrowdStage else { return }
+        if devices != hllCrowdCount {
+            hllCrowdCount = devices
+            eventLogger.logHLLEstimate(stage: stage ?? "nearby", estimate: devices)
+        }
+        storedPeopleRange = range
+        storedCrowdStage = stage
+        // CAL-3: only the geofenced stage gets the count (no fix → "near you", no stage). Switching
+        // stage (or losing the fix) clears the previous stage's range so it never goes stale.
+        stages = stageStore.setLocalCrowd(devices, peopleRange: range, forStage: stage)
+        if now.timeIntervalSince(lastCrowdWidgetReload) >= Self.crowdWidgetReloadMinIntervalSec {
+            lastCrowdWidgetReload = now
             WidgetCenter.shared.reloadAllTimelines()
         }
     }
+
+    #if DEBUG
+    /// Writes the finished bucket before `t` reaches the estimator, so the oldest slot is still intact.
+    private func rollCalibrationBucketIfNeeded(now t: Double) {
+        guard let finished = calibrationRecorder.rollIfNeeded(now: t) else { return }
+        let atEnd = finished.endSec - 0.001
+        let record = CalibrationWindowRecord(
+            v: 1,
+            kind: "cal_window",
+            os: "ios",
+            model: CalibrationLogFile.hardwareModel,
+            dev: eventLogger.deviceIdHex,
+            bucketStartMs: Int64(finished.startSec * 1000),
+            tsMs: Int64(finished.endSec * 1000),
+            nWindow: (windowedCrowd.estimate(at: atEnd) * 100).rounded() / 100,
+            closeRingN: finished.closeRingN,
+            closeRingDbm: calibrationRecorder.closeRingDbm,
+            fgSec: (windowedCrowd.foregroundSec(at: atEnd) * 10).rounded() / 10,
+            bucketDevices: finished.bucketDevices,
+            droppedDevices: finished.droppedDevices,
+            peers: finished.peers
+        )
+        calibrationLog.append(record)
+    }
+    #endif
 
     // MARK: - LOG-v1 Export & Clear
 
@@ -472,6 +1132,7 @@ final class AppState: ObservableObject {
                 messages.sort { $0.createdAt < $1.createdAt }
                 recordInteraction(with: frame.srcId)
                 persistConversationHistory()
+                notifyIncomingMessage(msg, isNew: true)
             }
             peerHopTraces[frame.srcId] = frame.hopTrace
             if let idx = discoveredPeers.firstIndex(where: { $0.userId == frame.srcId }) {
@@ -521,8 +1182,323 @@ final class AppState: ObservableObject {
                     stages = updated
                     WidgetCenter.shared.reloadAllTimelines()
                 }
+
+            case .issueReport, .issueVote, .issueResolve:
+                // Already verified at the §6.1 verify step; decoded again for its fields.
+                guard case let .success(event) = IssueReportCodec.decode(frame: frame, keyStore: keyStore) else { return }
+                applyIssueReportEvent(event, frame: frame)
+                refreshIssueReports(now: Date(timeIntervalSince1970: TimeInterval(now ?? UInt64(Date().timeIntervalSince1970))))
+
+            case .heatmap:
+                // Verified at the §6.1 verify step (and relayed by the engine); the store adds the HEAT §5.5
+                // future_timestamp / expired / newer-than-latest rules.
+                guard let raw = try? frame.encode() else { return }
+                let t = now ?? UInt64(Date().timeIntervalSince1970)
+                applyHeatmapFrame(raw, nowSec: t)
             }
         }
+    }
+
+    // MARK: - HEAT-2 Crowd Heatmap (docs/spec/HEAT.md)
+
+    /// 2 s tick: organizer stage levels, the map rows, then (only with a sync service) uplink / GET.
+    func refreshHeatmap(now: Date = Date()) {
+        updateHeatmapLayer(nowSec: UInt64(now.timeIntervalSince1970))
+        guard heatmapSync != nil, !heatmapSyncInFlight else { return }
+        heatmapSyncInFlight = true
+        Task { @MainActor [weak self] in
+            await self?.runHeatmapSync(now: now)
+            self?.heatmapSyncInFlight = false
+        }
+    }
+
+    /// Applies a BLE or GET /heatmap frame (same decode path) and refreshes the map rows.
+    @discardableResult
+    func applyHeatmapFrame(_ raw: Data, nowSec: UInt64) -> HeatmapClientStore.ApplyResult {
+        let result = heatmapStore.apply(rawFrame: raw, keyStore: keyStore, nowSec: nowSec)
+        updateHeatmapLayer(nowSec: nowSec)
+        return result
+    }
+
+    /// Whether this phone may send a crowd report now (HEAT.md §2 rules 1–4 + the 60 s throttle).
+    func crowdUplinkPlan(now: Date) -> Result<HeatmapUplinkRules.Plan, HeatmapUplinkRules.Blocked> {
+        let fix = lastLocation.map {
+            HeatmapUplinkRules.Fix(
+                lat: $0.coordinate.latitude,
+                lon: $0.coordinate.longitude,
+                accuracyM: $0.horizontalAccuracy,
+                timestampSec: $0.timestamp.timeIntervalSince1970
+            )
+        }
+        return HeatmapUplinkRules.plan(
+            sharingEnabled: shareCrowdData,
+            crowd: crowdDisplay,
+            crowdLevel: localCrowdLevel,
+            fix: fix,
+            zones: heatZones?.zones ?? [],
+            lastUploadAt: lastCrowdUplinkAt,
+            nowSec: UInt64(now.timeIntervalSince1970)
+        )
+    }
+
+    /// One sync round: POST /crowd when the plan allows, GET /heatmap every re-emit period (90 s). A newer
+    /// verified GET frame is also queued for BLE unchanged (hop 0, same signature), HEAT.md §6.
+    func runHeatmapSync(now: Date) async {
+        guard let heatmapSync else { return }
+        let t = UInt64(now.timeIntervalSince1970)
+        if case let .success(plan) = crowdUplinkPlan(now: now),
+           let uplink = try? CrowdUplink.signed(plan, key: anonymousReportKeyStore.loadOrCreate()) {
+            // Counted as an attempt either way, so a failing server is not hit every tick.
+            lastCrowdUplinkAt = t
+            _ = try? await heatmapSync.postCrowd(uplink)
+        }
+        // Symmetric window: a clock set back by more than the re-emit period must not block GET until it catches up.
+        if let last = lastHeatmapFetchAt, (t > last ? t - last : last - t) < UInt64(HeatConstants.reemitSec) { return }
+        lastHeatmapFetchAt = t
+        guard let response = try? await heatmapSync.fetchHeatmap(), let raw = response.frameData else { return }
+        if case .applied = applyHeatmapFrame(raw, nowSec: t), let frame = try? LinkUpFrame.decode(raw) {
+            relayEngine.originate(frame, now: t)
+            bleManager.notifyNewEligibleFrame(for: nil)
+        }
+    }
+
+    /// Fresh organizer STAGE_UPDATE crowd levels win on stage zones (HEAT.md §5.5); then one row per zone.
+    private func updateHeatmapLayer(nowSec: UInt64) {
+        guard let zones = heatZones?.zones else { return }
+        for zone in zones {
+            guard let stage = zone.stage,
+                  let record = stages.first(where: { $0.stage == stage }),
+                  let crowd = record.crowd, let updatedAt = record.updatedAt else { continue }
+            heatmapStore.recordOrganizerStageLevel(
+                zoneId: zone.id, level: UInt8(CrowdScale.clampedLevel(crowd)), updatedAt: updatedAt
+            )
+        }
+        var newest: UInt32?
+        let rows = zones.map { zone -> HeatmapZoneLevel in
+            let effective = heatmapStore.effectiveLevel(zoneId: zone.id, nowSec: nowSec)
+            if effective.level != nil, let at = effective.updatedAt {
+                newest = max(newest ?? at, at)
+            }
+            return HeatmapZoneLevel(id: zone.id, level: effective.level, source: effective.source)
+        }
+        if rows != heatmapZoneLevels { heatmapZoneLevels = rows }
+        let updated = newest.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+        if updated != heatmapUpdatedAt { heatmapUpdatedAt = updated }
+    }
+
+    // MARK: - LOW-6 Issue Reports (docs/spec/LOW-6.md)
+
+    enum IssueReportSendError: Error, Equatable {
+        case unavailable(IssueReportAvailability)
+        case signingFailed
+    }
+
+    /// Organizers (an unlocked organizer key, as in LOW-5) see the report list and can resolve reports.
+    var canResolveIssueReports: Bool { unlockedOrganizerKey != nil }
+
+    /// CAL-3 geofence + LOW-6 Report button / 50 m prompt. The fix stays on the device; it is only put in a
+    /// REPORT when the user taps Report.
+    func handleLocationFix(_ location: CLLocation, now: Date = Date()) {
+        lastLocation = location
+        refreshIssueReports(now: now)
+    }
+
+    func issueReportAvailability(now: Date) -> IssueReportAvailability {
+        guard let fix = freshReportFix(now: now) else { return .noFix }
+        guard IssueReportRules.inBounds(latE6: fix.latE6, lonE6: fix.lonE6) else { return .outsideFestival }
+        guard IssueReportRules.canSendReport(ownReportTimes: ownIssueReportTimes, now: UInt32(now.timeIntervalSince1970)) else {
+            return .rateLimited
+        }
+        return .ready
+    }
+
+    private func freshReportFix(now: Date) -> (latE6: Int32, lonE6: Int32)? {
+        guard let location = lastLocation,
+              location.horizontalAccuracy >= 0,
+              now.timeIntervalSince(location.timestamp) <= IssueReportRules.maxFixAgeSec,
+              let latE6 = IssueReportRules.toMicro(location.coordinate.latitude),
+              let lonE6 = IssueReportRules.toMicro(location.coordinate.longitude) else { return nil }
+        return (latE6, lonE6)
+    }
+
+    /// Sends a REPORT of `category` at the phone's own GPS fix (never a point picked on the map).
+    @discardableResult
+    func sendIssueReport(category: IssueReportCategory, now: Date = Date()) -> Result<LinkUpFrame, IssueReportSendError> {
+        let availability = issueReportAvailability(now: now)
+        guard availability == .ready, let fix = freshReportFix(now: now) else {
+            errorMessage = availability.message
+            return .failure(.unavailable(availability))
+        }
+        let t = UInt32(now.timeIntervalSince1970)
+        guard let frame = try? IssueReportCodec.makeReportFrame(
+            category: category, latE6: fix.latE6, lonE6: fix.lonE6, createdAt: t,
+            key: anonymousReportKeyStore.loadOrCreate()
+        ) else {
+            return .failure(.signingFailed)
+        }
+        ownIssueReportTimes.append(t)
+        ownIssueReportTimes = ownIssueReportTimes.filter { t < $0 + 2 * IssueReportRules.rateLimitWindowSec }
+        userDefaults.set(ownIssueReportTimes.map(Int.init), forKey: DefaultsKey.ownIssueReportTimes)
+        originateIssueReportFrame(frame, now: now)
+        statusBanner = "Report sent to people nearby."
+        return .success(frame)
+    }
+
+    /// Yes / No on someone else's report (once per report; own reports can't be voted on).
+    @discardableResult
+    func voteOnIssueReport(id: Data, yes: Bool, now: Date = Date()) -> Bool {
+        let t = UInt32(now.timeIntervalSince1970)
+        guard let report = issueReportStore.reports[id],
+              let state = issueReportStore.state(id: id, now: t), state.status.isVisible,
+              report.reporter != anonymousReportSourceId,
+              votedIssueReportIds[id] == nil,
+              report.votes[anonymousReportSourceId] == nil,
+              let frame = try? IssueReportCodec.makeVoteFrame(
+                yes: yes, reportId: id,
+                ttlSec: IssueReportRules.voteTtlSec(reportExpiresAt: report.expiresAt, now: t),
+                createdAt: t, key: anonymousReportKeyStore.loadOrCreate()
+              ) else {
+            return false
+        }
+        votedIssueReportIds[id] = report.expiresAt
+        saveIssueReportIdMap(votedIssueReportIds, key: DefaultsKey.votedIssueReportIds)
+        originateIssueReportFrame(frame, now: now)
+        return true
+    }
+
+    /// Organizer "Resolved": a signed RESOLVE removes the dot for everyone.
+    @discardableResult
+    func resolveIssueReport(id: Data, now: Date = Date()) -> Bool {
+        guard let signingKey = unlockedOrganizerKey else {
+            errorMessage = OrganizerComposeError.composeLocked.userMessage
+            return false
+        }
+        guard let frame = try? IssueReportCodec.makeResolveFrame(
+            reportId: id, createdAt: UInt32(now.timeIntervalSince1970), signingKey: signingKey, keyStore: keyStore
+        ) else {
+            errorMessage = OrganizerComposeError.signingFailed.userMessage
+            return false
+        }
+        originateIssueReportFrame(frame, now: now)
+        statusBanner = "Report marked resolved."
+        return true
+    }
+
+    /// Answer to "Is this still valid?" (`nil` = Not now; the prompt is not shown again for that report).
+    func answerIssueReportPrompt(yes: Bool?, now: Date = Date()) {
+        guard let prompt = issueReportPrompt else { return }
+        issueReportPrompt = nil
+        if let yes {
+            voteOnIssueReport(id: prompt.id, yes: yes, now: now)
+        }
+        refreshIssueReports(now: now)
+    }
+
+    /// Recomputes the map pins, the Report button state and the 50 m prompt.
+    func refreshIssueReports(now: Date = Date()) {
+        let t = UInt32(now.timeIntervalSince1970)
+        issueReportStore.prune(now: t)
+        let pins = issueReportStore.reports.values.compactMap { report -> IssueReportPin? in
+            guard let state = issueReportStore.state(id: report.id, now: t), state.status.isVisible,
+                  let category = IssueReportCategory.category(code: report.category) else { return nil }
+            return IssueReportPin(
+                id: report.id, category: category, latitude: report.latitude, longitude: report.longitude,
+                createdAt: report.createdAt, expiresAt: report.expiresAt, yes: state.yes, no: state.no,
+                status: state.status, isOwn: report.reporter == anonymousReportSourceId,
+                hasVoted: votedIssueReportIds[report.id] != nil || report.votes[anonymousReportSourceId] != nil,
+                countsAreApproximate: true
+            )
+        }
+        .sorted { lhs, rhs in
+            // Confirmed first, then newest, then by id (stable, so an unchanged list is not republished).
+            if lhs.isConfirmed != rhs.isConfirmed { return lhs.isConfirmed }
+            if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+            return lhs.id.hexString < rhs.id.hexString
+        }
+        if pins != issueReportPins { issueReportPins = pins }
+
+        let availability = issueReportAvailability(now: now)
+        if availability != issueReportAvailability { issueReportAvailability = availability }
+
+        if let prompt = issueReportPrompt {
+            // Drop a prompt whose report ended meanwhile; keep it otherwise.
+            if !pins.contains(where: { $0.id == prompt.id }) { issueReportPrompt = nil }
+            return
+        }
+        guard let location = lastLocation,
+              now.timeIntervalSince(location.timestamp) <= IssueReportRules.maxFixAgeSec else { return }
+        let candidate = pins
+            .map { pin in
+                (pin, IssueReportRules.distanceM(lat1: location.coordinate.latitude, lon1: location.coordinate.longitude,
+                                                 lat2: pin.latitude, lon2: pin.longitude))
+            }
+            .filter { pin, distance in
+                IssueReportRules.shouldPrompt(status: pin.status, distance: distance, isOwnReport: pin.isOwn,
+                                              alreadyVoted: pin.hasVoted,
+                                              alreadyPrompted: promptedIssueReportIds[pin.id] != nil)
+            }
+            .min { $0.1 < $1.1 }?.0
+        if let candidate {
+            promptedIssueReportIds[candidate.id] = candidate.expiresAt
+            saveIssueReportIdMap(promptedIssueReportIds, key: DefaultsKey.promptedIssueReportIds)
+            issueReportPrompt = candidate
+        }
+    }
+
+    private func originateIssueReportFrame(_ frame: LinkUpFrame, now: Date) {
+        relayEngine.originate(frame, now: UInt64(now.timeIntervalSince1970))
+        if case let .success(event) = IssueReportCodec.decode(frame: frame, keyStore: keyStore) {
+            applyIssueReportEvent(event, frame: frame)
+        }
+        bleManager.notifyNewEligibleFrame(for: nil)
+        refreshIssueReports(now: now)
+    }
+
+    /// Applies a verified event and keeps its frame so reports survive a relaunch.
+    private func applyIssueReportEvent(_ event: IssueReportEvent, frame: LinkUpFrame) {
+        issueReportStore.apply(event)
+        guard let raw = try? frame.encode() else { return }
+        storedIssueReportFrames.append((raw.hexString, UInt32(clamping: frame.expiresAt)))
+        if storedIssueReportFrames.count > Self.maxStoredIssueReportFrames {
+            storedIssueReportFrames.removeFirst(storedIssueReportFrames.count - Self.maxStoredIssueReportFrames)
+        }
+        saveIssueReportFrames()
+    }
+
+    private func restoreIssueReports(now: UInt32) {
+        ownIssueReportTimes = (userDefaults.array(forKey: DefaultsKey.ownIssueReportTimes) as? [Int] ?? [])
+            .compactMap { UInt32(exactly: $0) }
+        votedIssueReportIds = loadIssueReportIdMap(key: DefaultsKey.votedIssueReportIds, now: now)
+        promptedIssueReportIds = loadIssueReportIdMap(key: DefaultsKey.promptedIssueReportIds, now: now)
+        let saved = userDefaults.array(forKey: DefaultsKey.issueReportFrames) as? [[String: Any]] ?? []
+        for entry in saved {
+            guard let hex = entry["frame"] as? String, let expiresAt = entry["expires_at"] as? Int,
+                  expiresAt + Int(IssueReportRules.rateLimitWindowSec) > Int(now),
+                  let raw = Data(hexString: hex),
+                  case let .success(event) = IssueReportCodec.decode(rawFrame: raw, keyStore: keyStore) else { continue }
+            issueReportStore.apply(event)
+            storedIssueReportFrames.append((hex, UInt32(clamping: expiresAt)))
+        }
+    }
+
+    private func saveIssueReportFrames() {
+        let encoded = storedIssueReportFrames.map { ["frame": $0.hex, "expires_at": Int($0.expiresAt)] as [String: Any] }
+        userDefaults.set(encoded, forKey: DefaultsKey.issueReportFrames)
+    }
+
+    private func loadIssueReportIdMap(key: String, now: UInt32) -> [Data: UInt32] {
+        let raw = userDefaults.dictionary(forKey: key) as? [String: Int] ?? [:]
+        var result: [Data: UInt32] = [:]
+        for (hex, expiresAt) in raw where expiresAt > Int(now) {
+            if let id = Data(hexString: hex), let e = UInt32(exactly: expiresAt) { result[id] = e }
+        }
+        return result
+    }
+
+    private func saveIssueReportIdMap(_ map: [Data: UInt32], key: String) {
+        let now = UInt32(Date().timeIntervalSince1970)
+        let kept = map.filter { $0.value > now }
+        userDefaults.set(Dictionary(uniqueKeysWithValues: kept.map { ($0.key.hexString, Int($0.value)) }), forKey: key)
     }
 
     // MARK: - Outgoing Messaging
@@ -532,7 +1508,7 @@ final class AppState: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let utf8Count = trimmed.utf8.count
         guard utf8Count >= 1, utf8Count <= 280 else {
-            errorMessage = "Message must be 1 to 280 UTF-8 bytes."
+            errorMessage = "Message is empty or too long."
             return false
         }
 
@@ -543,7 +1519,7 @@ final class AppState: ObservableObject {
             needsReceipt: true,
             now: now
         ) else {
-            errorMessage = "Failed to encode message frame."
+            errorMessage = "Couldn't send the message. Try again."
             return false
         }
 
@@ -853,30 +1829,21 @@ final class AppState: ObservableObject {
     private static func describeQRError(_ error: Error) -> String {
         if let qrError = error as? QRPayloadError {
             switch qrError {
-            case .invalidURI:
-                return "Invalid LinkUp URI format."
-            case .unsupportedScheme(let scheme):
-                return "Unsupported URI scheme '\(scheme)'. Expected linkup://."
-            case .unsupportedHost(let host):
-                return "Unknown linkup:// action '\(host)'."
-            case .unsupportedVersion(let version):
-                return "Unsupported QR version v=\(version). Only v=1 is supported."
-            case .missingParameter(let name):
-                return "Missing required QR parameter '\(name)'."
-            case .invalidParameter(let name):
-                return "Invalid value for QR parameter '\(name)'."
+            // 30f6662a: one plain message for every malformed link/code; the reason is not user-actionable.
+            case .unsupportedVersion:
+                return "This code is from a different LinkUp version. Update the app and try again."
+            case .invalidURI, .unsupportedScheme, .unsupportedHost, .missingParameter, .invalidParameter:
+                return "That link didn't work. Ask your friend to show their LinkUp code again."
             }
         }
         if let orgError = error as? OrganizerKeyError {
             switch orgError {
-            case .storeFull(let maxKeys):
-                return "Organizer key store is full (max \(maxKeys) keys)."
-            case .invalidPublicKeyLength, .invalidPublicKeyHex:
-                return "Invalid organizer Ed25519 public key."
-            case .invalidQRPayload:
-                return "Invalid organizer QR payload."
-            case .bundledResourceNotFound(let name):
-                return "Bundled resource '\(name)' not found."
+            case .storeFull:
+                return "Too many organizers saved on this phone."
+            case .invalidPublicKeyLength, .invalidPublicKeyHex, .invalidQRPayload:
+                return "Invalid organizer key."
+            case .bundledResourceNotFound:
+                return "Organizer key not recognized."
             }
         }
         return error.localizedDescription
@@ -1037,6 +2004,8 @@ final class AppState: ObservableObject {
         announcementNotificationClient.fetchAuthorizationStatus { [weak self] status in
             Task { @MainActor in
                 self?.announcementNotificationStatus = status
+                self?.notificationStatusKnown = true
+                self?.startTransportIfFirstRunDone()
             }
         }
     }
@@ -1061,11 +2030,11 @@ final class AppState: ObservableObject {
         alert: OrganizerBroadcast,
         organizerLabel: String
     ) {
-        let hops = alert.hopTrace.count
+        // 30f6662a: notifications are release-facing too — no hop count or key label.
         let payload = AnnouncementNotificationPayload(
             identifier: "linkup.announcement.\(alert.id.hexString)",
-            title: "✓ Announcement (\(organizerLabel))",
-            body: "\(alert.text) · \(hops) hop(s) · 0 internet",
+            title: "✓ Official: \(organizerLabel)",
+            body: "\(alert.text) · Official · no signal needed",
             announcementIdHex: alert.id.hexString
         )
         announcementNotificationClient.fetchAuthorizationStatus { [weak self] status in
@@ -1093,16 +2062,16 @@ final class AppState: ObservableObject {
         case let .success(unlocked):
             unlockedOrganizerKey = unlocked
             errorMessage = nil
-            statusBanner = "Organizer compose unlocked: \(unlocked.label) (#\(unlocked.keyId))"
+            statusBanner = "Organizer mode on: \(unlocked.label)."
         case let .failure(error):
-            errorMessage = error.errorDescription
+            errorMessage = error.userMessage
         }
         return result
     }
 
     func lockOrganizerSigningKey() {
         unlockedOrganizerKey = nil
-        statusBanner = "Organizer compose locked."
+        statusBanner = "Organizer mode off."
     }
 
     @discardableResult
@@ -1112,7 +2081,7 @@ final class AppState: ObservableObject {
         now: UInt32? = nil
     ) -> Result<LinkUpFrame, OrganizerComposeError> {
         guard let signingKey = unlockedOrganizerKey else {
-            errorMessage = OrganizerComposeError.composeLocked.errorDescription
+            errorMessage = OrganizerComposeError.composeLocked.userMessage
             return .failure(.composeLocked)
         }
         let resolvedNow = now ?? UInt32(Date().timeIntervalSince1970)
@@ -1144,10 +2113,10 @@ final class AppState: ObservableObject {
             }
             bleManager.notifyNewEligibleFrame(for: nil)
             errorMessage = nil
-            statusBanner = "Signed announcement queued for BLE relay (\(signingKey.label))."
+            statusBanner = "Announcement sent."
             return .success(frame)
         case let .failure(error):
-            errorMessage = error.errorDescription
+            errorMessage = error.userMessage
             return .failure(error)
         }
     }

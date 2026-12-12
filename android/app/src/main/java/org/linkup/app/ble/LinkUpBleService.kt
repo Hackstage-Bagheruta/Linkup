@@ -12,6 +12,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
@@ -44,10 +47,27 @@ import org.linkup.app.protocol.ReceiveOutcome
 import org.linkup.app.protocol.RelayEngine
 import org.linkup.app.protocol.RelayEventListener
 import org.linkup.app.protocol.ResponderConfirmOutcome
+import org.linkup.app.protocol.RelayPolicy
+import org.linkup.app.protocol.RelayStats
+import org.linkup.app.protocol.RelayTransportCounters
+import org.linkup.app.protocol.ReportCategory
+import org.linkup.app.protocol.ReportProtocol
+import org.linkup.app.protocol.ReportSnapshot
+import org.linkup.app.protocol.ReportStore
+import org.linkup.app.protocol.ReportSyncService
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.hexToBytes
+import org.linkup.app.signal.CrowdLevelConstants
+import org.linkup.app.signal.CrowdLevelHysteresis
+import org.linkup.app.signal.CrowdLevelModel
+import org.linkup.app.signal.FusedCrowdLevel
+import org.linkup.app.signal.PassiveAdvertBatcher
+import org.linkup.app.signal.PeopleEstimate
 import org.linkup.app.signal.StageCrowdAggregator
+import org.linkup.app.signal.StageGeofence
 import org.linkup.app.signal.TotalCrowdEstimate
+import org.linkup.app.signal.WindowedHll
+import org.linkup.app.ui.ReleaseWording
 import org.linkup.app.widget.LinkUpAppWidgetProvider
 import java.io.File
 import java.text.SimpleDateFormat
@@ -103,6 +123,19 @@ class LinkUpBleService : Service() {
 
     lateinit var identityStore: LocalIdentityStore
         private set
+    lateinit var reportKeyStore: AnonymousReportKeyStore
+        private set
+    val reportStore = ReportStore()
+    /** Optional online sync adapter (LOW-6 §6); ships OFF by default until hosting is chosen. */
+    var reportSyncService: ReportSyncService? = null
+    /** Optional HEAT-3 adapter; no server is configured in production. */
+    var heatmapSyncService: org.linkup.app.protocol.HeatmapSyncService? = null
+        set(value) {
+            field = value
+            heatmapSyncCoordinator = org.linkup.app.protocol.HeatmapSyncCoordinator(value)
+        }
+    private var heatmapSyncCoordinator = org.linkup.app.protocol.HeatmapSyncCoordinator(null)
+    private val heatmapSyncRunning = java.util.concurrent.atomic.AtomicBoolean(false)
     lateinit var ownUserId: Bytes8
         private set
     lateinit var orgKeyStore: OrgKeyStore
@@ -122,6 +155,41 @@ class LinkUpBleService : Service() {
     var activeStageName: String = "Main Stage"
         private set
 
+    // CAL-3: close-ring crowd levels, geofenced stage attribution, and off-callback advert batching.
+    private val advertBatcher = PassiveAdvertBatcher()
+    private val closeRingCrowd = WindowedHll()
+    private val crowdLevelHysteresis = CrowdLevelHysteresis()
+    private var stageGeofence: StageGeofence? = null
+    @Volatile
+    private var lastLocation: Location? = null
+    @Volatile
+    private var localCrowdLevel: Int? = null
+    @Volatile
+    private var crowdStageName: String? = null
+    @Volatile
+    private var lastWidgetReloadMs: Long = 0L
+    private var locationListenerRegistered: Boolean = false
+    private val locationListener = LocationListener { loc ->
+        lastLocation = loc
+    }
+
+    private val crowdRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (!isTransportRunning) return
+            refreshCrowdWindow()
+            scheduleHeatmapSync()
+            mainHandler.postDelayed(this, CROWD_REFRESH_MS)
+        }
+    }
+
+    private val relayStatsRunnable = object : Runnable {
+        override fun run() {
+            if (!isTransportRunning) return
+            emitRelayStatsSnapshot()
+            mainHandler.postDelayed(this, RELAY_STATS_INTERVAL_MS)
+        }
+    }
+
     @Volatile
     private var lastAmbientRefreshMs: Long = 0L
 
@@ -134,6 +202,9 @@ class LinkUpBleService : Service() {
     @Volatile
     var isTransportRunning: Boolean = false
         private set
+
+    @Volatile
+    private var appInForeground: Boolean = false
 
     @Volatile
     private var userStoppedTransport: Boolean = false
@@ -187,8 +258,78 @@ class LinkUpBleService : Service() {
     private var pendingPairingNotice: Pair<String, Boolean>? = null
     private var conversationStore: ConversationHistoryStore = ConversationHistoryStore(null)
     private val deliveredBroadcasts = ArrayList<DeliveredBroadcastItem>()
+    private var latestHeatmap: Pair<org.linkup.app.protocol.HeatmapSnapshot, Long>? = null
+
+    private fun scheduleHeatmapSync() {
+        if (heatmapSyncService == null || !heatmapSyncRunning.compareAndSet(false, true)) return
+        val now = System.currentTimeMillis() / 1000L
+        val sharing = getSharedPreferences("heatmap", MODE_PRIVATE).getBoolean("share_crowd", false)
+        val loc = lastLocation
+        val estimate = crowdPeopleEstimate()
+        val level = localCrowdLevel
+        val zones = runCatching {
+            val array = org.json.JSONObject(assets.open("map/heat_zones.json").bufferedReader().use { it.readText() }).getJSONArray("zones")
+            (0 until array.length()).map { i ->
+                val polygon = array.getJSONObject(i).getJSONArray("polygon")
+                (0 until polygon.length()).map { r ->
+                    val ring = polygon.getJSONArray(r)
+                    (0 until ring.length()).map { p -> ring.getJSONArray(p).let { it.getDouble(0) to it.getDouble(1) } }
+                }
+            }
+        }.getOrNull()
+        val zone = if (loc != null && loc.hasAccuracy() && zones != null) {
+            org.linkup.app.protocol.HeatZoneGeometry.attribute(zones, loc.longitude, loc.latitude, loc.accuracy.toDouble(), loc.time / 1000.0, now.toDouble())
+        } else null
+        val eligible = loc != null && level != null && estimate.available && zone != null &&
+            org.linkup.app.protocol.HeatmapUplink.canUpload(sharing, estimate.activeForegroundSec, estimate.deviceCount,
+                now - loc.time / 1000.0, if (loc.hasAccuracy()) loc.accuracy.toDouble() else 0.0, null, now)
+        val uplink = if (eligible) runCatching {
+            val people = estimate.peopleMid
+            val bucket = when {
+                people == null -> 255
+                people < 25 -> 0
+                people < 100 -> 1
+                people < 300 -> 2
+                people < 1000 -> 3
+                else -> 4
+            }
+            org.linkup.app.protocol.HeatmapUplink.sign(zone!!, level!!, bucket, now, reportKeyStore.getOrCreateSeed32())
+        }.getOrNull() else null
+        workerExecutor.execute {
+            try { heatmapSyncCoordinator.run(now, sharing, uplink) { acceptHeatmapFromSync(it) } }
+            finally { heatmapSyncRunning.set(false) }
+        }
+    }
+
+    fun heatmapSnapshot(nowSec: Long = System.currentTimeMillis() / 1000L): org.linkup.app.protocol.HeatmapSnapshot? {
+        val base = synchronized(messagesLock) { latestHeatmap?.takeIf { nowSec <= it.second }?.first }
+        val levels = (base?.levels ?: List(32) { null }).toMutableList()
+        var oldest = base?.timestamp
+        val stages = relayEngine.stageUpdates()
+        listOf("Main Stage", "Garden Stage").forEachIndexed { index, name ->
+            val update = stages[name] ?: return@forEachIndexed
+            val age = nowSec - update.createdAt
+            val crowd = update.crowd ?: return@forEachIndexed
+            if (age in -60 until 900 && index < levels.size) {
+                levels[index] = crowd
+                oldest = oldest?.let { minOf(it, update.createdAt) } ?: update.createdAt
+            }
+        }
+        return oldest?.let { org.linkup.app.protocol.HeatmapSnapshot(it, levels) }
+    }
+
+    /** GET responses use the same validation, signature, expiry, dedup and relay path as BLE. */
+    fun acceptHeatmapFromSync(raw: ByteArray): ReceiveOutcome {
+        val decoded = FrameCodec.decode(raw)
+        if (decoded !is org.linkup.app.protocol.FrameDecodeResult.Ok || decoded.frame.bcastKind != BcastKind.HEATMAP) {
+            return ReceiveOutcome.Drop(org.linkup.app.protocol.DropReason.BROADCAST_KIND)
+        }
+        return relayEngine.onReceiveRaw(raw, locallyFetched = true)
+    }
     private val readBroadcastIds = HashSet<Bytes8>()
     private var unlockedOrganizerSigningKey: Pair<Int, ByteArray>? = null
+    @Volatile
+    private var activeChatPeerId: Bytes8? = null
     private val transportLogs = ArrayDeque<String>()
 
     override fun onCreate() {
@@ -196,6 +337,7 @@ class LinkUpBleService : Service() {
         createNotificationChannels()
 
         identityStore = LocalIdentityStore(this)
+        reportKeyStore = AnonymousReportKeyStore(this)
         ownUserId = identityStore.getOrCreateUserId()
         orgKeyStore = loadPreloadedOrgKeys()
         peerRegistry = PeerSessionRegistry(
@@ -207,6 +349,7 @@ class LinkUpBleService : Service() {
             store = JsonlRingLogStore(LinkUpLogFileProvider.resolveLogFile(this)),
         )
         loadWidgetSeed()
+        loadStageGeofence()
 
         // Load persisted §6.1 dedup seen set BEFORE BLE server/client start (task 7a8ff63f)
         val seenStore = FileSeenSetStore(File(filesDir, "relay/seen_dedup_v1.dat"))
@@ -220,10 +363,15 @@ class LinkUpBleService : Service() {
             replayStore = PairingReplayStore(File(filesDir, "pairing/replay_v1.dat")),
         )
 
+        // Load TE-1 local relay policy feature flags (both default OFF -> RelayPolicy.BASELINE)
+        val te1Prefs = getSharedPreferences(RELAY_POLICY_PREFS_NAME, Context.MODE_PRIVATE)
+        val relayPolicy = RelayPolicy.fromFlagLookup { key, defaultVal -> te1Prefs.getBoolean(key, defaultVal) }
+
         relayEngine = RelayEngine(
             ownUserId = ownUserId,
             orgKeyStore = orgKeyStore,
             seenPersistence = seenStore,
+            policy = relayPolicy,
             listener = object : RelayEventListener {
                 override fun onMessageDelivered(frame: LinkUpFrame) {
                     val trace = FrameCodec.formatHopTrace(frame, ownUserId) { peerRegistry.resolveDisplayName(it) }
@@ -238,10 +386,26 @@ class LinkUpBleService : Service() {
                             peerUserId = frame.srcId,
                         )
                     )
-                    appendLog("RX MSG DELIVERED [$trace]: \"$text\"")
+                    appendLog("RX MSG DELIVERED msg=${frame.msgId.shortHex()} from=${frame.srcId.shortHex()} hop=${frame.hopCount}")
+                    if (NotificationPolicy.shouldNotifyIncomingMessage(
+                            senderId = frame.srcId,
+                            ownUserId = ownUserId,
+                            activeChatPeerId = activeChatPeerId,
+                            isMuted = isNotificationsMuted(),
+                            isDuplicate = false,
+                            isPaired = peerRegistry.isPaired(frame.srcId),
+                        )
+                    ) {
+                        postOfflineMessageNotification(frame.srcId, text)
+                    }
                 }
 
-                override fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean) {
+                override fun onReceiptDelivered(
+                    receiptFrame: LinkUpFrame,
+                    ackedMsgId: Bytes8,
+                    queuePruned: Boolean,
+                    rttMs: Long?,
+                ) {
                     val paired = pairingEngine.onReceiveReceipt(receiptFrame)
                     if (paired != null) {
                         peerRegistry.pairFriend(
@@ -259,7 +423,8 @@ class LinkUpBleService : Service() {
                     }
                     val trace = FrameCodec.formatHopTrace(receiptFrame, ownUserId) { peerRegistry.resolveDisplayName(it) }
                     conversationStore.markDelivered(ackedMsgId, trace)
-                    logV1.receiptRx(receiptFrame, ackedMsgId, queuePruned, currentRxPeerId)
+                    val extra = if (rttMs != null) mapOf("rtt_ms" to rttMs) else emptyMap()
+                    logV1.receiptRx(receiptFrame, ackedMsgId, queuePruned, currentRxPeerId, extra = extra)
                     appendLog("RX RECEIPT for msg=${ackedMsgId.shortHex()} (pruned=$queuePruned) via [$trace]")
                     notifyUi()
                 }
@@ -273,6 +438,16 @@ class LinkUpBleService : Service() {
                 }
 
                 override fun onBroadcastDelivered(frame: LinkUpFrame, key: OrganizerKey, stageUpdate: StageUpdate?) {
+                    if (frame.bcastKind == BcastKind.HEATMAP) {
+                        val snapshot = org.linkup.app.protocol.HeatmapProtocol.decodePayload(frame.payload, frame.createdAt) ?: return
+                        synchronized(messagesLock) {
+                            if (latestHeatmap == null || snapshot.timestamp > latestHeatmap!!.first.timestamp) {
+                                latestHeatmap = snapshot to frame.expiresAt
+                            }
+                        }
+                        notifyUi()
+                        return
+                    }
                     val trace = FrameCodec.formatHopTrace(frame, ownUserId) { peerRegistry.resolveDisplayName(it) }
                     val kind = frame.bcastKind ?: return
                     val body = frame.bcastBodyText ?: ""
@@ -288,16 +463,25 @@ class LinkUpBleService : Service() {
                             )
                         )
                     }
-                    appendLog("RX VERIFIED BCAST (${key.label}) [$trace]: $body")
+                    appendLog("RX VERIFIED BCAST (${key.label}) msg=${frame.msgId.shortHex()} hop=${frame.hopCount}")
                     if (stageUpdate != null) {
                         val applied = stageWidgetStore.applySignedStageUpdate(stageUpdate)
                         if (applied) {
                             persistAndRefreshWidget()
                         }
                     }
-                    if (kind == BcastKind.ALERT) {
+                    if (kind == BcastKind.ALERT &&
+                        NotificationPolicy.shouldNotifyBroadcast(isMuted = isNotificationsMuted(), isDuplicate = false)
+                    ) {
                         postOfflineOrganizerNotification(key.label, body, frame.hopCount)
                     }
+                }
+
+                override fun onReportFrameDelivered(frame: LinkUpFrame) {
+                    val event = ReportProtocol.extractVerifiedEvent(frame) ?: return
+                    val result = reportStore.apply(event)
+                    appendLog("RX REPORT_EVENT ${event.kindName} msg=${frame.msgId.shortHex()} -> $result")
+                    notifyUi()
                 }
 
                 override fun onFrameQueued(frame: LinkUpFrame, isOriginated: Boolean) {
@@ -329,16 +513,9 @@ class LinkUpBleService : Service() {
             relayEngine = relayEngine,
             peerRegistry = peerRegistry,
             onPeerUpdated = { notifyUi() },
-            onAmbientBleSeen = { address, _ ->
-                stageWidgetStore.observePassiveDevice(activeStageName, address)
-                val now = System.currentTimeMillis()
-                if (now - lastAmbientRefreshMs >= 1_500L) {
-                    lastAmbientRefreshMs = now
-                    val est = stageWidgetStore.crowdAggregator.estimateStage(activeStageName).estimatedCount
-                    logV1.hllEstimate(activeStageName, est)
-                    persistAndRefreshWidget()
-                    notifyUi()
-                }
+            onAmbientBleSeen = { address, rssi ->
+                // CAL-3: O(1) locked per-device batching off main thread; drained on the 2 s crowd tick.
+                advertBatcher.record(address, rssi, System.currentTimeMillis() / 1000L)
             },
             onFrameHandedOver = { frame ->
                 if (frame.type == FrameType.MSG && conversationStore.markSent(frame.msgId)) {
@@ -347,6 +524,7 @@ class LinkUpBleService : Service() {
             },
             logV1 = logV1,
             onLog = { appendLog(it) },
+            relayPolicy = relayPolicy,
         )
 
         persistAndRefreshWidget()
@@ -375,6 +553,9 @@ class LinkUpBleService : Service() {
         mainHandler.removeCallbacks(autoStartPollRunnable)
         mainHandler.removeCallbacks(expirySweepRunnable)
         mainHandler.removeCallbacks(pairingTickRunnable)
+        mainHandler.removeCallbacks(crowdRefreshRunnable)
+        mainHandler.removeCallbacks(relayStatsRunnable)
+        stopLocationUpdatesIfRegistered()
         stopBleTransport()
         gattClient?.shutdown()
         workerExecutor.shutdownNow()
@@ -429,6 +610,14 @@ class LinkUpBleService : Service() {
         val srvOk = gattServer?.start() ?: false
         val cliOk = gattClient?.startScanning() ?: false
         isTransportRunning = srvOk || cliOk
+        syncForegroundScanAccounting()
+        if (isTransportRunning) {
+            startPassiveLocationIfPermitted()
+            mainHandler.removeCallbacks(crowdRefreshRunnable)
+            mainHandler.postDelayed(crowdRefreshRunnable, CROWD_REFRESH_MS)
+            mainHandler.removeCallbacks(relayStatsRunnable)
+            mainHandler.postDelayed(relayStatsRunnable, RELAY_STATS_INTERVAL_MS)
+        }
         appendLog("BLE transport start: srv=$srvOk cli=$cliOk running=$isTransportRunning")
         notifyUi()
         return isTransportRunning
@@ -440,6 +629,10 @@ class LinkUpBleService : Service() {
         gattClient?.stopScanning()
         gattServer?.stop()
         isTransportRunning = false
+        mainHandler.removeCallbacks(crowdRefreshRunnable)
+        mainHandler.removeCallbacks(relayStatsRunnable)
+        stopLocationUpdatesIfRegistered()
+        syncForegroundScanAccounting()
         appendLog("BLE transport stopped")
         notifyUi()
     }
@@ -575,18 +768,41 @@ class LinkUpBleService : Service() {
             else -> Unit
         }
     }
+    /** CAL-1: Track active foreground/screen-on BLE scanning for the >=30 s window gate. */
+    fun setAppForeground(inForeground: Boolean) {
+        appInForeground = inForeground
+        syncForegroundScanAccounting()
+    }
 
-    fun updateDisplayName(name: String) {
-        val clean = identityStore.setDisplayName(name)
-        appendLog("Display name updated: $clean")
-        notifyUi()
+    private fun syncForegroundScanAccounting() {
+        stageWidgetStore.setForegroundScanning(appInForeground && isTransportRunning)
+    }
+
+
+
+    fun updateDisplayName(name: String): org.linkup.app.protocol.UsernameValidationResult {
+        val res = identityStore.updateDisplayNameValidated(name)
+        if (res is org.linkup.app.protocol.UsernameValidationResult.Valid) {
+            appendLog("Display name updated: ${res.value}")
+            notifyUi()
+        }
+        return res
+    }
+
+    fun completeUsernameOnboarding(name: String): org.linkup.app.protocol.UsernameValidationResult {
+        val res = identityStore.completeUsernameOnboarding(name)
+        if (res is org.linkup.app.protocol.UsernameValidationResult.Valid) {
+            appendLog("Username onboarding complete: ${res.value}")
+            notifyUi()
+        }
+        return res
     }
 
     fun importQrUri(uri: String): String {
         return when (val res = QrPayloadCodec.parse(uri)) {
             is QrParseResult.Error -> {
                 appendLog("QR reject: ${res.message}")
-                "Error: ${res.message}"
+                "Error: ${ReleaseWording.INVALID_LINK_ERROR}"
             }
             is QrParseResult.Ok -> when (val p = res.payload) {
                 is QrPayload.FriendPair -> {
@@ -599,14 +815,14 @@ class LinkUpBleService : Service() {
                         "Request sent to ${p.displayName} \u2014 waiting for verification code\u2026"
                     } else {
                         peerRegistry.pairFriend(p.userId, p.displayName)
-                        appendLog("Paired friend (v1): ${p.displayName} (${p.userId.toHex()})")
+                        appendLog("Paired friend: ${p.displayName} (${p.userId.toHex()})")
                         notifyUi()
-                        "Paired ${p.displayName} (${p.userId.shortHex()})"
+                        ReleaseWording.addedFriend(p.displayName)
                     }
                 }
                 is QrPayload.OrgKey -> {
                     val ok = orgKeyStore.addOrReplace(OrganizerKey(p.keyId, p.publicKey, p.label))
-                    val msg = if (ok) "Added organizer key #${p.keyId} (${p.label})" else "Key store full (max 8)"
+                    val msg = if (ok) "Added organizer key (${p.label})." else "Error: Organizer key list is full."
                     appendLog(msg)
                     notifyUi()
                     msg
@@ -724,6 +940,127 @@ class LinkUpBleService : Service() {
 
     fun hasDemoTestKey1(): Boolean = orgKeyStore.get(1) != null
 
+    // --- LOW-6 Map Issue Reports (b5f734cf) ---
+
+    sealed class MapReportSendResult {
+        data class Sent(val reportId: Bytes8) : MapReportSendResult()
+        data class RateLimited(val message: String) : MapReportSendResult()
+        data class InvalidLocation(val message: String) : MapReportSendResult()
+    }
+
+    fun canSendMapReportNow(nowSec: Long = System.currentTimeMillis() / 1000L): Boolean =
+        ReportProtocol.canSendReport(reportKeyStore.ownReportTimes(nowSec), nowSec)
+
+    fun sendMapReport(
+        category: ReportCategory,
+        lat: Double,
+        lon: Double,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): MapReportSendResult {
+        if (!ReportProtocol.inBounds(lat, lon)) {
+            return MapReportSendResult.InvalidLocation("You need to be inside the festival area to report.")
+        }
+        if (!canSendMapReportNow(nowSec)) {
+            return MapReportSendResult.RateLimited("Try again in a few minutes.")
+        }
+        val seed = reportKeyStore.getOrCreateSeed32()
+        val msgId = Bytes8.randomMsgId()
+        val frame = ReportProtocol.buildReportFrame(
+            seed32 = seed,
+            msgId = msgId,
+            createdAt = nowSec,
+            category = category,
+            lat = lat,
+            lon = lon,
+        )
+        ReportProtocol.extractVerifiedEvent(frame)?.let { reportStore.apply(it) }
+        reportKeyStore.recordOwnReportTime(nowSec)
+        relayEngine.enqueueSignedBroadcast(frame)
+        notifyUi()
+        return MapReportSendResult.Sent(msgId)
+    }
+
+    fun sendMapReportVote(
+        reportIdHex: String,
+        yes: Boolean,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Boolean {
+        val snap = reportStore.snapshot(reportIdHex, nowSec) ?: return false
+        if (snap.reporterSrcId == reportKeyStore.anonymousSrcIdHex()) return false
+        if (reportStore.hasVoted(reportIdHex, reportKeyStore.anonymousSrcIdHex())) return false
+        val reportId = runCatching { Bytes8.fromHex(reportIdHex) }.getOrNull() ?: return false
+        val ttl = ReportProtocol.voteTtlSec(snap.expiresAt, nowSec)
+        val frame = ReportProtocol.buildVoteFrame(
+            seed32 = reportKeyStore.getOrCreateSeed32(),
+            msgId = Bytes8.randomMsgId(),
+            createdAt = nowSec,
+            ttlSec = ttl,
+            reportId = reportId,
+            yes = yes,
+        )
+        ReportProtocol.extractVerifiedEvent(frame)?.let { reportStore.apply(it) }
+        reportKeyStore.markPrompted(reportIdHex, snap.expiresAt, nowSec)
+        relayEngine.enqueueSignedBroadcast(frame)
+        notifyUi()
+        return true
+    }
+
+    fun sendMapReportResolve(
+        reportIdHex: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Boolean {
+        val (keyId, seed) = synchronized(messagesLock) { unlockedOrganizerSigningKey } ?: return false
+        val reportId = runCatching { Bytes8.fromHex(reportIdHex) }.getOrNull() ?: return false
+        val frame = ReportProtocol.buildResolveFrame(
+            orgSeed32 = seed,
+            keyId = keyId,
+            msgId = Bytes8.randomMsgId(),
+            createdAt = nowSec,
+            reportId = reportId,
+        )
+        ReportProtocol.extractVerifiedEvent(frame)?.let { reportStore.apply(it) }
+        relayEngine.enqueueSignedBroadcast(frame)
+        notifyUi()
+        return true
+    }
+
+    fun activeMapReportsSnapshot(nowSec: Long = System.currentTimeMillis() / 1000L): List<ReportSnapshot> =
+        reportStore.visibleReports(nowSec)
+
+    fun mapReportSnapshot(reportIdHex: String, nowSec: Long = System.currentTimeMillis() / 1000L): ReportSnapshot? =
+        reportStore.snapshot(reportIdHex, nowSec)
+
+    fun isOwnMapReport(report: ReportSnapshot): Boolean =
+        report.reporterSrcId == reportKeyStore.anonymousSrcIdHex()
+
+    fun hasVotedOnMapReport(reportIdHex: String): Boolean =
+        reportStore.hasVoted(reportIdHex, reportKeyStore.anonymousSrcIdHex())
+
+    fun markMapReportPrompted(report: ReportSnapshot, nowSec: Long = System.currentTimeMillis() / 1000L) {
+        reportKeyStore.markPrompted(report.id, report.expiresAt, nowSec)
+    }
+
+    fun nextPromptableMapReport(
+        lat: Double,
+        lon: Double,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): ReportSnapshot? {
+        val ownSrc = reportKeyStore.anonymousSrcIdHex()
+        val visible = reportStore.visibleReports(nowSec)
+        return visible
+            .filter { r ->
+                val dist = ReportProtocol.distanceM(lat, lon, r.lat, r.lon)
+                ReportProtocol.shouldPrompt(
+                    status = r.status,
+                    distanceM = dist,
+                    isOwnReport = r.reporterSrcId == ownSrc,
+                    alreadyVoted = reportStore.hasVoted(r.id, ownSrc),
+                    alreadyPrompted = reportKeyStore.isPrompted(r.id, nowSec),
+                )
+            }
+            .minByOrNull { r -> ReportProtocol.distanceM(lat, lon, r.lat, r.lon) }
+    }
+
     /**
      * Unlocks the organizer compose capability only if [seed32Hex] derives a public key
      * present in [orgKeyStore] (LOW-5).
@@ -732,17 +1069,17 @@ class LinkUpBleService : Service() {
         val cleaned = seed32Hex.trim().lowercase(Locale.US)
         val seed32 = runCatching { cleaned.hexToBytes() }.getOrNull()
         if (seed32 == null || seed32.size != 32) {
-            return "Error: enter a 64-char hex Ed25519 seed (32 bytes)."
+            return "Error: ${ReleaseWording.INVALID_ORGANIZER_KEY}"
         }
         val derivedPk = Ed25519Crypto.publicKeyFromSeed(seed32)
         val matched = orgKeyStore.all().firstOrNull { it.publicKey.contentEquals(derivedPk) }
-            ?: return "Error: seed does not match any trusted key in org_keys."
+            ?: return "Error: ${ReleaseWording.ORGANIZER_KEY_NOT_RECOGNIZED}"
         synchronized(messagesLock) {
             unlockedOrganizerSigningKey = matched.keyId to seed32
         }
         appendLog("Organizer compose unlocked for key #${matched.keyId} (${matched.label})")
         notifyUi()
-        return "Unlocked ${matched.label} (#${matched.keyId})"
+        return "Unlocked ${matched.label}"
     }
 
     fun lockOrganizerSigningKey() {
@@ -798,7 +1135,11 @@ class LinkUpBleService : Service() {
 
     fun resetPassiveCrowdCounter() {
         stageWidgetStore.resetPassiveCrowd()
-        logV1.hllEstimate(activeStageName, 0)
+        closeRingCrowd.reset()
+        crowdLevelHysteresis.reset()
+        advertBatcher.clear()
+        localCrowdLevel = null
+        logV1.hllEstimate(crowdStageName ?: NEARBY_SCOPE, 0)
         persistAndRefreshWidget()
         appendLog("Passive HLL crowd counter reset (0 devices)")
         notifyUi()
@@ -817,7 +1158,119 @@ class LinkUpBleService : Service() {
         logV1.store.lineCount() to logV1.store.sizeBytes()
 
     fun crowdTotalEstimate(): TotalCrowdEstimate =
-        stageWidgetStore.crowdAggregator.estimateTotalUnique()
+        stageWidgetStore.windowedAggregator.estimateTotalUnique().first
+
+    fun crowdPeopleEstimate(): PeopleEstimate =
+        stageWidgetStore.windowedAggregator.estimateTotalUnique().second
+
+    /** CAL-3: stage whose polygon contains the latest fresh location fix, or `null` ("near you"). */
+    fun crowdStageName(): String? = crowdStageName
+
+    /** CAL-3: fused crowd level (fresh organizer stage level < 15 min wins, else local close ring). */
+    fun fusedCrowdLevel(nowSec: Long = System.currentTimeMillis() / 1000L): FusedCrowdLevel? {
+        val stage = crowdStageName
+        val orgCard = if (stage != null) {
+            stageWidgetStore.snapshot(nowSec).firstOrNull { it.stage == stage }
+        } else {
+            null
+        }
+        return FusedCrowdLevel.fuse(
+            organizerLevel = orgCard?.organizerCrowd,
+            organizerUpdatedAtSec = orgCard?.createdAt?.takeIf { it > 0L },
+            localLevel = localCrowdLevel,
+            nowSec = nowSec,
+        )
+    }
+
+    private fun geofencedStageName(nowMs: Long): String? {
+        val loc = lastLocation ?: return null
+        val ageSec = (nowMs - loc.time) / 1000L
+        if (ageSec < 0L || ageSec > CrowdLevelConstants.CAL3.maxLocationAgeSec) return null
+        return stageGeofence?.stageName(loc.latitude, loc.longitude)
+    }
+
+    private fun refreshCrowdWindow() {
+        val nowMs = System.currentTimeMillis()
+        val nowSec = nowMs / 1000L
+        val stage = geofencedStageName(nowMs)
+        crowdStageName = stage
+
+        val batch = advertBatcher.drain()
+        val scope = stage ?: NEARBY_SCOPE
+        for (advert in batch) {
+            stageWidgetStore.observePassiveDevice(scope, advert.deviceId, advert.seenAtSec)
+            if (CrowdLevelModel.isInCloseRing(advert.rssi)) {
+                closeRingCrowd.add(advert.deviceId, advert.seenAtSec)
+            }
+        }
+
+        val people = crowdPeopleEstimate()
+        val rawLevel = if (!people.available) {
+            null
+        } else {
+            val closeCount = Math.round(closeRingCrowd.estimate(nowSec)).toInt()
+            CrowdLevelModel.level(closeCount)
+        }
+        localCrowdLevel = crowdLevelHysteresis.update(rawLevel, closeRingCrowd.epochOf(nowSec.toDouble()))
+
+        if (batch.isNotEmpty() || nowMs - lastAmbientRefreshMs >= CROWD_REFRESH_MS) {
+            lastAmbientRefreshMs = nowMs
+            logV1.hllEstimate(scope, people.deviceCount)
+            if (nowMs - lastWidgetReloadMs >= WIDGET_RELOAD_MIN_MS) {
+                lastWidgetReloadMs = nowMs
+                persistAndRefreshWidget()
+            }
+            notifyUi()
+        }
+    }
+
+    private fun loadStageGeofence() {
+        try {
+            val geoJson = assets.open("map/nibiru.geojson").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            stageGeofence = StageGeofence.fromGeoJson(geoJson)
+        } catch (e: Exception) {
+            appendLog("Stage geofence map unavailable: ${e.message}")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startPassiveLocationIfPermitted() {
+        if (locationListenerRegistered) return
+        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) return
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+            val providers = listOfNotNull(
+                if (fine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) LocationManager.GPS_PROVIDER else null,
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) LocationManager.NETWORK_PROVIDER else null,
+                if (lm.isProviderEnabled(LocationManager.PASSIVE_PROVIDER)) LocationManager.PASSIVE_PROVIDER else null,
+            )
+            for (p in providers) {
+                lm.getLastKnownLocation(p)?.let { loc ->
+                    if (lastLocation == null || loc.time > (lastLocation?.time ?: 0L)) {
+                        lastLocation = loc
+                    }
+                }
+                lm.requestLocationUpdates(p, 5_000L, 5f, locationListener, Looper.getMainLooper())
+                locationListenerRegistered = true
+            }
+        } catch (e: Exception) {
+            appendLog("Stage geofence location skipped: ${e.message}")
+        }
+    }
+
+    private fun stopLocationUpdatesIfRegistered() {
+        if (!locationListenerRegistered) return
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            lm?.removeUpdates(locationListener)
+        } catch (_: Exception) {
+            // ignore
+        } finally {
+            locationListenerRegistered = false
+        }
+    }
 
     fun stageCardsSnapshot(): List<StageCardState> =
         stageWidgetStore.snapshot()
@@ -877,6 +1330,16 @@ class LinkUpBleService : Service() {
         )
     }
 
+    /** BUG bed618ec: Active conversations (>= 1 msg) separated from paired friends with no messages. */
+    fun getPartitionedConversations(): PartitionedConversationList {
+        val friends = peerRegistry.pairedFriendRecords()
+        return ConversationSorter.partitionConversationsAndFriends(
+            friends = friends,
+            messages = conversationStore.snapshot(),
+            interactionSequenceByPeerId = conversationStore.interactionSequences(),
+        )
+    }
+
     fun getMessagesForPeer(peerUserId: Bytes8, friendName: String): List<DeliveredMessageItem> =
         conversationStore.messagesForPeer(peerUserId, friendName)
 
@@ -929,12 +1392,12 @@ class LinkUpBleService : Service() {
         }
         when (outcome) {
             is ReceiveOutcome.Drop -> {
-                logV1.drop(frameBytes, outcome.reason.wireName, senderPeerId)
+                logV1.drop(frameBytes, outcome.reason.wireName, senderPeerId, extra = outcome.detail)
                 appendLog("RX DROP (${outcome.wireLabel}) from $fromAddress (${frameBytes.size} B)")
             }
             is ReceiveOutcome.Relay -> {
                 val f = outcome.relayedFrame
-                logV1.relayEnqueue(f, senderPeerId)
+                logV1.relayEnqueue(f, senderPeerId, extra = outcome.enqueueDetail)
                 appendLog("RX RELAY msg=${f.msgId.shortHex()} type=${f.type} hop=${f.hopCount}/${f.maxHops}")
             }
             is ReceiveOutcome.Deliver -> {
@@ -943,7 +1406,7 @@ class LinkUpBleService : Service() {
             }
             is ReceiveOutcome.DeliverAndRelay -> {
                 logV1.deliver(outcome.deliveredFrame, senderPeerId)
-                logV1.relayEnqueue(outcome.relayedFrame, senderPeerId)
+                logV1.relayEnqueue(outcome.relayedFrame, senderPeerId, extra = outcome.enqueueDetail)
                 val f = outcome.relayedFrame
                 appendLog("RX DELIVER+RELAY msg=${f.msgId.shortHex()} hop=${f.hopCount}/${f.maxHops}")
             }
@@ -961,10 +1424,30 @@ class LinkUpBleService : Service() {
         }
     }
 
+    fun setActiveChatPeer(peerId: Bytes8?) {
+        activeChatPeerId = peerId
+    }
+
+    fun isHideNotificationPreview(): Boolean =
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_HIDE_PREVIEW, false)
+
+    fun setHideNotificationPreview(hide: Boolean) {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_HIDE_PREVIEW, hide).apply()
+        notifyUi()
+    }
+
+    fun isNotificationsMuted(): Boolean =
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_MUTED, false)
+
+    fun setNotificationsMuted(muted: Boolean) {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_MUTED, muted).apply()
+        notifyUi()
+    }
+
     private fun startForegroundCompat() {
         val notification = Notification.Builder(this, CHANNEL_TRANSPORT)
-            .setContentTitle("LinkUp Offline BLE Active")
-            .setContentText("ID ${ownUserId.shortHex()} · 0 internet · 1-2 hop relay ready")
+            .setContentTitle(ReleaseWording.FGS_TITLE)
+            .setContentText(ReleaseWording.FGS_TEXT)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setOngoing(true)
             .build()
@@ -985,12 +1468,49 @@ class LinkUpBleService : Service() {
     }
 
     @SuppressLint("MissingPermission")
+    private fun postOfflineMessageNotification(senderId: Bytes8, rawText: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val senderName = peerRegistry.resolveDisplayName(senderId) ?: senderId.shortHex()
+        val preview = NotificationPolicy.formatMessagePreview(rawText, isHideNotificationPreview())
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_CONVERSATION_PEER_HEX, senderId.toHex())
+            putExtra(MainActivity.EXTRA_OPEN_CONVERSATION_NAME, senderName)
+        }
+        val reqCode = senderId.toHex().hashCode()
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            reqCode,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val friendTag = "linkup_msg_${senderId.toHex()}"
+        val note = Notification.Builder(this, CHANNEL_MESSAGES)
+            .setContentTitle(senderName)
+            .setContentText(preview)
+            .setStyle(Notification.BigTextStyle().bigText(preview))
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setGroup(friendTag)
+            .setOnlyAlertOnce(false)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(friendTag, reqCode, note)
+    }
+
+    @SuppressLint("MissingPermission")
     private fun postOfflineOrganizerNotification(label: String, body: String, hops: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             return
         }
+        val preview = NotificationPolicy.formatMessagePreview(body, isHideNotificationPreview())
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_OPEN_ANNOUNCEMENTS, true)
@@ -1003,9 +1523,9 @@ class LinkUpBleService : Service() {
         )
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val note = Notification.Builder(this, CHANNEL_ORGANIZER)
-            .setContentTitle("\u2713 Announcement ($label)")
-            .setContentText("$body · $hops hop(s) · 0 internet")
-            .setStyle(Notification.BigTextStyle().bigText("$body\nVerified Ed25519 · $hops hop(s) · 0 internet"))
+            .setContentTitle("\u2713 Announcement")
+            .setContentText("$preview \u00B7 ${ReleaseWording.ANNOUNCEMENT_NOTIF_FOOTER}")
+            .setStyle(Notification.BigTextStyle().bigText("$preview\n${ReleaseWording.ANNOUNCEMENT_NOTIF_FOOTER}"))
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
@@ -1017,16 +1537,29 @@ class LinkUpBleService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val transportChannel = NotificationChannel(
             CHANNEL_TRANSPORT,
-            "LinkUp BLE Transport",
+            ReleaseWording.FGS_CHANNEL_NAME,
             NotificationManager.IMPORTANCE_LOW,
+        )
+        val messagesChannel = NotificationChannel(
+            CHANNEL_MESSAGES,
+            "Messages",
+            NotificationManager.IMPORTANCE_HIGH,
         )
         val orgChannel = NotificationChannel(
             CHANNEL_ORGANIZER,
-            "Verified Organizer Alerts",
+            "Official Announcements",
             NotificationManager.IMPORTANCE_HIGH,
         )
         nm.createNotificationChannel(transportChannel)
+        nm.createNotificationChannel(messagesChannel)
         nm.createNotificationChannel(orgChannel)
+    }
+
+    private fun emitRelayStatsSnapshot() {
+        val engineStats = relayEngine.statsSnapshot()
+        val transportCounters = gattClient?.relayTransportCountersSnapshot() ?: RelayTransportCounters()
+        val stats = RelayStats.from(engineStats, transportCounters)
+        logV1.relayStats(stats.toDetailMap())
     }
 
     private fun appendLog(line: String) {
@@ -1050,8 +1583,18 @@ class LinkUpBleService : Service() {
         private const val AUTO_START_POLL_MS = 1_500L
         private const val EXPIRY_SWEEP_MS = 15_000L
         private const val PAIRING_TICK_MS = 1_000L
+        private const val CROWD_REFRESH_MS = 2_000L
+        private const val RELAY_STATS_INTERVAL_MS = 60_000L
+        private const val WIDGET_RELOAD_MIN_MS = 60_000L
+        private const val NEARBY_SCOPE = "nearby"
+        private const val PREFS_NAME = "linkup_notification_prefs"
+        private const val RELAY_POLICY_PREFS_NAME = "linkup_relay_policy"
+        private const val KEY_HIDE_PREVIEW = "hide_preview"
+        private const val KEY_MUTED = "muted"
         private const val CHANNEL_TRANSPORT = "linkup_ble_transport"
+        private const val CHANNEL_MESSAGES = "linkup_messages"
         private const val CHANNEL_ORGANIZER = "linkup_organizer_alerts"
         private const val NOTIFICATION_ID_FOREGROUND = 1001
+        const val EXTRA_OPEN_CHAT_PEER_HEX = "org.linkup.app.OPEN_CHAT_PEER_HEX"
     }
 }

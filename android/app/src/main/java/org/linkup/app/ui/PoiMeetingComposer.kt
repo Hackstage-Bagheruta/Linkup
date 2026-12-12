@@ -10,11 +10,12 @@ import org.linkup.app.protocol.Bytes8
  */
 object PoiMeetingStrings {
     const val ACTION_MEET_HERE = "Meet here \u00B7 Send to a friend"
+    const val OPEN_ON_MAP = "Open on map"
     const val CONFIRM_TITLE = "Send this message?"
     const val CONFIRM_SEND = "Send message"
     const val CANCEL = "Cancel"
     const val NO_FRIENDS_TITLE = "No friends added yet"
-    const val NO_FRIENDS_DETAIL = "No friends added yet. Scan a friend's LinkUp code in Messages first."
+    const val NO_FRIENDS_DETAIL = "No friends added yet. Scan a friend's LinkUp code in Conversations first."
     const val CHOOSE_FRIEND_ERROR = "Choose a friend before sending."
     const val FRIEND_REMOVED_ERROR = "Selected friend is no longer in your friends list."
 }
@@ -32,11 +33,23 @@ object PoiMeetingComposer {
 }
 
 /**
+ * Optional festival map POI metadata for MEET-1 (3fa322a9).
+ * Coordinates come strictly from the bundled map POI — never from the user's GPS position.
+ */
+data class PoiMeetingTarget(
+    val poiId: String,
+    val displayName: String,
+    val lat: Double,
+    val lon: Double,
+)
+
+/**
  * Pure, testable controller driving recipient selection, editable meeting text, explicit
- * confirmation gate, and send-failure handling for Android POI meeting messages (e3fb4c89).
+ * confirmation gate, and send-failure handling for Android POI meeting messages (e3fb4c89 / MEET-1).
  */
 class PoiMeetingDraftController(
     val poiName: String,
+    val meetingTarget: PoiMeetingTarget? = null,
 ) {
     var selectedFriendId: Bytes8? = null
     var messageText: String = PoiMeetingComposer.defaultMessage(poiName)
@@ -52,8 +65,21 @@ class PoiMeetingDraftController(
     val trimmedMessage: String
         get() = messageText.trim()
 
+    /**
+     * Final message text sent over BLE. Appends the MEET-1 `linkup://meet?...` last line
+     * when [meetingTarget] has a valid POI id inside festival bounds; truncates sentence
+     * safely on grapheme boundaries to stay within 280 UTF-8 bytes.
+     */
+    fun formattedOutgoingText(): String {
+        val target = meetingTarget
+        if (target != null && MeetLinkCodec.canFormat(target.poiId, target.lat, target.lon)) {
+            return MeetLinkCodec.formatMessage(messageText, target.poiId, target.lat, target.lon).message
+        }
+        return trimmedMessage
+    }
+
     val trimmedUtf8ByteCount: Int
-        get() = trimmedMessage.toByteArray(Charsets.UTF_8).size
+        get() = formattedOutgoingText().toByteArray(Charsets.UTF_8).size
 
     fun selectedFriend(pairedFriends: List<PairedFriendRecord>): PairedFriendRecord? {
         val id = selectedFriendId ?: return null
@@ -80,7 +106,7 @@ class PoiMeetingDraftController(
         }
         val bytes = trimmedUtf8ByteCount
         if (bytes !in BleSpec.MSG_PAYLOAD_MIN..BleSpec.MSG_PAYLOAD_MAX) {
-            errorMessage = "Choose a shorter message (1 to ${BleSpec.MSG_PAYLOAD_MAX} characters)."
+            errorMessage = "Choose a shorter message."
             isConfirmationPresented = false
             return false
         }
@@ -114,10 +140,10 @@ class PoiMeetingDraftController(
             didSendSuccessfully = false
             return false
         }
-        val text = trimmedMessage
+        val text = formattedOutgoingText()
         val bytes = text.toByteArray(Charsets.UTF_8).size
         if (bytes !in BleSpec.MSG_PAYLOAD_MIN..BleSpec.MSG_PAYLOAD_MAX) {
-            errorMessage = "Choose a shorter message (1 to ${BleSpec.MSG_PAYLOAD_MAX} characters)."
+            errorMessage = "Choose a shorter message."
             didSendSuccessfully = false
             return false
         }

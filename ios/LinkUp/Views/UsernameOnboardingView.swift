@@ -48,19 +48,22 @@ struct UsernameOnboardingView: View {
                                 .font(.caption)
                                 .foregroundStyle(LUColor.alert)
                         } else if byteCount > UsernameValidator.maxBytes, case .success(let shortened) = validation {
-                            Text("Will be shortened to “\(shortened)”")
+                            Text("Choose a shorter name. It would show as “\(shortened)”.")
                                 .font(.caption)
                                 .foregroundStyle(LUColor.alert)
                         }
                         Spacer()
+                        #if DEBUG
+                        // 30f6662a: the byte counter is a developer detail; release only says "Choose a shorter name".
                         Text("\(byteCount)/\(UsernameValidator.maxBytes) B")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(byteCount > UsernameValidator.maxBytes ? LUColor.alert : LUColor.textSecondary)
+                        #endif
                     }
                 }
 
                 Label(
-                    "Names aren't unique or verified — friends are identified by the QR code.",
+                    "Names aren't unique or checked. Friends are added by scanning their LinkUp code.",
                     systemImage: "info.circle"
                 )
                 .font(.footnote)
