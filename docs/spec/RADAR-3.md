@@ -107,7 +107,8 @@ Vectors: `quantize`.
   the background"). Background location updates run **only while all of these hold**: sharing toggle ON, "Always"
   already granted, and at least one keyed friend seen over BLE ≤ 60 s ago (iOS `Radar3.backgroundLocationWindow`). Inside the
   window: `allowsBackgroundLocationUpdates = true`, `showsBackgroundLocationIndicator = true`,
-  `kCLLocationAccuracyNearestTenMeters`, `distanceFilter` 5 m. Outside it: `allowsBackgroundLocationUpdates = false`
+  `kCLLocationAccuracyNearestTenMeters`, **no distance filter** (`kCLDistanceFilterNone`; r5 decision (a), #4682:
+  with a 5 m filter a phone standing still gets no new fix and stops sending after 10 s). Outside it: `allowsBackgroundLocationUpdates = false`
   and, in the background, location updates are stopped (no permanent background GPS). Re-evaluated on every tick,
   on app foreground/background, and on toggle change.
 - **Android:** the BLE foreground service is already running, so proximity sending continues in the background with
@@ -330,7 +331,8 @@ Per friend per tick. Reference: `netDecision`; vectors: `decision`.
 ## Changelog
 
 - 2026-12-12 r5: #4682 GPS direction rule on combined accuracy (precise / approximate wedge "~" / ring), re-plot
-  on own position or heading change, "Always" hint line. No wire change.
+  on own position or heading change, "Always" hint line, no distance filter inside the §3.1 background window
+  (decision (a)). No wire change.
 - 2026-12-12 r4: §3.1 iOS background location window (`UIBackgroundModes: location`, gated; human-lead
   decision via alex-claude). No wire change.
 - 2026-12-12 r3: #4230 SPEC_CHANGE automatic proximity trigger (nearby = seen ≤ 60 s, 30 s cadence radar closed,
