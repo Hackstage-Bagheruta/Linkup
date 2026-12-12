@@ -48,14 +48,27 @@ struct MessagesView: View {
                             .listRowBackground(LUColor.surface1)
                         }
 
+                        // bed618ec: only friends with messages; "Delete conversation" removes the row.
                         Section {
-                            ForEach(appState.sortedPairedFriends) { friend in
+                            if appState.conversationRows.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("No conversations yet")
+                                        .font(.headline)
+                                        .foregroundStyle(LUColor.textPrimary)
+                                    Text("Pick a friend below to start chatting.")
+                                        .font(.subheadline)
+                                        .foregroundStyle(LUColor.textSecondary)
+                                }
+                                .padding(.vertical, 2)
+                                .listRowBackground(LUColor.surface1)
+                            }
+                            ForEach(appState.conversationRows) { friend in
                                 NavigationLink(value: friend.id) {
                                     friendRow(friend)
                                 }
                                 .listRowBackground(LUColor.surface1)
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    // Not `role: .destructive`: the friend row stays in the list.
+                                    // Not `role: .destructive`: the row only goes away after confirmation.
                                     Button {
                                         friendPendingDeletion = friend
                                     } label: {
@@ -88,6 +101,37 @@ struct MessagesView: View {
                             LUHeading(lead: "Recent", highlight: "Conversations")
                             .textCase(nil)
                             .padding(.bottom, LUSpacing.xs)
+                        }
+
+                        // Paired friends without messages, so a chat can be started (again).
+                        if !appState.friendsWithoutConversation.isEmpty {
+                            Section {
+                                ForEach(appState.friendsWithoutConversation) { friend in
+                                    NavigationLink(value: friend.id) {
+                                        friendRow(friend)
+                                    }
+                                    .listRowBackground(LUColor.surface1)
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                        Button {
+                                            friendPendingRemoval = friend
+                                        } label: {
+                                            Label("Remove friend", systemImage: "person.badge.minus")
+                                        }
+                                        .tint(LUColor.alert)
+                                    }
+                                    .contextMenu {
+                                        Button(role: .destructive) {
+                                            friendPendingRemoval = friend
+                                        } label: {
+                                            Label("Remove friend", systemImage: "person.badge.minus")
+                                        }
+                                    }
+                                }
+                            } header: {
+                                LUHeading(lead: "", highlight: "Friends")
+                                .textCase(nil)
+                                .padding(.bottom, LUSpacing.xs)
+                            }
                         }
                     }
                     .listStyle(.insetGrouped)
@@ -225,8 +269,8 @@ struct MessagesView: View {
                             .lineLimit(1)
                     }
                 } else {
-                    Text("ID: \(Data(friend.id.prefix(4)).hexString) · Tap to chat")
-                        .font(.caption.monospaced())
+                    Text("Tap to start a chat")
+                        .font(.caption)
                         .foregroundStyle(LUColor.textSecondary)
                 }
             }
