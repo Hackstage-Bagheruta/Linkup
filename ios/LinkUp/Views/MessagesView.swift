@@ -35,7 +35,10 @@ struct MessagesView: View {
                         }
 
                         if let pairingBanner = appState.pairingStatusBanner,
-                           pairingBanner != appState.statusBanner {
+                           ConversationBannerPolicy.showsPairingBanner(
+                               status: appState.statusBanner,
+                               pairing: pairingBanner
+                           ) {
                             Section {
                                 Label(pairingBanner, systemImage: "person.2.wave.2.fill")
                                     .font(.caption)
@@ -65,14 +68,6 @@ struct MessagesView: View {
                             }
                             .listRowBackground(LUColor.surface1)
                         }
-
-                        if let pairingBanner = appState.pairingStatusBanner {
-                Label(pairingBanner, systemImage: "person.2.wave.2.fill")
-                    .font(.caption)
-                    .foregroundStyle(.blue)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal)
-            }
 
             if let error = appState.errorMessage {
                             Section {
