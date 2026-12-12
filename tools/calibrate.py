@@ -91,6 +91,16 @@ def load_records(paths: Iterable[Path]) -> List[dict]:
     return records
 
 
+# Fields each segment type needs on top of type/start_ms/end_ms (ania review of ae35906).
+SEGMENT_FIELDS = {
+    "rssi": ("tx_id", "distance_m"),
+    "static": (),
+    "count": ("people",),
+    "density": ("density",),
+    "level": ("level",),
+}
+
+
 def load_labels(path: Path) -> dict:
     with open(path, "r", encoding="utf-8") as fh:
         labels = json.load(fh)
@@ -102,6 +112,13 @@ def load_labels(path: Path) -> dict:
                 raise CalError(f"{path}: segment {i} missing {key}")
         if seg["end_ms"] <= seg["start_ms"]:
             raise CalError(f"{path}: segment {i} has end_ms <= start_ms")
+        if seg["type"] not in SEGMENT_FIELDS:
+            raise CalError(f"{path}: segment {i} has unknown type {seg['type']!r}")
+        for key in SEGMENT_FIELDS[seg["type"]]:
+            if key not in seg:
+                raise CalError(f"{path}: {seg['type']} segment {i} missing {key}")
+        if seg["type"] == "level" and not (isinstance(seg["level"], int) and 0 <= seg["level"] <= 4):
+            raise CalError(f"{path}: level segment {i} needs an integer level 0..4")
     return labels
 
 

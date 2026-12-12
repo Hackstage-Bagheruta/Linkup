@@ -102,6 +102,23 @@ class ParsingTests(unittest.TestCase):
             with self.assertRaises(calibrate.CalError):
                 calibrate.load_labels(path)
 
+    def test_rejects_missing_type_fields_and_bad_level(self):
+        bad = [
+            {"type": "rssi", "start_ms": 0, "end_ms": 9, "distance_m": 1.0},
+            {"type": "count", "start_ms": 0, "end_ms": 9},
+            {"type": "density", "start_ms": 0, "end_ms": 9},
+            {"type": "level", "start_ms": 0, "end_ms": 9},
+            {"type": "level", "start_ms": 0, "end_ms": 9, "level": 5},
+            {"type": "level", "start_ms": 0, "end_ms": 9, "level": 2.5},
+            {"type": "crowd", "start_ms": 0, "end_ms": 9},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "labels.json"
+            for seg in bad:
+                path.write_text(json.dumps({"v": 1, "segments": [seg]}))
+                with self.assertRaises(calibrate.CalError, msg=str(seg)):
+                    calibrate.load_labels(path)
+
 
 class SampleTests(unittest.TestCase):
     def test_committed_samples_are_current(self):
