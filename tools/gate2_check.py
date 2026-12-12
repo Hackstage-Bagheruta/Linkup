@@ -793,7 +793,13 @@ def _check_clock_skew(records: List[LogRecord], max_skew_ms: int) -> CheckResult
                     continue
                 if tx.hop is not None and rx.hop is not None and tx.hop != rx.hop:
                     continue
-                if not ((tx.peer and tx.peer == rx.dev) or (rx.peer and rx.peer == tx.dev)):
+                # Direct link, with no contradiction: each side's peer (when
+                # logged) must name the other device, and at least one must.
+                if tx.peer and tx.peer != rx.dev:
+                    continue
+                if rx.peer and rx.peer != tx.dev:
+                    continue
+                if not tx.peer and not rx.peer:
                     continue
                 if best is None or abs(rx.ts_ms - tx.ts_ms) < abs(best.ts_ms - tx.ts_ms):
                     best = rx
