@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelUuid
+import android.os.SystemClock
 import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.ChunkCodec
@@ -586,7 +587,9 @@ class LinkUpGattClient(
                 if (retryPolicy.isAddressBackedOff(addr, now)) return@post
                 if (overflowCandidate) {
                     val activeOverflowCount = activeSessions.values.count { it.overflowCandidate }
-                    if (!overflowProbeLimiter.tryAcquire(now, activeOverflowCount)) return@post
+                    if (!overflowProbeLimiter.tryAcquire(SystemClock.elapsedRealtime(), activeOverflowCount)) {
+                        return@post
+                    }
                 }
                 if (!connectionController.tryAcquireIdentityConnect(now)) return@post
                 // Unknown MAC (new peer or RPA rotation): connect once to read IDENTITY + drain if eligible.
