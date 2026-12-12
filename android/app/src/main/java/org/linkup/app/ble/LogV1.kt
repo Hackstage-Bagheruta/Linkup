@@ -1,0 +1,368 @@
+package org.linkup.app.ble
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.FrameType
+import org.linkup.app.protocol.LinkUpFrame
+import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+
+/**
+ * Canonical LOG-v1 JSONL schema shared across Android, iOS, and tools/gate2_check.py (task a3771a73).
+ *
+ * Line schema (UTF-8 JSONL, one object per line):
+ * {"v":1,"ts_ms":<unix ms>,"dev":"<16hex>","os":"android","ev":"<event>",
+ *  "msg_id":"<16hex|null>","type":"MSG|RECEIPT|BCAST|null","hop":<int|null>,
+ *  "src":"<16hex|null>","dst":"<16hex|null>","peer":"<16hex|null>","detail":{...}}
+ */
+enum class LogV1Event(val wireName: String) {
+    ADV_START("adv_start"),
+    SCAN_START("scan_start"),
+    PEER_SEEN("peer_seen"),
+    GATT_CONNECT("gatt_connect"),
+    GATT_DISCONNECT("gatt_disconnect"),
+    TX_FRAME("tx_frame"),
+    TX_DONE("tx_done"),
+    RX_FRAME("rx_frame"),
+    DROP("drop"),
+    DELIVER("deliver"),
+    RELAY_ENQUEUE("relay_enqueue"),
+    RECEIPT_RX("receipt_rx"),
+    BCAST_VERIFY("bcast_verify"),
+    HLL_ESTIMATE("hll_estimate"),
+}
+
+data class LogV1Record(
+    val v: Int = 1,
+    val tsMs: Long,
+    val dev: String,
+    val os: String = "android",
+    val ev: LogV1Event,
+    val msgId: String? = null,
+    val type: String? = null,
+    val hop: Int? = null,
+    val src: String? = null,
+    val dst: String? = null,
+    val peer: String? = null,
+    val detail: Map<String, Any?> = emptyMap(),
+) {
+    fun toJsonObject(): JSONObject {
+        val obj = JSONObject()
+        obj.put("v", v)
+        obj.put("ts_ms", tsMs)
+        obj.put("dev", dev)
+        obj.put("os", os)
+        obj.put("ev", ev.wireName)
+        obj.put("msg_id", msgId ?: JSONObject.NULL)
+        obj.put("type", type ?: JSONObject.NULL)
+        obj.put("hop", hop ?: JSONObject.NULL)
+        obj.put("src", src ?: JSONObject.NULL)
+        obj.put("dst", dst ?: JSONObject.NULL)
+        obj.put("peer", peer ?: JSONObject.NULL)
+
+        val detailObj = JSONObject()
+        for ((k, rawVal) in detail) {
+            detailObj.put(k, toJsonValue(rawVal))
+        }
+        obj.put("detail", detailObj)
+        return obj
+    }
+
+    fun toJsonLine(): String = toJsonObject().toString()
+
+    companion object {
+        private fun toJsonValue(value: Any?): Any = when (value) {
+            null -> JSONObject.NULL
+            is List<*> -> JSONArray().apply { value.forEach { put(toJsonValue(it)) } }
+            is Map<*, *> -> JSONObject().apply {
+                for ((k, v) in value) {
+                    if (k != null) put(k.toString(), toJsonValue(v))
+                }
+            }
+            else -> value
+        }
+    }
+}
+
+/**
+ * Thread-safe append-only UTF-8 JSONL ring file capped at [maxBytes] (default 5 MB).
+ * When the cap is exceeded, trims oldest complete lines cleanly at '\n' boundaries
+ * so every line remains valid JSONL.
+ */
+class JsonlRingLogStore(
+    val logFile: File,
+    val maxBytes: Long = DEFAULT_MAX_BYTES,
+) {
+    init {
+        require(maxBytes >= 1024L) { "maxBytes must be >= 1024, got $maxBytes" }
+    }
+
+    @Synchronized
+    fun appendLine(jsonLine: String) {
+        logFile.parentFile?.mkdirs()
+        val lineBytes = (jsonLine.replace("\r", "").replace("\n", "") + "\n").toByteArray(Charsets.UTF_8)
+        if (logFile.exists() && logFile.length() + lineBytes.size > maxBytes) {
+            trimToFitLocked(lineBytes.size.toLong())
+        }
+        FileOutputStream(logFile, true).use { fos ->
+            fos.write(lineBytes)
+            fos.flush()
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        logFile.parentFile?.mkdirs()
+        FileOutputStream(logFile, false).use { it.flush() }
+    }
+
+    @Synchronized
+    fun ensureExists() {
+        logFile.parentFile?.mkdirs()
+        if (!logFile.exists()) {
+            logFile.createNewFile()
+        }
+    }
+
+    @Synchronized
+    fun sizeBytes(): Long = if (logFile.exists()) logFile.length() else 0L
+
+    @Synchronized
+    fun readAllLines(): List<String> {
+        if (!logFile.exists() || logFile.length() == 0L) return emptyList()
+        return logFile.readLines(Charsets.UTF_8).filter { it.isNotBlank() }
+    }
+
+    @Synchronized
+    fun lineCount(): Int = readAllLines().size
+
+    private fun trimToFitLocked(incomingBytes: Long) {
+        val len = logFile.length()
+        if (len == 0L) return
+        // Target retaining ~75% of maxBytes (minus incoming line) so we don't rewrite on every line
+        val keepBudget = maxOf(0L, ((maxBytes * 3L) / 4L) - incomingBytes)
+        if (keepBudget == 0L) {
+            clear()
+            return
+        }
+        val skipTarget = maxOf(0L, len - keepBudget)
+        val tailBytes = RandomAccessFile(logFile, "r").use { raf ->
+            raf.seek(skipTarget)
+            val remaining = ByteArray((len - skipTarget).toInt())
+            raf.readFully(remaining)
+            remaining
+        }
+        // Advance past first newline so we never leave a partial JSON line
+        val firstNl = tailBytes.indexOf('\n'.code.toByte())
+        val aligned = if (skipTarget == 0L) {
+            tailBytes
+        } else if (firstNl >= 0 && firstNl + 1 < tailBytes.size) {
+            tailBytes.copyOfRange(firstNl + 1, tailBytes.size)
+        } else {
+            ByteArray(0)
+        }
+        val tmp = File(logFile.parentFile, "${logFile.name}.tmp")
+        FileOutputStream(tmp, false).use { fos ->
+            fos.write(aligned)
+            fos.flush()
+        }
+        if (!tmp.renameTo(logFile)) {
+            // Windows fallback if destination exists
+            FileOutputStream(logFile, false).use { fos ->
+                fos.write(aligned)
+                fos.flush()
+            }
+            tmp.delete()
+        }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_BYTES = 5L * 1024L * 1024L // 5 MB
+    }
+}
+
+/**
+ * Typed LOG-v1 event emitter backed by [JsonlRingLogStore].
+ */
+class LogV1Logger(
+    ownUserId: Bytes8,
+    val store: JsonlRingLogStore,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+) {
+    private val devHex: String = ownUserId.toHex()
+
+    private fun emit(
+        ev: LogV1Event,
+        msgId: Bytes8? = null,
+        type: FrameType? = null,
+        hop: Int? = null,
+        src: Bytes8? = null,
+        dst: Bytes8? = null,
+        peer: Bytes8? = null,
+        detail: Map<String, Any?> = emptyMap(),
+    ): LogV1Record {
+        val rec = LogV1Record(
+            v = 1,
+            tsMs = clockMs(),
+            dev = devHex,
+            os = "android",
+            ev = ev,
+            msgId = msgId?.toHex(),
+            type = type?.name,
+            hop = hop,
+            src = src?.toHex(),
+            dst = dst?.toHex(),
+            peer = peer?.toHex(),
+            detail = detail,
+        )
+        store.appendLine(rec.toJsonLine())
+        return rec
+    }
+
+    fun advStart(): LogV1Record = emit(LogV1Event.ADV_START)
+
+    fun scanStart(): LogV1Record = emit(LogV1Event.SCAN_START)
+
+    fun peerSeen(peerId: Bytes8, rssi: Int): LogV1Record =
+        emit(LogV1Event.PEER_SEEN, peer = peerId, detail = mapOf("rssi" to rssi))
+
+    fun gattConnect(peerId: Bytes8?, mtu: Int, usableWriteSize: Int): LogV1Record =
+        emit(LogV1Event.GATT_CONNECT, peer = peerId, detail = mapOf("mtu" to mtu, "w" to usableWriteSize))
+
+    fun gattDisconnect(peerId: Bytes8?, reason: String): LogV1Record =
+        emit(LogV1Event.GATT_DISCONNECT, peer = peerId, detail = mapOf("reason" to reason))
+
+    fun txFrame(frame: LinkUpFrame, peerId: Bytes8, chunks: Int): LogV1Record =
+        emit(
+            LogV1Event.TX_FRAME,
+            msgId = frame.msgId,
+            type = frame.type,
+            hop = frame.hopCount,
+            src = frame.srcId,
+            dst = frame.dstId,
+            peer = peerId,
+            detail = mapOf("chunks" to chunks),
+        )
+
+    fun txDone(frame: LinkUpFrame, peerId: Bytes8): LogV1Record =
+        emit(
+            LogV1Event.TX_DONE,
+            msgId = frame.msgId,
+            type = frame.type,
+            hop = frame.hopCount,
+            src = frame.srcId,
+            dst = frame.dstId,
+            peer = peerId,
+        )
+
+    fun rxFrame(rawBytes: ByteArray, peerId: Bytes8?): LogV1Record {
+        val meta = extractHeaderHints(rawBytes)
+        return emit(
+            LogV1Event.RX_FRAME,
+            msgId = meta.msgId,
+            type = meta.type,
+            hop = meta.hop,
+            src = meta.src,
+            dst = meta.dst,
+            peer = peerId,
+            detail = mapOf("bytes" to rawBytes.size),
+        )
+    }
+
+    fun drop(rawBytes: ByteArray, reason: String, peerId: Bytes8?): LogV1Record {
+        val meta = extractHeaderHints(rawBytes)
+        return emit(
+            LogV1Event.DROP,
+            msgId = meta.msgId,
+            type = meta.type,
+            hop = meta.hop,
+            src = meta.src,
+            dst = meta.dst,
+            peer = peerId,
+            detail = mapOf("reason" to reason),
+        )
+    }
+
+    fun deliver(frame: LinkUpFrame, peerId: Bytes8?): LogV1Record =
+        emit(
+            LogV1Event.DELIVER,
+            msgId = frame.msgId,
+            type = frame.type,
+            hop = frame.hopCount,
+            src = frame.srcId,
+            dst = frame.dstId,
+            peer = peerId,
+            detail = mapOf("hop_trace" to frame.hopTrace.map { it.toHex() }),
+        )
+
+    fun relayEnqueue(relayedFrame: LinkUpFrame, peerId: Bytes8?): LogV1Record =
+        emit(
+            LogV1Event.RELAY_ENQUEUE,
+            msgId = relayedFrame.msgId,
+            type = relayedFrame.type,
+            hop = relayedFrame.hopCount,
+            src = relayedFrame.srcId,
+            dst = relayedFrame.dstId,
+            peer = peerId,
+            detail = mapOf(
+                "hop_trace" to relayedFrame.hopTrace.map { it.toHex() },
+                "max_hops" to relayedFrame.maxHops,
+            ),
+        )
+
+    fun receiptRx(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean, peerId: Bytes8?): LogV1Record =
+        emit(
+            LogV1Event.RECEIPT_RX,
+            msgId = receiptFrame.msgId,
+            type = receiptFrame.type,
+            hop = receiptFrame.hopCount,
+            src = receiptFrame.srcId,
+            dst = receiptFrame.dstId,
+            peer = peerId,
+            detail = mapOf(
+                "acked_msg_id" to ackedMsgId.toHex(),
+                "queue_pruned" to queuePruned,
+                "hop_trace" to receiptFrame.hopTrace.map { it.toHex() },
+            ),
+        )
+
+    fun bcastVerify(frame: LinkUpFrame, ok: Boolean, keyId: Int, peerId: Bytes8?, reason: String? = null): LogV1Record {
+        val d = LinkedHashMap<String, Any?>()
+        d["ok"] = ok
+        d["key_id"] = keyId
+        if (reason != null) d["reason"] = reason
+        return emit(
+            LogV1Event.BCAST_VERIFY,
+            msgId = frame.msgId,
+            type = frame.type,
+            hop = frame.hopCount,
+            src = frame.srcId,
+            dst = frame.dstId,
+            peer = peerId,
+            detail = d,
+        )
+    }
+
+    fun hllEstimate(stage: String, est: Int): LogV1Record =
+        emit(LogV1Event.HLL_ESTIMATE, detail = mapOf("stage" to stage, "est" to est))
+
+    private data class HeaderHints(
+        val msgId: Bytes8? = null,
+        val type: FrameType? = null,
+        val hop: Int? = null,
+        val src: Bytes8? = null,
+        val dst: Bytes8? = null,
+    )
+
+    private fun extractHeaderHints(raw: ByteArray): HeaderHints {
+        if (raw.size < 36) return HeaderHints()
+        val type = FrameType.fromCode(raw[1])
+        val hop = raw[3].toInt() and 0xFF
+        val msgId = Bytes8(raw.copyOfRange(6, 14))
+        val src = Bytes8(raw.copyOfRange(20, 28))
+        val dst = Bytes8(raw.copyOfRange(28, 36))
+        return HeaderHints(msgId = msgId, type = type, hop = hop, src = src, dst = dst)
+    }
+}

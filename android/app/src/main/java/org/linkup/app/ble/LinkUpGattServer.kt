@@ -34,6 +34,7 @@ class LinkUpGattServer(
     private val identityBytesProvider: () -> ByteArray,
     private val workerExecutor: ExecutorService,
     private val onFrameReassembled: (fromAddress: String, frameBytes: ByteArray) -> Unit,
+    private val onAdvStarted: () -> Unit = {},
     private val onLog: (String) -> Unit,
 ) {
     private val reassembler = ChunkReassembler()
@@ -119,6 +120,7 @@ class LinkUpGattServer(
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
             isAdvertising = true
+            onAdvStarted()
             onLog("BLE advertising started (SERVICE_LINKUP, 21 B primary adv)")
         }
 

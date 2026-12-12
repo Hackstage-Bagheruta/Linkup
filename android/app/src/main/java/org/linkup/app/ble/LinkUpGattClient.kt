@@ -42,6 +42,7 @@ class LinkUpGattClient(
     private val peerRegistry: PeerSessionRegistry,
     private val onPeerUpdated: () -> Unit,
     private val onAmbientBleSeen: (address: String, rssi: Int) -> Unit = { _, _ -> },
+    private val logV1: LogV1Logger? = null,
     private val onLog: (String) -> Unit,
 ) {
     private val handlerThread = HandlerThread("LinkUpBleClient").apply { start() }
@@ -54,6 +55,7 @@ class LinkUpGattClient(
 
     private val activeSessions = ConcurrentHashMap<String, OutboundSession>()
     private val failedAddressUntilMs = HashMap<String, Long>()
+    private val lastPeerSeenLogMs = HashMap<Bytes8, Long>()
     private val frameSeqCounter = AtomicInteger(0)
 
     private val scanCallback = object : ScanCallback() {
@@ -129,6 +131,7 @@ class LinkUpGattClient(
 
         leScanner.startScan(listOf(filter), settings, scanCallback)
         isScanning = true
+        logV1?.scanStart()
         onLog("BLE scanning started (ScanFilter SERVICE_LINKUP)")
 
         // Start passive unfiltered HLL crowd scan (TEST_MATRIX F3-03) without impacting LinkUp scan
@@ -216,6 +219,12 @@ class LinkUpGattClient(
                 // Unknown MAC (new peer or RPA rotation): connect once to read IDENTITY + drain if eligible.
                 startOutboundSession(device, rssi, knownUserId = null)
             } else {
+                val now = System.currentTimeMillis()
+                val prevLog = lastPeerSeenLogMs[cachedUserId] ?: 0L
+                if (now - prevLog >= 2_000L) {
+                    lastPeerSeenLogMs[cachedUserId] = now
+                    logV1?.peerSeen(cachedUserId, rssi)
+                }
                 onPeerUpdated()
                 val hasWork = relayEngine.hasEligibleFramesFor(cachedUserId)
                 if (peerRegistry.canConnectForTransfer(cachedUserId, hasWork)) {
@@ -263,6 +272,7 @@ class LinkUpGattClient(
             if (!mtuDone && !closed) {
                 mtuDone = true
                 usableWriteSize = BleSpec.usableWriteSize(BleSpec.MIN_MTU)
+                logV1?.gattConnect(peerUserId, BleSpec.MIN_MTU, usableWriteSize)
                 discoverServices()
             }
         }
@@ -295,6 +305,7 @@ class LinkUpGattClient(
                     handler.removeCallbacks(mtuFallbackRunnable)
                     val effectiveMtu = if (status == BluetoothGatt.GATT_SUCCESS) mtu else BleSpec.MIN_MTU
                     usableWriteSize = BleSpec.usableWriteSize(effectiveMtu)
+                    logV1?.gattConnect(peerUserId, effectiveMtu, usableWriteSize)
                     discoverServices()
                 }
             }
@@ -365,6 +376,7 @@ class LinkUpGattClient(
                     if (currentChunkIdx == currentChunks.lastIndex) {
                         // §6.2: Add P to sent_to ONLY when write response for LAST chunk arrives.
                         relayEngine.markSentTo(frame.msgId, peer)
+                        logV1?.txDone(frame.frame, peer)
                         onLog("TX sent ${frame.frame.type} msg=${frame.msgId.shortHex()} -> ${peer.shortHex()} (${currentChunks.size} chunks, W=$usableWriteSize)")
                         currentFrame = null
                         currentChunks = emptyList()
@@ -441,6 +453,8 @@ class LinkUpGattClient(
             }
             peerUserId = parsed.userId
             peerRegistry.onIdentityResolved(device.address, parsed, initialRssi)
+            lastPeerSeenLogMs[parsed.userId] = System.currentTimeMillis()
+            logV1?.peerSeen(parsed.userId, initialRssi)
             onPeerUpdated()
             onLog("Peer identified: ${parsed.displayName} (${parsed.userId.shortHex()}) rssi=$initialRssi")
 
@@ -472,6 +486,7 @@ class LinkUpGattClient(
             currentFrame = next
             currentChunks = ChunkCodec.splitFrame(next.encodedBytes, seq, usableWriteSize)
             currentChunkIdx = 0
+            logV1?.txFrame(next.frame, peer, currentChunks.size)
             writeCurrentChunk()
         }
 
@@ -506,9 +521,10 @@ class LinkUpGattClient(
         }
 
         @SuppressLint("MissingPermission")
-        fun closeNow(@Suppress("UNUSED_PARAMETER") reason: String) {
+        fun closeNow(reason: String) {
             if (closed) return
             closed = true
+            logV1?.gattDisconnect(peerUserId, reason)
             handler.removeCallbacks(sessionTimeoutRunnable)
             handler.removeCallbacks(mtuFallbackRunnable)
             activeSessions.remove(device.address)

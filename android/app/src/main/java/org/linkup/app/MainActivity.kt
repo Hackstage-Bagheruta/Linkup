@@ -19,6 +19,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.linkup.app.ble.BlePermissions
 import org.linkup.app.ble.LinkUpBleService
+import org.linkup.app.ble.LinkUpLogFileProvider
 import org.linkup.app.ble.LinkUpUiListener
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.ui.CompassSensorTracker
@@ -63,6 +64,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var msgTextInput: EditText
     private lateinit var messagesView: TextView
     private lateinit var blockPeerInput: EditText
+    private lateinit var exportLogBtn: Button
     private lateinit var logsView: TextView
 
     // Tab 2: QR & Alerts
@@ -276,6 +278,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 "[${m.hopTraceDisplay}]\n${m.text}$ack"
             }
         }
+        val (logLines, logBytes) = svc.logV1Summary()
+        exportLogBtn.text = "Export log ($logLines ev · ${logBytes / 1024} KB)"
         logsView.text = svc.getLogsSnapshot().takeLast(20).joinToString("\n")
 
         // Tab 2: QR & Alerts
@@ -509,7 +513,28 @@ class MainActivity : Activity(), LinkUpUiListener {
         })
         addView(blkRow)
 
-        addView(sectionHeader("BLE Transport Log"))
+        addView(sectionHeader("BLE Transport Log (LOG-v1 JSONL)"))
+        val logBtnRow = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+        exportLogBtn = Button(this@MainActivity).apply {
+            text = "Export log"
+            setBackgroundColor(Color.parseColor("#0284C7"))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                val svc = bleService ?: return@setOnClickListener
+                val shareIntent = LinkUpLogFileProvider.buildExportIntent(this@MainActivity, svc.ownUserId.shortHex())
+                startActivity(shareIntent)
+            }
+        }
+        val clearLogBtn = Button(this@MainActivity).apply {
+            text = "Clear log"
+            setBackgroundColor(Color.parseColor("#334155"))
+            setTextColor(Color.WHITE)
+            setOnClickListener { bleService?.clearEventLog() }
+        }
+        logBtnRow.addView(exportLogBtn)
+        logBtnRow.addView(clearLogBtn)
+        addView(logBtnRow)
         logsView = darkLabel("").apply {
             typeface = Typeface.MONOSPACE
             textSize = 10f
