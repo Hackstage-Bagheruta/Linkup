@@ -317,6 +317,8 @@ private struct EventLogSheet: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @State private var clearedNotice = false
+    @State private var confirmingDeleteAllConversations = false
+    @State private var deletedConversationsNotice: String?
 
     private var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: Int64(appState.logByteCount), countStyle: .file)
@@ -358,6 +360,35 @@ private struct EventLogSheet: View {
                 } footer: {
                     Text("100% offline export via Files, AirDrop, or USB. No network upload.")
                 }
+
+                Section {
+                    Button(role: .destructive) {
+                        confirmingDeleteAllConversations = true
+                    } label: {
+                        Label("Delete all conversations", systemImage: "trash")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .disabled(appState.messages.isEmpty)
+
+                    if let deletedConversationsNotice {
+                        Label(deletedConversationsNotice, systemImage: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    }
+                } header: {
+                    Text("Conversations")
+                } footer: {
+                    Text("Deletes local message history only. Paired friends stay saved.")
+                }
+            }
+            .alert("Delete all conversations?", isPresented: $confirmingDeleteAllConversations) {
+                Button("Delete all", role: .destructive) {
+                    let removed = appState.deleteAllConversations()
+                    deletedConversationsNotice = "Deleted all local conversations (\(removed) msgs)."
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This deletes all message histories on this phone only. Paired friends stay saved.")
             }
             .navigationTitle("Event Log")
             .navigationBarTitleDisplayMode(.inline)
