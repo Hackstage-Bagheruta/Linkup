@@ -610,6 +610,32 @@ final class AppState: ObservableObject {
         return removed
     }
 
+    // MARK: - Remove Friend (LOW-3)
+
+    /// Removes a paired friend from this phone: drops the paired identity from the persisted
+    /// paired-friends store and clears per-friend interaction/sort state and hop-trace cache.
+    /// With `deleteMessages`, the local conversation history is also deleted via
+    /// `deleteConversation(with:)`; otherwise messages stay on disk (shown again if re-paired).
+    ///
+    /// Never touches the persisted §6.1 dedup seen set (old `msg_id`s stay rejected) or the
+    /// relay engine: afterwards frames from `friendId` are handled exactly like a non-friend's.
+    /// Re-adding later through QR pairing (`handleScannedQRURI`) works normally.
+    /// Returns `false` if `friendId` was not a paired friend.
+    @discardableResult
+    func removeFriend(_ friendId: Data, deleteMessages: Bool) -> Bool {
+        guard let index = pairedFriends.firstIndex(where: { $0.id == friendId }) else { return false }
+        pairedFriends.remove(at: index)
+        savePairedFriends()
+        peerHopTraces.removeValue(forKey: friendId)
+        if deleteMessages {
+            deleteConversation(with: friendId)
+        } else {
+            lastInteractionSequence.removeValue(forKey: friendId)
+            persistConversationHistory()
+        }
+        return true
+    }
+
     /// Paired friends sorted by most recent conversation activity (sent or received), newest first.
     var sortedPairedFriends: [PairedFriend] {
         Self.sortPairedFriends(

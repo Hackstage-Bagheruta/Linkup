@@ -8,6 +8,7 @@ struct MessagesView: View {
     @State private var showingPairingSheet = false
     @State private var showingScannerSheet = false
     @State private var friendPendingDeletion: PairedFriend?
+    @State private var friendPendingRemoval: PairedFriend?
     @State private var openFriendIds: [Data] = []
 
     var body: some View {
@@ -57,12 +58,24 @@ struct MessagesView: View {
                                         Label("Delete conversation", systemImage: "trash")
                                     }
                                     .tint(.red)
+                                    // LOW-3: no `role: .destructive` either, so the row is only removed after confirmation.
+                                    Button {
+                                        friendPendingRemoval = friend
+                                    } label: {
+                                        Label("Remove friend", systemImage: "person.badge.minus")
+                                    }
+                                    .tint(LUColor.alert)
                                 }
                                 .contextMenu {
                                     Button(role: .destructive) {
                                         friendPendingDeletion = friend
                                     } label: {
                                         Label("Delete conversation", systemImage: "trash")
+                                    }
+                                    Button(role: .destructive) {
+                                        friendPendingRemoval = friend
+                                    } label: {
+                                        Label("Remove friend", systemImage: "person.badge.minus")
                                     }
                                 }
                             }
@@ -72,9 +85,17 @@ struct MessagesView: View {
                     .deleteConversationConfirmation(friend: $friendPendingDeletion) { friend in
                         appState.deleteConversation(with: friend.id)
                     }
+                    .removeFriendConfirmation(friend: $friendPendingRemoval) { friend, deleteMessages in
+                        appState.removeFriend(friend.id, deleteMessages: deleteMessages)
+                    }
                 }
             }
             .navigationTitle("Conversations")
+            // LOW-3: close any open chat whose friend was removed (from the list, the chat menu or
+            // anywhere else) by dropping that id from the value-based navigation path.
+            .onChange(of: appState.pairedFriends.map(\.id)) { pairedIds in
+                openFriendIds = Self.prunedPath(openFriendIds, pairedIds: pairedIds)
+            }
             .navigationDestination(for: Data.self) { friendId in
                 if let friend = appState.pairedFriends.first(where: { $0.id == friendId }) {
                     FriendChatView(friend: friend)
@@ -104,6 +125,12 @@ struct MessagesView: View {
                     .environmentObject(appState)
             }
         }
+    }
+
+    /// Keeps only the path entries whose friend is still paired (LOW-3), preserving order.
+    static func prunedPath(_ path: [Data], pairedIds: [Data]) -> [Data] {
+        let paired = Set(pairedIds)
+        return path.filter { paired.contains($0) }
     }
 
     private var emptyState: some View {
@@ -195,6 +222,7 @@ private struct FriendChatView: View {
     let friend: PairedFriend
     @State private var draftText: String = ""
     @State private var friendPendingDeletion: PairedFriend?
+    @State private var friendPendingRemoval: PairedFriend?
 
     private var byteCount: Int {
         draftText.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count
@@ -253,6 +281,11 @@ private struct FriendChatView: View {
                     } label: {
                         Label("Delete conversation", systemImage: "trash")
                     }
+                    Button(role: .destructive) {
+                        friendPendingRemoval = friend
+                    } label: {
+                        Label("Remove friend", systemImage: "person.badge.minus")
+                    }
                 } label: {
                     Label("Conversation options", systemImage: "ellipsis.circle")
                 }
@@ -260,6 +293,9 @@ private struct FriendChatView: View {
         }
         .deleteConversationConfirmation(friend: $friendPendingDeletion) { friend in
             appState.deleteConversation(with: friend.id)
+        }
+        .removeFriendConfirmation(friend: $friendPendingRemoval) { friend, deleteMessages in
+            appState.removeFriend(friend.id, deleteMessages: deleteMessages)
         }
     }
 
@@ -377,6 +413,48 @@ private extension View {
         onConfirm: @escaping (PairedFriend) -> Void
     ) -> some View {
         modifier(DeleteConversationConfirmation(friend: friend, onConfirm: onConfirm))
+    }
+}
+
+// MARK: - Remove Friend Confirmation (LOW-3)
+
+private struct RemoveFriendConfirmation: ViewModifier {
+    @Binding var friend: PairedFriend?
+    /// Called with the friend and whether their local messages should be deleted too.
+    let onConfirm: (PairedFriend, Bool) -> Void
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Remove \(friend?.displayName ?? "")?",
+            isPresented: Binding(
+                get: { friend != nil },
+                set: { if !$0 { friend = nil } }
+            ),
+            presenting: friend
+        ) { target in
+            Button("Remove and delete messages", role: .destructive) {
+                onConfirm(target, true)
+                friend = nil
+            }
+            Button("Remove, keep messages") {
+                onConfirm(target, false)
+                friend = nil
+            }
+            Button("Cancel", role: .cancel) {
+                friend = nil
+            }
+        } message: { _ in
+            Text("They will no longer be your friend on this phone. You can add them again by scanning their QR code.")
+        }
+    }
+}
+
+private extension View {
+    func removeFriendConfirmation(
+        friend: Binding<PairedFriend?>,
+        onConfirm: @escaping (PairedFriend, Bool) -> Void
+    ) -> some View {
+        modifier(RemoveFriendConfirmation(friend: friend, onConfirm: onConfirm))
     }
 }
 
