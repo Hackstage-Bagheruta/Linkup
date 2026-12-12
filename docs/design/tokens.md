@@ -15,8 +15,11 @@ display type, glass cards, pill buttons. The app is and stays named **LinkUp**.
    copy text or font file from another website, festival or brand. The look was *inspired by*
    a festival website. Every asset is ours or comes from the platform (SF Symbols / Material Symbols,
    system fonts).
-2. **One accent.** `accent` (#00FF00) is the only brand colour. `alert` (coral) is used **only** for
-   alerts, urgent states (queue ≥ 15 min, crowd level 4 "Packed", BLE off/unsupported) and errors.
+2. **Three colours, each with a job (REDESIGN-2).** Green `accent` (#00FF00) = live / radar / BLE / primary
+   action. Violet `violet` (#E24CF8) = people: friends, conversations, pairing & QR, unread badges, own
+   message bubbles. Coral `alert` (#FF6A60) = announcements, urgent states (queue ≥ 15 min, crowd level 4
+   "Packed", BLE off/unsupported) and errors. Aim for no screen being more than ~60% one accent: the
+   radar stays green, Conversations leans violet, Stages & Alerts mixes green headings with coral alerts.
    Don't add blue, yellow or orange.
 3. **Always force dark.** The UI is dark-only (`.preferredColorScheme(.dark)` on iOS, a dark-only
    `MaterialTheme` colour scheme on Android).
@@ -44,6 +47,18 @@ display type, glass cards, pill buttons. The app is and stays named **LinkUp**.
 | `accentSoft` | `#00FF00` | 16% | `accentSoft` | `LUColor.AccentSoft` = `Color(0x2900FF00)` | Chip background behind accent text |
 | `alert` | `#FF6A60` | 100% | `alert` | `LUColor.Alert` = `Color(0xFFFF6A60)` | Errors, urgent queue, packed crowd, BLE off, organizer-alert rail |
 | `alertSoft` | `#FF6A60` | 16% | `alertSoft` | `LUColor.AlertSoft` = `Color(0x29FF6A60)` | Chip background behind coral text |
+
+### 1b. REDESIGN-2 additions
+
+| Token | Hex | Alpha | iOS (`LUColor.`) | Android Compose name | Usage |
+|---|---|---:|---|---|---|
+| `violet` | `#E24CF8` | 100% | `violet` | `LUColor.Violet` = `Color(0xFFE24CF8)` | Conversations tab/active pill, friend avatars & names in lists, pairing/QR frame, unread badge, highlighted heading word on people screens |
+| `violetSoft` | `#E24CF8` | 16% | `violetSoft` | `LUColor.VioletSoft` = `Color(0x29E24CF8)` | Own chat bubble fill (white text), violet chip background |
+| `violetGlow` | `#DF0BF6` | ≤12% | `violetGlow` | `LUColor.VioletGlow` = `Color(0x1FDF0BF6)` | Radial glow at the top of people screens / behind the QR card (decorative only) |
+
+Contrast (WCAG): black on violet 6.6:1 ✅ · violet on black 6.6:1 ✅ · violet on surface1 5.6:1 ✅ ·
+**white on violet 3.2:1 ❌ for body text** → text on a solid violet fill is black (`onAccent`).
+Gradient accent (decorative only, e.g. the radar link line, header underline): green → violet.
 
 Alpha → ARGB byte: 5% = `0x0D`, 9% = `0x17`, 16% = `0x29`, 46% = `0x75`, 66% = `0xA8`.
 

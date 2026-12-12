@@ -43,10 +43,19 @@ enum LUColor {
     /// `alertSoft` coral @ 16% — chip backgrounds behind coral text.
     static let alertSoft = Color(lu: 0xFF6A60).opacity(0.16)
 
+    // REDESIGN-2: second brand colour (see docs/design/tokens.md §1b).
+    /// `violet` #E24CF8 — friends, conversations, pairing/QR, unread badges. Text on it is black (6.6:1).
+    static let violet = Color(lu: 0xE24CF8)
+    /// `violetSoft` violet @ 16% — chip / own-bubble backgrounds behind violet or white text.
+    static let violetSoft = Color(lu: 0xE24CF8).opacity(0.16)
+    /// `violetGlow` #DF0BF6 — only for soft radial glows behind headers and cards (≤ 12% alpha).
+    static let violetGlow = Color(lu: 0xDF0BF6)
+
     // UIKit mirrors for appearance proxies.
     static let uiBackground = UIColor(lu: 0x000000)
     static let uiSurface0 = UIColor(lu: 0x0C0D0C)
     static let uiAccent = UIColor(lu: 0x00FF00)
+    static let uiViolet = UIColor(lu: 0xE24CF8)
     static let uiTextTertiary = UIColor.white.withAlphaComponent(0.46)
 }
 
