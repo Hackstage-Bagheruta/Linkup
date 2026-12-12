@@ -282,12 +282,17 @@ struct RadarView: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 2) {
-                Text(String(format: "%.1f m", peer.estimatedMeters))
-                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                Text(peer.proximityText)
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(LUColor.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                #if DEBUG
+                // Raw dBm is developer-only (terminology.md).
                 Text("\(peer.rawRSSI) dBm")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(LUColor.textSecondary)
+                #endif
             }
         }
         .glassCard(padding: 14)

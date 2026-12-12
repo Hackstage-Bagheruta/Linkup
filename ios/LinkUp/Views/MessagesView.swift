@@ -243,8 +243,7 @@ struct MessagesView: View {
                         .foregroundStyle(LUColor.textPrimary)
                     if let peer = nearbyPeer {
                         // Live BLE distance stays green (tokens.md rule 2).
-                        Text(String(format: "%.1f m", peer.estimatedMeters))
-                            .monospacedDigit()
+                        Text(peer.proximityText)
                             .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
                     }
                     Spacer()

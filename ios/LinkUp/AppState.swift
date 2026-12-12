@@ -112,7 +112,8 @@ final class AppState: ObservableObject {
     let stageStore: SharedStageStore
     private var hllEstimator = HyperLogLogCrowdEstimator()
     private var stageCrowdAggregator = StageCrowdAggregator()
-    private var rssiFiltersByPeer: [Data: RSSIKalmanFilter] = [:]
+    /// CAL-2: per-peer p75 prefilter + dtSec Kalman + RSSI bands.
+    private var rssiTrackersByPeer: [Data: Cal2RssiTracker] = [:]
 
     private let userDefaults: UserDefaults
     private let announcementNotificationClient: AnnouncementNotificationClient
@@ -367,16 +368,18 @@ final class AppState: ObservableObject {
             seenNamesByUserId[userId] = name
         }
 
-        var filter = rssiFiltersByPeer[userId] ?? RSSIKalmanFilter()
-        let reading = filter.update(rssi: rssi)
-        rssiFiltersByPeer[userId] = filter
-
         let now = Date()
+        var tracker = rssiTrackersByPeer[userId] ?? Cal2RssiTracker()
+        let reading = tracker.update(rawRssiDbm: Double(rssi), at: now.timeIntervalSince1970)
+        rssiTrackersByPeer[userId] = tracker
+
         if let idx = discoveredPeers.firstIndex(where: { $0.userId == userId }) {
             discoveredPeers[idx].displayName = name.isEmpty ? discoveredPeers[idx].displayName : name
             discoveredPeers[idx].rawRSSI = rssi
-            discoveredPeers[idx].smoothedRSSI = reading.smoothedRSSI
-            discoveredPeers[idx].estimatedMeters = reading.estimatedMeters
+            discoveredPeers[idx].smoothedRSSI = reading.filteredRssiDbm
+            discoveredPeers[idx].estimatedMeters = reading.distanceM
+            discoveredPeers[idx].proximity = reading.band
+            discoveredPeers[idx].proximityText = reading.displayText
             discoveredPeers[idx].lastSeen = now
             discoveredPeers[idx].peripheralId = peripheralId
         } else {
@@ -385,15 +388,17 @@ final class AppState: ObservableObject {
                     userId: userId,
                     displayName: name,
                     rawRSSI: rssi,
-                    smoothedRSSI: reading.smoothedRSSI,
-                    estimatedMeters: reading.estimatedMeters,
+                    smoothedRSSI: reading.filteredRssiDbm,
+                    estimatedMeters: reading.distanceM,
                     lastSeen: now,
                     hopCount: 0,
-                    peripheralId: peripheralId
+                    peripheralId: peripheralId,
+                    proximity: reading.band,
+                    proximityText: reading.displayText
                 )
             )
         }
-        discoveredPeers.sort { $0.estimatedMeters < $1.estimatedMeters }
+        discoveredPeers.sort { $0.smoothedRSSI > $1.smoothedRSSI }
     }
 
     private func recordPassiveCrowdObservation(_ deviceIdentifier: String) {
