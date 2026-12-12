@@ -46,6 +46,11 @@ targets:
             CFBundleURLName: org.linkup.app
             CFBundleURLSchemes:
               - linkup
+    # RADAR-6b: explicit scheme so `xcodebuild test -scheme LinkUp` runs unit + UI tests.
+    scheme:
+      testTargets:
+        - LinkUpTests
+        - LinkUpUITests
     dependencies:
       - target: LinkUpWidget
         embed: true
@@ -108,5 +113,19 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.linkup.app.tests
         GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: LinkUp
+
+  # RADAR-6b (9ba33e47): UI tests for radar tap → card → Find → exit (DEBUG fixture, no BLE / location).
+  LinkUpUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: LinkUpUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.linkup.app.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: LinkUp
     dependencies:
       - target: LinkUp

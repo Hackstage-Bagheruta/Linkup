@@ -23,6 +23,10 @@ public enum Radar3 {
     public static let stopWindowSec: UInt32 = 45
     /// NET-LOC: a mailbox fix is shown while both its age and local receive age are at most 60 s.
     public static let netFixMaxAgeSec: UInt32 = 60
+    /// r6 Find (9ba33e47, proposal #6829, pending core vectors): the finder sends `FLAG_REQ` every 2 s; a
+    /// friend whose last `FLAG_REQ` from us arrived ≤ 3 s ago answers every 2 s instead of 5 s. No wire change.
+    public static let findTxIntervalSec: UInt32 = 2
+    public static let findReqFreshSec: UInt32 = 3
 
     // MARK: Numbers
 
@@ -66,6 +70,10 @@ public enum Radar3 {
         public var lastTxAt: UInt32?
         public var reqUntil: UInt32?
         public var ownFix: OwnFixState?
+        /// r6: I am in Find mode for this friend (REQ every 2 s).
+        public var findMode: Bool
+        /// r6: when the friend's last `FLAG_REQ` arrived (local clock), to answer a finder at 2 s.
+        public var lastReqAt: UInt32?
 
         public init(
             now: UInt32,
@@ -77,7 +85,9 @@ public enum Radar3 {
             friendSeenAgo: Double?,
             lastTxAt: UInt32?,
             reqUntil: UInt32?,
-            ownFix: OwnFixState?
+            ownFix: OwnFixState?,
+            findMode: Bool = false,
+            lastReqAt: UInt32? = nil
         ) {
             self.now = now
             self.sharingEnabled = sharingEnabled
@@ -89,6 +99,8 @@ public enum Radar3 {
             self.lastTxAt = lastTxAt
             self.reqUntil = reqUntil
             self.ownFix = ownFix
+            self.findMode = findMode
+            self.lastReqAt = lastReqAt
         }
     }
 
@@ -104,19 +116,21 @@ public enum Radar3 {
         }
         guard s.appForeground || s.backgroundLocation else { return .skip(reason: "background") }
         let requested = s.reqUntil.map { s.now < $0 } ?? false
-        let fast = s.radarOpen || requested
+        let radarOpen = s.radarOpen || s.findMode
+        let fast = radarOpen || requested
+        let peerFinding = s.lastReqAt.map { s.now >= $0 && s.now - $0 <= findReqFreshSec } ?? false
         let flags: UInt8
         let coords: Bool
         if s.sharingEnabled, s.ownFix?.isFresh == true {
-            flags = s.radarOpen ? LocPlaintext.flagReq : 0
+            flags = radarOpen ? LocPlaintext.flagReq : 0
             coords = true
-        } else if s.radarOpen {
+        } else if radarOpen {
             flags = LocPlaintext.flagReq | LocPlaintext.flagNoFix
             coords = false
         } else {
             return .skip(reason: s.sharingEnabled ? "no_fix" : "sharing_off")
         }
-        let interval = fast ? minTxIntervalSec : proximityTxIntervalSec
+        let interval = (s.findMode || peerFinding) ? findTxIntervalSec : (fast ? minTxIntervalSec : proximityTxIntervalSec)
         // Symmetric window: a clock that went back does not block sending for longer than one interval.
         if let last = s.lastTxAt, (s.now >= last ? s.now - last : last - s.now) < interval {
             return .skip(reason: "rate")
@@ -159,9 +173,12 @@ public enum Radar3 {
     public struct ReceiverEntry: Equatable, Sendable {
         public var fix: ReceivedFix?
         public var reqUntil: UInt32?
-        public init(fix: ReceivedFix? = nil, reqUntil: UInt32? = nil) {
+        /// r6: local time of the last `FLAG_REQ` (a finder repeats it every 2 s).
+        public var lastReqAt: UInt32?
+        public init(fix: ReceivedFix? = nil, reqUntil: UInt32? = nil, lastReqAt: UInt32? = nil) {
             self.fix = fix
             self.reqUntil = reqUntil
+            self.lastReqAt = lastReqAt
         }
     }
 
@@ -169,7 +186,10 @@ public enum Radar3 {
     public static func applyReceived(_ entry: ReceiverEntry?, _ p: LocPlaintext, now: UInt32) -> ReceiverEntry {
         var e = entry ?? ReceiverEntry()
         if p.locFlags == LocPlaintext.flagStop { return ReceiverEntry() }
-        if p.isRequest { e.reqUntil = now &+ reqWindowSec }
+        if p.isRequest {
+            e.reqUntil = now &+ reqWindowSec
+            e.lastReqAt = now
+        }
         if (p.locFlags & LocPlaintext.flagNoFix) == 0 {
             e.fix = ReceivedFix(
                 latitude: Double(p.latE7) / 1e7,

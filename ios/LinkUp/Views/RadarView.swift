@@ -5,7 +5,8 @@ struct RadarView: View {
     @State private var showingScannerSheet = false
     @State private var showingSettings = false
     @State private var orientationMode: RadarOrientationMode = .headingUp
-    private let maxRadarDistance: Double = 25.0
+    /// r6: friend whose card is open (tap on a point, rim point or list row).
+    @State private var cardFriend: Radar6CardID?
 
     var body: some View {
         NavigationStack {
@@ -68,6 +69,22 @@ struct RadarView: View {
                     .environmentObject(appState)
                     .luSheetChrome()
             }
+            .sheet(item: $cardFriend) { card in
+                Radar6FriendCard(friendId: card.id) {
+                    cardFriend = nil
+                    appState.startFind(card.id)
+                }
+                .environmentObject(appState)
+                .presentationDetents([.height(260)])
+                .luSheetChrome()
+            }
+            .fullScreenCover(isPresented: Binding(
+                get: { appState.findFriendId != nil },
+                set: { if !$0 { appState.stopFind() } }
+            )) {
+                FindFriendView()
+                    .environmentObject(appState)
+            }
             // RADAR-3: the radar is on screen (proximity sends faster and asks friends for theirs).
             .onAppear {
                 appState.setRadarVisible(true)
@@ -75,7 +92,8 @@ struct RadarView: View {
             }
             .onDisappear {
                 appState.setRadarVisible(false)
-                appState.setUWBVisibleOnRadar(false)
+                // r6: the Find cover may hide the radar; its NI session is owned by Find, not the radar.
+                if appState.findFriendId == nil { appState.setUWBVisibleOnRadar(false) }
             }
             .alert(
                 Radar3Wording.promptTitle,
@@ -166,18 +184,109 @@ struct RadarView: View {
 
     // MARK: - Concentric Proximity Radar
 
-    /// RADAR-4: dots, dashed rings, RADAR-1b slots and the "?" hint all come from paired friends only.
-    private var plotEntries: RadarPlotEntries {
-        RadarPlotEntries.make(
-            peers: appState.radarPeers,
-            isPaired: { appState.isPaired($0) },
-            plot: { peer in
-                RadarDirectionMath.evaluate(
-                    source: appState.directionSource(for: peer),
-                    deviceHeadingDegrees: appState.headingDegrees
-                )
+    // MARK: - r6 (SPEC_CHANGE #6814): friend as a POINT
+
+    /// Paired friends only (RADAR-4); computed on every render, so the point follows my position and heading.
+    private var r6Friends: [Radar6Friend] { appState.radar6Friends() }
+    private var r6Points: [Radar6Friend] { r6Friends.filter { $0.plot != nil } }
+
+    /// Auto-zoom: smallest of 25/50/100/250 m containing the closest plotted friend.
+    private var r6RangeM: Double {
+        Radar6.pickRangeM(closestM: r6Points.compactMap { $0.plot?.distanceM }.min())
+    }
+
+    private func r6Angle(_ plot: Radar6.Plot) -> Double {
+        orientationMode == .headingUp
+            ? RadarDirectionMath.relativeBearing(targetBearingDegrees: plot.bearingDeg, deviceHeadingDegrees: appState.headingDegrees)
+            : plot.bearingDeg
+    }
+
+    @ViewBuilder
+    private func r6PointView(friend: Radar6Friend, plot: Radar6.Plot, rangeM: Double, maxPlotRadius: CGFloat) -> some View {
+        let screen = Radar6.screenRadius(distanceM: plot.distanceM, rangeM: rangeM, maxRadius: Double(maxPlotRadius))
+        let radians = r6Angle(plot) * .pi / 180
+        let x = CGFloat(screen.radius * sin(radians))
+        let y = CGFloat(-screen.radius * cos(radians))
+        let haloPx = CGFloat(min(Double(maxPlotRadius), plot.haloM / rangeM * Double(maxPlotRadius)))
+        let haloOpacity = plot.precision == .closeBy ? 0.08 : 0.18
+        let distanceText = screen.clamped ? "\(Int(plot.distanceM.rounded())) m" : plot.label
+        let suffix = friend.viaInternet ? " · " + Radar3Wording.viaInternet : ""
+        ZStack {
+            // Halo around the POINT (never around me); faded more when the friend is "close by".
+            if haloPx > 6, !screen.clamped {
+                Circle()
+                    .fill(LUColor.violet.opacity(haloOpacity))
+                    .overlay(Circle().stroke(LUColor.violet.opacity(haloOpacity + 0.1), lineWidth: 1))
+                    .frame(width: haloPx * 2, height: haloPx * 2)
+                    .offset(x: x, y: y)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
-        )
+            Button {
+                cardFriend = Radar6CardID(id: friend.id)
+            } label: {
+                VStack(spacing: 2) {
+                    if screen.clamped {
+                        // Beyond the range: on the rim, with a small arrow pointing outwards.
+                        Image(systemName: "arrowtriangle.up.fill")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(LUColor.violet)
+                            .rotationEffect(.degrees(r6Angle(plot)))
+                    }
+                    Circle()
+                        .fill(LUColor.violet)
+                        .frame(width: 12, height: 12)
+                        .overlay(Circle().stroke(LUColor.background, lineWidth: 1.5))
+                    Text("\(friend.name) · \(distanceText)\(suffix)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(LUColor.textPrimary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(LUColor.surface1.opacity(0.9), in: Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+            .offset(x: x, y: y)
+            .accessibilityLabel("\(friend.name), \(distanceText)\(suffix)")
+            .accessibilityHint("Show card")
+            .accessibilityIdentifier("radar.point.\(friend.id.hexString)")
+        }
+    }
+
+    /// r6 rule 4: friends seen only over Bluetooth (no GPS / UWB) are listed, never drawn as a ring.
+    @ViewBuilder
+    private var r6NoDirectionList: some View {
+        let list = r6Friends.filter { $0.plot == nil }
+        if !list.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(list, id: \.id) { friend in
+                    Button {
+                        cardFriend = Radar6CardID(id: friend.id)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                                .font(.caption2)
+                                .foregroundStyle(LUColor.violet)
+                            Text(friend.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(LUColor.textPrimary)
+                            Text(Radar6.listLabel(rssiDistanceM: friend.rssiDistanceM))
+                                .font(.caption2)
+                                .foregroundStyle(LUColor.textSecondary)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(LUColor.textTertiary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("radar.nodir.\(friend.id.hexString)")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+        }
     }
 
     private var orientationTogglePill: some View {
@@ -223,9 +332,7 @@ struct RadarView: View {
                 let radius = size / 2
                 let maxPlotRadius = radius - 18
                 let coneDiameter = size * 0.62
-                let entries = plotEntries
-                let evaluatedPeers = entries.evaluated
-                let ringOnlyEntries = entries.ringOnly
+                let rangeM = r6RangeM
 
                 ZStack {
                     // Concentric distance rings (5m, 12m, 25m)
@@ -263,19 +370,14 @@ struct RadarView: View {
                     }
                     .rotationEffect(.degrees(compassRotation))
 
-                    // Ring distance labels
-                    Text("5m")
-                        .font(.system(size: 9, design: .monospaced))
-                        .foregroundStyle(LUColor.textTertiary)
-                        .offset(x: 16, y: -radius * 0.33)
-                    Text("12m")
-                        .font(.system(size: 9, design: .monospaced))
-                        .foregroundStyle(LUColor.textTertiary)
-                        .offset(x: 18, y: -radius * 0.66)
-                    Text("25m")
-                        .font(.system(size: 9, design: .monospaced))
-                        .foregroundStyle(LUColor.textTertiary)
-                        .offset(x: 18, y: -radius + 22)
+                    // Ring distance labels (r6 auto-zoom: 25 / 50 / 100 / 250 m)
+                    ForEach([0.33, 0.66, 1.0], id: \.self) { fraction in
+                        Text("\(Int((rangeM * fraction).rounded()))m")
+                            .font(.system(size: 9, design: .monospaced))
+                            .foregroundStyle(LUColor.textTertiary)
+                            .offset(x: 18, y: fraction == 1.0 ? -radius + 22 : -radius * fraction)
+                    }
+                    .accessibilityIdentifier("radar.range")
 
                     // Find-My-style heading cone on "Me" dot (width reflects compass accuracy)
                     HeadingConeShape(spreadDegrees: appState.headingConeSpreadDegrees)
@@ -299,77 +401,10 @@ struct RadarView: View {
                         .overlay(Circle().stroke(LUColor.background, lineWidth: 2))
                         .shadow(color: LUColor.accent.opacity(0.8), radius: 6)
 
-                    // 1. Dashed distance rings behind all dots (for .distanceRingOnly peers)
-                    ForEach(ringOnlyEntries, id: \.peer.id) { entry in
-                        let ringR = RadarDirectionMath.ringRadius(
-                            distanceMeters: entry.distanceMeters,
-                            maxDistance: maxRadarDistance,
-                            maxRadius: maxPlotRadius
-                        )
-                        Circle()
-                            .stroke(
-                                LUColor.violet.opacity(0.55),
-                                style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
-                            )
-                            .frame(width: ringR * 2, height: ringR * 2)
-                            .allowsHitTesting(false)
-                    }
-
-                    // 2. Ring-only dots at deterministic, evenly spread slots (no invented bearing, not compass-rotated)
-                    ForEach(Array(ringOnlyEntries.enumerated()), id: \.element.peer.id) { slotIndex, entry in
-                        let peer = entry.peer
-                        let label = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
-                        let point = RadarDirectionMath.unknownDirectionSlotPoint(
-                            slotIndex: slotIndex,
-                            totalCount: ringOnlyEntries.count,
-                            distanceMeters: entry.distanceMeters,
-                            maxDistance: maxRadarDistance,
-                            maxRadius: maxPlotRadius
-                        )
-                        ringOnlyPeerBlip(peer: peer, label: label, isPaired: true)
-                            .offset(x: point.x, y: point.y)
-                    }
-
-                    // 3a. r5: translucent uncertainty wedge behind approximate GPS dots
-                    ForEach(evaluatedPeers, id: \.peer.id) { entry in
-                        if case let .reliableBearing(absolute, relative, distance, _) = entry.plot,
-                           let halfAngle = RadarDirectionMath.approximateUncertaintyDegrees(
-                               for: appState.directionSource(for: entry.peer)
-                           ) {
-                            let r = RadarDirectionMath.ringRadius(
-                                distanceMeters: distance,
-                                maxDistance: maxRadarDistance,
-                                maxRadius: maxPlotRadius
-                            )
-                            HeadingConeShape(spreadDegrees: halfAngle * 2)
-                                .fill(LUColor.violet.opacity(0.18))
-                                .frame(width: r * 2, height: r * 2)
-                                .rotationEffect(.degrees(orientationMode == .headingUp ? relative : absolute))
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
-
-                    // 3. Reliable-bearing blips (UWB or GPS; "~" when approximate)
-                    ForEach(evaluatedPeers, id: \.peer.id) { entry in
-                        let peer = entry.peer
-                        let plot = entry.plot
-                        if case .reliableBearing = plot,
-                           let point = RadarDirectionMath.radarPoint(
-                               for: plot,
-                               orientationMode: orientationMode,
-                               deviceHeadingDegrees: appState.headingDegrees,
-                               maxDistance: maxRadarDistance,
-                               maxRadius: maxPlotRadius
-                           ) {
-                            let name = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
-                            let approximate = RadarDirectionMath.approximateUncertaintyDegrees(
-                                for: appState.directionSource(for: peer)
-                            ) != nil
-                            let base = approximate ? Radar3Wording.approximatePrefix + name : name
-                            let label = appState.radar3NetAgeSec[peer.userId].map { base + " · " + Radar3Wording.viaInternetAge($0) } ?? base
-                            reliablePeerBlip(peer: peer, label: label, isPaired: true)
-                                .offset(x: point.x, y: point.y)
+                    // r6 (9ba33e47): every friend with a GPS / UWB fix is a POINT with a halo around the point.
+                    ForEach(r6Points, id: \.id) { friend in
+                        if let plot = friend.plot {
+                            r6PointView(friend: friend, plot: plot, rangeM: rangeM, maxPlotRadius: maxPlotRadius)
                         }
                     }
                 }
@@ -392,18 +427,7 @@ struct RadarView: View {
                 .padding(.bottom, 4)
             }
 
-            if plotEntries.hasRingOnly {
-                HStack(spacing: 6) {
-                    Image(systemName: "circle.dashed")
-                        .font(.caption2)
-                        .foregroundStyle(LUColor.textSecondary)
-                    Text(ReleaseWording.directionUnknownHint)
-                        .font(.caption2)
-                        .foregroundStyle(LUColor.textSecondary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
-            }
+            r6NoDirectionList
         }
         .padding(.bottom, 6)
         .background(LUColor.background, in: RoundedRectangle(cornerRadius: LURadius.card, style: .continuous))
@@ -548,94 +572,6 @@ struct RadarView: View {
         guard appState.isPaired(peer.userId) else { return }
         appState.pendingOpenChatFriendId = peer.userId
         appState.selectedTab = .conversations
-    }
-
-    @ViewBuilder
-    private func reliablePeerBlip(peer: RadarPeer, label: String, isPaired: Bool) -> some View {
-        let content = VStack(spacing: 2) {
-            // REDESIGN-2: paired friends (people) are violet on the green radar.
-            Circle()
-                .fill(isPaired ? LUColor.violet : LUColor.textSecondary)
-                .frame(width: 11, height: 11)
-                .overlay(Circle().stroke(LUColor.background, lineWidth: 1.5))
-                // REDESIGN-3: one glow per screen (the green centre dot), so friend blips get none.
-            Text(label)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(LUColor.textPrimary)
-                .lineLimit(1)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 1)
-                .background(LUColor.surface1.opacity(0.9), in: Capsule())
-            if appState.showsPreciseBadge(for: peer.userId) {
-                Text("Precise")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(LUColor.accent)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(LUColor.surface1.opacity(0.95), in: Capsule())
-                    .accessibilityIdentifier("radar.blipPreciseBadge")
-            }
-        }
-
-        if isPaired {
-            Button {
-                openChatIfPaired(peer)
-            } label: {
-                content
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(label)
-            .accessibilityHint("Open chat")
-        } else {
-            content
-        }
-    }
-
-    @ViewBuilder
-    private func ringOnlyPeerBlip(peer: RadarPeer, label: String, isPaired: Bool) -> some View {
-        let tint = isPaired ? LUColor.violet : LUColor.textSecondary
-        let content = VStack(spacing: 2) {
-            ZStack {
-                Circle()
-                    .fill(LUColor.background)
-                    .frame(width: 16, height: 16)
-                Circle()
-                    .stroke(tint, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
-                    .frame(width: 16, height: 16)
-                Text("?")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(tint)
-            }
-            Text(label)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(LUColor.textPrimary)
-                .lineLimit(1)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 1)
-                .background(LUColor.surface1.opacity(0.9), in: Capsule())
-            if appState.showsPreciseBadge(for: peer.userId) {
-                Text("Precise")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(LUColor.accent)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(LUColor.surface1.opacity(0.95), in: Capsule())
-                    .accessibilityIdentifier("radar.blipPreciseBadge")
-            }
-        }
-
-        if isPaired {
-            Button {
-                openChatIfPaired(peer)
-            } label: {
-                content
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(label), direction unknown" + (appState.radar3Hint(for: peer).map { ". " + Radar3Wording.hintText($0) } ?? ""))
-            .accessibilityHint("Open chat")
-        } else {
-            content
-        }
     }
 
     private func cardinalDirection(for degrees: Double) -> String {

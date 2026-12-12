@@ -99,9 +99,11 @@ final class PrecisionRanging {
     }
 
     /// Call from a deliberate foreground Radar action for a paired friend.
-    func start(friendID: Data) async {
+    /// `ignoringFlag`: r6 Find mode starts NI for the found friend regardless of `linkup.radar2Uwb.v1`
+    /// (still needs consent, hardware and an authenticated exchange).
+    func start(friendID: Data, ignoringFlag: Bool = false) async {
         stop()
-        guard isEnabled, consentedFriends.contains(friendID), native.isAvailable, let exchange, exchange.isAvailable,
+        guard isEnabled || ignoringFlag, consentedFriends.contains(friendID), native.isAvailable, let exchange, exchange.isAvailable,
               !Task.isCancelled else { return }
         let current = generation
         selectedFriend = friendID
