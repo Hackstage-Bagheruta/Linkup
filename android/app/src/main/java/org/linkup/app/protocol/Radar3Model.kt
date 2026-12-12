@@ -51,6 +51,9 @@ object Radar3 {
 
     data class OwnFix(val age: Long, val accuracyM: Double)
 
+    /** Own fix with its coordinates (the service keeps the raw Location; Radar3 keeps age/accuracy). */
+    data class OwnFixWithCoords(val fix: OwnFix, val lat: Double, val lon: Double)
+
     data class SenderDecision(
         val send: Boolean,
         val reason: String,

@@ -227,6 +227,10 @@ data class RelayStats(
     val policyDropped: Int = 0,
     val policyRefused: Int = 0,
     val receiptPurges: Int = 0,
+    /** RADAR-3 §7: LOC frames sent / accepted / dropped since start (extra keys, gate2 ignores). */
+    val locTx: Int = 0,
+    val locRx: Int = 0,
+    val locDrop: Int = 0,
 ) {
     fun toDetailMap(): Map<String, Any> = linkedMapOf(
         "policy" to policy,
@@ -243,10 +247,19 @@ data class RelayStats(
         "policy_dropped" to policyDropped,
         "policy_refused" to policyRefused,
         "receipt_purges" to receiptPurges,
+        "loc_tx" to locTx,
+        "loc_rx" to locRx,
+        "loc_drop" to locDrop,
     )
 
     companion object {
-        fun from(engine: RelayEngineStats, transport: RelayTransportCounters): RelayStats = RelayStats(
+        fun from(
+            engine: RelayEngineStats,
+            transport: RelayTransportCounters,
+            locTx: Int = 0,
+            locRx: Int = 0,
+            locDrop: Int = 0,
+        ): RelayStats = RelayStats(
             policy = engine.policy,
             txFrames = transport.txFrames,
             rxFrames = engine.rxFrames,
@@ -261,6 +274,9 @@ data class RelayStats(
             policyDropped = engine.policyDropped,
             policyRefused = engine.policyRefused,
             receiptPurges = engine.receiptPurges,
+            locTx = locTx,
+            locRx = locRx,
+            locDrop = locDrop,
         )
     }
 }

@@ -35,9 +35,11 @@ import org.linkup.app.protocol.FriendConfirmOutcome
 import org.linkup.app.protocol.FriendReqOutcome
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
+import org.linkup.app.protocol.LocationSharingEngine
 import org.linkup.app.protocol.OrgKeyStore
 import org.linkup.app.protocol.OrganizerKey
 import org.linkup.app.protocol.PairingEngine
+import org.linkup.app.protocol.Radar3
 import org.linkup.app.protocol.PairingPromptState
 import org.linkup.app.protocol.PairingReplayStore
 import org.linkup.app.protocol.QrParseResult
@@ -146,6 +148,9 @@ class LinkUpBleService : Service() {
         private set
     lateinit var pairingEngine: PairingEngine
         private set
+    /** RADAR-3: LOC (0x04) crypto, per-key seq, RAM-only received fixes. */
+    lateinit var locSharing: LocationSharingEngine
+        private set
     lateinit var stageWidgetStore: StageWidgetStore
         private set
     lateinit var logV1: LogV1Logger
@@ -195,6 +200,14 @@ class LinkUpBleService : Service() {
 
     @Volatile
     private var currentRxPeerId: Bytes8? = null
+
+    /** RADAR-3 §4: the radar tab is open (5 s cadence + FLAG_REQ). */
+    @Volatile
+    private var radarOpen: Boolean = false
+
+    /** RADAR-3 §4 rule 5: per-friend last LOC transmission (and last coordinate frame). */
+    private val locLastTxAtSec = HashMap<Bytes8, Long>()
+    private val locLastCoordsTxAtSec = HashMap<Bytes8, Long>()
 
     private var gattServer: LinkUpGattServer? = null
     private var gattClient: LinkUpGattClient? = null
@@ -249,6 +262,8 @@ class LinkUpBleService : Service() {
                 appendLog("Pairing timeout: ${timeouts.last().message}")
                 changed = true
             }
+            // RADAR-3 §4: per-friend LOC sender policy on the 1 s tick (rate-limited inside Radar3).
+            runLocationSharingTick(nowSec)
             if (changed) notifyUi()
             mainHandler.postDelayed(this, PAIRING_TICK_MS)
         }
@@ -361,6 +376,14 @@ class LinkUpBleService : Service() {
             ownEd25519Seed32 = identityStore.getOrCreateEd25519Seed(),
             ownX25519Priv32 = identityStore.getOrCreateX25519PrivateKey(),
             replayStore = PairingReplayStore(File(filesDir, "pairing/replay_v1.dat")),
+        )
+        // RADAR-3 §5: per-key LOC seq persisted (coords never), received fixes RAM only.
+        locSharing = LocationSharingEngine(
+            ownId = ownUserId,
+            ownX25519Priv32 = identityStore.getOrCreateX25519PrivateKey(),
+            sequenceStore = SharedPrefsLocSequenceStore(
+                getSharedPreferences(LOC_SHARING_PREFS_NAME, Context.MODE_PRIVATE),
+            ),
         )
 
         // Load TE-1 local relay policy feature flags (both default OFF -> RelayPolicy.BASELINE)
@@ -773,8 +796,168 @@ class LinkUpBleService : Service() {
                     }
                 }
             }
+            FrameType.LOC -> handleIncomingLoc(frame)
             else -> Unit
         }
+    }
+
+    /** RADAR-3 §5: authenticate + decrypt one LOC from a paired friend (never logged, never stored). */
+    private fun handleIncomingLoc(frame: LinkUpFrame) {
+        val peerXpk = peerRegistry.friendKeysFor(frame.srcId)?.x25519Pub
+        if (peerXpk == null) {
+            appendLog("drop:no_key LOC from ${frame.srcId.shortHex()}")
+            return
+        }
+        val nowSec = System.currentTimeMillis() / 1000L
+        when (val outcome = locSharing.handleIncoming(frame, peerXpk, nowSec)) {
+            is LocationSharingEngine.ReceiveOutcome.Accepted -> {
+                // No coordinates in logs (§7): only the fact and the flags.
+                appendLog(
+                    "RX LOC from ${frame.srcId.shortHex()} " +
+                        "req=${outcome.plaintext.isRequest} nofix=${outcome.plaintext.isNoFix}",
+                )
+                notifyUi()
+            }
+            is LocationSharingEngine.ReceiveOutcome.Dropped -> {
+                appendLog("drop:${outcome.reason.wireName} LOC from ${frame.srcId.shortHex()}")
+            }
+        }
+    }
+
+    // --- RADAR-3 §4 sender + public radar API ---
+
+    /** Radar tab visible: 5 s cadence + FLAG_REQ; closing it falls back to the 30 s proximity cadence. */
+    fun setRadarOpen(open: Boolean) {
+        if (radarOpen == open) return
+        radarOpen = open
+        if (open) runLocationSharingTick(System.currentTimeMillis() / 1000L)
+    }
+
+    fun isLocationSharingEnabled(): Boolean =
+        getSharedPreferences(LOC_SHARING_PREFS_NAME, MODE_PRIVATE)
+            .getBoolean(KEY_SHARE_POSITION, false)
+
+    fun wasLocationSharingPromptShown(): Boolean =
+        getSharedPreferences(LOC_SHARING_PREFS_NAME, MODE_PRIVATE)
+            .getBoolean(KEY_SHARE_POSITION_PROMPTED, false)
+
+    fun markLocationSharingPromptShown() {
+        getSharedPreferences(LOC_SHARING_PREFS_NAME, MODE_PRIVATE)
+            .edit().putBoolean(KEY_SHARE_POSITION_PROMPTED, true).apply()
+    }
+
+    /**
+     * Settings toggle "Share my position with friends nearby" (§3). Turning it OFF sends one
+     * FLAG_STOP to each friend who got coordinates from us in the last 45 s.
+     */
+    fun setLocationSharingEnabled(enabled: Boolean) {
+        val wasEnabled = isLocationSharingEnabled()
+        getSharedPreferences(LOC_SHARING_PREFS_NAME, MODE_PRIVATE)
+            .edit().putBoolean(KEY_SHARE_POSITION, enabled).apply()
+        if (enabled) {
+            startPassiveLocationIfPermitted()
+            runLocationSharingTick(System.currentTimeMillis() / 1000L)
+        } else if (wasEnabled) {
+            sendLocationSharingStops()
+        }
+        notifyUi()
+    }
+
+    fun locationSharingEntry(peerId: Bytes8): Radar3.ReceivedEntry? = locSharing.entry(peerId)
+
+    /** Latest own fix for the radar plot: (lat, lon, accuracyM, ageSec). */
+    fun ownRadarFix(nowSec: Long = System.currentTimeMillis() / 1000L): Radar3.OwnFixWithCoords? {
+        val loc = lastLocation ?: return null
+        if (!loc.hasAccuracy()) return null
+        return Radar3.OwnFixWithCoords(
+            fix = Radar3.OwnFix(age = (nowSec - loc.time / 1000L).coerceAtLeast(0L), accuracyM = loc.accuracy.toDouble()),
+            lat = loc.latitude,
+            lon = loc.longitude,
+        )
+    }
+
+    fun hasBackgroundLocationPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * RADAR-3 §3.1 Android: the BLE foreground service keeps running in the background, so
+     * proximity sending continues with ACCESS_FINE_LOCATION (BACKGROUND only if already granted,
+     * never requested for this feature).
+     */
+    fun canShareLocationInBackground(): Boolean =
+        hasBackgroundLocationPermission() ||
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun sendLocationSharingStops() {
+        val nowSec = System.currentTimeMillis() / 1000L
+        val nowMs = System.currentTimeMillis()
+        val friends = peerRegistry.snapshots()
+            .filter { it.isPaired }
+            .mapNotNull { snap ->
+                val hasKey = peerRegistry.friendKeysFor(snap.userId)?.x25519Pub != null
+                Radar3.StopFriend(
+                    id = snap.userId.toHex(),
+                    hasKey = hasKey,
+                    seenAgo = (nowMs - snap.lastSeenMs) / 1000L,
+                    lastCoordsTxAt = locLastCoordsTxAtSec[snap.userId],
+                )
+            }
+        val byId = peerRegistry.snapshots().filter { it.isPaired }.associateBy { it.userId.toHex() }
+        for (target in Radar3.stopTargets(nowSec, friends)) {
+            val peerId = byId[target]?.userId ?: continue
+            val xpk = peerRegistry.friendKeysFor(peerId)?.x25519Pub ?: continue
+            val frame = locSharing.makeStopFrame(peerId, xpk, nowSec) ?: continue
+            relayEngine.enqueueDirectFrame(frame)
+            locLastTxAtSec[peerId] = nowSec
+            locLastCoordsTxAtSec.remove(peerId)
+        }
+        gattClient?.nudgeKnownPeers()
+    }
+
+    /** RADAR-3 §4: evaluated per paired friend on every 1 s tick (rate-limited inside Radar3). */
+    internal fun runLocationSharingTick(nowSec: Long = System.currentTimeMillis() / 1000L) {
+        if (!isTransportRunning) return
+        val snapshots = peerRegistry.snapshots().filter { it.isPaired }
+        if (snapshots.isEmpty()) return
+        val sharing = isLocationSharingEnabled()
+        val ownFix = ownRadarFix(nowSec)
+        val backgroundLocation = canShareLocationInBackground()
+        val nowMs = System.currentTimeMillis()
+        locSharing.pruneExpired(nowSec)
+        var sentAny = false
+        for (snap in snapshots) {
+            val xpk = peerRegistry.friendKeysFor(snap.userId)?.x25519Pub ?: continue
+            val decision = Radar3.senderDecision(
+                now = nowSec,
+                sharingEnabled = sharing,
+                radarOpen = radarOpen,
+                appForeground = appInForeground,
+                backgroundLocation = backgroundLocation,
+                friendHasKey = true,
+                friendSeenAgo = (nowMs - snap.lastSeenMs) / 1000L,
+                lastTxAt = locLastTxAtSec[snap.userId],
+                reqUntil = locSharing.entry(snap.userId)?.reqUntil,
+                ownFix = ownFix?.fix,
+            )
+            if (!decision.send) continue
+            val frame = locSharing.makeFrame(
+                peerId = snap.userId,
+                peerX25519Pub32 = xpk,
+                nowSec = nowSec,
+                locFlags = decision.flags,
+                lat = if (decision.coords) ownFix?.lat else null,
+                lon = if (decision.coords) ownFix?.lon else null,
+                accuracyM = if (decision.coords) ownFix?.fix?.accuracyM else null,
+            ) ?: continue
+            relayEngine.enqueueDirectFrame(frame)
+            locLastTxAtSec[snap.userId] = nowSec
+            if (decision.coords) locLastCoordsTxAtSec[snap.userId] = nowSec
+            sentAny = true
+            appendLog("TX LOC -> ${snap.userId.shortHex()} flags=${decision.flags} coords=${decision.coords}")
+        }
+        if (sentAny) gattClient?.nudgeKnownPeers()
     }
     /** CAL-1: Track active foreground/screen-on BLE scanning for the >=30 s window gate. */
     fun setAppForeground(inForeground: Boolean) {
@@ -893,6 +1076,17 @@ class LinkUpBleService : Service() {
      * Keeps the §6.1 persisted dedup set intact so old messages never replay.
      */
     fun removeFriend(peerUserId: Bytes8, deleteMessages: Boolean): FriendRemovalResult {
+        // RADAR-3 §3: tell the friend to forget our fix, then erase their cache entry.
+        val xpk = peerRegistry.friendKeysFor(peerUserId)?.x25519Pub
+        if (xpk != null) {
+            val nowSec = System.currentTimeMillis() / 1000L
+            locSharing.makeStopFrame(peerUserId, xpk, nowSec)?.let { relayEngine.enqueueDirectFrame(it) }
+            gattClient?.nudgeKnownPeers()
+        }
+        locSharing.forgetPeer(peerUserId)
+        locLastTxAtSec.remove(peerUserId)
+        locLastCoordsTxAtSec.remove(peerUserId)
+
         val result = FriendDeletionCoordinator.removeFriend(
             peerRegistry = peerRegistry,
             conversationStore = conversationStore,
@@ -1566,7 +1760,13 @@ class LinkUpBleService : Service() {
     private fun emitRelayStatsSnapshot() {
         val engineStats = relayEngine.statsSnapshot()
         val transportCounters = gattClient?.relayTransportCountersSnapshot() ?: RelayTransportCounters()
-        val stats = RelayStats.from(engineStats, transportCounters)
+        val stats = RelayStats.from(
+            engineStats,
+            transportCounters,
+            locTx = locSharing.locTxCount,
+            locRx = locSharing.locRxCount,
+            locDrop = locSharing.locDropCount,
+        )
         logV1.relayStats(stats.toDetailMap())
     }
 
@@ -1597,6 +1797,9 @@ class LinkUpBleService : Service() {
         private const val NEARBY_SCOPE = "nearby"
         private const val PREFS_NAME = "linkup_notification_prefs"
         private const val RELAY_POLICY_PREFS_NAME = "linkup_relay_policy"
+        private const val LOC_SHARING_PREFS_NAME = "linkup_location_sharing"
+        private const val KEY_SHARE_POSITION = "share_position_nearby"
+        private const val KEY_SHARE_POSITION_PROMPTED = "share_position_prompted"
         private const val KEY_HIDE_PREVIEW = "hide_preview"
         private const val KEY_MUTED = "muted"
         private const val CHANNEL_TRANSPORT = "linkup_ble_transport"
