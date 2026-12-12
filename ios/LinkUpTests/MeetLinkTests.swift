@@ -113,14 +113,23 @@ final class MeetLinkTests: XCTestCase {
         }
     }
 
-    /// The preview renders off the main thread and is cached per message.
+    /// The preview renders off the main thread (requested from the main actor) and is cached per message,
+    /// appearance and display scale.
+    @MainActor
     func testSnapshotRendersOffMainAndIsCached() async throws {
+        XCTAssertTrue(Thread.isMainThread)
         let place = try XCTUnwrap(MeetLink.parse("x\nlinkup://meet?poi=stage-main&lat=43.965850&lon=28.643050")).place
         let snapshotter = MeetMapSnapshotter()
-        let key = MeetMapSnapshotter.Key(messageId: Data([1, 2, 3, 4, 5, 6, 7, 8]), isDark: true)
+        let key = MeetMapSnapshotter.Key(messageId: Data([1, 2, 3, 4, 5, 6, 7, 8]), isDark: true, scale: 2)
         XCTAssertNil(snapshotter.cached(key))
         let image = await snapshotter.snapshot(key: key, place: place, size: CGSize(width: 232, height: 116), scale: 2)
         XCTAssertEqual(image?.size, CGSize(width: 232, height: 116))
+        XCTAssertEqual(image?.scale, 2)
+        XCTAssertEqual(snapshotter.lastRenderWasOnMainThread, false, "drawing must happen off the main thread")
         XCTAssertNotNil(snapshotter.cached(key))
+        XCTAssertNil(snapshotter.cached(MeetMapSnapshotter.Key(messageId: key.messageId, isDark: true, scale: 3)),
+                     "another display scale is a different cache entry")
+        let name = await snapshotter.placeName(for: place)
+        XCTAssertEqual(name, "Main Stage")
     }
 }
