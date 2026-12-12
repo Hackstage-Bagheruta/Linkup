@@ -78,6 +78,8 @@ final class AppState: ObservableObject {
     // Messaging & Pairing
     @Published var pairedFriends: [PairedFriend] = []
     @Published var messages: [ChatMessage] = []
+    @Published private(set) var lastInteractionSequence: [Data: UInt64] = [:]
+    private var nextInteractionSequence: UInt64 = 0
 
     // Organizer Broadcasts & Stages
     @Published var organizerAlerts: [OrganizerBroadcast] = []
@@ -379,6 +381,7 @@ final class AppState: ObservableObject {
             if !messages.contains(where: { $0.id == msg.id }) {
                 messages.append(msg)
                 messages.sort { $0.createdAt < $1.createdAt }
+                recordInteraction(with: frame.srcId)
             }
             peerHopTraces[frame.srcId] = frame.hopTrace
             if let idx = discoveredPeers.firstIndex(where: { $0.userId == frame.srcId }) {
@@ -453,15 +456,86 @@ final class AppState: ObservableObject {
             receiptTrace: nil
         )
         messages.append(outgoing)
+        recordInteraction(with: friend.id)
         bleManager.notifyNewEligibleFrame(for: friend.id)
         return true
     }
 
-    func messages(for friend: PairedFriend) -> [ChatMessage] {
-        messages.filter { msg in
-            (msg.isOutgoing && msg.recipientId == friend.id)
-                || (!msg.isOutgoing && msg.senderId == friend.id)
+    private func recordInteraction(with peerId: Data) {
+        nextInteractionSequence &+= 1
+        lastInteractionSequence[peerId] = nextInteractionSequence
+    }
+
+    /// Paired friends sorted by most recent conversation activity (sent or received), newest first.
+    var sortedPairedFriends: [PairedFriend] {
+        Self.sortPairedFriends(
+            pairedFriends,
+            messages: messages,
+            interactionSequenceByPeerId: lastInteractionSequence
+        )
+    }
+
+    /// Pure deterministic sorter for the Messages conversation list:
+    /// 1. Latest message timestamp (`createdAt`) descending (friends with messages always precede those without).
+    /// 2. Monotonic interaction sequence descending (tie-breaks same-second messages).
+    /// 3. `pairedAt` descending, then `displayName` ascending (case-insensitive), then `idHex` ascending.
+    nonisolated static func sortPairedFriends(
+        _ friends: [PairedFriend],
+        messages: [ChatMessage],
+        interactionSequenceByPeerId: [Data: UInt64] = [:]
+    ) -> [PairedFriend] {
+        var latestDateByPeer: [Data: Date] = [:]
+        for message in messages {
+            let peerId = message.isOutgoing ? message.recipientId : message.senderId
+            if let existing = latestDateByPeer[peerId] {
+                if message.createdAt > existing {
+                    latestDateByPeer[peerId] = message.createdAt
+                }
+            } else {
+                latestDateByPeer[peerId] = message.createdAt
+            }
         }
+
+        return friends.sorted { lhs, rhs in
+            let lhsDate = latestDateByPeer[lhs.id]
+            let rhsDate = latestDateByPeer[rhs.id]
+
+            switch (lhsDate, rhsDate) {
+            case (.some, .none):
+                return true
+            case (.none, .some):
+                return false
+            case let (.some(lDate), .some(rDate)):
+                if lDate != rDate {
+                    return lDate > rDate
+                }
+                let lSeq = interactionSequenceByPeerId[lhs.id] ?? 0
+                let rSeq = interactionSequenceByPeerId[rhs.id] ?? 0
+                if lSeq != rSeq {
+                    return lSeq > rSeq
+                }
+            case (.none, .none):
+                break
+            }
+
+            if lhs.pairedAt != rhs.pairedAt {
+                return lhs.pairedAt > rhs.pairedAt
+            }
+            let nameOrder = lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName)
+            if nameOrder != .orderedSame {
+                return nameOrder == .orderedAscending
+            }
+            return lhs.idHex < rhs.idHex
+        }
+    }
+
+    func messages(for friend: PairedFriend) -> [ChatMessage] {
+        messages
+            .filter { msg in
+                (msg.isOutgoing && msg.recipientId == friend.id)
+                    || (!msg.isOutgoing && msg.senderId == friend.id)
+            }
+            .sorted { $0.createdAt < $1.createdAt }
     }
 
     func isPaired(_ userId: Data) -> Bool {

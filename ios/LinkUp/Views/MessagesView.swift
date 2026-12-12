@@ -32,7 +32,7 @@ struct MessagesView: View {
                         }
 
                         Section("Paired Friends") {
-                            ForEach(appState.pairedFriends) { friend in
+                            ForEach(appState.sortedPairedFriends) { friend in
                                 NavigationLink {
                                     FriendChatView(friend: friend)
                                 } label: {
