@@ -2354,8 +2354,11 @@ class MainActivity : Activity(), LinkUpUiListener {
             val chosen = if (direct.resolveActivity(packageManager) != null) direct else appDetails
             runCatching { startActivity(chosen) }
         } else {
-            logActionFeedback.text = "Battery optimization already unrestricted for LinkUp."
-            logActionFeedback.visibility = View.VISIBLE
+            Toast.makeText(
+                this,
+                "Battery optimization already unrestricted for LinkUp.",
+                Toast.LENGTH_SHORT,
+            ).show()
         }
     }
 
