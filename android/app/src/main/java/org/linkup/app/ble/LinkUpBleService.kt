@@ -35,6 +35,7 @@ import org.linkup.app.protocol.FrameType
 import org.linkup.app.protocol.FriendAckOutcome
 import org.linkup.app.protocol.FriendConfirmOutcome
 import org.linkup.app.protocol.FriendReqOutcome
+import org.linkup.app.protocol.HeatmapSyncSettings
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
 import org.linkup.app.protocol.LocationSharingEngine
@@ -78,6 +79,9 @@ import org.linkup.app.signal.StageGeofence
 import org.linkup.app.signal.TotalCrowdEstimate
 import org.linkup.app.signal.WindowedHll
 import org.linkup.app.ui.ReleaseWording
+import org.linkup.app.uplink.HttpUplinkService
+import org.linkup.app.uplink.UplinkConfig
+import org.linkup.app.uplink.UplinkOptIn
 import org.linkup.app.widget.LinkUpAppWidgetProvider
 import java.io.File
 import java.text.SimpleDateFormat
@@ -153,7 +157,11 @@ class LinkUpBleService : Service() {
     val reportStore = ReportStore()
     /** Optional online sync adapter (LOW-6 §6); ships OFF by default until hosting is chosen. */
     var reportSyncService: ReportSyncService? = null
-    /** Optional HEAT-3 adapter; no server is configured in production. */
+    /**
+     * UPLINK-ANDROID: HEAT-3 adapter bound to the build's cloud backend ([UplinkConfig]). Wired in
+     * `onCreate` only when the build carries a usable HTTPS origin; uploads still require the user's
+     * "Share crowd data" opt-in (default OFF) and only ever run in the foreground.
+     */
     var heatmapSyncService: org.linkup.app.protocol.HeatmapSyncService? = null
         set(value) {
             field = value
@@ -177,9 +185,13 @@ class LinkUpBleService : Service() {
     /** RADAR-3: LOC (0x04) crypto, per-key seq, RAM-only received fixes. */
     lateinit var locSharing: LocationSharingEngine
         private set
-    /** NET-LOC: internet blind-mailbox client (disabled until HTTPS host is configured). */
+    /**
+     * NET-LOC: internet blind-mailbox client. The host is the build's cloud origin
+     * (`BuildConfig.UPLINK_BASE_URL` via [UplinkConfig]); the transport is OFF until the user opts in
+     * (default OFF), so BLE-only operation never opens a socket.
+     */
     @Volatile
-    var netLocClient: NetLocClient = NetLocClient()
+    var netLocClient: NetLocClient = NetLocClient.forBuild(enabledByUser = false)
         private set
     lateinit var stageWidgetStore: StageWidgetStore
         private set
@@ -313,9 +325,14 @@ class LinkUpBleService : Service() {
     private var latestHeatmap: Pair<org.linkup.app.protocol.HeatmapSnapshot, Long>? = null
 
     private fun scheduleHeatmapSync() {
+        // UPLINK-ANDROID privacy invariants: the HEAT path is opt-in (default OFF), foreground-only
+        // (no background NET traffic) and skipped with no route, so a slow or dead network can never
+        // stall the BLE transport — the sync runs on the worker executor and never on the BLE threads.
+        if (!appInForeground || !isNetworkOnline()) return
+        val sharing = UplinkOptIn.isCrowdSharingEnabled(this)
+        if (!sharing) return
         if (heatmapSyncService == null || !heatmapSyncRunning.compareAndSet(false, true)) return
         val now = System.currentTimeMillis() / 1000L
-        val sharing = getSharedPreferences("heatmap", MODE_PRIVATE).getBoolean("share_crowd", false)
         val loc = lastLocation
         val estimate = crowdPeopleEstimate()
         val level = localCrowdLevel
@@ -595,6 +612,10 @@ class LinkUpBleService : Service() {
         )
 
         persistAndRefreshWidget()
+        // UPLINK-ANDROID: bind both cloud transports to the one build-config origin. They stay inert
+        // until the user opts in, and a build whose value is not a usable HTTPS origin binds nothing.
+        netLocClient = NetLocClient.forBuild(UplinkOptIn.isNetLocationEnabled(this))
+        heatmapSyncService = if (HeatmapSyncSettings.ENABLED) HttpUplinkService() else null
         appendLog(ReleaseLogPolicy.formatServiceInitLog(ownUserId, identityStore.getDisplayName()))
     }
 
@@ -962,6 +983,31 @@ class LinkUpBleService : Service() {
     fun setNetLocConfig(config: NetLocConfig) {
         netLocClient = NetLocClient(config)
     }
+
+    /**
+     * UPLINK-ANDROID: "Share crowd data" is a real opt-in now. ON => HEAT `POST /crowd` and
+     * `GET /heatmap` against [UplinkConfig.baseUrl] while the app is in the foreground; OFF (the
+     * default) => no crowd traffic at all, the local HLL/organizer heatmap keeps working.
+     */
+    fun setCrowdSharingEnabled(enabled: Boolean) {
+        UplinkOptIn.setCrowdSharingEnabled(this, enabled)
+        if (enabled) scheduleHeatmapSync()
+    }
+
+    fun isCrowdSharingEnabled(): Boolean = UplinkOptIn.isCrowdSharingEnabled(this)
+
+    /**
+     * UPLINK-ANDROID: "Friend location over internet" (RADAR-3 §NET). OFF by default: the blind
+     * mailbox is the only path that tells a server this phone exists, so it needs an explicit yes.
+     * RADAR-3 §NET.4 still applies on top (foreground only, BLE-first, sharing ON for coordinates).
+     */
+    fun setNetLocationEnabled(enabled: Boolean) {
+        UplinkOptIn.setNetLocationEnabled(this, enabled)
+        netLocClient = NetLocClient.forBuild(enabled)
+        if (enabled) ensureTickScheduled()
+    }
+
+    fun isNetLocationEnabled(): Boolean = UplinkOptIn.isNetLocationEnabled(this)
 
     /** Latest own fix for the radar plot: (lat, lon, accuracyM, ageSec). */
     fun ownRadarFix(nowSec: Long = System.currentTimeMillis() / 1000L): Radar3.OwnFixWithCoords? {

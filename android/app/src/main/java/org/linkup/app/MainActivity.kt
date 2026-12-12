@@ -98,6 +98,7 @@ import org.linkup.app.ui.RadarCanvasView
 import org.linkup.app.ui.ReleaseWording
 import org.linkup.app.ui.theme.CrowdScale
 import org.linkup.app.ui.theme.LinkUpTheme
+import org.linkup.app.uplink.UplinkOptIn
 import kotlin.math.roundToInt
 
 /**
@@ -3845,21 +3846,44 @@ class MainActivity : Activity(), LinkUpUiListener {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        // AUDIT-7: the switch did nothing while HeatmapSyncSettings.ENABLED == false (no POST /crowd until a
-        // crowd server is configured), so it is not shown at all - parity with iOS SettingsView.
+        // UPLINK-ANDROID (was AUDIT-7): the switch is shown only when this build carries a usable
+        // HTTPS cloud origin (BuildConfig.UPLINK_BASE_URL -> UplinkConfig), and toggling it now really
+        // turns HEAT `POST /crowd` + `GET /heatmap` on or off. No origin => no switch, because there
+        // would be nothing honest to offer (same behaviour as before for such a build).
         if (HeatmapSyncSettings.ENABLED) {
             panel.addView(sectionLabel("Crowd data"))
-            val crowdPrefs = getSharedPreferences("heatmap", MODE_PRIVATE)
             panel.addView(android.widget.Switch(this).apply {
                 text = "Share crowd data"
                 setTextColor(textColor)
-                isChecked = crowdPrefs.getBoolean("share_crowd", false)
+                isChecked = svc?.isCrowdSharingEnabled() ?: UplinkOptIn.isCrowdSharingEnabled(this@MainActivity)
                 setOnCheckedChangeListener { _, checked ->
-                    crowdPrefs.edit().putBoolean("share_crowd", checked).apply()
+                    val bound = svc
+                    if (bound != null) bound.setCrowdSharingEnabled(checked)
+                    else UplinkOptIn.setCrowdSharingEnabled(this@MainActivity, checked)
                 }
             })
             panel.addView(TextView(this).apply {
-                text = "Crowd sharing is unavailable until a sync service is configured."
+                // Off by default; stays off in the background. Uploads the coarse level of your zone only.
+                text = "Off by default. Sends a coarse crowd level for your zone (never your name, " +
+                    "location or device IDs) while LinkUp is open."
+                setTextColor(secondary)
+                textSize = 12f
+            })
+            panel.addView(android.widget.Switch(this).apply {
+                text = "Friend location over internet"
+                setTextColor(textColor)
+                isChecked = svc?.isNetLocationEnabled() ?: UplinkOptIn.isNetLocationEnabled(this@MainActivity)
+                setOnCheckedChangeListener { _, checked ->
+                    val bound = svc
+                    if (bound != null) bound.setNetLocationEnabled(checked)
+                    else UplinkOptIn.setNetLocationEnabled(this@MainActivity, checked)
+                }
+            })
+            panel.addView(TextView(this).apply {
+                // RADAR-3 §NET: the server is a blind mailbox; it never sees who or where.
+                text = "Off by default. Lets friends outside Bluetooth range appear on the radar as " +
+                    "encrypted blobs the server cannot read. Only while the app is open, and only " +
+                    "when you share your position."
                 setTextColor(secondary)
                 textSize = 12f
             })
