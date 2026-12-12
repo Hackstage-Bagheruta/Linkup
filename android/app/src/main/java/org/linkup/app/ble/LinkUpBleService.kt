@@ -1021,16 +1021,18 @@ class LinkUpBleService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val friendTag = "linkup_msg_${senderId.toHex()}"
         val note = Notification.Builder(this, CHANNEL_MESSAGES)
             .setContentTitle(senderName)
             .setContentText(preview)
             .setStyle(Notification.BigTextStyle().bigText(preview))
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setGroup("linkup_msg_${senderId.toHex()}")
+            .setGroup(friendTag)
+            .setOnlyAlertOnce(false)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .build()
-        nm.notify(alertNotificationId.getAndIncrement(), note)
+        nm.notify(friendTag, reqCode, note)
     }
 
     @SuppressLint("MissingPermission")

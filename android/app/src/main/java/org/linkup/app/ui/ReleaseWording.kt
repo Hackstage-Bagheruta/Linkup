@@ -15,6 +15,27 @@ object ReleaseWording {
     // Radar & Bluetooth status
     const val BLE_ACTIVE = "\u2708 Works offline \u00B7 Bluetooth on"
     const val BLE_PAUSED = "\u26A0 Bluetooth paused \u00B7 Tap to turn on"
+    const val PERMISSIONS_NEEDED = "\u26A0 Allow nearby devices \u00B7 Tap to allow"
+
+    enum class RadarPillState {
+        ACTIVE,
+        PERMISSIONS_NEEDED,
+        BLUETOOTH_PAUSED,
+    }
+
+    fun radarStatusState(isTransportRunning: Boolean, hasBlePermissions: Boolean): RadarPillState = when {
+        isTransportRunning -> RadarPillState.ACTIVE
+        !hasBlePermissions -> RadarPillState.PERMISSIONS_NEEDED
+        else -> RadarPillState.BLUETOOTH_PAUSED
+    }
+
+    fun radarStatusText(isTransportRunning: Boolean, hasBlePermissions: Boolean): String = when (
+        radarStatusState(isTransportRunning, hasBlePermissions)
+    ) {
+        RadarPillState.ACTIVE -> BLE_ACTIVE
+        RadarPillState.PERMISSIONS_NEEDED -> PERMISSIONS_NEEDED
+        RadarPillState.BLUETOOTH_PAUSED -> BLE_PAUSED
+    }
     const val BLUETOOTH_STATUS_ON = "Bluetooth on"
     const val BLUETOOTH_STATUS_PAUSED = "Bluetooth paused"
     const val CONNECTED_DIRECTLY = "Connected directly"

@@ -310,6 +310,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     override fun onStop() {
         activityStarted = false
+        bleService?.setActiveChatPeer(null)
         bleService?.setAppForeground(false)
         festivalMapView?.let {
             if (mapLifecycleStarted) {
@@ -475,10 +476,26 @@ class MainActivity : Activity(), LinkUpUiListener {
         runCatching { startActivity(intent) }
     }
 
+    private fun openAppDetailsSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null),
+        )
+        runCatching { startActivity(intent) }
+    }
+
     private fun startBleService() {
         val missingBle = BlePermissions.missingBlePermissions(this)
         if (missingBle.isNotEmpty()) {
-            requestPermissions(missingBle.toTypedArray(), REQ_BLE_PERMS)
+            val prefs = getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
+            val promptedBefore = prefs.getBoolean(KEY_BLE_PROMPTED_ONCE, false)
+            val permanentlyDenied = promptedBefore && missingBle.none { shouldShowRequestPermissionRationale(it) }
+            if (permanentlyDenied) {
+                openAppDetailsSettings()
+            } else {
+                prefs.edit().putBoolean(KEY_BLE_PROMPTED_ONCE, true).apply()
+                requestPermissions(missingBle.toTypedArray(), REQ_BLE_PERMS)
+            }
             return
         }
         val intent = Intent(this, LinkUpBleService::class.java)
@@ -923,12 +940,13 @@ class MainActivity : Activity(), LinkUpUiListener {
         val running = svc.isTransportRunning
 
         // Radar top status pills (single row matching iOS radar.png)
-        if (running) {
-            bleStatusPill.text = ReleaseWording.BLE_ACTIVE
+        val hasBlePerms = BlePermissions.hasAllBlePermissions(this)
+        val pillState = ReleaseWording.radarStatusState(running, hasBlePerms)
+        bleStatusPill.text = ReleaseWording.radarStatusText(running, hasBlePerms)
+        if (pillState == ReleaseWording.RadarPillState.ACTIVE) {
             bleStatusPill.setTextColor(green)
             bleStatusPill.background = rounded(withAlpha(green, 0.16f), 20)
         } else {
-            bleStatusPill.text = ReleaseWording.BLE_PAUSED
             bleStatusPill.setTextColor(orange)
             bleStatusPill.background = rounded(withAlpha(orange, 0.16f), 20)
         }
@@ -1688,11 +1706,12 @@ class MainActivity : Activity(), LinkUpUiListener {
             setPadding(0, dp(2), 0, dp(8))
         }
         bleStatusPill = TextView(this@MainActivity).apply {
-            text = ReleaseWording.BLE_ACTIVE
-            setTextColor(green)
+            val initialPerms = BlePermissions.hasAllBlePermissions(this@MainActivity)
+            text = ReleaseWording.radarStatusText(isTransportRunning = false, hasBlePermissions = initialPerms)
+            setTextColor(orange)
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            background = rounded(withAlpha(green, 0.16f), 20)
+            background = rounded(withAlpha(orange, 0.16f), 20)
             setPadding(dp(11), dp(6), dp(11), dp(6))
             isClickable = true
             isFocusable = true
@@ -3370,6 +3389,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         private const val REQ_NOTIF_PERM = 103
         private const val NOTIF_PREFS_NAME = "linkup_notification_prefs"
         private const val KEY_NOTIF_PROMPTED_ONCE = "notif_prompted_once"
+        private const val KEY_BLE_PROMPTED_ONCE = "ble_prompted_once"
         const val EXTRA_OPEN_ANNOUNCEMENTS = "org.linkup.app.OPEN_ANNOUNCEMENTS"
         const val EXTRA_OPEN_CONVERSATION_PEER_HEX = "org.linkup.app.EXTRA_OPEN_CONVERSATION_PEER_HEX"
         const val EXTRA_OPEN_CONVERSATION_NAME = "org.linkup.app.EXTRA_OPEN_CONVERSATION_NAME"
