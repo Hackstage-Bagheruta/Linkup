@@ -1,0 +1,60 @@
+# Release terminology and debug-only inventory (task 30f6662a)
+
+Step 1 of the release-UX task: one shared word list for iOS and Android, written **before** any UI
+change, so both apps use the same attendee language. Implementation follows after REDESIGN-2 and the
+Android integration batch merge (same UI files).
+
+Rules:
+1. Release builds say what the person experiences, not how it works. No protocol names, key types,
+   hex IDs, radio units or algorithm names on release screens.
+2. Every string below is changed identically on iOS and Android (English UI; keep copy short).
+3. Developer tools move to a **Developer** area compiled only into debug builds
+   (iOS `#if DEBUG`; Android `src/debug/` source set or `if (BuildConfig.DEBUG)` around the
+   entry point **and** the screen code, so release has no route to it).
+
+## 1. Terminology changes (release-facing)
+
+| Current (where) | Release wording | Notes |
+|---|---|---|
+| "Nearby Peers (N)" (radar list) | "Friends nearby (N)" / "Phones nearby (N)" | Friends vs. other LinkUp phones are listed separately; never "peer". |
+| "-67 dBm" (radar rows, both) | "Very close" / "Close" / "Nearby" / "Far" (+ "~3 m" approx.) | Map from the existing smoothed RSSI distance buckets. Raw dBm → Developer only. |
+| "Direct BLE · a1b2c3d4" (chat header) | "Connected directly" | Hex short id → Developer only. |
+| "✈ Airplane-Mode BLE Active" (header chip) | "Works offline · Bluetooth on" | Keep the airplane glyph; "BLE" → "Bluetooth". |
+| "⚠ BLE Paused · Tap to Start" | "⚠ Bluetooth paused · Tap to turn on" | |
+| "◷ Queued for BLE relay (max 2 hops)" (outgoing bubble) | "Sending…" | Replaced by the MSG-STATUS states (489508d2): Sending… / Sent / Delivered / Not delivered. |
+| "Hop Trace & delivery receipt enabled" | "You'll see when your message is delivered" | |
+| "✓ Delivered · A→B→C" | "✓ Delivered" (+ "via 2 phones" secondary) | Hop list with ids → Developer only. |
+| "Scan a friend's LinkUp QR code offline to start messaging over BLE relay." | "Scan a friend's LinkUp code to start chatting – no signal needed." | |
+| "Forget this device in Settings → Bluetooth if messages stay queued." | "Messages stuck on Sending? Open Settings → Bluetooth, forget this phone, then try again." | Keep (user-actionable), plain words. |
+| "✓ Ed25519 Verified" (alerts) | "✓ Official" | Signature check unchanged; only the label. |
+| "Ed25519-signed organizer alerts will appear here and relay up to 2 hops." | "Official festival announcements will appear here, even without signal." | |
+| "Ed25519-verified organizer alerts" | "Official announcements" | |
+| "Organizer Ed25519 seed (64 hex chars)" | "Organizer key" (masked) | Organizer compose stays key-gated; field label only. |
+| "Signed alert queued (Ed25519 Key #1)." | "Announcement sent." | Key number → Developer only. |
+| "Signed stage update queued for X." | "Stage update sent for X." | |
+| "~N HLL" / "Passive HLL: ~N" (stage cards) | "~N people around" | Algorithm name → Developer only. |
+| "Nm queue" | "~N min wait" | |
+| "Logs" toolbar button (Radar, both) | removed in release | Moves into Developer. |
+
+Intentionally kept technical (user safety): the Bluetooth permission explanation and the
+Settings → Bluetooth recovery hint, because the person must find the system setting by that name.
+
+## 2. Debug-only inventory (move to Developer, absent in release)
+
+| Item | iOS | Android |
+|---|---|---|
+| Event Log / "Gate 2 Event Log (LOG-v1)" | `RadarView.swift` Logs button + sheet | `MainActivity.kt` "Logs" chip + `logsSheetView` |
+| Reset Passive HLL Counter | Logs/Pair & Keys sheet | `MainActivity.kt` (~L1960) |
+| Obstacle filter (peer user_id hex input) | — | `MainActivity.kt` (~L1971) |
+| Raw RSSI / dBm, hex user ids, hop traces with ids | Radar rows, chat header | Radar rows, chat header |
+| Demo test key helper ("Demo test Key #1") | `OrganizerComposeSheet` | organizer compose |
+| Test injectors / fixture loaders / crowd-level injector | where present | where present |
+
+Stays in release: pairing (My QR / Scan), conversations, radar, stages & announcements, username,
+Bluetooth / notification / camera / location permission prompts and their Settings shortcuts,
+organizer compose (key-gated).
+
+## 3. Acceptance reminder
+Debug + release variants build on both platforms; screenshots of main screens in release show none
+of section 2; a grep of the release binary/APK strings for "HLL", "dBm", "Ed25519", "LOG-v1" finds
+nothing user-visible.
