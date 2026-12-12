@@ -1,0 +1,13 @@
+name: LinkUp
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  LinkUp:
+    type: application
+    platform: iOS
+    sources: [LinkUp]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.linkup.app
+        GENERATE_INFOPLIST_FILE: YES
