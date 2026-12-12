@@ -121,7 +121,9 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var useLegacyV1Qr: Boolean = false
     private var activeSasDialog: AlertDialog? = null
     /** RADAR-3 §3: the one-time "share your position" prompt is showing. */
-    private var locationPromptShowing = false    private var activeSasDialogKey: String? = null
+    private var locationPromptShowing = false
+    /** Runs after the user grants location for RADAR-3 (toggle/prompt "Share"). */
+    private var pendingShareAfterLocationPermission = false    private var activeSasDialogKey: String? = null
     private var bannerMessage: String? = null
     private var bannerIsError: Boolean = false
 
@@ -866,6 +868,21 @@ class MainActivity : Activity(), LinkUpUiListener {
             grantResults[0] == PackageManager.PERMISSION_GRANTED
         ) {
             festivalMapView?.onLocationPermissionGranted()
+        } else if (requestCode == REQ_RADAR_LOCATION) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (pendingShareAfterLocationPermission) {
+                pendingShareAfterLocationPermission = false
+                if (granted) {
+                    bleService?.setLocationSharingEnabled(true)
+                } else {
+                    Toast.makeText(
+                        this,
+                        "Location permission is needed to show friends their distance on the radar",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
         }
         renderState()
     }
@@ -1442,6 +1459,25 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
     }
 
+    /** RADAR-3 §3.1: FINE_LOCATION is needed for proximity LOC; never requests "Always". */
+    private fun enableLocationSharingWithPermission() {
+        val hasFine = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasFine) {
+            bleService?.setLocationSharingEnabled(true)
+            renderState()
+            return
+        }
+        pendingShareAfterLocationPermission = true
+        requestPermissions(
+            arrayOf(
+                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+            ),
+            REQ_RADAR_LOCATION,
+        )
+    }
+
     /** RADAR-3 §3: one-time consent prompt the first time the radar opens with sharing OFF. */
     private fun maybeShowLocationSharingPrompt(svc: LinkUpBleService, pairedLive: List<PeerSnapshot>) {
         if (activeTab != 0 || !activityStarted || locationPromptShowing) return
@@ -1459,9 +1495,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             .setCancelable(false)
             .setPositiveButton("Share") { _, _ ->
                 locationPromptShowing = false
-                svc.setLocationSharingEnabled(true)
                 svc.markLocationSharingPromptShown()
-                renderState()
+                enableLocationSharingWithPermission()
             }
             .setNegativeButton("Not now") { _, _ ->
                 locationPromptShowing = false
@@ -3835,9 +3870,13 @@ class MainActivity : Activity(), LinkUpUiListener {
         ) {
             val s = bleService ?: return@pillButton
             val next = !s.isLocationSharingEnabled()
-            s.setLocationSharingEnabled(next)
+            if (next) {
+                enableLocationSharingWithPermission()
+            } else {
+                s.setLocationSharingEnabled(false)
+                renderState()
+            }
             sharePositionBtn.text = if (next) "Share My Position: ON" else "Share My Position: OFF"
-            renderState()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -4222,6 +4261,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         private const val REQ_BLE_PERMS = 101
         private const val REQ_QR_SCAN = 102
         private const val REQ_NOTIF_PERM = 103
+        private const val REQ_RADAR_LOCATION = 104
         private const val NOTIF_PREFS_NAME = "linkup_notification_prefs"
         private const val KEY_NOTIF_PROMPTED_ONCE = "notif_prompted_once"
         private const val KEY_BLE_PROMPTED_ONCE = "ble_prompted_once"
