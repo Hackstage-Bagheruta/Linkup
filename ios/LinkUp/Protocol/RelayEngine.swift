@@ -271,6 +271,19 @@ public final class RelayEngine {
                 eventLogger?.logDrop(reason: reason.rawValue, frame: frame, peerId: peerId)
                 return .drop(reason)
             }
+        } else if frame.type == .bcast, frame.broadcastPayload?.kind == .heatmap {
+            // HEAT-0 §5.5: key_id 1..8, src_id binding, payload layout and signature in one pass (HeatmapCodec).
+            // future_timestamp / expired are applied by the heatmap store, not here (SPEC §6.1 unchanged).
+            let keyId = frame.broadcastPayload?.keyId ?? 0
+            switch HeatmapCodec.decode(frame: frame, keyStore: keyStore) {
+            case .success:
+                eventLogger?.logBcastVerify(frame: frame, ok: true, keyId: keyId, peerId: peerId)
+            case let .failure(error):
+                let reason = HeatmapCodec.dropReason(for: error)
+                eventLogger?.logBcastVerify(frame: frame, ok: false, keyId: keyId, peerId: peerId)
+                eventLogger?.logDrop(reason: reason.rawValue, frame: frame, peerId: peerId)
+                return .drop(reason)
+            }
         } else if frame.type == .bcast {
             let keyId = frame.broadcastPayload?.keyId ?? 0
             switch keyStore.verify(frame: frame) {

@@ -280,7 +280,7 @@ final class IssueReportTests: XCTestCase {
             ("report_key_id_1", .broadcastKind),
             ("report_src_id_altered", .organizerSource),
             ("report_src_id_all_00", .source),
-            ("report_unknown_kind_6", .broadcastKind),
+            ("report_unknown_kind_7", .broadcastKind),
             ("report_payload_version_2", .payloadLen),
             ("report_category_10", .payloadLen),
             ("report_outside_bbox", .payloadLen),
