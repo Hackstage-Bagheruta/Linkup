@@ -1,0 +1,67 @@
+{
+  "venues_v": 1,
+  "default_venue_id": "nibiru",
+  "venues": [
+    {
+      "id": "nibiru",
+      "name": "Nibiru",
+      "display_name": "NIBIRU (Costinesti-Tuzla, Constanta)",
+      "geojson": "nibiru.geojson",
+      "center": [
+        28.642998,
+        43.964269
+      ],
+      "default_zoom": 16.5,
+      "bearing_deg": 0,
+      "bbox": [
+        28.616575,
+        43.951519,
+        28.65606,
+        43.976042
+      ],
+      "selection_bbox": [
+        28.61,
+        43.945,
+        28.665,
+        43.985
+      ],
+      "stages": [
+        "Garden Stage",
+        "Main Stage"
+      ],
+      "has_heatmap": true,
+      "heat_zones": "heat_zones.json",
+      "is_placeholder_location": false
+    },
+    {
+      "id": "halo",
+      "name": "Sala Halo",
+      "display_name": "Sala Halo",
+      "geojson": "halo.geojson",
+      "center": [
+        26.1025,
+        44.4268
+      ],
+      "default_zoom": 19.0,
+      "bearing_deg": 0,
+      "bbox": [
+        26.102123,
+        44.42662,
+        26.102877,
+        44.42698
+      ],
+      "selection_bbox": [
+        26.095844,
+        44.42212,
+        26.109156,
+        44.43148
+      ],
+      "stages": [
+        "Main Stage"
+      ],
+      "has_heatmap": false,
+      "heat_zones": null,
+      "is_placeholder_location": true
+    }
+  ]
+}
