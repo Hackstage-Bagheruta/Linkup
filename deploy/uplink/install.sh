@@ -3,7 +3,9 @@
 #
 # Installs, idempotently, on the ORIGIN host:
 #   /opt/linkup-uplink/                     the Node server + its data files (read-only at runtime)
-#   /opt/linkup-uplink/site/                the static organizer desk served at /
+#   /opt/linkup-uplink/site/                the static organizer desk served at / (flat assets
+#                                           AND organizer-web/, because index.html links them
+#                                           relatively)
 #   /etc/systemd/system/linkup-uplink.service
 #   /etc/nginx/sites-available/linkup-uplink.conf (+ sites-enabled symlink)
 #   /etc/nginx/cloudflare-ips.conf          (only if absent: Cloudflare edge ranges)
@@ -15,6 +17,8 @@
 #   sudo deploy/uplink/install.sh              # install / update in place
 #   sudo deploy/uplink/install.sh --dry-run    # print every action, change nothing, need no root
 #        deploy/uplink/install.sh --preflight  # check prerequisites only, print PASS/FAIL
+#        deploy/uplink/install.sh --stage-only # build the tree under LINKUP_UPLINK_PREFIX only:
+#                                             # no systemd, no nginx, no root (test/staging)
 #
 # See deploy/uplink/RUNBOOK.md. Nothing in this script talks to the network.
 set -euo pipefail
@@ -24,6 +28,7 @@ PREFIX="${LINKUP_UPLINK_PREFIX:-/opt/linkup-uplink}"
 SERVICE_USER="${LINKUP_UPLINK_USER:-linkup-uplink}"
 ENV_FILE="${LINKUP_UPLINK_ENV:-/etc/linkup-uplink/uplink.env}"
 DOMAIN="${LINKUP_UPLINK_DOMAIN:-linkup.zuik.us.to}"
+SITE_DIR="${LINKUP_UPLINK_SITE_DIR:-${PREFIX}/site}"
 UNIT_SRC="${SRC_DIR}/deploy/uplink/linkup-uplink.service"
 VHOST_SRC="${SRC_DIR}/deploy/uplink/linkup-uplink.conf"
 CF_SRC="${SRC_DIR}/deploy/uplink/cloudflare-ips.conf"
@@ -38,9 +43,10 @@ MODE=install
 case "${1:-}" in
   --dry-run) MODE=dry-run ;;
   --preflight) MODE=preflight ;;
+  --stage-only) MODE=stage-only ;;
   -h|--help) sed -n '2,22p' "${BASH_SOURCE[0]}"; exit 0 ;;
   "") ;;
-  *) echo "unknown argument: $1 (use --dry-run, --preflight or --help)" >&2; exit 2 ;;
+  *) echo "unknown argument: $1 (use --dry-run, --preflight, --stage-only or --help)" >&2; exit 2 ;;
 esac
 
 say() { printf '\n== %s\n' "$*"; }
@@ -57,8 +63,15 @@ run() {
   "$@"
 }
 
+# Root ownership matters for the real install; a non-root --stage-only run cannot chown.
+if [ "$MODE" = stage-only ] && [ "$(id -u)" -ne 0 ]; then
+  INSTALL_OWN=()
+else
+  INSTALL_OWN=(-o root -g root)
+fi
+
 require_root() {
-  if [ "$MODE" = dry-run ] || [ "$MODE" = preflight ]; then
+  if [ "$MODE" = dry-run ] || [ "$MODE" = preflight ] || [ "$MODE" = stage-only ]; then
     return 0
   fi
   [ "$(id -u)" -eq 0 ] || die "must run as root: sudo deploy/uplink/install.sh"
@@ -155,6 +168,32 @@ else
   warn "no Cloudflare origin certificate in ${TLS_DIR} (origin.crt / origin.key); nginx will not reload"
 fi
 
+# Who holds :80/:443 today? On the live origin this is the old static mock (a `python3 -m
+# http.server` serves linkup.zuik.us.to today: GET /health answers 404 "*File not found.*").
+# nginx cannot bind a port that is already taken, so surface it before the reload fails.
+port_owner() { # port -> "pid process" (empty when free or undetectable)
+  if command -v ss >/dev/null 2>&1; then
+    ss -ltnpH "sport = :$1" 2>/dev/null | sed -n 's/.*users:((\"\([^\"]*\)\",pid=\([0-9]*\).*/\2 \1/p' | head -n1
+  elif command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | sed -n '2s/^\([^ ]*\) *\([0-9]*\).*/\2 \1/p' | head -n1
+  fi
+}
+for want_port in 80 443; do
+  holder="$(port_owner "$want_port")"
+  if [ -z "$holder" ]; then
+    ok "port ${want_port} is free for nginx"
+  else
+    holder_pid="${holder%% *}"
+    holder_name="${holder#* }"
+    case "$holder_name" in
+      nginx*)
+        ok "port ${want_port} already served by ${holder_name} (pid ${holder_pid}) - nginx, reload is enough" ;;
+      *)
+        warn "port ${want_port} is held by ${holder_name} (pid ${holder_pid}), NOT nginx: nginx cannot bind it. Stop that process first (it is the old static mock, e.g. 'python3 -m http.server'), or move nginx to another port. See RUNBOOK.md section 4.0." ;;
+    esac
+  fi
+done
+
 if [ "$MODE" = preflight ]; then
   say "preflight complete (nothing was changed)"
   exit 0
@@ -164,7 +203,9 @@ require_root
 
 # ---------------------------------------------------------------------------
 say "service account (${SERVICE_USER})"
-if id -u "$SERVICE_USER" >/dev/null 2>&1; then
+if [ "$MODE" = stage-only ]; then
+  printf '   skipped (stage-only): the real install creates the system user %s\n' "$SERVICE_USER"
+elif id -u "$SERVICE_USER" >/dev/null 2>&1; then
   ok "user exists"
 else
   NOLOGIN="$(command -v nologin || echo /usr/sbin/nologin)"
@@ -174,25 +215,35 @@ fi
 
 # ---------------------------------------------------------------------------
 say "install tree (${PREFIX})"
-run install -d -o root -g root -m 755 \
+run install -d "${INSTALL_OWN[@]}" -m 755 \
   "${PREFIX}" "${PREFIX}/server/heatmap" "${PREFIX}/core/heatmap" \
   "${PREFIX}/fixtures/map" "${PREFIX}/ios/LinkUp/Resources" \
-  "${PREFIX}/site" "${PREFIX}/site/organizer-web" "${PREFIX}/site/fixtures/map"
-run install -o root -g root -m 644 "${SRC_DIR}/server/heatmap/server.mjs" "${PREFIX}/server/heatmap/server.mjs"
-run install -o root -g root -m 644 "${SRC_DIR}/server/heatmap/README.md" "${PREFIX}/server/heatmap/README.md"
-run install -o root -g root -m 644 "${SRC_DIR}/core/heatmap/heatmap.mjs" "${PREFIX}/core/heatmap/heatmap.mjs"
-run install -o root -g root -m 644 "${SRC_DIR}/fixtures/map/heat_zones.json" "${PREFIX}/fixtures/map/heat_zones.json"
-run install -o root -g root -m 644 "${SRC_DIR}/fixtures/map/nibiru.geojson" "${PREFIX}/fixtures/map/nibiru.geojson"
-run install -o root -g root -m 644 "${SRC_DIR}/deploy/uplink/RUNBOOK.md" "${PREFIX}/RUNBOOK.md"
+  "${SITE_DIR}" "${SITE_DIR}/organizer-web" "${SITE_DIR}/fixtures/map"
+run install "${INSTALL_OWN[@]}" -m 644 "${SRC_DIR}/server/heatmap/server.mjs" "${PREFIX}/server/heatmap/server.mjs"
+run install "${INSTALL_OWN[@]}" -m 644 "${SRC_DIR}/server/heatmap/README.md" "${PREFIX}/server/heatmap/README.md"
+run install "${INSTALL_OWN[@]}" -m 644 "${SRC_DIR}/core/heatmap/heatmap.mjs" "${PREFIX}/core/heatmap/heatmap.mjs"
+run install "${INSTALL_OWN[@]}" -m 644 "${SRC_DIR}/fixtures/map/heat_zones.json" "${PREFIX}/fixtures/map/heat_zones.json"
+run install "${INSTALL_OWN[@]}" -m 644 "${SRC_DIR}/fixtures/map/nibiru.geojson" "${PREFIX}/fixtures/map/nibiru.geojson"
+run install "${INSTALL_OWN[@]}" -m 644 "${SRC_DIR}/deploy/uplink/RUNBOOK.md" "${PREFIX}/RUNBOOK.md"
 ok "server, core, fixtures and runbook copied"
 
-say "static organizer desk (${PREFIX}/site)"
-for asset in index.html styles.css app.js domain.js mock-service.js README.md; do
-  [ -f "${SRC_DIR}/organizer-web/${asset}" ] \
-    && run install -o root -g root -m 644 "${SRC_DIR}/organizer-web/${asset}" "${PREFIX}/site/organizer-web/${asset}"
+say "static organizer desk (${SITE_DIR})"
+# organizer-web/index.html references styles.css and app.js RELATIVELY and app.js imports
+# ./domain.js + ./mock-service.js, so when index.html is the document of "/" the browser asks for
+# /styles.css, /app.js, /domain.js, /mock-service.js. Those files are therefore staged flat at the
+# site root as well as under /organizer-web/ (the vhost whitelists exactly those flat names).
+for asset in index.html styles.css app.js domain.js mock-service.js; do
+  if [ -f "${SRC_DIR}/organizer-web/${asset}" ]; then
+    run install "${INSTALL_OWN[@]}" -m 644 "${SRC_DIR}/organizer-web/${asset}" "${SITE_DIR}/${asset}"
+    run install "${INSTALL_OWN[@]}" -m 644 "${SRC_DIR}/organizer-web/${asset}" "${SITE_DIR}/organizer-web/${asset}"
+  else
+    warn "organizer-web/${asset} is missing from the source tree"
+  fi
 done
-run install -o root -g root -m 644 "${SRC_DIR}/fixtures/map/nibiru.geojson" "${PREFIX}/site/fixtures/map/nibiru.geojson"
-ok "desk assets copied (no writes at runtime: nginx serves them read-only)"
+[ -f "${SRC_DIR}/organizer-web/README.md" ] \
+  && run install "${INSTALL_OWN[@]}" -m 644 "${SRC_DIR}/organizer-web/README.md" "${SITE_DIR}/organizer-web/README.md"
+run install "${INSTALL_OWN[@]}" -m 644 "${SRC_DIR}/fixtures/map/nibiru.geojson" "${SITE_DIR}/fixtures/map/nibiru.geojson"
+ok "desk assets staged flat at ${SITE_DIR}/ and under ${SITE_DIR}/organizer-web/ (read-only at runtime)"
 
 # ---------------------------------------------------------------------------
 say "org-key trust table (${PREFIX}/ios/LinkUp/Resources/org_keys.json)"
@@ -208,7 +259,7 @@ else
     printf '%s' "$PUBKEY" | grep -qE '^[0-9a-f]{64}$' || die "could not derive the public key from the seed"
     TMP_TABLE="$(mktemp)"
     printf '[{"key_id":%s,"pk":"%s","label":"%s"}]\n' "$KEY_ID" "$PUBKEY" "$DOMAIN" > "$TMP_TABLE"
-    install -o root -g root -m 644 "$TMP_TABLE" "${PREFIX}/ios/LinkUp/Resources/org_keys.json"
+    install "${INSTALL_OWN[@]}" -m 644 "$TMP_TABLE" "${PREFIX}/ios/LinkUp/Resources/org_keys.json"
     rm -f "$TMP_TABLE"
     ok "trust table holds key_id=${KEY_ID} pk=${PUBKEY}"
     printf '   ==> give this public key to the app builds (organizer key import, key_id %s)\n' "$KEY_ID"
@@ -216,6 +267,17 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+if [ "$MODE" = stage-only ]; then
+  say "stage-only complete (${PREFIX})"
+  cat <<EOF
+   tree    : ${PREFIX}
+   site    : ${SITE_DIR} (flat desk assets + organizer-web/ + fixtures/map/nibiru.geojson)
+   note    : no systemd unit, no nginx vhost, no root-owned path was touched
+   next    : sudo LINKUP_UPLINK_PREFIX=${PREFIX} deploy/uplink/install.sh   (real install)
+EOF
+  exit 0
+fi
+
 say "systemd unit (${UNIT_DST})"
 run install -o root -g root -m 644 "${UNIT_SRC}" "${UNIT_DST}"
 if command -v systemctl >/dev/null 2>&1; then
@@ -248,7 +310,8 @@ if command -v nginx >/dev/null 2>&1; then
   fi
 
   VHOST_TMP="$(mktemp)"
-  sed "s/server_name linkup\.zuik\.us\.to;/server_name ${DOMAIN};/" "${VHOST_SRC}" > "$VHOST_TMP"
+  sed -e "s/server_name linkup\.zuik\.us\.to;/server_name ${DOMAIN};/" \
+      -e "s#root __SITE_ROOT__;#root ${SITE_DIR};#" "${VHOST_SRC}" > "$VHOST_TMP"
   # `http2 on;` exists from nginx 1.25.1 only; older builds (Debian 12 ships 1.22) need the
   # deprecated-but-valid `listen ... ssl http2` form instead of a fatal unknown directive.
   NGINX_VERSION="$(nginx -v 2>&1 | sed -n 's#^nginx version: nginx/##p')"

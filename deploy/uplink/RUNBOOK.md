@@ -27,6 +27,18 @@ What *was* done here, and what remains:
 | DNS `linkup.zuik.us.to` A/AAAA + Cloudflare proxied + Full (strict) + origin cert | **operator** in Cloudflare | assumed / verify |
 | `https://linkup.zuik.us.to/health` returns `200` | **operator**, verified from the public internet | TODO |
 
+### 0.1 Measured live state (2026-12-12 23:30 UTC, from the public internet)
+
+| probe | result today | meaning |
+|---|---|---|
+| `GET https://linkup.zuik.us.to/health` | **404** `text/html` — "Error response / Error code: 404 / Message: File not found." | the API is not served yet; the 404 page is Python's `http.server` template |
+| `GET https://linkup.zuik.us.to/` | 200 `text/html`, 6389 B, `<title>LinkUp · Organizer desk</title>` | the desk is already live, from a **flattened** tree (`index.html`, `styles.css`, `app.js` at the site root; `/organizer-web/` answers 404) |
+| `GET /fixtures/map/nibiru.geojson` | 200 `application/geo+json`, 54584 B | the desk's map fixture is live at the root-relative path |
+| `GET /heatmap`, `/loc/<32 hex>`, `/organizer`, `/nope` | 404 (`http.server` page) | nothing else is served today |
+
+So the origin currently runs **a different, older static server** (its 404 body is `python3 -m http.server`'s),
+not nginx. That is why the install (§4) starts by taking ports 80/443 from it — see §4.0.
+
 Everything from §4 on is copy-paste for the operator on the Proxmox host (root).
 
 ## 1. Topology
@@ -72,7 +84,8 @@ phone ──HTTPS──▶ Cloudflare edge ──HTTPS (Full strict, Origin CA c
 ├── ios/LinkUp/Resources/org_keys.json    # derived public key only (key_id 1..8), never a seed
 ├── server/heatmap/server.mjs             # the service (HEAT + NET-LOC)
 ├── server/heatmap/README.md
-├── site/organizer-web/{index.html,styles.css,app.js,domain.js,mock-service.js}
+├── site/{index.html,styles.css,app.js,domain.js,mock-service.js}   # desk, served at /
+├── site/organizer-web/{…same files…}                               # deep-link copy of the desk
 ├── site/fixtures/map/nibiru.geojson
 └── RUNBOOK.md                            # this file
 /etc/linkup-uplink/uplink.env             # root:root 0600 – seed + organizer token (NEVER in git)
@@ -87,6 +100,30 @@ bounding set, `SystemCallFilter=@system-service`, `MemoryDenyWriteExecute=yes`, 
 `TasksMax=64`, and reads its secrets from the root-only `EnvironmentFile`.
 
 ## 4. Operator sequence on the Proxmox host (copy-paste)
+
+### 4.0 Stop the server that answers on 80/443 today
+
+The live origin is still serving the desk from an old static server (see §0.1). nginx cannot bind a
+port that is already taken, so identify and stop it first — otherwise `systemctl reload nginx` fails
+with `bind() to 0.0.0.0:443 failed (99: Cannot assign requested address)` /
+`(98: Address already in use)`.
+
+```bash
+# who holds :80 and :443 right now?
+ss -ltnp | grep -E ':(80|443)\b'
+systemctl list-units --type=service --state=running | grep -Ei 'nginx|http|caddy|python'
+
+# typical old deployment: a bare python http.server behind Cloudflare
+systemctl stop <the-old-unit> && systemctl disable <the-old-unit>
+# or, if it was started by hand:
+kill "$(ss -ltnpH 'sport = :80' | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -n1)"
+
+# confirm the ports are free before installing
+ss -ltnp | grep -E ':(80|443)\b' || echo "80/443 free"
+```
+
+`install.sh` also reports this for you: its prerequisites step prints `port 80 is free for nginx` or a
+warning naming the process that owns the port.
 
 ### 4.1 Get the code onto the origin
 
@@ -141,6 +178,12 @@ cd /root/linkup-src
 ./deploy/uplink/install.sh --preflight      # read-only prerequisite check, prints PASS/FAIL
 ./deploy/uplink/install.sh                  # installs/updates the tree, unit and vhost
 ```
+
+Useful variants: `--preflight` (read-only checks), `--dry-run` (print the plan), and
+`--stage-only` (build the `/opt/linkup-uplink` tree only — no systemd, no nginx, no root; handy for
+staging or for testing the vhost elsewhere). Set `LINKUP_UPLINK_SITE_DIR` if the static desk must stay
+in a tree that already exists on the origin, and `LINKUP_UPLINK_PREFIX` / `LINKUP_UPLINK_DOMAIN` to
+move the install root or the vhost name; `install.sh` substitutes the site root into the vhost for you.
 
 The installer refuses to continue when:
 
@@ -205,6 +248,23 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://linkup.zuik.us.to/nope        
 
 `cf-ray:` in the response headers proves the request really went through Cloudflare.
 
+### 4.6 Contract deltas this build brings (docs/ops/UPLINK-API.md v1.1)
+
+The frozen contract v1.1 (`docs/ops/UPLINK-API.md`, br `docs/uplink-contract-v1`) absorbed the
+hardened server. Against the older v0 draft, four things behave differently — none of them changes a
+success path:
+
+| behaviour | v1.1 (this build) |
+|---|---|
+| body over the cap (4 KiB `/crowd` + `/organizer`, 2 KiB `/loc`) | `413 { "error": "body_too_large" }` — a normal JSON response, **not** a dropped/closed socket |
+| wrong method on a known path | `405 { "error": "method_not_allowed" }` **with an `Allow` header** (`/health`,`/heatmap` → `GET, OPTIONS`; `/crowd`,`/organizer` → `POST, OPTIONS`; `/loc/{mailbox}` → `GET, PUT, OPTIONS`) |
+| `GET /health` | adds `"service": "linkup-uplink"` to the documented fields |
+| client IP | `HEAT_TRUSTED_PROXIES` (default `127.0.0.1,::1`; an empty value trusts no hop and ignores `CF-Connecting-IP` entirely; `*` is accepted but logs a warning). The vhost's `proxy_set_header CF-Connecting-IP $remote_addr;` and the unit's loopback-only listener are what keep this consistent: the header a phone sends is never forwarded |
+
+CORS preflight (`OPTIONS` → `204` with `access-control-allow-methods: GET,POST,PUT,OPTIONS`) and the
+`405` + `Allow` answers are produced by the Node server, so the vhost must not short-circuit them
+(no `limit_except`/`deny` on the API locations — see the comment in `linkup-uplink.conf`).
+
 ## 5. Organizer overrides (`POST /organizer`) — not public by design
 
 The vhost answers `404` for `/organizer`; the token never crosses Cloudflare. Use an SSH tunnel:
@@ -248,17 +308,34 @@ valid Ed25519 `POST /crowd` 204, tampered signature 400 `bad_signature`, `/organ
 5 KiB body 413, `/organizer` with the token 204 and the level visible in the next signed frame, and the
 `/loc` 120-per-minute limit keyed by the Cloudflare client IP (121st request 429, other client IP 204).
 
-Also verified here, without root/nginx on the workstation:
+Also verified here, without root on the workstation:
 
 - `bash -n deploy/uplink/install.sh` clean, and the installer's refusal paths exercised for real: no
   env file, example placeholders, mode 0644, organizer token < 32 chars, uppercase seed — each exits
   non-zero with the reason (`--preflight` for the read-only checks, `--dry-run` to print the plan).
 - the nginx vhost parses with `crossplane` (nginx config parser) after being wrapped in `events {}` /
-  `http {}` the way `sites-enabled` is included: `status ok`, 0 errors, 2 server blocks, 7 locations.
+  `http {}` the way `sites-enabled` is included: `status ok`, 0 errors, 2 server blocks, 8 locations.
   This caught one real bug during development — an unquoted `{32}` in the `/loc` regex, which nginx
   would have read as a block start.
-- nginx itself is **not installed** on this workstation, so the authoritative `nginx -t` still has to
-  run on the origin (§4.4). The systemd unit was not started here (no root, no `linkup-uplink` user).
+- **the shipped vhost was executed by a real nginx**, not only parsed: nginx 1.28.0 built from source
+  in `$HOME/.cache` (no root, no docker) ran the vhost exactly as `install.sh` rewrites it, in front of
+  the real Node server — `nginx -t` clean and **24/24** checks green: `/` 200 with
+  `/styles.css`, `/app.js`, `/domain.js`, `/mock-service.js`, `/fixtures/map/nibiru.geojson` all 200;
+  `/health`, `/heatmap`, `PUT`/`GET /loc/<32 hex>` proxied (200/200/204/200); `DELETE /health` → 405
+  `Allow: GET, OPTIONS`; `GET /crowd` → 405; `DELETE /loc/<32 hex>` → 405; `OPTIONS` → 204 with
+  `access-control-allow-methods: GET,POST,PUT,OPTIONS`; `/organizer`, `/nope`,
+  `/fixtures/map/heat_zones.json`, `/deploy/uplink/linkup-uplink.env.example`, `/organizer-web/../../etc/passwd`
+  all 404; `http://…:8080/health` → 301 `https://…/health`. Only the TLS listener was degraded locally
+  (the local build has no SSL module), so the Cloudflare origin-certificate lines are validated on the
+  origin by `nginx -t` (§4.4).
+- that run found and fixed **three vhost bugs** that the static parse had missed:
+  (1) `location = /` served `organizer-web/index.html` as the document of `/`, but the HTML links
+  `styles.css` / `app.js` relatively, so a browser asked for `/styles.css` → 404 and the desk was dead;
+  the desk is now staged flat at the site root and those five names are whitelisted;
+  (2) `limit_except … deny all` on the API locations answered **403** for `OPTIONS`/`DELETE`, breaking
+  the frozen contract's CORS preflight (`OPTIONS` → 204) and its `405 + Allow` rule; removed, the Node
+  server answers both;
+  (3) nothing stopped the old static server, so nginx could not bind 80/443 (§4.0).
 
 To re-run the equivalent checks on the origin after installing, use §4.5 plus:
 
