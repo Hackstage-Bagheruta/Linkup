@@ -259,7 +259,19 @@ public final class RelayEngine {
         }
 
         // Step 4: BCAST verification BEFORE dedup insert (§6.1 step 4)
-        if frame.type == .bcast {
+        if frame.type == .bcast, let kind = frame.broadcastPayload?.kind, kind.isIssueReportKind {
+            // LOW-6 §2.3/§2.4: REPORT/VOTE are self-signed (key_id 0), RESOLVE uses the organizer table.
+            let keyId = frame.broadcastPayload?.keyId ?? 0
+            switch IssueReportCodec.decode(frame: frame, keyStore: keyStore) {
+            case .success:
+                eventLogger?.logBcastVerify(frame: frame, ok: true, keyId: keyId, peerId: peerId)
+            case let .failure(error):
+                let reason = IssueReportCodec.dropReason(for: error)
+                eventLogger?.logBcastVerify(frame: frame, ok: false, keyId: keyId, peerId: peerId)
+                eventLogger?.logDrop(reason: reason.rawValue, frame: frame, peerId: peerId)
+                return .drop(reason)
+            }
+        } else if frame.type == .bcast {
             let keyId = frame.broadcastPayload?.keyId ?? 0
             switch keyStore.verify(frame: frame) {
             case .valid:

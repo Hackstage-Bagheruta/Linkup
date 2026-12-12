@@ -61,6 +61,12 @@ function relayed(frameHex, relayIdHex) {
   return hex(out);
 }
 
+function setSrc(frameHex, byte) {
+  const f = Buffer.from(frameHex, 'hex');
+  f.fill(byte, 20, 28);
+  return hex(f);
+}
+
 function mutate(frameHex, offset, value) {
   const f = Buffer.from(frameHex, 'hex');
   f[offset] = value;
@@ -94,6 +100,9 @@ const decodeErrors = [
   ['report_payload_byte_flipped', mutate(reportFrame, 42, Buffer.from(reportFrame, 'hex')[42] ^ 0x01), 'signature'],
   ['report_key_id_1', mutate(reportFrame, 38, 0x01), 'key_id'],
   ['report_src_id_altered', mutate(reportFrame, 20, 0x00), 'src_id'],
+  ['report_src_id_all_00', setSrc(reportFrame, 0x00), 'src_id_reserved'],
+  ['report_src_id_all_ff', setSrc(reportFrame, 0xff), 'src_id_reserved'],
+  ['vote_src_id_all_ff', setSrc(voteYes, 0xff), 'src_id_reserved'],
   ['report_unknown_kind_6', mutate(reportFrame, 39, 0x06), 'unknown_kind'],
   ['report_payload_version_2', mutate(reportFrame, 40, 0x02), 'payload_version'],
   ['report_category_10', hex(buildRaw({ category: 10 })), 'category'],
@@ -203,6 +212,12 @@ const scenarios = [
     { frame: report('rl4', 8, T0 + 300), now: T0 + 300 },
     { frame: report('rl5', 8, T0 + 600), now: T0 + 600 },
   ], msgIdFor('rl4')),
+  scenario('rate_limit_symmetric_out_of_order', [
+    { frame: report('so1', 8, T0 + 300), now: T0 + 300 },
+    { frame: report('so2', 8, T0 + 200), now: T0 + 300 },
+    { frame: report('so3', 8, T0 + 100), now: T0 + 300 },
+    { frame: report('so4', 8, T0), now: T0 + 300 },
+  ], msgIdFor('so4')),
   scenario('duplicate_report_ignored', [
     { frame: reportFrame, now: T0 },
     { frame: relayed(reportFrame, 'b2b2b2b2b2b2b2b2'), now: T0 + 1 },
@@ -234,6 +249,7 @@ const rateLimit = [
   ['two_in_window', [T0 - 500, T0 - 100], T0, true],
   ['three_in_window', [T0 - 500, T0 - 300, T0 - 1], T0, false],
   ['oldest_left_window', [T0 - 600, T0 - 300, T0 - 1], T0, true],
+  ['symmetric_future_times_count', [T0 + 10, T0 + 20, T0 + 599], T0, false],
 ].map(([id, times, now, expected]) => {
   if (canSendReport(times, now) !== expected) throw new Error(`rate ${id}`);
   return { id, own_report_times: times, now, expected };

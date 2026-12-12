@@ -49,6 +49,8 @@ struct LinkUpApp: App {
                     .onAppear {
                         appState.start()
                     }
+                    // LOW-6: "Is this still valid?" within 50 m of a report, on any tab.
+                    .modifier(IssueReportPromptModifier())
                 }
             }
             .tint(LUColor.accent)

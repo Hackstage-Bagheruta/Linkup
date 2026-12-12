@@ -227,6 +227,30 @@
       }
     },
     {
+      "id": "report_src_id_all_00",
+      "frame": "010300000200bf01a55f0f3e164a6b1d91e007080000000000000000ffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+      "expected": {
+        "ok": false,
+        "reason": "src_id_reserved"
+      }
+    },
+    {
+      "id": "report_src_id_all_ff",
+      "frame": "010300000200bf01a55f0f3e164a6b1d91e00708ffffffffffffffffffffffffffffffff002c00030101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
+      "expected": {
+        "ok": false,
+        "reason": "src_id_reserved"
+      }
+    },
+    {
+      "id": "vote_src_id_all_ff",
+      "frame": "01030000020092e69036fb61cc6c6b1d921c06ccffffffffffffffffffffffffffffffff002c00040101bf01a55f0f3e164a3795413a77b9876817f5e361df6793d143349f35dcefa0438ea6eff9c630093fe8babaa9960b3391db5dc92f644dd5f84b2c7c166bcb308c0cdd7b4a04d25a793db52067bc7fc8ba5a85c254ef1ce4faa5b86da6d052b66c846a6d15b3f6050c",
+      "expected": {
+        "ok": false,
+        "reason": "src_id_reserved"
+      }
+    },
+    {
       "id": "report_unknown_kind_6",
       "frame": "010300000200bf01a55f0f3e164a6b1d91e00708976b1f341cbdd4ffffffffffffffffff002c00060101029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee129ba3284d13301f7a78833b99d590b417b68b18452475886b548b1e3aff8e7f40d740ffbfa81c381d4de2808e085bd9a99bf97e4badda9adb4da924e1b229280d",
       "expected": {
@@ -957,6 +981,44 @@
       ]
     },
     {
+      "id": "rate_limit_symmetric_out_of_order",
+      "report_id": "19bc2b9b5f991422",
+      "steps": [
+        {
+          "frame": "01030000020051f9460833fdbf526b1d930c1c20976b1f341cbdd4ffffffffffffffffff002c00030108029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee124bab25df50d0e47d17d2aa2f8885f0c9341705514b65db1d7d9602ed47fba3a79481e5d96bcd8d16f0aca0286382bdce365bf8ae1fb2799550c831b1675d250b",
+          "now": 1797100300,
+          "expected": {
+            "result": "accepted",
+            "state": null
+          }
+        },
+        {
+          "frame": "01030000020024dbc45730e5de0f6b1d92a81c20976b1f341cbdd4ffffffffffffffffff002c00030108029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee1267d3fec34db4a205c6bfdeca4e5281f3c1295e2cac19ff3b753b2c574396d5ed01804bbaba8f9107f651930944a80f58d7af8a878d8e5a9417840bdb8eddd50a",
+          "now": 1797100300,
+          "expected": {
+            "result": "accepted",
+            "state": null
+          }
+        },
+        {
+          "frame": "010300000200dc25bdd0cdc098aa6b1d92441c20976b1f341cbdd4ffffffffffffffffff002c00030108029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee126d16a4fad64829679bc24d44e0708276ec5c505e31cfe615c2e3bc748ab85f8b936d3c4e95f7e85d968774ba8d1b9478b9a46aa3ba79c5ebbbb71e01c1f5df0d",
+          "now": 1797100300,
+          "expected": {
+            "result": "accepted",
+            "state": null
+          }
+        },
+        {
+          "frame": "01030000020019bc2b9b5f9914226b1d91e01c20976b1f341cbdd4ffffffffffffffffff002c00030108029edd9a01b50eeabbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12193f7533b3b1d3380d755cc4009b6c8193763f5fe68331ee98d135191b3228d6cf0c644110263b428eb65614e718e7f56ad86a83d534b6bd879e993ae8087003",
+          "now": 1797100300,
+          "expected": {
+            "result": "rate_limited",
+            "state": null
+          }
+        }
+      ]
+    },
+    {
       "id": "duplicate_report_ignored",
       "report_id": "bf01a55f0f3e164a",
       "steps": [
@@ -1176,6 +1238,16 @@
       ],
       "now": 1797100000,
       "expected": true
+    },
+    {
+      "id": "symmetric_future_times_count",
+      "own_report_times": [
+        1797100010,
+        1797100020,
+        1797100599
+      ],
+      "now": 1797100000,
+      "expected": false
     }
   ],
   "server": {
