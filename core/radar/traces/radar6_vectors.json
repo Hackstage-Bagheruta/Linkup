@@ -1776,7 +1776,7 @@
   ],
   "find_cadence": [
     {
-      "id": "find_req_age_0",
+      "id": "find_req_age_0_radar_open",
       "input": {
         "now": 1000,
         "sharingEnabled": true,
@@ -1801,7 +1801,7 @@
       }
     },
     {
-      "id": "find_req_age_2",
+      "id": "find_req_age_2_radar_open",
       "input": {
         "now": 1000,
         "sharingEnabled": true,
@@ -1826,7 +1826,7 @@
       }
     },
     {
-      "id": "find_req_age_3",
+      "id": "find_req_age_3_radar_open",
       "input": {
         "now": 1000,
         "sharingEnabled": true,
@@ -1851,7 +1851,7 @@
       }
     },
     {
-      "id": "find_req_age_4",
+      "id": "find_req_age_4_radar_open",
       "input": {
         "now": 1000,
         "sharingEnabled": true,
@@ -1876,7 +1876,7 @@
       }
     },
     {
-      "id": "find_req_age_6",
+      "id": "find_req_age_6_radar_open",
       "input": {
         "now": 1000,
         "sharingEnabled": true,
@@ -1926,7 +1926,7 @@
       }
     },
     {
-      "id": "find_req_age_2_radar_closed",
+      "id": "find_req_age_2_radar_closed_rate_1s",
       "input": {
         "now": 1000,
         "sharingEnabled": true,
@@ -1949,7 +1949,7 @@
       }
     },
     {
-      "id": "find_req_age_2_radar_closed",
+      "id": "find_req_age_2_radar_closed_send_2s",
       "input": {
         "now": 1000,
         "sharingEnabled": true,

@@ -192,18 +192,18 @@ const sender = [
 
 // RADAR-6 §Find (no wire change): lastReqAt age 0/2/3/4/6 s → 2 s floor only while <= 3 s.
 const find_cadence = [
-  { reqAge: 0, radarOpen: true },
-  { reqAge: 2, radarOpen: true },
-  { reqAge: 3, radarOpen: true },
-  { reqAge: 4, radarOpen: true },
-  { reqAge: 6, radarOpen: true },
-  { reqAge: 2, radarOpen: false },
-  { reqAge: 2, radarOpen: false, lastTxAt: 999 }, // 1 s since last TX -> rate under the 2 s floor
-  { reqAge: 2, radarOpen: false, lastTxAt: 998 }, // 2 s since last TX -> sends
+  { id: 'find_req_age_0_radar_open', reqAge: 0, radarOpen: true },
+  { id: 'find_req_age_2_radar_open', reqAge: 2, radarOpen: true },
+  { id: 'find_req_age_3_radar_open', reqAge: 3, radarOpen: true },
+  { id: 'find_req_age_4_radar_open', reqAge: 4, radarOpen: true },
+  { id: 'find_req_age_6_radar_open', reqAge: 6, radarOpen: true },
+  { id: 'find_req_age_2_radar_closed', reqAge: 2, radarOpen: false },
+  { id: 'find_req_age_2_radar_closed_rate_1s', reqAge: 2, radarOpen: false, lastTxAt: 999 }, // rate under 2 s floor
+  { id: 'find_req_age_2_radar_closed_send_2s', reqAge: 2, radarOpen: false, lastTxAt: 998 }, // sends at exactly 2 s
 ].map((o) => {
   const input = { ...S, radarOpen: o.radarOpen, lastReqAt: 1000 - o.reqAge };
   if ('lastTxAt' in o) input.lastTxAt = o.lastTxAt;
-  return { id: `find_req_age_${o.reqAge}${o.radarOpen ? '' : '_radar_closed'}`, input, expected: senderDecision(input) };
+  return { id: o.id, input, expected: senderDecision(input) };
 });
 
 const stop = [
