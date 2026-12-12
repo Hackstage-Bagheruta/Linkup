@@ -23,8 +23,11 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import android.view.Gravity
@@ -114,6 +117,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private val secondary get() = LinkUpTheme.textSecondary
     private val accent get() = LinkUpTheme.accent
     private val green get() = LinkUpTheme.accent
+    private val violet get() = LinkUpTheme.violet
+    private val violetSoft get() = LinkUpTheme.violetSoft
     private val yellow get() = Color.parseColor("#FFD60A")
     private val orange get() = Color.parseColor("#FF9F0A")
     private val red get() = LinkUpTheme.alert
@@ -203,6 +208,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var mapLifecycleResumed = false
     private lateinit var stagesHllHeaderChip: TextView
     private lateinit var stageCardsContainer: LinearLayout
+    private lateinit var announcementsEntryCard: LinearLayout
+    private lateinit var announcementsIconView: TextView
     private lateinit var announcementsSubtitleView: TextView
     private lateinit var announcementsBadgeView: TextView
     private lateinit var announcementsPageView: LinearLayout
@@ -550,7 +557,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         page.addView(TextView(this).apply {
             text = "\u2726"
             textSize = 42f
-            setTextColor(accent)
+            setTextColor(violet)
             gravity = Gravity.CENTER_HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -788,13 +795,14 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         tabButtons.forEachIndexed { i, btn ->
             val selected = i == idx
+            val tabColor = LinkUpTheme.tabAccent(i)
             btn.isSelected = selected
             btn.background = if (selected) {
-                LinkUpTheme.pill(this, withAlpha(accent, 0.14f))
+                LinkUpTheme.pill(this, LinkUpTheme.tabPillFill(i))
             } else {
                 rounded(Color.TRANSPARENT, 22)
             }
-            val tint = if (selected) accent else secondary
+            val tint = if (selected) tabColor else secondary
             btn.setTextColor(tint)
             btn.compoundDrawables.filterNotNull().forEach { it.mutate().setTint(tint) }
         }
@@ -1175,7 +1183,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
 
         val ownName = svc.identityStore.getDisplayName()
-        meNameView.text = "Me: $ownName"
+        val meSpan = SpannableString("Me: $ownName").apply {
+            setSpan(ForegroundColorSpan(violet), 4, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        meNameView.text = meSpan
         val debugId = DeveloperTools.formatDebugOwnId(svc.ownUserId)
         if (debugId != null) {
             meIdView.text = debugId
@@ -1274,7 +1285,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 ).apply { bottomMargin = dp(8) }
             }
             val dot = View(this).apply {
-                background = rounded(if (p.isPaired) green else orange, 5)
+                background = rounded(if (p.isPaired) violet else secondary, 5)
                 layoutParams = LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(10) }
             }
             val leftCol = LinearLayout(this).apply {
@@ -1287,17 +1298,17 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             nameRow.addView(TextView(this).apply {
                 text = p.displayName
-                setTextColor(textColor)
+                setTextColor(if (p.isPaired) violet else textColor)
                 textSize = 15f
                 setTypeface(null, Typeface.BOLD)
             })
             if (p.isPaired) {
                 nameRow.addView(TextView(this).apply {
                     text = "Friend"
-                    setTextColor(green)
+                    setTextColor(violet)
                     textSize = 11f
                     setTypeface(null, Typeface.BOLD)
-                    background = rounded(withAlpha(green, 0.16f), 10)
+                    background = rounded(violetSoft, 10)
                     setPadding(dp(7), dp(2), dp(7), dp(2))
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -1387,7 +1398,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(16), dp(14), dp(16), dp(14))
                     if (isSelected) {
-                        background = rounded(withAlpha(accent, 0.12f), 10)
+                        background = rounded(withAlpha(violet, 0.14f), 10)
                     }
                     isClickable = true
                     isFocusable = true
@@ -1398,6 +1409,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                         true
                     }
                 }
+                row.addView(friendAvatarView(name))
                 val textCol = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -1408,13 +1420,19 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
                 topRow.addView(TextView(this).apply {
                     text = name
-                    setTextColor(textColor)
+                    setTextColor(violet)
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 })
+                if (latestMsg != null && !latestMsg.isOutgoing) {
+                    topRow.addView(View(this).apply {
+                        background = rounded(violet, 4)
+                        layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginStart = dp(6) }
+                    })
+                }
                 if (nearby != null && nearby.proximity != org.linkup.app.signal.ProximityBucket.OUT_OF_RANGE) {
                     topRow.addView(TextView(this).apply {
                         text = nearby.proximityLabel
@@ -1484,6 +1502,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                         true
                     }
                 }
+                row.addView(friendAvatarView(name))
                 val textCol = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -1494,7 +1513,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
                 topRow.addView(TextView(this).apply {
                     text = name
-                    setTextColor(textColor)
+                    setTextColor(violet)
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
                     maxLines = 1
@@ -1669,7 +1688,11 @@ class MainActivity : Activity(), LinkUpUiListener {
         announcementsSubtitleView.text = announcements.firstOrNull()?.let { a ->
             "${ReleaseWording.FROM_ORGANIZERS}: ${a.body}"
         } ?: ReleaseWording.ANNOUNCEMENTS_CARD_SUBTITLE
-        if (unread > 0) {
+        val hasUnreadAnn = unread > 0
+        announcementsEntryCard.background = LinkUpTheme.announcementCard(this, hasUnread = hasUnreadAnn)
+        announcementsIconView.setTextColor(if (hasUnreadAnn) red else accent)
+        announcementsIconView.background = LinkUpTheme.pill(this, if (hasUnreadAnn) LinkUpTheme.alertSoft else LinkUpTheme.accentSoft)
+        if (hasUnreadAnn) {
             announcementsBadgeView.text = unread.toString()
             announcementsBadgeView.visibility = View.VISIBLE
         } else {
@@ -2138,11 +2161,11 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun buildStagesTab(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
 
-        // Dedicated Announcements entry card at top of Stages (LOW-5)
-        val announcementsCard = LinearLayout(this@MainActivity).apply {
+        // Dedicated Announcements entry card at top of Stages (LOW-5, REDESIGN-2 coral accent)
+        announcementsEntryCard = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(surface, 14)
+            background = LinkUpTheme.announcementCard(this@MainActivity, hasUnread = false)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -2153,6 +2176,15 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             setOnClickListener { openAnnouncementsPage(fromNotification = false) }
         }
+        announcementsIconView = TextView(this@MainActivity).apply {
+            text = "\uD83D\uDCE2"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(accent)
+            background = LinkUpTheme.pill(this@MainActivity, LinkUpTheme.accentSoft)
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) }
+        }
+        announcementsEntryCard.addView(announcementsIconView)
         val annTextCol = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -2172,14 +2204,14 @@ class MainActivity : Activity(), LinkUpUiListener {
             setPadding(0, dp(2), dp(8), 0)
         }
         annTextCol.addView(announcementsSubtitleView)
-        announcementsCard.addView(annTextCol)
+        announcementsEntryCard.addView(annTextCol)
 
         announcementsBadgeView = TextView(this@MainActivity).apply {
             text = "0"
-            setTextColor(Color.WHITE)
+            setTextColor(LinkUpTheme.onAccent)
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
-            background = rounded(red, 12)
+            background = LinkUpTheme.pill(this@MainActivity, red)
             setPadding(dp(8), dp(2), dp(8), dp(2))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
@@ -2187,13 +2219,13 @@ class MainActivity : Activity(), LinkUpUiListener {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { marginEnd = dp(8) }
         }
-        announcementsCard.addView(announcementsBadgeView)
-        announcementsCard.addView(TextView(this@MainActivity).apply {
+        announcementsEntryCard.addView(announcementsBadgeView)
+        announcementsEntryCard.addView(TextView(this@MainActivity).apply {
             text = "\u203A"
             setTextColor(secondary)
             textSize = 20f
         })
-        addView(announcementsCard)
+        addView(announcementsEntryCard)
 
         // Header row: Live Stages + Passive HLL: ~N (matches iOS stages.png)
         val headerRow = LinearLayout(this@MainActivity).apply {
@@ -2263,8 +2295,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             isAllCaps = false
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(accent)
-            background = rounded(surface, 18, dividerColor)
+            setTextColor(red)
+            background = rounded(surface, 18, withAlpha(red, 0.45f))
             stateListAnimator = null
             minHeight = dp(38)
             minimumHeight = dp(38)
@@ -2377,7 +2409,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         for (b in items) {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = rounded(surface, 14)
+                background = LinkUpTheme.announcementCard(this@MainActivity, hasUnread = true)
                 setPadding(dp(14), dp(12), dp(14), dp(12))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -2390,10 +2422,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             head.addView(TextView(this).apply {
                 text = ReleaseWording.OFFICIAL_BADGE
-                setTextColor(green)
+                setTextColor(red)
                 textSize = 11f
                 setTypeface(null, Typeface.BOLD)
-                background = rounded(withAlpha(green, 0.16f), 10)
+                background = rounded(LinkUpTheme.alertSoft, 10)
                 setPadding(dp(8), dp(3), dp(8), dp(3))
             })
             head.addView(TextView(this).apply {
@@ -2636,8 +2668,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             isAllCaps = false
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(accent)
-            background = rounded(surface, 18, dividerColor)
+            setTextColor(violet)
+            background = rounded(surface, 18, withAlpha(violet, 0.40f))
             stateListAnimator = null
             minHeight = dp(38)
             minimumHeight = dp(38)
@@ -2653,7 +2685,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         conversationTitleView = TextView(this).apply {
             text = ""
-            setTextColor(textColor)
+            setTextColor(violet)
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
@@ -2745,7 +2777,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = rounded(withAlpha(accent, 0.35f), 20)
+            background = rounded(withAlpha(violet, 0.35f), 20)
             isEnabled = false
             stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
@@ -2809,7 +2841,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         conversationByteCounter.setTextColor(if (bytes > 280) red else secondary)
         val valid = bytes in 1..280
         conversationSendBtn.isEnabled = valid
-        conversationSendBtn.background = rounded(if (valid) accent else withAlpha(accent, 0.35f), 20)
+        conversationSendBtn.background = rounded(if (valid) violet else withAlpha(violet, 0.35f), 20)
         conversationSendBtn.setTextColor(if (valid) LinkUpTheme.onAccent else Color.WHITE)
     }
 
@@ -3100,9 +3132,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             } else {
                 row.addView(TextView(this).apply {
                     text = m.text
-                    setTextColor(if (m.isOutgoing) LinkUpTheme.onAccent else textColor)
+                    setTextColor(textColor)
                     textSize = 15f
-                    background = rounded(if (m.isOutgoing) accent else surface, 16)
+                    background = if (m.isOutgoing) LinkUpTheme.violetBubble(this@MainActivity) else rounded(surface, 16)
                     setPadding(dp(12), dp(8), dp(12), dp(8))
                 })
             }
@@ -3121,7 +3153,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             val captionColor = when (status) {
                 MessageDeliveryStatus.SENDING -> secondary
                 MessageDeliveryStatus.SENT -> secondary
-                MessageDeliveryStatus.DELIVERED -> accent
+                MessageDeliveryStatus.DELIVERED -> violet
                 MessageDeliveryStatus.NOT_DELIVERED -> red
                 null -> secondary
             }
@@ -3147,14 +3179,13 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     private fun buildMeetMessageBubble(card: ParsedMeetLink, isOutgoing: Boolean): LinearLayout {
-        val bubbleBg = if (isOutgoing) accent else surface
-        val bubbleText = if (isOutgoing) LinkUpTheme.onAccent else textColor
-        val buttonText = if (isOutgoing) LinkUpTheme.onAccent else accent
-        val buttonBg = if (isOutgoing) withAlpha(Color.BLACK, 0.16f) else withAlpha(accent, 0.14f)
+        val bubbleBg = if (isOutgoing) LinkUpTheme.violetBubble(this) else rounded(surface, 16)
+        val buttonText = if (isOutgoing) textColor else accent
+        val buttonBg = if (isOutgoing) withAlpha(violet, 0.28f) else withAlpha(accent, 0.14f)
 
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(bubbleBg, 16)
+            background = bubbleBg
             setPadding(dp(6), dp(6), dp(6), dp(8))
             layoutParams = LinearLayout.LayoutParams(
                 dp(236),
@@ -3195,7 +3226,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             if (card.sentence.isNotEmpty()) {
                 addView(TextView(this@MainActivity).apply {
                     text = card.sentence
-                    setTextColor(bubbleText)
+                    setTextColor(textColor)
                     textSize = 15f
                     setPadding(dp(6), dp(8), dp(6), dp(2))
                 })
@@ -3366,6 +3397,21 @@ class MainActivity : Activity(), LinkUpUiListener {
         showSheet(ReleaseWording.SETTINGS_TITLE, panel)
     }
 
+    private fun friendAvatarView(displayName: String): TextView {
+        val initial = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+        return TextView(this).apply {
+            text = initial
+            setTextColor(violet)
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = LinkUpTheme.friendAvatar(this@MainActivity)
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+                marginEnd = dp(12)
+            }
+        }
+    }
+
     private fun buildPairAndKeysSheet(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
 
@@ -3373,11 +3419,11 @@ class MainActivity : Activity(), LinkUpUiListener {
         val qrCard = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = rounded(surface, 14)
+            background = LinkUpTheme.featuredVioletCard(this@MainActivity)
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
         qrImageView = ImageView(this@MainActivity).apply {
-            background = rounded(Color.WHITE, 12)
+            background = LinkUpTheme.qrFrame(this@MainActivity)
             setPadding(dp(10), dp(10), dp(10), dp(10))
             layoutParams = LinearLayout.LayoutParams(dp(210), dp(210)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
