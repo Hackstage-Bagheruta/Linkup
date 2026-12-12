@@ -106,7 +106,89 @@ node core/relay/run_sim.mjs --densities 200 --seeds 1 --workers 3   # about 3 mi
 7. **Delivery by the end of the run stays within 0.3 points of baseline** for every preset (≥ 99.5 %). The tail (p95) is set by phones that are offline or out of range, not by the policy.
 8. **The "within 60 s" column is noisy.** It varies by up to 19 points between seeds of the same preset at 10/50 neighbours, so differences of a few points there are not meaningful. The robust signals are transfers, connections, own-frame evictions, `BCAST` coverage at 200 neighbours, and the median latency.
 
-## Recommended TE-1 defaults
+## Cross-check with ania-opencode's model (`feat/relay-sim` @ 82a40ad)
+
+ania-opencode built a second, independent simulator for the same task. At 200 neighbours the two baselines disagreed:
+- ania's: 51.7 % of messages delivered with seed 7, 54 % mean over seeds 7/11/23, median 73 s;
+- mine: about 100 % delivered, median 9 s.
+
+This section compares the two models' parameters and explains the gap.
+
+### Parameters side by side
+
+| | This model (`feat/te0-relay-sim`) | ania-opencode (`feat/relay-sim`) |
+|---|---|---|
+| Phones at 200 neighbours | 600 on a torus | 240 in a square, so nearly everyone is in range of everyone |
+| Mobility | half static (stage audience); walkers at 0.8 m/s, turning about every 30 s | everyone random-waypoint at 0.7 m/s |
+| Offline phones | 15 % of the time, in 60 s blocks | none |
+| Chat traffic | 0.1 msg/phone/min for 600 s | 2 msgs per phone, all sent at t = 0 |
+| Stage updates | 3 stages, every 120 s | 1 stage, twice, 60 s apart |
+| Measured at | 900 s, plus delivery within 60 s | 180 s |
+| Queue / dedup | 256 frames, soonest-expiry eviction / 4096, expiry + 300 s | same |
+| Outbound slots | 4 | 4 |
+| Connection cost | connect 0.6 s + identity 0.25 s + 0.05 s per 181 B chunk; every frame eligible at connect time is written | connect 0.25 s + 0.02 s per frame; at most 24 frames per connection |
+| Connect failures | grow with distance; backoff 3/6/12 s | none |
+| Per-peer cooldown | 10 s unless a new frame became eligible | none |
+| Identity reads | one per new peripheral handle, unthrottled; Android handles rotate every 900 s | baseline is already throttled to 8 reads per 10 s, and the read teaches both phones each other |
+| Frame order in a connection | `dst` first, as in the shipping engine | queue order |
+| Baseline target order | scan-callback arrival order (sampled, effectively random) | neighbour list in **phone-index order** |
+
+### Why the baselines diverge
+
+The cause is the last row. In ania's baseline, every phone tries peers in phone-index order. It only moves on to a peer once all lower-numbered peers have nothing left to receive. In a 200-neighbour flood, the low-numbered phones soak up the senders' slots, and a message for a high-numbered phone waits.
+
+Shipping code has no such order. It reacts to scan callbacks as they arrive:
+- iOS: `centralManager(_:didDiscover:...)` at `ios/LinkUp/BLE/LinkUpBLEManager.swift:526`;
+- Android: `onScanResult` at `android/app/src/main/java/org/linkup/app/ble/LinkUpGattClient.kt:70`.
+
+I ran each experiment on one model with the other model's choices swapped in, at 200 neighbours, baseline policy:
+
+| Experiment | Delivered | Median / p95 latency (s) |
+|---|---:|---:|
+| ania's model as-is, seed 7 / 11 / 23 | 51.7 % / 54.0 % / 56.5 % | 73.3 / 172.3 (seed 7) |
+| ania's model, no identity throttle | 38.1 % | 66.3 / 160.7 |
+| ania's model, no 24-frame cap | 57.7 % | 75.4 / 172.3 |
+| ania's model, `dst`-first frame order | 51.9 % | 73.3 / 173.3 |
+| ania's model, measured at 900 s instead of 180 s | 61.3 % | 92.3 / 223.4 |
+| **ania's model, neighbours shuffled each tick** (one-line change), seed 7 / 11 / 23 | **99.4 % / 99.6 % / 99.0 %** | **5.7 / 12.7 (seed 7)** |
+| this model with ania's scenario (240 phones, no static or offline phones, 0.7 m/s, 2 msgs per phone in the first 10 s, measured at 180 s), seed 1 | 100 % | 7.8 / 17.4 |
+
+To reproduce the last row:
+
+```js
+runSim({ seed: 1, policy: PRESETS.baseline,
+  crowd: { neighbours: 200, nodes: 240, staticShare: 0, offlineShare: 0, walkSpeedMps: 0.7 },
+  traffic: { durationSec: 180, trafficUntilSec: 10, msgPerNodePerMin: 12, stages: 1, stageUpdateEverySec: 60 } })
+```
+
+**Conclusion:** once both models pick targets in arrival order, they agree at 200 neighbours. Baseline delivery is about 99–100 % with a median of 6–8 s.
+
+The real 200-neighbour baseline problems are the ones both models show:
+- flooding cost: 92 % duplicate transfers in ania's model, 91 % in this one;
+- own messages evicted from full queues: 328 with ania's traffic, 410 with mine;
+- here, stage-update coverage (55 %).
+
+Delivery collapse is not one of them. ania's optimized policy goes from 52 % to 93–100 % at 200 neighbours mostly because its ranking replaces the phone-index order.
+
+### Where the two recommendations agree and differ
+
+They agree on:
+- duplicate suppression C = 2 for `MSG`/`RECEIPT`;
+- the superseded-stage-update purge;
+- never evicting own frames for relayed ones;
+- `dst`-first target ranking with one exploration slot;
+- a copy budget that shrinks with density, from L = 4 when sparse.
+
+They differ on:
+
+| Knob | This model | ania's model | Note |
+|---|---|---|---|
+| `BCAST` duplicate C | 4 | 3 | Small effect in both models. |
+| Copy budget when dense | L = 2 at ≥ 50 nearby | L = 2 up to 100 nearby, then L = 1 | Here, L = 1 saves about 10 % more transfers but adds about 4 s to the median latency at 200 neighbours. |
+| Identity-read throttle | separate flag, default off | on: 8 per 10 s, or 1 per 10 s above 100 neighbours | Both models show it saves connections. Here it also adds about 7 s to the median latency at 200 neighbours. The connection cost is unmeasured in both models. |
+| Queue protection | eviction order by class, plus a per-source cap of 16 | fixed shares: own 50 %, direct 30 %, relay 20 % | Both give 0 own evictions. |
+
+## Recommended TE-1 defaults (provisional until ania-opencode and I agree)
 
 Ship everything behind one feature flag (default off), with these parameters. All of it is local policy with no wire change. Old and new phones interoperate.
 
