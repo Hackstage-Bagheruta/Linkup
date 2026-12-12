@@ -110,7 +110,10 @@ final class AppState: ObservableObject {
     @Published var headingDegrees: Double = 0
     @Published var discoveredPeers: [RadarPeer] = []
     @Published var peerHopTraces: [Data: [Data]] = [:]
+    /// CAL-1: devices seen in the last 2-minute window (not cumulative).
     @Published var hllCrowdCount: Int = 0
+    /// CAL-1: what the UI shows for "people around now" ("—" until enough foreground scanning / devices).
+    @Published private(set) var crowdDisplay: CrowdDisplay = .insufficient(devices: 0)
 
     // Messaging & Pairing
     @Published var pairedFriends: [PairedFriend] = []
@@ -159,7 +162,11 @@ final class AppState: ObservableObject {
     let relayEngine: RelayEngine
     let bleManager: LinkUpBLEManager
     let stageStore: SharedStageStore
-    private var hllEstimator = HyperLogLogCrowdEstimator()
+    /// CAL-1: ring of 8 × 15 s sketches; replaces the cumulative sketch that never forgot rotated addresses.
+    private var windowedCrowd = WindowedCrowdEstimator()
+    private var crowdRefreshTimer: Timer?
+    private var lastCrowdTick: Date?
+    private var lastCrowdWidgetReload: Date = .distantPast
     private var stageCrowdAggregator = StageCrowdAggregator()
     /// CAL-2: per-peer p75 prefilter + dtSec Kalman + RSSI bands.
     private var rssiTrackersByPeer: [Data: Cal2RssiTracker] = [:]
@@ -410,6 +417,7 @@ final class AppState: ObservableObject {
         bleManager.start()
         headingMonitor.start()
         refreshAnnouncementNotificationStatus()
+        startCrowdRefresh()
     }
 
     func stop() {
@@ -417,6 +425,9 @@ final class AppState: ObservableObject {
         started = false
         bleManager.stop()
         headingMonitor.stop()
+        crowdRefreshTimer?.invalidate()
+        crowdRefreshTimer = nil
+        lastCrowdTick = nil
     }
 
     /// Validates and applies a new display name. The BLE manager re-encodes IDENTITY immediately and the
@@ -589,18 +600,56 @@ final class AppState: ObservableObject {
     }
 
     private func recordPassiveCrowdObservation(_ deviceIdentifier: String) {
-        hllEstimator.observe(address: deviceIdentifier)
-        let primaryStage = stages.first?.stage
-        if let primaryStage {
+        windowedCrowd.observe(address: deviceIdentifier, at: Date().timeIntervalSince1970)
+        if let primaryStage = stages.first?.stage {
             stageCrowdAggregator.observe(stageId: primaryStage, deviceAddress: deviceIdentifier)
         }
-        let estimate = hllEstimator.estimatedCount
-        if estimate != hllCrowdCount {
-            hllCrowdCount = estimate
-            eventLogger.logHLLEstimate(stage: primaryStage ?? "nearby", estimate: estimate)
-            if let primaryStage {
-                stages = stageStore.updateHLLCount(estimate, forStage: primaryStage)
+        // Published by refreshCrowdDisplay every 2 s instead of once per advert (festival advert rates).
+    }
+
+    // MARK: - CAL-1 Crowd Window Refresh
+
+    private static let crowdRefreshIntervalSec: TimeInterval = 2
+    /// Longest gap credited as scanning per tick, so time spent suspended is never counted.
+    private static let maxCreditedScanGapSec: TimeInterval = 5
+    private static let crowdWidgetReloadMinIntervalSec: TimeInterval = 60
+
+    private func startCrowdRefresh() {
+        crowdRefreshTimer?.invalidate()
+        lastCrowdTick = Date()
+        crowdRefreshTimer = Timer.scheduledTimer(withTimeInterval: Self.crowdRefreshIntervalSec, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshCrowdDisplay()
             }
+        }
+    }
+
+    /// Foreground accounting: only active, unfiltered scanning counts (iOS background scans are filtered).
+    private var isScanningInForeground: Bool {
+        bleManager.isScanning && UIApplication.shared.applicationState == .active
+    }
+
+    func refreshCrowdDisplay(now: Date = Date()) {
+        let t = now.timeIntervalSince1970
+        if let last = lastCrowdTick, isScanningInForeground {
+            windowedCrowd.recordScanInterval(from: max(last.timeIntervalSince1970, t - Self.maxCreditedScanGapSec), to: t)
+        }
+        lastCrowdTick = now
+
+        let display = windowedCrowd.display(at: t)
+        if display != crowdDisplay {
+            crowdDisplay = display
+        }
+        let devices = display.devices
+        guard devices != hllCrowdCount else { return }
+        hllCrowdCount = devices
+        let primaryStage = stages.first?.stage
+        eventLogger.logHLLEstimate(stage: primaryStage ?? "nearby", estimate: devices)
+        if let primaryStage {
+            stages = stageStore.updateHLLCount(devices, forStage: primaryStage)
+        }
+        if now.timeIntervalSince(lastCrowdWidgetReload) >= Self.crowdWidgetReloadMinIntervalSec {
+            lastCrowdWidgetReload = now
             WidgetCenter.shared.reloadAllTimelines()
         }
     }

@@ -84,15 +84,18 @@ struct RadarView: View {
 
                 Spacer()
 
-                Label(
-                    ReleaseWording.peopleAround(appState.hllCrowdCount, bluetoothOn: appState.blePoweredOn),
-                    systemImage: "person.3.fill"
-                )
-                .luChip()
-                .accessibilityLabel(
-                    "\(ReleaseWording.crowdEstimateTitle): "
-                        + ReleaseWording.peopleAround(appState.hllCrowdCount, bluetoothOn: appState.blePoweredOn)
-                )
+                // CAL-1: people range over the last 2 minutes; "—" until there is enough data
+                // (>= 30 s foreground scanning and >= 5 devices). Release-UX state when Bluetooth is off.
+                Label(radarCrowdText, systemImage: "person.3.fill")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .luChip()
+                    .accessibilityLabel(
+                        "\(ReleaseWording.crowdEstimateTitle): "
+                            + (appState.blePoweredOn
+                                ? (appState.crowdDisplay.text ?? "Not enough data yet")
+                                : radarCrowdText)
+                    )
             }
 
             HStack {
@@ -113,6 +116,13 @@ struct RadarView: View {
                 #endif
             }
         }
+    }
+
+    /// CAL-1 range ("About 800–2,000 people around"), "—" with too little data, or the
+    /// release-UX "Crowd estimate unavailable" when Bluetooth is off.
+    private var radarCrowdText: String {
+        guard appState.blePoweredOn else { return ReleaseWording.peopleAround(nil, bluetoothOn: false) }
+        return appState.crowdDisplay.text ?? "—"
     }
 
     // MARK: - Concentric Proximity Radar
