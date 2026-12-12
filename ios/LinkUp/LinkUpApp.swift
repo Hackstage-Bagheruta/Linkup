@@ -4,6 +4,10 @@ import SwiftUI
 struct LinkUpApp: App {
     @StateObject private var appState = AppState()
 
+    init() {
+        LUAppearance.configure()
+    }
+
     var body: some Scene {
         WindowGroup {
             TabView {
@@ -22,6 +26,9 @@ struct LinkUpApp: App {
                         Label("Stages", systemImage: "megaphone.fill")
                     }
             }
+            .tint(LUColor.accent)
+            .preferredColorScheme(.dark)
+            .background(LUColor.background.ignoresSafeArea())
             .environmentObject(appState)
             .onAppear {
                 appState.start()

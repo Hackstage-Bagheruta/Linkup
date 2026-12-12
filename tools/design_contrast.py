@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""WCAG 2.x contrast ratios for docs/design/tokens.md §5 (alpha colours composited first)."""
+def lin(c):
+    c/=255
+    return c/12.92 if c<=0.03928 else ((c+0.055)/1.055)**2.4
+def L(rgb): r,g,b=[lin(x) for x in rgb]; return 0.2126*r+0.7152*g+0.0722*b
+def blend(fg,a,bg): return tuple(a*f+(1-a)*b for f,b in zip(fg,bg))
+def cr(a,b):
+    la,lb=L(a),L(b); hi,lo=max(la,lb),min(la,lb); return (hi+0.05)/(lo+0.05)
+W=(255,255,255);K=(0,0,0);G=(0,255,0);C=(255,106,96)
+S0=(0x0C,0x0D,0x0C);S1=(0x16,0x18,0x16);S2=(0x19,0x1B,0x19)
+glass=blend(W,0.05,K)
+glassS1=blend(W,0.05,S1)
+pairs=[
+("white","#000",W,K),("white","#161816",W,S1),("white","glass on #000",W,glass),
+("white@66%","#000",blend(W,.66,K),K),("white@66%","#161816",blend(W,.66,S1),S1),("white@66%","glass on #000",blend(W,.66,glass),glass),
+("white@46%","#000",blend(W,.46,K),K),("white@46%","#161816",blend(W,.46,S1),S1),("white@46%","glass on #000",blend(W,.46,glass),glass),
+("#00FF00","#000",G,K),("#00FF00","#161816",G,S1),("#00FF00","glass on #000",G,glass),
+("black","#00FF00",K,G),
+("#FF6A60","#000",C,K),("#FF6A60","#161816",C,S1),("#FF6A60","glass on #000",C,glass),
+("black","#FF6A60",K,C),("white","#FF6A60",W,C),("white","#00FF00",W,G),
+("#00FF00 @16% chip bg","green text",G,blend(G,.16,K)),
+]
+for n,b,f,bg in pairs: print(f"{n:22s} on {b:16s} {cr(f,bg):5.2f}")
+print("glass hex", ['%02X'%round(x) for x in glass])

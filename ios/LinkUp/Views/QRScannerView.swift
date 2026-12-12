@@ -36,7 +36,7 @@ struct QRScannerView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(.systemBackground).ignoresSafeArea()
+                LUColor.background.ignoresSafeArea()
 
                 if isCameraHardwareAvailable && authorizationStatus == .authorized && !showingManualEntry {
                     cameraScannerContent
@@ -53,8 +53,10 @@ struct QRScannerView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: toast)
-            .navigationTitle("Scan LinkUp QR")
+            .navigationTitle("SCAN LINKUP QR")
             .navigationBarTitleDisplayMode(.inline)
+            .tint(LUColor.accent)
+            .preferredColorScheme(.dark)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if isCameraHardwareAvailable && authorizationStatus == .authorized {
@@ -101,7 +103,7 @@ struct QRScannerView: View {
                 Spacer()
 
                 RoundedRectangle(cornerRadius: 20)
-                    .stroke(Color.white.opacity(0.9), lineWidth: 3)
+                    .stroke(LUColor.accent, lineWidth: 3)
                     .frame(width: 240, height: 240)
                     .background(Color.black.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
                     .shadow(color: .black.opacity(0.35), radius: 8)
@@ -112,7 +114,7 @@ struct QRScannerView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .background(LUColor.background.opacity(0.7), in: Capsule())
 
                 Spacer()
 
@@ -130,8 +132,7 @@ struct QRScannerView: View {
                         Label("Paste URI", systemImage: "doc.on.clipboard")
                             .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.accentColor)
+                    .pillButton(primary: true)
                 }
                 .padding(.bottom, 24)
             }
@@ -158,27 +159,28 @@ struct QRScannerView: View {
             VStack(spacing: 10) {
                 Image(systemName: "camera.metering.unknown")
                     .font(.system(size: 36))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.accent)
                 Text("Camera Unavailable")
-                    .font(.headline)
+                    .font(LUFont.cardTitle)
+                    .textCase(.uppercase)
                 Text("Running without camera hardware (e.g., iOS Simulator). Paste a linkup://pair or linkup://org URI below to test offline.")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.textSecondary)
                     .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
-            .padding(18)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+            .glassCard(padding: 18)
         } else if authorizationStatus == .denied || authorizationStatus == .restricted {
             VStack(spacing: 10) {
                 Image(systemName: "camera.fill.badge.ellipsis")
                     .font(.system(size: 36))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(LUColor.alert)
                 Text("Camera Permission Needed")
-                    .font(.headline)
+                    .font(LUFont.cardTitle)
+                    .textCase(.uppercase)
                 Text("Enable Camera access in Settings > LinkUp to scan QR codes offline, or paste a linkup:// URI below.")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.textSecondary)
                     .multilineTextAlignment(.center)
 
                 Button {
@@ -189,44 +191,41 @@ struct QRScannerView: View {
                     Label("Open Settings", systemImage: "gear")
                         .fontWeight(.semibold)
                 }
-                .buttonStyle(.bordered)
+                .pillButton(primary: false)
             }
             .frame(maxWidth: .infinity)
-            .padding(18)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+            .glassCard(padding: 18)
         } else if authorizationStatus == .notDetermined {
             VStack(spacing: 10) {
                 ProgressView()
                 Text("Requesting Camera Permission…")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.textSecondary)
             }
             .frame(maxWidth: .infinity)
-            .padding(18)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+            .glassCard(padding: 18)
         } else {
             VStack(spacing: 8) {
                 Label("Manual Offline URI Entry", systemImage: "keyboard")
-                    .font(.headline)
+                    .font(LUFont.cardTitle)
+                    .textCase(.uppercase)
                 Text("Paste a friend pairing URI or organizer key URI if stage lighting prevents camera scanning.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LUColor.textSecondary)
                     .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
-            .padding(16)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+            .glassCard()
         }
     }
 
     private var manualURIEntryCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Paste LinkUp URI")
-                .font(.headline)
+            LUHeading(lead: "Paste", highlight: "LinkUp", trail: "URI", font: LUFont.cardTitle)
 
             Text("Accepts linkup://pair?v=1&id=…&n=… or linkup://org?v=1&kid=…&pk=…&l=…")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(LUColor.textSecondary)
 
             TextField(
                 "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%20Doe%21",
@@ -234,7 +233,13 @@ struct QRScannerView: View {
                 axis: .vertical
             )
             .lineLimit(2...4)
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(.plain)
+            .padding(12)
+            .background(LUColor.surface1, in: RoundedRectangle(cornerRadius: LURadius.inner, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: LURadius.inner, style: .continuous)
+                    .strokeBorder(LUColor.glassStroke, lineWidth: 1)
+            )
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .font(.caption.monospaced())
@@ -247,7 +252,7 @@ struct QRScannerView: View {
                 } label: {
                     Label("Paste", systemImage: "doc.on.clipboard")
                 }
-                .buttonStyle(.bordered)
+                .pillButton(primary: false)
 
                 Spacer()
 
@@ -255,14 +260,12 @@ struct QRScannerView: View {
                     applyURI(manualURI, clearInputOnSuccess: true)
                 } label: {
                     Label("Apply URI", systemImage: "checkmark.circle.fill")
-                        .fontWeight(.semibold)
                 }
-                .buttonStyle(.borderedProminent)
+                .pillButton(primary: true)
                 .disabled(manualURI.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(16)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+        .glassCard()
     }
 
     // MARK: - Toast Banner
@@ -271,11 +274,11 @@ struct QRScannerView: View {
         HStack(spacing: 10) {
             Image(systemName: toast.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .font(.title3)
-                .foregroundStyle(.white)
+                .foregroundStyle(LUColor.onAccent)
 
             Text(toast.message)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(LUColor.onAccent)
                 .multilineTextAlignment(.leading)
 
             Spacer(minLength: 4)
@@ -286,15 +289,15 @@ struct QRScannerView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.caption.bold())
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(LUColor.onAccent)
                 }
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .background(
-            (toast.isError ? Color.red : Color.green).opacity(0.95),
-            in: RoundedRectangle(cornerRadius: 14)
+            toast.isError ? LUColor.alert : LUColor.accent,
+            in: RoundedRectangle(cornerRadius: LURadius.card, style: .continuous)
         )
         .shadow(color: .black.opacity(0.25), radius: 6, y: 3)
     }
