@@ -29,6 +29,7 @@ import android.os.Vibrator
 import android.util.Log
 import org.linkup.app.BuildConfig
 import org.linkup.app.MainActivity
+import org.linkup.app.protocol.ActiveReportsResponse
 import org.linkup.app.protocol.BcastKind
 import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
@@ -45,6 +46,11 @@ import org.linkup.app.protocol.HeatmapSyncSettings
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
 import org.linkup.app.protocol.LocationSharingEngine
+import org.linkup.app.protocol.OrgAnnouncement
+import org.linkup.app.protocol.OrgAnnouncementContract
+import org.linkup.app.protocol.OrgCloudCoordinator
+import org.linkup.app.protocol.RetryQueue
+import org.linkup.app.uplink.OrgDeviceSync
 import org.linkup.app.protocol.NetLocProtocol
 import org.linkup.app.protocol.FileOrgKeyPersistence
 import org.linkup.app.protocol.OrgKeyFingerprint
@@ -79,6 +85,7 @@ import org.linkup.app.protocol.ReportStore
 import org.linkup.app.protocol.ReportSyncService
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.hexToBytes
+import org.linkup.app.protocol.toLowerHex
 import org.linkup.app.signal.CrowdLevelConstants
 import org.linkup.app.signal.CrowdLevelHysteresis
 import org.linkup.app.signal.CrowdLevelModel
@@ -166,8 +173,23 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     lateinit var reportKeyStore: AnonymousReportKeyStore
         private set
     val reportStore = ReportStore()
-    /** Optional online sync adapter (LOW-6 §6); ships OFF by default until hosting is chosen. */
+    /**
+     * LOW-6 §6 online sync adapter. ORG-ANDROID (`4971d189`) backs it with HTTPS
+     * (`OrgDeviceSync`) in `onCreate` when the build carries a usable origin, so the interface is
+     * no longer mock-only; the BLE path is unchanged and keeps working with the network off.
+     */
     var reportSyncService: ReportSyncService? = null
+
+    /** ORG-ANDROID: LOW-6 report/vote upload queue (RAM, bounded, exponential backoff). */
+    private val orgUploadQueue = RetryQueue()
+
+    /** ORG-ANDROID: the device cloud coordinator (uploads, exact server counts, announcements). */
+    @Volatile
+    private var orgCloud: OrgCloudCoordinator? = null
+    private val orgCloudRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Last verified announcements, newest last (RAM only, shown in the announcements page). */
+    private val orgAnnouncements = ArrayDeque<OrgAnnouncement>()
     /**
      * UPLINK-ANDROID: HEAT-3 adapter bound to the build's cloud backend ([UplinkConfig]). Wired in
      * `onCreate` only when the build carries a usable HTTPS origin; uploads still require the user's
@@ -340,6 +362,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             runLocationSharingTick(nowSec)
             // NET-LOC §NET: foreground-only blind-mailbox PUT/GET (rate-limited inside NetLocProtocol).
             runNetLocationTick(nowSec)
+            // ORG-ANDROID: LOW-6 §6 report/vote upload + exact counts + announcements (foreground).
+            runOrgCloudTick(nowSec)
             if (changed) notifyUi()
             mainHandler.postDelayed(this, PAIRING_TICK_MS)
         }
@@ -599,6 +623,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
                 override fun onReportFrameDelivered(frame: LinkUpFrame) {
                     val event = ReportProtocol.extractVerifiedEvent(frame) ?: return
+                    // LOW-6 §6: posting frames received over BLE is what carries an offline
+                    // reporter's report to the organizers.
+                    offerOrgUpload(frame)
                     val result = reportStore.apply(event)
                     appendLog("RX REPORT_EVENT ${event.kindName} msg=${frame.msgId.shortHex()} -> $result")
                     notifyUi()
@@ -652,6 +679,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         // until the user opts in, and a build whose value is not a usable HTTPS origin binds nothing.
         netLocClient = NetLocClient.forBuild(UplinkOptIn.isNetLocationEnabled(this))
         heatmapSyncService = if (HeatmapSyncSettings.ENABLED) HttpUplinkService() else null
+        // ORG-ANDROID (4971d189): the LOW-6 report/vote transport + organizer feed. Wired only when
+        // the build carries a usable HTTPS origin; requests still need the app in the foreground.
+        wireOrgCloud()
         appendLog(ReleaseLogPolicy.formatServiceInitLog(ownUserId, identityStore.getDisplayName()))
     }
 
@@ -1044,6 +1074,125 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
     fun setNetLocConfig(config: NetLocConfig) {
         netLocClient = NetLocClient(config)
+    }
+
+    // --- ORG-ANDROID (4971d189): LOW-6 §6 online transport, exact counts, organizer announcements ---
+
+    /**
+     * Binds the LOW-6 report/vote transport to the build's cloud origin. The **install token** is the
+     * anonymous per-install Ed25519 key (LOW-6 §5): no `user_id`, no name, no organizer key.
+     */
+    private fun wireOrgCloud() {
+        if (!UplinkConfig.isConfigured) return
+        val token = runCatching {
+            Ed25519Crypto.publicKeyFromSeed(reportKeyStore.getOrCreateSeed32()).toLowerHex()
+        }.getOrNull() ?: return
+        val sync = OrgDeviceSync(installToken = { token })
+        reportSyncService = sync
+        orgCloud = OrgCloudCoordinator(
+            service = sync,
+            announcements = sync,
+            orgKeys = { orgKeyStore },
+            nowSec = { System.currentTimeMillis() / 1000L },
+            queue = orgUploadQueue,
+            onServerView = { view -> applyOrgServerView(view) },
+            onVerifiedAnnouncements = { list -> acceptOrgAnnouncements(list) },
+            onAnnouncementRejected = { reason -> logV1.announcementVerify(ok = false, reason = reason) },
+        )
+    }
+
+    /** Foreground-only NET policy, same as the HEAT/NET paths: no background cloud traffic. */
+    private fun runOrgCloudTick(nowSec: Long) {
+        val cloud = orgCloud ?: return
+        if (!isTransportRunning || !appInForeground || !isNetworkOnline()) return
+        if (!orgCloudRunning.compareAndSet(false, true)) return
+        val accepted = workerExecutor.executeSafe {
+            try {
+                cloud.tick()
+            } catch (_: Exception) {
+                // Best effort: a dead network must never disturb the BLE path.
+            } finally {
+                orgCloudRunning.set(false)
+            }
+        }
+        if (!accepted) orgCloudRunning.set(false)
+    }
+
+    /**
+     * LOW-6 §6: a frame this phone originated or received goes to the server when online, so
+     * offline reporters still reach the organizers. Queued, not sent inline (BLE stays priority).
+     */
+    private fun offerOrgUpload(frame: LinkUpFrame) {
+        val cloud = orgCloud ?: return
+        val raw = runCatching { FrameCodec.encode(frame) }.getOrNull() ?: return
+        cloud.offerFrame(raw)
+    }
+
+    /**
+     * Merges the server's authoritative view: exact counts (no "~" in the UI), resolved states, and
+     * the server's own frames fed through the normal receive path so online/offline phones converge.
+     */
+    private fun applyOrgServerView(view: ActiveReportsResponse) {
+        if (view.reports.isNotEmpty()) {
+            val applied = reportStore.applyServerReports(view.reports)
+            if (applied > 0) mainHandler.post { notifyUi() }
+        }
+        for (raw in orgCloud?.unpackFrames(view).orEmpty()) {
+            runCatching { relayEngine.onReceiveRaw(raw, locallyFetched = true) }
+        }
+    }
+
+    /** Verified announcements: priority 2 raises the banner; everything else just lands in the list. */
+    private fun acceptOrgAnnouncements(list: List<OrgAnnouncement>) {
+        if (list.isEmpty()) return
+        synchronized(messagesLock) {
+            for (announcement in list) {
+                orgAnnouncements.addLast(announcement)
+                while (orgAnnouncements.size > MAX_ORG_ANNOUNCEMENTS) orgAnnouncements.removeFirst()
+            }
+        }
+        for (announcement in list) {
+            logV1.announcementVerify(ok = true, reason = null, keyId = announcement.keyId)
+            if (OrgAnnouncementContract.wantsBanner(announcement)) {
+                mainHandler.post { postOrgAnnouncementBanner(announcement) }
+            }
+        }
+        notifyUi()
+    }
+
+    /** Verified announcements, newest last (RAM only). */
+    fun orgAnnouncements(): List<OrgAnnouncement> = synchronized(messagesLock) { orgAnnouncements.toList() }
+
+    /** Banner for a priority-2 announcement; reuses the organizer channel and the offline copy. */
+    @SuppressLint("MissingPermission")
+    private fun postOrgAnnouncementBanner(announcement: OrgAnnouncement) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val body = "${announcement.title}\n${announcement.body}"
+        val preview = NotificationPolicy.formatMessagePreview(body, isHideNotificationPreview())
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_ANNOUNCEMENTS, true)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            alertNotificationId.get(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val note = Notification.Builder(this, CHANNEL_ORGANIZER)
+            .setContentTitle("\u2713 ${announcement.title}")
+            .setContentText("$preview \u00B7 ${ReleaseWording.ANNOUNCEMENT_NOTIF_FOOTER}")
+            .setStyle(Notification.BigTextStyle().bigText("$preview\n${ReleaseWording.ANNOUNCEMENT_NOTIF_FOOTER}"))
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(alertNotificationId.getAndIncrement(), note)
     }
 
     /**
@@ -1785,6 +1934,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             lon = lon,
         )
         ReportProtocol.extractVerifiedEvent(frame)?.let { reportStore.apply(it) }
+        offerOrgUpload(frame)
         reportKeyStore.recordOwnReportTime(nowSec)
         relayEngine.enqueueSignedBroadcast(frame)
         notifyUi()
@@ -2502,6 +2652,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         private const val CHANNEL_TRANSPORT = "linkup_ble_transport"
         private const val CHANNEL_MESSAGES = "linkup_messages"
         private const val CHANNEL_ORGANIZER = "linkup_organizer_alerts"
+        private const val MAX_ORG_ANNOUNCEMENTS = 20
         private const val NOTIFICATION_ID_FOREGROUND = 1001
 
         /** Pure, unit-testable FGS type decision (RADAR-3 §3.1). */

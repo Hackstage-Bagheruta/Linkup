@@ -5,6 +5,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.round
 
 /**
  * LOW-6 (docs/spec/LOW-6.md + 41d63b1): Map issue reports over BLE (BCAST kinds 0x03/0x04/0x05)
@@ -40,7 +41,12 @@ enum class ReportStatus(val wireName: String) {
     ACTIVE("active"),
     ESCALATED("escalated"),
     EXPIRED("expired"),
-    RESOLVED("resolved"),
+    RESOLVED("resolved");
+
+    companion object {
+        /** LOW-6 §6: the server speaks the same wire names as the BLE model. */
+        fun fromWire(value: String?): ReportStatus? = entries.firstOrNull { it.wireName == value }
+    }
 }
 
 object ReportConstants {
@@ -295,6 +301,28 @@ object ReportProtocol {
      * Exact decode + signature verification matching `core/reports/report.mjs#decodeFrame`
      * (including `41d63b1` `src_id_reserved` check).
      */
+    /**
+     * ORG-ANDROID (task `4971d189`): the BCAST payload `kind` byte of a raw frame, read with the same
+     * offsets [decodeFrame] uses (`payload[1]`, after the 38-byte header and the hop trace). Used only
+     * to decide *which* frames the online transport may post — the server decodes with
+     * `core/reports/report.mjs`, there is no second decoder here.
+     */
+    fun frameKindByte(raw: ByteArray): Byte? {
+        if (raw.size <= BleSpec.HEADER_SIZE) return null
+        if (raw[0] != BleSpec.VERSION || raw[1] != BleSpec.TYPE_BCAST) return null
+        val hopCount = raw[3].toInt() and 0xFF
+        val kindOffset = BleSpec.HEADER_SIZE + BleSpec.ID_SIZE * hopCount + 1
+        if (raw.size <= kindOffset) return null
+        return raw[kindOffset]
+    }
+
+    /** True for the three kinds the report sync transports (REPORT/VOTE/RESOLVE). */
+    fun isReportSyncFrame(raw: ByteArray): Boolean =
+        when (frameKindByte(raw)) {
+            ReportConstants.KIND_REPORT, ReportConstants.KIND_VOTE, ReportConstants.KIND_RESOLVE -> true
+            else -> false
+        }
+
     fun decodeFrame(raw: ByteArray, orgKeys: Map<Int, ByteArray>): ReportDecodeResult {
         if (raw.size < BleSpec.HEADER_SIZE) return ReportDecodeResult.Error("length")
         if (raw[0] != BleSpec.VERSION || raw[1] != BleSpec.TYPE_BCAST) {
@@ -508,12 +536,20 @@ class ReportStore {
         val reporter: String,
         val votes: LinkedHashMap<String, Boolean> = LinkedHashMap(),
         var resolved: Boolean = false,
+        /** ORG-ANDROID (LOW-6 §6): authoritative counts/status from the server, when we have them. */
+        var server: ServerView? = null,
     )
+
+    /** The server's exact view of one report; `status` is a LOW-6 wire name. */
+    private data class ServerView(val yes: Int, val no: Int, val status: String)
 
     private val reports = LinkedHashMap<String, Record>()
     private val acceptedByReporter = HashMap<String, MutableList<Long>>()
     private val pendingVotes = ArrayDeque<DecodedReportEvent.Vote>()
     private val resolvedIds = HashSet<String>()
+
+    /** Reports whose counts came from the server at least once: the only ones shown without "~". */
+    private val exactIds = HashSet<String>()
 
     @Synchronized
     fun apply(event: DecodedReportEvent): String = when (event) {
@@ -573,6 +609,66 @@ class ReportStore {
         return if (r != null) "resolved" else "resolved_unknown"
     }
 
+    /**
+     * ORG-ANDROID (LOW-6 §6): merges the server's authoritative view.
+     *
+     * This is the **only** path that sets `isServerExact`, which is what lets the UI drop the "~"
+     * prefix: counts learned over BLE are a subset of the votes (this phone sees some of them), the
+     * server's counts are the full set. A row the server knows and this phone does not is created
+     * here (no reporter identity — the server does not expose one), so an online phone also sees
+     * reports it never received over BLE. Returns how many rows were applied.
+     */
+    @Synchronized
+    fun applyServerReports(items: List<ServerReportItem>): Int {
+        var applied = 0
+        for (item in items) {
+            val category = ReportCategory.fromCode(item.category) ?: continue
+            if (item.reportId.length != 16) continue
+            if (item.createdAt <= 0L) continue
+            val latE6 = e6FromDecimal(item.lat) ?: continue
+            val lonE6 = e6FromDecimal(item.lon) ?: continue
+            val view = ServerView(item.yes.coerceAtLeast(0), item.no.coerceAtLeast(0), item.status)
+            val existing = reports[item.reportId]
+            if (existing == null) {
+                reports[item.reportId] = Record(
+                    id = item.reportId,
+                    category = category,
+                    latE6 = latE6,
+                    lonE6 = lonE6,
+                    createdAt = item.createdAt,
+                    expiresAt = if (item.expiresAt > 0L) item.expiresAt else item.createdAt + category.ttlSec,
+                    reporter = "",
+                    resolved = ReportStatus.fromWire(item.status) == ReportStatus.RESOLVED,
+                    server = view,
+                )
+            } else {
+                existing.server = view
+                if (ReportStatus.fromWire(item.status) == ReportStatus.RESOLVED) existing.resolved = true
+            }
+            exactIds.add(item.reportId)
+            applied++
+        }
+        return applied
+    }
+
+    /** True once this report's counts came from the server (LOW-6 §6): exact, no "~". */
+    @Synchronized
+    fun isServerExact(reportId: String): Boolean = exactIds.contains(reportId)
+
+    /** Drops the exact-view markers (used when the online transport is turned off). */
+    @Synchronized
+    fun forgetServerViews() {
+        exactIds.clear()
+        for (r in reports.values) r.server = null
+    }
+
+    private fun e6FromDecimal(value: String): Int? {
+        if (value.isBlank()) return null
+        val d = value.toDoubleOrNull() ?: return null
+        if (!d.isFinite() || d < -180.0 || d > 180.0) return null
+        return round(d * 1_000_000.0).toInt()
+    }
+
     @Synchronized
     fun state(id: String, nowSec: Long): ReportStateSummary? {
         val r = reports[id] ?: return null
@@ -598,6 +694,7 @@ class ReportStore {
             yes = st.yes,
             no = st.no,
             status = st.status,
+            isServerExact = exactIds.contains(r.id),
         )
     }
 
@@ -620,6 +717,7 @@ class ReportStore {
                         yes = st.yes,
                         no = st.no,
                         status = st.status,
+                        isServerExact = exactIds.contains(r.id),
                     )
                 )
             }
@@ -632,19 +730,27 @@ class ReportStore {
     }
 
     private fun computeState(r: Record, nowSec: Long): ReportStateSummary {
+        // LOW-6 §6: counts learned from the server are exact and already carry §4 status.
+        r.server?.let { server ->
+            val status = ReportStatus.fromWire(server.status) ?: localStatus(r, nowSec)
+            return ReportStateSummary(yes = server.yes, no = server.no, status = status)
+        }
         var yes = 0
         var no = 0
         for (v in r.votes.values) {
             if (v) yes++ else no++
         }
-        val status = when {
+        return ReportStateSummary(yes = yes, no = no, status = localStatus(r, nowSec, yes, no))
+    }
+
+    /** §4 status rules applied to this phone's own BLE view. */
+    private fun localStatus(r: Record, nowSec: Long, yes: Int = r.votes.values.count { it }, no: Int = r.votes.values.count { !it }): ReportStatus =
+        when {
             r.resolved -> ReportStatus.RESOLVED
             nowSec >= r.expiresAt || no > yes + 1 -> ReportStatus.EXPIRED
             yes >= r.category.threshold -> ReportStatus.ESCALATED
             else -> ReportStatus.ACTIVE
         }
-        return ReportStateSummary(yes = yes, no = no, status = status)
-    }
 }
 
 // MARK: - Server sync interface + in-memory mock (LOW-6 §6 — ships OFF, zero URLs/secrets)
