@@ -145,14 +145,21 @@ class LinkUpGattClient(
         val filter = ScanFilter.Builder()
             .setServiceUuid(ParcelUuid(BleSpec.SERVICE_LINKUP))
             .build()
+        // cefc2ff4: backgrounded/locked iPhones move the service UUID into Apple's overflow area.
+        // Match the overflow advert too; the GATT discovery below is still the proof (the bit is
+        // a broad hint, and until LINKUP_BIT is measured the filter matches any overflow advert).
+        val overflow = IosOverflowArea.scanFilter()
+        val overflowFilter = ScanFilter.Builder()
+            .setManufacturerData(IosOverflowArea.APPLE_COMPANY_ID, overflow.data, overflow.mask)
+            .build()
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
 
-        leScanner.startScan(listOf(filter), settings, scanCallback)
+        leScanner.startScan(listOf(filter, overflowFilter), settings, scanCallback)
         isScanning = true
         logV1?.scanStart()
-        onLog("BLE scanning started (ScanFilter SERVICE_LINKUP)")
+        onLog("BLE scanning started (ScanFilter SERVICE_LINKUP + iOS overflow)")
 
         // Start passive unfiltered HLL crowd scan (TEST_MATRIX F3-03) without impacting LinkUp scan
         try {
@@ -257,10 +264,25 @@ class LinkUpGattClient(
         }
     }
 
+    /**
+     * cefc2ff4: true when this result matched Apple's overflow area rather than the primary
+     * SERVICE_LINKUP advert. It is only a hint: [IosOverflowArea.LINKUP_BIT] is null until
+     * measured, so the GATT discovery in [OutboundSession] still has to find SERVICE_LINKUP.
+     */
+    private fun isOverflowCandidate(result: ScanResult): Boolean {
+        val record = result.scanRecord ?: return false
+        if (record.serviceUuids?.any { it.uuid == BleSpec.SERVICE_LINKUP } == true) return false
+        val payload = record.getManufacturerSpecificData(IosOverflowArea.APPLE_COMPANY_ID) ?: return false
+        if (!IosOverflowArea.isOverflowAdvert(payload)) return false
+        val bit = IosOverflowArea.LINKUP_BIT ?: return true
+        return IosOverflowArea.isBitSet(payload, bit)
+    }
+
     private fun handleScanResult(result: ScanResult) {
         val device = result.device ?: return
         val addr = device.address ?: return
         val rssi = result.rssi
+        val overflowCandidate = isOverflowCandidate(result)
         onAmbientBleSeen(addr, rssi)
 
         handler.post {
@@ -271,7 +293,7 @@ class LinkUpGattClient(
             if (cachedUserId == null) {
                 if (retryPolicy.isAddressBackedOff(addr, System.currentTimeMillis())) return@post
                 // Unknown MAC (new peer or RPA rotation): connect once to read IDENTITY + drain if eligible.
-                startOutboundSession(device, rssi, knownUserId = null)
+                startOutboundSession(device, rssi, knownUserId = null, overflowCandidate = overflowCandidate)
             } else {
                 val now = System.currentTimeMillis()
                 val prevLog = lastPeerSeenLogMs[cachedUserId] ?: 0L
@@ -290,13 +312,23 @@ class LinkUpGattClient(
     }
 
     @SuppressLint("MissingPermission")
-    private fun startOutboundSession(device: BluetoothDevice, rssi: Int, knownUserId: Bytes8?) {
+    private fun startOutboundSession(
+        device: BluetoothDevice,
+        rssi: Int,
+        knownUserId: Bytes8?,
+        overflowCandidate: Boolean = false,
+    ) {
         if (!BlePermissions.hasConnect(context)) return
         val addr = device.address
         if (activeSessions.size >= BleSpec.MAX_OUTBOUND_CONNECTIONS) return
         if (activeSessions.containsKey(addr)) return
 
-        val session = OutboundSession(device = device, initialRssi = rssi, peerUserId = knownUserId)
+        val session = OutboundSession(
+            device = device,
+            initialRssi = rssi,
+            peerUserId = knownUserId,
+            overflowCandidate = overflowCandidate,
+        )
         activeSessions[addr] = session
         session.connect()
     }
@@ -305,6 +337,7 @@ class LinkUpGattClient(
         val device: BluetoothDevice,
         val initialRssi: Int,
         var peerUserId: Bytes8?,
+        val overflowCandidate: Boolean = false,
     ) {
         private var gatt: BluetoothGatt? = null
         private var identityChar: BluetoothGattCharacteristic? = null
@@ -377,7 +410,13 @@ class LinkUpGattClient(
                     identityChar = svc?.getCharacteristic(BleSpec.CHAR_IDENTITY)
                     inboxChar = svc?.getCharacteristic(BleSpec.CHAR_INBOX)
                     if (identityChar == null || inboxChar == null) {
-                        recordConnectFailure()
+                        if (overflowCandidate) {
+                            // A broad overflow match (another Apple app, or the bit is unmeasured):
+                            // do not spend a GATT slot on this address again for 10 minutes.
+                            recordOverflowMiss()
+                        } else {
+                            recordConnectFailure()
+                        }
                         closeNow("missing_linkup_chars")
                         return@post
                     }
@@ -495,6 +534,14 @@ class LinkUpGattClient(
             val backoffMs = retryPolicy.recordFailure(peerUserId, device.address, now)
             lastAppliedBackoffMs = backoffMs
             peerRegistry.onPeerConnectFailed(peerUserId, backoffMs)
+        }
+
+        private fun recordOverflowMiss() {
+            val now = System.currentTimeMillis()
+            val backoffMs = retryPolicy.recordOverflowMiss(device.address, now)
+            lastAppliedBackoffMs = backoffMs
+            peerRegistry.onPeerConnectFailed(peerUserId, backoffMs)
+            onLog("Overflow advert without SERVICE_LINKUP on ${device.address}; backing off 10 min")
         }
 
         private fun handleIdentityRead(status: Int, value: ByteArray) {
