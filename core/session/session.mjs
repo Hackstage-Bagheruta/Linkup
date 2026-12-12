@@ -1,9 +1,9 @@
 /**
  * TE-2 (BLE-SPEC v1.5): rotating advertisement token + bidirectional SUMMARY/OUTBOX session.
  *
- * Reference implementation of docs/spec/v1.5-session.md. Pure, zero-dependency beyond node:crypto,
- * deterministic. No app code and no wire-frame change: these are optional GATT characteristics and
- * an advertisement hint. Older peers keep the v1.3 push-only path.
+ * Reference implementation of docs/spec/TE-2-session.md. Pure, zero-dependency beyond node:crypto.
+ * No app code and no wire-frame change: these are optional GATT characteristics and an
+ * advertisement hint. Older peers keep the v1.3 push-only path.
  *
  * This module is the shared reference for the fixtures and for the iOS/Android ports. It is NOT
  * imported by the apps until the human lead approves the spec.
@@ -14,7 +14,6 @@ import crypto from 'node:crypto';
 export const SESSION_CONSTANTS = Object.freeze({
   tokenEpochSec: 900,
   tokenBytes: 6,
-  tokenDomain: 'linkup-token-v1',
   summaryDomain: 'linkup-summary-v1',
   summaryVersion: 1,
   summaryDefaultBitsPerId: 10,
@@ -24,7 +23,10 @@ export const SESSION_CONSTANTS = Object.freeze({
   summaryMinHashCount: 1,
   summaryMaxHashCount: 8,
   summaryMaxIds: 4096,
-  summaryMaxFilterBytes: 5120,
+  // ATT caps one attribute value at 512 bytes (Core Spec Vol 3 Part F 3.2.9): 20-byte header + 492.
+  summaryMaxValueBytes: 512,
+  summaryHeaderBytes: 20,
+  summaryMaxFilterBytes: 492,
   summarySaltBytes: 4,
   adFlags: Object.freeze({ hasWork: 0x01, wantsPull: 0x02, isPost: 0x04 }),
   adReservedMask: 0xf8,
@@ -43,32 +45,86 @@ export function epochFor(unixSec) {
   return Math.floor(unixSec / SESSION_CONSTANTS.tokenEpochSec);
 }
 
-/** Rotating 6-byte advertiser token, derived from the public user_id and the 15-minute epoch. */
-export function tokenFor(userIdHex, unixSec) {
-  if (!isUserIdHex(userIdHex)) throw new RangeError('user_id must be 16 lowercase hex chars');
-  const epoch = epochFor(unixSec);
-  const preimage = Buffer.alloc(4);
-  preimage.writeUInt32BE(epoch >>> 0, 0);
-  const hash = crypto
-    .createHash('sha256')
-    .update(SESSION_CONSTANTS.tokenDomain, 'utf8')
-    .update(Buffer.from(userIdHex, 'hex'))
-    .update(preimage)
-    .digest();
-  return hash.subarray(0, SESSION_CONSTANTS.tokenBytes).toString('hex');
+const TOKEN_HEX12 = /^[0-9a-f]{12}$/;
+
+/**
+ * Token for one epoch: 6 CSPRNG bytes, generated locally and stored on the phone. It is NOT derivable
+ * from the public user_id, so a passive sniffer cannot recompute it from a src_id/dst_id seen in a
+ * relayed frame (review B3).
+ */
+export function tokenForEpoch(epoch, rng = crypto.randomBytes) {
+  if (!Number.isInteger(epoch) || epoch < 0) throw new RangeError('epoch must be a non-negative integer');
+  const bytes = rng(SESSION_CONSTANTS.tokenBytes);
+  if (!Buffer.isBuffer(bytes) || bytes.length !== SESSION_CONSTANTS.tokenBytes) {
+    throw new RangeError('rng must return 6 bytes');
+  }
+  return Buffer.from(bytes).toString('hex');
 }
 
-/** Accepted token epochs: current, previous and next (<= 15 min clock skew). */
-export function tokenAcceptsEpoch(tokenHex, userIdHex, unixSec) {
-  if (typeof tokenHex !== 'string' || !/^[0-9a-f]{12}$/.test(tokenHex)) return false;
-  const epoch = epochFor(unixSec);
-  for (const delta of [-1, 0, 1]) {
-    const t = epoch + delta;
-    if (t < 0) continue;
-    const candidate = tokenFor(userIdHex, t * SESSION_CONSTANTS.tokenEpochSec);
-    if (candidate === tokenHex) return true;
+/**
+ * Local per-identity token ring. `tokenFor(unixSec)` returns the token for that 15-min epoch, creating
+ * it with the injected RNG on first use. The phone persists the ring; rotate the advertising address
+ * when the ring advances to a new epoch.
+ */
+export class TokenRing {
+  constructor(userIdHex, { rng = crypto.randomBytes } = {}) {
+    if (!isUserIdHex(userIdHex)) throw new RangeError('user_id must be 16 lowercase hex chars');
+    this.userId = userIdHex;
+    this.rng = rng;
+    this.tokens = new Map();
   }
-  return false;
+
+  tokenFor(unixSec) {
+    const epoch = epochFor(unixSec);
+    if (!this.tokens.has(epoch)) this.tokens.set(epoch, tokenForEpoch(epoch, this.rng));
+    return this.tokens.get(epoch);
+  }
+}
+
+/**
+ * Receiver cache learned from IDENTITY reads: (user_id, epoch) -> token, plus the reverse lookup so a
+ * token in an advertisement can be resolved without connecting. Current/previous/next epoch accepted
+ * (<= 15 min clock skew); an unknown token means "connect and read IDENTITY", never "drop the peer".
+ */
+export class TokenCache {
+  constructor() {
+    this.byUser = new Map();
+    this.byToken = new Map();
+  }
+
+  learn(userIdHex, tokenHex, unixSec) {
+    if (!isUserIdHex(userIdHex)) throw new RangeError('user_id must be 16 lowercase hex chars');
+    if (typeof tokenHex !== 'string' || !TOKEN_HEX12.test(tokenHex)) throw new RangeError('token must be 12 lowercase hex chars');
+    const epoch = epochFor(unixSec);
+    if (!this.byUser.has(userIdHex)) this.byUser.set(userIdHex, new Map());
+    this.byUser.get(userIdHex).set(epoch, tokenHex);
+    this.byToken.set(`${tokenHex}:${epoch}`, userIdHex);
+  }
+
+  accepts(userIdHex, tokenHex, unixSec) {
+    if (typeof tokenHex !== 'string' || !TOKEN_HEX12.test(tokenHex)) return false;
+    const epochs = this.byUser.get(userIdHex);
+    if (!epochs) return false;
+    const now = epochFor(unixSec);
+    for (const delta of [-1, 0, 1]) {
+      const epoch = now + delta;
+      if (epoch >= 0 && epochs.get(epoch) === tokenHex) return true;
+    }
+    return false;
+  }
+
+  /** Resolve an advertised token to a known user_id at the current/previous/next epoch. */
+  userForToken(tokenHex, unixSec) {
+    if (typeof tokenHex !== 'string' || !TOKEN_HEX12.test(tokenHex)) return null;
+    const now = epochFor(unixSec);
+    for (const delta of [-1, 0, 1]) {
+      const epoch = now + delta;
+      if (epoch < 0) continue;
+      const userId = this.byToken.get(`${tokenHex}:${epoch}`);
+      if (userId) return userId;
+    }
+    return null;
+  }
 }
 
 function normalizeFlags(flags = {}) {
@@ -79,17 +135,18 @@ function normalizeFlags(flags = {}) {
   return byte & 0xff;
 }
 
-/** Android scan-response service data: token(6) || flags(1) || summaryTag(2) = 9 bytes. */
-export function advertisementPayload(userIdHex, unixSec, flags = {}) {
-  const token = Buffer.from(tokenFor(userIdHex, unixSec), 'hex');
+/** summary_tag = SHA-256(summary_value)[0..2]; 0x0000 means "no SUMMARY / unknown" (review B2). */
+export function summaryTagFor(summaryValue) {
+  if (summaryValue == null) return Buffer.alloc(2);
+  return crypto.createHash('sha256').update(Buffer.from(summaryValue)).digest().subarray(0, 2);
+}
+
+/** Android scan-response service data: token(6) || flags(1) || summary_tag(2) = 9 bytes. */
+export function advertisementPayload(tokenHex, flags = {}, summaryValue = null) {
+  if (typeof tokenHex !== 'string' || !TOKEN_HEX12.test(tokenHex)) throw new RangeError('token must be 12 lowercase hex chars');
+  const token = Buffer.from(tokenHex, 'hex');
   const flagByte = normalizeFlags(flags);
-  const tag = crypto
-    .createHash('sha256')
-    .update(token)
-    .update(Buffer.from([flagByte]))
-    .digest()
-    .subarray(0, 2);
-  return Buffer.concat([token, Buffer.from([flagByte]), tag]);
+  return Buffer.concat([token, Buffer.from([flagByte]), summaryTagFor(summaryValue)]);
 }
 
 export function decodeAdvertisementPayload(payload) {
@@ -129,8 +186,9 @@ export function base32Encode(bytes) {
 }
 
 /** iOS foreground local name: "LU" + base32(token(6) || flags(1)) = 14 bytes. */
-export function localNameFor(userIdHex, unixSec, flags = {}) {
-  const token = Buffer.from(tokenFor(userIdHex, unixSec), 'hex');
+export function localNameFor(tokenHex, flags = {}) {
+  if (typeof tokenHex !== 'string' || !TOKEN_HEX12.test(tokenHex)) throw new RangeError('token must be 12 lowercase hex chars');
+  const token = Buffer.from(tokenHex, 'hex');
   const flagByte = normalizeFlags(flags);
   return SESSION_CONSTANTS.localNamePrefix + base32Encode(Buffer.concat([token, Buffer.from([flagByte])]));
 }
@@ -178,15 +236,21 @@ function validateSummaryOptions(bitsPerId, hashCount, idCount) {
   }
 }
 
-/** Bloom filter length in bytes for n ids, rounded up. */
+/** Bloom filter length in bytes for n ids, rounded up. Rejects values above the 492-byte ATT cap. */
 export function filterBytesFor(idCount, bitsPerId = SESSION_CONSTANTS.summaryDefaultBitsPerId) {
   if (!Number.isInteger(idCount) || idCount < 0 || idCount > SESSION_CONSTANTS.summaryMaxIds) {
     throw new RangeError('id_count out of range');
   }
-  return Math.ceil((idCount * bitsPerId) / 8);
+  if (!Number.isInteger(bitsPerId) || bitsPerId < SESSION_CONSTANTS.summaryMinBitsPerId || bitsPerId > SESSION_CONSTANTS.summaryMaxBitsPerId) {
+    throw new RangeError('bits_per_id out of range');
+  }
+  const bytes = Math.ceil((idCount * bitsPerId) / 8);
+  if (bytes > SESSION_CONSTANTS.summaryMaxFilterBytes) throw new RangeError('filter too large');
+  return bytes;
 }
 
-function summaryHash(salt, msgId) {
+/** Bloom hash pair for one msg_id: h1 = BE_u32(H[0..3]), h2 = (BE_u32(H[4..7]) | 1) as unsigned. */
+export function summaryHash(salt, msgId) {
   const hash = crypto
     .createHash('sha256')
     .update(SESSION_CONSTANTS.summaryDomain, 'utf8')
