@@ -56,7 +56,6 @@ final class PairingOverlayController {
     private var cancellable: AnyCancellable?
     private var foregroundObserver: AnyCancellable?
     private weak var appState: AppState?
-    private var lastHapticReqMsgId: Data?
 
     private init() {}
 
@@ -81,11 +80,8 @@ final class PairingOverlayController {
     }
 
     private func update(responder: InboundPairingPrompt?, initiator: OutboundPairingSession?) {
-        if PairingPromptPolicy.isNewResponderPrompt(responder, previousReqMsgId: lastHapticReqMsgId) {
-            lastHapticReqMsgId = responder?.reqMsgId
-            UINotificationFeedbackGenerator().notificationOccurred(.warning)
-        }
-
+        // No haptic here: AppState.responderPromptDidAppear plays the single haptic per request
+        // (cleo review: it used to fire from both places).
         guard PairingPromptPolicy.card(responder: responder, initiator: initiator) != nil else {
             window?.isHidden = true
             window = nil

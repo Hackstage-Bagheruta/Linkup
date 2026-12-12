@@ -1227,7 +1227,12 @@ final class AppState: ObservableObject {
         lastShownResponderReqMsgId = prompt.reqMsgId
         eventLogger.logPairingPrompt(state: "shown", peerId: prompt.peerUserId, reqMsgId: prompt.reqMsgId)
 
-        guard UIApplication.shared.applicationState != .active else { return }
+        // Exactly one alert per friend request: a haptic in the foreground, otherwise the notification
+        // (which vibrates by itself), never both.
+        guard UIApplication.shared.applicationState != .active else {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            return
+        }
         let payload = AnnouncementNotificationPayload(
             identifier: "linkup.pairing.\(prompt.reqMsgId.hexString)",
             title: "Friend request",
