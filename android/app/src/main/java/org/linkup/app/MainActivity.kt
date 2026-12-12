@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
@@ -30,6 +31,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import org.linkup.app.ble.BlePermissions
 import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpLogFileProvider
@@ -40,6 +42,7 @@ import org.linkup.app.map.FestivalMapView
 import org.linkup.app.map.MapPalette
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.ui.CompassSensorTracker
+import org.linkup.app.ui.DestructiveConfirmDialog
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
 import org.linkup.app.ui.RadarCanvasView
@@ -730,7 +733,12 @@ class MainActivity : Activity(), LinkUpUiListener {
                     setPadding(dp(16), dp(14), dp(16), dp(14))
                     isClickable = true
                     isFocusable = true
+                    isLongClickable = true
                     setOnClickListener { showChatSheet(uid, name) }
+                    setOnLongClickListener {
+                        showFriendRowActions(uid, name)
+                        true
+                    }
                 }
                 val textCol = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
@@ -1806,14 +1814,55 @@ class MainActivity : Activity(), LinkUpUiListener {
         val dialog = AlertDialog.Builder(this, dialogTheme())
             .setTitle(friendName)
             .setView(wrapper)
+            .setNeutralButton("Delete conversation", null)
             .setPositiveButton("Done", null)
             .create()
+        dialog.setOnShowListener {
+            dialog.getButton(DialogInterface.BUTTON_NEUTRAL)?.apply {
+                setTextColor(red)
+                setOnClickListener {
+                    confirmDeleteConversation(recipient, friendName) {
+                        renderChatThreadMessages(threadBox, svc, recipient, friendName)
+                    }
+                }
+            }
+        }
         dialog.setOnDismissListener {
             activeChatPeer = null
             activeChatMessagesBox = null
         }
         dialog.show()
         threadScroll.post { threadScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun showFriendRowActions(peerId: Bytes8, friendName: String) {
+        DestructiveConfirmDialog.showRowActions(
+            context = this,
+            themeResId = dialogTheme(),
+            title = friendName,
+            actions = listOf(
+                "Delete conversation" to { confirmDeleteConversation(peerId, friendName) },
+            ),
+        )
+    }
+
+    private fun confirmDeleteConversation(
+        peerId: Bytes8,
+        friendName: String,
+        onDeleted: (() -> Unit)? = null,
+    ) {
+        DestructiveConfirmDialog.showConfirm(
+            context = this,
+            themeResId = dialogTheme(),
+            title = "Delete conversation",
+            message = "This deletes all messages with $friendName from this phone only.",
+            confirmLabel = "Delete conversation",
+        ) { _ ->
+            bleService?.deleteConversation(peerId)
+            onDeleted?.invoke()
+            renderState()
+            Toast.makeText(this, "Conversation with $friendName deleted", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun renderChatThreadMessages(
@@ -1957,6 +2006,26 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         // Hidden Demo & Diagnostic Tools (kept off main tabs for iOS parity)
         addView(sectionLabel("Demo & Diagnostic Tools"))
+        addView(pillButton("Delete All Conversations", primary = false) {
+            DestructiveConfirmDialog.showConfirm(
+                context = this@MainActivity,
+                themeResId = dialogTheme(),
+                title = "Delete all conversations",
+                message = "This deletes all local message histories from this phone only. Paired friends stay saved.",
+                confirmLabel = "Delete all",
+            ) { _ ->
+                val removed = bleService?.deleteAllConversations() ?: 0
+                logActionFeedback.text = "Deleted all local conversations ($removed msgs)."
+                logActionFeedback.visibility = View.VISIBLE
+                renderState()
+            }
+        }.apply {
+            setTextColor(red)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        })
         addView(pillButton("Reset Passive HLL Counter", primary = false) {
             bleService?.resetPassiveCrowdCounter()
             logActionFeedback.text = "Passive HLL counter reset."
