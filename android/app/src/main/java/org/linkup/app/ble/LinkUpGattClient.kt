@@ -556,11 +556,9 @@ class LinkUpGattClient(
      */
     private fun isOverflowCandidate(result: ScanResult): Boolean {
         val record = result.scanRecord ?: return false
-        if (record.serviceUuids?.any { it.uuid == BleSpec.SERVICE_LINKUP } == true) return false
-        val payload = record.getManufacturerSpecificData(IosOverflowArea.APPLE_COMPANY_ID) ?: return false
-        if (!IosOverflowArea.isOverflowAdvert(payload)) return false
-        val bit = IosOverflowArea.LINKUP_BIT ?: return true
-        return IosOverflowArea.isBitSet(payload, bit)
+        val serviceUuids = record.serviceUuids?.map { it.uuid } ?: emptyList()
+        val payload = record.getManufacturerSpecificData(IosOverflowArea.APPLE_COMPANY_ID)
+        return ScanCandidateGate.classify(serviceUuids, payload) == ScanCandidateKind.IOS_OVERFLOW
     }
 
     private fun handleScanResult(result: ScanResult) {
