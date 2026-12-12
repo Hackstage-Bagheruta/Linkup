@@ -469,6 +469,10 @@ public final class EventLogger {
         case .msg: return "MSG"
         case .receipt: return "RECEIPT"
         case .bcast: return "BCAST"
+        case .loc: return "LOC"
+        case .friendReq: return "FRIEND_REQ"
+        case .friendAck: return "FRIEND_ACK"
+        case .friendConfirm: return "FRIEND_CONFIRM"
         }
     }
 
