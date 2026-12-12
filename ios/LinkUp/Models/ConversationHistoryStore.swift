@@ -13,6 +13,8 @@ struct ConversationHistoryStore {
         var messages: [ChatMessage]
         /// Monotonic last-interaction sequence per peer `user_id` (conversation sort tie-break).
         var interactionSequenceByPeerId: [Data: UInt64]
+        /// MSG-STATUS: outgoing `msg_id`s already handed over to at least one nearby phone ("Sent").
+        var handedOffMessageIds: Set<Data> = []
 
         static let empty = Snapshot(messages: [], interactionSequenceByPeerId: [:])
     }
@@ -22,6 +24,8 @@ struct ConversationHistoryStore {
         var messages: [ChatMessage]
         /// Keyed by lowercase hex `user_id` so the JSON stays a plain object.
         var interactionSequence: [String: UInt64]
+        /// MSG-STATUS (optional, so files written before it still load): hex `msg_id`s handed off.
+        var handedOffMessageIds: [String]?
     }
 
     static let formatVersion = 1
@@ -47,7 +51,12 @@ struct ConversationHistoryStore {
                 sequences[peerId] = seq
             }
         }
-        return Snapshot(messages: decoded.messages, interactionSequenceByPeerId: sequences)
+        let handedOff = Set((decoded.handedOffMessageIds ?? []).compactMap { Data(hexString: $0) })
+        return Snapshot(
+            messages: decoded.messages,
+            interactionSequenceByPeerId: sequences,
+            handedOffMessageIds: handedOff
+        )
     }
 
     /// Best-effort atomic write; failures are swallowed so BLE/UI paths never crash.
@@ -57,10 +66,14 @@ struct ConversationHistoryStore {
         for (peerId, seq) in snapshot.interactionSequenceByPeerId {
             sequences[peerId.hexString] = seq
         }
+        // Only keep "handed off" ids for messages that still exist (deleted conversations drop theirs).
+        let existingIds = Set(snapshot.messages.map(\.id))
+        let handedOff = snapshot.handedOffMessageIds.filter { existingIds.contains($0) }
         let file = FileFormat(
             version: Self.formatVersion,
             messages: snapshot.messages,
-            interactionSequence: sequences
+            interactionSequence: sequences,
+            handedOffMessageIds: handedOff.map(\.hexString).sorted()
         )
         do {
             try FileManager.default.createDirectory(

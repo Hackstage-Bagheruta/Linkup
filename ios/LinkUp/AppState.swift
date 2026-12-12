@@ -80,6 +80,8 @@ final class AppState: ObservableObject {
     // Messaging & Pairing
     @Published var pairedFriends: [PairedFriend] = []
     @Published var messages: [ChatMessage] = []
+    /// MSG-STATUS: outgoing `msg_id`s handed over to at least one nearby phone (persisted with history).
+    @Published private(set) var handedOffMessageIds: Set<Data> = []
     @Published private(set) var lastInteractionSequence: [Data: UInt64] = [:]
     private var nextInteractionSequence: UInt64 = 0
     /// LOW-7: persisted local message history (separate from friendships and the §6.1 dedup set).
@@ -328,8 +330,11 @@ final class AppState: ObservableObject {
             }
         }
 
-        bleManager.onFrameDeliveredToPeer = { msgId, peerUserId in
+        bleManager.onFrameDeliveredToPeer = { [weak self] msgId, peerUserId in
             engine.markSent(msgId: msgId, to: peerUserId)
+            Task { @MainActor in
+                self?.markMessageHandedOff(msgId)
+            }
         }
 
         bleManager.onPeerRSSI = { [weak self] identity, rssi, peripheralId in
@@ -475,7 +480,8 @@ final class AppState: ObservableObject {
 
         case .receipt:
             guard let ackedMsgId = frame.receiptAcknowledgedMsgId else { return }
-            if let idx = messages.firstIndex(where: { $0.id == ackedMsgId }) {
+            // MSG-STATUS: the first RECEIPT wins; a duplicate one changes nothing.
+            if let idx = messages.firstIndex(where: { $0.id == ackedMsgId }), !messages[idx].delivered {
                 messages[idx].delivered = true
                 messages[idx].receiptTrace = frame.hopTrace
                 persistConversationHistory()
@@ -561,6 +567,45 @@ final class AppState: ObservableObject {
         return true
     }
 
+    // MARK: - Delivery Status (MSG-STATUS)
+
+    /// Marks an outgoing message as handed over to a nearby phone ("Sent"). Relayed frames and
+    /// unknown ids are ignored; repeated hand-offs (several peers) change nothing.
+    func markMessageHandedOff(_ msgId: Data) {
+        guard !handedOffMessageIds.contains(msgId),
+              messages.contains(where: { $0.id == msgId && $0.isOutgoing }) else { return }
+        handedOffMessageIds.insert(msgId)
+        persistConversationHistory()
+    }
+
+    /// Delivery state of an outgoing message; `nil` for incoming messages.
+    func deliveryState(of message: ChatMessage, now: Date = Date()) -> MessageDeliveryState? {
+        guard message.isOutgoing else { return nil }
+        return MessageDeliveryState.resolve(
+            delivered: message.delivered,
+            handedOff: handedOffMessageIds.contains(message.id),
+            createdAt: message.createdAt,
+            now: now
+        )
+    }
+
+    /// "Retry" on a "Not delivered" message: sends the same text again as a new message (new `msg_id`)
+    /// and removes the expired one. Returns `false` if the message can't be retried.
+    @discardableResult
+    func retryMessage(_ message: ChatMessage, now: Date = Date()) -> Bool {
+        guard deliveryState(of: message, now: now) == .notDelivered,
+              let friend = pairedFriends.first(where: { $0.id == message.recipientId }),
+              let index = messages.firstIndex(where: { $0.id == message.id }) else { return false }
+        messages.remove(at: index)
+        handedOffMessageIds.remove(message.id)
+        if sendMessage(to: friend, text: message.text) {
+            return true
+        }
+        messages.insert(message, at: index)
+        persistConversationHistory()
+        return false
+    }
+
     private func recordInteraction(with peerId: Data) {
         nextInteractionSequence &+= 1
         lastInteractionSequence[peerId] = nextInteractionSequence
@@ -572,14 +617,21 @@ final class AppState: ObservableObject {
         let snapshot = conversationHistory.load()
         messages = snapshot.messages.sorted { $0.createdAt < $1.createdAt }
         lastInteractionSequence = snapshot.interactionSequenceByPeerId
+        handedOffMessageIds = snapshot.handedOffMessageIds
         nextInteractionSequence = snapshot.interactionSequenceByPeerId.values.max() ?? 0
     }
 
     private func persistConversationHistory() {
+        // Drop hand-off marks of deleted messages so the set never outlives its conversation.
+        let existingIds = Set(messages.map(\.id))
+        if !handedOffMessageIds.isSubset(of: existingIds) {
+            handedOffMessageIds = handedOffMessageIds.filter { existingIds.contains($0) }
+        }
         conversationHistory.save(
             ConversationHistoryStore.Snapshot(
                 messages: messages,
-                interactionSequenceByPeerId: lastInteractionSequence
+                interactionSequenceByPeerId: lastInteractionSequence,
+                handedOffMessageIds: handedOffMessageIds
             )
         )
     }
