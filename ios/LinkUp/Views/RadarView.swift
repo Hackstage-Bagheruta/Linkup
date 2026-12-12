@@ -3,7 +3,7 @@ import SwiftUI
 struct RadarView: View {
     @EnvironmentObject private var appState: AppState
     @State private var showingScannerSheet = false
-    @State private var showingLogSheet = false
+    @State private var showingSettings = false
     private let maxRadarDistance: Double = 25.0
 
     var body: some View {
@@ -23,21 +23,21 @@ struct RadarView: View {
                     Button {
                         showingScannerSheet = true
                     } label: {
-                        Label("Scan QR", systemImage: "qrcode.viewfinder")
+                        Label("Scan code", systemImage: "qrcode.viewfinder")
                             .labelStyle(.iconOnly)
                     }
                     .pillButton(primary: true, compact: true)
-                    .accessibilityLabel("Scan QR")
+                    .accessibilityLabel("Scan code")
 
+                    // 30f6662a: Settings (release). The event log moved to the debug-only Developer area.
                     Button {
-                        appState.refreshLogStats()
-                        showingLogSheet = true
+                        showingSettings = true
                     } label: {
-                        Label("Logs", systemImage: "doc.text")
+                        Label("Settings", systemImage: "gearshape.fill")
                             .labelStyle(.iconOnly)
                     }
                     .pillButton(primary: false, compact: true)
-                    .accessibilityLabel("Logs")
+                    .accessibilityLabel("Settings")
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
@@ -59,8 +59,8 @@ struct RadarView: View {
                 QRScannerView()
                     .environmentObject(appState)
             }
-            .sheet(isPresented: $showingLogSheet) {
-                EventLogSheet()
+            .sheet(isPresented: $showingSettings) {
+                SettingsView()
                     .environmentObject(appState)
                     .luSheetChrome()
             }
@@ -73,7 +73,7 @@ struct RadarView: View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
                 Label {
-                    Text(appState.blePoweredOn ? "Airplane-Mode BLE Active" : appState.bleStatusText)
+                    Text(appState.blePoweredOn ? ReleaseWording.worksOffline : appState.bleStatusText)
                 } icon: {
                     Image(systemName: appState.blePoweredOn ? "airplane" : "antenna.radiowaves.left.and.right.slash")
                 }
@@ -84,8 +84,15 @@ struct RadarView: View {
 
                 Spacer()
 
-                Label("~\(appState.hllCrowdCount) nearby", systemImage: "person.3.fill")
-                    .luChip()
+                Label(
+                    ReleaseWording.peopleAround(appState.hllCrowdCount, bluetoothOn: appState.blePoweredOn),
+                    systemImage: "person.3.fill"
+                )
+                .luChip()
+                .accessibilityLabel(
+                    "\(ReleaseWording.crowdEstimateTitle): "
+                        + ReleaseWording.peopleAround(appState.hllCrowdCount, bluetoothOn: appState.blePoweredOn)
+                )
             }
 
             HStack {
@@ -99,9 +106,11 @@ struct RadarView: View {
                 }
                 .font(.subheadline)
                 Spacer()
+                #if DEBUG
                 Text("ID \(Data(appState.ownUserId.prefix(4)).hexString)")
                     .font(.caption.monospaced())
                     .foregroundStyle(LUColor.textSecondary)
+                #endif
             }
         }
     }
@@ -175,7 +184,7 @@ struct RadarView: View {
                 ForEach(appState.discoveredPeers) { peer in
                     let point = radarOffset(for: peer, maxRadius: radius - 18)
                     let isPaired = appState.isPaired(peer.userId)
-                    let label = peer.displayName.isEmpty ? Data(peer.userId.prefix(4)).hexString : peer.displayName
+                    let label = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
                     VStack(spacing: 2) {
                         // REDESIGN-2: paired friends (people) are violet on the green radar.
                         Circle()
@@ -206,12 +215,20 @@ struct RadarView: View {
         )
     }
 
-    // MARK: - Discovered Peer List
+    // MARK: - Friends nearby / Phones nearby (30f6662a: never "peer")
+
+    private var friendsNearby: [RadarPeer] {
+        appState.discoveredPeers.filter { appState.isPaired($0.userId) }
+    }
+
+    private var phonesNearby: [RadarPeer] {
+        appState.discoveredPeers.filter { !appState.isPaired($0.userId) }
+    }
 
     private var peerListSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                LUHeading(lead: "", highlight: "Nearby", trail: "Peers (\(appState.discoveredPeers.count))")
+                LUHeading(lead: "", highlight: "Friends", trail: "nearby (\(friendsNearby.count))")
                 Spacer()
                 Text("\(Int(appState.headingDegrees.rounded()))° \(cardinalDirection(for: appState.headingDegrees))")
                     .font(.caption.monospacedDigit())
@@ -223,11 +240,11 @@ struct RadarView: View {
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.title2)
                         .foregroundStyle(LUColor.accent)
-                    Text("Scanning for LinkUp devices over Bluetooth…")
+                    Text("Looking for LinkUp phones nearby…")
                         .font(.subheadline)
                         .foregroundStyle(LUColor.textSecondary)
                         .multilineTextAlignment(.center)
-                    Text("Keep the app in the foreground. Works with Airplane Mode ON and Bluetooth ON.")
+                    Text("Keep LinkUp open. Works without signal, even in Airplane Mode with Bluetooth on.")
                         .font(.caption)
                         .foregroundStyle(LUColor.textTertiary)
                         .multilineTextAlignment(.center)
@@ -236,8 +253,24 @@ struct RadarView: View {
                 .padding(.vertical, LUSpacing.s)
                 .glassCard()
             } else {
-                ForEach(appState.discoveredPeers) { peer in
-                    peerRow(peer)
+                if friendsNearby.isEmpty {
+                    Text("None of your friends are nearby right now.")
+                        .font(.subheadline)
+                        .foregroundStyle(LUColor.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .glassCard(padding: 14)
+                } else {
+                    ForEach(friendsNearby) { peer in
+                        peerRow(peer)
+                    }
+                }
+
+                if !phonesNearby.isEmpty {
+                    LUHeading(lead: "", highlight: "Phones", trail: "nearby (\(phonesNearby.count))")
+                        .padding(.top, LUSpacing.xs)
+                    ForEach(phonesNearby) { peer in
+                        peerRow(peer)
+                    }
                 }
             }
         }
@@ -245,8 +278,7 @@ struct RadarView: View {
 
     private func peerRow(_ peer: RadarPeer) -> some View {
         let isPaired = appState.isPaired(peer.userId)
-        let shortId = Data(peer.userId.prefix(4)).hexString
-        let label = peer.displayName.isEmpty ? shortId : peer.displayName
+        let label = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
         let trace = appState.peerHopTraces[peer.userId] ?? []
 
         return HStack(spacing: 12) {
@@ -260,37 +292,38 @@ struct RadarView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(LUColor.textPrimary)
                     if isPaired {
-                        Text("Paired")
+                        Text("Friend")
                             .luChip(tint: LUColor.violet, fill: LUColor.violetSoft)
                     }
                 }
 
-                if trace.isEmpty {
-                    Label("Direct BLE · \(shortId)", systemImage: "arrow.left.arrow.right")
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(LUColor.textSecondary)
-                } else {
-                    Label(
-                        appState.formatHopTrace(srcId: peer.userId, hopTrace: trace),
-                        systemImage: "point.topleft.down.curvedto.point.bottomright.up"
-                    )
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(LUColor.accent)
-                }
+                Label(
+                    ReleaseWording.relayPath(relays: trace.count),
+                    systemImage: trace.isEmpty ? "arrow.left.arrow.right" : "point.topleft.down.curvedto.point.bottomright.up"
+                )
+                .font(.caption2)
+                .foregroundStyle(LUColor.textSecondary)
             }
 
             Spacer()
 
             VStack(alignment: .trailing, spacing: 2) {
-                Text(String(format: "%.1f m", peer.estimatedMeters))
-                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                Text(ReleaseWording.proximity(meters: peer.estimatedMeters))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(LUColor.textPrimary)
-                Text("\(peer.rawRSSI) dBm")
+                Text(ReleaseWording.aboutDistance(meters: peer.estimatedMeters))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(LUColor.textSecondary)
+                #if DEBUG
+                // Raw radio value: Developer detail, absent from release builds.
+                Text("\(peer.rawRSSI) dBm")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(LUColor.textTertiary)
+                #endif
             }
         }
         .glassCard(padding: 14)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Helpers
@@ -315,98 +348,5 @@ struct RadarView: View {
         let normalized = (degrees.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
         let idx = Int((normalized + 22.5) / 45.0) % 8
         return directions[idx]
-    }
-}
-
-// MARK: - Offline LOG-v1 Export & Clear Sheet
-
-private struct EventLogSheet: View {
-    @EnvironmentObject private var appState: AppState
-    @Environment(\.dismiss) private var dismiss
-    @State private var clearedNotice = false
-    @State private var confirmingDeleteAllConversations = false
-    @State private var deletedConversationsNotice: String?
-
-    private var formattedSize: String {
-        ByteCountFormatter.string(fromByteCount: Int64(appState.logByteCount), countStyle: .file)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Gate 2 Event Log (LOG-v1)") {
-                    LabeledContent("Device ID", value: appState.eventLogger.deviceIdHex)
-                        .font(.caption.monospaced())
-                    LabeledContent("Events", value: "\(appState.logEventCount)")
-                    LabeledContent("File Size", value: "\(formattedSize) / 5 MB ring")
-                }
-
-                Section {
-                    ShareLink(item: appState.logFileURL) {
-                        Label("Export log (.jsonl)", systemImage: "square.and.arrow.up")
-                            .frame(maxWidth: .infinity)
-                            .fontWeight(.semibold)
-                    }
-                    .pillButton(primary: true)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-
-                    Button(role: .destructive) {
-                        appState.clearEventLog()
-                        clearedNotice = true
-                    } label: {
-                        Label("Clear log", systemImage: "trash")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .tint(LUColor.alert)
-
-                    if clearedNotice {
-                        Label("Event log cleared.", systemImage: "checkmark.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(LUColor.accent)
-                    }
-                } footer: {
-                    Text("100% offline export via Files, AirDrop, or USB. No network upload.")
-                }
-
-                Section {
-                    Button(role: .destructive) {
-                        confirmingDeleteAllConversations = true
-                    } label: {
-                        Label("Delete all conversations", systemImage: "trash")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .disabled(appState.messages.isEmpty)
-
-                    if let deletedConversationsNotice {
-                        Label(deletedConversationsNotice, systemImage: "checkmark.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(LUColor.accent)
-                    }
-                } header: {
-                    Text("Conversations")
-                } footer: {
-                    Text("Deletes local message history only. Paired friends stay saved.")
-                }
-            }
-            .alert("Delete all conversations?", isPresented: $confirmingDeleteAllConversations) {
-                Button("Delete all", role: .destructive) {
-                    let removed = appState.deleteAllConversations()
-                    deletedConversationsNotice = "Deleted all local conversations (\(removed) msgs)."
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This deletes all message histories on this phone only. Paired friends stay saved.")
-            }
-            .navigationTitle("Event Log")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
-            .onAppear {
-                appState.refreshLogStats()
-            }
-        }
     }
 }

@@ -46,9 +46,34 @@ enum QRScanSuccess: Equatable, Sendable {
     var message: String {
         switch self {
         case .pairedFriend(let friend):
-            return "Paired with \(friend.displayName) (\(Data(friend.id.prefix(4)).hexString))"
-        case let .addedOrganizerKey(keyId, label):
-            return "Added organizer key #\(keyId): \(label)"
+            return "Added \(friend.displayName) as a friend."
+        case let .addedOrganizerKey(_, label):
+            // 30f6662a: no key number on release screens.
+            return "Added organizer: \(label)."
+        }
+    }
+}
+
+// MARK: - Attendee wording for organizer compose errors (30f6662a)
+
+extension OrganizerComposeError {
+    /// Plain message for release screens; `errorDescription` keeps the technical text for logs/tests.
+    var userMessage: String {
+        switch self {
+        case .composeLocked:
+            return "Unlock your organizer key first."
+        case .invalidSeedFormat:
+            return "Invalid organizer key."
+        case .untrustedSigningKey:
+            return "Organizer key not recognized."
+        case .emptyMessage:
+            return "Write an announcement first."
+        case .messageTooLong:
+            return "Announcement is too long. Make it shorter."
+        case .invalidTTL:
+            return "Choose how long the announcement stays up."
+        case .signingFailed:
+            return "Couldn't send the announcement. Try again."
         }
     }
 }
@@ -71,7 +96,10 @@ final class AppState: ObservableObject {
 
     // BLE & Radar
     @Published var blePoweredOn: Bool = false
+    /// Attendee wording for the Bluetooth state (30f6662a); `bleStatusDetail` keeps the scan/advertise split
+    /// for the debug-only Developer screen.
     @Published var bleStatusText: String = "Bluetooth starting…"
+    @Published private(set) var bleStatusDetail: String = "starting"
     @Published var headingDegrees: Double = 0
     @Published var discoveredPeers: [RadarPeer] = []
     @Published var peerHopTraces: [Data: [Data]] = [:]
@@ -274,23 +302,20 @@ final class AppState: ObservableObject {
             self.blePoweredOn = (state == .poweredOn)
             switch state {
             case .poweredOn:
-                if scanning && advertising {
-                    self.bleStatusText = "BLE Active (Scan + Adv)"
-                } else if scanning {
-                    self.bleStatusText = "BLE Scanning"
-                } else if advertising {
-                    self.bleStatusText = "BLE Advertising"
-                } else {
-                    self.bleStatusText = "Bluetooth Ready"
-                }
+                self.bleStatusText = "Bluetooth on"
+                self.bleStatusDetail = "poweredOn · scan=\(scanning) · adv=\(advertising)"
             case .poweredOff:
-                self.bleStatusText = "Bluetooth Off"
+                self.bleStatusText = "Bluetooth is off"
+                self.bleStatusDetail = "poweredOff"
             case .unauthorized:
-                self.bleStatusText = "Bluetooth Permission Needed"
+                self.bleStatusText = "Allow Bluetooth in Settings"
+                self.bleStatusDetail = "unauthorized"
             case .unsupported:
-                self.bleStatusText = "BLE Unsupported"
+                self.bleStatusText = "Bluetooth unavailable on this phone"
+                self.bleStatusDetail = "unsupported"
             default:
-                self.bleStatusText = "Bluetooth Starting…"
+                self.bleStatusText = "Bluetooth starting…"
+                self.bleStatusDetail = "state=\(state.rawValue)"
             }
         }
         .store(in: &cancellables)
@@ -532,7 +557,7 @@ final class AppState: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let utf8Count = trimmed.utf8.count
         guard utf8Count >= 1, utf8Count <= 280 else {
-            errorMessage = "Message must be 1 to 280 UTF-8 bytes."
+            errorMessage = "Message is empty or too long."
             return false
         }
 
@@ -543,7 +568,7 @@ final class AppState: ObservableObject {
             needsReceipt: true,
             now: now
         ) else {
-            errorMessage = "Failed to encode message frame."
+            errorMessage = "Couldn't send the message. Try again."
             return false
         }
 
@@ -853,30 +878,21 @@ final class AppState: ObservableObject {
     private static func describeQRError(_ error: Error) -> String {
         if let qrError = error as? QRPayloadError {
             switch qrError {
-            case .invalidURI:
-                return "Invalid LinkUp URI format."
-            case .unsupportedScheme(let scheme):
-                return "Unsupported URI scheme '\(scheme)'. Expected linkup://."
-            case .unsupportedHost(let host):
-                return "Unknown linkup:// action '\(host)'."
-            case .unsupportedVersion(let version):
-                return "Unsupported QR version v=\(version). Only v=1 is supported."
-            case .missingParameter(let name):
-                return "Missing required QR parameter '\(name)'."
-            case .invalidParameter(let name):
-                return "Invalid value for QR parameter '\(name)'."
+            // 30f6662a: one plain message for every malformed link/code; the reason is not user-actionable.
+            case .unsupportedVersion:
+                return "This code is from a different LinkUp version. Update the app and try again."
+            case .invalidURI, .unsupportedScheme, .unsupportedHost, .missingParameter, .invalidParameter:
+                return "That link didn't work. Ask your friend to show their LinkUp code again."
             }
         }
         if let orgError = error as? OrganizerKeyError {
             switch orgError {
-            case .storeFull(let maxKeys):
-                return "Organizer key store is full (max \(maxKeys) keys)."
-            case .invalidPublicKeyLength, .invalidPublicKeyHex:
-                return "Invalid organizer Ed25519 public key."
-            case .invalidQRPayload:
-                return "Invalid organizer QR payload."
-            case .bundledResourceNotFound(let name):
-                return "Bundled resource '\(name)' not found."
+            case .storeFull:
+                return "Too many organizers saved on this phone."
+            case .invalidPublicKeyLength, .invalidPublicKeyHex, .invalidQRPayload:
+                return "Invalid organizer key."
+            case .bundledResourceNotFound:
+                return "Organizer key not recognized."
             }
         }
         return error.localizedDescription
@@ -1061,11 +1077,11 @@ final class AppState: ObservableObject {
         alert: OrganizerBroadcast,
         organizerLabel: String
     ) {
-        let hops = alert.hopTrace.count
+        // 30f6662a: notifications are release-facing too — no hop count or key label.
         let payload = AnnouncementNotificationPayload(
             identifier: "linkup.announcement.\(alert.id.hexString)",
-            title: "✓ Announcement (\(organizerLabel))",
-            body: "\(alert.text) · \(hops) hop(s) · 0 internet",
+            title: "✓ Official: \(organizerLabel)",
+            body: "\(alert.text) · Official · no signal needed",
             announcementIdHex: alert.id.hexString
         )
         announcementNotificationClient.fetchAuthorizationStatus { [weak self] status in
@@ -1093,16 +1109,16 @@ final class AppState: ObservableObject {
         case let .success(unlocked):
             unlockedOrganizerKey = unlocked
             errorMessage = nil
-            statusBanner = "Organizer compose unlocked: \(unlocked.label) (#\(unlocked.keyId))"
+            statusBanner = "Organizer mode on: \(unlocked.label)."
         case let .failure(error):
-            errorMessage = error.errorDescription
+            errorMessage = error.userMessage
         }
         return result
     }
 
     func lockOrganizerSigningKey() {
         unlockedOrganizerKey = nil
-        statusBanner = "Organizer compose locked."
+        statusBanner = "Organizer mode off."
     }
 
     @discardableResult
@@ -1112,7 +1128,7 @@ final class AppState: ObservableObject {
         now: UInt32? = nil
     ) -> Result<LinkUpFrame, OrganizerComposeError> {
         guard let signingKey = unlockedOrganizerKey else {
-            errorMessage = OrganizerComposeError.composeLocked.errorDescription
+            errorMessage = OrganizerComposeError.composeLocked.userMessage
             return .failure(.composeLocked)
         }
         let resolvedNow = now ?? UInt32(Date().timeIntervalSince1970)
@@ -1144,10 +1160,10 @@ final class AppState: ObservableObject {
             }
             bleManager.notifyNewEligibleFrame(for: nil)
             errorMessage = nil
-            statusBanner = "Signed announcement queued for BLE relay (\(signingKey.label))."
+            statusBanner = "Announcement sent."
             return .success(frame)
         case let .failure(error):
-            errorMessage = error.errorDescription
+            errorMessage = error.userMessage
             return .failure(error)
         }
     }

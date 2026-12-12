@@ -253,7 +253,7 @@ final class QRScannerTests: XCTestCase {
             "linkup://pair?v=2&id=c3c3c3c3c3c3c3c3&n=Bad"
         )
         if case .failure(let err) = badVersionResult {
-            XCTAssertTrue(err.message.contains("v=2"))
+            XCTAssertTrue(err.message.contains("different LinkUp version"), "plain wording (30f6662a), no raw v=2")
             XCTAssertEqual(appState.errorMessage, err.message)
         } else {
             XCTFail("Expected failure for v=2")

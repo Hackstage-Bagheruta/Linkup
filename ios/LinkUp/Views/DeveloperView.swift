@@ -17,7 +17,7 @@ struct DeveloperView: View {
             Section("This phone") {
                 LabeledContent("User ID", value: appState.ownUserId.hexString)
                     .font(.caption.monospaced())
-                LabeledContent("Bluetooth", value: appState.bleStatusText)
+                LabeledContent("Bluetooth", value: appState.bleStatusDetail)
                     .font(.caption.monospaced())
                 LabeledContent("Passive HLL count", value: "~\(appState.hllCrowdCount)")
             }
