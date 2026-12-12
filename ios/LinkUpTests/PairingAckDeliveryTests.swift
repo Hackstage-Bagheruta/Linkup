@@ -234,12 +234,14 @@ final class PairingAckDeliveryTests: XCTestCase {
 
         // The transport confirms the write (§6.2 `sent_to`): that is the `onFrameDeliveredToPeer` callback.
         responder.bleManager.onFrameDeliveredToPeer?(ack.msgId, initiator.ownUserId)
-        // The handler hops to the main actor; let it run.
-        await Task.yield()
-        await Task.yield()
-        responder.eventLogger.flush()
-
-        var path = try logEvents(from: logURL, named: "pairing_ack_tx_path")
+        // The handler hops to the main actor. Poll with a hard 2 s bound instead of counting yields, so this can
+        // neither race nor hang a CI/simulator run.
+        var path = try await waitForLogEvents(
+            from: logURL,
+            named: "pairing_ack_tx_path",
+            count: 1,
+            logger: responder.eventLogger
+        )
         XCTAssertEqual(path.count, 1, "the ACK leaving the phone must be logged once")
         let pathEvent = try XCTUnwrap(path.first, "the ACK leaving the phone must be logged")
         XCTAssertEqual(pathEvent["msg_id"] as? String, EventLogger.hex16(ack.msgId))
@@ -251,13 +253,34 @@ final class PairingAckDeliveryTests: XCTestCase {
 
         // A second confirmation for the same frame must not log twice.
         responder.bleManager.onFrameDeliveredToPeer?(ack.msgId, initiator.ownUserId)
-        await Task.yield()
+        try? await Task.sleep(nanoseconds: 100_000_000)
         responder.eventLogger.flush()
         path = try logEvents(from: logURL, named: "pairing_ack_tx_path")
-        XCTAssertEqual(path.count, 1)
+        XCTAssertEqual(path.count, 1, "one ACK, one delivery record")
     }
 
     // MARK: - Log helpers
+
+    /// Polls the JSONL file until `count` events named `event` exist, bounded to `timeout`. The event is written
+    /// from a `Task { @MainActor }` hop, so polling with a deadline is deterministic; the deadline means a missing
+    /// event fails the test instead of hanging the suite.
+    private func waitForLogEvents(
+        from url: URL,
+        named event: String,
+        count: Int,
+        logger: EventLogger,
+        timeout: TimeInterval = 2.0
+    ) async throws -> [[String: Any]] {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            logger.flush()
+            let found = try logEvents(from: url, named: event)
+            if found.count >= count || Date() >= deadline {
+                return found
+            }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
 
     private func logEvents(from url: URL, named event: String) throws -> [[String: Any]] {
         let content = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
