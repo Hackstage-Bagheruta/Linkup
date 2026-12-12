@@ -3,8 +3,9 @@ package org.linkup.app.ble
 import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.PeerIdentity
+import org.linkup.app.signal.Cal2RssiTracker
 import org.linkup.app.signal.ProximityBucket
-import org.linkup.app.signal.RssiKalmanFilter
+import org.linkup.app.signal.RssiBandClassifier
 import org.linkup.app.signal.SignalKalman
 
 /**
@@ -29,6 +30,7 @@ data class PeerSnapshot(
     val bearingDeg: Double,
     val lastSeenMs: Long,
     val isPaired: Boolean,
+    val proximityLabel: String = RssiBandClassifier.formatDisplay(proximity, distanceM),
 )
 
 class PeerSessionRegistry(
@@ -42,25 +44,13 @@ class PeerSessionRegistry(
         var lastSeenMs: Long,
         var cooldownUntilMs: Long = 0L,
         var hasNewEligibleFrame: Boolean = true,
-        val kalman: RssiKalmanFilter = RssiKalmanFilter(),
-        var lastKalmanUpdateMs: Long? = null,
+        val rssiTracker: Cal2RssiTracker = Cal2RssiTracker(),
         var bearingDeg: Double = defaultBearingFor(userId),
     ) {
         fun recordRssi(rssi: Int, nowMs: Long) {
             lastRssi = rssi
             lastSeenMs = nowMs
-            val clamped = rssi.toDouble().coerceIn(
-                kalman.config.minValidRssiDbm,
-                kalman.config.maxValidRssiDbm,
-            )
-            val prevMs = lastKalmanUpdateMs
-            val dtSec = if (prevMs != null && nowMs > prevMs) {
-                ((nowMs - prevMs) / 1000.0).coerceAtLeast(0.05)
-            } else {
-                null
-            }
-            kalman.update(clamped, dtSec)
-            lastKalmanUpdateMs = nowMs
+            rssiTracker.update(rssi.toDouble(), nowMs / 1000.0)
         }
     }
 
@@ -188,23 +178,27 @@ class PeerSessionRegistry(
         pairedFriends[userId] ?: peers[userId]?.displayName
 
     @Synchronized
-    fun snapshots(): List<PeerSnapshot> = peers.values.map {
-        val st = it.kalman.state()
-        val filtRssi = st?.filteredRssiDbm ?: it.lastRssi.toDouble()
-        val dist = st?.distanceM ?: SignalKalman.rssiToDistanceMeters(filtRssi)
-        val prox = st?.proximity ?: SignalKalman.distanceToProximityBucket(dist)
-        PeerSnapshot(
-            userId = it.userId,
-            displayName = pairedFriends[it.userId] ?: it.displayName,
-            latestAddress = it.latestAddress,
-            lastRssi = it.lastRssi,
-            filteredRssiDbm = filtRssi,
-            distanceM = dist,
-            proximity = prox,
-            bearingDeg = it.bearingDeg,
-            lastSeenMs = it.lastSeenMs,
-            isPaired = pairedFriends.containsKey(it.userId),
-        )
+    fun snapshots(): List<PeerSnapshot> {
+        val nowSec = clockMs() / 1000.0
+        return peers.values.map {
+            val filtRssi = it.rssiTracker.filteredRssiDbm() ?: it.lastRssi.toDouble()
+            val dist = it.rssiTracker.distanceMeters()
+            val prox = it.rssiTracker.bandAt(nowSec)
+            val label = RssiBandClassifier.formatDisplay(prox, dist)
+            PeerSnapshot(
+                userId = it.userId,
+                displayName = pairedFriends[it.userId] ?: it.displayName,
+                latestAddress = it.latestAddress,
+                lastRssi = it.lastRssi,
+                filteredRssiDbm = filtRssi,
+                distanceM = dist,
+                proximity = prox,
+                bearingDeg = it.bearingDeg,
+                lastSeenMs = it.lastSeenMs,
+                isPaired = pairedFriends.containsKey(it.userId),
+                proximityLabel = label,
+            )
+        }
     }
 
     companion object {

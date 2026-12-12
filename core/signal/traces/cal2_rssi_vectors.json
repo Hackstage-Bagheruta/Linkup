@@ -1,0 +1,992 @@
+{
+  "generator": "core/signal/gen_cal2.mjs",
+  "source": "docs/research/crowd-calibration.md (§1 points 4-5, §2.1, §7, §8 — CAL-2 63ec22e0)",
+  "constants": {
+    "processNoiseQPerSec": 0.8,
+    "measurementNoiseR": 25,
+    "minDtSec": 0.05,
+    "prefilterWindowSec": 2,
+    "prefilterQuantile": 0.75,
+    "veryCloseEnterDbm": -62,
+    "nearbyEnterDbm": -78,
+    "hysteresisDb": 3,
+    "timeoutSec": 30,
+    "txPowerAndroidDbm": -56,
+    "txPowerIosDbm": -60,
+    "rxOffsetAndroidDbm": 0,
+    "rxOffsetIosDbm": 0,
+    "pathLossShortN": 2,
+    "pathLossCrowdN": 2.7,
+    "minValidRssiDbm": -127,
+    "maxValidRssiDbm": 20,
+    "uncalibrated": [
+      "txPowerAndroidDbm",
+      "txPowerIosDbm",
+      "rxOffsetAndroidDbm",
+      "rxOffsetIosDbm",
+      "pathLossCrowdN"
+    ]
+  },
+  "p75_rule": "sort ascending samples in [t - 2.0, t]; pick index floor((3 * n - 1) / 4)",
+  "hysteresis_rule": "IMMEDIATE >= -62 (exit < -65), NEAR >= -78 (exit < -81), FAR < -78, > 30 s -> OUT_OF_RANGE",
+  "hysteresis_vectors": [
+    {
+      "current": "OUT_OF_RANGE",
+      "rssi": -62,
+      "expected": "IMMEDIATE"
+    },
+    {
+      "current": "IMMEDIATE",
+      "rssi": -63,
+      "expected": "IMMEDIATE"
+    },
+    {
+      "current": "IMMEDIATE",
+      "rssi": -64.9,
+      "expected": "IMMEDIATE"
+    },
+    {
+      "current": "IMMEDIATE",
+      "rssi": -65.1,
+      "expected": "NEAR"
+    },
+    {
+      "current": "NEAR",
+      "rssi": -63,
+      "expected": "NEAR"
+    },
+    {
+      "current": "NEAR",
+      "rssi": -62,
+      "expected": "IMMEDIATE"
+    },
+    {
+      "current": "NEAR",
+      "rssi": -78.5,
+      "expected": "NEAR"
+    },
+    {
+      "current": "NEAR",
+      "rssi": -80.9,
+      "expected": "NEAR"
+    },
+    {
+      "current": "NEAR",
+      "rssi": -81.1,
+      "expected": "FAR"
+    },
+    {
+      "current": "FAR",
+      "rssi": -79,
+      "expected": "FAR"
+    },
+    {
+      "current": "FAR",
+      "rssi": -78,
+      "expected": "NEAR"
+    }
+  ],
+  "display_vectors": [
+    {
+      "band": "IMMEDIATE",
+      "distance_m": 1.2,
+      "expected": "Very close · About 1 m"
+    },
+    {
+      "band": "IMMEDIATE",
+      "distance_m": 0.3,
+      "expected": "Very close · About 0.5 m"
+    },
+    {
+      "band": "NEAR",
+      "distance_m": 4.7,
+      "expected": "Nearby"
+    },
+    {
+      "band": "FAR",
+      "distance_m": 18,
+      "expected": "Far"
+    },
+    {
+      "band": "OUT_OF_RANGE",
+      "distance_m": 50,
+      "expected": "Not nearby"
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "step_away_5hz_android_tx",
+      "tx_power_dbm": -56,
+      "steps": [
+        {
+          "op": "sample",
+          "t": 0,
+          "rssi": -56,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 0.2,
+          "rssi": -56,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 0.4,
+          "rssi": -56,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 0.6,
+          "rssi": -56,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 0.8,
+          "rssi": -56,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 1,
+          "rssi": -56,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 1.2,
+          "rssi": -56,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 1.4,
+          "rssi": -56,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 1.6,
+          "rssi": -56,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 1.8,
+          "rssi": -56,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 2,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 2.2,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 2.4,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 2.6,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 2.8,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 3,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 3.2,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 3.4,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 3.6,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -58.377629,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1.5 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 3.8,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -60.52157,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1.5 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 4,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -62.461629,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 2 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 4.2,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -64.222455,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 2.5 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 4.4,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -65.824665,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 4.6,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -67.285689,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 4.8,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -68.620406,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 5,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -69.841633,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 5.2,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -70.960497,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 5.4,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -71.986729,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 5.6,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -72.928899,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 5.8,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -73.794598,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 6,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -74.590582,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 6.2,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -75.322898,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 6.4,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -75.996977,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 6.6,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -76.617714,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 6.8,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -77.18954,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 7,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -77.716472,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 7.2,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -78.202162,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 7.4,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -78.64994,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 7.6,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -79.062843,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 7.8,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -79.443651,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        }
+      ]
+    },
+    {
+      "id": "step_away_1hz_ios_tx",
+      "tx_power_dbm": -60,
+      "steps": [
+        {
+          "op": "sample",
+          "t": 0,
+          "rssi": -56,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 0.5 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 1,
+          "rssi": -56,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 0.5 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 2,
+          "rssi": -56,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 0.5 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 3,
+          "rssi": -56,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 0.5 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 4,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 0.5 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 5,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -56,
+            "filtered_rssi": -56,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 0.5 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 6,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -61.479144,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1 m"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 7,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -65.655817,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 8,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -68.932389,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 9,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -71.553769,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 10,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -73.679524,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 11,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -75.419589,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 12,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -76.85325,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 13,
+          "rssi": -84,
+          "expected": {
+            "prefiltered_rssi": -84,
+            "filtered_rssi": -78.039832,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        }
+      ]
+    },
+    {
+      "id": "body_dip_95dbm_no_flicker",
+      "tx_power_dbm": -56,
+      "steps": [
+        {
+          "op": "sample",
+          "t": 0,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 0.2,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 0.4,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 0.6,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 0.8,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 1,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 1.2,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 1.4,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 1.6,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 1.8,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 2,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 2.2,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 2.4,
+          "rssi": -95,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 2.6,
+          "rssi": -95,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 2.8,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 3,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 3.2,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 3.4,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 3.6,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 3.8,
+          "rssi": -70,
+          "expected": {
+            "prefiltered_rssi": -70,
+            "filtered_rssi": -70,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        }
+      ]
+    },
+    {
+      "id": "timeout_30s_and_recovery",
+      "tx_power_dbm": -56,
+      "steps": [
+        {
+          "op": "sample",
+          "t": 100,
+          "rssi": -58,
+          "expected": {
+            "prefiltered_rssi": -58,
+            "filtered_rssi": -58,
+            "band": "IMMEDIATE",
+            "display_text": "Very close · About 1.5 m"
+          }
+        },
+        {
+          "op": "check_timeout",
+          "now": 129.9,
+          "expected": {
+            "band": "IMMEDIATE"
+          }
+        },
+        {
+          "op": "check_timeout",
+          "now": 130.1,
+          "expected": {
+            "band": "OUT_OF_RANGE"
+          }
+        },
+        {
+          "op": "sample",
+          "t": 135,
+          "rssi": -72,
+          "expected": {
+            "prefiltered_rssi": -72,
+            "filtered_rssi": -72,
+            "band": "NEAR",
+            "display_text": "Nearby"
+          }
+        }
+      ]
+    }
+  ]
+}
