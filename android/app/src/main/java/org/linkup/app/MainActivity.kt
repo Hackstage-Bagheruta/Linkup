@@ -67,6 +67,7 @@ import org.linkup.app.map.FestivalMapView
 import org.linkup.app.map.MapPalette
 import org.linkup.app.map.MapV1Feature
 import org.linkup.app.map.MeetMapPreviewView
+import org.linkup.app.map.MeetMapClickBinder
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.ReportCategory
 import org.linkup.app.protocol.ReportSnapshot
@@ -3552,8 +3553,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
 
-            addView(
-                MeetMapPreviewView(
+            val mapPreview = MeetMapPreviewView(
                     context = this@MainActivity,
                     targetLat = card.latValue,
                     targetLon = card.lonValue,
@@ -3563,10 +3563,10 @@ class MainActivity : Activity(), LinkUpUiListener {
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         dp(124),
                     )
-                },
-            )
+                }
+            addView(mapPreview)
 
-            addView(TextView(this@MainActivity).apply {
+            val openButton = TextView(this@MainActivity).apply {
                 text = PoiMeetingStrings.OPEN_ON_MAP
                 setTextColor(buttonText)
                 textSize = 13f
@@ -3580,16 +3580,21 @@ class MainActivity : Activity(), LinkUpUiListener {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                 ).apply { topMargin = dp(6) }
-                setOnClickListener { openMeetLocationOnMap(card) }
-            })
+            }
+            addView(openButton)
 
             if (card.sentence.isNotEmpty()) {
                 addView(TextView(this@MainActivity).apply {
                     text = card.sentence
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     setTextColor(textColor)
                     textSize = 15f
                     setPadding(dp(6), dp(8), dp(6), dp(2))
                 })
+            }
+            MeetMapClickBinder.bind(this, mapPreview, openButton,
+                listOf(card.sentence, PoiMeetingStrings.OPEN_ON_MAP).filter { it.isNotBlank() }.joinToString(". ")) {
+                openMeetLocationOnMap(card)
             }
         }
     }
