@@ -132,6 +132,44 @@ final class PrecisionRangingTests: XCTestCase {
         XCTAssertEqual(adapter.prepareCount, 1)
     }
 
+    /// R3(b) follow-up tracked from 00ee065: verifies the internal expiry Task clears `fix`,
+    /// transitions `.precision -> .waiting`, fires `onChange`, and cancels on fresh observation or stop().
+    @MainActor
+    func testExpiryTimerClearsFixAndFallsBackToWaiting() async throws {
+        let adapter = MockNative()
+        let ranging = PrecisionRanging(
+            native: adapter,
+            exchange: MockExchange(),
+            enabled: true,
+            freshness: 0.05
+        )
+        var transitions: [PrecisionRanging.State] = []
+        ranging.onChange = { transitions.append(ranging.state) }
+
+        ranging.setConsent(true, for: friend)
+        await ranging.start(friendID: friend)
+
+        let fix = PrecisionObservation(meters: 2.5, direction: SIMD3<Float>(0, 1, 0))
+        adapter.events?(.observation(fix))
+        XCTAssertEqual(ranging.state, .precision)
+        XCTAssertEqual(ranging.estimate(for: friend), fix)
+
+        // Wait past freshness (50 ms) so the expiry Task fires cleanly.
+        try await Task.sleep(nanoseconds: 120_000_000)
+        XCTAssertEqual(ranging.state, .waiting)
+        XCTAssertNil(ranging.estimate(for: friend))
+        XCTAssertEqual(transitions.last, .waiting)
+
+        // A fresh observation restores .precision, and stopping cancels the pending expiry Task
+        // so it cannot clobber a subsequent session.
+        adapter.events?(.observation(fix))
+        XCTAssertEqual(ranging.state, .precision)
+        ranging.stop()
+        XCTAssertEqual(ranging.state, .bluetooth)
+        try await Task.sleep(nanoseconds: 90_000_000)
+        XCTAssertEqual(ranging.state, .bluetooth)
+    }
+
 }
 
 @MainActor
