@@ -397,6 +397,8 @@ export function summaryChunks(value, maxChunkBytes, seq = 1) {
  * a different seq discards the old assembly. Commit only when all `chunk_count` chunks are present,
  * then return the exact concatenation. Timeout 2 s (SPEC §4 uses 10 s for frames; a SUMMARY write is
  * smaller and the connection is live). An invalid/missing chunk discards the snapshot.
+ * The result is a central's filter: store it in the per-connection peerSummary slot and never publish
+ * it as the peripheral's own SUMMARY (review r3c).
  */
 export class SummaryAssembler {
   constructor({ timeoutMs = SESSION_CONSTANTS.summaryChunkTimeoutMs } = {}) {

@@ -119,16 +119,18 @@ Added to the existing `LINKUP` service. Old peers do not expose them and keep th
 
 | Characteristic | UUID | Properties | Permissions |
 |---|---|---|---|
-| `SUMMARY` | `6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a03` | read | readable (no encryption, no bonding) |
-| `SUMMARY_IN` | `6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a05` | write (with response) | writeable (no encryption, no bonding) |
+| `SUMMARY` | `6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a03` | read | readable (no encryption, no bonding); the peripheral's **own** filter, written only locally |
+| `SUMMARY_IN` | `6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a05` | write (with response) | writeable (no encryption, no bonding); per-connection central filter slot |
 | `OUTBOX` | `6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a04` | notify | readable (no encryption, no bonding) |
 
-`SUMMARY` is the committed value the peripheral publishes; `SUMMARY_IN` receives the central's value as
-SPEC §4 chunks (the same envelope as `INBOX`/`OUTBOX`). Two characteristics avoid any ambiguity between
-a whole value and a chunk, and the writer never depends on server-side Prepared/Execute Write or offset
-writes. `OUTBOX` uses the standard CCCD (`0x2902`): the central writes `0x0001` to enable notifications.
-The service and `IDENTITY`/`INBOX` are unchanged. Do not require bonding; a central that cannot read
-`SUMMARY` falls back to `INBOX` pushing.
+`SUMMARY` is the peripheral's own committed filter (the set of frames it holds); only the peripheral's
+app writes it locally, never over GATT. `SUMMARY_IN` receives a central's filter as SPEC §4 chunks (the
+same envelope as `INBOX`/`OUTBOX`) and commits it into a **per-connection private slot for that
+central**; it is never published on `SUMMARY` and never changes `summary_tag`. Two characteristics
+avoid any ambiguity between a whole value and a chunk, and the writer never depends on server-side
+Prepared/Execute Write or offset writes. `OUTBOX` uses the standard CCCD (`0x2902`): the central writes
+`0x0001` to enable notifications. The service and `IDENTITY`/`INBOX` are unchanged. Do not require
+bonding; a central that cannot read `SUMMARY` falls back to `INBOX` pushing.
 
 ## 4. `SUMMARY` value (v1)
 
@@ -180,50 +182,60 @@ negative. `(h1 + i*h2)` is safe in JS doubles (< 2^53); in Swift/Kotlin compute 
 (review m4). Membership is the AND of all `hash_count` bits. False positives are possible; false
 negatives are not.
 
-### 4.2 Writing a SUMMARY at MTU 23 (SPEC §4 chunk envelope)
+### 4.2 Writing a central's SUMMARY at MTU 23 (SPEC §4 chunks)
 
 A Write Request carries at most `MTU − 3` value bytes (1 opcode + 2 handle). At the default MTU 23
-that is 20 bytes, so a 20..512-byte SUMMARY is written to `SUMMARY_IN` as chunks that use **exactly
-the same envelope as `INBOX`/`OUTBOX`** (SPEC §4, review r3b): `u16 seq | u8 chunk_idx | u8
-chunk_count | payload`. The writer picks a fresh `seq` (snapshot id) for each SUMMARY value; a retry
-uses a new seq. `chunk_count = ceil(value_len / (MTU − 3 − 4))`; at MTU 23 the payload is 16 bytes and
-a 512-byte value is 32 chunks. The current `LinkUpGattServer` rejects Prepared/Execute Write and
-offset writes, so nothing here depends on ATT long writes.
+that is 20 bytes, so a 20..512-byte central filter is written to `SUMMARY_IN` as chunks that use
+**exactly the same envelope as `INBOX`/`OUTBOX`** (SPEC §4, review r3b): `u16 seq | u8 chunk_idx | u8
+chunk_count | payload`. The writer picks a fresh `seq` (snapshot id) for each value; a retry uses a
+new seq. `chunk_count = ceil(value_len / (MTU − 3 − 4))`; at MTU 23 the payload is 16 bytes and a
+512-byte value is 32 chunks. The current `LinkUpGattServer` rejects Prepared/Execute Write and offset
+writes, so nothing here depends on ATT long writes.
+
+**Who owns what (review r3c, rares #4395).** `SUMMARY` and the advertised `summary_tag` always
+describe the **peripheral's own** filter and are written only by the peripheral's app. A central's
+`SUMMARY_IN` write is data **about that central**, not about the peripheral: commit it into a
+per-connection `peerSummary` slot keyed by the BLE connection, use it only to decide what to notify to
+that central on `OUTBOX`, and clear it on disconnect. It MUST NOT replace or modify the peripheral's
+`SUMMARY` or `summary_tag`, and concurrent centrals have independent slots. If the same central
+reconnects, it writes its filter again.
 
 Rules:
 
-- Only chunks are accepted on `SUMMARY_IN`; the committed value is read from `SUMMARY`. There is no
-  ambiguity between a whole value and a chunk.
+- Only chunks are accepted on `SUMMARY_IN`; the peripheral's own value is read from `SUMMARY`. There is
+  no ambiguity between a whole value and a chunk.
 - Every chunk has `chunk_count >= 1`, `chunk_idx < chunk_count`, and a payload of at most
   `MTU − 3 − 4` bytes. The receiver assembles one snapshot (`seq`) at a time; a different seq discards
   the old assembly and starts over at `chunk_idx = 0`.
-- **Atomic commit:** no partial value is ever published or readable. The peripheral publishes the
-  assembled value on `SUMMARY` and updates `summary_tag` in one step only when all `chunk_count`
-  chunks are present and the total length is 20..512 bytes. It then validates the value exactly as a
-  read (version, `filter_len`, `20 + filter_len`).
+- **Atomic commit:** no partial filter is ever used. On the last chunk the receiver validates the
+  assembled value (version, `filter_len`, `20 + filter_len`, ≤ 512) and only then swaps it into the
+  connection's `peerSummary` slot in one step. The public `SUMMARY`/`summary_tag` are untouched.
 - Any invalid/missing chunk, a mismatch in `chunk_count` within one seq, a duplicate index with
-  different bytes, a write error or a disconnect discards the snapshot. A **2 s** timeout also
-  discards it. On failure the central does not retry in the same connection: it falls back to `INBOX`
-  pushing (v1.3) and tries a fresh SUMMARY on the next connection (ignore the snapshot).
+  different bytes, a write error or a disconnect discards the snapshot and clears the slot. A **2 s**
+  timeout also discards it. On failure the central does not retry in the same connection: it falls
+  back to `INBOX` pushing (v1.3) and tries a fresh SUMMARY on the next connection (ignore the
+  snapshot).
 - 32 chunks and 2 s are bounded; no new frame, characteristic counter or wire field is added beyond
-  the SPEC §4 header.
+  the SPEC §4 header. The 2 s cap for 32 write-with-response operations at MTU 23 is measured in spike
+  S7; the `INBOX` fallback keeps correctness if it is too tight.
 
 The reference implementation is `summaryChunks(value, maxChunkBytes, seq)` and `SummaryAssembler` in
 `core/session/session.mjs`; `node --test` covers a 512-byte round-trip, timeout, out-of-order,
-count-change and duplicate-chunk rejection.
+count-change and duplicate-chunk rejection. Callers MUST store the returned value in the
+per-connection slot, never in `SUMMARY`.
 
 ## 5. `OUTBOX` notifications
 
 After the central writes its SUMMARY to `SUMMARY_IN` (§4.2) and enables `OUTBOX` notifications, the
-peripheral knows the
-central's `owner_id` and filter. It sends only frames that are eligible for that central under §6.2
-and **not present in the central's filter**:
+peripheral reads that central's filter **from the connection's private `peerSummary` slot** and knows
+the central's `owner_id`. It sends only frames that are eligible for that central under §6.2 and
+**not present in the central's filter** (never the peripheral's own `SUMMARY`):
 
 - CHUNK format is exactly SPEC §4: 2-byte `frame_seq` (peripheral → central), `chunk_idx`,
   `chunk_count`, frame slice. `frame_seq` is independent of the central → peripheral counter.
 - Notifications are best-effort (no ATT response). Stop after one frame or 16 chunks per window, then
-  wait for a new `SUMMARY` write (a refreshed `summary_tag`/filter is the only signal; the peripheral
-  cannot read the central — review M1). A disconnect cancels the window.
+  wait for a new `SUMMARY_IN` write (a refreshed filter in the slot is the only signal; the peripheral
+  cannot read the central — review M1). A disconnect cancels the window and clears the slot.
 - Keep a **per-connection `notified` set**: a frame already notified on this connection is not
   repeated in the next window. Notified frames are **not** added to `sent_to` (there is no ack); a
   lost notification is recovered by anti-entropy on the next connection, like any other dropped copy.
@@ -246,7 +258,8 @@ and **not present in the central's filter**:
    first. Always push `dst`-direct `MSG`/`RECEIPT` regardless of the filter. Add the peer to
    `sent_to` after the final chunk has been written per SPEC §3.3 (iOS INBOX writes are
    `.withoutResponse`, so there is no ATT response to wait for — review M2).
-4. **Pull.** Write the central's own SUMMARY to the peripheral's `SUMMARY_IN` (§4.2). Enable `OUTBOX`
+4. **Pull.** Write the central's own SUMMARY to the peripheral's `SUMMARY_IN` (§4.2); the peripheral
+   stores it in the per-connection `peerSummary` slot and never publishes it. Enable `OUTBOX`
    notifications. Receive frames until the window ends or the queue is drained. Count a SUMMARY hit
    (“peer already holds this id”) as one duplicate observation toward TE-1's suppression counters
    (`dupCount` toward C = 2 for MSG, 4 for BCAST); frames suppressed this way MUST NOT consume the
@@ -294,7 +307,9 @@ connection. No new authentication is added; the peer already controls its own qu
   accepted: it is one bit, it says nothing about the content, and it changes with the queue. A build
   MAY leave it set only while the app is foreground-active; it must not encode the queue size.
 - A SUMMARY reveals only `msg_id`s the peer already handles; it carries no payload, name, coordinates,
-  keys or attachment data. Salt prevents cross-window correlation and is never a user id.
+  keys or attachment data. Salt prevents cross-window correlation and is never a user id. A central's
+  `SUMMARY_IN` write is visible only to that peripheral for that connection, is cleared on disconnect,
+  and is never advertised or published on `SUMMARY` (review r3c).
 - `OUTBOX` notifies only the connected central. It is not a broadcast and does not reveal frames to
   other peers.
 - Cap values at 512 bytes; reject malformed headers and lengths; never allocate based on an
@@ -349,7 +364,7 @@ Bluetooth on; LinkUp foreground at least once, then background/locked (not force
 | S4 | Old peer without SUMMARY/OUTBOX | fallback push | MSG delivered as v1.3 |
 | S5 | Forged/empty SUMMARY claiming a held id | direct MSG still pushed | direct delivery unaffected |
 | S6 | Token epoch rotates | advertising address before/after the change | record; a new RPA is expected but Android does not guarantee it |
-| S7 | MTU 23 SUMMARY write (512 B, 32 chunks) + Read Blob | no partial value visible; assembled value parses | round-trip exact, tag updates only after the last chunk |
+| S7 | MTU 23 SUMMARY write (512 B, 32 chunks) + Read Blob | public SUMMARY/tag unchanged; only the connection slot updates; no partial value used | round-trip exact in the slot; tag still hashes the peripheral's own filter; 2 s cap measured |
 
 Record 10 trials per scenario: success count, p50/p95 pull time, identity reads avoided, bytes/notify.
 The measured `LINKUP` overflow bit (if needed for Android discovery) is a separate follow-up
@@ -395,3 +410,8 @@ iPhone; attach the table and `LOG-v1`/logcat excerpts before approval.
     a computed `0x0000` maps to `0x0001` so it is never mistaken for "no SUMMARY" (nit #4264).
   - Android RPA rotation demoted from MUST to device-validated limitation (spike S6); MTU-23 chunk
     round-trip added as spike S7 and unit cover in `core/session/session.test.mjs`.
+- **v1.5 r3c (rares #4395, alex-claude #4409):** `SUMMARY` and the advertised `summary_tag` belong
+  only to the peripheral's own filter. A central's `SUMMARY_IN` value commits into a per-connection
+  `peerSummary` slot (cleared on disconnect), used only for that central's OUTBOX; it never replaces
+  the public `SUMMARY` or the tag, and concurrent centrals have independent slots. TE-2 is now
+  **parked** until the S24 device spike; no more paper rounds.
