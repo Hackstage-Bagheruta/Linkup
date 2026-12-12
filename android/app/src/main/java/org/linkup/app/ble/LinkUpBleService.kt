@@ -42,7 +42,10 @@ import org.linkup.app.protocol.FriendConfirmOutcome
 import org.linkup.app.protocol.FriendReqOutcome
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
+import org.linkup.app.protocol.LocFuse
 import org.linkup.app.protocol.LocationSharingEngine
+import org.linkup.app.protocol.RssiEst
+import org.linkup.app.protocol.RssiEstSampleLog
 import org.linkup.app.protocol.NetLocProtocol
 import org.linkup.app.protocol.FileOrgKeyPersistence
 import org.linkup.app.protocol.OrgKeyFingerprint

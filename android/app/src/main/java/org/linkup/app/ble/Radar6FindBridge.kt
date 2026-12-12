@@ -27,6 +27,10 @@ data class Radar6Point(
     val labelKind: String,
     val clamped: Boolean,
     val rangeM: Int,
+    /** LOC-FUSE: methods that make up the fix, e.g. "GPS · NET · RSSI" (empty = none named). */
+    val sources: String = "",
+    /** LOC-FUSE: the methods do not corroborate each other -> present the fix as imprecise. */
+    val conflict: Boolean = false,
 )
 
 data class Radar6ListEntry(
@@ -34,6 +38,9 @@ data class Radar6ListEntry(
     val name: String,
     val rssiDistanceM: Double?,
     val label: String,
+    /** LOC-FUSE: methods that were consulted (empty when the friend has no usable method). */
+    val sources: String = "",
+    val conflict: Boolean = false,
 )
 
 data class Radar6FindSnapshot(
@@ -48,6 +55,12 @@ data class Radar6FindSnapshot(
     val accuracyM: Double?,
     val warmerColder: Radar6FindController.WarmerColder,
     val sessionCount: Int,
+    /** Latest filtered BLE RSSI (dBm) for the found friend; feeds the body-turn estimate. */
+    val rssiDbm: Int? = null,
+    /** LOC-FUSE: methods behind the fix, e.g. "GPS · NET · RSSI". */
+    val sources: String = "",
+    /** LOC-FUSE: methods disagree -> the UI shows the imprecise-location hint. */
+    val conflict: Boolean = false,
 )
 
 data class Radar6RadarData(
@@ -78,6 +91,8 @@ fun Radar6Plot.Point.toRadar6Point(
     peerIdHex: String,
     name: String,
     fallbackRangeM: Int = Radar6.RANGES_M.first(),
+    sources: String = "",
+    conflict: Boolean = false,
 ): Radar6Point = Radar6Point(
     peerIdHex = peerIdHex,
     name = name,
@@ -89,15 +104,24 @@ fun Radar6Plot.Point.toRadar6Point(
     labelKind = labelKind,
     clamped = clamped,
     rangeM = rangeM ?: fallbackRangeM,
+    sources = sources,
+    conflict = conflict,
 )
 
 /** r6 list entry -> UI DTO (no direction, so no bearing/halo). */
-fun Radar6Plot.ListEntry.toRadar6ListEntry(peerIdHex: String, name: String): Radar6ListEntry =
+fun Radar6Plot.ListEntry.toRadar6ListEntry(
+    peerIdHex: String,
+    name: String,
+    sources: String = "",
+    conflict: Boolean = false,
+): Radar6ListEntry =
     Radar6ListEntry(
         peerIdHex = peerIdHex,
         name = name,
         rssiDistanceM = distanceM,
         label = label,
+        sources = sources,
+        conflict = conflict,
     )
 
 /** Maps the per-peer model points keyed by userId hex into display order (closest first). */
