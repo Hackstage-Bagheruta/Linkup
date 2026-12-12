@@ -2,11 +2,9 @@ package org.linkup.app.protocol
 
 import kotlin.math.abs
 import kotlin.math.asin
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
-import kotlin.math.sin
+import org.linkup.app.signal.GeoMath
 
 /**
  * RADAR-3 Android pure model (docs/spec/RADAR-3.md, SPEC v1.3.1 LOC flags).
@@ -270,23 +268,12 @@ object Radar3 {
         return if (r < 0) r + 360.0 else r
     }
 
-    private const val R = 6_371_000.0
+    /** RADAR-3 §6 freezes `R = 6371000`; the shared helper takes it as an argument (AUDIT-7). */
+    private const val R = GeoMath.RADAR_EARTH_RADIUS_M
 
-    fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val dPhi = Math.toRadians(lat2 - lat1)
-        val dLam = Math.toRadians(lon2 - lon1)
-        val a = sin(dPhi / 2) * sin(dPhi / 2) +
-            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLam / 2) * sin(dLam / 2)
-        return R * 2 * atan2(Math.sqrt(max(0.0, a)), Math.sqrt(max(0.0, 1 - a)))
-    }
+    fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+        GeoMath.distanceMeters(lat1, lon1, lat2, lon2, R)
 
-    fun initialBearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val p1 = Math.toRadians(lat1)
-        val p2 = Math.toRadians(lat2)
-        val dLambda = Math.toRadians(lon2 - lon1)
-        val y = sin(dLambda) * cos(p2)
-        val x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dLambda)
-        val deg = Math.toDegrees(atan2(y, x))
-        return ((deg % 360.0) + 360.0) % 360.0
-    }
+    fun initialBearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+        GeoMath.initialBearingDeg(lat1, lon1, lat2, lon2)
 }

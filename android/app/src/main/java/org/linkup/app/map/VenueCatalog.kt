@@ -3,11 +3,7 @@ package org.linkup.app.map
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
+import org.linkup.app.signal.GeoMath
 
 /**
  * VENUE-HALO (923ef7dc): shared multi-venue catalog and selection model (Nibiru + Sala Halo).
@@ -200,18 +196,12 @@ data class VenueSelection(
 }
 
 object VenueSelector {
-    const val EARTH_RADIUS_M: Double = 6_371_008.8
+    /** AUDIT-7: the single great-circle helper lives in [org.linkup.app.signal.GeoMath]. */
+    const val EARTH_RADIUS_M: Double = GeoMath.EARTH_RADIUS_M
 
-    fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val dLat = (lat2 - lat1) * PI / 180.0
-        val dLon = (lon2 - lon1) * PI / 180.0
-        val sinDLat = sin(dLat / 2.0)
-        val sinDLon = sin(dLon / 2.0)
-        val a = sinDLat * sinDLat +
-            cos(lat1 * PI / 180.0) * cos(lat2 * PI / 180.0) * sinDLon * sinDLon
-        val clampedA = a.coerceIn(0.0, 1.0)
-        return 2.0 * EARTH_RADIUS_M * atan2(sqrt(clampedA), sqrt(1.0 - clampedA))
-    }
+    /** AUDIT-7: delegates to [GeoMath.distanceMeters]; same radius, same haversine, one implementation. */
+    fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+        GeoMath.distanceMeters(lat1, lon1, lat2, lon2)
 
     fun inBbox(lon: Double, lat: Double, bbox: List<Double>): Boolean {
         if (bbox.size != 4) return false

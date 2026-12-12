@@ -70,6 +70,7 @@ import org.linkup.app.map.MapV1Feature
 import org.linkup.app.map.MeetMapPreviewView
 import org.linkup.app.map.MeetMapClickBinder
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.HeatmapSyncSettings
 import org.linkup.app.protocol.PairingPromptState
 import org.linkup.app.protocol.Radar3
 import org.linkup.app.protocol.ReportCategory
@@ -3782,21 +3783,25 @@ class MainActivity : Activity(), LinkUpUiListener {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        panel.addView(sectionLabel("Crowd data"))
-        val crowdPrefs = getSharedPreferences("heatmap", MODE_PRIVATE)
-        panel.addView(android.widget.Switch(this).apply {
-            text = "Share crowd data"
-            setTextColor(textColor)
-            isChecked = crowdPrefs.getBoolean("share_crowd", false)
-            setOnCheckedChangeListener { _, checked ->
-                crowdPrefs.edit().putBoolean("share_crowd", checked).apply()
-            }
-        })
-        panel.addView(TextView(this).apply {
-            text = "Crowd sharing is unavailable until a sync service is configured."
-            setTextColor(secondary)
-            textSize = 12f
-        })
+        // AUDIT-7: the switch did nothing while HeatmapSyncSettings.ENABLED == false (no POST /crowd until a
+        // crowd server is configured), so it is not shown at all - parity with iOS SettingsView.
+        if (HeatmapSyncSettings.ENABLED) {
+            panel.addView(sectionLabel("Crowd data"))
+            val crowdPrefs = getSharedPreferences("heatmap", MODE_PRIVATE)
+            panel.addView(android.widget.Switch(this).apply {
+                text = "Share crowd data"
+                setTextColor(textColor)
+                isChecked = crowdPrefs.getBoolean("share_crowd", false)
+                setOnCheckedChangeListener { _, checked ->
+                    crowdPrefs.edit().putBoolean("share_crowd", checked).apply()
+                }
+            })
+            panel.addView(TextView(this).apply {
+                text = "Crowd sharing is unavailable until a sync service is configured."
+                setTextColor(secondary)
+                textSize = 12f
+            })
+        }
         panel.addView(sectionLabel("Connection & Permissions"))
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

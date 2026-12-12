@@ -59,13 +59,17 @@ struct SettingsView: View {
                     Text(Radar3Wording.settingsFooter)
                 }
 
-                Section {
-                    Toggle("Share crowd data", isOn: $appState.shareCrowdData)
-                        .accessibilityIdentifier("settings.shareCrowdData")
-                } header: {
-                    Text("Crowd heatmap")
-                } footer: {
-                    Text(Self.shareCrowdDataFooter)
+                // AUDIT-7: the crowd switch did nothing while `HeatmapSyncSettings.isEnabled == false`
+                // (no POST /crowd until the festival server exists), so it is not shown at all.
+                if HeatmapSyncSettings.isEnabled {
+                    Section {
+                        Toggle("Share crowd data", isOn: $appState.shareCrowdData)
+                            .accessibilityIdentifier("settings.shareCrowdData")
+                    } header: {
+                        Text("Crowd heatmap")
+                    } footer: {
+                        Text(Self.shareCrowdDataFooter)
+                    }
                 }
 
                 Section {
