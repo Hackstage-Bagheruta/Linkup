@@ -31,6 +31,22 @@ struct Radar6FriendCard: View {
                     Text(Radar6Wording.cardPrecision(friend))
                         .font(.caption)
                         .foregroundStyle(LUColor.textSecondary)
+                        .accessibilityIdentifier("radar.card.precision")
+                    if !friend.sources.isEmpty {
+                        // LOC-FUSE §4: which methods the fix came from, e.g. "GPS·NET·RSSI".
+                        Text(Radar6Wording.cardSources(friend))
+                            .font(.caption)
+                            .foregroundStyle(LUColor.textSecondary)
+                            .accessibilityIdentifier("radar.card.sources")
+                    }
+                    if friend.conflict {
+                        // LOC-FUSE §3: the methods do not corroborate each other. The surviving fix is shown,
+                        // honestly labelled as imprecise; the radar never shows two competing points.
+                        Text(Radar6Wording.conflictHint)
+                            .font(.caption)
+                            .foregroundStyle(LUColor.textSecondary)
+                            .accessibilityIdentifier("radar.card.conflict")
+                    }
                 } else {
                     Text(Radar6Wording.notNearby)
                         .font(.caption)
@@ -130,10 +146,21 @@ struct FindFriendView: View {
                     .accessibilityIdentifier("find.distance")
             }
             Spacer()
+            // LOC-RSSI-EST C2: body attenuation into a direction — a bearing cone, never a lat/lon.
+            findTurnSection(friend: friend)
             if let friend {
                 VStack(spacing: 4) {
                     Text(Radar6Wording.cardUpdated(friend))
                     Text(Radar6Wording.cardPrecision(friend))
+                    if !friend.sources.isEmpty {
+                        Text(Radar6Wording.cardSources(friend))
+                            .accessibilityIdentifier("find.sources")
+                    }
+                    // LOC-RSSI-EST C1: the passive walk aperture, shown when it is carrying the fix.
+                    if let estimate = appState.findWalkEstimate {
+                        Text(Radar6Wording.walkEstimate(estimate))
+                            .accessibilityIdentifier("find.walk")
+                    }
                 }
                 .font(.footnote)
                 .foregroundStyle(LUColor.textSecondary)
@@ -149,8 +176,93 @@ struct FindFriendView: View {
             if step.fire, close { haptic.impactOccurred() }
         }
     }
+
+    /// LOC-RSSI-EST C2 "Turn 360° to find the direction": start, progress, then the bearing cone.
+    /// Pure finder-side (no data leaves the phone) and purely directional — the cone never becomes a position.
+    @ViewBuilder
+    private func findTurnSection(friend: Radar6Friend?) -> some View {
+        VStack(spacing: 10) {
+            if let bearing = appState.findTurnBearing {
+                Text(Radar6Wording.turnBearingTitle(bearing))
+                    .font(.caption)
+                    .foregroundStyle(LUColor.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("find.turn.result")
+                ZStack {
+                    FindTurnConeShape(spreadDegrees: bearing.spreadDeg)
+                        .fill(LUColor.violet.opacity(0.35))
+                    FindTurnConeShape(spreadDegrees: bearing.spreadDeg)
+                        .stroke(LUColor.violet.opacity(0.9), lineWidth: 1)
+                }
+                .frame(width: 160, height: 160)
+                .rotationEffect(.degrees(RadarDirectionMath.relativeBearing(
+                    targetBearingDegrees: bearing.bearingDeg,
+                    deviceHeadingDegrees: appState.headingDegrees
+                )))
+                .accessibilityIdentifier("find.turn.cone")
+                Button {
+                    appState.cancelFindTurn()
+                } label: {
+                    Text(Radar6Wording.turnAgain)
+                        .font(.caption.weight(.semibold))
+                }
+                .accessibilityIdentifier("find.turn.again")
+            } else if appState.isFindingTurn {
+                Text(Radar6Wording.turnProgress(appState.findTurnCoverageDeg))
+                    .font(.caption)
+                    .foregroundStyle(LUColor.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("find.turn.progress")
+                ProgressView(value: min(1, appState.findTurnCoverageDeg / 330))
+                    .tint(LUColor.violet)
+                    .frame(maxWidth: 220)
+                Button {
+                    appState.cancelFindTurn()
+                } label: {
+                    Text("Cancel")
+                        .font(.caption.weight(.semibold))
+                }
+                .accessibilityIdentifier("find.turn.cancel")
+            } else if friend != nil {
+                Button {
+                    appState.startFindTurn()
+                } label: {
+                    Label(Radar6Wording.turnTitle, systemImage: "arrow.triangle.2.circlepath")
+                        .font(.footnote.weight(.semibold))
+                        .frame(maxWidth: 260)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.bordered)
+                .tint(LUColor.violet)
+                .accessibilityIdentifier("find.turn360")
+            }
+        }
+    }
 }
 
+/// Half-disc pointing straight up (the cardioid peak of a body turn); the caller rotates it to the bearing.
+private struct FindTurnConeShape: Shape {
+    var spreadDegrees: Double
+
+    func path(in rect: CGRect) -> Path {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = min(rect.width, rect.height) / 2
+        let halfSpread = max(10, min(170, spreadDegrees)) / 2
+        var path = Path()
+        path.move(to: center)
+        path.addArc(
+            center: center,
+            radius: radius,
+            startAngle: .degrees(-90 - halfSpread),
+            endAngle: .degrees(-90 + halfSpread),
+            clockwise: false
+        )
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// RADAR-3 / r6 / LOC-FUSE user-facing text.
 enum Radar6Wording {
     static let notNearby = "Not nearby right now"
 
@@ -186,5 +298,46 @@ enum Radar6Wording {
         case .colder: return "snowflake"
         case .steady: return "dot.radiowaves.left.and.right"
         }
+    }
+
+    // MARK: LOC-FUSE (docs/spec/LOC-FUSE.md) — which methods produced the fix
+
+    /// Display name of one LOC-FUSE method: A `ble` = GPS, B `net` = NET, C `rssi` = RSSI; UWB is shown but
+    /// never fused (it outranks the fusion at Find range).
+    static func sourceName(_ source: String) -> String {
+        if source == LocFuse.Method.ble { return "GPS" }
+        if source == LocFuse.Method.net { return "NET" }
+        if source == LocFuse.Method.rssi { return "RSSI" }
+        if source == "uwb" { return "UWB" }
+        return source.uppercased()
+    }
+
+    /// "Fix: GPS·NET·RSSI", in the reference's method order.
+    static func cardSources(_ f: Radar6Friend) -> String {
+        guard !f.sources.isEmpty else { return "" }
+        return "Fix: " + f.sources.map(sourceName).joined(separator: "·")
+    }
+
+    /// LOC-FUSE §3: the methods do not corroborate each other — say so instead of pretending to be precise.
+    static let conflictHint = "Imprecise location — the signals disagree"
+
+    // MARK: LOC-RSSI-EST (docs/spec/LOC-RSSI-EST.md) — method C
+
+    /// The passive walk aperture: finder-side RSSI + own track, never sent anywhere.
+    static func walkEstimate(_ e: RssiEst.WalkEstimate) -> String {
+        "RSSI estimate: ±\(Int(e.accuracyM.rounded())) m from a \(Int(e.apertureM.rounded())) m walk"
+    }
+
+    static let turnTitle = "Turn 360° to find the direction"
+    static let turnAgain = "Turn again"
+
+    static func turnProgress(_ coverageDeg: Double) -> String {
+        let percent = Int(max(0, min(360, coverageDeg)) / 360 * 100)
+        return "Keep turning with the phone at your chest — \(percent)% of the circle"
+    }
+
+    /// A cone, never a distance: the cardioid peak ± half the spread.
+    static func turnBearingTitle(_ b: RssiEst.TurnBearing) -> String {
+        "Direction ±\(Int((b.spreadDeg / 2).rounded()))° from the body turn"
     }
 }

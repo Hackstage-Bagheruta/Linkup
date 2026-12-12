@@ -62,3 +62,14 @@ node --test core/radar/*.test.mjs
 ```
 
 Golden vectors (`core/radar/traces/rssi_est_vectors.json`) include 12 synthetic walk-aperture traces (path-loss + Gaussian multipath + 10–25% body-shadow dips) + 3 negative controls, and 8 synthetic body-turn traces (10–20 dB body shadow across all quadrants) + 3 negative controls. Acceptance requires `>= 80%` of known-position cases within stated `accM` (current: **10/12 = 83.3%**) and `>= 80%` of known-bearing turn cases within `spreadDeg` (current: **8/8 = 100%**).
+
+## 5. Ports
+
+| Port | Code | Vectors | Notes |
+|---|---|---|---|
+| iOS (`665ea52f`) | `ios/LinkUp/Signal/RssiEst.swift` | `ios/LinkUpTests/RssiEstVectorTests.swift` | `estimateFromWalk` feeds LOC-FUSE source C (`toFuseSource`) for the friend open in Find; `estimateBearingFromTurn` powers Find's "Turn 360° to find the direction" cone |
+
+iOS replays every `walk` and `turn` case. `lat`/`lon` and `contrastDb` are compared at `1e-6`; `accM`,
+`apertureM`, `bearingDeg` and `spreadDeg` at the vectors' `float_tolerance` (`1e-4`), because
+`gen_rssi_est.mjs` stores those four rounded to 4 decimal places (up to `5e-5` of rounding in the golden
+value itself, so `1e-6` is not reachable for them).
