@@ -13,6 +13,7 @@ jobs:
       - run: python3 fixtures/generate.py --check
       - run: python3 fixtures/test_vectors.py
       - run: python3 tools/test_gate2_check.py
+      - run: python3 tools/map/build_map.py --check && python3 tools/map/test_build_map.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
