@@ -2219,6 +2219,14 @@ final class AppState: ObservableObject {
             let ts = UInt32(Date().timeIntervalSince1970)
             if let stop = locationSharing.makeStopFrame(to: friendId, peerXpk: xpk, now: ts) { originateLoc(stop) }
         }
+        // NET-LOC: same for a mailbox that may still hold our coordinates (review #4926).
+        if netLocClient.isEnabled, let xpk = pairedFriends[index].x25519PublicKey,
+           locationSharing.lastNetCoordsPutAt[friendId] != nil,
+           let stop = locationSharing.makeNetStop(to: friendId, peerXpk: xpk, now: UInt32(Date().timeIntervalSince1970)) {
+            netLocClient.put(path: stop.path, body: stop.body)
+            radar3NetTx += 1
+        }
+        radar3NetAgeSec.removeValue(forKey: friendId)
         locationSharing.forgetPeer(friendId)
         radarDirectionSources.removeValue(forKey: friendId)
         pairedFriends.remove(at: index)

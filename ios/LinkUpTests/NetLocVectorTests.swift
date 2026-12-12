@@ -273,4 +273,24 @@ final class NetLocVectorTests: XCTestCase {
         let configured = Bundle(for: AppState.self).object(forInfoDictionaryKey: NetLocClient.baseURLInfoKey) as? String
         XCTAssertEqual(configured, "", "no NET-LOC host is configured in the build")
     }
+
+    func testEpochGraceTwoBlobsDoNotPingPong() throws {
+        let k = try testKeys()
+        let a = LocationSharingEngine(ownId: idA, deviceKeys: k.a)
+        let b = LocationSharingEngine(ownId: idB, deviceKeys: k.b)
+        let t0: UInt32 = 1_797_065_090 // 10 s before an epoch boundary
+        let old = try XCTUnwrap(a.makeNetPut(to: idB, peerXpk: k.b.x25519PublicKeyData, flags: 0, coords: (43.9, 28.6, 5), now: t0))
+        let new = try XCTUnwrap(a.makeNetPut(to: idB, peerXpk: k.b.x25519PublicKeyData, flags: 0, coords: (43.9, 28.6, 5), now: t0 + 15))
+        XCTAssertNotEqual(old.path, new.path, "the two puts land in different epoch mailboxes")
+        let xpk = k.a.x25519PublicKeyData
+        guard case .success = b.handleNetBody(old.body, from: idA, senderXpk: xpk, now: t0 + 16),
+              case .success = b.handleNetBody(new.body, from: idA, senderXpk: xpk, now: t0 + 16) else {
+            return XCTFail("both bodies accepted once")
+        }
+        // Grace polling returns both blobs again, alternately: skipped, never re-opened (no replay drop).
+        for t in [t0 + 31, t0 + 46] {
+            XCTAssertEqual(b.handleNetBody(old.body, from: idA, senderXpk: xpk, now: t), .failure(.unchangedMid))
+            XCTAssertEqual(b.handleNetBody(new.body, from: idA, senderXpk: xpk, now: t), .failure(.unchangedMid))
+        }
+    }
 }
