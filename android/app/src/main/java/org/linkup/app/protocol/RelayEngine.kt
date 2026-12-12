@@ -211,6 +211,12 @@ class RelayEngine(
         // Step 5: Dedup insert — only after validation + BCAST verification pass (§6.1 step 5)
         insertSeenLocked(frame.msgId, frame.expiresAt + BleSpec.CLOCK_SKEW_SEC)
 
+        // §6.2 + TEST_MATRIX F1-05: Any node (originator or relay) seeing a valid RECEIPT
+        // prunes the acknowledged MSG from its outbound queue.
+        if (frame.type == FrameType.RECEIPT) {
+            frame.receiptAckMsgId?.let { outboundQueue.remove(it) }
+        }
+
         // Step 6: Deliver if dst_id == ownUserId (MSG/RECEIPT) or dst_id == BROADCAST_ID (BCAST)
         val isForMe = (frame.type == FrameType.BCAST && frame.dstId == BleSpec.BROADCAST_ID) ||
             (frame.type != FrameType.BCAST && frame.dstId == ownUserId)

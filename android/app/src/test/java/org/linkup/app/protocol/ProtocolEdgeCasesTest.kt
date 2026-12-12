@@ -323,4 +323,232 @@ class ProtocolEdgeCasesTest {
         val api35 = org.linkup.app.ble.BlePermissions.requiredPermissions(35).toSet()
         assertTrue(api35.contains("android.permission.POST_NOTIFICATIONS"))
     }
+
+    @Test
+    fun gate1F103TwoHopBoundaryAndStopAtMaxHops() {
+        val now = 1797064800L
+        val idD = Bytes8.fromHex("d4d4d4d4d4d4d4d4")
+        val idE = Bytes8.fromHex("e5e5e5e5e5e5e5e5")
+        val keys = OrgKeyStore()
+
+        val nodeA = RelayEngine(idA, keys, { now })
+        val nodeB = RelayEngine(idB, keys, { now })
+        val nodeC = RelayEngine(idC, keys, { now })
+        val nodeD = RelayEngine(idD, keys, { now })
+
+        val msg = nodeA.originateMessage(idD, "2-hop hello", maxHops = 2, nowSec = now)
+        val hop1 = (nodeB.onReceiveRaw(FrameCodec.encode(msg), now) as ReceiveOutcome.Relay).relayedFrame
+        assertEquals(1, hop1.hopCount)
+        val hop2 = (nodeC.onReceiveRaw(FrameCodec.encode(hop1), now) as ReceiveOutcome.Relay).relayedFrame
+        assertEquals(2, hop2.hopCount)
+        assertEquals(listOf(idB, idC), hop2.hopTrace)
+
+        // At hop_count == max_hops (2), C MUST NOT send to non-dst peer E, ONLY to dst D
+        assertEquals(0, nodeC.eligibleFramesFor(idE, now).size)
+        assertEquals(1, nodeC.eligibleFramesFor(idD, now).size)
+
+        val deliveredD = nodeD.onReceiveRaw(FrameCodec.encode(hop2), now)
+        assertTrue(deliveredD is ReceiveOutcome.Deliver)
+        assertEquals(
+            "a1a1a1a1 \u2192 b2b2b2b2 \u2192 c3c3c3c3 \u2192 me",
+            FrameCodec.formatHopTrace((deliveredD as ReceiveOutcome.Deliver).frame, idD) { null },
+        )
+    }
+
+    @Test
+    fun gate1F105RelayPrunesAckedMsgFromOutboundQueueOnReceipt() {
+        val now = 1797064800L
+        val nodeA = RelayEngine(idA, OrgKeyStore(), { now })
+        val nodeB = RelayEngine(idB, OrgKeyStore(), { now })
+        val nodeC = RelayEngine(idC, OrgKeyStore(), { now })
+
+        val msg = nodeA.originateMessage(idC, "ping", needsReceipt = true, nowSec = now)
+        val relayed = (nodeB.onReceiveRaw(FrameCodec.encode(msg), now) as ReceiveOutcome.Relay).relayedFrame
+        assertEquals(1, nodeB.outboundQueueSize(now))
+
+        val delivered = nodeC.onReceiveRaw(FrameCodec.encode(relayed), now) as ReceiveOutcome.Deliver
+        val receipt = delivered.emittedReceipt!!
+
+        // When B relays C's RECEIPT back to A, B MUST prune the acked MSG from B's outbound queue
+        val relayReceipt = nodeB.onReceiveRaw(FrameCodec.encode(receipt), now)
+        assertTrue(relayReceipt is ReceiveOutcome.Relay)
+        val queuedAtB = nodeB.eligibleFramesFor(idA, now)
+        assertEquals("Only RECEIPT should remain queued at B, MSG pruned", 1, queuedAtB.size)
+        assertEquals(FrameType.RECEIPT, queuedAtB[0].frame.type)
+    }
+
+    @Test
+    fun gate1F106Max512ByteFrameChunksAtMtu23Mtu185Mtu517() {
+        val maxFrame = ByteArray(BleSpec.MAX_FRAME_SIZE) { (it and 0xFF).toByte() }
+        for ((mtu, expectedChunks) in listOf(23 to 32, 185 to 3, 517 to 2)) {
+            val w = BleSpec.usableWriteSize(mtu)
+            val chunks = ChunkCodec.splitFrame(maxFrame, frameSeq = 42, usableWriteSize = w)
+            assertEquals("MTU $mtu chunk count", expectedChunks, chunks.size)
+            assertTrue("MTU $mtu max chunk <= 512", chunks.all { it.size <= 512 && it.size <= w })
+            val rx = ChunkReassembler()
+            var out: ByteArray? = null
+            for (c in chunks) {
+                val r = rx.onChunk("m-$mtu", c)
+                if (r is ReassemblyResult.Complete) out = r.frameBytes
+            }
+            assertArrayEquals("MTU $mtu byte-exact reassembly", maxFrame, out)
+        }
+    }
+
+    @Test
+    fun gate1F108AndF110SelfLoopPreventionAndDirectPriority() {
+        val now = 1797064800L
+        val idD = Bytes8.fromHex("d4d4d4d4d4d4d4d4")
+        val nodeB = RelayEngine(idB, OrgKeyStore(), { now })
+
+        // Frame whose Hop Trace already contains B MUST NOT be relayed by B
+        val loopFrame = LinkUpFrame(
+            type = FrameType.MSG,
+            hopCount = 1,
+            maxHops = 2,
+            msgId = Bytes8.fromHex("aa01020304050607"),
+            createdAt = now,
+            ttlSec = 3600,
+            srcId = idA,
+            dstId = idC,
+            hopTrace = listOf(idB),
+            payload = "loop".toByteArray(),
+        )
+        assertTrue(nodeB.onReceiveRaw(FrameCodec.encode(loopFrame), now) is ReceiveOutcome.Drop)
+        assertEquals(0, nodeB.outboundQueueSize(now))
+
+        // Direct dst_id == P frame MUST be ordered before relay frames
+        val relayMsg = LinkUpFrame(
+            type = FrameType.MSG,
+            hopCount = 0,
+            maxHops = 2,
+            msgId = Bytes8.fromHex("bb01020304050607"),
+            createdAt = now,
+            ttlSec = 3600,
+            srcId = idA,
+            dstId = idD,
+            payload = "for D".toByteArray(),
+        )
+        nodeB.onReceiveRaw(FrameCodec.encode(relayMsg), now)
+        val directMsg = nodeB.originateMessage(idC, "direct for C", nowSec = now)
+        val orderedForC = nodeB.eligibleFramesFor(idC, now)
+        assertEquals(2, orderedForC.size)
+        assertEquals("Direct dst_id == C must come first", directMsg.msgId, orderedForC[0].msgId)
+    }
+
+    @Test
+    fun gate1F201F202Utf8CodePointTruncationAndQrEdgeCases() {
+        // Multi-byte UTF-8 truncation <= 32 B without splitting multi-byte char
+        val multi = "Ana \u0218tefan \uD83C\uDFB5\uD83C\uDFB5\uD83C\uDFB5\uD83C\uDFB5\uD83C\uDFB5\uD83C\uDFB5\uD83C\uDFB5"
+        val trunc = IdentityCodec.truncateUtf8AtCodePoint(multi, 32)
+        val truncBytes = trunc.toByteArray(Charsets.UTF_8)
+        assertTrue(truncBytes.size in 1..32)
+        val decoded = IdentityCodec.decode(IdentityCodec.encode(idA, multi))
+        assertNotNull(decoded)
+        assertEquals(trunc, decoded!!.displayName)
+
+        // QR multi-byte UTF-8 + literal '+' preservation + uppercase hex rejection
+        val uri = QrPayloadCodec.encodeFriendPair(idB, "Ana \u0218tefan")
+        val parsed = QrPayloadCodec.parse(uri) as QrParseResult.Ok
+        assertEquals(QrPayload.FriendPair(idB, "Ana \u0218tefan"), parsed.payload)
+        val plusParsed = QrPayloadCodec.parse("linkup://pair?v=1&id=b2b2b2b2b2b2b2b2&n=A+B") as QrParseResult.Ok
+        assertEquals("A+B", (plusParsed.payload as QrPayload.FriendPair).displayName)
+        assertTrue(QrPayloadCodec.parse("linkup://pair?v=1&id=B2B2B2B2B2B2B2B2&n=Bob") is QrParseResult.Error)
+    }
+
+    @Test
+    fun gate1F402F405F502F503StageUpdate512BoundaryClockSkewAndPrecedence() {
+        val now = 1797064800L
+        val keys = OrgKeyStore(listOf(OrganizerKey(1, testPk, "Org")))
+        val orgNode = RelayEngine(idA, keys, { now })
+        val rx = RelayEngine(idC, keys, { now })
+
+        // Exact 392-byte JSON body -> payload_len = 394 -> hop 2 total = 38 + 16 + 394 + 64 = 512 B!
+        val prefix = """{"stage":"Main","act":"Band","pad":""""
+        val suffix = """"}"""
+        val padLen = 392 - prefix.length - suffix.length
+        val json392 = prefix + "x".repeat(padLen) + suffix
+        assertEquals(392, json392.toByteArray(Charsets.UTF_8).size)
+
+        val bcast0 = orgNode.originateSignedBroadcast(1, testSeed, BcastKind.STAGE_UPDATE, json392, nowSec = now)
+        val bcast1 = FrameCodec.withRelayHop(bcast0, idB)
+        val bcast2 = FrameCodec.withRelayHop(bcast1, Bytes8.fromHex("d4d4d4d4d4d4d4d4"))
+        val raw512 = FrameCodec.encode(bcast2)
+        assertEquals(512, raw512.size)
+        val out = rx.onReceiveRaw(raw512, now)
+        assertTrue(out is ReceiveOutcome.Deliver)
+        assertEquals("Band", rx.stageUpdates()["Main"]?.act)
+
+        // Clock skew inclusive boundary +300 accepted; +301 dropped
+        val skewOk = orgNode.originateSignedBroadcast(
+            1, testSeed, BcastKind.STAGE_UPDATE,
+            """{"stage":"Main","act":"Newer","weather":"clear"}""",
+            nowSec = now + 300L,
+            msgId = Bytes8.fromHex("cc00000000000001"),
+        )
+        assertTrue(rx.onReceiveRaw(FrameCodec.encode(skewOk), now) is ReceiveOutcome.DeliverAndRelay)
+        assertEquals("Newer", rx.stageUpdates()["Main"]?.act)
+
+        // Older created_at MUST NOT regress Main stage
+        val older = orgNode.originateSignedBroadcast(
+            1, testSeed, BcastKind.STAGE_UPDATE,
+            """{"stage":"Main","act":"Older"}""",
+            nowSec = now - 60L,
+            msgId = Bytes8.fromHex("cc00000000000002"),
+        )
+        assertTrue(rx.onReceiveRaw(FrameCodec.encode(older), now) is ReceiveOutcome.DeliverAndRelay)
+        assertEquals("Newer", rx.stageUpdates()["Main"]?.act)
+
+        // Minimal stage update isolates Forest from Main
+        val forest = orgNode.originateSignedBroadcast(
+            1, testSeed, BcastKind.STAGE_UPDATE,
+            """{"stage":"Forest","act":"DJ Nova"}""",
+            nowSec = now,
+            msgId = Bytes8.fromHex("cc00000000000003"),
+        )
+        assertTrue(rx.onReceiveRaw(FrameCodec.encode(forest), now) is ReceiveOutcome.DeliverAndRelay)
+        assertEquals("DJ Nova", rx.stageUpdates()["Forest"]?.act)
+        assertEquals("Newer", rx.stageUpdates()["Main"]?.act)
+    }
+
+    @Test
+    fun gate1Neg18ToNeg22LinkHeaderAndRelayTamperingGuards() {
+        val now = 1797064800L
+        val keys = OrgKeyStore(listOf(OrganizerKey(1, testPk, "Org")))
+        val rx = RelayEngine(idC, keys, { now })
+
+        // NEG-18 + NEG-19: chunk < 5 B and chunk_count mismatch leave reassembler healthy for next seq
+        val reasm = ChunkReassembler()
+        assertTrue(reasm.onChunk("c", ByteArray(0)) is ReassemblyResult.Discarded)
+        assertTrue(reasm.onChunk("c", ByteArray(3)) is ReassemblyResult.Discarded)
+        assertTrue(reasm.onChunk("c", ByteArray(4)) is ReassemblyResult.Discarded)
+        assertEquals(ReassemblyResult.Pending, reasm.onChunk("c", byteArrayOf(0, 5, 0, 2, 0x11)))
+        assertTrue(reasm.onChunk("c", byteArrayOf(0, 5, 1, 3, 0x22)) is ReassemblyResult.Discarded)
+        val okChunk = reasm.onChunk("c", byteArrayOf(0, 6, 0, 1, 0x41, 0x42))
+        assertTrue(okChunk is ReassemblyResult.Complete)
+
+        // NEG-20: zero/broadcast src_id, zero dst_id
+        val base = "01010100020001020304050607086b1d08600e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c3000468692043".hexToBytes()
+        val zeroSrc = base.copyOf().apply { fill(0x00, 20, 28) }
+        val ffSrc = base.copyOf().apply { fill(0xFF.toByte(), 20, 28) }
+        val zeroDst = base.copyOf().apply { fill(0x00, 28, 36) }
+        assertEquals("drop:source", rx.onReceiveRaw(zeroSrc, now).wireLabel)
+        assertEquals("drop:source", rx.onReceiveRaw(ffSrc, now).wireLabel)
+        assertEquals("drop:destination", rx.onReceiveRaw(zeroDst, now).wireLabel)
+
+        // NEG-21: unknown type, empty MSG, bad RECEIPT len, empty BCAST body
+        val badType = base.copyOf().apply { this[1] = 0x04 }
+        val emptyMsg = base.copyOfRange(0, 38).apply { this[36] = 0; this[37] = 0 }
+        val badReceipt = "01020000020011121314151617186b1d08650e10c3c3c3c3c3c3c3c3a1a1a1a1a1a1a1a1000701020304050607".hexToBytes()
+        assertEquals("drop:type", rx.onReceiveRaw(badType, now).wireLabel)
+        assertEquals("drop:payload_len", rx.onReceiveRaw(emptyMsg, now).wireLabel)
+        assertEquals("drop:payload_len", rx.onReceiveRaw(badReceipt, now).wireLabel)
+
+        // NEG-22: malicious relay tampers ttl_sec on valid hop-1 BCAST -> Ed25519 fails
+        val orgNode = RelayEngine(idA, keys, { now })
+        val b0 = orgNode.originateSignedBroadcast(1, testSeed, BcastKind.ALERT, "Stage open", nowSec = now)
+        val b1Raw = FrameCodec.encode(FrameCodec.withRelayHop(b0, idB))
+        b1Raw[19] = (b1Raw[19].toInt() xor 0x01).toByte() // flip 1 bit in ttl_sec
+        assertEquals("drop:bad_signature", rx.onReceiveRaw(b1Raw, now).wireLabel)
+    }
 }
