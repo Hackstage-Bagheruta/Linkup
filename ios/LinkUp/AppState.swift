@@ -199,8 +199,15 @@ final class AppState: ObservableObject {
     private var stageCrowdAggregator = StageCrowdAggregator()
     /// CAL-2: per-peer p75 prefilter + dtSec Kalman + RSSI bands.
     private var rssiTrackersByPeer: [Data: Cal2RssiTracker] = [:]
+    /// Bucket of the last batcher drain (see ingestFinishedBucketAdverts).
+    private var lastAdvertFlushEpoch: Int64?
     /// CAL-3: adverts are collected on the BLE queue and drained by the 2 s refresh (no Task per advert).
+    /// DEBUG keeps raw samples so the CAL-4 calibration log still sees every advert.
+    #if DEBUG
+    private let advertBatcher = PassiveAdvertBatcher(keepsSamples: true)
+    #else
     private let advertBatcher = PassiveAdvertBatcher()
+    #endif
     /// CAL-3: same 2-minute ring, fed only with close-ring adverts (≥ −70 dBm after the offset).
     private var closeRingCrowd = WindowedCrowdEstimator()
     private var crowdLevelHysteresis = CrowdLevelHysteresis()
@@ -612,6 +619,22 @@ final class AppState: ObservableObject {
         let now = Date()
         #if DEBUG
         let t = now.timeIntervalSince1970
+        // CAL-3 batching: the finished bucket's ambient adverts may still be in the batcher; feed them
+        // before this peer advert rolls the bucket (only on the first peer advert of a new bucket).
+        if windowedCrowd.epoch(of: t) != lastAdvertFlushEpoch {
+            let current = ingestFinishedBucketAdverts(now: t, stage: crowdStageName)
+            // CAL-4 ordering: credit scan time up to the bucket boundary before the roll.
+            let boundary = Double(windowedCrowd.epoch(of: t)) * windowedCrowd.constants.bucketSec
+            if let last = lastCrowdTick, isScanningInForeground {
+                let from = max(last.timeIntervalSince1970, t - Self.maxCreditedScanGapSec)
+                if from < boundary {
+                    windowedCrowd.recordScanInterval(from: from, to: boundary)
+                    lastCrowdTick = Date(timeIntervalSince1970: boundary)
+                }
+            }
+            rollCalibrationBucketIfNeeded(now: t)
+            ingestAdvertBatch(current, stage: crowdStageName)
+        }
         rollCalibrationBucketIfNeeded(now: t)
         calibrationRecorder.observePeer(idHex: EventLogger.hex16(userId), rssi: rssi, at: t)
         #endif
@@ -656,12 +679,31 @@ final class AppState: ObservableObject {
         return stageGeofence.stageName(at: location.coordinate)
     }
 
+    /// Drains the batcher and feeds adverts from finished buckets first, oldest bucket first. In DEBUG each
+    /// bucket is rolled (CAL-4) only after all its adverts are in and before a newer bucket reaches the
+    /// estimator. Returns the current bucket's adverts for the caller to feed after its own roll.
+    private func ingestFinishedBucketAdverts(now t: Double, stage: String?) -> [PassiveAdvertBatcher.Advert] {
+        let currentEpoch = windowedCrowd.epoch(of: t)
+        lastAdvertFlushEpoch = currentEpoch
+        let batch = advertBatcher.drain()
+        let olderByEpoch = Dictionary(grouping: batch.filter { $0.epoch < currentEpoch }, by: \.epoch)
+        for epoch in olderByEpoch.keys.sorted() {
+            #if DEBUG
+            rollCalibrationBucketIfNeeded(now: Double(epoch) * windowedCrowd.constants.bucketSec)
+            #endif
+            ingestAdvertBatch(olderByEpoch[epoch] ?? [], stage: stage)
+        }
+        return batch.filter { $0.epoch >= currentEpoch }
+    }
+
     /// Feeds one drained batch into the crowd estimators.
     private func ingestAdvertBatch(_ batch: [PassiveAdvertBatcher.Advert], stage: String?) {
         for advert in batch {
             #if DEBUG
-            rollCalibrationBucketIfNeeded(now: advert.seenAt)
-            calibrationRecorder.observeAmbient(address: advert.deviceId, rssi: advert.rssi, at: advert.seenAt)
+            // CAL-4: the recorder still sees every advert (raw samples, at most 16 per device per bucket).
+            for rssi in advert.samples {
+                calibrationRecorder.observeAmbient(address: advert.deviceId, rssi: rssi, at: advert.seenAt)
+            }
             #endif
             windowedCrowd.observe(address: advert.deviceId, at: advert.seenAt)
             if CrowdLevelModel.isInCloseRing(rssi: advert.rssi) {
@@ -709,6 +751,13 @@ final class AppState: ObservableObject {
 
     func refreshCrowdDisplay(now: Date = Date()) {
         let t = now.timeIntervalSince1970
+        // CAL-3: geofenced stage (nil = "Near you") replaces stages.first.
+        let stage = geofencedStageName(now: now)
+        if stage != crowdStageName {
+            crowdStageName = stage
+        }
+        let currentBucketAdverts = ingestFinishedBucketAdverts(now: t, stage: stage)
+
         var creditFrom: Double? = nil
         if let last = lastCrowdTick, isScanningInForeground {
             creditFrom = max(last.timeIntervalSince1970, t - Self.maxCreditedScanGapSec)
@@ -727,12 +776,7 @@ final class AppState: ObservableObject {
         }
         lastCrowdTick = now
 
-        // CAL-3: geofenced stage (nil = "Near you") replaces stages.first.
-        let stage = geofencedStageName(now: now)
-        if stage != crowdStageName {
-            crowdStageName = stage
-        }
-        ingestAdvertBatch(advertBatcher.drain(), stage: stage)
+        ingestAdvertBatch(currentBucketAdverts, stage: stage)
 
         let display = windowedCrowd.display(at: t)
         if display != crowdDisplay {

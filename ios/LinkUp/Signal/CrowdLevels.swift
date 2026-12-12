@@ -207,34 +207,77 @@ public struct StageGeofence: Sendable {
 // MARK: - Advert batching (iOS throttling)
 
 /// Collects passive adverts on the BLE queue without touching the main actor. The 2 s crowd refresh drains
-/// it once (§9, last row of §8). Within a batch each device is kept once, with its strongest RSSI.
+/// it once (§9, last row of §8). Within a batch each device is kept once per 15 s bucket, with its strongest
+/// RSSI, so a batch that spans a bucket boundary still credits the device to both buckets.
+/// With `keepsSamples` (DEBUG, CAL-4) each entry also carries the raw RSSI samples, at most
+/// `CalibrationRecorder.maxSamplesPerDevice` (the most recent ones), so the calibration log sees every advert.
 public final class PassiveAdvertBatcher: @unchecked Sendable {
     public struct Advert: Equatable, Sendable {
         public let deviceId: String
         public let rssi: Int
         public let seenAt: Double
+        /// floor(seenAt / bucketSec).
+        public let epoch: Int64
+        /// Raw RSSI samples in arrival order (empty unless `keepsSamples`).
+        public let samples: [Int]
+    }
+
+    private struct Key: Hashable {
+        let epoch: Int64
+        let deviceId: String
     }
 
     /// Hard cap per batch, so a burst can't grow memory without bound (later devices wait one batch).
     public static let maxDevicesPerBatch = 20_000
 
-    private let lock = NSLock()
-    private var pending: [String: Advert] = [:]
+    public let bucketSec: Double
+    public let keepsSamples: Bool
+    public let maxSamplesPerDevice: Int
 
-    public init() {}
+    private let lock = NSLock()
+    private var pending: [Key: Advert] = [:]
+
+    public init(
+        bucketSec: Double = CrowdModelConstants.cal1.bucketSec,
+        keepsSamples: Bool = false,
+        maxSamplesPerDevice: Int = CalibrationRecorder.maxSamplesPerDevice
+    ) {
+        self.bucketSec = bucketSec
+        self.keepsSamples = keepsSamples
+        self.maxSamplesPerDevice = maxSamplesPerDevice
+    }
+
+    public func epoch(of t: Double) -> Int64 {
+        Int64((t / bucketSec).rounded(.down))
+    }
 
     /// Called from the BLE queue for every advert. O(1), no allocation beyond the dictionary entry.
     public func record(deviceId: String, rssi: Int, at t: Double) {
+        let key = Key(epoch: epoch(of: t), deviceId: deviceId)
         lock.lock()
         defer { lock.unlock() }
-        if let existing = pending[deviceId] {
-            if rssi != 127, existing.rssi == 127 || rssi > existing.rssi {
-                pending[deviceId] = Advert(deviceId: deviceId, rssi: rssi, seenAt: max(t, existing.seenAt))
-            } else if t > existing.seenAt {
-                pending[deviceId] = Advert(deviceId: deviceId, rssi: existing.rssi, seenAt: t)
+        if let existing = pending[key] {
+            var samples = existing.samples
+            if keepsSamples {
+                if samples.count >= maxSamplesPerDevice { samples.removeFirst() }
+                samples.append(rssi)
             }
+            let strongest = rssi != 127 && (existing.rssi == 127 || rssi > existing.rssi)
+            pending[key] = Advert(
+                deviceId: deviceId,
+                rssi: strongest ? rssi : existing.rssi,
+                seenAt: max(t, existing.seenAt),
+                epoch: key.epoch,
+                samples: samples
+            )
         } else if pending.count < Self.maxDevicesPerBatch {
-            pending[deviceId] = Advert(deviceId: deviceId, rssi: rssi, seenAt: t)
+            pending[key] = Advert(
+                deviceId: deviceId,
+                rssi: rssi,
+                seenAt: t,
+                epoch: key.epoch,
+                samples: keepsSamples ? [rssi] : []
+            )
         }
     }
 

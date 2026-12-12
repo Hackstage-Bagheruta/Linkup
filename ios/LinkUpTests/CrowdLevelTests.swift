@@ -123,10 +123,44 @@ final class CrowdLevelTests: XCTestCase {
         batcher.record(deviceId: "B", rssi: -90, at: 2)
         let batch = batcher.drain().sorted { $0.deviceId < $1.deviceId }
         XCTAssertEqual(batch, [
-            .init(deviceId: "A", rssi: -60, seenAt: 3),
-            .init(deviceId: "B", rssi: -90, seenAt: 2),
+            .init(deviceId: "A", rssi: -60, seenAt: 3, epoch: 0, samples: []),
+            .init(deviceId: "B", rssi: -90, seenAt: 2, epoch: 0, samples: []),
         ])
         XCTAssertTrue(batcher.drain().isEmpty)
+    }
+
+    /// A batch spanning a 15 s boundary keeps the device once per bucket, so both buckets count it.
+    func testBatcherSplitsDevicePerBucket() {
+        let batcher = PassiveAdvertBatcher()
+        batcher.record(deviceId: "A", rssi: -70, at: 14)
+        batcher.record(deviceId: "A", rssi: -75, at: 16)
+        let batch = batcher.drain().sorted { $0.epoch < $1.epoch }
+        XCTAssertEqual(batch.map(\.epoch), [0, 1])
+        XCTAssertEqual(batch.map(\.rssi), [-70, -75])
+    }
+
+    /// CAL-4 (DEBUG): raw samples kept for the calibration log, last 16 per device per bucket, like
+    /// CalibrationRecorder's own cap.
+    func testBatcherKeepsRawSamplesForCalibration() {
+        let batcher = PassiveAdvertBatcher(keepsSamples: true)
+        for i in 0..<20 {
+            batcher.record(deviceId: "A", rssi: -50 - i, at: 1 + Double(i) * 0.1)
+        }
+        batcher.record(deviceId: "A", rssi: -40, at: 15.5)
+        let batch = batcher.drain().sorted { $0.epoch < $1.epoch }
+        XCTAssertEqual(batch.count, 2)
+        XCTAssertEqual(batch[0].samples, Array((4..<20).map { -50 - $0 }))
+        XCTAssertEqual(batch[0].samples.count, CalibrationRecorder.maxSamplesPerDevice)
+        XCTAssertEqual(batch[0].rssi, -50)
+        XCTAssertEqual(batch[1].samples, [-40])
+
+        var recorder = CalibrationRecorder()
+        _ = recorder.rollIfNeeded(now: 1)
+        for rssi in batch[0].samples {
+            recorder.observeAmbient(address: "A", rssi: rssi, at: batch[0].seenAt)
+        }
+        let finished = recorder.rollIfNeeded(now: 15.5)
+        XCTAssertEqual(finished?.bucketDevices, 1)
     }
 
     /// 2000 adverts/s from a BLE-like background queue for 2 s, drained like the 2 s refresh: recording must be
