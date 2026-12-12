@@ -99,14 +99,14 @@ test('RssiKalmanFilter passes all recorded RSSI traces', () => {
 
     if (trace.name === 'stationary_1m_noisy') {
       assert.ok(
-        filtVar < rawVar * 0.35,
-        `expected strong variance reduction: raw=${rawVar.toFixed(2)}, filt=${filtVar.toFixed(2)}`
+        filtVar < rawVar * 0.30,
+        `expected <30% variance ratio: raw=${rawVar.toFixed(2)}, filt=${filtVar.toFixed(2)}`
       );
       const [lo, hi] = trace.expected_distance_range_m;
       assert.ok(last.distanceM >= lo && last.distanceM <= hi, `dist=${last.distanceM}`);
       assert.equal(last.proximity, trace.expected_final_proximity);
     } else if (trace.name === 'stationary_5m_multipath_spike') {
-      // Multipath -95 dBm dip must be attenuated so filtered RSSI never drops below -80 dBm
+      // Multipath -95 dBm dip must stay attenuated (> -80.0 dBm, NEAR <= 10 m)
       const minFiltered = Math.min(...filteredRssis);
       assert.ok(minFiltered > -80.0, `spike not damped enough: minFiltered=${minFiltered.toFixed(2)}`);
       const [lo, hi] = trace.expected_distance_range_m;
@@ -288,4 +288,115 @@ test('StageCrowdAggregator aggregates per stage and deduplicates festival-wide u
   );
   assert.equal(totalEst.stageCount, 3);
   assert.equal(totalEst.totalMemoryBytes, 3 * 2048);
+});
+
+// ---------------------------------------------------------------------------
+// 4. Explicit Gate 1 Acceptance Tests (docs/TEST_MATRIX.md)
+// ---------------------------------------------------------------------------
+
+test('Gate 1 [F2-04]: Kalman variance < 30% of raw jitter and step -55 -> -80 dBm converges >= 90% within <= 15 samples', (t) => {
+  // Part A: +/- 10 dBm stationary jitter
+  const kfJitter = new RssiKalmanFilter();
+  const rawJitter = [];
+  const filtJitter = [];
+  for (let i = 0; i < 60; i++) {
+    // Deterministic alternating +/- 10 dBm noise around -65 dBm
+    const noise = (i % 2 === 0 ? 1 : -1) * (6 + (i % 5));
+    const z = -65 + noise;
+    rawJitter.push(z);
+    filtJitter.push(kfJitter.update(z).filteredRssiDbm);
+  }
+  // Steady-state (after initial 10-sample warm-up)
+  const rawVar = variance(rawJitter.slice(10));
+  const filtVar = variance(filtJitter.slice(10));
+  const varRatio = filtVar / rawVar;
+  t.diagnostic(`F2-04 steady-state variance ratio: ${(varRatio * 100).toFixed(2)}% (raw=${rawVar.toFixed(2)}, filt=${filtVar.toFixed(2)})`);
+  assert.ok(varRatio < 0.30, `expected <30% variance ratio, got ${(varRatio * 100).toFixed(2)}%`);
+
+  // Part B: Step transition from -55 dBm to -80 dBm reaches >= 90% convergence within <= 15 samples (QA #111)
+  const kfStep = new RssiKalmanFilter();
+  for (let i = 0; i < 20; i++) kfStep.update(-55);
+  let sample15 = null;
+  let n90 = null;
+  for (let i = 1; i <= 15; i++) {
+    sample15 = kfStep.update(-80).filteredRssiDbm;
+    const pct = ((-55 - sample15) / (-55 - -80)) * 100;
+    if (n90 === null && pct >= 90.0) n90 = i;
+  }
+  const pct15 = ((-55 - sample15) / (-55 - -80)) * 100;
+  t.diagnostic(`F2-04 step -55 -> -80 dBm (Q=0.125, R=4.0): n_90=${n90}, at sample 15: ${sample15.toFixed(2)} dBm (${pct15.toFixed(1)}% converged)`);
+  assert.ok(n90 !== null && n90 <= 15, `step did not reach 90% within 15 samples (at 15: ${pct15.toFixed(1)}%)`);
+});
+
+test('Gate 1 [F2-05]: Compass bearing window wrap-around (target 355, heading 5 vs 175)', () => {
+  const aligned = isWithinBearingWindow(5, 355, 22.5);
+  assert.equal(aligned.absErrorDeg, 10);
+  assert.equal(aligned.inGate, true);
+
+  const opposite = isWithinBearingWindow(175, 355, 22.5);
+  assert.equal(opposite.absErrorDeg, 180);
+  assert.equal(opposite.inGate, false);
+});
+
+test('Gate 1 [F3-01 & F3-02]: HLL 10k accuracy <= 5%, 0 duplicate drift, constant O(1) memory at 0/10k/50k', (t) => {
+  const hll = new HyperLogLog(11);
+  const mem0 = hll.memoryBytes();
+  assert.equal(mem0, 2048);
+  assert.ok(mem0 <= 16 * 1024);
+
+  const N = 10_000;
+  for (let i = 0; i < N; i++) {
+    hll.add(syntheticBleMac(i, 0x7e));
+  }
+  const mem10k = hll.memoryBytes();
+  const estBeforeDup = hll.estimate();
+  const regsSnapshot = new Uint8Array(hll.registers);
+
+  // Re-insert 5,000 duplicates -> 0 drift in registers or estimate
+  for (let i = 0; i < 5_000; i++) {
+    hll.add(syntheticBleMac((i * 2) % N, 0x7e));
+  }
+  const estAfterDup = hll.estimate();
+  assert.deepEqual(hll.registers, regsSnapshot);
+  assert.equal(estAfterDup, estBeforeDup);
+
+  const relErrPct = (Math.abs(estAfterDup - N) / N) * 100;
+  t.diagnostic(`F3-01 HLL 10k est=${estAfterDup.toFixed(2)}, relErr=${relErrPct.toFixed(2)}%, dupDrift=0, mem=${mem10k}B`);
+  assert.ok(estAfterDup >= 9500 && estAfterDup <= 10500, `out of 9500..10500: ${estAfterDup}`);
+
+  // F3-02: Insert up to 50,000 unique IDs -> memory stays strictly constant at 2048 B
+  for (let i = N; i < 50_000; i++) {
+    hll.add(syntheticBleMac(i, 0x7e));
+  }
+  const mem50k = hll.memoryBytes();
+  assert.equal(mem10k, mem0);
+  assert.equal(mem50k, mem0);
+  t.diagnostic(`F3-02 HLL memory constant: 0 IDs=${mem0}B, 10k IDs=${mem10k}B, 50k IDs=${mem50k}B`);
+});
+
+test('Gate 1 [F3-04]: Per-stage aggregation & HLL register merge (Main 4k+4k w/ 2k overlap = 6k, Tent B = 1.5k)', (t) => {
+  const agg = new StageCrowdAggregator({ precision: 11 });
+  // Main observation #1: 4,000 IDs (0..3999)
+  for (let i = 0; i < 4_000; i++) {
+    agg.observe('Main', syntheticBleMac(i, 0x33));
+  }
+  // Main observation #2: 4,000 IDs (2000..5999, 2,000 overlap -> union = 6,000)
+  const mainSketch2 = new HyperLogLog(11);
+  for (let i = 2_000; i < 6_000; i++) {
+    mainSketch2.add(syntheticBleMac(i, 0x33));
+  }
+  // Tent B: 1,500 distinct IDs
+  for (let i = 0; i < 1_500; i++) {
+    agg.observe('Tent B', syntheticBleMac(i, 0x44));
+  }
+
+  agg.mergeStageSketch('Main', mainSketch2);
+  const mainEst = agg.estimateStage('Main').estimatedCount;
+  const tentEst = agg.estimateStage('Tent B').estimatedCount;
+  const mainErrPct = (Math.abs(mainEst - 6_000) / 6_000) * 100;
+  const tentErrPct = (Math.abs(tentEst - 1_500) / 1_500) * 100;
+  t.diagnostic(`F3-04 Main merged est=${mainEst} (err=${mainErrPct.toFixed(2)}%), Tent B est=${tentEst} (err=${tentErrPct.toFixed(2)}%)`);
+
+  assert.ok(mainEst >= 5_700 && mainEst <= 6_300, `Main ${mainEst} outside 5700..6300`);
+  assert.ok(tentErrPct <= 5.0, `Tent B ${tentEst} err ${tentErrPct.toFixed(2)}% > 5%`);
 });
