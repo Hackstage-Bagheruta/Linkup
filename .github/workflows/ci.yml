@@ -12,6 +12,7 @@ jobs:
       - run: python3 docs/spec_examples.py
       - run: python3 fixtures/generate.py --check
       - run: python3 fixtures/test_vectors.py
+      - run: python3 tools/test_gate2_check.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -26,9 +27,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - run: gradle -p android :app:testDebugUnitTest :app:assembleDebug
+      - run: ./android/gradlew -p android :app:testDebugUnitTest :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: linkup-debug-apk
