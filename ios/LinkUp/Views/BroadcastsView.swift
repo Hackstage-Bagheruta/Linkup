@@ -46,11 +46,11 @@ struct BroadcastsView: View {
                     Button {
                         showingScannerSheet = true
                     } label: {
-                        Label("Scan QR", systemImage: "qrcode.viewfinder")
+                        Label("Scan code", systemImage: "qrcode.viewfinder")
                             .labelStyle(.iconOnly)
                     }
                     .pillButton(primary: true, compact: true)
-                    .accessibilityLabel("Scan QR")
+                    .accessibilityLabel("Scan code")
 
                     Button {
                         showingKeySheet = true
