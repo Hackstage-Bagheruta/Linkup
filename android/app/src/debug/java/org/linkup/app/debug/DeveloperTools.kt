@@ -237,7 +237,7 @@ object DeveloperTools {
         root.addView(pill("Sign & Broadcast Alert", primary = true, customBg = red) {
             val txt = bcastInput.text.toString().trim()
             if (txt.isNotEmpty()) {
-                svc?.sendTestOrganizerAlert(txt)
+                svc?.sendTestOrganizerAlert(txt, DEMO_TEST_SEED_HEX)
                 bcastInput.text.clear()
                 feedback.text = "Signed alert queued (Ed25519 Key #1)."
                 feedback.visibility = View.VISIBLE
@@ -257,7 +257,7 @@ object DeveloperTools {
         root.addView(pill("Sign & Broadcast Stage Update", primary = true) {
             val st = stageInput.text.toString().trim().ifBlank { "Main Stage" }
             val act = actInput.text.toString().trim().ifBlank { "Live Set" }
-            svc?.sendTestStageUpdate(st, act, queueMin = 8, crowd = 3)
+            svc?.sendTestStageUpdate(st, act, queueMin = 8, crowd = 3, seedHex = DEMO_TEST_SEED_HEX)
             actInput.text.clear()
             feedback.text = "Signed STAGE_UPDATE queued for $st."
             feedback.visibility = View.VISIBLE

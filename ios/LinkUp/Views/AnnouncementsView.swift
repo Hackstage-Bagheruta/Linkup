@@ -246,7 +246,11 @@ struct OrganizerComposeSheet: View {
                     if let unlocked = appState.unlockedOrganizerKey {
                         composeSection(unlocked)
                     } else {
+#if DEBUG
                         unlockSection
+#else
+                        unavailableSection
+#endif
                     }
                 }
                 .padding()
@@ -327,6 +331,16 @@ struct OrganizerComposeSheet: View {
                 .pillButton(primary: false)
             }
             #endif
+        }
+        .glassCard()
+    }
+
+    private var unavailableSection: some View {
+        VStack(alignment: .leading, spacing: LUSpacing.m) {
+            LUHeading(lead: "Organizer", highlight: "unavailable", trail: "release")
+            Text("Official organizer announcements are not enabled in this build.")
+                .font(LUFont.secondary)
+                .foregroundStyle(LUColor.textSecondary)
         }
         .glassCard()
     }

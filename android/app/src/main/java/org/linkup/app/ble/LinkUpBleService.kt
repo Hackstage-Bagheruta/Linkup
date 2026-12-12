@@ -1324,10 +1324,15 @@ class LinkUpBleService : Service() {
         return removed
     }
 
-    /** Demo helper: signs and injects a test organizer alert using RFC 8032 test key_id=1 (§7.2). */
-    fun sendTestOrganizerAlert(alertText: String): LinkUpFrame {
-        val testSeed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60".hexToBytes()
-        return originateAndRecordAlert(keyId = 1, seed32 = testSeed, alertText = alertText)
+    /**
+     * Debug-only demo helper: signs and injects a test organizer alert using a caller-supplied
+     * seed (key_id=1). The seed lives only in the debug source set (AUDIT-1); release never
+     * contains it.
+     */
+    fun sendTestOrganizerAlert(alertText: String, seedHex: String): LinkUpFrame {
+        val seed32 = seedHex.hexToBytes()
+        require(seed32.size == 32) { "organizer seed must be 32 bytes" }
+        return originateAndRecordAlert(keyId = 1, seed32 = seed32, alertText = alertText)
     }
 
     fun hasOrganizerSigningKey(): Boolean = synchronized(messagesLock) {
@@ -1686,13 +1691,17 @@ class LinkUpBleService : Service() {
     fun stageCardsSnapshot(): List<StageCardState> =
         stageWidgetStore.snapshot()
 
-    /** Demo helper: signs & injects a §5.4 STAGE_UPDATE BCAST using test key_id=1. */
-    fun sendTestStageUpdate(stage: String, act: String, queueMin: Int, crowd: Int): LinkUpFrame {
-        val testSeed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60".hexToBytes()
+    /**
+     * Debug-only demo helper: signs & injects a §5.4 STAGE_UPDATE BCAST using a caller-supplied
+     * seed (key_id=1). The seed lives only in the debug source set (AUDIT-1).
+     */
+    fun sendTestStageUpdate(stage: String, act: String, queueMin: Int, crowd: Int, seedHex: String): LinkUpFrame {
+        val seed32 = seedHex.hexToBytes()
+        require(seed32.size == 32) { "organizer seed must be 32 bytes" }
         val json = """{"stage":"${escapeJson(stage)}","act":"${escapeJson(act)}","queue_min":$queueMin,"crowd":$crowd}"""
         val frame = relayEngine.originateSignedBroadcast(
             keyId = 1,
-            seed32 = testSeed,
+            seed32 = seed32,
             kind = BcastKind.STAGE_UPDATE,
             bodyUtf8 = json,
         )

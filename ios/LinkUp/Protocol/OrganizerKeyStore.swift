@@ -95,12 +95,20 @@ public final class OrganizerKeyStore {
     }
 
     /// Loads bundled `org_keys.json` (falling back to an empty store if absent).
+    /// The RFC 8032 demo organizer key exists only in this debug path (AUDIT-1); release builds
+    /// ship an empty store and no demo seed/public key.
     public static func loadBundled(
         bundle: Bundle = .main,
         resourceName: String = "org_keys"
     ) -> OrganizerKeyStore {
         let store = (try? OrganizerKeyStore()) ?? { fatalError("Empty key store cannot fail") }()
         try? store.loadBundledJSON(bundle: bundle, resourceName: resourceName)
+#if DEBUG
+        if store.key(for: 1) == nil,
+           let demoPk = Data(hexString: OrganizerAnnouncementSigner.demoTestKey1PublicKeyHex) {
+            try? store.addKey(keyId: 1, publicKey: demoPk, label: "Demo Organizer Test Key 1 (debug only)")
+        }
+#endif
         return store
     }
 

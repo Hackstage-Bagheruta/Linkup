@@ -2133,10 +2133,17 @@ class MainActivity : Activity(), LinkUpUiListener {
             R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
             R.drawable.ic_tb_qr_code to "My QR" to { openPairAndKeysSheet() },
         )
-        stagesToolPill = toolbarIconPill(
-            R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
-            R.drawable.ic_tb_key to ReleaseWording.ORGANIZER_TOOLBAR_LABEL to { openPairAndKeysSheet() },
-        )
+        // AUDIT-1: organizer signing is a debug-only tool; release has no organizer entry point.
+        stagesToolPill = if (DeveloperTools.IS_AVAILABLE) {
+            toolbarIconPill(
+                R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+                R.drawable.ic_tb_key to ReleaseWording.ORGANIZER_TOOLBAR_LABEL to { openPairAndKeysSheet() },
+            )
+        } else {
+            toolbarIconPill(
+                R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+            )
+        }
 
         val spacer = View(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
@@ -2747,9 +2754,12 @@ class MainActivity : Activity(), LinkUpUiListener {
         })
         header.addView(titleCol)
 
-        header.addView(pillButton("\uD83D\uDD11 Organizer", primary = false) {
-            showOrganizerComposeSheet()
-        })
+        // AUDIT-1: no organizer compose entry point in release builds.
+        if (DeveloperTools.IS_AVAILABLE) {
+            header.addView(pillButton("\uD83D\uDD11 Organizer", primary = false) {
+                showOrganizerComposeSheet()
+            })
+        }
         page.addView(header)
 
         page.addView(View(this).apply {
@@ -2881,6 +2891,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     private fun showOrganizerComposeSheet() {
+        if (!DeveloperTools.IS_AVAILABLE) return
         val svc = bleService ?: return
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
