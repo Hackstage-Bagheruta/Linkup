@@ -26,18 +26,7 @@ const GEOJSON_PATH = path.join(ROOT, 'fixtures/map/nibiru.geojson');
 const NOW = 1797120000;
 const SEED = 0x5eed1234;
 
-const LABELS = Object.freeze({
-  overcrowding: 'Crowd concern',
-  medical: 'Medical help',
-  fight: 'Aggressive behavior',
-  lost_person: 'Lost person',
-  fire_smoke: 'Fire or smoke',
-  blocked_exit: 'Blocked exit or path',
-  toilets_unusable: 'Toilets unavailable',
-  no_water: 'Water unavailable',
-  spill_flooding: 'Spill or slippery area',
-  long_queue: 'Long queue',
-});
+
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -99,7 +88,6 @@ function makeReport(index, category, zones) {
     report_id: hexId('', index + 1),
     category: category.code,
     category_id: category.id,
-    category_name: LABELS[category.id],
     lat: coord(lat),
     lon: coord(lon),
     zone_id: zone.id,
