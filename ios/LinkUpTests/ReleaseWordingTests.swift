@@ -27,10 +27,11 @@ final class ReleaseWordingTests: XCTestCase {
     }
 
     func testCrowdEstimateIsApproximateWithClearMissingStates() {
-        XCTAssertEqual(ReleaseWording.peopleAround(12), "About 12 people around")
-        XCTAssertEqual(ReleaseWording.peopleAround(0), "No one detected yet")
-        XCTAssertEqual(ReleaseWording.peopleAround(nil), "No one detected yet")
-        XCTAssertEqual(ReleaseWording.peopleAround(12, bluetoothOn: false), "Crowd estimate unavailable")
+        // CAL-1: always a range, never a single people number.
+        XCTAssertEqual(ReleaseWording.peopleRange("800–2,000"), "About 800–2,000 people around")
+        XCTAssertEqual(ReleaseWording.peopleRange(nil), "—")
+        XCTAssertEqual(ReleaseWording.peopleRange(""), "—")
+        XCTAssertEqual(ReleaseWording.peopleRange("800–2,000", bluetoothOn: false), "Crowd estimate unavailable")
         XCTAssertTrue(ReleaseWording.crowdEstimateDisclaimer.contains("not a count of people"))
     }
 
@@ -42,8 +43,8 @@ final class ReleaseWordingTests: XCTestCase {
     func testNoEngineeringTermsInReleaseStrings() {
         let strings = [
             ReleaseWording.proximityText(band: .immediate, distanceM: 1), ReleaseWording.proximity(band: .near),
-            ReleaseWording.relayPath(relays: 2), ReleaseWording.peopleAround(5),
-            ReleaseWording.peopleAround(5, bluetoothOn: false), ReleaseWording.crowdEstimateDisclaimer,
+            ReleaseWording.relayPath(relays: 2), ReleaseWording.peopleRange("800–2,000"),
+            ReleaseWording.peopleRange(nil, bluetoothOn: false), ReleaseWording.crowdEstimateDisclaimer,
             ReleaseWording.queueWait(minutes: 5), ReleaseWording.crowdLevel(2), ReleaseWording.stagesFooter,
             ReleaseWording.worksOffline, ReleaseWording.officialBadge, ReleaseWording.fromOrganizers,
         ]

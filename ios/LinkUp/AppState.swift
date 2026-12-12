@@ -114,6 +114,14 @@ final class AppState: ObservableObject {
     @Published var hllCrowdCount: Int = 0
     /// CAL-1: what the UI shows for "people around now" ("—" until enough foreground scanning / devices).
     @Published private(set) var crowdDisplay: CrowdDisplay = .insufficient(devices: 0)
+    /// Range last written to the shared stage store (widget), so it is only rewritten on change.
+    private var storedPeopleRange: String?
+
+    /// CAL-1 crowd chip text for release screens: the people range, "—" with too little data,
+    /// or "Crowd estimate unavailable" with Bluetooth off. Never a single people number.
+    var crowdChipText: String {
+        ReleaseWording.peopleRange(crowdDisplay.rangeText, bluetoothOn: blePoweredOn)
+    }
 
     // Messaging & Pairing
     @Published var pairedFriends: [PairedFriend] = []
@@ -641,12 +649,15 @@ final class AppState: ObservableObject {
             crowdDisplay = display
         }
         let devices = display.devices
-        guard devices != hllCrowdCount else { return }
-        hllCrowdCount = devices
-        let primaryStage = stages.first?.stage
-        eventLogger.logHLLEstimate(stage: primaryStage ?? "nearby", estimate: devices)
-        if let primaryStage {
-            stages = stageStore.updateHLLCount(devices, forStage: primaryStage)
+        let range = display.rangeText
+        guard devices != hllCrowdCount || range != storedPeopleRange else { return }
+        if devices != hllCrowdCount {
+            hllCrowdCount = devices
+            eventLogger.logHLLEstimate(stage: stages.first?.stage ?? "nearby", estimate: devices)
+        }
+        storedPeopleRange = range
+        if let primaryStage = stages.first?.stage {
+            stages = stageStore.updateHLLCount(devices, peopleRange: range, forStage: primaryStage)
         }
         if now.timeIntervalSince(lastCrowdWidgetReload) >= Self.crowdWidgetReloadMinIntervalSec {
             lastCrowdWidgetReload = now

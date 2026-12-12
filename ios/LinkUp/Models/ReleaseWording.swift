@@ -28,11 +28,13 @@ enum ReleaseWording {
     static let crowdEstimateDisclaimer =
         "An approximate estimate based on phones detected nearby, not a count of people."
 
-    /// "About 12 people around"; clear states when there is no data or Bluetooth is unavailable.
-    static func peopleAround(_ count: Int?, bluetoothOn: Bool = true) -> String {
+    /// CAL-1 people range: "About 800–2,000 people around" from the precomputed range "800–2,000".
+    /// nil range → "—" (not enough data yet); Bluetooth off → "Crowd estimate unavailable".
+    /// Release screens never show a single people number.
+    static func peopleRange(_ range: String?, bluetoothOn: Bool = true) -> String {
         guard bluetoothOn else { return "Crowd estimate unavailable" }
-        guard let count, count > 0 else { return "No one detected yet" }
-        return "About \(count) people around"
+        guard let range, !range.isEmpty else { return "—" }
+        return "About \(range) people around"
     }
 
     // MARK: Stages

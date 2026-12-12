@@ -83,6 +83,34 @@ final class WindowedCrowdTests: XCTestCase {
         }
     }
 
+    /// CAL-1 follow-up: Stages, map and widget get the short range; the full text must match the Radar chip.
+    func testRangeTextMatchesDisplayText() throws {
+        let vectors = try XCTUnwrap(try loadVectors()["display_vectors"] as? [[String: Any]])
+        for v in vectors {
+            let estimate = try XCTUnwrap(double(v["estimate"]))
+            let fg = try XCTUnwrap(double(v["foreground_sec"]))
+            let display = CrowdDisplay.make(estimate: estimate, foregroundSec: fg)
+            if let text = display.text {
+                XCTAssertEqual(ReleaseWording.peopleRange(display.rangeText), text, "display(\(estimate), \(fg))")
+            } else {
+                XCTAssertNil(display.rangeText)
+                XCTAssertEqual(ReleaseWording.peopleRange(display.rangeText), "—")
+            }
+        }
+    }
+
+    func testStageRecordCarriesRangeButWirePayloadCannotSetIt() throws {
+        let record = StageUpdateRecord(stage: "Main Stage", act: "Signal Coast").withHLLCount(700, peopleRange: "800–2,000")
+        let decoded = try JSONDecoder().decode(StageUpdateRecord.self, from: JSONEncoder().encode(record))
+        XCTAssertEqual(decoded.peopleRange, "800–2,000")
+        XCTAssertEqual(decoded.hllCount, 700)
+
+        let wire = Data(#"{"stage":"Main Stage","act":"X","people_range":"1–2","hll_count":5}"#.utf8)
+        let fromWire = try XCTUnwrap(StageUpdateRecord.decodeFromBroadcastPayload(wire, createdAt: 1_797_064_800))
+        XCTAssertNil(fromWire.peopleRange)
+        XCTAssertNil(fromWire.hllCount)
+    }
+
     func testScenarioParityWithReference() throws {
         let scenarios = try XCTUnwrap(try loadVectors()["scenarios"] as? [[String: Any]])
         XCTAssertGreaterThanOrEqual(scenarios.count, 5)

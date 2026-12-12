@@ -39,6 +39,14 @@ public enum CrowdDisplay: Equatable, Sendable {
         return nil
     }
 
+    /// Short range for the shared stage store / widget: "800–2,000", or "800" when both ends match.
+    public var rangeText: String? {
+        guard case .range(_, let low, let high, _) = self else { return nil }
+        return low == high
+            ? CrowdDisplay.formatThousands(low)
+            : "\(CrowdDisplay.formatThousands(low))–\(CrowdDisplay.formatThousands(high))"
+    }
+
     public var devices: Int {
         switch self {
         case .insufficient(let devices), .range(let devices, _, _, _):
