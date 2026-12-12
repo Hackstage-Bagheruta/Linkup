@@ -52,7 +52,7 @@ Rules:
 | "$body · N hop(s) · 0 internet" / "Verified Ed25519 · N hop(s)" (announcement notification) | body + "Official · no signal needed" | Notifications are release-facing too. |
 | "Org: Busy (3/4)" + "HyperLogLog passive Bluetooth count" footer (Stages) | "Crowd: Busy" + "Crowd level from the organizers and nearby phones." | Combined with CROWD-COLORS ad291f0f. |
 | "Copy Pairing URI" / "Import Friend or Organizer URI" / "Import URI" / "Paste URI" | "Copy invite link" / "Import link" / "Import link" / "Paste link" | Both platforms (`QrScanActivity.kt`, iOS Pair & Keys). |
-| "My Display Name (1–32 UTF-8 bytes)" | "My display name" | Validation message keeps the limit in plain words: "Up to 32 characters". |
+| "My Display Name (1–32 UTF-8 bytes)" | "My display name" | Validation message in plain words: "Choose a shorter name" (the limit is 32 bytes, so never promise a character count). |
 | "ID <hex>" (Radar header), "ID: <hex>" (chat subtitle / conversation rows) | hidden in release | Developer only. |
 | "64-char hex Ed25519 seed (32 bytes)" / "org_keys" errors | "Invalid organizer key." / "Organizer key not recognized." | RFC 8032 test broadcaster → debug source set. |
 
