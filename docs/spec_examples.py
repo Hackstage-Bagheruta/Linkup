@@ -135,7 +135,7 @@ def hexdump(b):
 A = bytes.fromhex("a1a1a1a1a1a1a1a1")
 B = bytes.fromhex("b2b2b2b2b2b2b2b2")
 C = bytes.fromhex("c3c3c3c3c3c3c3c3")
-T0 = 1797064800  # 2026-12-12T12:00:00Z
+T0 = 1797064800  # 2026-12-12T08:40:00Z
 MID = bytes.fromhex("0102030405060708")
 
 ex = {}

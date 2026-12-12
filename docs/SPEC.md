@@ -1,6 +1,6 @@
 # BLE-SPEC v1 — LinkUp wire contract
 
-Status: **DRAFT v1.0, awaiting review** (task `6787c989`) · Owner: BLE/crypto contract architect
+Status: **v1.1** (SPEC_CHANGE after QA + iOS review, see §12) (task `6787c989`) · Owner: BLE/crypto contract architect
 Reviewers required before dependents start: QA/interop owner, Android owner, iOS owner (`ACK` on the task thread).
 After approval, any change to this file is a `SPEC_CHANGE` to `@all`. Protocol freeze after hour 14.
 
@@ -50,10 +50,10 @@ the peer's peripheral and write to its `INBOX`. There is no notify/indicate path
   fits the legacy 31-byte advertisement on both platforms).
 - Nothing else is required. Android MAY add a local name; iOS cannot add manufacturer/service data, so
   **no field may depend on advertisement payload**. Identity is read over GATT.
-- iOS in background advertises the UUID only in the overflow area; Android scanners MUST filter on the
-  service UUID and MUST also accept results where the UUID appears only via the iOS overflow area (scan
-  without a hardware filter and match in software if the hardware filter misses them). Demo runs with all
-  apps in foreground.
+- **v1 discovery is foreground-only.** An iOS app in background moves its service UUID to Apple's
+  proprietary overflow area, which Android cannot match. v1 does not support it: the demo runs with every
+  app in foreground. Android scanners filter on the `LINKUP` service UUID.
+- Android MAY put a local name in the scan response; nothing may depend on it.
 
 ### 3.2 `IDENTITY` value
 
@@ -63,19 +63,26 @@ the peer's peripheral and write to its `INBOX`. There is no notify/indicate path
 | 8 | 1 | `u8` | `name_len`, 1..32 |
 | 9 | `name_len` | UTF-8 | display name |
 
-Total 10..41 bytes. A central reads it once per newly seen peripheral and caches
-`(platform peripheral handle) → user_id` for the session. RSSI for the friend radar comes from scan results
+Total 10..41 bytes. The value can exceed one ATT packet at MTU 23, so the peripheral MUST honour the read
+`offset` (Android `onCharacteristicReadRequest(..., offset, ...)`: return `value[offset:]`; iOS does this for
+a static value). A central reads it once per newly seen peripheral and caches
+`(platform peripheral handle) → user_id`. Android peers rotate their address (RPA) about every 15 min: a new
+handle means a new `IDENTITY` read, after which radar state is keyed by `user_id`, not by handle. RSSI for the friend radar comes from scan results
 (or `readRSSI` while connected) keyed by that handle; the signal module (`core/signal/`) owns filtering.
 
 ### 3.3 Connection and MTU
 
-- Central requests ATT MTU **185** after connecting (Android `requestMtu(185)`; iOS negotiates
-  automatically, read `maximumWriteValueLength(for: .withResponse)`).
-- Usable write size is `W = negotiated_MTU − 3`. Implementations MUST work at the minimum MTU 23 (`W = 20`).
+- Central requests ATT MTU **185** after connecting (Android `requestMtu(185)`, then `W = mtu − 3` from
+  `onMtuChanged`). iOS negotiates automatically: **`W = min(512, peripheral.maximumWriteValueLength(for:
+  .withoutResponse))`**. Do NOT use `.withResponse` for sizing: it returns 512 (the long-write limit) and
+  would trigger prepared writes, which §4 does not use.
+- `W` is the usable write size, `negotiated_MTU − 3`. Implementations MUST work at the minimum MTU 23
+  (`W = 20`). No prepared/long writes: every chunk fits in one ATT Write Request.
 - One write = one chunk (§4). Writes are **with response**, sequential; the next chunk is written only
   after the previous write's response.
-- A central SHOULD disconnect after its outbound queue for that peer is empty, and MUST NOT hold more than
-  4 simultaneous outbound connections.
+- A central MUST disconnect once no frame is eligible for that peer (§6.2 `sent_to`), MUST NOT reconnect to
+  the same peer for 10 s unless a new frame becomes eligible for it, and MUST NOT hold more than 4
+  simultaneous outbound connections.
 
 ## 4. Chunk (link layer, one GATT write)
 
@@ -94,7 +101,7 @@ Rules:
 - The receiver reassembles per `(connection, frame_seq)` by concatenating chunks in `chunk_idx` order.
 - A chunk with `chunk_idx >= chunk_count`, or a mismatch in `chunk_count` within one `frame_seq`, discards
   that `frame_seq`. Incomplete reassemblies are discarded after 10 s or on disconnect.
-- A reassembled frame larger than 512 bytes is discarded.
+- A reassembled frame larger than 512 bytes is discarded. A chunk shorter than 5 bytes is discarded.
 
 ## 5. Frame (network layer)
 
@@ -108,11 +115,11 @@ Rules:
 | 3 | 1 | `u8` | `hop_count` | Relays already traversed. `0` at origin. **Mutable** (incremented by each relay). |
 | 4 | 1 | `u8` | `max_hops` | Max relays allowed. MUST be 0..2. `> 2` → drop. Default `2`. |
 | 5 | 1 | `u8` | `reserved` | `0x00` on send, ignored on receive. |
-| 6 | 8 | `bytes[8]` | `msg_id` | Dedup key, §6.2. |
+| 6 | 8 | `bytes[8]` | `msg_id` | Dedup key, §6.1. |
 | 14 | 4 | `u32` | `created_at` | Unix seconds at origin. |
 | 18 | 2 | `u16` | `ttl_sec` | Expiry = `created_at + ttl_sec`. MUST be 1..21600 (6 h). |
-| 20 | 8 | `bytes[8]` | `src_id` | Originator `user_id` (or `org_src_id` for BCAST). |
-| 28 | 8 | `bytes[8]` | `dst_id` | Recipient `user_id`, or `BROADCAST_ID` for BCAST. |
+| 20 | 8 | `bytes[8]` | `src_id` | Originator `user_id` (or `org_src_id` for BCAST). All-`00` or all-`ff` → drop. |
+| 28 | 8 | `bytes[8]` | `dst_id` | Recipient `user_id`. MUST be `BROADCAST_ID` if and only if `type` is BCAST, else drop. All-`00` → drop. |
 | 36 | 2 | `u16` | `payload_len` | Length of payload in bytes. |
 
 ### 5.2 Body
@@ -128,19 +135,20 @@ Total frame length MUST equal `38 + 8·hop_count + payload_len (+ 64 if BCAST)`;
 
 ### 5.3 Payloads
 
-**MSG (`0x01`)** — UTF-8 text, 1..280 bytes. `dst_id` is a paired friend's `user_id`.
+**MSG (`0x01`)** — UTF-8 text, `payload_len` 1..280. `dst_id` is a paired friend's `user_id`.
 
-**RECEIPT (`0x02`)** — exactly 8 bytes: the `msg_id` of the MSG being acknowledged. Sent by the final
+**RECEIPT (`0x02`)** — `payload_len` exactly 8: the `msg_id` of the MSG being acknowledged. Sent by the final
 recipient to the MSG's `src_id` as a new frame (new random `msg_id`, `hop_count 0`, `max_hops 2`,
 `ttl_sec` 3600, `flags 0`). Lets the sender show "delivered" plus the trace it came back on.
 
-**BCAST (`0x03`)** — organizer broadcast, `dst_id = BROADCAST_ID`:
+**BCAST (`0x03`)** — organizer broadcast, `dst_id = BROADCAST_ID`, **`payload_len` 3..394** so the frame
+still fits 512 bytes at hop 2 (`38 + 16 + 394 + 64 = 512`). Unknown `kind` → drop.
 
 | Offset in payload | Size | Type | Field |
 |---|---|---|---|
 | 0 | 1 | `u8` | `key_id` — which preloaded organizer key signed it (§7.2) |
 | 1 | 1 | `u8` | `kind` — `0x01` alert text, `0x02` stage update JSON |
-| 2 | `payload_len − 2` | UTF-8 | body. Alert: 1..200 bytes text. Stage update: JSON object, §5.4 |
+| 2 | `payload_len − 2` | UTF-8 | body. Alert: 1..200 bytes text. Stage update: JSON object, 1..392 bytes, §5.4 |
 
 ### 5.4 Stage update JSON (BCAST kind `0x02`, feeds the attendee widget)
 
@@ -158,27 +166,31 @@ never replaces it). Unknown keys ignored. The newest `created_at` per `stage` wi
 
 1. **Validate** header and lengths (§5). Drop on any failure.
 2. **Expiry:** `now > created_at + ttl_sec` → drop. `created_at > now + 300` (clock skew allowance) → drop.
-3. **Dedup:** if `msg_id` is in the seen-set → drop silently. Otherwise add it. Seen-set entries live until
-   `created_at + ttl_sec + 300`; cap 4096 entries, evict the earliest-expiring first.
-4. **BCAST:** verify the signature (§7) **before** display and **before** relaying. Invalid or unknown
-   `key_id` → drop and do not relay.
-5. **Deliver** if `dst_id == own user_id` (MSG/RECEIPT) or `dst_id == BROADCAST_ID` (BCAST). For MSG with
+3. **Dedup check:** if `msg_id` is in the seen-set → drop silently. **Do not insert yet.**
+4. **BCAST:** verify `key_id`, `src_id` and the signature (§7) **before** display and **before** relaying.
+   Invalid → drop, do not relay, and do **not** insert its `msg_id` (a forged frame must not poison dedup
+   for the real one).
+5. **Dedup insert:** only now add `msg_id` to the seen-set. Entries live until `created_at + ttl_sec + 300`;
+   cap 4096, evict the earliest-expiring first. Every frame a device originates is inserted when created.
+6. **Deliver** if `dst_id == own user_id` (MSG/RECEIPT) or `dst_id == BROADCAST_ID` (BCAST). For MSG with
    `NEEDS_RECEIPT`, emit a RECEIPT. A BCAST is both delivered and relayed.
-6. **Relay** if `dst_id != own user_id` and `hop_count < max_hops`:
+7. **Relay** if `dst_id != own user_id` and `hop_count < max_hops`:
    - insert own `user_id` at offset `38 + 8·hop_count` (end of the current trace), then `hop_count += 1`;
    - do not change anything else (the BCAST signature stays valid, §7.1);
    - put it in the outbound queue.
-7. A device MUST NOT relay a frame whose `src_id` or Hop Trace already contains its own `user_id`.
+8. A device MUST NOT relay a frame whose `src_id` or Hop Trace already contains its own `user_id`.
 
 ### 6.2 Outbound queue
 
 - Holds originated and relayed frames until expiry. Cap 256 frames; when full drop the frame expiring
   soonest.
-- On every new connection to a peer P, write to P every queued frame except those whose `src_id` is P or
-  whose Hop Trace contains P. Frames with `dst_id == P` go first. A relayed frame (`hop_count == max_hops`
-  after increment) is only written to its `dst_id`, or to anyone if BCAST.
-- A frame stays queued after being sent (another peer may be a better path) until it expires or, for MSG,
-  until its RECEIPT is seen.
+- Each queued frame keeps an in-memory `sent_to` set of peer `user_id`s.
+- A frame is **eligible** for peer P when: P not in `sent_to`, P ≠ `src_id`, P not in the Hop Trace, and,
+  if `hop_count == max_hops` (it can travel no further) and it is not BCAST, P == `dst_id`.
+- On every connection to P, write the eligible frames, `dst_id == P` first. Add P to `sent_to` when the
+  write response for the frame's **last chunk** arrives.
+- A frame stays queued (another peer may be a better path) until it expires or, for MSG, until its RECEIPT
+  is seen. `sent_to` prevents resending it to the same peer, so the queue for a peer does drain.
 
 ### 6.3 Hop Trace display
 
@@ -210,7 +222,8 @@ seen via `IDENTITY`, otherwise the first 4 bytes in hex. Example: `Alex → b2b2
 
 ## 8. QR payloads
 
-Both are URIs; parameters are case-sensitive; hex is lowercase.
+Both are URIs; parameters are case-sensitive; hex is lowercase. Percent-encoding per RFC 3986: space is
+`%20`, never `+`.
 
 ### 8.1 Friend pairing
 
@@ -233,7 +246,7 @@ Unknown `v` → reject with a visible error.
 ## 9. Worked hex examples
 
 Identities used: A `a1a1a1a1a1a1a1a1`, B `b2b2b2b2b2b2b2b2`, C `c3c3c3c3c3c3c3c3`.
-`created_at = 1797064800` (`6b 1d 08 60`, 2026-12-12T12:00:00Z). Regenerate with
+`created_at = 1797064800` (`6b 1d 08 60`, 2026-12-12T08:40:00Z). Regenerate with
 `python3 docs/spec_examples.py` (no dependencies; it self-checks Ed25519 against RFC 8032 test 1).
 
 ### 9.1 MSG A → C, at origin (42 bytes)
@@ -334,12 +347,27 @@ The fixtures task derives one canonical vector per row from §9.
 | 9.4 with one payload byte flipped | §7 bad signature, also not relayed |
 | 9.4 with `key_id = 2` (unknown) | §7.2 unknown key |
 | 9.4 with `src_id` altered | §7.1 src_id ≠ SHA-256(pk)[0..8] |
+| 9.1 with `ttl_sec = 0` or `21601` | §5.1 ttl range |
+| 9.1 with `created_at = now + 301` | §6.1 clock skew |
+| 9.1 with `dst_id = BROADCAST_ID` | §5.1 BROADCAST_ID only for BCAST |
+| 9.4 with `dst_id` = a user_id | §5.1 BCAST must be broadcast |
+| 9.4 with `payload_len` 395 (any content) | §5.3 BCAST cap |
+| 9.4 with `kind = 0x03` | §5.3 unknown kind |
+| forged 9.4 (bad sig, same `msg_id`), then real 9.4 | forged dropped; real one MUST still be accepted (§6.1 steps 3–5) |
 
-## 11. Open questions for reviewers
+## 11. Resolved questions (v1.1)
 
-1. Is a 2-relay limit enough for broadcasts to "propagate through the crowd" in the demo? v1 keeps 2 for
-   every type (no general mesh); raising it for BCAST only would be a `SPEC_CHANGE`.
-2. Sender-is-central means both phones need a connection to exchange in both directions. Acceptable for the
-   3-phone demo; revisit only if Android GATT connection limits bite in testing.
-3. Clock skew: phones in Airplane Mode keep their RTC, so 300 s skew is assumed. QA to confirm on the demo
-   phones.
+1. **`max_hops = 2` for every type** (3 radio hops), including BCAST. Respects the no-mesh cut. Agreed by QA
+   and iOS.
+2. **Sender-is-central** kept, made safe by `sent_to` (§6.2) and the disconnect/cooldown rule (§3.3).
+3. **±300 s clock skew** kept; QA syncs demo phone clocks before the demo.
+
+## 12. Changelog
+
+- **v1.1** (review by ania-gemini, cleo-gemini; §9 hex unchanged):
+  iOS write size from `.withoutResponse` (§3.3); dedup insert only after BCAST verification (§6.1);
+  `sent_to` per frame + disconnect/cooldown to stop resend loops (§3.3, §6.2); BCAST `payload_len` 3..394,
+  stage JSON 1..392, unknown kind dropped, `dst_id`/`src_id` rules (§5.1, §5.3); background iOS discovery
+  dropped from v1 (§3.1); `IDENTITY` read offset + RPA note (§3.2); chunks < 5 B dropped (§4); RFC 3986
+  `%20` in QR (§8); timestamp comment fixed to 08:40:00Z; 7 new negative cases (§10).
+- **v1.0** initial (`282107f`).
