@@ -1,14 +1,13 @@
 package org.linkup.app.map
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
 import android.os.Looper
+import org.linkup.app.ble.LocationPermissionCompat
 
 /**
  * FusedLocation-free GPS tracker using android.location.LocationManager only.
@@ -42,30 +41,41 @@ class OfflineGpsTracker(
     }
 
     fun hasFineLocationPermission(): Boolean =
-        context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        LocationPermissionCompat.hasFineLocationPermission(context)
+
+    fun hasAnyLocationPermission(): Boolean =
+        LocationPermissionCompat.hasAnyLocationPermission(context)
 
     @SuppressLint("MissingPermission")
     fun start() {
-        if (started || !hasFineLocationPermission()) return
+        if (started || !hasAnyLocationPermission()) return
         val lm = locationManager ?: return
         started = true
 
         // Emit cached GPS fix immediately if present
         runCatching {
-            val cachedGps = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            val cachedGps = if (hasFineLocationPermission()) lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) else null
+            val cachedNet = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
             val cachedPassive = lm.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
-            val best = when {
-                cachedGps != null && cachedPassive != null ->
-                    if (cachedGps.time >= cachedPassive.time) cachedGps else cachedPassive
-                else -> cachedGps ?: cachedPassive
-            }
+            val best = listOfNotNull(cachedGps, cachedNet, cachedPassive).maxByOrNull { it.time }
             if (best != null) emit(best)
         }
 
         runCatching {
-            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            if (hasFineLocationPermission() && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
+                    2_000L,
+                    1.5f,
+                    listener,
+                    Looper.getMainLooper(),
+                )
+            }
+        }
+        runCatching {
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lm.requestLocationUpdates(
+                    LocationManager.NETWORK_PROVIDER,
                     2_000L,
                     1.5f,
                     listener,

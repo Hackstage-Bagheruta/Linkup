@@ -14,8 +14,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
-import android.location.LocationListener
-import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Binder
@@ -184,12 +182,9 @@ class LinkUpBleService : Service() {
     private var crowdStageName: String? = null
     @Volatile
     private var lastWidgetReloadMs: Long = 0L
-    private var locationListenerRegistered: Boolean = false
-    private val locationListener = LocationListener { loc ->
-        lastLocation = loc
-        // r5 (#4682): a new own fix must move the radar dot even when no LOC arrives.
-        if (radarOpen) notifyUi()
-    }
+    /** AUDIT-4 (5cc265ec): single shared LocationManager source for Radar + FestivalMapView. */
+    lateinit var sharedLocation: SharedLocationController
+        private set
 
     private val crowdRefreshRunnable = object : Runnable {
         override fun run() {
@@ -388,6 +383,13 @@ class LinkUpBleService : Service() {
         )
         loadWidgetSeed()
         loadStageGeofence()
+        sharedLocation = SharedLocationController(this) { msg -> appendLog(msg) }.apply {
+            addListener { loc ->
+                this@LinkUpBleService.lastLocation = loc
+                // r5 (#4682): a new own fix must move the radar dot even when no LOC arrives.
+                if (radarOpen) notifyUi()
+            }
+        }
 
         // Load persisted §6.1 dedup seen set BEFORE BLE server/client start (task 7a8ff63f)
         val seenStore = FileSeenSetStore(File(filesDir, "relay/seen_dedup_v1.dat"))
@@ -683,7 +685,9 @@ class LinkUpBleService : Service() {
         mainHandler.removeCallbacks(crowdRefreshRunnable)
         mainHandler.removeCallbacks(relayStatsRunnable)
         mainHandler.removeCallbacks(pairingTickRunnable)
-        stopLocationUpdatesIfRegistered()
+        if (::sharedLocation.isInitialized) {
+            sharedLocation.setSharingEnabled(false)
+        }
         syncForegroundScanAccounting()
         appendLog("BLE transport stopped")
         notifyUi()
@@ -867,9 +871,18 @@ class LinkUpBleService : Service() {
     fun setRadarOpen(open: Boolean) {
         if (radarOpen == open) return
         radarOpen = open
+        if (::sharedLocation.isInitialized) {
+            sharedLocation.setRadarOpen(open)
+        }
         if (open) {
-            refreshLocationUpdates()
             runLocationSharingTick(System.currentTimeMillis() / 1000L)
+        }
+    }
+
+    /** AUDIT-4: FestivalMapView visible on screen; shares the service's single location source. */
+    fun setMapOpen(open: Boolean) {
+        if (::sharedLocation.isInitialized) {
+            sharedLocation.setMapOpen(open)
         }
     }
 
@@ -894,8 +907,10 @@ class LinkUpBleService : Service() {
         val wasEnabled = isLocationSharingEnabled()
         getSharedPreferences(LOC_SHARING_PREFS_NAME, MODE_PRIVATE)
             .edit().putBoolean(KEY_SHARE_POSITION, enabled).apply()
+        if (::sharedLocation.isInitialized) {
+            sharedLocation.setSharingEnabled(enabled)
+        }
         if (enabled) {
-            refreshLocationUpdates()
             // Take the location FGS type while this phone shares its position (background TX).
             startForegroundCompat()
             ensureTickScheduled()
@@ -1642,52 +1657,24 @@ class LinkUpBleService : Service() {
         }
     }
 
-    @SuppressLint("MissingPermission")
     private fun startPassiveLocationIfPermitted() {
-        if (locationListenerRegistered) return
-        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!fine && !coarse) return
-        try {
-            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
-            val providers = listOfNotNull(
-                if (fine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) LocationManager.GPS_PROVIDER else null,
-                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) LocationManager.NETWORK_PROVIDER else null,
-                if (lm.isProviderEnabled(LocationManager.PASSIVE_PROVIDER)) LocationManager.PASSIVE_PROVIDER else null,
-            )
-            for (p in providers) {
-                lm.getLastKnownLocation(p)?.let { loc ->
-                    if (lastLocation == null || loc.time > (lastLocation?.time ?: 0L)) {
-                        lastLocation = loc
-                    }
-                }
-                lm.requestLocationUpdates(p, 2_000L, 0f, locationListener, Looper.getMainLooper())
-                locationListenerRegistered = true
-            }
-        } catch (e: Exception) {
-            appendLog("Stage geofence location skipped: ${e.message}")
-        }
+        if (!::sharedLocation.isInitialized) return
+        // AUDIT-4: gate GPS on sharing ON or Radar/Map open; never run GPS unconditionally on BLE start.
+        sharedLocation.setSharingEnabled(isLocationSharingEnabled())
     }
 
     private fun stopLocationUpdatesIfRegistered() {
-        if (!locationListenerRegistered) return
-        try {
-            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-            lm?.removeUpdates(locationListener)
-        } catch (_: Exception) {
-            // ignore
-        } finally {
-            locationListenerRegistered = false
-        }
+        if (!::sharedLocation.isInitialized) return
+        sharedLocation.stopAll()
     }
 
     /**
-     * RADAR-3 §3.1: (re)register after the user enables sharing or grants FINE_LOCATION later.
-     * Stops a stale listener first so a permission change is always picked up.
+     * RADAR-3 §3.1 / AUDIT-4: (re)evaluate provider registration after permission grant or toggle.
      */
     fun refreshLocationUpdates() {
-        stopLocationUpdatesIfRegistered()
-        startPassiveLocationIfPermitted()
+        if (!::sharedLocation.isInitialized) return
+        sharedLocation.setSharingEnabled(isLocationSharingEnabled())
+        sharedLocation.refresh()
     }
 
     fun stageCardsSnapshot(): List<StageCardState> =

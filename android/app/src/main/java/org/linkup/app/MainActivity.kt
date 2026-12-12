@@ -281,6 +281,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             bound = true
             svc.addListener(this@MainActivity)
             svc.setAppForeground(activityStarted)
+            festivalMapView?.bindSharedLocationSource(svc.sharedLocation)
+            syncLocationUiState(svc)
             renderState()
             if (pendingOpenAnnouncements) {
                 pendingOpenAnnouncements = false
@@ -290,6 +292,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            festivalMapView?.bindSharedLocationSource(null)
             bleService?.removeListener(this@MainActivity)
             bleService = null
             bound = false
@@ -346,7 +349,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         activityStarted = true
         registerBluetoothStateReceiver()
         bleService?.setAppForeground(true)
-        bleService?.setRadarOpen(activeTab == 0)
+        syncLocationUiState()
         festivalMapView?.let {
             if (!mapLifecycleStarted) {
                 it.onStart()
@@ -383,7 +386,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     override fun onStop() {
         activityStarted = false
-        bleService?.setRadarOpen(false)
+        syncLocationUiState()
         unregisterBluetoothStateReceiver()
         bleService?.setActiveChatPeer(null)
         bleService?.setAppForeground(false)
@@ -862,13 +865,12 @@ class MainActivity : Activity(), LinkUpUiListener {
             // Notifications step finished (granted or denied) -> continue with Bluetooth.
             advanceFirstRun()
         } else if (requestCode == FestivalMapView.REQ_CODE_MAP_LOCATION &&
-            grantResults.isNotEmpty() &&
-            grantResults[0] == PackageManager.PERMISSION_GRANTED
+            grantResults.any { it == PackageManager.PERMISSION_GRANTED }
         ) {
             festivalMapView?.onLocationPermissionGranted()
+            bleService?.refreshLocationUpdates()
         } else if (requestCode == REQ_RADAR_LOCATION) {
-            val granted = grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
             if (pendingShareAfterLocationPermission) {
                 pendingShareAfterLocationPermission = false
                 if (granted) {
@@ -938,7 +940,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         compassChipView.visibility = if (idx == 0) View.VISIBLE else View.GONE
         radarToolPill.visibility = if (idx == 0) View.VISIBLE else View.GONE
-        bleService?.setRadarOpen(activityStarted && idx == 0)
+        syncLocationUiState()
         messagesToolPill.visibility = if (idx == 1) View.VISIBLE else View.GONE
         stagesToolPill.visibility = if (idx == 2) View.VISIBLE else View.GONE
         stagesSegmentBar.visibility = if (idx == 2) View.VISIBLE else View.GONE
@@ -962,12 +964,20 @@ class MainActivity : Activity(), LinkUpUiListener {
         renderState()
     }
 
+    private fun isMapVisible(): Boolean = activityStarted && activeTab == 2 && stagesMapMode
+
+    private fun syncLocationUiState(svc: LinkUpBleService? = bleService) {
+        svc?.setRadarOpen(activityStarted && activeTab == 0)
+        svc?.setMapOpen(isMapVisible())
+    }
+
     private fun setStagesMapMode(showMap: Boolean) {
         stagesMapMode = showMap
         if (showMap) {
             ensureFestivalMapViewCreated()
         }
         updateStagesViewport()
+        syncLocationUiState()
     }
 
     private fun updateStagesViewport() {
@@ -1002,11 +1012,15 @@ class MainActivity : Activity(), LinkUpUiListener {
             ),
         )
         festivalMapView = mv
-        bleService?.let { mv.setReports(it.activeMapReportsSnapshot()) }
+        bleService?.let {
+            mv.bindSharedLocationSource(it.sharedLocation)
+            mv.setReports(it.activeMapReportsSnapshot())
+        }
         mv.onStart()
         mapLifecycleStarted = true
         mv.onResume()
         mapLifecycleResumed = true
+        syncLocationUiState()
     }
 
     private fun showReportCategoryPicker(freshFix: Pair<Double, Double>?) {
@@ -1407,7 +1421,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun updateRadarOnly() {
         val svc = bleService ?: return
         val pairedLive = svc.peerRegistry.snapshots().filter { it.isPaired }
-        svc.setRadarOpen(activityStarted && activeTab == 0)
+        syncLocationUiState(svc)
         radarCanvas.updateRadar(currentHeadingDeg, withRadarPlots(pairedLive), currentHeadingAccuracy, radarHeadingUp)
         val degInt = currentHeadingDeg.roundToInt()
         val card = cardinalDirection(currentHeadingDeg)
@@ -1576,7 +1590,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         val pairedLive = allPeers.filter { it.isPaired }
 
         // Tab 0: Radar (RADAR-4: only paired friends; unpaired LinkUp phones are not shown here).
-        svc.setRadarOpen(activityStarted && activeTab == 0)
+        syncLocationUiState(svc)
         radarCanvas.updateRadar(currentHeadingDeg, withRadarPlots(pairedLive), currentHeadingAccuracy, radarHeadingUp)
         maybeShowLocationSharingPrompt(svc, pairedLive)
         val degInt = currentHeadingDeg.roundToInt()
