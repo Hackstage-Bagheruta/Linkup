@@ -80,9 +80,15 @@ object RadarHeading {
      * from the forward cone). Slot order is stable for a given list; it is NOT a bearing
      * and does not use the user id.
      */
-    fun unknownDirectionSlotAngles(count: Int): List<Double> {
-        if (count <= 0) return emptyList()
-        val step = 360.0 / count
-        return (0 until count).map { CompassMath.normalizeAngleDeg(90.0 + step * it) }
+    fun unknownDirectionSlotAngles(count: Int): List<Double> = when {
+        count <= 0 -> emptyList()
+        // Canvas angle 0 = right, +90 = down (y grows downward). One friend sits at the
+        // bottom; two sit left/right; three or more are evenly spaced starting at left.
+        count == 1 -> listOf(90.0)
+        count == 2 -> listOf(180.0, 0.0)
+        else -> {
+            val step = 360.0 / count
+            (0 until count).map { CompassMath.normalizeAngleDeg(180.0 + step * it) }
+        }
     }
 }

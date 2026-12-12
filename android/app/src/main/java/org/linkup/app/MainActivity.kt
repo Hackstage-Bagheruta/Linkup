@@ -2300,6 +2300,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         // Radar scope card (300dp height, 20dp corner radius)
         radarCanvas = RadarCanvasView(this@MainActivity).apply {
             background = LinkUpTheme.glassCard(this@MainActivity)
+            isClickable = true
+            onPeerTap = { peer -> openConversationPage(peer.userId, peer.displayName) }
         }
         addView(radarCanvas)
 

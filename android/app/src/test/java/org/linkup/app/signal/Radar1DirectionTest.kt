@@ -10,6 +10,9 @@ import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.PeerIdentity
 import org.linkup.app.ui.ReleaseWording
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** RADAR-1 Android: honest direction policy, heading cone accuracy and relative bearing. */
 class Radar1DirectionTest {
@@ -71,10 +74,14 @@ class Radar1DirectionTest {
     }
 
     @Test
-    fun unknownDirectionSlotsAreEvenlySpreadAndStartAtBottom() {
+    fun unknownDirectionSlotsAreEvenlySpread() {
         assertEquals(emptyList<Double>(), RadarHeading.unknownDirectionSlotAngles(0))
+        // Canvas: 0=right, 90=down. One friend = bottom; two = left/right.
         assertEquals(listOf(90.0), RadarHeading.unknownDirectionSlotAngles(1))
-        assertEquals(listOf(90.0, 180.0, 270.0, 0.0), RadarHeading.unknownDirectionSlotAngles(4))
+        assertEquals(listOf(180.0, 0.0), RadarHeading.unknownDirectionSlotAngles(2))
+        // N>=3: 360/N starting at left (180).
+        assertEquals(listOf(180.0, 270.0, 0.0, 90.0), RadarHeading.unknownDirectionSlotAngles(4))
+        assertEquals(listOf(180.0, 300.0, 60.0), RadarHeading.unknownDirectionSlotAngles(3))
         // Stable for the same count (not derived from userId or a bearing).
         assertEquals(
             RadarHeading.unknownDirectionSlotAngles(3),
@@ -85,8 +92,24 @@ class Radar1DirectionTest {
     @Test
     fun headingSmoothingWrapsAcross359To0() {
         val next = CompassMath.circularEmaStepDeg(359.0, 1.0, 0.25)
-        // Short way across north: 359.5, not the long way through 180.
-        assertTrue(abs(CompassMath.shortestSignedAngleDiffDeg(next, 359.5)) < 1e-6)
+        // Circular EMA is the atan2 of the averaged sin/cos vectors; the exact value is
+        // NOT the arithmetic 359.5 (that is only the linear-angle approximation). Compute
+        // the mathematically correct vector average and require an exact match.
+        val alpha = 0.25
+        val prev = Math.toRadians(359.0)
+        val new = Math.toRadians(1.0)
+        val expected = CompassMath.normalizeAngleDeg(
+            Math.toDegrees(
+                atan2(
+                    (1.0 - alpha) * sin(prev) + alpha * sin(new),
+                    (1.0 - alpha) * cos(prev) + alpha * cos(new),
+                ),
+            ),
+        )
+        assertEquals(expected, next, 1e-12)
+        assertTrue("result must be wrapped into [0,360): $next", next >= 0.0 && next < 360.0)
+        // Short way across north, not the long way through 180.
+        assertTrue(abs(CompassMath.shortestSignedAngleDiffDeg(next, 0.0)) < 1.0)
         assertEquals(0.0, CompassMath.normalizeAngleDeg(360.0), 1e-9)
     }
 

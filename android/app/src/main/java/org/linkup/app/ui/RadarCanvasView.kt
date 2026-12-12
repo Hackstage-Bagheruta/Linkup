@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.view.MotionEvent
 import android.view.View
 import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.signal.CompassAccuracy
@@ -40,6 +41,13 @@ class RadarCanvasView(context: Context) : View(context) {
     private var headingUp: Boolean = true
     private var pairedPeers: List<PeerSnapshot> = emptyList()
     private var selectedPeerIdx: Int = 0
+
+    /** RADAR-1b: tapping a dot opens the same friend screen as the list row. */
+    var onPeerTap: ((PeerSnapshot) -> Unit)? = null
+
+    private data class HitTarget(val peer: PeerSnapshot, val x: Float, val y: Float)
+    private val hitTargets = mutableListOf<HitTarget>()
+    private var pressedPeerId: String? = null
 
     private val density = resources.displayMetrics.density
     // Colors from REDESIGN-2 theme tokens (LinkUpTheme / docs/design/tokens.md):
@@ -155,6 +163,7 @@ class RadarCanvasView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        hitTargets.clear()
         val w = width.toFloat()
         val h = height.toFloat()
         val cx = w / 2f
@@ -230,6 +239,7 @@ class RadarCanvasView(context: Context) : View(context) {
             blipPaint.color = if (peer.isPaired) violet else orange
             canvas.drawCircle(px, py, 5.5f * density, blipPaint)
             canvas.drawCircle(px, py, 5.5f * density, blipStrokePaint)
+            hitTargets.add(HitTarget(peer, px, py))
 
             drawPeerPill(canvas, px, py, "${peer.displayName} \u00B7 ${peer.proximityLabel}")
         }
@@ -245,7 +255,8 @@ class RadarCanvasView(context: Context) : View(context) {
             val ringRadius = (maxR * normDist).toFloat()
             canvas.drawCircle(cx, cy, ringRadius, unknownRingPaint)
 
-            val rad = Math.toRadians(slots[index] - 90.0)
+            // Canvas 0 = right, +90 = down: the slot angle is already the Canvas angle.
+            val rad = Math.toRadians(slots[index])
             val px = cx + (ringRadius * cos(rad)).toFloat()
             val py = cy + (ringRadius * sin(rad)).toFloat()
 
@@ -253,6 +264,7 @@ class RadarCanvasView(context: Context) : View(context) {
             canvas.drawCircle(px, py, 6f * density, blipPaint)
             canvas.drawCircle(px, py, 6f * density, blipStrokePaint)
             canvas.drawText("?", px, py + 3.5f * density, blipTextPaint)
+            hitTargets.add(HitTarget(peer, px, py))
 
             drawPeerPill(canvas, px, py, "${peer.displayName} \u00B7 ${peer.proximityLabel} \u00B7 ?")
         }
@@ -262,6 +274,55 @@ class RadarCanvasView(context: Context) : View(context) {
             val y = cy + maxR - 5f * density
             canvas.drawText(label, cx, y, unknownFooterPaint)
         }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val hit = findHit(event.x, event.y) ?: return false
+                pressedPeerId = hit.userId.toHex()
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val hit = findHit(event.x, event.y)
+                val pressed = pressedPeerId
+                pressedPeerId = null
+                if (hit != null && pressed != null && hit.userId.toHex() == pressed) {
+                    performClick()
+                    onPeerTap?.invoke(hit)
+                    return true
+                }
+                return false
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                pressedPeerId = null
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
+    private fun findHit(x: Float, y: Float): PeerSnapshot? {
+        // RADAR-1b: 24 dp touch target around a dot.
+        val maxDist = 24f * density
+        val maxSq = maxDist * maxDist
+        var best: PeerSnapshot? = null
+        var bestSq = maxSq
+        for (target in hitTargets) {
+            val dx = target.x - x
+            val dy = target.y - y
+            val sq = dx * dx + dy * dy
+            if (sq <= bestSq) {
+                bestSq = sq
+                best = target.peer
+            }
+        }
+        return best
     }
 
     private fun drawPeerPill(canvas: Canvas, px: Float, py: Float, label: String) {
