@@ -24,6 +24,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import org.linkup.app.BuildConfig
 import org.linkup.app.MainActivity
 import org.linkup.app.protocol.BcastKind
 import org.linkup.app.protocol.BleSpec
@@ -383,6 +384,7 @@ class LinkUpBleService : Service() {
         logV1 = LogV1Logger(
             ownUserId = ownUserId,
             store = JsonlRingLogStore(LinkUpLogFileProvider.resolveLogFile(this)),
+            enabled = BuildConfig.DEBUG,
         )
         loadWidgetSeed()
         loadStageGeofence()
@@ -461,7 +463,7 @@ class LinkUpBleService : Service() {
                         synchronized(messagesLock) {
                             pendingPairingNotice = "Paired with ${paired.displayName}" to false
                         }
-                        appendLog("Mutual pairing finalized (A) with ${paired.displayName} (${paired.userId.shortHex()})")
+                        appendLog("Mutual pairing finalized (A) (${paired.userId.shortHex()})")
                         notifyUi()
                         return
                     }
@@ -572,7 +574,7 @@ class LinkUpBleService : Service() {
         )
 
         persistAndRefreshWidget()
-        appendLog("Service initialized: user_id=${ownUserId.toHex()} (${identityStore.getDisplayName()})")
+        appendLog(ReleaseLogPolicy.formatServiceInitLog(ownUserId, identityStore.getDisplayName()))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -741,7 +743,7 @@ class LinkUpBleService : Service() {
                         synchronized(messagesLock) {
                             pendingPairingNotice = "Paired with ${res.friend.displayName}" to false
                         }
-                        appendLog("Mutual pairing finalized (B) with ${res.friend.displayName}")
+                        appendLog("Mutual pairing finalized (B) (${res.friend.userId.shortHex()})")
                     }
                     ResponderConfirmOutcome.WaitingForPeerConfirm -> {
                         appendLog("Confirmed SAS on B; waiting for FRIEND_CONFIRM from ${prompt.peerUserId.shortHex()}")
@@ -804,7 +806,7 @@ class LinkUpBleService : Service() {
                         synchronized(messagesLock) {
                             pendingPairingNotice = "Paired with ${outcome.friend.displayName}" to false
                         }
-                        appendLog("Mutual pairing finalized (B) with ${outcome.friend.displayName}")
+                        appendLog("Mutual pairing finalized (B) (${outcome.friend.userId.shortHex()})")
                         notifyUi()
                     }
                     is FriendConfirmOutcome.HeldPendingConfirm -> {
@@ -1192,12 +1194,12 @@ class LinkUpBleService : Service() {
                         val reqFrame = pairingEngine.initiateFromV2Qr(p, identityStore.getDisplayName())
                         relayEngine.enqueueDirectFrame(reqFrame)
                         gattClient?.nudgeKnownPeers()
-                        appendLog("Sent FRIEND_REQ (v2) -> ${p.displayName} (${p.userId.shortHex()})")
+                        appendLog("Sent FRIEND_REQ (v2) -> ${p.userId.shortHex()}")
                         notifyUi()
                         "Request sent to ${p.displayName} \u2014 waiting for verification code\u2026"
                     } else {
                         peerRegistry.pairFriend(p.userId, p.displayName)
-                        appendLog("Paired friend: ${p.displayName} (${p.userId.toHex()})")
+                        appendLog("Paired friend (${p.userId.shortHex()})")
                         notifyUi()
                         ReleaseWording.addedFriend(p.displayName)
                     }
@@ -1218,7 +1220,7 @@ class LinkUpBleService : Service() {
             ?: return "Invalid 16-char hex user_id"
         if (!uid.isValidUserId()) return "Reserved user_id rejected"
         peerRegistry.pairFriend(uid, name.trim().ifBlank { uid.shortHex() })
-        appendLog("Paired friend: $name (${uid.toHex()})")
+        appendLog("Paired friend (${uid.shortHex()})")
         notifyUi()
         return "Paired ${uid.shortHex()}"
     }
@@ -2014,7 +2016,7 @@ class LinkUpBleService : Service() {
     }
 
     private fun appendLog(line: String) {
-        Log.i(LOG_TAG, line)
+        ReleaseLogPolicy.emitLogcat(LOG_TAG, line)
         val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         synchronized(messagesLock) {
             if (transportLogs.size >= 120) transportLogs.removeFirst()
@@ -2077,4 +2079,29 @@ internal fun ExecutorService.executeSafe(task: Runnable): Boolean {
     } catch (_: RejectedExecutionException) {
         false
     }
+}
+
+/**
+ * AUDIT-5: disables logcat emission and redacts full user_id/display names in release builds.
+ */
+internal object ReleaseLogPolicy {
+    fun emitLogcat(
+        tag: String,
+        line: String,
+        isDebug: Boolean = BuildConfig.DEBUG,
+        sink: (String, String) -> Unit = { t, m -> Log.i(t, m) },
+    ) {
+        if (isDebug) sink(tag, line)
+    }
+
+    fun formatServiceInitLog(
+        ownUserId: Bytes8,
+        displayName: String,
+        isDebug: Boolean = BuildConfig.DEBUG,
+    ): String =
+        if (isDebug) {
+            "Service initialized: user_id=${ownUserId.toHex()} ($displayName)"
+        } else {
+            "Service initialized: user=${ownUserId.shortHex()}"
+        }
 }
