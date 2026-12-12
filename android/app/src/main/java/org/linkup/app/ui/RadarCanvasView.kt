@@ -1,7 +1,6 @@
 package org.linkup.app.ui
 
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -12,6 +11,7 @@ import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.signal.CompassGate
 import org.linkup.app.signal.CompassMath
 import org.linkup.app.signal.ProximityBucket
+import org.linkup.app.ui.theme.LinkUpTheme
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
@@ -30,14 +30,14 @@ class RadarCanvasView(context: Context) : View(context) {
     private var selectedPeerIdx: Int = 0
 
     private val density = resources.displayMetrics.density
-    private val night =
-        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    private val accent = Color.parseColor(if (night) "#0A84FF" else "#007AFF")
-    private val green = Color.parseColor(if (night) "#30D158" else "#34C759")
-    private val orange = Color.parseColor(if (night) "#FF9F0A" else "#FF9500")
-    private val red = Color.parseColor(if (night) "#FF453A" else "#FF3B30")
-    private val secondary = Color.parseColor(if (night) "#98989F" else "#6C6C70")
-    private val primaryText = if (night) Color.WHITE else Color.BLACK
+    // Colors from REDESIGN-1 theme tokens (LinkUpTheme / docs/design/tokens.md): green rings on black.
+    private val night = LinkUpTheme.IS_DARK
+    private val accent = LinkUpTheme.accent
+    private val green = LinkUpTheme.accent
+    private val orange = Color.parseColor("#FF9F0A")
+    private val red = LinkUpTheme.alert
+    private val secondary = LinkUpTheme.textSecondary
+    private val primaryText = LinkUpTheme.textPrimary
 
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
