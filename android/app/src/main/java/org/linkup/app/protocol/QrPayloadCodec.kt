@@ -70,6 +70,9 @@ object QrPayloadCodec {
     private fun parsePair(params: Map<String, String>): QrParseResult {
         val idHex = params["id"] ?: return QrParseResult.Error("Missing 'id'")
         val rawName = params["n"] ?: return QrParseResult.Error("Missing 'n'")
+        if (rawName.contains('+') || rawName.any { it.isWhitespace() }) {
+            return QrParseResult.Error("Raw '+' or whitespace not allowed in 'n'; use RFC 3986 %20/%2B")
+        }
         if (idHex.length != 16 || !HEX_LOWER_REGEX.matches(idHex)) {
             return QrParseResult.Error("Invalid 'id' (expected 16 lowercase hex chars)")
         }
@@ -93,6 +96,9 @@ object QrPayloadCodec {
         val kidStr = params["kid"] ?: return QrParseResult.Error("Missing 'kid'")
         val pkHex = params["pk"] ?: return QrParseResult.Error("Missing 'pk'")
         val rawLabel = params["l"] ?: return QrParseResult.Error("Missing 'l'")
+        if (rawLabel.contains('+') || rawLabel.any { it.isWhitespace() }) {
+            return QrParseResult.Error("Raw '+' or whitespace not allowed in 'l'; use RFC 3986 %20/%2B")
+        }
         val kid = kidStr.toIntOrNull()
         if (kid == null || kid !in 0..255) {
             return QrParseResult.Error("Invalid 'kid' (expected decimal 0..255)")

@@ -59,11 +59,25 @@ class StrictnessAndWidgetStoreTest {
     }
 
     @Test
-    fun qrPayloadCodecRejectsEmptyAndBlankNamesAndOrgLabels() {
+    fun qrPayloadCodecRejectsEmptyBlankRawPlusAndWhitespace() {
+        val pk = testPk.toLowerHex()
         assertTrue(QrPayloadCodec.parse("linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=") is QrParseResult.Error)
         assertTrue(QrPayloadCodec.parse("linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=%20%20") is QrParseResult.Error)
-        assertTrue(QrPayloadCodec.parse("linkup://org?v=1&kid=1&pk=${testPk.toLowerHex()}&l=") is QrParseResult.Error)
-        assertTrue(QrPayloadCodec.parse("linkup://org?v=1&kid=1&pk=${testPk.toLowerHex()}&l=%20") is QrParseResult.Error)
+        assertTrue(QrPayloadCodec.parse("linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=A+B") is QrParseResult.Error)
+        assertTrue(QrPayloadCodec.parse("linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=A B") is QrParseResult.Error)
+        assertTrue(QrPayloadCodec.parse("linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=A\tB") is QrParseResult.Error)
+
+        val pairEncoded = QrPayloadCodec.parse("linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=A%20%2B%20B") as QrParseResult.Ok
+        assertEquals("A + B", (pairEncoded.payload as QrPayload.FriendPair).displayName)
+
+        assertTrue(QrPayloadCodec.parse("linkup://org?v=1&kid=1&pk=$pk&l=") is QrParseResult.Error)
+        assertTrue(QrPayloadCodec.parse("linkup://org?v=1&kid=1&pk=$pk&l=%20") is QrParseResult.Error)
+        assertTrue(QrPayloadCodec.parse("linkup://org?v=1&kid=1&pk=$pk&l=Main+Org") is QrParseResult.Error)
+        assertTrue(QrPayloadCodec.parse("linkup://org?v=1&kid=1&pk=$pk&l=Main Org") is QrParseResult.Error)
+        assertTrue(QrPayloadCodec.parse("linkup://org?v=1&kid=1&pk=$pk&l=Main\nOrg") is QrParseResult.Error)
+
+        val orgEncoded = QrPayloadCodec.parse("linkup://org?v=1&kid=1&pk=$pk&l=Main%20%2B%20Stage") as QrParseResult.Ok
+        assertEquals("Main + Stage", (orgEncoded.payload as QrPayload.OrgKey).label)
     }
 
     @Test
