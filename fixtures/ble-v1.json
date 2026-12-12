@@ -1,5 +1,5 @@
 {
-  "spec_version": 1,
+  "spec_version": "1.1",
   "identity_value_hex": "a1a1a1a1a1a1a1a105416c657821",
   "organizer_test_key": {
     "key_id": 1,
@@ -11,80 +11,228 @@
       "id": "direct",
       "hex": "01010100020001020304050607086b1d08600e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c3000468692043",
       "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
       "seen_message_ids": [],
-      "expected": "accept"
+      "expected": "deliver"
+    },
+    {
+      "id": "direct_at_relay",
+      "hex": "01010100020001020304050607086b1d08600e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c3000468692043",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "b2b2b2b2b2b2b2b2",
+      "seen_message_ids": [],
+      "expected": "relay"
     },
     {
       "id": "one_hop",
       "hex": "01010101020001020304050607086b1d08600e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c30004b2b2b2b2b2b2b2b268692043",
       "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
       "seen_message_ids": [],
-      "expected": "accept"
+      "expected": "deliver"
     },
     {
       "id": "two_hop",
       "hex": "01010102020001020304050607086b1d08600e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c30004b2b2b2b2b2b2b2b2d4d4d4d4d4d4d4d468692043",
       "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
       "seen_message_ids": [],
-      "expected": "accept"
+      "expected": "deliver"
     },
     {
       "id": "receipt",
       "hex": "01020000020011121314151617186b1d08650e10c3c3c3c3c3c3c3c3a1a1a1a1a1a1a1a100080102030405060708",
-      "now_unix_sec": 1797064800,
+      "now_unix_sec": 1797064805,
+      "receiver_id": "a1a1a1a1a1a1a1a1",
       "seen_message_ids": [],
-      "expected": "accept"
+      "expected": "deliver"
     },
     {
       "id": "signed_broadcast",
       "hex": "0103000002000b0b0b0b0b0b0b0b6b1d0860070821fe31dfa154a261ffffffffffffffff001b01014d61696e2073746167652064656c61796564203135206d696ece44499975b6e5a57eff07da02fd09a79e75e9d0f6cb1f3d65adef9b7e814791c881e77f680830b1c67e4d3705648ded3d315e4df5a1a01c4b7c0d7da54e5507",
       "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
       "seen_message_ids": [],
-      "expected": "accept"
+      "expected": "deliver_and_relay"
     },
     {
       "id": "relayed_broadcast",
       "hex": "0103000102000b0b0b0b0b0b0b0b6b1d0860070821fe31dfa154a261ffffffffffffffff001bb2b2b2b2b2b2b2b201014d61696e2073746167652064656c61796564203135206d696ece44499975b6e5a57eff07da02fd09a79e75e9d0f6cb1f3d65adef9b7e814791c881e77f680830b1c67e4d3705648ded3d315e4df5a1a01c4b7c0d7da54e5507",
       "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
       "seen_message_ids": [],
-      "expected": "accept"
+      "expected": "deliver_and_relay"
     },
     {
       "id": "duplicate",
       "hex": "01010101020001020304050607086b1d08600e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c30004b2b2b2b2b2b2b2b268692043",
       "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
       "seen_message_ids": [
         "0102030405060708"
       ],
-      "expected": "duplicate"
+      "expected": "drop:duplicate"
     },
     {
       "id": "expiry_boundary",
       "hex": "01010100020001020304050607086b1d08600e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c3000468692043",
       "now_unix_sec": 1797068400,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
       "seen_message_ids": [],
-      "expected": "accept"
+      "expected": "deliver"
     },
     {
       "id": "expired",
       "hex": "01010100020001020304050607086b1d08600e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c3000468692043",
       "now_unix_sec": 1797068401,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
       "seen_message_ids": [],
-      "expected": "expired"
+      "expected": "drop:expired"
     },
     {
       "id": "bad_signature",
+      "hex": "0103000002000b0b0b0b0b0b0b0b6b1d0860070821fe31dfa154a261ffffffffffffffff001b01014c61696e2073746167652064656c61796564203135206d696ece44499975b6e5a57eff07da02fd09a79e75e9d0f6cb1f3d65adef9b7e814791c881e77f680830b1c67e4d3705648ded3d315e4df5a1a01c4b7c0d7da54e5507",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:bad_signature"
+    },
+    {
+      "id": "forged_broadcast",
       "hex": "0103000002000b0b0b0b0b0b0b0b6b1d0860070821fe31dfa154a261ffffffffffffffff001b01014d61696e2073746167652064656c61796564203135206d696ece44499975b6e5a57eff07da02fd09a79e75e9d0f6cb1f3d65adef9b7e814791c881e77f680830b1c67e4d3705648ded3d315e4df5a1a01c4b7c0d7da54e5506",
       "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
       "seen_message_ids": [],
-      "expected": "bad_signature"
+      "expected": "drop:bad_signature"
     },
     {
       "id": "oversized",
       "hex": "01010000020001020304050607086b1d08600e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c301db78787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878",
       "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
       "seen_message_ids": [],
-      "expected": "oversized"
+      "expected": "drop:oversized"
+    },
+    {
+      "id": "unknown_version",
+      "hex": "02010100020001020304050607086b1d08600e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c3000468692043",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:version"
+    },
+    {
+      "id": "max_hops_3",
+      "hex": "01010100030001020304050607086b1d08600e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c3000468692043",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:max_hops"
+    },
+    {
+      "id": "hop_count_3",
+      "hex": "01010103020001020304050607086b1d08600e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c30004a1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2d4d4d4d4d4d4d4d468692043",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:hop_count"
+    },
+    {
+      "id": "length_mismatch",
+      "hex": "01010100020001020304050607086b1d08600e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c3000568692043",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:length_mismatch"
+    },
+    {
+      "id": "unknown_key",
+      "hex": "0103000002000b0b0b0b0b0b0b0b6b1d0860070821fe31dfa154a261ffffffffffffffff001b02014d61696e2073746167652064656c61796564203135206d696ece44499975b6e5a57eff07da02fd09a79e75e9d0f6cb1f3d65adef9b7e814791c881e77f680830b1c67e4d3705648ded3d315e4df5a1a01c4b7c0d7da54e5507",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:unknown_key"
+    },
+    {
+      "id": "altered_source",
+      "hex": "0103000002000b0b0b0b0b0b0b0b6b1d08600708a1a1a1a1a1a1a1a1ffffffffffffffff001b01014d61696e2073746167652064656c61796564203135206d696ece44499975b6e5a57eff07da02fd09a79e75e9d0f6cb1f3d65adef9b7e814791c881e77f680830b1c67e4d3705648ded3d315e4df5a1a01c4b7c0d7da54e5507",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:organizer_source"
+    },
+    {
+      "id": "ttl_zero",
+      "hex": "01010100020001020304050607086b1d08600000a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c3000468692043",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:ttl"
+    },
+    {
+      "id": "ttl_too_large",
+      "hex": "01010100020001020304050607086b1d08605461a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c3000468692043",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:ttl"
+    },
+    {
+      "id": "future_created",
+      "hex": "01010100020001020304050607086b1d098d0e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c3000468692043",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:clock_skew"
+    },
+    {
+      "id": "message_to_broadcast",
+      "hex": "01010100020001020304050607086b1d08600e10a1a1a1a1a1a1a1a1ffffffffffffffff000468692043",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:destination"
+    },
+    {
+      "id": "broadcast_to_user",
+      "hex": "0103000002000b0b0b0b0b0b0b0b6b1d0860070821fe31dfa154a261c3c3c3c3c3c3c3c3001b01014d61696e2073746167652064656c61796564203135206d696ece44499975b6e5a57eff07da02fd09a79e75e9d0f6cb1f3d65adef9b7e814791c881e77f680830b1c67e4d3705648ded3d315e4df5a1a01c4b7c0d7da54e5507",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:destination"
+    },
+    {
+      "id": "broadcast_payload_395",
+      "hex": "0103000002000b0b0b0b0b0b0b0b6b1d0860070821fe31dfa154a261ffffffffffffffff018b01027b2261223a2278787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878227dae183a24339f18c91b4e31e533203520e8044f4619a3a5c10c98e693a80de0bd61b89744e7edaf6ef222a0009a9e5c74aeac581d30defc19472e0a443cee3505",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:payload_len"
+    },
+    {
+      "id": "unknown_broadcast_kind",
+      "hex": "0103000002000b0b0b0b0b0b0b0b6b1d0860070821fe31dfa154a261ffffffffffffffff00030103783c559e743768a16b52e3ba243781d44aa9a22bb885667cf4aa047b7b972d0c41778944f28bf132376487746cbedd9297178ccc3d4999e22d9356d15708e9b90f",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:broadcast_kind"
+    },
+    {
+      "id": "msg_payload_281",
+      "hex": "01010000020001020304050607086b1d08600e10a1a1a1a1a1a1a1a1c3c3c3c3c3c3c3c301197878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878",
+      "now_unix_sec": 1797064800,
+      "receiver_id": "c3c3c3c3c3c3c3c3",
+      "seen_message_ids": [],
+      "expected": "drop:payload_len"
+    }
+  ],
+  "sequences": [
+    {
+      "id": "forged_then_real",
+      "frames": [
+        "forged_broadcast",
+        "signed_broadcast"
+      ]
     }
   ],
   "chunk_transfers": [

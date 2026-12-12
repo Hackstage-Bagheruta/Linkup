@@ -21,21 +21,53 @@ def vectors():
         SPEC["A"], SPEC["C"], b"x" * 475,
     )
     now = SPEC["T0"]
+    dest, relay_id = SPEC["C"], SPEC["B"]
+
+    def replace(frame, offset, value):
+        return frame[:offset] + value + frame[offset + len(value):]
+
+    def broadcast(payload):
+        unsigned = SPEC["frame"](
+            SPEC["T_BCAST"], 0, 0, 2, signed[6:14], now, 1800,
+            SPEC["org_src"], SPEC["BROADCAST_ID"], payload,
+        )
+        return unsigned + SPEC["sign"](SPEC["SK"], SPEC["signed_bytes"](unsigned))
+
+    long_message = SPEC["frame"](
+        SPEC["T_MSG"], 0, 0, 2, SPEC["MID"], now, 3600,
+        SPEC["A"], dest, b"x" * 281,
+    )
     cases = [
-        ("direct", direct, now, [], "accept"),
-        ("one_hop", one_hop, now, [], "accept"),
-        ("two_hop", SPEC["relay"](one_hop, second_relay), now, [], "accept"),
-        ("receipt", examples["3_receipt"], now, [], "accept"),
-        ("signed_broadcast", signed, now, [], "accept"),
-        ("relayed_broadcast", examples["5_bcast_relayed_by_B"], now, [], "accept"),
-        ("duplicate", one_hop, now, [SPEC["MID"].hex()], "duplicate"),
-        ("expiry_boundary", direct, now + 3600, [], "accept"),
-        ("expired", direct, now + 3601, [], "expired"),
-        ("bad_signature", bad_sig, now, [], "bad_signature"),
-        ("oversized", oversized, now, [], "oversized"),
+        ("direct", direct, dest, now, [], "deliver"),
+        ("direct_at_relay", direct, relay_id, now, [], "relay"),
+        ("one_hop", one_hop, dest, now, [], "deliver"),
+        ("two_hop", SPEC["relay"](one_hop, second_relay), dest, now, [], "deliver"),
+        ("receipt", examples["3_receipt"], SPEC["A"], now + 5, [], "deliver"),
+        ("signed_broadcast", signed, dest, now, [], "deliver_and_relay"),
+        ("relayed_broadcast", examples["5_bcast_relayed_by_B"], dest, now, [], "deliver_and_relay"),
+        ("duplicate", one_hop, dest, now, [SPEC["MID"].hex()], "drop:duplicate"),
+        ("expiry_boundary", direct, dest, now + 3600, [], "deliver"),
+        ("expired", direct, dest, now + 3601, [], "drop:expired"),
+        ("bad_signature", replace(signed, 40, bytes([signed[40] ^ 1])), dest, now, [], "drop:bad_signature"),
+        ("forged_broadcast", bad_sig, dest, now, [], "drop:bad_signature"),
+        ("oversized", oversized, dest, now, [], "drop:oversized"),
+        ("unknown_version", replace(direct, 0, b"\x02"), dest, now, [], "drop:version"),
+        ("max_hops_3", replace(direct, 4, b"\x03"), dest, now, [], "drop:max_hops"),
+        ("hop_count_3", replace(direct, 3, b"\x03")[:38] + SPEC["A"] + relay_id + second_relay + direct[38:], dest, now, [], "drop:hop_count"),
+        ("length_mismatch", replace(direct, 36, b"\x00\x05"), dest, now, [], "drop:length_mismatch"),
+        ("unknown_key", replace(signed, 38, b"\x02"), dest, now, [], "drop:unknown_key"),
+        ("altered_source", replace(signed, 20, SPEC["A"]), dest, now, [], "drop:organizer_source"),
+        ("ttl_zero", replace(direct, 18, bytes(2)), dest, now, [], "drop:ttl"),
+        ("ttl_too_large", replace(direct, 18, (21601).to_bytes(2, "big")), dest, now, [], "drop:ttl"),
+        ("future_created", replace(direct, 14, (now + 301).to_bytes(4, "big")), dest, now, [], "drop:clock_skew"),
+        ("message_to_broadcast", replace(direct, 28, SPEC["BROADCAST_ID"]), dest, now, [], "drop:destination"),
+        ("broadcast_to_user", replace(signed, 28, dest), dest, now, [], "drop:destination"),
+        ("broadcast_payload_395", broadcast(b"\x01\x02" + b'{"a":"' + b"x" * 385 + b'"}'), dest, now, [], "drop:payload_len"),
+        ("unknown_broadcast_kind", broadcast(b"\x01\x03x"), dest, now, [], "drop:broadcast_kind"),
+        ("msg_payload_281", long_message, dest, now, [], "drop:payload_len"),
     ]
     return {
-        "spec_version": 1,
+        "spec_version": "1.1",
         "identity_value_hex": examples["6_identity_value"].hex(),
         "organizer_test_key": {
             "key_id": 1,
@@ -44,9 +76,10 @@ def vectors():
         },
         "frames": [
             {"id": name, "hex": frame.hex(), "now_unix_sec": at,
-             "seen_message_ids": seen, "expected": expected}
-            for name, frame, at, seen, expected in cases
+             "receiver_id": receiver.hex(), "seen_message_ids": seen, "expected": expected}
+            for name, frame, receiver, at, seen, expected in cases
         ],
+        "sequences": [{"id": "forged_then_real", "frames": ["forged_broadcast", "signed_broadcast"]}],
         "chunk_transfers": [
             {"frame": name, "mtu": 23, "frame_seq": seq,
              "chunks_hex": [c.hex() for c in SPEC["chunks"](frame, seq, 23)]}
