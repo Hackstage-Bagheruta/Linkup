@@ -1,0 +1,11 @@
+Contains modified Copernicus Sentinel data 2026
+
+Source: Copernicus Sentinel-2 L2A (10 m True Color TCI)
+License: Copernicus Open Data (Regulation (EU) 2021/696)
+Scene ID: S2A_35TPJ_20260806_1_L2A
+Captured At (UTC): 2026-08-06T09:08:29.724000Z
+Cloud Cover: 0.0%
+MGRS Tile: 35TPJ (Source EPSG:32635 -> Target EPSG:3857)
+BBox (W, S, E, N): [28.614083, 43.949719, 28.658552, 43.977842]
+Image: nibiru_sentinel2.jpg (1072x942, 263416 bytes, sha256=2bd9eb733fdfaa52a3290da836255c80418ad992418e3a7ef118d1d89e2f58c4)
+Reproduce: python3 tools/map/build_satellite.py --fetch --scene-id S2A_35TPJ_20260806_1_L2A
