@@ -70,7 +70,8 @@ final class AppState: ObservableObject {
     let relayEngine: RelayEngine
     let bleManager: LinkUpBLEManager
     let stageStore: SharedStageStore
-    private var hllEstimator = HyperLogLogEstimator()
+    private var hllEstimator = HyperLogLogCrowdEstimator()
+    private var stageCrowdAggregator = StageCrowdAggregator()
     private var rssiFiltersByPeer: [Data: RSSIKalmanFilter] = [:]
 
     private let headingMonitor = HeadingMonitor()
@@ -196,9 +197,9 @@ final class AppState: ObservableObject {
             }
         }
 
-        bleManager.onPassiveBLEDevice = { [weak self] peripheralId, _ in
+        bleManager.onPassiveDeviceObserved = { [weak self] deviceIdentifier, _ in
             Task { @MainActor in
-                self?.recordPassiveCrowdObservation(peripheralId.uuidString)
+                self?.recordPassiveCrowdObservation(deviceIdentifier)
             }
         }
 
@@ -244,8 +245,11 @@ final class AppState: ObservableObject {
         discoveredPeers.sort { $0.estimatedMeters < $1.estimatedMeters }
     }
 
-    private func recordPassiveCrowdObservation(_ peripheralIdentifier: String) {
-        hllEstimator.observe(identifier: peripheralIdentifier)
+    private func recordPassiveCrowdObservation(_ deviceIdentifier: String) {
+        hllEstimator.observe(address: deviceIdentifier)
+        if let primaryStage = stages.first?.stage {
+            stageCrowdAggregator.observe(stageId: primaryStage, deviceAddress: deviceIdentifier)
+        }
         let estimate = hllEstimator.estimatedCount
         if estimate != hllCrowdCount {
             hllCrowdCount = estimate
