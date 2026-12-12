@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -32,6 +33,7 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngQuad
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
@@ -40,10 +42,12 @@ import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillExtrusionLayer
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.ImageSource
 
 /**
  * Isolated offline 3D festival map view (MAP-4 / MAP-v1 contract) for integration into Stages tab (MAP-5).
@@ -126,6 +130,12 @@ class FestivalMapView @JvmOverloads constructor(
     private var lastReports: List<ReportSnapshot> = emptyList()
     private var pendingMeetFocus: Triple<Double, Double, String?>? = null
     private var mapDocument: MapV1Document? = null
+    private val satelliteMetadata: SatelliteMap? = runCatching {
+        SatelliteMap.parse(context.assets.open("map/satellite/nibiru_sentinel2.json").bufferedReader().use { it.readText() })
+    }.getOrNull()
+    private var satelliteSelected = true
+    private var satelliteInstalled = false
+    private lateinit var satelliteButton: TextView
 
     private var is3D: Boolean = true
     private var locationPermissionPrompted: Boolean = false
@@ -200,6 +210,12 @@ class FestivalMapView @JvmOverloads constructor(
             setOnClickListener { heatVisible = !heatVisible; refreshHeatmap() }
         }
         controlsCol.addView(heatButton, marginBottomParams(dp(8)))
+        satelliteButton = buildControlPill("Satellite").apply {
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            contentDescription = "Switch between satellite and map"
+            setOnClickListener { satelliteSelected = !satelliteSelected; refreshSatelliteMode() }
+        }
+        controlsCol.addView(satelliteButton, marginBottomParams(dp(8)))
         heatZones = runCatching {
             JSONObject(context.assets.open("map/heat_zones.json").bufferedReader().use { it.readText() }).getJSONArray("zones")
         }.getOrNull()
@@ -303,6 +319,7 @@ class FestivalMapView @JvmOverloads constructor(
         }
         mapLibreMap = null
         mapStyle = null
+        satelliteInstalled = false
         festivalSource = null
         anchorsSource = null
         ownLocationSource = null
@@ -364,6 +381,7 @@ class FestivalMapView @JvmOverloads constructor(
         }
 
         onVenueChanged?.invoke(selection)
+        refreshSatelliteMode()
     }
 
     private fun loadVenueGeoJson(venue: VenueEntry): MapV1Document? {
@@ -452,6 +470,23 @@ class FestivalMapView @JvmOverloads constructor(
     fun setHeatmap(snapshot: HeatmapSnapshot?) {
         heatSnapshot = snapshot
         refreshHeatmap()
+    }
+
+    private fun refreshSatelliteMode() {
+        val available = satelliteInstalled && activeVenue.id == "nibiru"
+        val show = available && satelliteSelected
+        if (::satelliteButton.isInitialized) {
+            satelliteButton.visibility = if (available) VISIBLE else GONE
+            satelliteButton.text = if (satelliteSelected) "Satellite" else "Map"
+        }
+        mapStyle?.getLayer("satellite-layer")?.setProperties(
+            PropertyFactory.visibility(if (show) Property.VISIBLE else Property.NONE),
+        )
+        mapStyle?.getLayer(MapStyleBuilder.LAYER_AREA_FILL)?.setProperties(
+            PropertyFactory.fillOpacity(if (show) 0.22f else if (darkMode) 0.85f else 0.75f),
+        )
+        val osm = mapDocument?.metadata?.attribution ?: "© OpenStreetMap contributors"
+        attributionView.text = if (show) "$osm · ${satelliteMetadata?.attribution}" else osm
     }
 
     private fun refreshHeatmap() {
@@ -702,6 +737,21 @@ class FestivalMapView @JvmOverloads constructor(
         heatSource = heat
         style.addSource(heat)
 
+        satelliteInstalled = false
+        satelliteMetadata?.let { metadata ->
+            val bitmap = runCatching {
+                context.assets.open(SatelliteMap.ASSET_DIRECTORY + metadata.image).use { BitmapFactory.decodeStream(it) }
+            }.getOrNull()
+            if (bitmap != null) {
+                val c = metadata.corners.map { LatLng(it.first, it.second) }
+                style.addSource(ImageSource("satellite-image", LatLngQuad(c[0], c[1], c[2], c[3]), bitmap))
+                style.addLayer(RasterLayer("satellite-layer", "satellite-image").apply {
+                    setProperties(PropertyFactory.rasterOpacity(1f))
+                })
+                satelliteInstalled = true
+            }
+        }
+
         // 3. Flat festival area / camping ground polygons
         val areaLayer = FillLayer(MapStyleBuilder.LAYER_AREA_FILL, MapStyleBuilder.SOURCE_FESTIVAL).apply {
             setFilter(
@@ -728,6 +778,7 @@ class FestivalMapView @JvmOverloads constructor(
             )
         }
         style.addLayer(areaLayer)
+        refreshSatelliteMode()
         style.addLayer(FillLayer("heat-fill", "heat-zones").apply {
             setProperties(PropertyFactory.fillColor(Expression.get("color")), PropertyFactory.fillOpacity(0.48f))
         })

@@ -82,7 +82,14 @@ val syncHeatZones by tasks.registering(Copy::class) {
     into(layout.buildDirectory.dir("generated/mapAssets/map"))
 }
 
+val syncSatelliteMap by tasks.registering(Copy::class) {
+    from(rootProject.file("../fixtures/map/satellite/nibiru_sentinel2.jpg"))
+    from(rootProject.file("../fixtures/map/satellite/nibiru_sentinel2.json"))
+    into(layout.buildDirectory.dir("generated/mapAssets/map/satellite"))
+}
+
 tasks.named("preBuild") {
     dependsOn(syncFestivalMapAsset)
     dependsOn(syncHeatZones)
+    dependsOn(syncSatelliteMap)
 }
