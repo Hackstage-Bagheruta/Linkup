@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RadarView: View {
     @EnvironmentObject private var appState: AppState
+    @State private var showingScannerSheet = false
     private let maxRadarDistance: Double = 25.0
 
     var body: some View {
@@ -16,6 +17,14 @@ struct RadarView: View {
             }
             .navigationTitle("Radar")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showingScannerSheet = true
+                    } label: {
+                        Label("Scan QR", systemImage: "qrcode.viewfinder")
+                    }
+                }
+
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 4) {
                         Image(systemName: "location.north.fill")
@@ -28,6 +37,10 @@ struct RadarView: View {
                     .padding(.vertical, 4)
                     .background(.ultraThinMaterial, in: Capsule())
                 }
+            }
+            .sheet(isPresented: $showingScannerSheet) {
+                QRScannerView()
+                    .environmentObject(appState)
             }
         }
     }

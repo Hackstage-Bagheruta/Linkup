@@ -37,6 +37,28 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     }
 }
 
+// MARK: - QR Scan Results
+
+enum QRScanSuccess: Equatable, Sendable {
+    case pairedFriend(PairedFriend)
+    case addedOrganizerKey(keyId: UInt8, label: String)
+
+    var message: String {
+        switch self {
+        case .pairedFriend(let friend):
+            return "Paired with \(friend.displayName) (\(Data(friend.id.prefix(4)).hexString))"
+        case let .addedOrganizerKey(keyId, label):
+            return "Added organizer key #\(keyId): \(label)"
+        }
+    }
+}
+
+struct QRScanError: LocalizedError, Equatable, Sendable {
+    let message: String
+
+    var errorDescription: String? { message }
+}
+
 // MARK: - AppState
 
 @MainActor
@@ -74,6 +96,7 @@ final class AppState: ObservableObject {
     private var stageCrowdAggregator = StageCrowdAggregator()
     private var rssiFiltersByPeer: [Data: RSSIKalmanFilter] = [:]
 
+    private let userDefaults: UserDefaults
     private let headingMonitor = HeadingMonitor()
     private var seenNamesByUserId: [Data: String] = [:]
     private var cancellables: Set<AnyCancellable> = []
@@ -83,22 +106,26 @@ final class AppState: ObservableObject {
         static let userId = "linkup.ownUserId.v1"
         static let displayName = "linkup.displayName.v1"
         static let pairedFriends = "linkup.pairedFriends.v1"
+        static let scannedOrgKeys = "linkup.scannedOrgKeys.v1"
     }
 
-    init() {
-        let storedUserId = Self.loadOrCreateUserId()
-        let storedName = Self.loadOrCreateDisplayName()
+    init(userDefaults: UserDefaults = .standard) {
+        self.userDefaults = userDefaults
+        let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
+        let storedName = Self.loadOrCreateDisplayName(from: userDefaults)
         self.ownUserId = storedUserId
         self.displayName = storedName
 
         self.stageStore = SharedStageStore()
-        self.keyStore = OrganizerKeyStore.loadBundled()
-        self.relayEngine = RelayEngine(ownUserId: storedUserId, keyStore: keyStore)
+        let loadedKeyStore = OrganizerKeyStore.loadBundled()
+        Self.restoreScannedOrganizerKeys(into: loadedKeyStore, from: userDefaults)
+        self.keyStore = loadedKeyStore
+        self.relayEngine = RelayEngine(ownUserId: storedUserId, keyStore: loadedKeyStore)
         let localIdentity = (try? PeerIdentity(userId: storedUserId, displayName: storedName))
             ?? (try! PeerIdentity(userId: storedUserId, displayName: "FestivalGoer"))
         self.bleManager = LinkUpBLEManager(localIdentity: localIdentity)
 
-        self.pairedFriends = Self.loadPairedFriends()
+        self.pairedFriends = Self.loadPairedFriends(from: userDefaults)
         let initialStages = stageStore.loadStages()
         self.stages = initialStages
         self.hllCrowdCount = initialStages.compactMap(\.hllCount).max() ?? 0
@@ -126,7 +153,7 @@ final class AppState: ObservableObject {
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         let bounded = PeerIdentity.truncateDisplayName(trimmed.isEmpty ? "FestivalGoer" : trimmed)
         displayName = bounded
-        UserDefaults.standard.set(bounded, forKey: DefaultsKey.displayName)
+        userDefaults.set(bounded, forKey: DefaultsKey.displayName)
         if let updated = try? PeerIdentity(userId: ownUserId, displayName: bounded) {
             bleManager.updateLocalIdentity(updated)
         }
@@ -429,7 +456,7 @@ final class AppState: ObservableObject {
     }
 
     @discardableResult
-    func handleURIString(_ raw: String) -> Result<String, Error> {
+    func handleScannedQRURI(_ raw: String) -> Result<QRScanSuccess, QRScanError> {
         errorMessage = nil
         statusBanner = nil
 
@@ -438,20 +465,33 @@ final class AppState: ObservableObject {
             let payload = try QRPayload.decodeURI(trimmed)
             switch payload {
             case let .pair(userId, friendName):
-                addOrUpdateFriend(userId: userId, name: friendName)
-                let notice = "Paired with \(friendName) (\(Data(userId.prefix(4)).hexString))"
-                statusBanner = notice
-                return .success(notice)
+                let friend = addOrUpdateFriend(userId: userId, name: friendName)
+                let success = QRScanSuccess.pairedFriend(friend)
+                statusBanner = success.message
+                return .success(success)
 
             case let .organizer(keyId, publicKey, label):
-                try keyStore.addKey(keyId: keyId, publicKey: publicKey, label: label)
-                let notice = "Added organizer key #\(keyId): \(label)"
-                statusBanner = notice
-                return .success(notice)
+                let orgKey = try OrganizerKey(keyId: keyId, publicKey: publicKey, label: label)
+                try keyStore.addKey(orgKey)
+                persistScannedOrganizerKey(orgKey)
+                let success = QRScanSuccess.addedOrganizerKey(keyId: keyId, label: label)
+                statusBanner = success.message
+                return .success(success)
             }
         } catch {
-            errorMessage = Self.describeQRError(error)
-            return .failure(error)
+            let message = Self.describeQRError(error)
+            errorMessage = message
+            return .failure(QRScanError(message: message))
+        }
+    }
+
+    @discardableResult
+    func handleURIString(_ raw: String) -> Result<String, Error> {
+        switch handleScannedQRURI(raw) {
+        case .success(let success):
+            return .success(success.message)
+        case .failure(let scanError):
+            return .failure(scanError)
         }
     }
 
@@ -472,23 +512,44 @@ final class AppState: ObservableObject {
                 return "Invalid value for QR parameter '\(name)'."
             }
         }
+        if let orgError = error as? OrganizerKeyError {
+            switch orgError {
+            case .storeFull(let maxKeys):
+                return "Organizer key store is full (max \(maxKeys) keys)."
+            case .invalidPublicKeyLength, .invalidPublicKeyHex:
+                return "Invalid organizer Ed25519 public key."
+            case .invalidQRPayload:
+                return "Invalid organizer QR payload."
+            case .bundledResourceNotFound(let name):
+                return "Bundled resource '\(name)' not found."
+            }
+        }
         return error.localizedDescription
     }
 
-    private func addOrUpdateFriend(userId: Data, name: String) {
+    @discardableResult
+    private func addOrUpdateFriend(userId: Data, name: String) -> PairedFriend {
+        let friend: PairedFriend
         if let idx = pairedFriends.firstIndex(where: { $0.id == userId }) {
             pairedFriends[idx].displayName = name
+            friend = pairedFriends[idx]
         } else {
-            pairedFriends.append(PairedFriend(id: userId, displayName: name, pairedAt: Date()))
+            let newFriend = PairedFriend(id: userId, displayName: name, pairedAt: Date())
+            pairedFriends.append(newFriend)
+            friend = newFriend
         }
         seenNamesByUserId[userId] = name
+        if let peerIdx = discoveredPeers.firstIndex(where: { $0.userId == userId }) {
+            discoveredPeers[peerIdx].displayName = name
+        }
         savePairedFriends()
+        return friend
     }
 
     // MARK: - Persistence Helpers
 
-    private static func loadOrCreateUserId() -> Data {
-        if let saved = UserDefaults.standard.data(forKey: DefaultsKey.userId),
+    private static func loadOrCreateUserId(from defaults: UserDefaults) -> Data {
+        if let saved = defaults.data(forKey: DefaultsKey.userId),
            PeerIdentity.isValidUserId(saved) {
             return saved
         }
@@ -498,26 +559,26 @@ final class AppState: ObservableObject {
             if status == errSecSuccess {
                 let candidate = Data(bytes)
                 if PeerIdentity.isValidUserId(candidate) {
-                    UserDefaults.standard.set(candidate, forKey: DefaultsKey.userId)
+                    defaults.set(candidate, forKey: DefaultsKey.userId)
                     return candidate
                 }
             }
         }
     }
 
-    private static func loadOrCreateDisplayName() -> String {
-        if let saved = UserDefaults.standard.string(forKey: DefaultsKey.displayName),
+    private static func loadOrCreateDisplayName(from defaults: UserDefaults) -> String {
+        if let saved = defaults.string(forKey: DefaultsKey.displayName),
            !saved.isEmpty {
             return PeerIdentity.truncateDisplayName(saved)
         }
         let defaultName = PeerIdentity.truncateDisplayName(UIDevice.current.name)
         let finalName = defaultName.isEmpty ? "FestivalGoer" : defaultName
-        UserDefaults.standard.set(finalName, forKey: DefaultsKey.displayName)
+        defaults.set(finalName, forKey: DefaultsKey.displayName)
         return finalName
     }
 
-    private static func loadPairedFriends() -> [PairedFriend] {
-        guard let data = UserDefaults.standard.data(forKey: DefaultsKey.pairedFriends),
+    private static func loadPairedFriends(from defaults: UserDefaults) -> [PairedFriend] {
+        guard let data = defaults.data(forKey: DefaultsKey.pairedFriends),
               let decoded = try? JSONDecoder().decode([PairedFriend].self, from: data) else {
             return []
         }
@@ -526,7 +587,33 @@ final class AppState: ObservableObject {
 
     private func savePairedFriends() {
         if let data = try? JSONEncoder().encode(pairedFriends) {
-            UserDefaults.standard.set(data, forKey: DefaultsKey.pairedFriends)
+            userDefaults.set(data, forKey: DefaultsKey.pairedFriends)
+        }
+    }
+
+    private static func restoreScannedOrganizerKeys(
+        into keyStore: OrganizerKeyStore,
+        from defaults: UserDefaults
+    ) {
+        guard let data = defaults.data(forKey: DefaultsKey.scannedOrgKeys),
+              let savedKeys = try? JSONDecoder().decode([OrganizerKey].self, from: data) else {
+            return
+        }
+        for key in savedKeys {
+            try? keyStore.addKey(key)
+        }
+    }
+
+    private func persistScannedOrganizerKey(_ key: OrganizerKey) {
+        var existing: [OrganizerKey] = []
+        if let data = userDefaults.data(forKey: DefaultsKey.scannedOrgKeys),
+           let decoded = try? JSONDecoder().decode([OrganizerKey].self, from: data) {
+            existing = decoded
+        }
+        existing.removeAll { $0.keyId == key.keyId }
+        existing.append(key)
+        if let encoded = try? JSONEncoder().encode(existing) {
+            userDefaults.set(encoded, forKey: DefaultsKey.scannedOrgKeys)
         }
     }
 }

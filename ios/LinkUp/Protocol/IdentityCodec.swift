@@ -232,7 +232,9 @@ public enum QRPayload: Equatable, Sendable {
             guard let rawName = params["n"] else {
                 throw QRPayloadError.missingParameter("n")
             }
-            guard let decodedName = rfc3986PercentDecode(rawName),
+            guard !rawName.contains("+"),
+                  !rawName.contains(" "),
+                  let decodedName = rfc3986PercentDecode(rawName),
                   !decodedName.isEmpty,
                   decodedName.utf8.count <= BLEConstants.maxDisplayNameBytes else {
                 throw QRPayloadError.invalidParameter("n")
@@ -259,7 +261,9 @@ public enum QRPayload: Equatable, Sendable {
             guard let rawLabel = params["l"] else {
                 throw QRPayloadError.missingParameter("l")
             }
-            guard let decodedLabel = rfc3986PercentDecode(rawLabel),
+            guard !rawLabel.contains("+"),
+                  !rawLabel.contains(" "),
+                  let decodedLabel = rfc3986PercentDecode(rawLabel),
                   !decodedLabel.isEmpty else {
                 throw QRPayloadError.invalidParameter("l")
             }
