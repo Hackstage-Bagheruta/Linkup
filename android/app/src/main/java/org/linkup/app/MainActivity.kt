@@ -17,7 +17,11 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.text.Editable
+import android.text.InputType
+import android.text.TextUtils
 import android.text.TextWatcher
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -40,6 +44,7 @@ import org.linkup.app.ble.StageCardState
 import org.linkup.app.map.FestivalMapView
 import org.linkup.app.map.MapPalette
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.ui.AnnouncementsNavController
 import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.DestructiveConfirmDialog
 import org.linkup.app.ui.QrCodeRenderer
@@ -146,7 +151,13 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var stageCardsContainer: LinearLayout
     private lateinit var announcementsSubtitleView: TextView
     private lateinit var announcementsBadgeView: TextView
-    private var activeAnnouncementsBox: LinearLayout? = null
+    private lateinit var topHeaderView: LinearLayout
+    private lateinit var bottomNavWrapper: LinearLayout
+    private lateinit var announcementsPageView: LinearLayout
+    private lateinit var announcementsPageListBox: LinearLayout
+    private lateinit var announcementsPageScroll: ScrollView
+    private val announcementsNav = AnnouncementsNavController()
+    private var backInvokedCallback: Any? = null
     private var pendingOpenAnnouncements = false
 
     // Modal sheet views (hidden by default)
@@ -218,9 +229,24 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         setContentView(root)
         selectTab(0)
+        if (savedInstanceState != null) {
+            announcementsNav.restoreFromStateMap(
+                mapOf(
+                    AnnouncementsNavController.KEY_OPEN to savedInstanceState.getString(AnnouncementsNavController.KEY_OPEN),
+                    AnnouncementsNavController.KEY_RETURN_TAB to savedInstanceState.getString(AnnouncementsNavController.KEY_RETURN_TAB),
+                    AnnouncementsNavController.KEY_RETURN_SCROLL_Y to savedInstanceState.getString(AnnouncementsNavController.KEY_RETURN_SCROLL_Y),
+                    AnnouncementsNavController.KEY_FROM_NOTIF to savedInstanceState.getString(AnnouncementsNavController.KEY_FROM_NOTIF),
+                ),
+            )
+            if (announcementsNav.isOpen()) {
+                activeTab = announcementsNav.snapshot().returnTab
+                syncAnnouncementsPageVisibility()
+            }
+        }
         if (intent?.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false) == true) {
             pendingOpenAnnouncements = true
         }
+        registerAnnouncementsBackNavigation()
 
         compassTracker = CompassSensorTracker(this) { heading ->
             currentHeadingDeg = heading
@@ -281,10 +307,29 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        for ((k, v) in announcementsNav.toStateMap()) {
+            outState.putString(k, v)
+        }
         festivalMapView?.onSaveInstanceState(outState)
     }
 
+    @Suppress("DEPRECATION")
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (announcementsNav.isOpen()) {
+            closeAnnouncementsPage()
+            return
+        }
+        super.onBackPressed()
+    }
+
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            (backInvokedCallback as? OnBackInvokedCallback)?.let { cb ->
+                runCatching { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb) }
+            }
+            backInvokedCallback = null
+        }
         festivalMapView?.onDestroy()
         festivalMapView = null
         mapLifecycleStarted = false
@@ -973,7 +1018,11 @@ class MainActivity : Activity(), LinkUpUiListener {
         } else {
             announcementsBadgeView.visibility = View.GONE
         }
-        activeAnnouncementsBox?.let { box -> renderAnnouncementsList(box, svc) }
+        if (announcementsNav.isOpen()) {
+            svc.markAnnouncementsRead()
+            announcementsBadgeView.visibility = View.GONE
+            renderAnnouncementsList(announcementsPageListBox, svc)
+        }
 
         stageCardsContainer.removeAllViews()
         val cards = svc.stageCardsSnapshot()
@@ -998,7 +1047,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
 
         // Compact iOS-style top chrome (toolbar pills + large title, canvas background)
-        val topHeader = LinearLayout(this).apply {
+        topHeaderView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(canvasColor)
             setPadding(dp(16), dp(8), dp(16), dp(6))
@@ -1063,10 +1112,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             ).apply { topMargin = dp(6) }
         }
 
-        topHeader.addView(toolbarRow)
-        topHeader.addView(appTitle)
-        topHeader.addView(inlineBannerView)
-        outer.addView(topHeader)
+        topHeaderView.addView(toolbarRow)
+        topHeaderView.addView(appTitle)
+        topHeaderView.addView(inlineBannerView)
+        outer.addView(topHeaderView)
 
         // Stages segmented control ("List | Map") matching iOS BroadcastsView — sits inside inset root above viewport
         stagesSegmentBar = LinearLayout(this).apply {
@@ -1145,8 +1194,12 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         outer.addView(mapHostContainer)
 
+        // Dedicated full-page Announcements destination (P1 574f3a66 — no AlertDialog/overlay)
+        announcementsPageView = buildAnnouncementsPage()
+        outer.addView(announcementsPageView)
+
         // Floating iOS-style 3-tab bottom bar (exact order: Radar / Messages / Stages)
-        val navWrapper = LinearLayout(this).apply {
+        bottomNavWrapper = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setBackgroundColor(canvasColor)
@@ -1178,8 +1231,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 setOnClickListener { selectTab(i) }
             }.also { tabPill.addView(it) }
         }
-        navWrapper.addView(tabPill)
-        outer.addView(navWrapper)
+        bottomNavWrapper.addView(tabPill)
+        outer.addView(bottomNavWrapper)
 
         return outer
     }
@@ -1353,7 +1406,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 topMargin = dp(6)
                 bottomMargin = dp(10)
             }
-            setOnClickListener { showAnnouncementsSheet() }
+            setOnClickListener { openAnnouncementsPage(fromNotification = false) }
         }
         val annTextCol = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
@@ -1448,54 +1501,147 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun openAnnouncementsFromNotification() {
         selectTab(2)
         setStagesMapMode(showMap = false)
-        showAnnouncementsSheet()
+        openAnnouncementsPage(fromNotification = true)
     }
 
-    private fun showAnnouncementsSheet() {
-        val svc = bleService ?: return
-        svc.markAnnouncementsRead()
-
-        val root = LinearLayout(this).apply {
+    private fun buildAnnouncementsPage(): LinearLayout {
+        val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(canvasColor)
-            setPadding(dp(16), dp(8), dp(16), dp(12))
-        }
-
-        val actionBarRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(12) }
+                0,
+                1f,
+            )
+            visibility = View.GONE
         }
-        actionBarRow.addView(TextView(this).apply {
+
+        // Dedicated full-page header: < Back | Announcements | Organizer key-gated compose
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(canvasColor)
+            setPadding(dp(8), dp(8), dp(12), dp(8))
+        }
+        header.addView(Button(this).apply {
+            text = "\u2039 Back"
+            isAllCaps = false
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accent)
+            background = rounded(surface, 18, dividerColor)
+            stateListAnimator = null
+            minHeight = dp(38)
+            minimumHeight = dp(38)
+            setPadding(dp(12), dp(6), dp(14), dp(6))
+            setOnClickListener { closeAnnouncementsPage() }
+        })
+
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(this).apply {
+            text = "Announcements"
+            setTextColor(textColor)
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        titleCol.addView(TextView(this).apply {
             text = "Ed25519-verified organizer alerts"
             setTextColor(secondary)
-            textSize = 12f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            textSize = 11f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         })
-        actionBarRow.addView(pillButton("\uD83D\uDD11 Organizer", primary = false) {
+        header.addView(titleCol)
+
+        header.addView(pillButton("\uD83D\uDD11 Organizer", primary = false) {
             showOrganizerComposeSheet()
         })
-        root.addView(actionBarRow)
+        page.addView(header)
 
-        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        activeAnnouncementsBox = listBox
-        renderAnnouncementsList(listBox, svc)
-        root.addView(listBox)
+        page.addView(View(this).apply {
+            setBackgroundColor(dividerColor)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+        })
 
-        val scroll = ScrollView(this).apply {
+        announcementsPageScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+            isFillViewport = true
             setBackgroundColor(canvasColor)
-            addView(root)
         }
-        val dialog = AlertDialog.Builder(this, dialogTheme())
-            .setTitle("Announcements")
-            .setView(scroll)
-            .setPositiveButton("Done", null)
-            .create()
-        dialog.setOnDismissListener { activeAnnouncementsBox = null }
-        dialog.show()
+        announcementsPageListBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(20))
+        }
+        announcementsPageScroll.addView(announcementsPageListBox)
+        page.addView(announcementsPageScroll)
+        return page
+    }
+
+    private fun openAnnouncementsPage(fromNotification: Boolean) {
+        val svc = bleService ?: return
+        svc.markAnnouncementsRead()
+        if (fromNotification) {
+            announcementsNav.openFromNotification()
+        } else {
+            announcementsNav.openFromStages(currentScrollY = mainScrollView.scrollY)
+        }
+        syncAnnouncementsPageVisibility()
+        renderAnnouncementsList(announcementsPageListBox, svc)
+        announcementsPageScroll.post { announcementsPageScroll.scrollTo(0, 0) }
+        renderState()
+    }
+
+    private fun closeAnnouncementsPage() {
+        val closed = announcementsNav.close()
+        if (!closed.wasOpen) return
+        syncAnnouncementsPageVisibility()
+        selectTab(closed.restoreTab)
+        setStagesMapMode(showMap = false)
+        mainScrollView.post { mainScrollView.scrollTo(0, closed.restoreScrollY.coerceAtLeast(0)) }
+    }
+
+    private fun syncAnnouncementsPageVisibility() {
+        if (announcementsNav.isOpen()) {
+            topHeaderView.visibility = View.GONE
+            stagesSegmentBar.visibility = View.GONE
+            mainScrollView.visibility = View.GONE
+            mapHostContainer.visibility = View.GONE
+            bottomNavWrapper.visibility = View.GONE
+            announcementsPageView.visibility = View.VISIBLE
+        } else {
+            announcementsPageView.visibility = View.GONE
+            topHeaderView.visibility = View.VISIBLE
+            bottomNavWrapper.visibility = View.VISIBLE
+            stagesSegmentBar.visibility = if (activeTab == 2) View.VISIBLE else View.GONE
+            updateStagesViewport()
+        }
+    }
+
+    private fun registerAnnouncementsBackNavigation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val cb = OnBackInvokedCallback {
+                if (announcementsNav.isOpen()) {
+                    closeAnnouncementsPage()
+                } else {
+                    finish()
+                }
+            }
+            backInvokedCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb,
+            )
+        }
     }
 
     private fun renderAnnouncementsList(container: LinearLayout, svc: LinkUpBleService) {
@@ -1592,7 +1738,11 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         root.addView(keyStatusView)
 
-        val seedInput = styledEditText("Organizer Ed25519 seed (64 hex chars)")
+        val seedInput = styledEditText("Organizer Ed25519 seed (64 hex chars)").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
         root.addView(seedInput)
 
         val keyBtnRow = LinearLayout(this).apply {
