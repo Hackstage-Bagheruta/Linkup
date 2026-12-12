@@ -1,3 +1,4 @@
+import CoreBluetooth
 import Foundation
 
 /// Protocol-wide constants matching LinkUp BLE-SPEC v1.2.
@@ -11,9 +12,9 @@ public enum BLEConstants {
     /// Write-with-response characteristic UUID (`INBOX`, §4).
     public static let inboxCharacteristicUUIDString = "6c6e6b75-0000-4a1e-8b3a-0f3e5d2c1a02"
 
-    public static let serviceUUID = UUID(uuidString: serviceUUIDString)!
-    public static let identityCharacteristicUUID = UUID(uuidString: identityCharacteristicUUIDString)!
-    public static let inboxCharacteristicUUID = UUID(uuidString: inboxCharacteristicUUIDString)!
+    public static let serviceUUID = CBUUID(string: serviceUUIDString)
+    public static let identityCharacteristicUUID = CBUUID(string: identityCharacteristicUUIDString)
+    public static let inboxCharacteristicUUID = CBUUID(string: inboxCharacteristicUUIDString)
 
     // MARK: - Identities (§2)
 

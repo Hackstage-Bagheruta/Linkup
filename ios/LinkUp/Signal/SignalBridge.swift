@@ -246,7 +246,7 @@ public struct HyperLogLogEstimator: Equatable, Sendable {
             if register == 0 {
                 zeroRegisters += 1
             }
-            harmonicDenominator += ldexp(1.0, -Int(register))
+            harmonicDenominator += scalbn(1.0, -Int(register))
         }
 
         let rawEstimate = Self.alphaM * m * m / harmonicDenominator
