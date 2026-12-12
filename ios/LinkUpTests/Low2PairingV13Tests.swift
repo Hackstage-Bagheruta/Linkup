@@ -489,7 +489,7 @@ final class Low2PairingV13Tests: XCTestCase {
 
         // A receives direct RECEIPT -> completes pairing
         let relayA = RelayEngine(ownId: idA, keyStore: try OrganizerKeyStore())
-        let relayReceipt = relayA.receive(rawFrame: try receiptFrame.encode(), now: 1_007)
+        let relayReceipt = relayA.receive(rawFrame: try receiptFrame.encode(), now: UInt32(1_007))
         let deliveredReceipt = try XCTUnwrap(relayReceipt.deliveredFrame)
         let receiptOutcome = pairingA.handleIncomingReceipt(deliveredReceipt)
         guard case let .completed(peerOnA) = receiptOutcome else {
