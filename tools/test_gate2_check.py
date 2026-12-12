@@ -104,6 +104,50 @@ class Gate2CheckTests(unittest.TestCase):
         self.assertFalse(by_row["F1-08"].passed)
         self.assertIn("already in hop_trace", " ".join(by_row["F1-08"].evidence))
 
+    def test_f1_08_android_post_append_relay_enqueue_passes_and_real_loops_fail(self):
+        # Android logs post-append outbound hop_trace on relay_enqueue (hop == len(hop_trace),
+        # hop_trace[-1] == dev). Valid 1-hop and 2-hop relays must PASS.
+        valid_lines = [
+            json.dumps({
+                "v": 1, "ts_ms": 1797074979111, "dev": "339147686d1e4265", "os": "android",
+                "ev": "relay_enqueue", "msg_id": "51a1ce0389ff57ac", "type": "MSG", "hop": 1,
+                "src": "ae8fd35fde82a541", "dst": "93d711b39592c515", "peer": None,
+                "detail": {"hop_trace": ["339147686d1e4265"], "max_hops": 2},
+            }),
+            json.dumps({
+                "v": 1, "ts_ms": 1797074979472, "dev": "339147686d1e4265", "os": "android",
+                "ev": "relay_enqueue", "msg_id": "b2db0ea89b20468a", "type": "MSG", "hop": 2,
+                "src": "93d711b39592c515", "dst": "2ef649dd23442b73", "peer": None,
+                "detail": {"hop_trace": ["ae8fd35fde82a541", "339147686d1e4265"], "max_hops": 2},
+            }),
+        ]
+        by_row = {r.row_id: r for r in gate2_check.analyze_records(gate2_check.parse_jsonl_lines(valid_lines))}
+        self.assertTrue(by_row["F1-08"].passed, f"Expected F1-08 PASS, got {by_row['F1-08'].evidence}")
+
+        # Duplicate relay in post-append hop_trace must FAIL.
+        dup_relay = [
+            json.dumps({
+                "v": 1, "ts_ms": 1797074979500, "dev": "339147686d1e4265", "os": "android",
+                "ev": "relay_enqueue", "msg_id": "51a1ce0389ff57ac", "type": "MSG", "hop": 2,
+                "src": "ae8fd35fde82a541", "dst": "93d711b39592c515", "peer": None,
+                "detail": {"hop_trace": ["339147686d1e4265", "339147686d1e4265"], "max_hops": 2},
+            })
+        ]
+        by_row_dup = {r.row_id: r for r in gate2_check.analyze_records(gate2_check.parse_jsonl_lines(dup_relay))}
+        self.assertFalse(by_row_dup["F1-08"].passed)
+
+        # Deliver where receiver dev is in hop_trace must still FAIL.
+        deliver_loop = [
+            json.dumps({
+                "v": 1, "ts_ms": 1797074979600, "dev": "339147686d1e4265", "os": "android",
+                "ev": "deliver", "msg_id": "51a1ce0389ff57ac", "type": "MSG", "hop": 1,
+                "src": "ae8fd35fde82a541", "dst": "339147686d1e4265", "peer": None,
+                "detail": {"hop_trace": ["339147686d1e4265"]},
+            })
+        ]
+        by_row_del = {r.row_id: r for r in gate2_check.analyze_records(gate2_check.parse_jsonl_lines(deliver_loop))}
+        self.assertFalse(by_row_del["F1-08"].passed)
+
     def test_fail_f1_08_self_deliver(self):
         lines = [
             json.dumps(
