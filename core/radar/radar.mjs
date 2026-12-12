@@ -203,6 +203,7 @@ export function openLoc({ key, frame }) {
  * @param {number|null} s.friendSeenAgo   seconds since the friend's last BLE sighting (null = never)
  * @param {number|null} s.lastTxAt        last LOC we sent to this friend (any flags)
  * @param {number|null} s.reqUntil        friend's FLAG_REQ answer window end
+ * @param {number|null} [s.lastReqAt]     when this friend last sent us FLAG_REQ (Find mode: 2 s)
  * @param {{age:number, accuracyM:number}|null} s.ownFix
  * @returns {{send:false, reason:string}|{send:true, flags:number, coords:boolean, intervalSec:number}}
  */
@@ -213,6 +214,10 @@ export function senderDecision(s) {
   }
   if (!s.appForeground && !s.backgroundLocation) return { send: false, reason: 'background' };
   const requested = s.reqUntil != null && s.now < s.reqUntil;
+  // RADAR-6 (§Find, no wire change): the finder repeats FLAG_REQ every 2 s; while its last REQ is
+  // <= 3 s old this phone answers on a 2 s floor instead of the 5 s radar-open cadence.
+  const findActive = s.lastReqAt != null && s.now - s.lastReqAt >= 0 &&
+    s.now - s.lastReqAt <= RADAR6.findReqMaxAgeSec;
   const fast = s.radarOpen || requested;
   const fixOk =
     s.ownFix != null &&
@@ -232,7 +237,11 @@ export function senderDecision(s) {
   } else {
     return { send: false, reason: s.sharingEnabled ? 'no_fix' : 'sharing_off' };
   }
-  const intervalSec = fast ? RADAR3.minTxIntervalSec : RADAR3.proximityTxIntervalSec;
+  const intervalSec = findActive
+    ? RADAR6.findMinTxIntervalSec
+    : fast
+      ? RADAR3.minTxIntervalSec
+      : RADAR3.proximityTxIntervalSec;
   // Symmetric window: a clock that went back does not block sending for longer than one interval.
   if (s.lastTxAt != null && Math.abs(s.now - s.lastTxAt) < intervalSec) return { send: false, reason: 'rate' };
   return { send: true, flags, coords, intervalSec };
@@ -361,4 +370,167 @@ export function radarPlot({ now, headingDeg, uwb, ownFix, entry, netFix = null, 
   }
   const d = Number.isFinite(rssiDistanceM) ? Math.max(0, rssiDistanceM) : 0;
   return { kind: 'ring', source: 'rssi', distance: d };
+}
+
+// ---------------------------------------------------------------------------------------------
+// RADAR-6 r6 (#P0, human lead 2026-12-13): a friend with a GPS fix is ALWAYS a point with a
+// translucent uncertainty halo around the POINT. Replaces the r5 ring/wedge for GPS.
+
+export const RADAR6 = Object.freeze({
+  /** Weighted-fix window for smoothing (s). */
+  smoothWindowSec: 10,
+  /** A jump larger than this many accuracies means "moving": reset the history. */
+  resetJumpFactor: 3,
+  /** Radar zoom levels (m), nearest containing the closest friend. */
+  rangesM: Object.freeze([25, 50, 100, 250]),
+  /** BLE LOC fix TTL (s) — the caller also gates NET at 60 s. */
+  peerFixTtlSec: 45,
+  /** Find mode (§Find, no wire change): last FLAG_REQ <= 3 s old → answer every 2 s. */
+  findReqMaxAgeSec: 3,
+  findMinTxIntervalSec: 2,
+});
+
+/**
+ * Smooths a fix history into one weighted position (r6 §3).
+ * `fixes` = [{lat, lon, accuracyM, at}] with `at` in local seconds; only the last 10 s are used.
+ * Weight = 1/acc^2. A jump > 3 × the incoming accuracy resets the history (the friend is moving).
+ * The 10 s window applies to the HISTORY: the newest fix always counts while it is within `maxAgeSec`
+ * (45 s for a BLE peer, 60 s for NET, 10 s for our own fix), so a 30 s proximity-cadence fix never
+ * flickers into the no-GPS list.
+ * @param {{maxAgeSec?:number, windowSec?:number}} [opts]
+ * @returns {{lat:number, lon:number, accuracyM:number, samples:number, reset:boolean}|null}
+ */
+export function smoothFixes(fixes, nowSec, opts = {}) {
+  if (!Array.isArray(fixes)) return null;
+  const maxAgeSec = Number.isFinite(opts.maxAgeSec) ? opts.maxAgeSec : RADAR6.peerFixTtlSec;
+  const windowSec = Number.isFinite(opts.windowSec) ? opts.windowSec : RADAR6.smoothWindowSec;
+  const usable = fixes
+    .filter((f) => f && Number.isFinite(f.lat) && Number.isFinite(f.lon) &&
+      Number.isFinite(f.accuracyM) && f.accuracyM > 0 && Number.isFinite(f.at))
+    .filter((f) => {
+      const age = nowSec - f.at;
+      return age >= -windowSec && age <= maxAgeSec;
+    })
+    .sort((a, b) => a.at - b.at);
+  if (usable.length === 0) return null;
+
+  // Only fixes from the last `windowSec` before the newest one are averaged; the newest is the anchor.
+  const latestAt = usable[usable.length - 1].at;
+  const recent = usable.filter((f) => f.at >= latestAt - windowSec);
+
+  let sumW = 0;
+  let sumLat = 0;
+  let sumLon = 0;
+  let reset = false;
+  let current = null;
+  for (const f of recent) {
+    if (current) {
+      const jump = haversineMeters(current.lat, current.lon, f.lat, f.lon);
+      if (jump > RADAR6.resetJumpFactor * f.accuracyM) {
+        sumW = 0;
+        sumLat = 0;
+        sumLon = 0;
+        reset = true;
+      }
+    }
+    const w = 1 / (f.accuracyM * f.accuracyM);
+    sumW += w;
+    sumLat += w * f.lat;
+    sumLon += w * f.lon;
+    current = { lat: sumLat / sumW, lon: sumLon / sumW };
+  }
+  if (!current || !(sumW > 0)) return null;
+  // GPS errors over 10 s are strongly correlated, so 1/sqrt(sumW) is overconfident: keep the newest
+  // fix's accuracy as the systematic-error floor (5 × 10 m stays 10 m, not 4.5 m).
+  const accuracyM = Math.max(1 / Math.sqrt(sumW), recent[recent.length - 1].accuracyM);
+  return {
+    lat: current.lat,
+    lon: current.lon,
+    accuracyM,
+    samples: recent.length,
+    reset,
+  };
+}
+
+/** r6 §5: nearest radar range (25/50/100/250 m) that contains the closest keyed friend. */
+export function pickRangeM(closestDistanceM) {
+  if (!Number.isFinite(closestDistanceM) || closestDistanceM <= 0) return RADAR6.rangesM[0];
+  for (const r of RADAR6.rangesM) {
+    if (closestDistanceM <= r) return r;
+  }
+  return RADAR6.rangesM[RADAR6.rangesM.length - 1];
+}
+
+function r6Label(distance, halo) {
+  if (distance > 2 * halo) return { kind: 'exact', label: `${Math.round(distance)} m` };
+  if (distance > halo) return { kind: 'approx', label: `~${Math.round(distance)} m` };
+  return { kind: 'close', label: `close by (~${Math.round(halo)} m)` };
+}
+
+/**
+ * r6 (§1/§2/§4/§5): friend as a POINT with a halo of radius u = sqrt(own_acc^2 + peer_acc^2)
+ * around the point, or a "Nearby, no direction" list entry when there is no GPS fix.
+ *
+ * @param {object} s
+ * @param {number} s.now local seconds
+ * @param {{lat,lon,accuracyM,age}|null} s.own current own fix (age ≤ 10 s, else no GPS)
+ * @param {{lat,lon,accuracyM,rxAt}|null} s.peer current peer fix (caller enforces 45 s BLE / 60 s NET)
+ * @param {Array} [s.ownHistory] [{lat,lon,accuracyM,at}]
+ * @param {Array} [s.peerHistory] [{lat,lon,accuracyM,at}]
+ * @param {number|null} [s.rssiDistanceM] fallback distance for the no-GPS list
+ * @param {number|null} [s.rangeM] current radar range (auto-zoom); clamps the point to the rim
+ * @returns {{kind:'point', source:'gps', bearingDeg:number, distanceM:number, trueDistanceM:number,
+ *            haloM:number, label:string, labelKind:'exact'|'approx'|'close', clamped:boolean,
+ *            rangeM:number|null, own:object, peer:object}
+ *          |{kind:'list', source:'rssi', distanceM:number|null, label:string}}
+ */
+export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssiDistanceM = null, rangeM = null, peerMaxAgeSec = RADAR6.peerFixTtlSec }) {
+  const ownOk = own && Number.isFinite(own.lat) && Number.isFinite(own.lon) &&
+    Number.isFinite(own.accuracyM) && own.accuracyM > 0 && Number.isFinite(own.age) &&
+    own.age >= 0 && own.age <= RADAR3.ownFixMaxAgeSec;
+  const peerAt = peer ? (Number.isFinite(peer.rxAt) ? peer.rxAt : now) : null;
+  const peerOk = peer && Number.isFinite(peer.lat) && Number.isFinite(peer.lon) &&
+    Number.isFinite(peer.accuracyM) && peer.accuracyM > 0 &&
+    peerAt != null && now - peerAt >= -RADAR6.smoothWindowSec && now - peerAt <= peerMaxAgeSec;
+
+  if (ownOk && peerOk) {
+    const ownFixes = [...ownHistory, { lat: own.lat, lon: own.lon, accuracyM: own.accuracyM, at: now - own.age }];
+    const peerFixes = [...peerHistory, {
+      lat: peer.lat,
+      lon: peer.lon,
+      accuracyM: peer.accuracyM,
+      at: peerAt,
+    }];
+    const smOwn = smoothFixes(ownFixes, now, { maxAgeSec: RADAR3.ownFixMaxAgeSec });
+    const smPeer = smoothFixes(peerFixes, now, { maxAgeSec: peerMaxAgeSec });
+    if (smOwn && smPeer) {
+      const trueDistanceM = haversineMeters(smOwn.lat, smOwn.lon, smPeer.lat, smPeer.lon);
+      const bearingDeg = initialBearingDegrees(smOwn.lat, smOwn.lon, smPeer.lat, smPeer.lon);
+      const haloM = Math.sqrt(smOwn.accuracyM * smOwn.accuracyM + smPeer.accuracyM * smPeer.accuracyM);
+      const { kind, label } = r6Label(trueDistanceM, haloM);
+      const clamp = Number.isFinite(rangeM) && rangeM > 0 && trueDistanceM > rangeM;
+      return {
+        kind: 'point',
+        source: 'gps',
+        bearingDeg,
+        distanceM: clamp ? rangeM : trueDistanceM,
+        trueDistanceM,
+        haloM,
+        label,
+        labelKind: kind,
+        clamped: clamp,
+        rangeM: Number.isFinite(rangeM) ? rangeM : null,
+        own: smOwn,
+        peer: smPeer,
+      };
+    }
+  }
+
+  const d = Number.isFinite(rssiDistanceM) ? Math.max(0, rssiDistanceM) : null;
+  return {
+    kind: 'list',
+    source: 'rssi',
+    distanceM: d,
+    label: d == null ? 'Nearby, no direction' : `Nearby, no direction (~${Math.round(d)} m)`,
+  };
 }
