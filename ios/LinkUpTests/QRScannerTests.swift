@@ -238,18 +238,19 @@ final class QRScannerTests: XCTestCase {
         }
         XCTAssertFalse(appState.isPaired(appState.ownUserId))
 
-        // 2. Valid organizer key QR
+        // 2. Valid organizer key QR (AUDIT-2: staged for confirmation, then applied on confirm)
         let pkHex = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.hexString
         let orgResult = appState.handleScannedQRURI(
             "linkup://org?v=1&kid=2&pk=\(pkHex)&l=Main%20Org"
         )
         switch orgResult {
-        case .success(.addedOrganizerKey(let keyId, let label)):
-            XCTAssertEqual(keyId, 2)
+        case .success(.organizerKeyNeedsConfirmation(let label)):
             XCTAssertEqual(label, "Main Org")
         default:
-            XCTFail("Expected .addedOrganizerKey success, got \(orgResult)")
+            XCTFail("Expected .organizerKeyNeedsConfirmation success, got \(orgResult)")
         }
+        XCTAssertNil(appState.keyStore.key(for: 2), "Key must not be trusted before confirmation")
+        _ = appState.confirmPendingOrganizerKeyImport()
         XCTAssertEqual(appState.keyStore.label(for: 2), "Main Org")
 
         // 3. Invalid URI (unknown version v=3) produces visible error message

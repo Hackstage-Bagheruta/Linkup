@@ -79,6 +79,17 @@ struct QRScannerView: View {
                 dismissTask?.cancel()
                 isScanningActive = false
             }
+            // AUDIT-2 (e9d18722): a scanned organizer key is only stored after this confirmation.
+            .organizerKeyImportConfirmation(
+                appState: appState,
+                onConfirmed: { message in
+                    toast = ScannerToast(message: message, isError: false)
+                    isScanningActive = true
+                },
+                onCancelled: {
+                    isScanningActive = true
+                }
+            )
         }
     }
 
@@ -340,6 +351,11 @@ struct QRScannerView: View {
         let generator = UINotificationFeedbackGenerator()
         switch result {
         case .success(let scanSuccess):
+            // AUDIT-2 (e9d18722): ask before trusting a new organizer key instead of dismissing.
+            if appState.pendingOrganizerKeyImport != nil {
+                isScanningActive = false
+                return
+            }
             generator.notificationOccurred(.success)
             isScanningActive = false
             if clearInputOnSuccess {
