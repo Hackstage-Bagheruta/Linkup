@@ -405,6 +405,22 @@ final class HeatmapTests: XCTestCase {
     }
 
     @MainActor
+    func testGetHeatmapReemitWindowIsSymmetricAfterClockGoesBack() async throws {
+        let t0: UInt64 = 1_797_100_000
+        let mock = MockHeatmapSyncService(now: { t0 })
+        let app = makeApp(defaults: freshDefaults(), zones: try loadZones(), sync: mock)
+
+        await app.runHeatmapSync(now: Date(timeIntervalSince1970: TimeInterval(t0)))
+        XCTAssertEqual(mock.fetchCount, 1)
+        // Clock set back by less than the re-emit period: still inside the window.
+        await app.runHeatmapSync(now: Date(timeIntervalSince1970: TimeInterval(t0 - 60)))
+        XCTAssertEqual(mock.fetchCount, 1)
+        // Clock set back by more than the period: fetch now instead of waiting for the clock to catch up.
+        await app.runHeatmapSync(now: Date(timeIntervalSince1970: TimeInterval(t0 - 600)))
+        XCTAssertEqual(mock.fetchCount, 2)
+    }
+
+    @MainActor
     func testUplinkPlanNeedsEveryCondition() throws {
         let zones = try loadZones().zones
         let now: UInt64 = 1_797_100_000
