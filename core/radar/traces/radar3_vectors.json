@@ -665,6 +665,52 @@
       }
     },
     {
+      "id": "clock_went_back_29s_is_rate",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": 1029,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": false,
+        "reason": "rate"
+      }
+    },
+    {
+      "id": "clock_went_back_30s_sends",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": 1030,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        }
+      },
+      "expected": {
+        "send": true,
+        "flags": 0,
+        "coords": true,
+        "intervalSec": 30
+      }
+    },
+    {
       "id": "ios_background_with_always",
       "input": {
         "now": 1000,

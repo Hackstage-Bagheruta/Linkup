@@ -176,6 +176,8 @@ const sender = [
   ['radar_open_stale_fix_sends_req_only', { ownFix: { age: 11, accuracyM: 5 } }],
   ['radar_closed_no_fix', { radarOpen: false, ownFix: null }],
   ['ios_background_without_always', { radarOpen: false, appForeground: false }],
+  ['clock_went_back_29s_is_rate', { radarOpen: false, lastTxAt: 1029 }],
+  ['clock_went_back_30s_sends', { radarOpen: false, lastTxAt: 1030 }],
   ['ios_background_with_always', { radarOpen: false, appForeground: false, backgroundLocation: true }],
 ].map(([id, o]) => {
   const input = { ...S, ...o };

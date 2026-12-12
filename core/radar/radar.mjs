@@ -233,7 +233,8 @@ export function senderDecision(s) {
     return { send: false, reason: s.sharingEnabled ? 'no_fix' : 'sharing_off' };
   }
   const intervalSec = fast ? RADAR3.minTxIntervalSec : RADAR3.proximityTxIntervalSec;
-  if (s.lastTxAt != null && s.now - s.lastTxAt < intervalSec) return { send: false, reason: 'rate' };
+  // Symmetric window: a clock that went back does not block sending for longer than one interval.
+  if (s.lastTxAt != null && Math.abs(s.now - s.lastTxAt) < intervalSec) return { send: false, reason: 'rate' };
   return { send: true, flags, coords, intervalSec };
 }
 
