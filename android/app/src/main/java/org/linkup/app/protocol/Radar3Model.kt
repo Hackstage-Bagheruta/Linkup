@@ -60,7 +60,7 @@ object Radar3 {
         val intervalSec: Long = 0L,
     )
 
-    /** RADAR-3 §4 sender policy, including the #4230 proximity trigger. */
+    /** RADAR-3 §4 sender policy, including the #4230 proximity trigger and RADAR-6 §Find cadence. */
     fun senderDecision(
         now: Long,
         sharingEnabled: Boolean,
@@ -72,6 +72,11 @@ object Radar3 {
         lastTxAt: Long?,
         reqUntil: Long?,
         ownFix: OwnFix?,
+        /**
+         * RADAR-6 §Find (no wire change): local receive time of this friend's last FLAG_REQ.
+         * A REQ <= 3 s old answers on a 2 s floor instead of the 5 s radar-open cadence.
+         */
+        lastReqAt: Long? = null,
     ): SenderDecision {
         if (!friendHasKey) return SenderDecision(false, "no_key")
         if (friendSeenAgo == null || friendSeenAgo < 0 || friendSeenAgo > PROXIMITY_WINDOW_SEC) {
@@ -80,6 +85,11 @@ object Radar3 {
         if (!appForeground && !backgroundLocation) return SenderDecision(false, "background")
 
         val requested = reqUntil != null && now < reqUntil
+        // RADAR-6 §Find: the finder repeats FLAG_REQ every 2 s; while its last REQ is <= 3 s old
+        // this phone answers on the 2 s floor. The Find REQ path must NOT touch lastTxAt.
+        val findActive = lastReqAt != null &&
+            now - lastReqAt >= 0 &&
+            now - lastReqAt <= Radar6.FIND_REQ_MAX_AGE_SEC
         val fast = radarOpen || requested
         val fixOk = ownFix != null &&
             ownFix.age in 0..OWN_FIX_MAX_AGE_SEC &&
@@ -98,7 +108,11 @@ object Radar3 {
             return SenderDecision(false, if (sharingEnabled) "no_fix" else "sharing_off")
         }
 
-        val interval = if (fast) MIN_TX_INTERVAL_SEC else PROXIMITY_TX_INTERVAL_SEC
+        val interval = when {
+            findActive -> Radar6.FIND_MIN_TX_INTERVAL_SEC
+            fast -> MIN_TX_INTERVAL_SEC
+            else -> PROXIMITY_TX_INTERVAL_SEC
+        }
         if (lastTxAt != null && abs(now - lastTxAt) < interval) {
             return SenderDecision(false, "rate", intervalSec = interval)
         }
@@ -206,7 +220,7 @@ object Radar3 {
         rssiDistanceM: Double?,
         uwb: UwbFix?,
     ): Plot {
-        if (uwb != null) {
+        if (uwb != null && uwb.bearingDeg.isFinite() && uwb.distanceM.isFinite() && uwb.distanceM >= 0.0) {
             val rel = normalize(headingDeg, uwb.bearingDeg)
             return Plot("bearing", "uwb", absolute = uwb.bearingDeg, relative = rel, distance = uwb.distanceM)
         }
