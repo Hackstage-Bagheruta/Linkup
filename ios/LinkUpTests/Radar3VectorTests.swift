@@ -393,4 +393,19 @@ final class Radar3VectorTests: XCTestCase {
         XCTAssertFalse(w(false, true, [1]), "sharing OFF")
         XCTAssertFalse(w(true, false, [1]), "no Always grant")
     }
+
+    func testFieldDiagnosticsSkipKeysAndHints() {
+        XCTAssertEqual(Radar3.skipCounterKey("no_key"), "loc_skip_nokey")
+        XCTAssertEqual(Radar3.skipCounterKey("no_fix"), "loc_skip_nofix")
+        XCTAssertEqual(Radar3.skipCounterKey("sharing_off"), "loc_skip_toggle")
+        XCTAssertEqual(Radar3.skipCounterKey("out_of_range"), "loc_skip_notnearby")
+        XCTAssertEqual(Radar3.skipCounterKey("background"), "loc_skip_background")
+        XCTAssertNil(Radar3.skipCounterKey("rate"))
+        XCTAssertEqual(Radar3.radarHint(hasKey: false, hasPeerFix: false, plotReliable: false), .rePair)
+        XCTAssertEqual(Radar3.radarHint(hasKey: true, hasPeerFix: true, plotReliable: false), .gpsImprecise)
+        XCTAssertNil(Radar3.radarHint(hasKey: true, hasPeerFix: true, plotReliable: true))
+        XCTAssertNil(Radar3.radarHint(hasKey: true, hasPeerFix: false, plotReliable: false))
+        XCTAssertEqual(Radar3Wording.rePairHint, "Re-pair (scan the code again) to see the direction")
+        XCTAssertEqual(Radar3Wording.gpsImpreciseHint, "GPS imprecise here")
+    }
 }

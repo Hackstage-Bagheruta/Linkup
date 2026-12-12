@@ -286,4 +286,33 @@ public enum Radar3 {
         guard sharingEnabled, alwaysGranted else { return false }
         return keyedFriendSeenAgo.contains { ($0 ?? .infinity) <= proximityWindowSec }
     }
+
+    // MARK: - Field diagnostics (#4569): why nothing was sent, and the radar hint text
+
+    /// `relay_stats` counter for a sender skip reason (counted per friend per 1 s tick; no coordinates).
+    /// `rate` is the normal pause between sends and is not counted.
+    public static func skipCounterKey(_ reason: String) -> String? {
+        switch reason {
+        case "no_key": return "loc_skip_nokey"
+        case "no_fix": return "loc_skip_nofix"
+        case "sharing_off": return "loc_skip_toggle"
+        case "out_of_range": return "loc_skip_notnearby"
+        case "background": return "loc_skip_background"
+        default: return nil
+        }
+    }
+
+    public enum RadarHint: Equatable, Sendable {
+        /// Friend paired before LOW-2 (no authenticated `xpk`): LOC can never be exchanged.
+        case rePair
+        /// The friend's position arrived, but it cannot give a reliable arrow here (no own fix, or
+        /// 2 × accuracy ≥ distance on either side).
+        case gpsImprecise
+    }
+
+    public static func radarHint(hasKey: Bool, hasPeerFix: Bool, plotReliable: Bool) -> RadarHint? {
+        guard hasKey else { return .rePair }
+        if hasPeerFix && !plotReliable { return .gpsImprecise }
+        return nil
+    }
 }

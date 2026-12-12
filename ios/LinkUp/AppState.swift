@@ -328,6 +328,8 @@ final class AppState: ObservableObject {
     private(set) var radar3LocTx = 0
     private(set) var radar3LocRx = 0
     private(set) var radar3LocDrop = 0
+    /// #4569: why no LOC was sent (cumulative friend-ticks per reason; never coordinates).
+    private(set) var radar3SkipCounts: [String: Int] = [:]
     static let relayStatsIntervalSec: TimeInterval = 60
     private var lastCrowdTick: Date?
     private var lastCrowdWidgetReload: Date = .distantPast
@@ -899,7 +901,10 @@ final class AppState: ObservableObject {
         let foreground = isInForeground
         let own = radar3OwnPosition(now: now)
         for friend in pairedFriends {
-            guard let xpk = friend.x25519PublicKey else { continue }
+            guard let xpk = friend.x25519PublicKey else {
+                radar3CountSkip("no_key")
+                continue
+            }
             let input = Radar3.SenderInput(
                 now: ts,
                 sharingEnabled: shareLocationNearby,
@@ -912,9 +917,12 @@ final class AppState: ObservableObject {
                 reqUntil: locationSharing.entry(for: friend.id)?.reqUntil,
                 ownFix: own.map { Radar3.OwnFixState(ageSec: $0.ageSec, accuracyMeters: $0.accuracyMeters) }
             )
-            guard case let .send(flags, coords, _) = Radar3.senderDecision(input) else { continue }
+            let decision = Radar3.senderDecision(input)
+            if case let .skip(reason) = decision { radar3CountSkip(reason) }
+            guard case let .send(flags, coords, _) = decision else { continue }
             let position = coords ? own.map { (latitude: $0.latitude, longitude: $0.longitude, accuracyMeters: $0.accuracyMeters) } : nil
             guard let frame = locationSharing.makeFrame(to: friend.id, peerXpk: xpk, flags: flags, coords: position, now: ts) else {
+                radar3SkipCounts["loc_skip_buildfail", default: 0] += 1
                 continue
             }
             originateLoc(frame)
@@ -932,6 +940,27 @@ final class AppState: ObservableObject {
         )
         // Only a real background state stops GPS (a brief `.inactive`, e.g. a pulled-down banner, does not).
         headingMonitor.setBackgroundWindow(open, inForeground: UIApplication.shared.applicationState != .background)
+    }
+
+    private func radar3CountSkip(_ reason: String) {
+        guard let key = Radar3.skipCounterKey(reason) else { return }
+        radar3SkipCounts[key, default: 0] += 1
+    }
+
+    /// #4569: radar hint for a paired friend ("Re-pair…" / "GPS imprecise here"), text only.
+    func radar3Hint(for peer: RadarPeer) -> Radar3.RadarHint? {
+        guard let friend = pairedFriends.first(where: { $0.id == peer.userId }) else { return nil }
+        let source = directionSource(for: peer)
+        if case .uwb = source { return nil }
+        let ts = UInt32(Date().timeIntervalSince1970)
+        let plot = RadarDirectionMath.evaluate(source: source, deviceHeadingDegrees: headingDegrees)
+        var reliable = false
+        if case .reliableBearing = plot { reliable = true }
+        return Radar3.radarHint(
+            hasKey: friend.x25519PublicKey != nil,
+            hasPeerFix: Radar3.cachedFix(locationSharing.entry(for: friend.id), now: ts) != nil,
+            plotReliable: reliable
+        )
     }
 
     private func originateLoc(_ frame: LinkUpFrame) {
@@ -1252,11 +1281,15 @@ final class AppState: ObservableObject {
 
     /// Writes one LOG-v1 `relay_stats` record (cumulative counters, TE-0 addendum).
     func logRelayStats() {
-        let radar3: [String: LogDetailValue] = [
+        var radar3: [String: LogDetailValue] = [
             "loc_tx": .int(radar3LocTx),
             "loc_rx": .int(radar3LocRx),
             "loc_drop": .int(radar3LocDrop),
         ]
+        for key in ["loc_skip_nokey", "loc_skip_nofix", "loc_skip_toggle", "loc_skip_notnearby",
+                    "loc_skip_background", "loc_skip_buildfail"] {
+            radar3[key] = .int(radar3SkipCounts[key] ?? 0)
+        }
         eventLogger.logRelayStats(Self.relayStatsDetail(
             engine: relayEngine.statsSnapshot(),
             transport: bleManager.relayTransportCountersSnapshot()
