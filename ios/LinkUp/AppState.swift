@@ -61,7 +61,8 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
             backgroundWindowOpen = allowed
             if allowed {
                 manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
-                manager.distanceFilter = 5
+                // r5 (a): no distance filter inside the window, so a phone standing still keeps a fresh fix.
+                manager.distanceFilter = kCLDistanceFilterNone
                 manager.pausesLocationUpdatesAutomatically = false
                 manager.showsBackgroundLocationIndicator = true
                 manager.allowsBackgroundLocationUpdates = true
@@ -88,8 +89,8 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     }
 
     /// r5 (#4682): continuous fixes (no distance filter) while the radar is open or a friend is nearby with
-    /// sharing ON, in the foreground. With the 5 m filter a phone standing still gets no new fix, its own fix
-    /// ages past 10 s, and the friend's dot falls back to a ring. Background keeps the 5 m filter (§3.1).
+    /// sharing ON (foreground), and inside the background location window (§3.1, decision (a)). With the 5 m
+    /// filter a phone standing still gets no new fix, its own fix ages past 10 s, and nothing is plotted/sent.
     func setContinuousFixes(_ on: Bool) {
         let filter = on ? kCLDistanceFilterNone : 5
         if manager.distanceFilter != filter { manager.distanceFilter = filter }
@@ -952,7 +953,11 @@ final class AppState: ObservableObject {
         let friendNearby = shareLocationNearby && pairedFriends.contains {
             $0.x25519PublicKey != nil && (radar3SeenAgo($0.id, now: now) ?? .infinity) <= Radar3.proximityWindowSec
         }
-        headingMonitor.setContinuousFixes(foreground && (isRadarVisible || friendNearby))
+        // Background: only inside the window (sharing ON + Always + keyed friend seen ≤ 60 s); outside it
+        // background GPS is stopped anyway and the 5 m filter is restored.
+        headingMonitor.setContinuousFixes(
+            foreground ? (isRadarVisible || friendNearby) : headingMonitor.backgroundWindowOpen
+        )
     }
 
     private func radar3CountSkip(_ reason: String) {
