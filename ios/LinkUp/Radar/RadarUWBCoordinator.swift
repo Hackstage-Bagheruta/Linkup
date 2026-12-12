@@ -75,26 +75,44 @@ public enum UWBDirectionMath {
 }
 
 /// Source precedence for RADAR-2 + RADAR-3 + RADAR-1:
-/// **UWB (fresh, with direction) > reliable GPS > UWB (distance-only) > GPS/RSSI ring**.
+/// **UWB (fresh, with direction) > GPS bearing + UWB distance (when UWB is distance-only) > reliable GPS > UWB (distance-only) > GPS/RSSI ring**.
 /// Never invents a bearing when no reliable directional source is available.
 public enum RadarDirectionPrecedence {
+    /// Merges an active `.uwb` measurement with an optional `.gps` fallback:
+    /// - UWB with finite bearing -> keeps UWB bearing and UWB distance.
+    /// - UWB with `NaN` bearing (distance-only, e.g. iPhone 15 outside NI FOV) + reliable GPS ->
+    ///   keeps the GPS bearing and takes the precise distance from UWB.
+    /// - UWB with `NaN` bearing + no reliable GPS -> keeps the distance-only UWB ring (no fake bearing).
+    public static func merge(
+        uwb: RadarDirectionSource,
+        gps: RadarDirectionSource?,
+        deviceHeadingDegrees: Double = 0
+    ) -> RadarDirectionSource? {
+        guard case let .uwb(bearing, distance) = uwb, distance.isFinite, distance >= 0 else {
+            return nil
+        }
+        if bearing.isFinite {
+            return .uwb(bearingDegrees: bearing, distanceMeters: distance)
+        }
+        if let gps,
+           case let .reliableBearing(gpsBearing, _, _, _) = RadarDirectionMath.evaluate(
+               source: gps,
+               deviceHeadingDegrees: deviceHeadingDegrees
+           ) {
+            return .uwb(bearingDegrees: gpsBearing, distanceMeters: distance)
+        }
+        return .uwb(bearingDegrees: .nan, distanceMeters: distance)
+    }
+
     public static func resolve(
         uwb: RadarDirectionSource?,
         gps: RadarDirectionSource?,
         rssiDistanceMeters: Double,
         deviceHeadingDegrees: Double
     ) -> RadarDirectionSource {
-        if case let .uwb(bearing, distance) = uwb, distance.isFinite, distance >= 0 {
-            if bearing.isFinite {
-                return .uwb(bearingDegrees: bearing, distanceMeters: distance)
-            }
-            // Distance-only UWB fix: prefer GPS only if GPS produces a reliable bearing; otherwise
-            // keep the precise UWB distance ring (honest, no fake bearing).
-            if let gps,
-               case .reliableBearing = RadarDirectionMath.evaluate(source: gps, deviceHeadingDegrees: deviceHeadingDegrees) {
-                return gps
-            }
-            return .uwb(bearingDegrees: .nan, distanceMeters: distance)
+        if let uwb,
+           let merged = merge(uwb: uwb, gps: gps, deviceHeadingDegrees: deviceHeadingDegrees) {
+            return merged
         }
         if let gps {
             return gps
@@ -223,17 +241,35 @@ final class RadarUWBCoordinator {
 
     /// Merges active UWB sources into `AppState.radarDirectionSources` in place without disturbing
     /// `.gps` entries owned by RADAR-3:
-    /// - Active `.uwb` entries override any existing `.gps` / `.rssiOnly` entry (`uwb > gps > rssi`).
+    /// - Active `.uwb` entries with a finite bearing override any existing `.gps` / `.rssiOnly` entry (`uwb > gps > rssi`).
+    /// - Active `.uwb` entries with a `NaN` bearing (NI distance-only outside FOV) keep the reliable GPS bearing
+    ///   (from `gpsFallback` or an existing `.gps` entry in `sources`) while taking the precise distance from UWB.
     /// - Stale/ended `.uwb` entries are removed so RADAR-3's next refresh restores `.gps` (or `.rssiOnly`).
     /// - `.gps` entries for other friends are never modified or cleared.
-    func applyToRadarDirectionSources(_ sources: inout [Data: RadarDirectionSource]) {
+    func applyToRadarDirectionSources(
+        _ sources: inout [Data: RadarDirectionSource],
+        gpsFallback: (Data) -> RadarDirectionSource? = { _ in nil }
+    ) {
         for (friendID, existing) in sources {
             if case .uwb = existing, uwbSources[friendID] == nil {
                 sources.removeValue(forKey: friendID)
             }
         }
         for (friendID, uwbSource) in uwbSources {
-            sources[friendID] = uwbSource
+            let existingGPS: RadarDirectionSource?
+            if case .gps = sources[friendID] {
+                existingGPS = sources[friendID]
+            } else {
+                existingGPS = nil
+            }
+            let gps = gpsFallback(friendID) ?? existingGPS
+            if let merged = RadarDirectionPrecedence.merge(
+                uwb: uwbSource,
+                gps: gps,
+                deviceHeadingDegrees: headingDegrees
+            ) {
+                sources[friendID] = merged
+            }
         }
     }
 

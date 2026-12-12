@@ -1163,13 +1163,12 @@ final class AppState: ObservableObject {
     }
 
     /// Feeds `radarDirectionSources` from the RAM fixes: `.gps` while both fixes are valid (§6), never the map.
-    /// A UWB source (RADAR-2) is left untouched.
+    /// When a friend has an active UWB fix (RADAR-2): finite UWB bearing wins; distance-only UWB (`NaN` bearing)
+    /// keeps the reliable GPS bearing while taking the precise distance from UWB.
     func refreshRadar3Sources(now: Date = Date()) {
         let ts = UInt32(now.timeIntervalSince1970)
         let own = radar3OwnPosition(now: now)
         for friend in pairedFriends where friend.x25519PublicKey != nil {
-            let current = radarDirectionSources[friend.id]
-            if case .uwb = current { continue }
             let selection = Radar3.selectSource(
                 now: ts,
                 uwb: nil,
@@ -1178,14 +1177,41 @@ final class AppState: ObservableObject {
                 netFix: locationSharing.netEntry(for: friend.id)?.netFix,
                 rssiDistanceMeters: nil
             )
-            if selection.kind == .gps || selection.kind == .net {
-                if current != selection.source { radarDirectionSources[friend.id] = selection.source }
+            let gpsSource: RadarDirectionSource? = (selection.kind == .gps || selection.kind == .net) ? selection.source : nil
+            if let uwbSource = uwbCoordinator.uwbSources[friend.id] {
+                if let merged = RadarDirectionPrecedence.merge(
+                    uwb: uwbSource,
+                    gps: gpsSource,
+                    deviceHeadingDegrees: headingDegrees
+                ), radarDirectionSources[friend.id] != merged {
+                    radarDirectionSources[friend.id] = merged
+                }
+                if radar3NetAgeSec[friend.id] != nil { radar3NetAgeSec[friend.id] = nil }
+                continue
+            }
+            let current = radarDirectionSources[friend.id]
+            if case .uwb = current { continue }
+            if let gpsSource {
+                if current != gpsSource { radarDirectionSources[friend.id] = gpsSource }
             } else if case .gps = current {
                 radarDirectionSources.removeValue(forKey: friend.id)
             }
             let netAge = selection.kind == .net ? selection.ageSec : nil
             if radar3NetAgeSec[friend.id] != netAge { radar3NetAgeSec[friend.id] = netAge }
         }
+    }
+
+    private func radar3GPSSource(for friendId: Data, now: Date = Date()) -> RadarDirectionSource? {
+        guard pairedFriends.first(where: { $0.id == friendId })?.x25519PublicKey != nil else { return nil }
+        let selection = Radar3.selectSource(
+            now: UInt32(now.timeIntervalSince1970),
+            uwb: nil,
+            own: radar3OwnPosition(now: now),
+            entry: locationSharing.entry(for: friendId),
+            netFix: locationSharing.netEntry(for: friendId)?.netFix,
+            rssiDistanceMeters: nil
+        )
+        return (selection.kind == .gps || selection.kind == .net) ? selection.source : nil
     }
 
     // MARK: - RADAR-2 UWB Precision Ranging
@@ -1229,7 +1255,10 @@ final class AppState: ObservableObject {
     private func syncUWBToRadarSources() {
         var updated = radarDirectionSources
         let hadUWB = updated.values.contains { if case .uwb = $0 { return true }; return false }
-        uwbCoordinator.applyToRadarDirectionSources(&updated)
+        let now = Date()
+        uwbCoordinator.applyToRadarDirectionSources(&updated, gpsFallback: { [self] friendId in
+            radar3GPSSource(for: friendId, now: now)
+        })
         if updated != radarDirectionSources {
             radarDirectionSources = updated
         }
