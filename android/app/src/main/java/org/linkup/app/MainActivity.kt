@@ -15,9 +15,11 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
@@ -210,6 +212,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 pendingOpenAnnouncements = false
                 openAnnouncementsFromNotification()
             }
+            svc.setActiveChatPeer(conversationNav.openPeerId())
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -278,9 +281,11 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
         }
         renderState()
+        bleService?.setActiveChatPeer(conversationNav.openPeerId())
     }
 
     override fun onPause() {
+        bleService?.setActiveChatPeer(null)
         compassTracker.stop()
         festivalMapView?.let {
             if (mapLifecycleResumed) {
@@ -892,6 +897,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         // Tab 2: Stages & Alerts
         renderStagesTab(svc)
+
 
         val pairUri = svc.ownPairQrUri()
         qrUriView.text = pairUri
@@ -1865,6 +1871,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         })
     }
 
+
     private fun openAnnouncementsFromNotification() {
         selectTab(2)
         setStagesMapMode(showMap = false)
@@ -2211,6 +2218,22 @@ class MainActivity : Activity(), LinkUpUiListener {
         showSheet(ReleaseWording.PAIR_SHEET_TITLE, pairingSheetView)
     }
 
+    private fun openBatteryOptimizationSettings() {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+            val direct = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            val appDetails = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null),
+            )
+            val chosen = if (direct.resolveActivity(packageManager) != null) direct else appDetails
+            runCatching { startActivity(chosen) }
+        } else {
+            logActionFeedback.text = "Battery optimization already unrestricted for LinkUp."
+            logActionFeedback.visibility = View.VISIBLE
+        }
+    }
+
     private fun showSheet(title: String, panel: View) {
         (panel.parent as? ViewGroup)?.removeView(panel)
         val scroll = ScrollView(this).apply {
@@ -2432,6 +2455,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         val currentScrollY = if (activeTab == ConversationNavController.TAB_CONVERSATIONS) mainScrollView.scrollY else 0
         conversationNav.openConversation(recipient, friendName, currentScrollY)
+        bleService?.setActiveChatPeer(recipient)
         activeTab = ConversationNavController.TAB_CONVERSATIONS
         lastRenderedConversationKey = null
         lastRenderedConversationMsgCount = -1
@@ -2454,6 +2478,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun closeConversationPage() {
         val closed = conversationNav.closeConversation()
         if (!closed.wasOpen) return
+        bleService?.setActiveChatPeer(null)
         lastRenderedConversationKey = null
         lastRenderedConversationMsgCount = -1
         activeTab = ConversationNavController.TAB_CONVERSATIONS
@@ -2835,6 +2860,60 @@ class MainActivity : Activity(), LinkUpUiListener {
                 )
             })
         }
+
+        // Offline Notifications & Background Battery Optimization (LOW-9)
+        panel.addView(sectionLabel("Notifications & Background"))
+        val notifRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        lateinit var hidePreviewBtn: Button
+        hidePreviewBtn = pillButton(
+            if (svc?.isHideNotificationPreview() == true) "Hide Previews: ON" else "Hide Previews: OFF",
+            primary = false,
+        ) {
+            val s = bleService ?: return@pillButton
+            val next = !s.isHideNotificationPreview()
+            s.setHideNotificationPreview(next)
+            hidePreviewBtn.text = if (next) "Hide Previews: ON" else "Hide Previews: OFF"
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        }
+        lateinit var muteNotifBtn: Button
+        muteNotifBtn = pillButton(
+            if (svc?.isNotificationsMuted() == true) "Mute Alerts: ON" else "Mute Alerts: OFF",
+            primary = false,
+        ) {
+            val s = bleService ?: return@pillButton
+            val next = !s.isNotificationsMuted()
+            s.setNotificationsMuted(next)
+            muteNotifBtn.text = if (next) "Mute Alerts: ON" else "Mute Alerts: OFF"
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        notifRow.addView(hidePreviewBtn)
+        notifRow.addView(muteNotifBtn)
+        panel.addView(notifRow)
+
+        panel.addView(pillButton("Disable Battery Optimization", primary = false) {
+            openBatteryOptimizationSettings()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(4) }
+        })
+        panel.addView(TextView(this).apply {
+            text = "Samsung/Android may sleep background apps; set LinkUp battery to Unrestricted so messages arrive when closed."
+            setTextColor(secondary)
+            textSize = 11f
+            setPadding(dp(4), 0, dp(4), dp(12))
+        })
 
         showSheet(ReleaseWording.SETTINGS_TITLE, panel)
     }
