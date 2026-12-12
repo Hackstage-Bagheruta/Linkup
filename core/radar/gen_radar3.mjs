@@ -29,11 +29,16 @@ import {
   cachedFix,
   radarPlot,
   gpsPrecision,
+  RADAR6,
+  smoothFixes,
+  pickRangeM,
+  plotR6,
 } from './radar.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..', '..');
 const OUT_PATH = path.join(__dirname, 'traces', 'radar3_vectors.json');
+const OUT6_PATH = path.join(__dirname, 'traces', 'radar6_vectors.json');
 const v13 = JSON.parse(fs.readFileSync(path.join(ROOT, 'fixtures', 'ble-v1.3.json'), 'utf8'));
 const K = v13.test_keys;
 
@@ -185,6 +190,22 @@ const sender = [
   return { id, input, expected: senderDecision(input) };
 });
 
+// RADAR-6 §Find (no wire change): lastReqAt age 0/2/3/4/6 s → 2 s floor only while <= 3 s.
+const find_cadence = [
+  { reqAge: 0, radarOpen: true },
+  { reqAge: 2, radarOpen: true },
+  { reqAge: 3, radarOpen: true },
+  { reqAge: 4, radarOpen: true },
+  { reqAge: 6, radarOpen: true },
+  { reqAge: 2, radarOpen: false },
+  { reqAge: 2, radarOpen: false, lastTxAt: 999 }, // 1 s since last TX -> rate under the 2 s floor
+  { reqAge: 2, radarOpen: false, lastTxAt: 998 }, // 2 s since last TX -> sends
+].map((o) => {
+  const input = { ...S, radarOpen: o.radarOpen, lastReqAt: 1000 - o.reqAge };
+  if ('lastTxAt' in o) input.lastTxAt = o.lastTxAt;
+  return { id: `find_req_age_${o.reqAge}${o.radarOpen ? '' : '_radar_closed'}`, input, expected: senderDecision(input) };
+});
+
 const stop = [
   {
     id: 'toggle_off',
@@ -283,6 +304,133 @@ const gps_precision = [
 ].map(([selfAcc, peerAcc, dist]) => ({ input: { selfAcc, peerAcc, dist }, expected: gpsPrecision(selfAcc, peerAcc, dist) }));
 
 // ---------------------------------------------------------------------------------------------
+// RADAR-6 r6 vectors (the P0 "friend is always a point" rule).
+
+const R_EARTH = 6371000;
+const toRad = (d) => (d * Math.PI) / 180;
+
+/** Point at `meters` from (lat, lon) on `bearingDeg` (great-circle destination). */
+function dest(lat, lon, meters, bearingDeg) {
+  const br = toRad(bearingDeg);
+  const p1 = toRad(lat);
+  const dl = meters / R_EARTH;
+  const p2 = Math.asin(Math.sin(p1) * Math.cos(dl) + Math.cos(p1) * Math.sin(dl) * Math.cos(br));
+  const l2 = toRad(lon) + Math.atan2(Math.sin(br) * Math.sin(dl) * Math.cos(p1), Math.cos(dl) - Math.sin(p1) * Math.sin(p2));
+  return { lat: (p2 * 180) / Math.PI, lon: ((((l2 * 180) / Math.PI + 540) % 360) - 180) };
+}
+
+const ownR6 = (o = {}) => ({ lat: STAGE.lat, lon: STAGE.lon, accuracyM: 5, age: 1, ...o });
+const peerR6 = (meters, bearingDeg, accuracyM, o = {}) => ({
+  ...dest(STAGE.lat, STAGE.lon, meters, bearingDeg),
+  accuracyM,
+  rxAt: 104,
+  ...o,
+});
+
+const smooth = [
+  ['single_fix', { now: 105, fixes: [{ ...peerR6(60, 45, 6.1) , at: 100 }] }],
+  ['weighted_two', { now: 105, fixes: [{ ...dest(STAGE.lat, STAGE.lon, 10, 0), accuracyM: 10, at: 100 }, { ...dest(STAGE.lat, STAGE.lon, 40, 0), accuracyM: 5, at: 102 }] }],
+  ['reset_moving', { now: 105, fixes: [{ ...dest(STAGE.lat, STAGE.lon, 5, 0), accuracyM: 10, at: 100 }, { ...dest(STAGE.lat, STAGE.lon, 205, 0), accuracyM: 10, at: 103 }] }],
+  ['keep_small_move', { now: 105, fixes: [{ ...dest(STAGE.lat, STAGE.lon, 100, 0), accuracyM: 10, at: 100 }, { ...dest(STAGE.lat, STAGE.lon, 115, 0), accuracyM: 10, at: 103 }] }],
+  ['drop_out_of_window', { now: 120, fixes: [{ ...dest(STAGE.lat, STAGE.lon, 50, 0), accuracyM: 5, at: 100 }, { ...dest(STAGE.lat, STAGE.lon, 60, 0), accuracyM: 10, at: 118 }] }],
+  ['unsorted_history', { now: 105, fixes: [{ ...dest(STAGE.lat, STAGE.lon, 30, 0), accuracyM: 20, at: 103 }, { ...dest(STAGE.lat, STAGE.lon, 10, 0), accuracyM: 5, at: 101 }] }],
+  ['invalid_accuracy', { now: 105, fixes: [{ ...dest(STAGE.lat, STAGE.lon, 10, 0), accuracyM: 0, at: 103 }] }],
+  ['empty', { now: 105, fixes: [] }],
+  ['newest_30s_old_within_ttl', { now: 130, fixes: [{ ...dest(STAGE.lat, STAGE.lon, 20, 0), accuracyM: 8, at: 100 }] }],
+  ['newest_46s_old_outside_ttl', { now: 146, fixes: [{ ...dest(STAGE.lat, STAGE.lon, 20, 0), accuracyM: 8, at: 100 }] }],
+  ['correlated_floor_five_10m', {
+    now: 105,
+    fixes: [100, 101, 102, 103, 104].map((at) => ({ ...dest(STAGE.lat, STAGE.lon, 10, 0), accuracyM: 10, at })),
+  }],
+].map(([id, input]) => ({ id, input, expected: smoothFixes(input.fixes, input.now) }));
+
+const range = [0, 5, 24.9, 25, 25.1, 40, 50, 50.1, 99, 100, 100.1, 240, 250, 250.1, 999, Number.NaN]
+  .map((d) => ({ input: d, expected: pickRangeM(d) }));
+
+const r6Cases = [
+  ['exact_60m', { now: 105, own: ownR6(), peer: peerR6(60, 45, 6.1), rangeM: 100 }],
+  ['exact_200m', { now: 105, own: ownR6({ accuracyM: 8 }), peer: peerR6(200, 135, 8), rangeM: 250 }],
+  ['approx_30m', { now: 105, own: ownR6({ accuracyM: 10 }), peer: peerR6(30, 90, 20), rangeM: 50 }],
+  ['close_10m', { now: 105, own: ownR6({ accuracyM: 10 }), peer: peerR6(10, 0, 10), rangeM: 25 }],
+  ['close_halo_dominant', { now: 105, own: ownR6({ accuracyM: 30 }), peer: peerR6(20, 180, 40), rangeM: 25 }],
+  ['approx_boundary_2u', { now: 105, own: ownR6({ accuracyM: 10 }), peer: peerR6(2 * Math.sqrt(200), 0, 10), rangeM: 100 }],
+  ['exact_just_over_2u', { now: 105, own: ownR6({ accuracyM: 10 }), peer: peerR6(2 * Math.sqrt(200) + 0.01, 0, 10), rangeM: 100 }],
+  ['no_peer_list', { now: 105, own: ownR6(), peer: null, rssiDistanceM: 12, rangeM: 25 }],
+  ['no_peer_no_rssi_list', { now: 105, own: ownR6(), peer: null, rangeM: 25 }],
+  ['own_stale_list', { now: 105, own: ownR6({ age: 11 }), peer: peerR6(60, 45, 6.1), rssiDistanceM: 12, rangeM: 100 }],
+  ['own_null_list', { now: 105, own: null, peer: peerR6(60, 45, 6.1), rssiDistanceM: null, rangeM: 100 }],
+  ['edge_clamp_25', { now: 105, own: ownR6(), peer: peerR6(60, 45, 6.1), rangeM: 25 }],
+  ['edge_clamp_50', { now: 105, own: ownR6(), peer: peerR6(60, 45, 6.1), rangeM: 50 }],
+  ['range_100_no_clamp', { now: 105, own: ownR6(), peer: peerR6(60, 45, 6.1), rangeM: 100 }],
+  ['edge_clamp_250', { now: 105, own: ownR6(), peer: peerR6(300, 45, 10), rangeM: 250 }],
+  ['no_range_no_clamp', { now: 105, own: ownR6(), peer: peerR6(200, 45, 8), rangeM: null }],
+  ['smoothing_tightens_halo', {
+    now: 105,
+    own: ownR6({ accuracyM: 10 }),
+    ownHistory: [
+      { ...STAGE, accuracyM: 10, at: 102 },
+      { ...STAGE, accuracyM: 10, at: 103 },
+    ],
+    peer: peerR6(30, 90, 10),
+    peerHistory: [
+      { ...dest(STAGE.lat, STAGE.lon, 30, 90), accuracyM: 10, at: 102 },
+      { ...dest(STAGE.lat, STAGE.lon, 30, 90), accuracyM: 10, at: 103 },
+    ],
+    rangeM: 50,
+  }],
+  ['smoothing_reset_moving', {
+    now: 105,
+    own: ownR6(),
+    peer: peerR6(200, 0, 10),
+    peerHistory: [
+      { ...dest(STAGE.lat, STAGE.lon, 5, 0), accuracyM: 10, at: 101 },
+      { ...dest(STAGE.lat, STAGE.lon, 6, 0), accuracyM: 10, at: 103 },
+    ],
+    rangeM: 250,
+  }],
+  ['history_out_of_window', {
+    now: 120,
+    own: ownR6({ age: 1 }),
+    ownHistory: [{ ...dest(STAGE.lat, STAGE.lon, 50, 0), accuracyM: 5, at: 100 }],
+    peer: peerR6(60, 45, 6.1),
+    rangeM: 100,
+  }],
+  ['bearing_north', { now: 105, own: ownR6(), peer: peerR6(50, 0, 5), rangeM: 100 }],
+  ['bearing_east', { now: 105, own: ownR6(), peer: peerR6(50, 90, 5), rangeM: 100 }],
+  ['bearing_south', { now: 105, own: ownR6(), peer: peerR6(50, 180, 5), rangeM: 100 }],
+  ['bearing_west', { now: 105, own: ownR6(), peer: peerR6(50, 270, 5), rangeM: 100 }],
+  ['net_style_peer', { now: 105, own: ownR6(), peer: peerR6(180, 30, 8, { rxAt: 104 }), rangeM: 250 }],
+  ['exact_small_halo', { now: 105, own: ownR6({ accuracyM: 5 }), peer: peerR6(200, 10, 5), rangeM: 250 }],
+  ['approx_12m', { now: 105, own: ownR6({ accuracyM: 5 }), peer: peerR6(12, 315, 5), rangeM: 25 }],
+  ['clamped_with_smoothing', {
+    now: 105,
+    own: ownR6({ accuracyM: 6 }),
+    peer: peerR6(90, 200, 12),
+    peerHistory: [{ ...dest(STAGE.lat, STAGE.lon, 88, 200), accuracyM: 12, at: 102 }],
+    rangeM: 50,
+  }],
+  ['far_with_range_25', { now: 105, own: ownR6(), peer: peerR6(400, 270, 20), rangeM: 25 }],
+  ['peer_30s_old_single_fix_point', { now: 130, own: ownR6({ age: 1 }), peer: peerR6(30, 45, 8, { rxAt: 100 }), rangeM: 50 }],
+  ['peer_46s_old_list', { now: 146, own: ownR6({ age: 1 }), peer: peerR6(30, 45, 8, { rxAt: 100 }), rssiDistanceM: 12, rangeM: 50 }],
+  ['net_peer_50s_peer_ttl_60_point', { now: 150, own: ownR6({ age: 1 }), peer: peerR6(60, 45, 8, { rxAt: 100 }), peerMaxAgeSec: 60, rangeM: 100 }],
+  ['correlated_accuracy_floor', {
+    now: 105,
+    own: ownR6({ accuracyM: 10 }),
+    ownHistory: [
+      { ...STAGE, accuracyM: 10, at: 100 },
+      { ...STAGE, accuracyM: 10, at: 101 },
+      { ...STAGE, accuracyM: 10, at: 102 },
+      { ...STAGE, accuracyM: 10, at: 103 },
+    ],
+    peer: peerR6(60, 45, 10),
+    peerHistory: [
+      { ...dest(STAGE.lat, STAGE.lon, 60, 45), accuracyM: 10, at: 102 },
+      { ...dest(STAGE.lat, STAGE.lon, 60, 45), accuracyM: 10, at: 103 },
+    ],
+    rangeM: 100,
+  }],
+];
+const r6plot = r6Cases.map(([id, input]) => ({ id, input, expected: plotR6(input) }));
 
 const doc = {
   spec: 'docs/spec/RADAR-3.md (SPEC v1.3.1 LOC flags)',
@@ -302,16 +450,77 @@ const doc = {
   gps_precision,
 };
 
-const text = JSON.stringify(doc, null, 2) + '\n';
-if (process.argv.includes('--check')) {
-  const cur = fs.existsSync(OUT_PATH) ? fs.readFileSync(OUT_PATH, 'utf8') : '';
-  if (cur !== text) {
-    console.error('radar3_vectors.json drift: run node core/radar/gen_radar3.mjs');
-    process.exit(1);
+const doc6 = {
+  spec: 'RADAR-6 r6 (human lead 2026-12-13): a GPS friend is always a POINT + halo; no-GPS friends go to the list',
+  generator: 'node core/radar/gen_radar3.mjs',
+  float_tolerance: 1e-6,
+  constants: RADAR6,
+  smooth,
+  range,
+  plot: r6plot,
+  find_cadence,
+};
+
+function emit(outPath, obj, label, round) {
+  const payload = round ? roundVectors(obj) : obj;
+  const text = JSON.stringify(payload, null, 2) + '\n';
+  if (process.argv.includes('--check')) {
+    const cur = fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf8') : '';
+    if (cur !== text) {
+      console.error(`${label} drift: run node core/radar/gen_radar3.mjs`);
+      process.exit(1);
+    }
+    console.log(`${label} OK`);
+    return;
   }
-  console.log('radar3_vectors.json OK');
-} else {
-  fs.mkdirSync(path.dirname(OUT_PATH), { recursive: true });
-  fs.writeFileSync(OUT_PATH, text);
-  console.log(`wrote ${path.relative(ROOT, OUT_PATH)}`);
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, text);
+  console.log(`wrote ${path.relative(ROOT, outPath)}`);
 }
+
+/** Platform trig (libm) differs in the last bits; round vector OUTPUTS so --check is stable across macOS/Linux. */
+function roundNum(value, dp = 6) {
+  return Number.isFinite(value) && !Number.isInteger(value) ? Number(value.toFixed(dp)) : value;
+}
+
+function roundPlotExp(exp) {
+  if (!exp || exp.kind !== 'point') return exp;
+  return {
+    ...exp,
+    bearingDeg: roundNum(exp.bearingDeg),
+    distanceM: roundNum(exp.distanceM),
+    trueDistanceM: roundNum(exp.trueDistanceM),
+    haloM: roundNum(exp.haloM),
+    own: exp.own && {
+      ...exp.own,
+      lat: roundNum(exp.own.lat),
+      lon: roundNum(exp.own.lon),
+      accuracyM: roundNum(exp.own.accuracyM),
+    },
+    peer: exp.peer && {
+      ...exp.peer,
+      lat: roundNum(exp.peer.lat),
+      lon: roundNum(exp.peer.lon),
+      accuracyM: roundNum(exp.peer.accuracyM),
+    },
+  };
+}
+
+function roundVectors(obj) {
+  return {
+    ...obj,
+    smooth: obj.smooth.map((c) => (c.expected == null ? c : {
+      ...c,
+      expected: {
+        ...c.expected,
+        lat: roundNum(c.expected.lat),
+        lon: roundNum(c.expected.lon),
+        accuracyM: roundNum(c.expected.accuracyM),
+      },
+    })),
+    plot: obj.plot.map((c) => ({ ...c, expected: roundPlotExp(c.expected) })),
+  };
+}
+
+emit(OUT_PATH, doc, 'radar3_vectors.json', false);
+emit(OUT6_PATH, doc6, 'radar6_vectors.json', true);
