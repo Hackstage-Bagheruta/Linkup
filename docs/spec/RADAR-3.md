@@ -70,8 +70,8 @@ Receiver plaintext checks, applied after AEAD succeeds:
 Vectors: `plaintext`, `plaintext_errors`, `aead` (4 frames A↔B with the v1.3 test keys), and `aead_drop` (AEAD-valid
 but bit 3 set).
 
-Quantization (same as LOW-1 iOS):
-- `e7 = round_half_away(deg × 1e7)`, then `round_half_away(e7 / 100) × 100` (≈ 1.1 m);
+Quantization (same as LOW-1 iOS `FriendDirectionMath.quantizeCoordE7`):
+- one rounding: `round_half_away((deg × 1e7) / 100) × 100` in IEEE-754 doubles (≈ 1.1 m);
 - `accuracy_dm = clamp(round_half_away(m × 10), 1, 65535)`, or `0` if unknown.
 
 Vectors: `quantize`.
@@ -84,8 +84,10 @@ Vectors: `quantize`.
   friends, encrypted, and only while a radar is open."
   - Buttons: [Share] / [Not now]. "Not now" is remembered. The prompt is not shown again; the Settings toggle stays.
 - ON → OFF:
-  - send one `FLAG_STOP` to each friend who got coordinates from us in the last 30 s and is still reachable
-    (BLE in range, or NET online). See `stop` vectors: `stopTargets`.
+  - BLE: one `FLAG_STOP` to each in-range friend who got coordinates from us in the last 30 s
+    (`stop` vectors: `stopTargets`).
+  - NET: one `FLAG_STOP` PUT (ignoring the 15 s PUT rate) to each friend whose mailbox got our coordinates in the
+    last 120 s = server TTL (`netloc` `stop` vectors: `netStopTargets`), so the blob is overwritten at once.
   - Everyone else forgets us by TTL anyway.
 - Unpairing a friend: send `FLAG_STOP` to them if reachable, and erase their cache entry.
 - GPS is foreground-only: iOS `whenInUse`, Android `ACCESS_FINE_LOCATION` while the radar is visible. RADAR-3 adds
@@ -133,7 +135,7 @@ background.
 Reference: `radarPlot`; vectors: `plot` (includes NET cases). It matches iOS `RadarDirectionMath.evaluate` on main.
 
 Precedence: **UWB** (RADAR-2) > **BLE GPS** (peer fix ≤ 30 s and own fix ≤ 10 s) > **NET GPS** (§NET, `created_at`
-age ≤ 60 s, own fix ≤ 10 s) > **RSSI ring**.
+age ≤ 60 s and local receive age ≤ 60 s, own fix ≤ 10 s) > **RSSI ring**.
 
 - GPS gives a real arrow only if `2 × own_acc < distance` **and** `2 × peer_acc < distance`. Otherwise it is
   a ring at the GPS distance with "?" (RADAR-1b slot).
@@ -206,7 +208,7 @@ mailbox     = lowercase_hex( HMAC-SHA256(mailbox_key, "mbox" || u32_be(epoch))[0
 
 Vectors: `mailboxes` (A→B, B→A, across an epoch boundary) and `reader_epochs`.
 
-### NET.2 HTTP contract (reference server: ania-opencode, local)
+### NET.2 HTTP contract (reference server: cleo-opencode, in the HEAT-1 server, local only, #4188)
 
 ```
 PUT /loc/{mailbox}          body: {"v":1,"mid":"<16 hex>","ts":<u32>,"n":"<b64url 12 B>","c":"<b64url 32 B>"}
@@ -265,16 +267,18 @@ Per friend per tick. Reference: `netDecision`; vectors: `decision`.
    - sharing OFF or no fix, but my radar is open → `FLAG_REQ | FLAG_NOFIX`.
 4. **GET** the friend's mailbox:
    - radar open → at most once per **15 s**;
-   - radar closed, sharing ON, app in the foreground → at most once per **60 s**, only to notice a `FLAG_REQ`.
-   - The task said "GET only while the radar is open". But a friend's request through the mailbox can only be
-     seen by reading, so this low-rate foreground poll is the minimum. **Decision for alex-claude: keep it, or
-     drop it (then NET answers only when both radars are open).**
-   - Radar closed and sharing OFF → no NET traffic at all.
-5. Receive (`applyNet`; vectors: `receiver`):
+   - radar closed, sharing ON → at most once per **60 s**, only to notice a `FLAG_REQ` (decided #4193: keep).
+   - Radar closed and sharing OFF → no NET traffic.
+5. **App in the background → no NET traffic at all**, even inside a request window
+   (`appForeground = false` → `reason: background`, #4193).
+6. A reader keeps `last_net_mid` per friend in RAM and skips a GET body whose `mid` is unchanged **before**
+   `openNetBody`, so 15 s polling of a 120 s blob does not hit the seq replay check or inflate `loc_drop`.
+7. Receive (`applyNet`; vectors: `receiver`):
    - `FLAG_STOP` erases;
    - `FLAG_REQ` → answer window 60 s;
-   - a position → `netFix = {lat, lon, accuracy_m, created_at}`, RAM only. It is shown while
-     `now − created_at ≤ 60` (§6 precedence, label "via internet · N s").
+   - a position → `netFix = {lat, lon, accuracy_m, created_at, rx_at}`, RAM only. It is shown while **both**
+     `now − created_at ≤ 60` and `now − rx_at ≤ 60`, so a sender clock up to +300 s ahead cannot keep a fix on
+     screen longer than 60 s (`plot` vectors `net_fix_future_skew_*`); §6 precedence, label "via internet · N s".
 
 ### NET.5 What NET-LOC does not do
 

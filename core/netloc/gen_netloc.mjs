@@ -22,6 +22,7 @@ import {
   isMailboxPath,
   openNetBody,
   netDecision,
+  netStopTargets,
   applyNet,
 } from './netloc.mjs';
 
@@ -106,11 +107,13 @@ const paths = ['/loc/' + mailboxes[0].mailbox, '/loc/' + mailboxes[0].mailbox.to
 
 // ---------------------------------------------------------------------------------------------
 
-const S = { now: 1000, netEnabled: true, online: true, friendHasKey: true, friendInBle: false, sharingEnabled: true, radarOpen: true, netReqUntil: null, ownFix: { age: 3, accuracyM: 6 }, lastPutAt: null, lastGetAt: null };
+const S = { now: 1000, netEnabled: true, online: true, appForeground: true, friendHasKey: true, friendInBle: false, sharingEnabled: true, radarOpen: true, netReqUntil: null, ownFix: { age: 3, accuracyM: 6 }, lastPutAt: null, lastGetAt: null };
 const decision = [
   ['radar_open_put_coords_req_and_get', {}],
   ['build_switch_off', { netEnabled: false }],
   ['offline', { online: false }],
+  ['background_no_net_traffic', { appForeground: false }],
+  ['background_even_with_req', { appForeground: false, radarOpen: false, netReqUntil: 1030 }],
   ['legacy_friend_no_key', { friendHasKey: false }],
   ['friend_in_ble_range_uses_ble_only', { friendInBle: true }],
   ['put_rate_14s', { lastPutAt: 986, lastGetAt: 986 }],
@@ -125,6 +128,21 @@ const decision = [
   const input = { ...S, ...o };
   return { id, input, expected: netDecision(input) };
 });
+
+const stop = [
+  {
+    id: 'toggle_off_net',
+    input: {
+      now: 2000,
+      friends: [
+        { id: 'b2b2b2b2b2b2b2b2', hasKey: true, lastCoordsPutAt: 1880 },
+        { id: 'c3c3c3c3c3c3c3c3', hasKey: true, lastCoordsPutAt: 1879 },
+        { id: 'd4d4d4d4d4d4d4d4', hasKey: true, lastCoordsPutAt: null },
+        { id: 'e5e5e5e5e5e5e5e5', hasKey: false, lastCoordsPutAt: 1990 },
+      ],
+    },
+  },
+].map((c) => ({ ...c, expected: netStopTargets(c.input) }));
 
 function netTimeline(id, steps) {
   let st = null;
@@ -158,6 +176,7 @@ const doc = {
   open,
   paths,
   decision,
+  stop,
   receiver,
 };
 

@@ -457,6 +457,7 @@
         "now": 1000,
         "netEnabled": true,
         "online": true,
+        "appForeground": true,
         "friendHasKey": true,
         "friendInBle": false,
         "sharingEnabled": true,
@@ -484,6 +485,7 @@
         "now": 1000,
         "netEnabled": false,
         "online": true,
+        "appForeground": true,
         "friendHasKey": true,
         "friendInBle": false,
         "sharingEnabled": true,
@@ -508,6 +510,7 @@
         "now": 1000,
         "netEnabled": true,
         "online": false,
+        "appForeground": true,
         "friendHasKey": true,
         "friendInBle": false,
         "sharingEnabled": true,
@@ -527,11 +530,62 @@
       }
     },
     {
+      "id": "background_no_net_traffic",
+      "input": {
+        "now": 1000,
+        "netEnabled": true,
+        "online": true,
+        "appForeground": false,
+        "friendHasKey": true,
+        "friendInBle": false,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "netReqUntil": null,
+        "ownFix": {
+          "age": 3,
+          "accuracyM": 6
+        },
+        "lastPutAt": null,
+        "lastGetAt": null
+      },
+      "expected": {
+        "put": null,
+        "get": false,
+        "reason": "background"
+      }
+    },
+    {
+      "id": "background_even_with_req",
+      "input": {
+        "now": 1000,
+        "netEnabled": true,
+        "online": true,
+        "appForeground": false,
+        "friendHasKey": true,
+        "friendInBle": false,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "netReqUntil": 1030,
+        "ownFix": {
+          "age": 3,
+          "accuracyM": 6
+        },
+        "lastPutAt": null,
+        "lastGetAt": null
+      },
+      "expected": {
+        "put": null,
+        "get": false,
+        "reason": "background"
+      }
+    },
+    {
       "id": "legacy_friend_no_key",
       "input": {
         "now": 1000,
         "netEnabled": true,
         "online": true,
+        "appForeground": true,
         "friendHasKey": false,
         "friendInBle": false,
         "sharingEnabled": true,
@@ -556,6 +610,7 @@
         "now": 1000,
         "netEnabled": true,
         "online": true,
+        "appForeground": true,
         "friendHasKey": true,
         "friendInBle": true,
         "sharingEnabled": true,
@@ -580,6 +635,7 @@
         "now": 1000,
         "netEnabled": true,
         "online": true,
+        "appForeground": true,
         "friendHasKey": true,
         "friendInBle": false,
         "sharingEnabled": true,
@@ -604,6 +660,7 @@
         "now": 1000,
         "netEnabled": true,
         "online": true,
+        "appForeground": true,
         "friendHasKey": true,
         "friendInBle": false,
         "sharingEnabled": true,
@@ -631,6 +688,7 @@
         "now": 1000,
         "netEnabled": true,
         "online": true,
+        "appForeground": true,
         "friendHasKey": true,
         "friendInBle": false,
         "sharingEnabled": false,
@@ -658,6 +716,7 @@
         "now": 1000,
         "netEnabled": true,
         "online": true,
+        "appForeground": true,
         "friendHasKey": true,
         "friendInBle": false,
         "sharingEnabled": true,
@@ -685,6 +744,7 @@
         "now": 1000,
         "netEnabled": true,
         "online": true,
+        "appForeground": true,
         "friendHasKey": true,
         "friendInBle": false,
         "sharingEnabled": true,
@@ -709,6 +769,7 @@
         "now": 1000,
         "netEnabled": true,
         "online": true,
+        "appForeground": true,
         "friendHasKey": true,
         "friendInBle": false,
         "sharingEnabled": true,
@@ -733,6 +794,7 @@
         "now": 1000,
         "netEnabled": true,
         "online": true,
+        "appForeground": true,
         "friendHasKey": true,
         "friendInBle": false,
         "sharingEnabled": false,
@@ -757,6 +819,7 @@
         "now": 1000,
         "netEnabled": true,
         "online": true,
+        "appForeground": true,
         "friendHasKey": true,
         "friendInBle": false,
         "sharingEnabled": true,
@@ -771,6 +834,39 @@
         "get": false,
         "reason": "not_due"
       }
+    }
+  ],
+  "stop": [
+    {
+      "id": "toggle_off_net",
+      "input": {
+        "now": 2000,
+        "friends": [
+          {
+            "id": "b2b2b2b2b2b2b2b2",
+            "hasKey": true,
+            "lastCoordsPutAt": 1880
+          },
+          {
+            "id": "c3c3c3c3c3c3c3c3",
+            "hasKey": true,
+            "lastCoordsPutAt": 1879
+          },
+          {
+            "id": "d4d4d4d4d4d4d4d4",
+            "hasKey": true,
+            "lastCoordsPutAt": null
+          },
+          {
+            "id": "e5e5e5e5e5e5e5e5",
+            "hasKey": false,
+            "lastCoordsPutAt": 1990
+          }
+        ]
+      },
+      "expected": [
+        "b2b2b2b2b2b2b2b2"
+      ]
     }
   ],
   "receiver": [
@@ -792,7 +888,8 @@
               "lat": 43.967,
               "lon": 28.645,
               "accuracyM": 8,
-              "createdAt": 195
+              "createdAt": 195,
+              "rxAt": 200
             },
             "answer_req": true
           }
@@ -804,7 +901,8 @@
               "lat": 43.967,
               "lon": 28.645,
               "accuracyM": 8,
-              "createdAt": 195
+              "createdAt": 195,
+              "rxAt": 200
             },
             "answer_req": true
           }
@@ -816,7 +914,8 @@
               "lat": 43.967,
               "lon": 28.645,
               "accuracyM": 8,
-              "createdAt": 195
+              "createdAt": 195,
+              "rxAt": 200
             },
             "answer_req": false
           }

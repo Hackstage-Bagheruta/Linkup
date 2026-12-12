@@ -1113,6 +1113,63 @@
       }
     },
     {
+      "id": "net_fix_future_skew_local_rx_61s",
+      "input": {
+        "now": 162,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "entry": null,
+        "netFix": {
+          "lat": 43.967,
+          "lon": 28.645,
+          "accuracyM": 8,
+          "createdAt": 340,
+          "rxAt": 101
+        },
+        "rssiDistanceM": null
+      },
+      "expected": {
+        "kind": "ring",
+        "source": "rssi",
+        "distance": 0
+      }
+    },
+    {
+      "id": "net_fix_future_skew_local_rx_60s",
+      "input": {
+        "now": 161,
+        "headingDeg": 0,
+        "ownFix": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "entry": null,
+        "netFix": {
+          "lat": 43.967,
+          "lon": 28.645,
+          "accuracyM": 8,
+          "createdAt": 340,
+          "rxAt": 101
+        },
+        "rssiDistanceM": null
+      },
+      "expected": {
+        "kind": "bearing",
+        "source": "net",
+        "absolute": 50.66893680813873,
+        "relative": 50.66893680813873,
+        "distance": 201.76072038163807,
+        "ageSec": 0
+      }
+    },
+    {
       "id": "net_fix_needs_own_fix",
       "input": {
         "now": 105,

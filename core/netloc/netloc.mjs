@@ -116,6 +116,7 @@ export function sealNet({ key, mailboxKey, msgIdHex, createdAt, srcIdHex, dstIdH
  * @param {number} s.now
  * @param {boolean} s.netEnabled        build/server switch (false until the human lead picks a host)
  * @param {boolean} s.online
+ * @param {boolean} s.appForeground     NET traffic only while the app is in the foreground (#4193)
  * @param {boolean} s.friendHasKey
  * @param {boolean} s.friendInBle       friend in the 60 s BLE window → BLE only, no NET for this friend
  * @param {boolean} s.sharingEnabled
@@ -130,6 +131,7 @@ export function netDecision(s) {
   const none = (reason) => ({ put: null, get: false, reason });
   if (!s.netEnabled) return none('net_disabled');
   if (!s.online) return none('offline');
+  if (!s.appForeground) return none('background');
   if (!s.friendHasKey) return none('no_key');
   if (s.friendInBle) return none('ble_in_range');
   const requested = s.netReqUntil != null && s.now < s.netReqUntil;
@@ -149,13 +151,23 @@ export function netDecision(s) {
   return { put, get, reason };
 }
 
+/**
+ * On sharing toggle ON → OFF: friends whose mailbox may still hold our coordinates (PUT with coordinates
+ * within the server TTL, 120 s) get one NET FLAG_STOP, which overwrites the blob at once.
+ */
+export function netStopTargets({ now, friends }) {
+  return friends
+    .filter((f) => f.hasKey && f.lastCoordsPutAt != null && now - f.lastCoordsPutAt <= NETLOC.serverTtlSec)
+    .map((f) => f.id);
+}
+
 /** Receiver side of a NET plaintext: returns {netFix, netReqUntil} for this friend (RAM only). */
 export function applyNet(prev, p, createdAt, now) {
   const out = { netFix: prev?.netFix ?? null, netReqUntil: prev?.netReqUntil ?? null };
   if (p.flags === RADAR3.flagStop) return { netFix: null, netReqUntil: null };
   if ((p.flags & RADAR3.flagReq) !== 0) out.netReqUntil = now + NETLOC.reqWindowSec;
   if ((p.flags & RADAR3.flagNoFix) === 0) {
-    out.netFix = { lat: p.latE7 / 1e7, lon: p.lonE7 / 1e7, accuracyM: p.accuracyDm / 10, createdAt };
+    out.netFix = { lat: p.latE7 / 1e7, lon: p.lonE7 / 1e7, accuracyM: p.accuracyDm / 10, createdAt, rxAt: now };
   }
   return out;
 }

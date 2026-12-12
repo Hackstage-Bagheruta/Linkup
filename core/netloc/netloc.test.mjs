@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { x25519Shared, deriveLocKey, encodePlaintext } from '../radar/radar.mjs';
-import { deriveMailboxKey, epochOf, mailboxId, readerEpochs, sealNet, validateBody, isMailboxPath, openNetBody, netDecision, applyNet } from './netloc.mjs';
+import { deriveMailboxKey, epochOf, mailboxId, readerEpochs, sealNet, validateBody, isMailboxPath, openNetBody, netDecision, netStopTargets, applyNet } from './netloc.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const V = JSON.parse(fs.readFileSync(path.join(__dirname, 'traces', 'netloc_vectors.json'), 'utf8'));
@@ -51,6 +51,10 @@ test('reader open / reject', () => {
 
 test('client decisions', () => {
   for (const c of V.decision) assert.deepEqual(netDecision(c.input), c.expected, c.id);
+});
+
+test('NET stop targets', () => {
+  for (const c of V.stop) assert.deepEqual(netStopTargets(c.input), c.expected, c.id);
 });
 
 test('receiver timeline', () => {

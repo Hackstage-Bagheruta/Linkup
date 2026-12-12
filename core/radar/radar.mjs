@@ -35,11 +35,13 @@ export function roundHalfAway(x) {
   return Math.sign(x) * Math.floor(Math.abs(x) + 0.5);
 }
 
-/** Degrees → `1e-7` deg, quantized to the nearest 100 (≈ 1.1 m), SPEC §5.3. */
+/**
+ * Degrees → `1e-7` deg, quantized to the nearest 100 (≈ 1.1 m), SPEC §5.3.
+ * One rounding, exactly `round_half_away((deg * 1e7) / 100) * 100` in IEEE-754 doubles (same as LOW-1 iOS).
+ */
 export function quantizeE7(deg) {
   if (!Number.isFinite(deg)) throw new RangeError('coordinate not finite');
-  const e7 = roundHalfAway(deg * 1e7);
-  const q = roundHalfAway(e7 / 100) * 100;
+  const q = roundHalfAway((deg * 1e7) / 100) * 100;
   return q === 0 ? 0 : q; // no -0
 }
 
@@ -288,7 +290,7 @@ export function isGpsReliable(selfAcc, peerAcc, dist) {
 /**
  * Chooses the radar direction source for one friend:
  * fresh UWB > BLE GPS (both fixes fresh) > NET GPS (NET-LOC §NET, created_at age ≤ 60 s) > RSSI ring.
- * `netFix` = {lat, lon, accuracyM, createdAt} from the friend's mailbox, or null.
+ * `netFix` = {lat, lon, accuracyM, createdAt, rxAt} from the friend's mailbox, or null.
  * @returns {{kind:'bearing', source:'uwb'|'gps'|'net', absolute:number, relative:number, distance:number, ageSec?:number}
  *          |{kind:'ring', source:'gps'|'net'|'rssi', distance:number, ageSec?:number}}
  */
@@ -309,8 +311,11 @@ export function radarPlot({ now, headingDeg, uwb, ownFix, entry, netFix = null, 
   const peer = cachedFix(entry, now);
   if (peer && ownOk) return gpsPlot(peer, 'gps', {});
   if (netFix && ownOk) {
+    // Shown while BOTH the sender's created_at and our local receive time are at most 60 s old, so a
+    // sender clock up to +300 s ahead cannot keep a fix on screen longer than 60 s.
     const ageSec = Math.max(0, now - netFix.createdAt);
-    if (ageSec <= RADAR3.netFixMaxAgeSec) return gpsPlot(netFix, 'net', { ageSec });
+    const rxAge = netFix.rxAt == null ? 0 : now - netFix.rxAt;
+    if (ageSec <= RADAR3.netFixMaxAgeSec && rxAge <= RADAR3.netFixMaxAgeSec) return gpsPlot(netFix, 'net', { ageSec });
   }
   const d = Number.isFinite(rssiDistanceM) ? Math.max(0, rssiDistanceM) : 0;
   return { kind: 'ring', source: 'rssi', distance: d };

@@ -239,6 +239,8 @@ const plot = [
   ['net_fix_age_60_shown', { now: 140, headingDeg: 0, ownFix: own(), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 80 }, rssiDistanceM: null }],
   ['net_fix_age_61_dropped', { now: 141, headingDeg: 0, ownFix: own(), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 80 }, rssiDistanceM: null }],
   ['net_fix_unreliable_ring', { now: 105, headingDeg: 0, ownFix: own({ accuracyM: 120 }), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 100 }, rssiDistanceM: null }],
+  ['net_fix_future_skew_local_rx_61s', { now: 162, headingDeg: 0, ownFix: own(), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 340, rxAt: 101 }, rssiDistanceM: null }],
+  ['net_fix_future_skew_local_rx_60s', { now: 161, headingDeg: 0, ownFix: own(), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 340, rxAt: 101 }, rssiDistanceM: null }],
   ['net_fix_needs_own_fix', { now: 105, headingDeg: 0, ownFix: own({ age: 12 }), entry: null, netFix: { lat: 43.9670, lon: 28.6450, accuracyM: 8, createdAt: 100 }, rssiDistanceM: null }],
 ].map(([id, input]) => ({ id, input, expected: radarPlot(input) }));
 
