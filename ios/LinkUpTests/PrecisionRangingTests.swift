@@ -10,11 +10,13 @@ final class PrecisionRangingTests: XCTestCase {
         let adapter = MockNative()
         let exchange = MockExchange()
         let disabled = PrecisionRanging(native: adapter, exchange: exchange)
+        disabled.setConsent(true, for: friend)
         await disabled.start(friendID: friend)
         XCTAssertEqual(disabled.state, .bluetooth)
 
         adapter.isAvailable = false
         let unavailable = PrecisionRanging(native: adapter, exchange: exchange, enabled: true)
+        unavailable.setConsent(true, for: friend)
         await unavailable.start(friendID: friend)
         XCTAssertEqual(unavailable.state, .bluetooth)
         XCTAssertEqual(adapter.prepareCount, 0)
@@ -24,6 +26,7 @@ final class PrecisionRangingTests: XCTestCase {
     func testMissingOrFailedAuthenticatedExchangeDoesNotStartNativeSession() async {
         let adapter = MockNative()
         let missing = PrecisionRanging(native: adapter, enabled: true)
+        missing.setConsent(true, for: friend)
         await missing.start(friendID: friend)
         XCTAssertEqual(missing.state, .bluetooth)
         XCTAssertEqual(adapter.prepareCount, 0)
@@ -31,6 +34,7 @@ final class PrecisionRangingTests: XCTestCase {
         let exchange = MockExchange()
         exchange.shouldThrow = true
         let ranging = PrecisionRanging(native: adapter, exchange: exchange, enabled: true)
+        ranging.setConsent(true, for: friend)
         await ranging.start(friendID: friend)
         XCTAssertEqual(exchange.selectedFriend, friend)
         XCTAssertEqual(exchange.mode, "apple-ni-peer")
@@ -42,12 +46,14 @@ final class PrecisionRangingTests: XCTestCase {
     func testDenialAndSessionLossClearEstimateAndIgnoreDelayedEvents() async {
         let adapter = MockNative()
         let ranging = PrecisionRanging(native: adapter, exchange: MockExchange(), enabled: true)
+        ranging.setConsent(true, for: friend)
         await ranging.start(friendID: friend)
         let first = adapter.events
         first?(.denied)
         XCTAssertEqual(ranging.state, .denied)
         XCTAssertNil(ranging.estimate(for: friend))
 
+        ranging.setConsent(true, for: friend)
         await ranging.start(friendID: friend)
         let active = adapter.events
         let fix = PrecisionObservation(meters: 3, direction: nil)
@@ -64,6 +70,7 @@ final class PrecisionRangingTests: XCTestCase {
         let adapter = MockNative()
         var now = 15.0
         let ranging = PrecisionRanging(native: adapter, exchange: MockExchange(), enabled: true, clock: { now })
+        ranging.setConsent(true, for: friend)
         await ranging.start(friendID: friend)
         XCTAssertEqual(adapter.startedWith, Data([3]))
         XCTAssertNil(ranging.estimate(for: friend))
@@ -82,6 +89,49 @@ final class PrecisionRangingTests: XCTestCase {
         adapter.events?(.observation(PrecisionObservation(meters: .infinity, direction: nil)))
         XCTAssertNil(ranging.estimate(for: friend))
     }
+    @MainActor
+    func testReplyMustMatchIdentityModeConsentAndFreshNonce() async {
+        let adapter = MockNative()
+        let exchange = MockExchange()
+        let ranging = PrecisionRanging(native: adapter, exchange: exchange, enabled: true)
+        ranging.setConsent(true, for: friend)
+
+        exchange.repliedFriend = Data([9])
+        await ranging.start(friendID: friend)
+        XCTAssertNil(adapter.startedWith)
+        exchange.repliedFriend = nil
+        exchange.repliedMode = "android-jetpack"
+        await ranging.start(friendID: friend)
+        XCTAssertNil(adapter.startedWith)
+        exchange.repliedMode = nil
+        exchange.peerConsented = false
+        await ranging.start(friendID: friend)
+        XCTAssertNil(adapter.startedWith)
+        exchange.peerConsented = true
+        exchange.repliedNonce = exchange.lastNonce
+        await ranging.start(friendID: friend)
+        XCTAssertNotEqual(exchange.lastNonce, exchange.repliedNonce)
+        XCTAssertEqual(ranging.state, .bluetooth)
+        XCTAssertNil(adapter.startedWith)
+    }
+
+    @MainActor
+    func testPerFriendConsentAndWithdrawalDuringExchange() async {
+        let adapter = MockNative()
+        let exchange = MockExchange()
+        let ranging = PrecisionRanging(native: adapter, exchange: exchange, enabled: true)
+        ranging.setConsent(true, for: friend)
+        await ranging.start(friendID: Data([9]))
+        XCTAssertEqual(adapter.prepareCount, 0)
+        exchange.beforeReply = { ranging.setConsent(false, for: self.friend) }
+        await ranging.start(friendID: friend)
+        XCTAssertEqual(ranging.state, .bluetooth)
+        XCTAssertNil(adapter.startedWith)
+        exchange.beforeReply = nil
+        await ranging.start(friendID: friend)
+        XCTAssertEqual(adapter.prepareCount, 1)
+    }
+
 }
 
 @MainActor
@@ -109,10 +159,22 @@ private final class MockExchange: AuthenticatedRangingExchange {
     var selectedFriend: Data?
     var mode: String?
 
-    func exchangeToken(for friendID: Data, mode: String, localToken: Data) async throws -> Data {
-        selectedFriend = friendID
-        self.mode = mode
+    var lastNonce: UUID?
+    var repliedNonce: UUID?
+    var repliedFriend: Data?
+    var repliedMode: String?
+    var peerConsented = true
+    var beforeReply: (() -> Void)?
+
+    func exchangeToken(_ request: RangingExchangeRequest) async throws -> AuthenticatedRangingReply {
+        selectedFriend = request.friendID
+        mode = request.mode
+        lastNonce = request.nonce
         if shouldThrow { throw ExchangeError.unavailable }
-        return Data([3])
+        beforeReply?()
+        return AuthenticatedRangingReply(
+            friendID: repliedFriend ?? request.friendID, mode: repliedMode ?? request.mode,
+            nonce: repliedNonce ?? request.nonce, peerToken: Data([3]), peerConsented: peerConsented
+        )
     }
 }

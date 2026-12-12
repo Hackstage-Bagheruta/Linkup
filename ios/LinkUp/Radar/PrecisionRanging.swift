@@ -20,12 +20,27 @@ protocol NativePeerRanging: AnyObject {
     func stop()
 }
 
-/// An implementation must bind both one-use tokens and explicit session consent
-/// to the selected paired identity, mode, and a fresh authenticated exchange.
+struct RangingExchangeRequest {
+    let friendID: Data
+    let mode: String
+    let nonce: UUID
+    let localToken: Data
+}
+
+struct AuthenticatedRangingReply {
+    let friendID: Data
+    let mode: String
+    let nonce: UUID
+    let peerToken: Data
+    let peerConsented: Bool
+}
+
+/// Return only after verifying the remote paired identity and authenticated
+/// transcript covering the full request, response token and session consent.
 @MainActor
 protocol AuthenticatedRangingExchange {
     var isAvailable: Bool { get }
-    func exchangeToken(for friendID: Data, mode: String, localToken: Data) async throws -> Data
+    func exchangeToken(_ request: RangingExchangeRequest) async throws -> AuthenticatedRangingReply
 }
 
 @MainActor
@@ -45,6 +60,7 @@ final class PrecisionRanging {
     private var expiry: Task<Void, Never>?
     private var fix: (PrecisionObservation, TimeInterval)?
     private var selectedFriend: Data?
+    private var consentedFriends: Set<Data> = []
     private(set) var state: State = .bluetooth
     var onChange: (() -> Void)?
 
@@ -62,26 +78,48 @@ final class PrecisionRanging {
         return observation
     }
 
+    /// Record explicit local consent for this friend. Consent is held only in memory.
+    func setConsent(_ granted: Bool, for friendID: Data) {
+        if granted {
+            consentedFriends.insert(friendID)
+        } else {
+            consentedFriends.remove(friendID)
+            if selectedFriend == friendID { stop() }
+        }
+    }
+
     /// Call from a deliberate foreground Radar action for a paired friend.
     func start(friendID: Data) async {
         stop()
-        guard enabled, native.isAvailable, let exchange, exchange.isAvailable,
+        guard enabled, consentedFriends.contains(friendID), native.isAvailable, let exchange, exchange.isAvailable,
               !Task.isCancelled else { return }
         let current = generation
         selectedFriend = friendID
         setState(.negotiating)
+        guard generation == current else { return }
         do {
             let localToken = try native.prepare { [weak self] event in
                 guard let self, self.generation == current else { return }
                 self.handle(event)
             }
-            let peerToken = try await exchange.exchangeToken(
-                for: friendID, mode: Self.mode, localToken: localToken
+            guard generation == current else { return }
+            let request = RangingExchangeRequest(
+                friendID: friendID, mode: Self.mode, nonce: UUID(), localToken: localToken
             )
+            let requestedAt = clock()
+            let reply = try await exchange.exchangeToken(request)
             guard generation == current else { return }
             try Task.checkCancellation()
+            guard consentedFriends.contains(friendID), reply.friendID == request.friendID,
+                  reply.mode == request.mode, reply.nonce == request.nonce,
+                  reply.peerConsented, !reply.peerToken.isEmpty,
+                  clock() - requestedAt < 15 else {
+                stop()
+                return
+            }
             setState(.waiting)
-            try native.run(peerToken: peerToken)
+            guard generation == current else { return }
+            try native.run(peerToken: reply.peerToken)
         } catch {
             if generation == current { stop() }
         }
@@ -105,6 +143,7 @@ final class PrecisionRanging {
     private func handle(_ event: PrecisionRangingEvent) {
         switch event {
         case .denied:
+            if let selectedFriend { consentedFriends.remove(selectedFriend) }
             finish(in: .denied)
         case .lost:
             stop()
