@@ -174,10 +174,18 @@ struct MessagesView: View {
             }
 
             if let last = lastMessage {
-                Text(last.text)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    if let state = appState.deliveryState(of: last) {
+                        Image(systemName: state.symbolName)
+                            .font(.caption)
+                            .foregroundStyle(FriendChatView.statusColor(state))
+                            .accessibilityLabel(state.title)
+                    }
+                    Text(last.text)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             } else {
                 Text("ID: \(Data(friend.id.prefix(4)).hexString) · Tap to chat")
                     .font(.caption.monospaced())
@@ -279,22 +287,10 @@ private struct FriendChatView: View {
                     .foregroundStyle(message.isOutgoing ? Color.white : Color.primary)
 
                 if message.isOutgoing {
-                    HStack(spacing: 4) {
-                        Image(systemName: message.delivered ? "checkmark.circle.fill" : "clock")
-                            .foregroundStyle(message.delivered ? .green : .secondary)
-                        if message.delivered {
-                            Text(
-                                "Delivered · " + appState.formatHopTrace(
-                                    srcId: friend.id,
-                                    hopTrace: message.receiptTrace ?? []
-                                )
-                            )
-                        } else {
-                            Text("Queued for BLE relay (max 2 hops)")
-                        }
+                    // MSG-STATUS: re-evaluated every 30 s so "Not delivered" appears when the TTL runs out.
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        deliveryStatusLine(message, now: context.date)
                     }
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
                 } else {
                     Label(
                         appState.formatHopTrace(srcId: message.senderId, hopTrace: message.hopTrace),
@@ -306,6 +302,42 @@ private struct FriendChatView: View {
             }
 
             if !message.isOutgoing { Spacer(minLength: 40) }
+        }
+    }
+
+    @ViewBuilder
+    private func deliveryStatusLine(_ message: ChatMessage, now: Date) -> some View {
+        let state = appState.deliveryState(of: message, now: now) ?? .sending
+        HStack(spacing: 4) {
+            Image(systemName: state.symbolName)
+            switch state {
+            case .delivered:
+                // Hop trace of the returning receipt stays as secondary detail.
+                Text(state.title).foregroundColor(LUColor.accent)
+                    + Text(" · " + appState.formatHopTrace(srcId: friend.id, hopTrace: message.receiptTrace ?? []))
+                    .foregroundColor(LUColor.textSecondary)
+            case .notDelivered:
+                Text(state.title)
+                Button("Retry") {
+                    appState.retryMessage(message)
+                }
+                .font(.caption2.weight(.bold))
+                .buttonStyle(.borderless)
+                .accessibilityHint("Sends this message again")
+            case .sending, .sent:
+                Text(state.title)
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(Self.statusColor(state))
+        .accessibilityElement(children: .combine)
+    }
+
+    static func statusColor(_ state: MessageDeliveryState) -> Color {
+        switch state {
+        case .sending, .sent: return LUColor.textSecondary
+        case .delivered: return LUColor.accent
+        case .notDelivered: return LUColor.alert
         }
     }
 
