@@ -33,13 +33,17 @@ final class Radar6UITests: XCTestCase {
         XCTAssertTrue(app.images["find.arrow"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["find.name"].label, "Ana")
         XCTAssertTrue(app.staticTexts["find.distance"].exists)
+        // FIND-WARMTH (d4b9c76f): Ana ~18 m by GPS → level by distance "Warm" under the arrow.
+        let anaLevel = app.staticTexts["find.levelTitle"]
+        XCTAssertTrue(anaLevel.waitForExistence(timeout: 5))
+        XCTAssertEqual(anaLevel.label, "Warm")
         app.buttons["find.close"].tap()
 
         XCTAssertTrue(point.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["find.close"].exists)
     }
 
-    func testNoDirectionRowOpensCardThenFindWarmerColder() {
+    func testNoDirectionRowOpensCardThenFindWarmthLevel() {
         let row = app.buttons["radar.nodir.\(bob)"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         XCTAssertTrue(row.label.contains("Nearby, no direction"))
@@ -52,8 +56,13 @@ final class Radar6UITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["radar.card.name"].label, "Bob")
         find.tap()
 
-        XCTAssertTrue(app.images["find.trend"].waitForExistence(timeout: 5))
+        // FIND-WARMTH (d4b9c76f): Bob is Bluetooth-only at ~8 m → the main state is the level "Hot" (by distance),
+        // never "Warmer" / "Colder" from RSSI noise.
+        XCTAssertTrue(app.images["find.level"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.images["find.arrow"].exists)
+        XCTAssertEqual(app.staticTexts["find.levelTitle"].label, "Hot")
+        XCTAssertFalse(app.staticTexts["Warmer"].exists)
+        XCTAssertFalse(app.staticTexts["Colder"].exists)
         app.buttons["find.close"].tap()
         XCTAssertTrue(row.waitForExistence(timeout: 5))
     }
