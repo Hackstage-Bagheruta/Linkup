@@ -52,6 +52,7 @@ interface RelayEventListener {
     fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean = false) {}
     fun onBroadcastVerifyResult(frame: LinkUpFrame, ok: Boolean, keyId: Int, reason: DropReason? = null) {}
     fun onBroadcastDelivered(frame: LinkUpFrame, key: OrganizerKey, stageUpdate: StageUpdate?) {}
+    fun onReportFrameDelivered(frame: LinkUpFrame) {}
     fun onFrameQueued(frame: LinkUpFrame, isOriginated: Boolean) {}
 }
 
@@ -151,6 +152,7 @@ class RelayEngine(
         val maxBody = when (kind) {
             BcastKind.ALERT -> BleSpec.BCAST_ALERT_BODY_MAX
             BcastKind.STAGE_UPDATE -> BleSpec.BCAST_STAGE_JSON_MAX
+            else -> throw IllegalArgumentException("Use enqueueSignedBroadcast for $kind")
         }
         require(bodyBytes.size in 1..maxBody) { "BCAST body must be 1..$maxBody bytes" }
 
@@ -178,6 +180,19 @@ class RelayEngine(
         )
         val sig = Ed25519Crypto.sign(seed32, FrameCodec.signedBytes(unsigned))
         val signed = unsigned.copy(signature = sig)
+        insertSeenLocked(signed.msgId, signed.expiresAt + BleSpec.CLOCK_SKEW_SEC)
+        enqueueLocked(signed, isOriginated = true)
+        return signed
+    }
+
+    /**
+     * Enqueues a pre-signed BCAST frame (e.g. LOW-6 REPORT/VOTE/RESOLVE) for BLE broadcast relay.
+     */
+    @Synchronized
+    fun enqueueSignedBroadcast(signed: LinkUpFrame): LinkUpFrame {
+        require(signed.type == FrameType.BCAST && signed.signature != null) {
+            "Expected signed BCAST frame"
+        }
         insertSeenLocked(signed.msgId, signed.expiresAt + BleSpec.CLOCK_SKEW_SEC)
         enqueueLocked(signed, isOriginated = true)
         return signed
@@ -256,20 +271,25 @@ class RelayEngine(
                     }
                 }
                 FrameType.BCAST -> {
-                    if (frame.bcastKind == BcastKind.STAGE_UPDATE) {
-                        val body = frame.bcastBodyText
-                        if (body != null) {
-                            val parsed = StageUpdateParser.parse(body, frame.createdAt)
-                            if (parsed != null) {
-                                parsedStageUpdate = parsed
-                                val cur = latestStageUpdates[parsed.stage]
-                                if (cur == null || parsed.createdAt >= cur.createdAt) {
-                                    latestStageUpdates[parsed.stage] = parsed
+                    val bKind = frame.bcastKind
+                    if (bKind != null && bKind.isReportFamily) {
+                        listener?.onReportFrameDelivered(frame)
+                    } else {
+                        if (bKind == BcastKind.STAGE_UPDATE) {
+                            val body = frame.bcastBodyText
+                            if (body != null) {
+                                val parsed = StageUpdateParser.parse(body, frame.createdAt)
+                                if (parsed != null) {
+                                    parsedStageUpdate = parsed
+                                    val cur = latestStageUpdates[parsed.stage]
+                                    if (cur == null || parsed.createdAt >= cur.createdAt) {
+                                        latestStageUpdates[parsed.stage] = parsed
+                                    }
                                 }
                             }
                         }
+                        listener?.onBroadcastDelivered(frame, verifiedOrgKey!!, parsedStageUpdate)
                     }
-                    listener?.onBroadcastDelivered(frame, verifiedOrgKey!!, parsedStageUpdate)
                 }
             }
         }

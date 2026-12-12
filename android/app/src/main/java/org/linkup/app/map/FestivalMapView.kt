@@ -4,7 +4,10 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -15,6 +18,13 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import org.linkup.app.protocol.ReportCategory
+import org.linkup.app.protocol.ReportConstants
+import org.linkup.app.protocol.ReportProtocol
+import org.linkup.app.protocol.ReportSnapshot
+import org.linkup.app.protocol.ReportStatus
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -55,6 +65,15 @@ class FestivalMapView @JvmOverloads constructor(
     /** MEET-1: invoked with the full [MapV1Feature] (id + POI anchor coords) when any non-stage POI is tapped. */
     var onPoiFeatureTap: ((feature: MapV1Feature) -> Unit)? = null
 
+    /** LOW-6: invoked when the user taps an active report dot on the map. */
+    var onReportTap: ((reportIdHex: String) -> Unit)? = null
+
+    /** LOW-6: invoked when the user taps the floating Report button on the map. */
+    var onReportButtonTap: ((freshFix: Pair<Double, Double>?) -> Unit)? = null
+
+    /** LOW-6: invoked whenever a new GPS fix arrives (lat, lon). */
+    var onGpsFixChanged: ((lat: Double, lon: Double) -> Unit)? = null
+
     /**
      * Optional callback if the host Activity wants to handle ACCESS_FINE_LOCATION request itself.
      * If unset and context is an Activity, FestivalMapView requests ACCESS_FINE_LOCATION once on open.
@@ -68,6 +87,8 @@ class FestivalMapView @JvmOverloads constructor(
     private var mapLibreMap: MapLibreMap? = null
     private var ownLocationSource: GeoJsonSource? = null
     private var meetPinSource: GeoJsonSource? = null
+    private var reportsSource: GeoJsonSource? = null
+    private var lastReports: List<ReportSnapshot> = emptyList()
     private var pendingMeetFocus: Triple<Double, Double, String?>? = null
     private var mapDocument: MapV1Document? = null
 
@@ -78,10 +99,15 @@ class FestivalMapView @JvmOverloads constructor(
     private val toggle3DButton: TextView
     private val recenterButton: TextView
     private val locationButton: TextView
+    private val reportButton: TextView
     private val attributionView: TextView
 
     private val gpsTracker = OfflineGpsTracker(context) { lon, lat ->
-        post { updateOwnLocationDot(lon, lat) }
+        post {
+            updateOwnLocationDot(lon, lat)
+            updateReportButtonState()
+            onGpsFixChanged?.invoke(lat, lon)
+        }
     }
 
     init {
@@ -149,6 +175,23 @@ class FestivalMapView @JvmOverloads constructor(
         }
         addView(attributionView, attrParams)
 
+        // LOW-6 floating Report pill (bottom-end; enabled only with fresh GPS fix inside festival bounds)
+        reportButton = TextView(context).apply {
+            text = "\u26A0 Report"
+            gravity = Gravity.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setOnClickListener { onReportButtonTap?.invoke(currentFreshFix()) }
+        }
+        val reportParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            bottomMargin = dp(10)
+            marginEnd = dp(12)
+        }
+        addView(reportButton, reportParams)
+        updateReportButtonState()
+
         mv.onCreate(null)
         mapCreated = true
         mv.getMapAsync { map -> bindMap(map) }
@@ -192,6 +235,33 @@ class FestivalMapView @JvmOverloads constructor(
         mapLibreMap = null
         ownLocationSource = null
         meetPinSource = null
+        reportsSource = null
+    }
+
+    /** LOW-6 §5: returns `(lat, lon)` if GPS fix is <= 2 min old and inside festival bounds. */
+    fun currentFreshFix(nowMs: Long = System.currentTimeMillis()): Pair<Double, Double>? {
+        val lat = gpsTracker.lastLat ?: return null
+        val lon = gpsTracker.lastLon ?: return null
+        val fixTime = gpsTracker.lastFixTimeMs ?: return null
+        if (nowMs - fixTime > ReportConstants.FRESH_GPS_MAX_AGE_MS) return null
+        if (!ReportProtocol.inBounds(lat, lon)) return null
+        return lat to lon
+    }
+
+    fun updateReportButtonState() {
+        val hasFix = currentFreshFix() != null
+        reportButton.alpha = if (hasFix) 1f else 0.48f
+        reportButton.setTextColor(if (hasFix) Color.BLACK else Color.WHITE)
+        reportButton.background = GradientDrawable().apply {
+            cornerRadius = dp(20).toFloat()
+            setColor(if (hasFix) Color.parseColor("#FF9F1C") else Color.argb(210, 44, 44, 46))
+            setStroke(dp(1), if (hasFix) Color.parseColor("#FFB347") else Color.argb(65, 255, 255, 255))
+        }
+    }
+
+    fun setReports(reports: List<ReportSnapshot>) {
+        lastReports = reports
+        reportsSource?.setGeoJson(buildReportsGeoJson(reports))
     }
 
     /** Call from host Activity's onRequestPermissionsResult when ACCESS_FINE_LOCATION is granted. */
@@ -313,6 +383,15 @@ class FestivalMapView @JvmOverloads constructor(
 
         map.addOnMapClickListener { latLng ->
             val screenPt = map.projection.toScreenLocation(latLng)
+            // LOW-6: check active report markers first
+            val reportHits = map.queryRenderedFeatures(screenPt, LAYER_REPORTS_DOT, LAYER_REPORTS_ICON)
+            if (reportHits.isNotEmpty()) {
+                val reportId = reportHits.first().getStringProperty("report_id")
+                if (!reportId.isNullOrEmpty()) {
+                    onReportTap?.invoke(reportId)
+                    return@addOnMapClickListener true
+                }
+            }
             val hits = map.queryRenderedFeatures(screenPt, *MapStyleBuilder.INTERACTIVE_LAYERS)
             if (hits.isEmpty()) return@addOnMapClickListener false
 
@@ -376,6 +455,12 @@ class FestivalMapView @JvmOverloads constructor(
         val meetSrc = GeoJsonSource(SOURCE_MEET_PIN, buildMeetPinGeoJson(null, null))
         meetPinSource = meetSrc
         style.addSource(meetSrc)
+        for (cat in ReportCategory.entries) {
+            style.addImage("rep_cat_${cat.code}", createReportIconBitmap(cat.iconGlyph, density))
+        }
+        val repSrc = GeoJsonSource(SOURCE_REPORTS, buildReportsGeoJson(lastReports))
+        reportsSource = repSrc
+        style.addSource(repSrc)
 
         // 3. Flat festival area / camping ground polygons
         val areaLayer = FillLayer(MapStyleBuilder.LAYER_AREA_FILL, MapStyleBuilder.SOURCE_FESTIVAL).apply {
@@ -519,6 +604,30 @@ class FestivalMapView @JvmOverloads constructor(
         }
         style.addLayer(meetHalo)
         style.addLayer(meetDot)
+        val reportsDotLayer = CircleLayer(LAYER_REPORTS_DOT, SOURCE_REPORTS).apply {
+            setProperties(
+                PropertyFactory.circleColor(
+                    Expression.match(
+                        Expression.get("escalated"),
+                        Expression.literal("#FF9F1C"),
+                        Expression.stop(true, "#FF453A"),
+                    )
+                ),
+                PropertyFactory.circleRadius(13f),
+                PropertyFactory.circleStrokeColor("#FFFFFF"),
+                PropertyFactory.circleStrokeWidth(2f),
+            )
+        }
+        val reportsIconLayer = SymbolLayer(LAYER_REPORTS_ICON, SOURCE_REPORTS).apply {
+            setProperties(
+                PropertyFactory.iconImage(Expression.get("icon_id")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER),
+            )
+        }
+        style.addLayer(reportsDotLayer)
+        style.addLayer(reportsIconLayer)
         pendingMeetFocus?.let { (lat, lon, poiId) ->
             post { focusMeetLocation(lat, lon, poiId) }
         }
@@ -590,10 +699,52 @@ class FestivalMapView @JvmOverloads constructor(
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
 
+    private fun buildReportsGeoJson(reports: List<ReportSnapshot>): String {
+        val features = JSONArray()
+        for (r in reports) {
+            val props = JSONObject()
+                .put("report_id", r.id)
+                .put("category", r.category.code)
+                .put("icon_id", "rep_cat_${r.category.code}")
+                .put("escalated", r.status == ReportStatus.ESCALATED)
+            val geom = JSONObject()
+                .put("type", "Point")
+                .put("coordinates", JSONArray().put(r.lon).put(r.lat))
+            features.put(
+                JSONObject()
+                    .put("type", "Feature")
+                    .put("properties", props)
+                    .put("geometry", geom)
+            )
+        }
+        return JSONObject()
+            .put("type", "FeatureCollection")
+            .put("features", features)
+            .toString()
+    }
+
+    private fun createReportIconBitmap(glyph: String, density: Float): Bitmap {
+        val px = (24f * density).toInt().coerceAtLeast(24)
+        val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 13f * density
+            textAlign = Paint.Align.CENTER
+        }
+        val fm = paint.fontMetrics
+        val y = px / 2f - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(glyph, px / 2f, y, paint)
+        return bmp
+    }
+
     companion object {
         const val REQ_CODE_MAP_LOCATION = 4041
         private const val SOURCE_MEET_PIN = "linkup_meet_pin_src"
         private const val LAYER_MEET_PIN_HALO = "linkup_meet_pin_halo"
         private const val LAYER_MEET_PIN_DOT = "linkup_meet_pin_dot"
+        private const val SOURCE_REPORTS = "linkup_reports_src"
+        private const val LAYER_REPORTS_DOT = "linkup_reports_dot"
+        private const val LAYER_REPORTS_ICON = "linkup_reports_icon"
     }
 }
