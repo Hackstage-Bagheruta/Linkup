@@ -54,6 +54,48 @@ test('smoothing keeps the newest fix while it is within TTL (10 s window is hist
   assert.equal(plotR6(V.plot.find((c) => c.id === 'net_peer_50s_peer_ttl_60_point').input).kind, 'point');
 });
 
+test('a peer fix without rxAt ages on the newest history stamp and is rejected without one', () => {
+  const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
+  assert.equal(plotR6(byId.peer_no_rxat_history_age_30_point.input).kind, 'point');
+  assert.equal(plotR6(byId.peer_no_rxat_history_age_46_list.input).kind, 'list');
+  assert.equal(plotR6(byId.peer_no_rxat_no_history_list.input).kind, 'list');
+  // A timestamp-less fix must never be treated as "just received", even with a fresh own fix.
+  const noStamp = { now: 1000, own: { lat: 43.96585, lon: 28.64305, accuracyM: 5, age: 1 }, peer: { lat: 43.96623, lon: 28.64358, accuracyM: 6 } };
+  assert.equal(plotR6(noStamp).kind, 'list');
+});
+
+test('negative or far-future peer stamps are stale, a small future skew is tolerated', () => {
+  const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
+  assert.equal(plotR6(byId.peer_negative_rxat_list.input).kind, 'list');
+  assert.equal(plotR6(byId.peer_future_rxat_outside_window_list.input).kind, 'list');
+  assert.equal(plotR6(byId.peer_future_rxat_minor_skew_point.input).kind, 'point');
+});
+
+test('reset compares against the previous accepted fix, so steady motion keeps its samples', () => {
+  const byId = Object.fromEntries(V.smooth.map((c) => [c.id, c]));
+  const steady = smoothFixes(byId.steady_motion_no_reset.input.fixes, byId.steady_motion_no_reset.input.now);
+  assert.equal(steady.reset, false);
+  assert.equal(steady.samples, 3);
+  const dropped = smoothFixes(byId.reset_drops_discarded_samples.input.fixes, byId.reset_drops_discarded_samples.input.now);
+  assert.equal(dropped.reset, true);
+  assert.equal(dropped.samples, 2); // 4 fixes offered, 2 survive the reset
+});
+
+test('label boundaries: d <= u close, u < d <= 2u approx, d > 2u exact', () => {
+  const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
+  const expect = {
+    label_boundary_close_at_u: 'close',
+    label_boundary_approx_just_over_u: 'approx',
+    approx_boundary_2u: 'approx',
+    exact_just_over_2u: 'exact',
+  };
+  for (const [id, kind] of Object.entries(expect)) {
+    const got = plotR6(byId[id].input);
+    assert.equal(got.kind, 'point', id);
+    assert.equal(got.labelKind, kind, `${id}: d=${got.trueDistanceM} u=${got.haloM}`);
+  }
+});
+
 test('smoothing accuracy never beats the newest fix (correlated-error floor)', () => {
   const floor = V.smooth.find((c) => c.id === 'correlated_floor_five_10m');
   assert.equal(floor.expected.accuracyM, 10);
