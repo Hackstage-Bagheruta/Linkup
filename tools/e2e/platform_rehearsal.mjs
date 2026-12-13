@@ -919,12 +919,34 @@ async function main() {
     const probePkHex = '11'.repeat(32);
     const probePk = fromHex(probePkHex);
     const serverDomain = serverModule.ORG_CONSTANTS?.enrollDomain ?? null;
+    // Two lineages of this helper exist on origin: ba73a3d exports enrollTimedSignedBytes(ts,pk) and
+    // enrollContractSignedBytes(pk) plus a 2-arity enrollSignedBytes overload, while the older
+    // feat/org-reports-state-status lineage exports only enrollSignedBytes(pk). Ask the module what it
+    // has instead of assuming an arity, so one rehearsal runs against both.
+    const enrollHelpers = {
+      timed: typeof serverModule.enrollTimedSignedBytes === 'function'
+        ? (ts, pk) => serverModule.enrollTimedSignedBytes(ts, pk)
+        : (typeof serverModule.enrollSignedBytes === 'function' && serverModule.enrollSignedBytes.length >= 2
+          ? (ts, pk) => serverModule.enrollSignedBytes(ts, pk)
+          : null),
+      contract: typeof serverModule.enrollContractSignedBytes === 'function'
+        ? (pk) => serverModule.enrollContractSignedBytes(pk)
+        : (typeof serverModule.enrollSignedBytes === 'function' && serverModule.enrollSignedBytes.length === 1
+          ? (pk) => serverModule.enrollSignedBytes(pk)
+          : null),
+    };
     let serverPreimage = null;
-    if (typeof serverModule.enrollSignedBytes === 'function') {
-      serverPreimage = serverModule.enrollSignedBytes(probeTs, probePkHex);
+    let serverPreimageForm = null;
+    if (enrollHelpers.timed) {
+      serverPreimage = enrollHelpers.timed(probeTs, probePkHex);
+      serverPreimageForm = 'timed';
+    } else if (enrollHelpers.contract) {
+      serverPreimage = enrollHelpers.contract(probePkHex);
+      serverPreimageForm = 'contract';
     }
     const serverGap = serverPreimage ? serverPreimage.length - (serverDomain ? serverDomain.length : 0) - 32 : null;
     const serverHasTs = serverGap !== null && serverGap === 4;
+    const bridgePreimage = enrollHelpers.timed && enrollHelpers.contract ? enrollHelpers.contract(probePkHex) : null;
     report.sources.spec_doc = docInfo;
 
     const enrollLayouts = {
@@ -932,8 +954,8 @@ async function main() {
         ? `${docEnroll.domain ? `"${docEnroll.domain}"` : '(domain not found in the doc)'}${docEnroll.hasTimestamp ? ' || ts(uint32 BE)' : ''} || pubkey(32), ${docEnroll.domain ? docEnroll.domain.length + 32 + (docEnroll.hasTimestamp ? 4 : 0) : '?'} bytes, ${docEnroll.hasTimestamp ? 'timestamp in the preimage' : 'no timestamp'}`
         : 'no pinned doc found',
       server: serverPreimage
-        ? `${serverDomain ? `"${serverDomain}"` : '(domain not exported)'}${serverHasTs ? ' || ts(uint32 BE)' : serverGap === 0 ? '' : ` || ${serverGap} unexpected byte(s)`} || pubkey(32), ${serverPreimage.length} bytes, skew ±${serverModule.ORG_CONSTANTS?.enrollSkewSec ?? '?'} s`
-        : 'the server exports no enrollSignedBytes()',
+        ? `${serverDomain ? `"${serverDomain}"` : '(domain not exported)'}${serverHasTs ? ' || ts(uint32 BE)' : serverGap === 0 ? '' : ` || ${serverGap} unexpected byte(s)`} || pubkey(32), ${serverPreimage.length} bytes, skew ±${serverModule.ORG_CONSTANTS?.enrollSkewSec ?? '?'} s, primary form = ${serverPreimageForm}${bridgePreimage ? `, plus a ${bridgePreimage.length}-byte bridge accepting pre-rollout clients` : ''}`
+        : 'the server exports no enroll preimage builder (looked for enrollTimedSignedBytes / enrollContractSignedBytes / enrollSignedBytes)',
     };
     report.enroll_layouts = enrollLayouts;
 
@@ -952,7 +974,10 @@ async function main() {
       if (!docVerdicts.length) {
         throw skip(`no readable copy of docs/ops/ORGANIZER-PLATFORM.md (looked at ${docCandidates.join(', ')}); pass --spec-doc=<path>. SERVER layout: ${enrollLayouts.server}`);
       }
-      if (!serverPreimage) throw new Error(`the server does not export enrollSignedBytes(), so its preimage cannot be read: ${enrollLayouts.server}`);
+      if (!serverPreimage) throw new Error(`the server exports no enroll preimage builder, so its bytes cannot be read: ${enrollLayouts.server}`);
+      if (serverPreimageForm !== 'timed') {
+        throw new Error(`the server's PRIMARY enroll preimage is the ${serverPreimageForm} form, not the RULED timed one — the documented client would be the fallback: ${enrollLayouts.server}`);
+      }
       if (!serverPreimage.subarray(serverPreimage.length - 32).equals(probePk)) {
         throw new Error(`the server preimage does not end with the install public key (${enrollLayouts.server})`);
       }
@@ -986,12 +1011,13 @@ async function main() {
       }
 
       // (b) the server's shape, derived from its own helper (no string in this file)
-      const serverPreimageFresh = typeof serverModule.enrollSignedBytes === 'function'
-        ? serverModule.enrollSignedBytes(ts, pkHex)
-        : null;
+      const serverPreimageFresh = enrollHelpers.timed
+        ? enrollHelpers.timed(ts, pkHex)
+        : (enrollHelpers.contract ? enrollHelpers.contract(pkHex) : null);
       let serverAttempt = null;
       if (serverPreimageFresh) {
         const body = { install_pubkey: pkHex, sig: hex(ed25519Sign(seedHex, serverPreimageFresh)) };
+        // `ts` belongs in the body only when the preimage this server verifies carries one.
         if (serverHasTs) body.ts = ts;
         const res = await httpCall({ step: `enroll-${label}-server`, method: 'POST', url: `${orgBase}/device/v1/enroll`, body });
         serverAttempt = { preimageBytes: serverPreimageFresh.length, status: res.status, body: res.json };
