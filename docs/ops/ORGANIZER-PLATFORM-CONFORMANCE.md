@@ -247,16 +247,17 @@ suite green.
 Independent gate for the phone teams writing against `/device/v1` (`feat/org-ios-frames @ aa9fbd9`,
 `feat/org-android-frames`). Same file, same boot machinery, same frame builders as the desk half.
 
-Measured against **`origin/feat/org-backend @ 049339c`** (`fix(org): close the conformance verdict —
-first-vote-wins, resolve reaches phones, alerts, frozen routes`), Node v22.23.4, random port,
-temp SQLite, SPEC §7.2 test key:
+**Two runs matter, and both are part of the gate.** The same command is run in both situations:
 
-```
-# tests 61   # pass 56   # fail 5   # skipped 0   # duration_ms 5305
-```
+| Situation | Result | Reads as |
+|---|---|---|
+| **ORG-BACKEND absent** (this branch on its own, i.e. landed before the service) | `# tests 9 · pass 7 · fail 0 · skipped 2` | Both contract suites **skip with a reason**; only the self-check runs. Safe to land ahead of the service — and it can **never** pass silently. |
+| **ORG-BACKEND present** (`origin/feat/org-backend @ 049339c`, `fix(org): close the conformance verdict — first-vote-wins, resolve reaches phones, alerts, frozen routes`) | `# tests 61 · pass 56 · fail 5 · skipped 0 · 5.3 s` | The full verdict table below. |
 
-The desk suite and the self-check are **green on this commit** — every `/org` defect this document
-reported against `48f1709` (§4) is closed. The five failures below are all device-side.
+Both measured with Node v22.23.4, a random port, a temp SQLite db and the SPEC §7.2 test org key.
+
+The desk suite and the self-check are **green on `049339c`** — every `/org` defect this document
+reported against `48f1709` (§4) is closed. The five failures are all device-side.
 
 ### 8.1 Verdict table
 
