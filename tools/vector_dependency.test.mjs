@@ -93,6 +93,10 @@ const PROBES = {
   'core/radar/gen_assist.mjs': [
     { file: 'core/radar/assist.mjs', from: 'ownMaxAgeSec: 10,', to: 'ownMaxAgeSec: 11,' },
   ],
+  'core/radar/gen_compass.mjs': [
+    // One tick of the enter hysteresis is what separates look_around from arrow, so moving it must move the vectors.
+    { file: 'core/radar/compass.mjs', from: 'arrowEnterTicks: 2,', to: 'arrowEnterTicks: 3,' },
+  ],
   'core/radar/gen_fuse.mjs': [
     { file: 'core/radar/fuse.mjs', from: 'k: 2.5,', to: 'k: 2.6,' },
   ],

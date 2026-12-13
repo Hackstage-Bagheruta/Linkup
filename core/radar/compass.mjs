@@ -1,0 +1,143 @@
+/**
+ * FIND-COMPASS (task 877f0fd0, user decision 2026-12-13 "method 2"): the Find screen for ONE friend.
+ *
+ * Why: the multi-friend radar cannot be precise indoors — several arrows on one ring at 10 m read as noise, and
+ * the human lead's decision was to drop it. The Radar tab becomes a list with honest distance labels (F3) and a
+ * Find button per friend; Find shows ONE big compass arrow relative to the phone heading (true north, F9).
+ *
+ * The rule this module exists to protect: **the arrow is shown only when the bearing is known**. That is
+ * LOC-FUSE §9 / F2 (`plot.bearingKnown`: d > 2u, both smoothed accuracies ≤ 20 m, RSSI not contradicting the
+ * GPS, compass usable). Everything else is `look_around`: the honest "no direction" state, which the UI pairs
+ * with the existing FIND-WARMTH warmer/colder (RSSI trend) — never a made-up arrow.
+ *
+ * This module is pure: it takes the r6 plot the caller already has (`plotR6`/`plotR6Fused`), the current
+ * heading, and the previous state; it returns the mode, the relative arrow angle, the label and the precision.
+ * No coordinates are emitted, no wire change, nothing to port on the BLE side.
+ *
+ * Hysteresis, because a signal sitting on the F2 boundary would otherwise flip arrow ↔ look_around every tick
+ * (the same flicker `contradictEnterTicks`/`contradictExitSec` stops for the RSSI bound, and the aperture
+ * Schmitt trigger stops for RADAR-WALK-1):
+ *  - ENTER arrow only after `arrowEnterTicks` consecutive ticks with a usable bearing;
+ *  - LEAVE arrow only after `arrowExitSec` seconds without one, and while latched the last good arrow angle is
+ *    held, so the needle does not spin back to the middle for one tick.
+ */
+
+import { normalizeDegrees, RADAR6 } from './radar.mjs';
+
+export const COMPASS = Object.freeze({
+  /** Consecutive ticks with a usable bearing before the arrow appears (2 ticks ≈ 2 radar updates). */
+  arrowEnterTicks: 2,
+  /** Seconds without a usable bearing before the arrow is replaced by "Look around" (latched in between). */
+  arrowExitSec: 5,
+  /** The arrow needs a current heading; unknown heading accuracy (null) counts as usable (F2 rule). */
+  maxHeadingAccuracyDeg: RADAR6.compassMaxAccuracyDeg,
+});
+
+export const COMPASS_MODE = Object.freeze({
+  arrow: 'arrow',
+  lookAround: 'look_around',
+  noData: 'no_data',
+});
+
+/** Fresh state. Pass the returned `state` back in as `prevState` on the next tick. */
+export function newCompassState() {
+  return { mode: COMPASS_MODE.noData, knownStreak: 0, lastKnownAt: null, lastArrowDeg: null };
+}
+
+/** F2 compass rule, mirrored from radar.mjs `compassOk` so the arrow cannot appear on a bad heading. */
+function headingUsable(headingDeg, headingAccuracyDeg) {
+  if (!Number.isFinite(headingDeg)) return false;
+  if (headingAccuracyDeg == null) return true;
+  return Number.isFinite(headingAccuracyDeg) && headingAccuracyDeg >= 0 &&
+    headingAccuracyDeg <= COMPASS.maxHeadingAccuracyDeg;
+}
+
+/**
+ * One Find tick for the selected friend.
+ *
+ * @param {object} input
+ * @param {object|null} input.plot r6 plot for the selected friend (`plotR6`/`plotR6Fused`), or null
+ * @param {number|null} [input.headingDeg] current heading, degrees from true north (F9)
+ * @param {number|null} [input.headingAccuracyDeg] compass accuracy in degrees; null = unknown = usable
+ * @param {object} [input.prevState] state returned by the previous tick (`newCompassState()` to start)
+ * @param {number} [input.now] local seconds
+ * @returns {{mode:'arrow'|'look_around'|'no_data', arrowDeg:number|null, label:string|null,
+ *            precisionM:number|null, state:object}}
+ */
+export function findCompassState({ plot, headingDeg = null, headingAccuracyDeg = null, prevState, now = 0 } = {}) {
+  const prev = prevState && typeof prevState === 'object' ? { ...newCompassState(), ...prevState } : newCompassState();
+  const t = Number.isFinite(now) ? now : 0;
+
+  // Nothing to point at: no plot (no friend selected / no fix at all), or a list row whose distance is unknown.
+  // This is never latched — the screen says so immediately.
+  const listWithoutDistance = plot && plot.kind === 'list' && plot.distanceM == null;
+  if (!plot || listWithoutDistance) {
+    return {
+      mode: COMPASS_MODE.noData,
+      arrowDeg: null,
+      label: plot && typeof plot.label === 'string' ? plot.label : null,
+      precisionM: null,
+      state: { ...prev, mode: COMPASS_MODE.noData, knownStreak: 0, lastKnownAt: null, lastArrowDeg: null },
+    };
+  }
+
+  const isPoint = plot.kind === 'point';
+  const headingOk = headingUsable(headingDeg, headingAccuracyDeg);
+  const bearingKnown = isPoint && plot.bearingKnown === true && headingOk;
+  const label = typeof plot.label === 'string' ? plot.label : null;
+  // Precision = the halo radius u for a point (the uncertainty the label already refuses to print as a
+  // distance, F3); a list row has no geometry, so no number.
+  const precisionM = isPoint && Number.isFinite(plot.haloM) ? plot.haloM : null;
+
+  if (bearingKnown) {
+    const knownStreak = prev.knownStreak + 1;
+    const arrowDeg = normalizeDegrees(plot.bearingDeg - headingDeg);
+    const latched = prev.mode === COMPASS_MODE.arrow;
+    const showArrow = latched || knownStreak >= COMPASS.arrowEnterTicks;
+    return {
+      mode: showArrow ? COMPASS_MODE.arrow : COMPASS_MODE.lookAround,
+      arrowDeg: showArrow ? arrowDeg : null,
+      label,
+      precisionM,
+      state: {
+        mode: showArrow ? COMPASS_MODE.arrow : COMPASS_MODE.lookAround,
+        knownStreak,
+        lastKnownAt: t,
+        lastArrowDeg: arrowDeg,
+      },
+    };
+  }
+
+  // Bearing lost. Hold the arrow for `arrowExitSec` so one bad tick does not blank the screen, then fall back
+  // to "Look around" — and drop the held angle with it, so a stale needle is never redrawn later.
+  //
+  // What the hold may and may not cover, because these are different failures wearing the same flag:
+  //  - a POINT whose bearingKnown went false at the F2 boundary (close, poor accuracy) -> hold. This is the
+  //    flicker the hysteresis exists for;
+  //  - a missing or bad COMPASS (`headingOk` false) -> no hold. The arrow angle is computed from that heading,
+  //    so holding it would draw a needle for a direction the phone is no longer facing;
+  //  - an RSSI-CONTRADICTED GPS (`rssiOverride`) -> no hold. The bearing is junk, not noisy;
+  //  - a LIST row (no geometry at all) -> no hold, and no_data already caught the distance-less case.
+  const canHold = isPoint && headingOk && plot.rssiOverride !== true;
+  const lastKnownAt = prev.lastArrowDeg != null ? prev.lastKnownAt : null;
+  const stillLatched = canHold && prev.mode === COMPASS_MODE.arrow && lastKnownAt != null &&
+    t - lastKnownAt <= COMPASS.arrowExitSec && prev.lastArrowDeg != null;
+  if (stillLatched) {
+    return {
+      mode: COMPASS_MODE.arrow,
+      arrowDeg: prev.lastArrowDeg,
+      label,
+      precisionM,
+      state: { ...prev, mode: COMPASS_MODE.arrow, knownStreak: 0, lastArrowDeg: prev.lastArrowDeg },
+    };
+  }
+  return {
+    mode: COMPASS_MODE.lookAround,
+    arrowDeg: null,
+    label,
+    precisionM,
+    state: { mode: COMPASS_MODE.lookAround, knownStreak: 0, lastKnownAt: null, lastArrowDeg: null },
+  };
+}
+
+export default findCompassState;
