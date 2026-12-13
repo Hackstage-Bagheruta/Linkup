@@ -130,6 +130,13 @@ jobs:
       - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs core/reports/venue_bounds.test.mjs
       # v2 global grid (task 488d678a): privacy floor first, then the generated vectors, then the invariants.
       - run: node --test core/heatmap/grid.test.mjs core/heatmap/crowd_key.test.mjs
+      # ANNOUNCE-PEER-RELAY: the announcement a phone relays to another PHONE must validate exactly like one
+      # fetched from the desk over HTTP. One ingest for both arrival paths (core/announce/ingest.mjs) over the
+      # shared frame decoder (core/reports/report.mjs#decodeFrame, extended for ALERT/STAGE_UPDATE kinds — no
+      # second codec, no new opcode). Proves a peer is a courier and not an authority, dedupe by msg_id across
+      # both paths, hop_count/ttl preserved by a relay, expiry, and "held until the keys arrive, then verified".
+      - name: "Announcement ingest: peer-relayed == web-fetched (signature, dedupe, hops, pending keys)"
+        run: node --test core/announce/ingest.test.mjs
       - run: node --test core/uwb/uwb.test.mjs tools/ranging/motion_bearing_sim.test.mjs
       - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js organizer-web/seed.test.mjs organizer-web/api.test.js organizer-web/poll.test.js organizer-web/labels.test.js organizer-web/a11y.test.js
       # BUGHUNT-3 (fb8749a3) cross-platform parity gate: fails on a new iOS/Android divergence from core and on

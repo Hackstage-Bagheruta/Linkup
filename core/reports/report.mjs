@@ -18,6 +18,24 @@ import {
 
 // MARK: - Constants
 
+/**
+ * SPEC §5.3/§7.1 announcement wire constants (ALERT 0x01, STAGE_UPDATE 0x02).
+ *
+ * Kept separate from `REPORT_CONSTANTS` on purpose: `core/reports/gen_reports.mjs` serialises `REPORT_CONSTANTS`
+ * verbatim into `core/reports/traces/report_vectors.json`, so adding a field there rewrites the LOW-6 vectors
+ * file for a reason that has nothing to do with the LOW-6 wire.
+ */
+export const ANNOUNCE_CONSTANTS = Object.freeze({
+  /** `payload[1]`: ALERT carries UTF-8 text, STAGE_UPDATE carries the SPEC §5.4 JSON. */
+  kindAlert: 0x01,
+  kindStageUpdate: 0x02,
+  /** SPEC §7.2 key table: key_id 1..8 (0 is the self-signed reporter slot, never an announcement). */
+  maxOrgKeyId: 0x08,
+  /** SPEC §5.1: an ALERT body is 1..200 UTF-8 bytes, a STAGE_UPDATE body 1..392. */
+  alertBodyMax: 200,
+  stageBodyMax: 392,
+});
+
 export const CATEGORIES = Object.freeze([
   // [code, id, threshold (Yes confirmations), ttl_sec]
   { code: 0, id: 'overcrowding', threshold: 10, ttlSec: 1800 },
@@ -266,7 +284,36 @@ export function decodeFrame(frameHex, orgKeys = {}) {
     hopCount,
   };
   if (kind !== REPORT_CONSTANTS.kindReport && kind !== REPORT_CONSTANTS.kindVote && kind !== REPORT_CONSTANTS.kindResolve) {
-    return { ok: false, reason: 'unknown_kind' };
+    // SPEC §5.3 §7.1 announcements: organizer-signed BCAST, payload = key_id || kind || UTF-8 body (no version
+    // byte at payload[2], unlike the LOW-6 kinds). Decoded here so the phone-side reference has ONE frame
+    // parser for every BCAST kind: the header rules above (length, dst_id == BROADCAST_ID, reserved src_id)
+    // and the §7.1 order below (key_id table -> src_id binding -> Ed25519) are not restated anywhere else.
+    if (kind !== ANNOUNCE_CONSTANTS.kindAlert && kind !== ANNOUNCE_CONSTANTS.kindStageUpdate) {
+      return { ok: false, reason: 'unknown_kind' };
+    }
+    if (keyId === REPORT_CONSTANTS.selfSignedKeyId || keyId > ANNOUNCE_CONSTANTS.maxOrgKeyId) {
+      return { ok: false, reason: 'key_id' };
+    }
+    const maxBody = kind === ANNOUNCE_CONSTANTS.kindAlert
+      ? ANNOUNCE_CONSTANTS.alertBodyMax
+      : ANNOUNCE_CONSTANTS.stageBodyMax;
+    const bodyLen = payloadLen - 2;
+    if (bodyLen < 1 || bodyLen > maxBody) return { ok: false, reason: 'payload_len' };
+    const announcePkHex = orgKeys[keyId];
+    if (!announcePkHex) return { ok: false, reason: 'unknown_key' };
+    const announcePk = fromHex(announcePkHex);
+    if (!srcIdFor(announcePk).equals(srcId)) return { ok: false, reason: 'src_id' };
+    if (!verifyEd25519(announcePk, signedBytes(header, payload), sig)) return { ok: false, reason: 'signature' };
+    const body = payload.subarray(2);
+    return {
+      ok: true,
+      kind: kind === ANNOUNCE_CONSTANTS.kindAlert ? 'alert' : 'stage',
+      ...common,
+      keyId,
+      maxHops: f[4],
+      bodyHex: hex(body),
+      text: body.toString('utf8'),
+    };
   }
   if (payload[2] !== REPORT_CONSTANTS.payloadVersion) return { ok: false, reason: 'payload_version' };
 
