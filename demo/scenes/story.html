@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>LinkUp — demo scene</title>
+<link rel="stylesheet" href="story.css" />
+</head>
+<body>
+<div id="stage">
+  <div class="grid"></div>
+
+  <header class="brand"><span class="mark">●</span> LinkUp <span class="sub">OFFLINE FESTIVAL MESH</span></header>
+
+  <section class="shot" id="s-title">
+    <p class="kicker">BUILT FOR CROWDED FESTIVALS</p>
+    <h1>Find your friends.<br /><em>Even off the grid.</em></h1>
+    <p class="lede">Bluetooth only. No signal, no servers, no accounts.</p>
+  </section>
+
+  <section class="shot" id="s-radar">
+    <div class="phone-frame">
+      <img class="phone-img" src="../assets/radar.png" alt="LinkUp radar on an iPhone" />
+      <div class="radar-overlay">
+        <div class="sweep"></div>
+        <div class="blip" id="radar-blip"></div>
+        <div class="radar-label" id="radar-label">Nearby · 12 m</div>
+      </div>
+    </div>
+    <div class="copy">
+      <span class="pill">VERIFIED · RADAR</span>
+      <h2>See who is close.<br /><em>Not a fake arrow.</em></h2>
+      <p>Distance, a point and an honest uncertainty halo. No invented bearings.</p>
+      <p class="mono" id="radar-meta">BLE · Airplane Mode · 0 network</p>
+    </div>
+  </section>
+
+  <section class="shot" id="s-relay">
+    <div class="copy">
+      <span class="pill">MESSAGING · 1–2 HOPS</span>
+      <h2>Messages hop<br /><em>phone to phone.</em></h2>
+      <p>A sends, B relays, C receives. Signed, deduplicated, no internet.</p>
+      <p class="status" id="relay-status">Sending…</p>
+    </div>
+    <div class="relay">
+      <div class="node" id="node-a"><span>YOU</span><small>A</small></div>
+      <div class="node" id="node-b"><span>RELAY</span><small>B</small></div>
+      <div class="node" id="node-c"><span>FRIEND</span><small>C</small></div>
+      <svg class="links" viewBox="0 0 640 240" aria-hidden="true">
+        <path d="M80 120 H 300" /><path d="M340 120 H 560" />
+      </svg>
+      <div class="packet" id="packet">✉</div>
+    </div>
+  </section>
+
+  <section class="shot" id="s-map">
+    <div class="map-wrap">
+      <svg id="festival-map" viewBox="0 0 900 520" role="img" aria-label="Offline festival map with crowd heat">
+        <rect width="900" height="520" fill="#0b100d" />
+        <path d="M40 430 C 180 300, 300 360, 430 250 S 720 180, 860 90" fill="none" stroke="#2b3b2e" stroke-width="22" />
+        <path d="M80 120 C 220 180, 380 100, 560 180 S 780 260, 860 400" fill="none" stroke="#233026" stroke-width="14" />
+        <g id="heat"></g>
+        <g id="pins"></g>
+        <text x="40" y="36" class="map-title">NIBIRU · OFFLINE MAP</text>
+        <text x="40" y="500" class="map-attr">© OpenStreetMap contributors · crowd levels signed</text>
+      </svg>
+      <div class="map-legend"><span><i class="low"></i>Low</span><span><i class="med"></i>Medium</span><span><i class="high"></i>High</span><span><i class="packed"></i>Packed</span></div>
+    </div>
+    <div class="copy">
+      <span class="pill">MAP + HEAT</span>
+      <h2>The ground truth,<br /><em>without a signal.</em></h2>
+      <p>Bundled venue map, signed crowd levels, approximate report pins.</p>
+    </div>
+  </section>
+
+  <section class="shot" id="s-desk">
+    <div class="desk">
+      <div class="desk-head"><span>ORGANIZER DESK</span><span class="live">● LIVE SNAPSHOT</span></div>
+      <div class="desk-body">
+        <div class="report-list" id="desk-reports"></div>
+        <div class="desk-detail" id="desk-detail">
+          <span class="pill">REPORT</span>
+          <h3 id="desk-title">Crowd concern</h3>
+          <p id="desk-meta">Main Stage · west side · 6 reports</p>
+          <div class="meter"><b id="desk-count">6</b><span>REPORT SUBMISSIONS</span></div>
+          <button class="ghost">MARK RESOLVED</button>
+        </div>
+      </div>
+    </div>
+    <div class="copy">
+      <span class="pill">ORGANIZER</span>
+      <h2>See the field.<br /><em>Act in seconds.</em></h2>
+      <p>Reports, crowd and announcements in one desk — even when the venue has no bars.</p>
+    </div>
+  </section>
+
+  <section class="shot" id="s-close">
+    <span class="mark big">●</span>
+    <h1>LinkUp</h1>
+    <p class="lede">When the network fails, the crowd still connects.</p>
+    <p class="mono">Bluetooth LE · iOS + Android · offline-native</p>
+  </section>
+
+  <div class="caption" id="caption"></div>
+  <div class="chapter" id="chapter"></div>
+  <div class="progress"><i id="progress"></i></div>
+</div>
+<script src="data.js"></script>
+<script src="story.js"></script>
+</body>
+</html>

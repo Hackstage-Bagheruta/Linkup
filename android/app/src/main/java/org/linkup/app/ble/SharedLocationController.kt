@@ -49,6 +49,29 @@ object LocationUpdateGate {
 }
 
 /**
+ * LOC-FAR (6db53ab1, LOC-FUSE §8): GPS, NETWORK and PASSIVE all feed one listener. A new fix replaces
+ * the current one only if it is not older and at least as accurate, or the current one is older than
+ * [Radar3.OWN_FIX_MAX_AGE_SEC] (relative to the new fix). Before this, the LAST arriving fix won, so a
+ * coarse indoor NETWORK fix could replace a fresher, better GPS fix.
+ */
+object OwnFixSelection {
+    fun shouldReplace(
+        prevTimeMs: Long?,
+        prevAccuracyM: Float?,
+        newTimeMs: Long,
+        newAccuracyM: Float?,
+        maxAgeMs: Long = org.linkup.app.protocol.Radar3.OWN_FIX_MAX_AGE_SEC * 1000L,
+    ): Boolean {
+        if (prevTimeMs == null) return true
+        if (newTimeMs < prevTimeMs) return false
+        if (newTimeMs - prevTimeMs > maxAgeMs) return true
+        if (prevAccuracyM == null || !prevAccuracyM.isFinite() || prevAccuracyM <= 0f) return true
+        if (newAccuracyM == null || !newAccuracyM.isFinite() || newAccuracyM <= 0f) return false
+        return newAccuracyM <= prevAccuracyM
+    }
+}
+
+/**
  * Single shared Android LocationManager source owned by LinkUpBleService and shared by both
  * Radar (RADAR-3 LOC / stage geofence) and FestivalMapView (own blue dot + LOW-6 fresh fix).
  *
@@ -198,6 +221,15 @@ class SharedLocationController(
             prev.latitude == loc.latitude &&
             prev.longitude == loc.longitude &&
             prev.accuracy == loc.accuracy
+        ) {
+            return
+        }
+        if (prev != null && !OwnFixSelection.shouldReplace(
+                prevTimeMs = prev.time,
+                prevAccuracyM = if (prev.hasAccuracy()) prev.accuracy else null,
+                newTimeMs = loc.time,
+                newAccuracyM = if (loc.hasAccuracy()) loc.accuracy else null,
+            )
         ) {
             return
         }

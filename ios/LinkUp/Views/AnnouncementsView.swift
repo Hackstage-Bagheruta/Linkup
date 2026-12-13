@@ -75,8 +75,10 @@ struct AnnouncementsView: View {
                 Label("Announcement alerts on", systemImage: "bell.badge.fill")
                     .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
             case .denied:
-                Label("Alerts off in iOS Settings", systemImage: "bell.slash.fill")
-                    .luChip(tint: LUColor.alert, fill: LUColor.alertSoft)
+                // P1 (11a6cd45): a denial is not a dead end — the shared row opens the notifications pane and
+                // `AppState.setAppActive` re-reads the answer on return, so banners turn on without a restart.
+                PermissionSettingsRow(kind: .notifications)
+                    .accessibilityIdentifier("announcements.alertsOff")
             case .notDetermined:
                 Button {
                     appState.requestAnnouncementNotificationPermissionIfNeeded()

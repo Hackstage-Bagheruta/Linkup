@@ -23,10 +23,12 @@ public enum Cal2Constants {
     /// UNCALIBRATED receiver offset (added to raw RSSI); 0 until CAL-4.
     public static let rxOffsetAndroidDbm: Double = 0.0
     public static let rxOffsetIosDbm: Double = 0.0
-    /// Short-range exponent, only used for "About X m" inside Very close.
+    /// Short-range exponent (d <= breakpointDistanceM).
     public static let pathLossShortN: Double = 2.0
-    /// UNCALIBRATED crowd exponent (far bands hide meters).
+    /// UNCALIBRATED crowd far-band exponent (continuous two-slope above breakpointDistanceM).
     public static let pathLossCrowdN: Double = 2.7
+    /// Breakpoint distance (m) where the continuous two-slope model switches from pathLossShortN to pathLossCrowdN.
+    public static let breakpointDistanceM: Double = 2.0
     public static let minValidRssiDbm: Double = -127.0
     public static let maxValidRssiDbm: Double = 20.0
 }
@@ -81,10 +83,38 @@ public enum Cal2Rssi {
         return "\(word) · About \(number) m"
     }
 
+    /// RADAR-CAL-1 (91bddc30 Part A): per-platform reference TX power at 1 m.
+    /// Uses `txPowerIosDbm` (−60 dBm) when `peerPlatform` is `"ios"`, else `txPowerAndroidDbm` (−56 dBm).
+    public static func txPowerForPlatform(_ peerPlatform: String?) -> Double {
+        if let p = peerPlatform?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), p == "ios" {
+            return Cal2Constants.txPowerIosDbm
+        }
+        return Cal2Constants.txPowerAndroidDbm
+    }
+
     /// Log-distance model with the same clamps as `rssiToDistanceMeters` (0.1–100 m).
     public static func distanceMeters(rssi: Double, txPowerDbm: Double, pathLossExponent: Double) -> Double {
         let raw = pow(10.0, (txPowerDbm - rssi) / (10.0 * pathLossExponent))
         return min(100.0, max(0.1, raw))
+    }
+
+    /// RADAR-CAL-1 (91bddc30 Part A): continuous, strictly monotonic two-slope log-distance estimator.
+    /// - For d <= breakpointDistanceM (2.0 m): `d = 10^((tx - rssi) / (10 * nShort))`
+    /// - For d >  breakpointDistanceM (2.0 m): `d = d_bp * 10^((tx - delta_bp - rssi) / (10 * nCrowd))`
+    ///   where `delta_bp = 10 * nShort * log10(d_bp)`.
+    public static func cal2DistanceMeters(
+        filteredRssiDbm: Double,
+        txPowerDbm: Double = Cal2Constants.txPowerAndroidDbm
+    ) -> Double {
+        let nShort = Cal2Constants.pathLossShortN
+        let nCrowd = Cal2Constants.pathLossCrowdN
+        let dBp = Cal2Constants.breakpointDistanceM
+        let deltaBp = 10.0 * nShort * log10(dBp)
+        let rssiAtBp = txPowerDbm - deltaBp
+        if filteredRssiDbm >= rssiAtBp {
+            return distanceMeters(rssi: filteredRssiDbm, txPowerDbm: txPowerDbm, pathLossExponent: nShort)
+        }
+        return dBp * pow(10.0, (rssiAtBp - filteredRssiDbm) / (10.0 * nCrowd))
     }
 }
 
@@ -111,10 +141,11 @@ public struct Cal2RssiTracker: Equatable, Sendable {
     public private(set) var lastFilteredRssi: Double?
 
     public init(
-        txPowerDbm: Double = Cal2Constants.txPowerAndroidDbm,
+        txPowerDbm: Double? = nil,
+        peerPlatform: String? = nil,
         rxOffsetDbm: Double = Cal2Constants.rxOffsetAndroidDbm
     ) {
-        self.txPowerDbm = txPowerDbm
+        self.txPowerDbm = txPowerDbm ?? Cal2Rssi.txPowerForPlatform(peerPlatform)
         self.rxOffsetDbm = rxOffsetDbm
     }
 
@@ -132,14 +163,10 @@ public struct Cal2RssiTracker: Equatable, Sendable {
         sampleCount = 0
     }
 
-    /// Distance for the current band: short-range n inside Very close, crowd n beyond.
+    /// Continuous two-slope distance estimate (monotonic across the breakpoint, independent of band hysteresis).
     public var distanceM: Double {
         guard let filtered = lastFilteredRssi else { return 100.0 }
-        return Cal2Rssi.distanceMeters(
-            rssi: filtered,
-            txPowerDbm: txPowerDbm,
-            pathLossExponent: currentBand == .immediate ? Cal2Constants.pathLossShortN : Cal2Constants.pathLossCrowdN
-        )
+        return Cal2Rssi.cal2DistanceMeters(filteredRssiDbm: filtered, txPowerDbm: txPowerDbm)
     }
 
     /// Processes one raw advert RSSI at `tSec` (seconds).

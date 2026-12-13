@@ -1,0 +1,65 @@
+{
+  "commit": "6a23b0bc789ee0c617e248869601966e987cfb55",
+  "generator": "docs/judges/SHOTS/generate.py",
+  "playwright": "1.66.0",
+  "device_scale_factor": 1,
+  "seed": "organizer-web/fixtures/seed.json",
+  "images": [
+    {
+      "file": "organizer-desk-1600x900.png",
+      "width": 1600,
+      "height": 900,
+      "full_page": false,
+      "surface": "organizer-web/",
+      "steps": "Load the desk on its seeded sample data, nothing clicked."
+    },
+    {
+      "file": "organizer-desk-1920x1080.png",
+      "width": 1920,
+      "height": 1080,
+      "full_page": false,
+      "surface": "organizer-web/",
+      "steps": "Load the desk on its seeded sample data, nothing clicked."
+    },
+    {
+      "file": "organizer-desk-report-detail-1600x900.png",
+      "width": 1600,
+      "height": 900,
+      "full_page": false,
+      "surface": "organizer-web/",
+      "steps": "Load the desk, select the first report card, scroll the detail card into view."
+    },
+    {
+      "file": "organizer-desk-announcement-1600x900.png",
+      "width": 1600,
+      "height": 900,
+      "full_page": false,
+      "surface": "organizer-web/",
+      "steps": "Type a 50-byte alert, submit 'Preview announcement' (page clock frozen so the mock stamp is stable)."
+    },
+    {
+      "file": "showcase-1600x900.png",
+      "width": 1600,
+      "height": 900,
+      "full_page": false,
+      "surface": "judges-showcase/",
+      "steps": "Load the page, viewport screenshot."
+    },
+    {
+      "file": "showcase-full-1600.png",
+      "width": 1600,
+      "height": 900,
+      "full_page": true,
+      "surface": "judges-showcase/",
+      "steps": "Load the page, full-page screenshot."
+    },
+    {
+      "file": "showcase-390x844.png",
+      "width": 390,
+      "height": 844,
+      "full_page": false,
+      "surface": "judges-showcase/",
+      "steps": "Load the page at phone width, viewport screenshot."
+    }
+  ]
+}

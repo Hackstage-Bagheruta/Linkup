@@ -3,10 +3,9 @@ package org.linkup.app.ui
 import android.app.AlertDialog
 import android.content.Context
 import android.content.DialogInterface
-import android.content.res.Configuration
-import android.graphics.Color
 import android.widget.CheckBox
 import android.widget.LinearLayout
+import org.linkup.app.ui.theme.LinkUpTheme
 
 /**
  * Shared destructive-action confirmation dialogs reused across:
@@ -15,11 +14,13 @@ import android.widget.LinearLayout
  */
 object DestructiveConfirmDialog {
 
-    fun destructiveColor(context: Context): Int {
-        val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        return if (night) Color.parseColor("#FF453A") else Color.parseColor("#FF3B30")
-    }
+    /**
+     * REDESIGN-3: tokens.md rule 2 allows exactly one "urgent" colour, coral `alert` (#FF6A60), so the
+     * two iOS system reds (#FF453A night / #FF3B30 day) are gone. The parameter stays for call-site
+     * compatibility and so a future light theme can re-tint.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun destructiveColor(context: Context): Int = LinkUpTheme.alert
 
     /** Shows a lightweight long-press action menu for a friend/conversation row. */
     fun showRowActions(

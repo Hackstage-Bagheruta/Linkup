@@ -49,11 +49,12 @@ What stays **open** (explicitly *not* approved by this decision — see §13):
    `deploy/uplink/RUNBOOK.md`).
 3. **Secret provisioning and rotation** — `HEAT_SIGNING_SEED_HEX`, `HEAT_SIGNING_KEY_ID`, `HEAT_ORGANIZER_TOKEN`
    from an external secret store, plus the public-key provisioning gap in §13.3.
-4. **Client enablement** — turning NET/HEAT sync on (base URL + flags) is a separate reviewed client change; the
-   shipped build stays OFF (§11).
+4. **Making the client's traffic succeed** — the build-config host and the two user opt-ins already ship (§11.1),
+   so this is no longer a "flip a flag" step: it is the three blockers in §13 (host install, server public key,
+   attestation). Until they land, an opted-in client sends requests that the host answers with `404` (§2).
 
-Approval of this document does **not** approve deployment, does not approve client enablement, and does not
-authorize publishing the host as production-ready.
+Approval of this document does **not** approve deployment, does not put any request on the wire by itself, and does
+not authorize publishing the host as production-ready.
 
 ---
 
@@ -97,8 +98,9 @@ Consequences, stated plainly:
    prototype and returns Cloudflare/origin `404` for every API path. No endpoint in §4 can be exercised against
    `https://linkup.zuik.us.to` today.
 2. `linkup.zuik.us.to` is nonetheless the **frozen canonical host**: the contract binds to that name, and the
-   operator action in §13.2 makes the reference server answer there. Clients keep NET/HEAT **OFF** in the shipped
-   build until that install is verified and the client change is approved (§11).
+   operator action in §13.2 makes the reference server answer there. Both apps already carry that host and gate every
+   request on a user opt-in that defaults OFF (§11.1), so until the install lands an opted-in client simply sees
+   `404`/transport errors and falls back to BLE-only behaviour.
 3. `uplink.zuik.us.to` is retired: **no A/AAAA/CNAME at any measurement** (Cloudflare answers the retired label
    with `NXDOMAIN` on one lookup and `NOERROR`/`ANSWER: 0` on the next — both mean "no address"; `curl` reports
    `Could not resolve host`). Any string match for `uplink.zuik` in a build config, fixture, test or document is a
@@ -240,6 +242,11 @@ signature and MUST NOT be canonicalised by any implementation.
   so offline phones receive it over BLE (1–2 hops).
 - The response is a **signed snapshot**, not a live count: it is cached for `reemit_sec` (90 s) and re-signed with
   a fresh `msg_id` when the cache expires (§9).
+- `reemit_sec` is **envelope metadata, not signed**: the Ed25519 preimage is the 38 B frame header + payload
+  (`ttl_sec` is header bytes 18–19; `reemit_sec` is not on the wire at all). It reports the interval the
+  answering server actually runs on, so it always equals `/health`'s `reemit_sec`; changing `HEAT_REEMIT_SEC`
+  therefore changes this field **without** changing `frame_hex`/`frame_b64`/`frame`, so a frame stays verifiable
+  byte-for-byte and phones need no change.
 
 ### 6.4 `POST /organizer` request
 
@@ -334,7 +341,7 @@ and re-measured on a locally started reference server (§12.2).
 | # | Quantity | Frozen value | Where |
 |---:|---|---|---|
 | 1 | Heatmap frame TTL (`ttl_sec`) | **300 s** | `HEAT_CONSTANTS.ttlSec` |
-| 2 | Snapshot re-emit / cache interval (`reemit_sec`) | **90 s** | `HEAT_CONSTANTS.reemitSec` |
+| 2 | Snapshot re-emit / cache interval (`reemit_sec`) | **90 s** default (`HEAT_REEMIT_SEC` overrides; `/health` and §6.3 report the effective value) | `HEAT_CONSTANTS.reemitSec` |
 | 3 | Crowdsourced aggregation window | **180 s** (3 min) | `HEAT_CONSTANTS.windowSec` |
 | 4 | Uplink `window_end` acceptance | `[now-180, now+60]` | HEAT §3.1 |
 | 5 | Clock-skew tolerance (forward) | **+60 s** | `HEAT_CONSTANTS.maxClockSkewSec` |
@@ -374,7 +381,7 @@ organizer overrides are lost. Clients MUST tolerate `404` on `/loc` and `0x0F` o
 | `HEAT_SIGNING_SEED_HEX` | public RFC 8032 demo seed | Ed25519 seed; **must** be replaced from a secret store. Using the demo seed logs a warning and is never valid for production data. |
 | `HEAT_ORGANIZER_TOKEN` | unset → `/organizer` disabled (`403 organizer_disabled`) | bearer token for `/organizer`; a token shorter than 16 characters logs a warning. Not exposed through the vhost. |
 | `HEAT_TRUSTED_PROXIES` | `127.0.0.1,::1` | comma-separated hops allowed to speak for the client via `CF-Connecting-IP`. Empty value = trust nobody (every request looks like the proxy). `*` logs a spoofing warning and MUST NOT be used. |
-| `HEAT_REEMIT_SEC` | `90` | snapshot cache/re-emit interval; changing it changes `reemit_sec` in §5 and the frame cadence. |
+| `HEAT_REEMIT_SEC` | `90` | snapshot cache/re-emit interval; changing it changes `reemit_sec` in §5 **and §6.3** plus the frame cadence (the signed frame itself is unaffected). Must be a positive integer: any other value is rejected at boot with **one** warning log line naming it, and the server runs on the 90 s default (a NaN interval would otherwise cache the snapshot forever while `/health` reported `reemit_sec: null`). |
 | `HEAT_ZONES_PATH` | `fixtures/map/heat_zones.json` | zone fixture path (the installer keeps a copy outside the repo). |
 | `HEAT_ORG_KEYS_PATH` | `ios/LinkUp/Resources/org_keys.json` | public-key table path; the server refuses to start when the configured `key_id` is absent, and `install.sh` rewrites it with the derived public key. |
 
@@ -409,20 +416,40 @@ organizer overrides are lost. Clients MUST tolerate `404` on `/loc` and `0x0F` o
 
 ---
 
-## 11. Client policy (unchanged and frozen)
+## 11. Client policy (frozen; §11.1 and §11.4 reconciled with the shipped client as of `main @ cd06f57`)
 
-1. **NET and HEAT sync are OFF in the shipped build.** iOS: `NetLoc.netLocEnabled = false` and
-   `LinkUpNetLocBaseURL = ""` (`ios/project.yml`). Android: `NetLocClient.Config(enabled = false, baseUrl = "")`
-   (`LinkUpBleService.kt`). Enabling either is a separate reviewed client change gated on §13.
+1. **The frozen host is compiled into both builds; the traffic is not.** Debug and Release carry
+   `https://linkup.zuik.us.to` as of `main @ cd06f57`: iOS from `LINKUP_CLOUD_BASE_URL` in `ios/project.yml`
+   (`settings.base`, so both configurations get the same host), expanded into the generated Info.plist key
+   `LinkUpNetLocBaseURL` (`ios/project.yml` → `info.properties`); Android from `BuildConfig.UPLINK_BASE_URL`
+   (`android/app/build.gradle.kts`, `defaultConfig.buildConfigField`), read only through `UplinkConfig.baseUrl`
+   (`android/app/src/main/java/org/linkup/app/uplink/UplinkConfig.kt`). What is OFF by default is **consent**, and
+   the gates are explicit: NET-LOC needs both RADAR-3 "share my position with friends nearby" **and** "Friend
+   location over internet" (`CloudBackend.netLocEnabled(shareLocationNearby:netLocationOptIn:baseURL:)`,
+   `ios/LinkUp/Services/CloudBackend.swift`; Android `UplinkOptIn.isNetLocationEnabled`, key `net_location_enabled`,
+   stored `false`); crowd sync needs "Share crowd data" (`CloudBackend.crowdSyncEnabled(shareCrowdData:isConfigured:)`;
+   Android `UplinkOptIn.isCrowdSharingEnabled`, key `share_crowd`, stored `false`), and that switch is user-visible in
+   Settings (`ios/LinkUp/Views/SettingsView.swift`, "Crowd heatmap" section).
+   **Privacy consequence:** a fresh install knows the host but sends nothing — no `POST /crowd`, no `GET /heatmap`,
+   no `PUT`/`GET /loc` — until the user turns on the matching privacy switch; with every cloud switch OFF (the
+   default) the app issues no NET or HEAT request at all. The client-enablement change anticipated by v1 has landed;
+   what stays gated on §13 is *serving* that traffic (host install, server key, attestation).
 2. **Offline-first is inviolable.** BLE discovery, pairing, radar, relay, chat and the map MUST work fully with no
    network, no NET traffic, no DNS and no retries that can block the BLE path. NET/HEAT only add.
 3. **No background network.** No NET or HEAT request while the app is in the background
    (`appForeground = false` → `reason: background`). No wake-ups, no background fetch, no push.
 4. **Base URL comes from build config**, never from a hard-coded literal in logic and never from user input:
-   - iOS: Info.plist key `LinkUpNetLocBaseURL` (generated from `ios/project.yml`), default empty.
-   - Android: `NetLocClient.Config.baseUrl`, default empty. A `BuildConfig` field does not exist yet; adding one
-     is part of the client-enablement change (§13.4), not of this document.
-   The frozen value once enabled is `https://linkup.zuik.us.to` — with no trailing path, no `/api`, no port.
+   - iOS: `LINKUP_CLOUD_BASE_URL` (`ios/project.yml`) → Info.plist key `LinkUpNetLocBaseURL` → resolved once by
+     `CloudBackend.baseURL(bundle:)` (`ios/LinkUp/Services/CloudBackend.swift`), which requires an absolute `https`
+     URL with a host and normalises it to a directory URL. Plain `http` is accepted only for loopback in DEBUG
+     builds, for the local reference server.
+   - Android: `BuildConfig.UPLINK_BASE_URL` → `UplinkConfig.baseUrl`
+     (`android/app/src/main/java/org/linkup/app/uplink/UplinkConfig.kt`), the single validator: it accepts only a
+     bare `https://host[:port]` origin and yields `""` otherwise. `defaultConfig` gives Debug and Release the same
+     value; it is overridable per machine/CI with `UPLINK_BASE_URL` in `android/gradle.properties` or
+     `-PUPLINK_BASE_URL`.
+   The value shipped in both builds is `https://linkup.zuik.us.to` — no trailing path, no `/api`, no port. A build
+   that overrides it with anything but an HTTPS origin ends up with a disabled transport rather than plaintext.
 5. **Cadence** (no faster): `/loc` PUT ≤ 1 per **15 s** per mailbox; GET ≤ 1 per **15 s** (radar open) or **60 s**
    (radar closed, sharing ON); `POST /crowd` ≥ 60 s apart; `GET /heatmap` no faster than ~90 s (the server cache
    interval) and never in a tight loop.
@@ -553,14 +580,27 @@ Unchanged by the hardening (re-verified): endpoint set, paths, mailbox DTO and i
    route to the Node process, then verified with `GET /health` → `200` through Cloudflare. Procedure:
    `deploy/uplink/RUNBOOK.md`, summarised in `docs/ops/DEPLOY.md`. This workstation has **no LAN route** to the
    Proxmox host, so the install is performed by the operator, not from here.
-3. **Server-key provisioning gap (blocking for `/heatmap`).** `ios/LinkUp/Resources/org_keys.json` and
-   `android/app/src/main/assets/org_keys.json` are `[]`, and the reference server refuses to start unless the
-   deployed `key_id` public key is present, so `GET /heatmap` frames cannot be verified by a shipped client today.
-   The deployment MUST provision the server key pair from secrets and publish **only** the public key in both
-   `org_keys.json` files through a reviewed change. Until then the hosted `/heatmap` is unusable even when served.
-4. **Client enablement change (separate review).** Set `NetLoc.netLocEnabled`/`LinkUpNetLocBaseURL` (iOS) and a
-   `BuildConfig`-backed `NetLocClient.Config` (Android, field does not exist yet) to the frozen host, plus
-   HEAT-sync flags. Gated on items 1–3 and on a passing reference-server run.
+3. **Server-key provisioning gap (still blocking for `/heatmap`, now scoped to Release).** Both shipped files,
+   `ios/LinkUp/Resources/org_keys.json` and `android/app/src/main/assets/org_keys.json`, are `[]` as of
+   `main @ cd06f57`. Debug builds do not depend on them: `OrganizerKeyStore.loadBundled()` adds the demo
+   `key_id = 1` public key under `#if DEBUG` (`ios/LinkUp/Protocol/OrganizerKeyStore.swift`), and
+   `android/app/src/debug/assets/org_keys.json` ships the same `key_id = 1` key (`server/heatmap/fixtures/
+   org_keys.test.json` carries the identical `pk`). Re-derived for a client that now actually calls the endpoint:
+   a **Debug** build can verify a `HEATMAP` frame signed by the demo key; a **Release** build has no key at all, so
+   `GET /heatmap` succeeds at the HTTP level but every frame is dropped as an unknown `key_id` and the heatmap stays
+   BLE/organizer-only. The reference server is affected the same way — its default `HEAT_ORG_KEYS_PATH` points at
+   the empty iOS file, so it refuses to start until a key is provisioned, which is why §12.2/§12.3 drive it through
+   `fixtures/org_keys.test.json`. The deployment MUST provision the server key pair from secrets and publish **only**
+   the public key in both `org_keys.json` files through a reviewed change; until then `POST /crowd` works but the
+   hosted `/heatmap` is unusable for Release users.
+4. **Client enablement — LANDED; this item now tracks only what is still open.** The build-config host and the two
+   user opt-ins described in §11.1/§11.4 exist on `main`: iOS `LINKUP_CLOUD_BASE_URL` → `LinkUpNetLocBaseURL` with
+   `CloudBackend` and the visible "Crowd heatmap" switch; Android `BuildConfig.UPLINK_BASE_URL`, `UplinkConfig` and
+   `UplinkOptIn`. Two names in the v1.1 text are therefore wrong now and must not be copied into new work:
+   `NetLoc.netLocEnabled` is a function (`ios/LinkUp/Signal/NetLoc.swift`), not a constant, and the Android config
+   type is `NetLocConfig` (constructed in `android/app/src/main/java/org/linkup/app/ble/NetLocClient.kt`), not
+   `NetLocClient.Config`. Opted-in users still get nothing useful until items 1–3 land: no served host, no
+   verifiable `/heatmap` key, no attestation decision.
 5. **Client-IP visibility behind the proxy — RESOLVED in code (`b523467`), still an install requirement.** v1
    recorded that the server used only the socket peer address, so behind a local proxy every client collapsed to
    `127.0.0.1` and every zone published `unknown`. The server now resolves the client IP as: the TCP peer, unless
@@ -600,6 +640,18 @@ Unchanged by the hardening (re-verified): endpoint set, paths, mailbox DTO and i
 
 ## Changelog
 
+- **2026-12-13 — truth-sync with the shipped client (`main @ cd06f57`), no wire change.** A docs-drift audit found
+  that three passages described a build that no longer exists: §0 item 4, §2 consequence 2, §11.1, §11.4, §13.3 and
+  §13.4 all said NET/HEAT sync was compiled off with an empty base URL. Both apps now ship
+  `https://linkup.zuik.us.to` (`ios/project.yml` → `LinkUpNetLocBaseURL`; `android/app/build.gradle.kts`
+  `UPLINK_BASE_URL`) and gate every request on a user opt-in that defaults OFF, so those passages now describe the
+  host as baked in and consent as the gate, and state the privacy consequence explicitly. Two names were also
+  corrected: `NetLoc.netLocEnabled` is a function (`ios/LinkUp/Signal/NetLoc.swift`), and the Android config type is
+  `NetLocConfig`, constructed in `android/app/src/main/java/org/linkup/app/ble/NetLocClient.kt` — not
+  `NetLocClient.Config` built in `LinkUpBleService.kt`, which only receives the client instance. §13.3 was re-derived for a client that actually calls `/heatmap`: Debug builds verify frames
+  through the `#if DEBUG` demo `key_id = 1`, Release builds (both `org_keys.json` are still `[]`) cannot. Endpoint
+  set, DTOs, preimage, error codes, auth model and every TTL/rate/retention number are untouched; the v1 approval in
+  §0 stands.
 - **2026-12-13 — v1.1 (reconciled, no wire change).** Read the hardened reference server (`b523467`) back into the
   frozen text and re-measured it (§12.3): oversized bodies now answer `413 { "error": "body_too_large" }` instead
   of closing the socket (§3, §7); unsupported methods on real paths answer `405` + `Allow` instead of `404` (§3,

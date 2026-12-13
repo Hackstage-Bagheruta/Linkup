@@ -6,30 +6,24 @@ final class NotificationPolicyTests: XCTestCase {
     private let friendId = Data(repeating: 0xB2, count: 8)
     private let otherId = Data(repeating: 0xC3, count: 8)
 
-    // MARK: First-run sequencer
+    // MARK: First-run order (P1 11a6cd45: username → Bluetooth only; notifications are just-in-time)
 
-    func testUsernameComesFirst() {
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: true, notificationStepDone: false, authStatus: .notDetermined), .username)
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: true, notificationStepDone: true, authStatus: .authorized), .username)
+    func testFirstRunIsUsernameThenBluetooth() {
+        XCTAssertEqual(FirstRunSequencer.step(needsUsername: true, bluetoothStepAnswered: false), .username)
+        XCTAssertEqual(FirstRunSequencer.step(needsUsername: true, bluetoothStepAnswered: true), .username)
+        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, bluetoothStepAnswered: false), .bluetooth)
+        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, bluetoothStepAnswered: true), .done)
     }
 
-    func testNotificationsStepAfterUsernameWhenNeverAsked() {
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, notificationStepDone: false, authStatus: .notDetermined), .notifications)
-    }
-
-    func testWaitsForStatusBeforeDecidingSoBluetoothDoesNotStartEarly() {
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, notificationStepDone: false, authStatus: nil), .waiting)
-    }
-
-    func testAskedOnlyOnce() {
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, notificationStepDone: true, authStatus: .notDetermined), .done,
-                       "'Not now' was answered: don't ask again")
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, notificationStepDone: true, authStatus: nil), .done)
-    }
-
-    func testSkipsCardWhenSystemAlreadyDecided() {
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, notificationStepDone: false, authStatus: .authorized), .done)
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, notificationStepDone: false, authStatus: .denied), .done)
+    /// Notifications are NOT a first-run step anymore (audit be1b09e0 §5.1): the permission is asked by
+    /// `requestAnnouncementNotificationPermissionIfNeeded()` from Announcements/Settings instead.
+    func testNotificationsAreNotPartOfTheFirstRun() {
+        let steps: [FirstRunStep] = [
+            FirstRunSequencer.step(needsUsername: true, bluetoothStepAnswered: false),
+            FirstRunSequencer.step(needsUsername: false, bluetoothStepAnswered: false),
+            FirstRunSequencer.step(needsUsername: false, bluetoothStepAnswered: true),
+        ]
+        XCTAssertEqual(steps, [.username, .bluetooth, .done])
     }
 
     func testOffBannerOnlyWhenDenied() {
@@ -109,18 +103,6 @@ final class NotificationPolicyTests: XCTestCase {
     // MARK: AppState wiring
 
     @MainActor
-    func testNotificationStepIsPersistedAfterNotNow() {
-        let name = "NotificationPolicyTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
-        let state = AppState(userDefaults: defaults)
-        XCTAssertFalse(state.notificationStepDone)
-        state.completeNotificationStep(allow: false)
-        XCTAssertTrue(state.notificationStepDone)
-        XCTAssertTrue(AppState(userDefaults: defaults).notificationStepDone, "asked once, across launches")
-    }
-
-    @MainActor
     func testNotificationTapOpensConversationsTabForPairedFriendOnly() {
         let name = "NotificationPolicyTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
@@ -144,5 +126,59 @@ final class NotificationPolicyTests: XCTestCase {
         XCTAssertEqual(state.openChatFriendId, friendId, "a late onDisappear of another chat keeps the open one")
         state.clearOpenChat(friendId)
         XCTAssertNil(state.openChatFriendId)
+    }
+
+    // MARK: Mute alerts (ea27f538 / b491a7dd, Android NotificationPolicy isMuted parity)
+
+    private func mutedInput(muted: Bool, active: Bool = false) -> MessageNotificationPolicy.Input {
+        .init(msgIdHex: "8e00000000000001", senderId: friendId, text: "At the main stage", isOutgoing: false,
+              isNewMessage: true, friendName: "Ana", openChatFriendId: nil, appIsActive: active,
+              authorized: true, hidePreviews: false, muted: muted)
+    }
+
+    func testMutedSuppressesMessageNotifications() {
+        XCTAssertNotNil(MessageNotificationPolicy.content(for: mutedInput(muted: false)))
+        XCTAssertNil(MessageNotificationPolicy.content(for: mutedInput(muted: true)), "muted: no notification")
+        XCTAssertNil(MessageNotificationPolicy.content(for: mutedInput(muted: true, active: true)))
+    }
+
+    func testMutedDefaultsToFalseInTheInput() {
+        let legacy = MessageNotificationPolicy.Input(
+            msgIdHex: "8e00000000000002", senderId: friendId, text: "hi", isOutgoing: false, isNewMessage: true,
+            friendName: "Ana", openChatFriendId: nil, appIsActive: false, authorized: true, hidePreviews: false
+        )
+        XCTAssertFalse(legacy.muted)
+        XCTAssertNotNil(MessageNotificationPolicy.content(for: legacy))
+    }
+
+    func testAnnouncementNotificationRespectsMuteAndDedup() {
+        XCTAssertTrue(MessageNotificationPolicy.shouldNotifyAnnouncement(muted: false, isDuplicate: false))
+        XCTAssertFalse(MessageNotificationPolicy.shouldNotifyAnnouncement(muted: true, isDuplicate: false))
+        XCTAssertFalse(MessageNotificationPolicy.shouldNotifyAnnouncement(muted: false, isDuplicate: true))
+        XCTAssertFalse(MessageNotificationPolicy.shouldNotifyAnnouncement(muted: true, isDuplicate: true))
+    }
+
+    func testOffBannerWhenDeniedOrMuted() {
+        XCTAssertFalse(MessageNotificationPolicy.showsOffBanner(systemDenied: false, muted: false))
+        XCTAssertTrue(MessageNotificationPolicy.showsOffBanner(systemDenied: true, muted: false))
+        XCTAssertTrue(MessageNotificationPolicy.showsOffBanner(systemDenied: false, muted: true))
+        XCTAssertTrue(MessageNotificationPolicy.showsOffBanner(systemDenied: true, muted: true))
+    }
+
+    @MainActor
+    func testAppStateMuteAlertsDefaultOffPersistsAndShowsBanner() throws {
+        let suite = "org.linkup.tests.mutealerts.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let app = AppState(userDefaults: defaults)
+        XCTAssertFalse(app.muteAlerts, "off by default")
+        let bannerBefore = app.showsNotificationsOffBanner
+        app.muteAlerts = true
+        XCTAssertTrue(app.showsNotificationsOffBanner, "muted → 'Notifications are off · Turn on' banner")
+        XCTAssertTrue(AppState(userDefaults: defaults).muteAlerts, "survives a relaunch")
+        app.muteAlerts = false
+        XCTAssertEqual(app.showsNotificationsOffBanner, bannerBefore)
+        XCTAssertFalse(AppState(userDefaults: defaults).muteAlerts)
     }
 }

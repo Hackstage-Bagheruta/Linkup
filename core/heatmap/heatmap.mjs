@@ -764,7 +764,25 @@ export class HeatmapAggregator {
     return { zones, levels };
   }
 
-  buildSignedSnapshot({ keyId, privateKey, publicKey, msgId, nowSec, ttlSec = HEAT_CONSTANTS.ttlSec }) {
+  /**
+   * Build one signed frame plus its HTTP envelope (`GET /heatmap` body).
+   *
+   * `reemitSec` is the **effective** snapshot cache/re-emit interval of the caller (the server passes its
+   * configured `HEAT_REEMIT_SEC`) and is reported verbatim as `httpResponse.reemit_sec`. It is envelope
+   * metadata only: it is NOT part of the signed frame — the Ed25519 preimage is header + payload
+   * (`ttl_sec` lives in the header, `reemit_sec` does not appear on the wire at all), so changing it does
+   * not change `frame_hex`/`frame_b64` and phones decode the frame unchanged. Defaults to
+   * `HEAT_CONSTANTS.reemitSec` so an unconfigured caller keeps the documented 90 s.
+   */
+  buildSignedSnapshot({
+    keyId,
+    privateKey,
+    publicKey,
+    msgId,
+    nowSec,
+    ttlSec = HEAT_CONSTANTS.ttlSec,
+    reemitSec = HEAT_CONSTANTS.reemitSec,
+  }) {
     const { zones, levels } = this.aggregateAll(nowSec);
     const frame = buildHeatmapFrame({
       keyId,
@@ -783,7 +801,7 @@ export class HeatmapAggregator {
         version: HEAT_CONSTANTS.payloadVersion,
         snapshot_at: nowSec,
         ttl_sec: ttlSec,
-        reemit_sec: HEAT_CONSTANTS.reemitSec,
+        reemit_sec: reemitSec,
         zone_count: this.zoneCount,
         frame_hex: hex(frame),
         frame_b64: frame.toString('base64'),

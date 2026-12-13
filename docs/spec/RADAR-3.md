@@ -221,11 +221,14 @@ Non-negotiable rules:
   `nonce || ciphertext || tag`. It never sees a user id, a name, coordinates, or a key.
 - The app is offline-first and works 100 % without internet. NET only adds.
 - The host is **frozen**: **`https://linkup.zuik.us.to`** — see [`docs/ops/UPLINK-API.md`](../ops/UPLINK-API.md)
-  **v1** (human lead `teodor`, 2026-12-13; `uplink.zuik.us.to` is retired). Clients read that base URL from **build
-  config** (iOS `LinkUpNetLocBaseURL` in `ios/project.yml`, Android `NetLocClient.Config.baseUrl`), never from code.
-- NET stays OFF in the shipped build (`netLocEnabled = false`, base URL empty) until a separate reviewed client
-  change; there is still no served `/loc` on that host (the origin answers the static organizer prototype only, see
-  UPLINK-API §2), and the reference server (ania-opencode) otherwise runs locally only.
+  **v1.1** (human lead `teodor`, 2026-12-13; `uplink.zuik.us.to` is retired). Clients read that base URL from **build
+  config**, never from code: iOS `LINKUP_CLOUD_BASE_URL` in `ios/project.yml` → Info.plist `LinkUpNetLocBaseURL`
+  (resolved by `CloudBackend`), Android `BuildConfig.UPLINK_BASE_URL` via `UplinkConfig.baseUrl`. That host is
+  **already compiled into both shipped builds** as of `main @ cd06f57`.
+- NET is **opt-in, OFF by default**: `NetLoc.netLocEnabled(shareLocationNearby:netLocationOptIn:baseURL:)` requires
+  RADAR-3 sharing *and* the "Friend location over internet" switch (Android `UplinkOptIn.isNetLocationEnabled`), so a
+  fresh install uploads nothing. There is still no served `/loc` on that host (the origin answers the static
+  organizer prototype only, see UPLINK-API §2), and the reference server otherwise runs locally only.
 
 ### NET.1 Keys and mailbox id
 
@@ -305,7 +308,10 @@ shape errors).
 
 Per friend per tick. Reference: `netDecision`; vectors: `decision`.
 
-1. NET disabled in the build, offline, or the friend has no `xpk` → nothing.
+1. NET disabled (no build host, or the user has not turned on **both** "Share my position with friends nearby" and
+   the separate **"Friend location over internet"** switch, OFF by default), offline, or the friend has no `xpk`
+   → nothing. Uploading to a server is its own consent even though the body is end-to-end encrypted (Android
+   `UplinkOptIn.KEY_NET_LOCATION`; iOS `netLocationOptIn`; ruling #7503).
 2. The friend is nearby over BLE (seen ≤ 60 s ago, §4 rule 2) → **BLE only, no NET for this friend** (less server exposure).
 3. **PUT**, at most once per **15 s** per mailbox:
    - when my radar is open or the friend's NET `FLAG_REQ` arrived < 60 s ago;
@@ -333,7 +339,9 @@ Per friend per tick. Reference: `netDecision`; vectors: `decision`.
 - `LocationSharingEngine`: `makeNetPut` / `makeNetStop` / `handleNetBody` / `netReaderPaths` share `K_send` and the
   persisted `seq` counters with BLE; `last_net_mid` skip; NET fixes in RAM only (`netEntries`).
 - `NetLocClient`: ephemeral `URLSession` (no cookies, no cache), `NWPathMonitor` for `online`. Enabled only when
-  `NetLoc.netLocEnabled` (false) **and** the Info key `LinkUpNetLocBaseURL` (empty in `project.yml`) is set.
+  `CloudBackend.netLocEnabled(shareLocationNearby:netLocationOptIn:baseURL:)` holds: both Settings switches ON
+  and the Info key `LinkUpNetLocBaseURL` set. Turning "Friend location over internet" OFF first PUTs one NET
+  `FLAG_STOP` (as the sharing switch does), then stops all NET traffic.
 - Radar: a friend drawn from a NET fix (not in BLE range) appears on the radar only, labelled "via internet · N s".
   `relay_stats` gains `net_tx` / `net_rx` / `net_drop` (counts only).
 
@@ -348,6 +356,9 @@ Per friend per tick. Reference: `netDecision`; vectors: `decision`.
   `deploy/uplink/RUNBOOK.md`) — nothing here deploys. The client base URL is a build setting, empty by default.
 
 ## Changelog
+
+- 2026-12-13 r7: §NET.4 rule 1 — separate "Friend location over internet" consent (default OFF) on both platforms,
+  Android authoritative (ruling #7503). No wire change.
 
 - 2026-12-13 r6: §NET host frozen — canonical base URL `https://linkup.zuik.us.to` per
   [`docs/ops/UPLINK-API.md`](../ops/UPLINK-API.md) v1 (human lead, task `ac613561`); §NET.2/§NET.5 point at the

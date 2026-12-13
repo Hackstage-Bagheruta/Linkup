@@ -133,10 +133,12 @@ public enum LocFuse {
     /// "Nearby, no direction" list).
     public static func plotFused(_ sources: [Source], now: Double, own: Radar6.OwnNow?,
                                  ownHistory: [Radar6.Fix] = [], peerHistory: [Radar6.Fix] = [],
-                                 k: Double? = nil) -> (fused: Fused?, plot: Radar6.Plot?) {
+                                 k: Double? = nil, rssiDbm: Double? = nil, rssiAgeSec: Double? = nil,
+                                 rssiDistanceM: Double? = nil) -> (fused: Fused?, plot: Radar6.Plot?) {
         let fused = fuse(sources, now: now, k: k)
         let plot = Radar6.plotGPS(now: now, own: own, peer: peerFix(fused, now: now),
-                                 ownHistory: ownHistory, peerHistory: peerHistory)
+                                 ownHistory: ownHistory, peerHistory: peerHistory,
+                                 rssiDbm: rssiDbm, rssiAgeSec: rssiAgeSec, rssiDistanceM: rssiDistanceM)
         return (fused, plot)
     }
 

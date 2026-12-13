@@ -1,12 +1,25 @@
 # Organizer platform — manual acceptance checklist (v1)
 
-Task: `9286c604` ORG-SEED (QA piece). Companion to `docs/ops/ORGANIZER-PLATFORM.md` v1.
+Task: `9286c604` ORG-SEED (QA piece). Companion to `docs/ops/ORGANIZER-PLATFORM.md` v1, which lives on branch
+`docs/organizer-platform-spec` (commit `e806092`) and is **not** on `main`.
 Use this after ORG-BACKEND/ORG-WEB/ORG-IOS/ORG-ANDROID land. The desk and the phone must agree on **signed
 frames**, not on a private JSON truth.
 
+> **Status as of `main @ cd06f57`: NOT EXECUTABLE — the backend this checklist exercises is not on `main`.**
+> Only `server/heatmap/` exists, serving `/health`, `/crowd`, `/heatmap`, `/organizer` and `/loc/{mailbox}`
+> (`docs/ops/UPLINK-API.md` §4). There is no `server/org`, no database (the reference server keeps RAM-only state),
+> and no `/org/v1` or `/device/v1` route, so §2–§8 describe the **intended** acceptance run rather than something a
+> tester can perform today. Rows that depend on those routes are marked **PENDING**. For the same reason this
+> document does not contradict `docs/ops/UPLINK-API.md`: that contract freezes the *shipped* surface and states
+> that `/announcements` and every non-§4 endpoint "do not exist". The independent `/device/v1` conformance harness
+> is tracked separately as board task `1d93e33b` (CONFORMANCE-DEVICE); the mobile side as `4971d189` (ORG-ANDROID).
+
 ## 0. Preconditions
 
-- Backend running locally (or on `https://linkup.zuik.us.to`) with the seeded database/fixtures.
+- **PENDING** — a backend serving the organizer desk is not on `main` (see the status note above). Once it exists it
+  runs locally, or on `https://linkup.zuik.us.to` after the operator deploy, with the seeded fixtures from
+  `organizer-web/fixtures/seed.json` — note that the deployed `server/heatmap/` is **stateless and has no database**,
+  so "database/fixtures" here means the desk's seed file, not server-side persistence.
 - Organizer key `key_id` 1 in both `org_keys.json` files; desk signing seed in the env, never in the repo.
 - One iPhone and one Android phone with the current debug build; Bluetooth on, network **off** for the offline
   runs and on for the sync runs.
@@ -28,28 +41,39 @@ node --test core/reports/report.test.mjs
 node --test core/heatmap/heatmap.test.mjs core/netloc/netloc.test.mjs core/radar/radar3.test.mjs
 node --test server/heatmap/server.test.mjs
 
-# when server/org exists
-node --test server/org/**/*.test.mjs
+# when server/org exists — this must FAIL if it exists but ships no tests (a bare
+# `node --test server/org/**/*.test.mjs` matches 0 files and exits 0, which reads as a pass)
+if [ -d server/org ]; then
+  tests=$(find server/org -type f -name '*.test.mjs')
+  [ -n "$tests" ] || { echo "FAIL: server/org exists but contains no *.test.mjs"; exit 1; }
+  node --test $tests
+else
+  echo "SKIP: server/org is not on main yet (spec branch docs/organizer-platform-spec)"
+fi
 
 # Android
 cd android && ./gradlew :app:testDebugUnitTest :app:assembleDebug
 
 # iOS (on a Mac with the simulator)
+# iOS (on a Mac with the simulator). The .xcodeproj is NOT committed — generate it first from ios/project.yml:
+cd ios && xcodegen generate && cd ..
 xcodebuild test -project ios/LinkUp.xcodeproj -scheme LinkUp -destination 'platform=iOS Simulator,name=iPhone 17e'
 ```
 
 Record the commit SHA and the totals. Any skipped suite must say why (no SDK/device, etc.).
 
-## 2. Desk — session and roles
+## 2. Desk — session and roles **PENDING** (needs `/org/v1`)
 
-1. Open `/` on the desk host. Expect the login screen, not the prototype's mock banner.
+1. **PENDING** — open `/` on the desk host. Today that origin serves the **static prototype** (mock gateway, state in
+   this browser only; `organizer-web/README.md`), not a login screen. Treat "login screen instead of the mock banner"
+   as the post-backend expectation, and do not file the current banner as a bug.
 2. Submit a wrong password → `401 unauthorized`, no session cookie/token stored; the form shows an error.
 3. Submit the desk secret → session created; `GET /org/v1/whoami` shows the signer `key_id` and its 8-hex
    fingerprint.
 4. In a second browser profile open the desk with a **read-only** role (if supported) → writes are `403`, reads work.
 5. Log out → `DELETE /org/v1/session`; refresh keeps the desk logged out. A stale tab gets `401`, not a crash.
 
-## 3. Desk — reports and resolution
+## 3. Desk — reports and resolution **PENDING** (needs `/org/v1`, `/device/v1/reports/active`)
 
 1. With the seed loaded, the report list shows 20 reports, newest first; the status filter shows active,
    escalated, expired and resolved; every LOW-6 category 0..9 appears.
@@ -65,7 +89,7 @@ Record the commit SHA and the totals. Any skipped suite must say why (no SDK/dev
 6. Try an unsigned/foreign RESOLVE frame via the device API → rejected with the LOW-6 reason; no state change.
 7. Expired report (`no > yes + 1` or TTL) is not on the map; it is visible behind the filter only.
 
-## 4. Desk — announcements
+## 4. Desk — announcements **PENDING** (needs `/org/v1`; frame checks in step 2 are BLE and can run today)
 
 1. Compose an alert <=200 UTF-8 bytes; preview shows the text; publish returns `msg_id` + signed
    `frame_hex`/`frame_b64` and a signature status.
@@ -79,7 +103,7 @@ Record the commit SHA and the totals. Any skipped suite must say why (no SDK/dev
 6. Check the default `ttl_sec` (1800) and that a desk cannot publish longer than the contract permits.
 7. Announcement history shows who (`key_id`), when, `msg_id`, signature state; no edit/delete action exists.
 
-## 5. Desk — heat and venue
+## 5. Desk — heat and venue **PENDING** (needs `/org/v1` and `/device/v1/heatmap`; the `POST /organizer` half can run against `server/heatmap`)
 
 1. Heat panel lists all 32 zones with level and reporter count; `unknown` (15) renders distinctly.
 2. Set zone 0 to level 3; a phone fetching `/device/v1/heatmap` shows the override in the next snapshot; stale
@@ -90,7 +114,7 @@ Record the commit SHA and the totals. Any skipped suite must say why (no SDK/dev
 5. Stop the backend: the desk shows a stale-data banner and keeps the last snapshot; it must not show an empty
    venue or a fake "live" state. Restart and confirm the poll recovers with backoff.
 
-## 6. Phones — report / vote / resolve
+## 6. Phones — report / vote / resolve **PENDING** (needs `/device/v1`; BLE-only steps in 1, 4–7 can run today)
 
 Repeat on iOS and Android.
 
@@ -107,7 +131,7 @@ Repeat on iOS and Android.
 7. Deny location permission: reports that need a fix are unavailable; the rest of the app (radar, messaging)
    still works. No crash, no empty report with a fake position.
 
-## 7. Phones — announcements and heat
+## 7. Phones — announcements and heat **PENDING** where `/device/v1/*` is used; the BLE half runs today
 
 1. An announcement published on the desk reaches the phone over BLE (verified frame) and/or
    `/device/v1/announcements`; the banner shows once, the history shows it once (dedup by `msg_id`).
@@ -116,7 +140,7 @@ Repeat on iOS and Android.
 4. Heat: with "Share crowd data" ON the phone posts a signed `/crowd` uplink and fetches the signed heat frame;
    with it OFF no uplink is sent. Stop the server → backoff, no crash, BLE radar unaffected.
 
-## 8. Security and privacy spot checks
+## 8. Security and privacy spot checks **PENDING** for the `/org/v1`/`/device/v1` CORS row; the rest is checkable now
 
 - No free text/photo/severity/user id in any report payload or desk response.
 - No precise GPS in the desk: stored positions are 6 dp from the LOW-6 frame; desk renders 4 dp; no device/IP

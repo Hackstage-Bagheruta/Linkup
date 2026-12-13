@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>LinkUp — interactive prototype</title>
+<style>
+:root{--bg:#000;--surface:#0c0d0c;--surface2:#161816;--stroke:#ffffff1f;--text:#fff;--muted:#ffffffa8;--faint:#ffffff70;--green:#00ff00;--pink:#e24cf8;--coral:#ff6a60;--amber:#f4d03f;--font:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font)}body{min-height:100vh}button{font:inherit}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 22px;border-bottom:1px solid var(--stroke);position:sticky;top:0;background:#000e;backdrop-filter:blur(8px);z-index:5}
+.brand{display:flex;align-items:center;gap:8px;font-weight:900;letter-spacing:-.02em}.brand i{width:12px;height:12px;border-radius:50%;background:var(--green);display:inline-block}
+nav{display:flex;gap:6px;flex-wrap:wrap}nav button{border:1px solid var(--stroke);background:var(--surface);color:var(--muted);border-radius:999px;padding:9px 14px;font-weight:800;cursor:pointer}nav button[aria-selected="true"]{background:var(--green);color:#000;border-color:var(--green)}
+main{padding:22px;max-width:1180px;margin:0 auto}.view{display:none}.view.active{display:block}
+h1{font-size:clamp(34px,6vw,80px);line-height:.95;letter-spacing:-.04em;margin:0 0 10px}h1 em{color:var(--green);font-style:normal}
+.lede{color:var(--muted);max-width:62ch;line-height:1.5;margin:0 0 22px}
+.card{border:1px solid var(--stroke);border-radius:18px;background:linear-gradient(160deg,#0b120c,#070907);padding:18px}
+.grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.radar{position:relative;aspect-ratio:1;max-width:460px;margin:0 auto;border-radius:50%;border:1px solid var(--stroke);background:radial-gradient(circle,#0b160d,#000);overflow:hidden}
+.radar svg{width:100%;height:100%;display:block}.radar .sweep{transform-origin:50% 50%;animation:sweep 6s linear infinite}
+@keyframes sweep{to{transform:rotate(360deg)}}.radar .blip{transition:cx .7s ease,cy .7s ease}
+.radar-label{position:absolute;left:50%;bottom:5%;transform:translateX(-50%);background:#000c;border:1px solid #00ff0059;color:var(--green);border-radius:999px;padding:8px 12px;font-weight:900;white-space:nowrap}
+.btn{border:1px solid #00ff0073;background:#00ff0014;color:var(--green);border-radius:999px;padding:11px 16px;font-weight:900;cursor:pointer}.btn[disabled]{opacity:.4;cursor:default}
+.phones{position:relative;display:flex;justify-content:space-between;gap:20px;min-height:180px;align-items:center}.phone{width:92px;height:92px;border-radius:50%;border:1px solid var(--stroke);background:var(--surface2);display:grid;place-items:center;font-weight:900}.phone small{display:block;color:var(--faint);font-size:10px;letter-spacing:.14em;margin-top:3px}.packet{position:absolute;left:0;top:50%;width:30px;height:30px;border-radius:50%;background:var(--green);color:#000;display:grid;place-items:center;font-weight:900;transform:translate(-50%,-50%);opacity:0}
+.status{color:var(--pink);font-weight:900;margin:12px 0 0}
+.map{width:100%;border:1px solid var(--stroke);border-radius:16px;background:#0b100d}.legend{display:flex;gap:14px;color:var(--muted);font-size:12px;margin-top:10px;flex-wrap:wrap}.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.reports{display:grid;gap:8px}.report{text-align:left;border:1px solid var(--stroke);background:var(--surface);color:var(--text);border-radius:12px;padding:11px 13px;display:grid;gap:3px;cursor:pointer}.report[aria-current="true"]{border-color:var(--coral)}.report b{font-size:14px}.report span{color:var(--muted);font-size:12px}.report em{color:var(--coral);font-style:normal;font-size:10px;letter-spacing:.1em;font-weight:900}
+.detail h3{font-size:24px;margin:0 0 6px}.detail p{color:var(--muted);margin:0 0 14px}.meter{display:flex;align-items:baseline;gap:10px;margin:0 0 16px}.meter b{font-size:36px;color:var(--green)}.meter span{color:var(--faint);font-size:11px;letter-spacing:.12em}
+footer{color:var(--faint);font-size:12px;padding:22px;text-align:center;border-top:1px solid var(--stroke);margin-top:28px}
+@media (prefers-reduced-motion:reduce){.radar .sweep{animation:none}.radar .blip{transition:none}}
+</style>
+</head>
+<body>
+<header><div class="brand"><i></i> LinkUp <span style="color:var(--faint);font-size:11px;letter-spacing:.16em;margin-left:8px">INTERACTIVE PROTOTYPE</span></div>
+<nav role="tablist" aria-label="Prototype sections">
+<button role="tab" aria-selected="true" data-tab="radar">Radar</button>
+<button role="tab" aria-selected="false" data-tab="messages">Messages</button>
+<button role="tab" aria-selected="false" data-tab="map">Map &amp; heat</button>
+<button role="tab" aria-selected="false" data-tab="desk">Organizer</button>
+</nav></header>
+<main>
+<section class="view active" id="view-radar" role="tabpanel" aria-labelledby="tab-radar">
+<h1>See who is close.<br /><em>Not a fake arrow.</em></h1>
+<p class="lede">A point, a distance and an honest uncertainty halo. The sweep is only decoration; the number comes from fresh fixes.</p>
+<div class="card grid">
+<div>
+<div class="radar">
+<svg viewBox="0 0 400 400" role="img" aria-label="Radar with a nearby friend">
+<g fill="none" stroke="#00ff0033"><circle cx="200" cy="200" r="180"/><circle cx="200" cy="200" r="130"/><circle cx="200" cy="200" r="80"/><circle cx="200" cy="200" r="30"/></g>
+<g class="sweep"><path d="M200 200 L 350 200 A 150 150 0 0 0 306 94 Z" fill="#00ff0022"/><line x1="200" y1="200" x2="350" y2="200" stroke="#00ff00" stroke-width="2"/></g>
+<circle cx="200" cy="200" r="7" fill="#fff"/>
+<g class="blip" id="blip"><circle cx="268" cy="142" r="12" fill="#e24cf8"/><circle cx="268" cy="142" r="24" fill="#e24cf822"/></g>
+</svg>
+<div class="radar-label" id="radar-label">Nearby · 7 m · halo 4 m</div>
+</div>
+</div>
+<div>
+<span class="pill" style="display:inline-block;border:1px solid #00ff0073;color:var(--green);border-radius:999px;padding:6px 10px;font-weight:900;font-size:12px">VERIFIED · RADAR</span>
+<p class="lede" style="margin-top:16px">Airplane Mode. Bluetooth only. The friend dot fades to the “Nearby, no direction” list when the fix is stale or the compass is unreliable.</p>
+<button class="btn" id="walk">Walk closer</button>
+<p class="status" id="radar-status">Fresh fix · 2 s ago</p>
+</div>
+</div>
+</section>
+<section class="view" id="view-messages" role="tabpanel" aria-labelledby="tab-messages">
+<h1>Messages hop<br /><em>phone to phone.</em></h1>
+<p class="lede">A sends, B relays, C receives. Signed frames, deduplicated, no internet.</p>
+<div class="card">
+<div class="phones">
+<div class="phone" id="p-a">YOU<small>A</small></div><div class="phone" id="p-b">RELAY<small>B</small></div><div class="phone" id="p-c">FRIEND<small>C</small></div>
+<span class="packet" id="packet">✉</span>
+</div>
+<button class="btn" id="send">Send offline message</button>
+<p class="status" id="msg-status">Ready · click to send</p>
+</div>
+</section>
+<section class="view" id="view-map" role="tabpanel" aria-labelledby="tab-map">
+<h1>The ground truth,<br /><em>without a signal.</em></h1>
+<p class="lede">Bundled venue map, signed crowd levels, approximate report pins. Hover or tap a report to see it in the organizer view.</p>
+<div class="card">
+<svg class="map" id="map" viewBox="0 0 900 520" role="img" aria-label="Offline festival map with heat"></svg>
+<div class="legend"><span><i style="background:var(--green)"></i>Low</span><span><i style="background:#c4ff63"></i>Easy</span><span><i style="background:var(--amber)"></i>Busy</span><span><i style="background:#ff9d2e"></i>High</span><span><i style="background:var(--coral)"></i>Packed</span><span style="color:var(--faint)">· illustrative seed data</span></div>
+</div>
+</section>
+<section class="view" id="view-desk" role="tabpanel" aria-labelledby="tab-desk">
+<h1>See the field.<br /><em>Act in seconds.</em></h1>
+<p class="lede">The organizer desk reacts to the same reports. Mark one resolved and the pins/status change here; no server needed in this prototype.</p>
+<div class="card grid" style="grid-template-columns:1fr 1fr">
+<div class="reports" id="reports"></div>
+<div class="detail" id="detail"><h3>Select a report</h3><p>The detail shows category, zone, exact yes/no and status.</p></div>
+</div>
+</section>
+</main>
+<footer>LinkUp interactive prototype · offline, self-contained · fictional seed data · no network requests</footer>
+<script>
+const DATA = __DATA__;
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+
+// Tabs + keyboard
+$$('nav [role="tab"]').forEach((tab, i, tabs) => {
+  tab.addEventListener('click', () => selectTab(tab.dataset.tab));
+  tab.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    let next = i;
+    if (e.key === 'ArrowLeft') next = Math.max(0, i - 1);
+    if (e.key === 'ArrowRight') next = Math.min(tabs.length - 1, i + 1);
+    if (e.key === 'Home') next = 0;
+    if (e.key === 'End') next = tabs.length - 1;
+    tabs[next].focus();
+    selectTab(tabs[next].dataset.tab);
+  });
+});
+function selectTab(name) {
+  $$('nav [role="tab"]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
+  $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${name}`));
+}
+
+// Radar
+let distance = 7;
+const blip = $('#blip');
+const radarLabel = $('#radar-label');
+$('#walk').addEventListener('click', () => {
+  distance = Math.max(2, distance - 2);
+  const radius = 40 + distance * 9;
+  const angle = (distance * 47) % 360;
+  const x = 200 + Math.cos((angle * Math.PI) / 180) * radius;
+  const y = 200 + Math.sin((angle * Math.PI) / 180) * radius;
+  blip.querySelectorAll('circle').forEach((c) => { c.setAttribute('cx', x.toFixed(1)); c.setAttribute('cy', y.toFixed(1)); });
+  radarLabel.textContent = `Nearby · ${distance} m · halo ${Math.max(3, Math.round(distance / 2))} m`;
+  $('#radar-status').textContent = distance <= 3 ? 'Close by · fresh fix' : 'Fresh fix · 2 s ago';
+  if (distance <= 2) { $('#walk').disabled = true; $('#walk').textContent = 'You are here'; }
+});
+
+// Messages
+const packet = $('#packet');
+$('#send').addEventListener('click', () => {
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const box = $('.phones');
+  const start = $('#p-a').getBoundingClientRect();
+  const middle = $('#p-b').getBoundingClientRect();
+  const end = $('#p-c').getBoundingClientRect();
+  const origin = { x: start.left + start.width / 2 - box.getBoundingClientRect().left, y: start.top + start.height / 2 - box.getBoundingClientRect().top };
+  const mid = { x: middle.left + middle.width / 2 - box.getBoundingClientRect().left, y: middle.top + middle.height / 2 - box.getBoundingClientRect().top };
+  const last = { x: end.left + end.width / 2 - box.getBoundingClientRect().left, y: end.top + end.height / 2 - box.getBoundingClientRect().top };
+  packet.style.opacity = '1';
+  $('#msg-status').textContent = 'Sending…';
+  const duration = reduced ? 1 : 1400;
+  const started = performance.now();
+  function frame(now) {
+    const p = Math.min(1, (now - started) / duration);
+    const [a, b] = p < 0.5 ? [origin, mid] : [mid, last];
+    const q = p < 0.5 ? p * 2 : (p - 0.5) * 2;
+    packet.style.left = `${a.x + (b.x - a.x) * q}px`;
+    packet.style.top = `${a.y + (b.y - a.y) * q}px`;
+    if (p < 0.45) $('#msg-status').textContent = 'Sending…';
+    else if (p < 0.75) $('#msg-status').textContent = 'Relayed via B…';
+    else $('#msg-status').textContent = 'Delivered to C ✓✓ · offline, 0 bars';
+    if (p < 1) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+});
+
+// Map
+const bbox = DATA.venue.bbox;
+const project = (lat, lon) => [((lon - bbox.min_lon) / (bbox.max_lon - bbox.min_lon)) * 900, ((bbox.max_lat - lat) / (bbox.max_lat - bbox.min_lat)) * 520];
+const colors = { 0: '#00ff00', 1: '#c4ff63', 2: '#f4d03f', 3: '#ff9d2e', 4: '#ff6a60', 15: '#444' };
+const map = $('#map');
+map.innerHTML = `<rect width="900" height="520" fill="#0b100d"/><path d="M40 430 C 180 300,300 360,430 250 S720 180,860 90" fill="none" stroke="#2b3b2e" stroke-width="22"/><path d="M80 120 C220 180,380 100,560 180 S780 260,860 400" fill="none" stroke="#233026" stroke-width="14"/>`;
+DATA.zones.forEach((zone) => {
+  if (!zone.center) return;
+  const [x, y] = project(zone.center[1], zone.center[0]);
+  const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  c.setAttribute('cx', x.toFixed(1)); c.setAttribute('cy', y.toFixed(1));
+  c.setAttribute('r', String(22 + (zone.level === 15 ? 8 : zone.level * 11)));
+  c.setAttribute('fill', colors[zone.level] || '#444'); c.setAttribute('opacity', '.22');
+  map.append(c);
+});
+DATA.reports.forEach((r) => {
+  const [x, y] = project(Number(r.lat), Number(r.lon));
+  const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  c.setAttribute('cx', x.toFixed(1)); c.setAttribute('cy', y.toFixed(1)); c.setAttribute('r', '9');
+  c.setAttribute('fill', r.status === 'resolved' ? '#00ff00' : '#ff6a60'); c.setAttribute('stroke', '#000'); c.setAttribute('stroke-width', '2');
+  map.append(c);
+});
+
+// Desk
+const reports = DATA.reports.slice(0, 6);
+const list = $('#reports');
+function renderReports(selected) {
+  list.innerHTML = '';
+  reports.forEach((r, i) => {
+    const b = document.createElement('button');
+    b.className = 'report'; b.type = 'button'; b.setAttribute('aria-current', String(i === selected));
+    b.innerHTML = `<b>${r.category_id.replace(/_/g, ' ')}</b><span>Zone ${r.zone_id} · ${r.yes} yes · ${r.no} no</span><em>${r.status.toUpperCase()}</em>`;
+    b.addEventListener('click', () => renderReports(i));
+    list.append(b);
+  });
+  const r = reports[selected] || reports[0];
+  if (!r) return;
+  $('#detail').innerHTML = `<h3>${r.category_id.replace(/_/g, ' ')}</h3><p>Zone ${r.zone_id} · ${r.yes} yes · ${r.no} no · threshold ${r.threshold}</p><div class="meter"><b>${r.yes + r.no}</b><span>SUBMISSIONS</span></div><button class="btn" id="resolve">${r.status === 'resolved' ? 'REOPEN REPORT' : 'MARK RESOLVED'}</button>`;
+  $('#resolve').addEventListener('click', () => {
+    r.status = r.status === 'resolved' ? 'active' : 'resolved';
+    renderReports(selected);
+  });
+}
+renderReports(0);
+</script>
+</body>
+</html>

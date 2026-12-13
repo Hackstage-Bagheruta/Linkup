@@ -82,6 +82,8 @@ class Radar6ModelTest {
         } else {
             Radar6.PEER_FIX_TTL_SEC
         },
+        rssiDbm = if (input.isNull("rssiDbm")) null else input.getDouble("rssiDbm"),
+        rssiAgeSec = if (input.isNull("rssiAgeSec")) null else input.getDouble("rssiAgeSec"),
     )
 
     @Test
@@ -94,6 +96,73 @@ class Radar6ModelTest {
         assertEquals(constants.getLong("peerFixTtlSec"), Radar6.PEER_FIX_TTL_SEC)
         assertEquals(constants.getLong("findReqMaxAgeSec"), Radar6.FIND_REQ_MAX_AGE_SEC)
         assertEquals(constants.getLong("findMinTxIntervalSec"), Radar6.FIND_MIN_TX_INTERVAL_SEC)
+        assertEquals(constants.getDouble("closeRssiDbm"), Radar6.CLOSE_RSSI_DBM, 0.0)
+        assertEquals(constants.getDouble("closeRssiMaxAgeSec"), Radar6.CLOSE_RSSI_MAX_AGE_SEC, 0.0)
+        assertEquals(constants.getDouble("closeRssiMinGpsM"), Radar6.CLOSE_RSSI_MIN_GPS_M, 0.0)
+    }
+
+    /** LOC-FAR (6db53ab1): the Sala Halo field bug, phones ~2 m apart, indoor GPS 180 m off. */
+    @Test
+    fun locFarStrongFreshRssiOverridesFarIndoorGps() {
+        val cases = loadVectors().getJSONArray("plot")
+        val byId = (0 until cases.length()).associate { cases.getJSONObject(it).getString("id") to cases.getJSONObject(it) }
+        for (id in listOf(
+            "indoor_poor_gps_close_rssi", "indoor_poor_gps_rssi_just_over_minus65_override",
+            "indoor_poor_gps_rssi_age_10s_override", "indoor_poor_gps_rssi_unknown_distance",
+        )) {
+            val p = plotFor(byId.getValue(id).getJSONObject("input")) as Radar6Plot.Point
+            assertTrue("$id override", p.rssiOverride)
+            assertEquals("$id close", "close", p.labelKind)
+            assertTrue("$id near", p.distanceM < 10.0 && p.trueDistanceM > 100.0)
+        }
+        for (id in listOf(
+            "indoor_poor_gps_rssi_boundary_minus65_no_override", "indoor_poor_gps_rssi_stale_11s_no_override",
+            "near_gps_strong_rssi_keeps_gps", "weak_rssi_far_gps_keeps_gps",
+        )) {
+            val p = plotFor(byId.getValue(id).getJSONObject("input")) as Radar6Plot.Point
+            assertFalse("$id no override", p.rssiOverride)
+        }
+        assertEquals("close", (plotFor(byId.getValue("both_acc_bigger_than_distance_close_by").getJSONObject("input")) as Radar6Plot.Point).labelKind)
+        assertTrue(plotFor(byId.getValue("stale_fix_far").getJSONObject("input")) is Radar6Plot.ListEntry)
+        assertFalse("strict -65", Radar6.strongRssiOverridesGps(180.0, -65.0, 1.0))
+        assertTrue(Radar6.strongRssiOverridesGps(180.0, -64.9, 1.0))
+        assertFalse("near GPS kept", Radar6.strongRssiOverridesGps(9.0, -50.0, 1.0))
+    }
+
+    /** LOC-FAR LOG-v1 `radar_plot` buckets (LOC-FUSE §8) against `log_buckets`. */
+    @Test
+    fun radarPlotLogBucketVectors() {
+        val v = loadVectors()
+        val lb = v.getJSONObject("log_buckets")
+        val meters = lb.getJSONArray("meters")
+        for (i in 0 until meters.length()) {
+            val c = meters.getJSONObject(i)
+            val m = if (c.isNull("m")) null else c.getDouble("m")
+            assertEquals("m=$m", c.getString("bucket"), Radar6.meterBucket(m))
+        }
+        val rssi = lb.getJSONArray("rssi")
+        for (i in 0 until rssi.length()) {
+            val c = rssi.getJSONObject(i)
+            val d = if (c.isNull("dbm")) null else c.getDouble("dbm")
+            assertEquals("dbm=$d", c.getString("bucket"), Radar6.rssiBucket(d))
+        }
+        val cases = v.getJSONArray("plot")
+        val byId = (0 until cases.length()).associate { cases.getJSONObject(it).getString("id") to cases.getJSONObject(it) }
+        val plots = lb.getJSONArray("plots")
+        assertTrue(plots.length() >= 6)
+        for (i in 0 until plots.length()) {
+            val c = plots.getJSONObject(i)
+            val id = c.getString("id")
+            val input = byId.getValue(id).getJSONObject("input")
+            val point = plotFor(input) as Radar6Plot.Point
+            val fresh = if (input.getDouble("rssiAgeSec") <= Radar6.CLOSE_RSSI_MAX_AGE_SEC) input.getDouble("rssiDbm") else null
+            val got = Radar6.logDetail(point, fresh)
+            val exp = c.getJSONObject("detail")
+            for (key in listOf("halo_b", "gps_dist_b", "rssi_b", "label")) {
+                assertEquals("$id $key", exp.getString(key), got[key])
+            }
+            assertEquals("$id rssi_override", exp.getBoolean("rssi_override"), got["rssi_override"])
+        }
     }
 
     @Test
@@ -204,6 +273,7 @@ class Radar6ModelTest {
             if (exp.getString("kind") == "point") {
                 val point = plot as Radar6Plot.Point
                 assertEquals("$id labelKind", exp.getString("labelKind"), point.labelKind)
+                assertEquals("$id rssiOverride", exp.getBoolean("rssiOverride"), point.rssiOverride)
                 assertEquals("$id clamped", exp.getBoolean("clamped"), point.clamped)
                 assertNear(exp.getDouble("bearingDeg"), point.bearingDeg, "$id bearing", tolerance)
                 assertNear(exp.getDouble("distanceM"), point.distanceM, "$id distance", tolerance)

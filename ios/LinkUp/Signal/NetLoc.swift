@@ -21,10 +21,12 @@ public enum NetLoc {
     public static let ctLen = 32
 
     /// UPLINK-IOS: NET-LOC is **opt-in**, no longer compiled off. It runs only while the user shares their
-    /// position with friends nearby (§3, OFF by default) *and* the build configures a host; `NetLocClient`
-    /// applies exactly this rule (`CloudBackend.netLocEnabled`), so there is no second switch to drift.
-    public static func netLocEnabled(shareLocationNearby: Bool, baseURL: URL?) -> Bool {
-        CloudBackend.netLocEnabled(shareLocationNearby: shareLocationNearby, baseURL: baseURL)
+    /// position with friends nearby (§3, OFF by default) *and* turned on "Friend location over internet" (OFF by
+    /// default, Android parity) *and* the build configures a host; `NetLocClient` applies exactly this rule
+    /// (`CloudBackend.netLocEnabled`), so the two switches cannot drift.
+    public static func netLocEnabled(shareLocationNearby: Bool, netLocationOptIn: Bool, baseURL: URL?) -> Bool {
+        CloudBackend.netLocEnabled(shareLocationNearby: shareLocationNearby, netLocationOptIn: netLocationOptIn,
+                                   baseURL: baseURL)
     }
 
     // MARK: - Mailbox (§NET.1)

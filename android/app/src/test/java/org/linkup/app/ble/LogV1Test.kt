@@ -46,7 +46,7 @@ class LogV1Test {
             val file = File(dir, "linkup-log-v1.jsonl")
             var clock = 1797064800000L
             val store = JsonlRingLogStore(file)
-            val logger = LogV1Logger(ownUserId = idC, store = store, clockMs = { clock++ })
+            val logger = LogV1Logger(ownUserId = idC, store = store, clockMs = { clock++ }, enabled = true)
 
             val msg = LinkUpFrame(
                 type = FrameType.MSG,
@@ -133,7 +133,7 @@ class LogV1Test {
                 hadIdentifiedLink = false,
                 msSinceReq = 1_240L,
             )
-
+            logger.radarPlot(idA, mapOf("halo_b" to "le100", "rssi_override" to true))
 
             val lines = store.readAllLines()
             assertEquals("Expected all canonical + addendum events", LogV1Event.entries.size, lines.size)
@@ -190,6 +190,11 @@ class LogV1Test {
                         assertEquals("Main Stage", detail.getString("stage"))
                         assertEquals(42, detail.getInt("est"))
                     }
+                    "radar_plot" -> {
+                        assertEquals("le100", detail.getString("halo_b"))
+                        assertTrue(detail.getBoolean("rssi_override"))
+                        assertEquals(idA.toHex(), obj.getString("peer"))
+                    }
                     "relay_stats" -> {
                         assertEquals("baseline", detail.getString("policy"))
                         assertEquals(3, detail.getInt("tx_frames"))
@@ -235,7 +240,7 @@ class LogV1Test {
             val capBytes = 2048L
             var ts = 1000L
             val store = JsonlRingLogStore(file, maxBytes = capBytes)
-            val logger = LogV1Logger(ownUserId = idA, store = store, clockMs = { ts++ })
+            val logger = LogV1Logger(ownUserId = idA, store = store, clockMs = { ts++ }, enabled = true)
 
             // Write 40 lines (~6 KB > 2 KB cap)
             for (i in 0 until 40) {
@@ -263,7 +268,7 @@ class LogV1Test {
         val dir = Files.createTempDirectory("linkup-bcast-log").toFile()
         try {
             val store = JsonlRingLogStore(File(dir, "bcast.jsonl"))
-            val logger = LogV1Logger(ownUserId = idC, store = store, clockMs = { 1797064800000L })
+            val logger = LogV1Logger(ownUserId = idC, store = store, clockMs = { 1797064800000L }, enabled = true)
             val keys = OrgKeyStore(listOf(OrganizerKey(1, testPk, "Org")))
             val rx = RelayEngine(
                 ownUserId = idC,

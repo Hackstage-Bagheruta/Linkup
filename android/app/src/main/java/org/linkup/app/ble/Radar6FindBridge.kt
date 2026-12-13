@@ -5,6 +5,8 @@ import org.linkup.app.protocol.LocFuse
 import org.linkup.app.protocol.Radar6
 import org.linkup.app.protocol.Radar6FindController
 import org.linkup.app.protocol.Radar6Plot
+import org.linkup.app.protocol.RssiEst
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -53,8 +55,11 @@ data class Radar6FindSnapshot(
     val accuracyM: Double?,
     val warmerColder: Radar6FindController.WarmerColder,
     val sessionCount: Int,
-    /** Latest filtered BLE RSSI (dBm) for the found friend; feeds the body-turn estimate. */
-    val rssiDbm: Int? = null,
+    /**
+     * Latest Kalman-filtered BLE RSSI (dBm) for the found friend; feeds the body-turn estimate and
+     * FIND-WARMTH's secondary trend (never the level, which comes from distance).
+     */
+    val rssiDbm: Double? = null,
     /** LOC-FUSE: methods behind the fix, e.g. ["ble", "net", "rssi"]. */
     val sources: List<String> = emptyList(),
     /** LOC-FUSE: methods disagree (or RSSI alone) -> the UI shows the imprecise-location hint. */
@@ -65,6 +70,13 @@ data class Radar6RadarData(
     val points: List<Radar6Point>,
     val nearbyNoDirection: List<Radar6ListEntry>,
     val rangeM: Int,
+)
+
+/** RAM-only body-turn progress: samples collected and distinct 30° sectors covered so far. */
+data class Radar6TurnProgress(
+    val samples: Int,
+    val targetSamples: Int,
+    val coverageDeg: Double,
 )
 
 interface Radar6FindBridge {
@@ -79,6 +91,24 @@ interface Radar6FindBridge {
 
     /** Current Find session state, or null when no session is active. */
     fun radar6FindSnapshot(): Radar6FindSnapshot?
+
+    /**
+     * LOC-RSSI-EST C2: starts buffering (heading, RSSI) pairs for [peerId]'s body-turn cone.
+     * RAM only; the service drops the buffer after ~20 s and on every Find exit.
+     */
+    fun startRadar6Turn(peerId: Bytes8)
+
+    /** Stops sampling but keeps the last cone (Find still shows the result until it ends). */
+    fun stopRadar6Turn()
+
+    /** One compass update while a turn is running; ignored unless [peerId] is the Find target. */
+    fun addRadar6TurnSample(peerId: Bytes8, headingDeg: Double, rssiDbm: Int)
+
+    /** Body-turn cone, or null before the estimator has enough samples/coverage. Never a position. */
+    fun radar6TurnEstimate(): RssiEst.TurnEstimate?
+
+    /** Live sample/coverage counters for "keep turning"; null when no turn is running. */
+    fun radar6TurnProgress(): Radar6TurnProgress?
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -116,6 +146,44 @@ fun locFuseSourcesLabel(sources: List<String>): String = sources.joinToString(" 
         else -> it.uppercase()
     }
 }
+
+/** Wording shared by the friend card and the Find overlay (LOC-FUSE §4). */
+const val IMPRECISE_LOCATION_HINT = "Imprecise location \u2014 the signals disagree"
+
+/** Source badge + hint decisions for one card/overlay row (pure, so both UIs can share them). */
+data class Radar6SourceHints(val label: String, val detail: String?)
+
+/**
+ * LOC-FUSE §4 rendering decision:
+ * - points show the fused method badge (`GPS · NET · RSSI`) and, on [imprecise], the conflict hint;
+ * - no-direction list entries never claim a conflict (they have only a distance guess), and the
+ *   RSSI-only entry keeps the honest "RSSI only" wording.
+ */
+fun radar6SourceHints(
+    sources: List<String>,
+    imprecise: Boolean,
+    isListEntry: Boolean,
+): Radar6SourceHints? {
+    val label = locFuseSourcesLabel(sources)
+    val detail = when {
+        isListEntry && sources == listOf(LocFuse.SOURCE_RSSI) -> "RSSI only"
+        !isListEntry && imprecise -> IMPRECISE_LOCATION_HINT
+        else -> null
+    }
+    if (label.isBlank() && detail == null) return null
+    return Radar6SourceHints(label = label, detail = detail)
+}
+
+/** "Keep turning: 12/18 samples, 240° covered" (counters clamp to the UI target / full circle). */
+fun radar6TurnProgressText(progress: Radar6TurnProgress): String {
+    val samples = progress.samples.coerceIn(0, progress.targetSamples)
+    val coverage = progress.coverageDeg.coerceIn(0.0, 360.0).roundToInt()
+    return "Keep turning: $samples/${progress.targetSamples} samples, $coverage\u00B0 covered"
+}
+
+/** Cone text: the estimated bearing is a direction, never a distance or a position. */
+fun radar6TurnBearingText(estimate: RssiEst.TurnEstimate): String =
+    "Direction \u00B1${estimate.spreadDeg.roundToInt()}\u00B0 from the body turn"
 
 /** r6 model point -> UI DTO. [name] comes from the peer registry; range falls back to the radar zoom. */
 fun Radar6Plot.Point.toRadar6Point(

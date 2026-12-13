@@ -7,6 +7,9 @@ struct SettingsView: View {
     /// HEAT-2: plain-language explanation (docs/spec/HEAT.md §8.2). UPLINK-IOS: the crowd server is live, so the
     /// switch is shown unconditionally; nothing is sent until the user turns it on (OFF by default).
     static let shareCrowdDataFooter = "When you're online, shares only an anonymous crowd level for your festival zone. Never your name or exact location."
+    /// NET-LOC opt-in (Android parity: MainActivity "Friend location over internet", same copy).
+    static let netLocationTitle = "Friend location over internet"
+    static let netLocationFooter = "Off by default. Lets friends outside Bluetooth range appear on the radar as encrypted blobs the server cannot read. Only while the app is open, and only when you share your position."
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -42,6 +45,9 @@ struct SettingsView: View {
                         }
                     }
                     Toggle("Hide message previews", isOn: $appState.hideMessagePreviews)
+                    // ea27f538: Android parity ("Mute Alerts", same label): no message or announcement notifications.
+                    Toggle("Mute Alerts", isOn: $appState.muteAlerts)
+                        .accessibilityIdentifier("settings.muteAlerts")
                 } header: {
                     Text("Notifications")
                 } footer: {
@@ -55,6 +61,14 @@ struct SettingsView: View {
                     Text("Friends on the radar")
                 } footer: {
                     Text(Radar3Wording.settingsFooter)
+                }
+
+                // NET-LOC (alex-claude ruling #7503): a separate consent for the internet mailbox, OFF by default.
+                Section {
+                    Toggle(Self.netLocationTitle, isOn: $appState.netLocationOptIn)
+                        .accessibilityIdentifier("settings.netLocationOptIn")
+                } footer: {
+                    Text(Self.netLocationFooter)
                 }
 
                 // UPLINK-IOS: the crowd server exists now, so the switch is always shown (AUDIT-7 hid it while

@@ -1,0 +1,23 @@
+1
+00:00:00,000 --> 00:00:14,000
+The problem: a crowded festival with no usable network.
+
+2
+00:00:14,000 --> 00:00:42,000
+Radar: distance, a point and an honest uncertainty halo.
+
+3
+00:00:42,000 --> 00:01:15,000
+Messaging: A sends, B relays, C receives — all offline.
+
+4
+00:01:15,000 --> 00:01:55,000
+Bundled venue map and signed crowd levels.
+
+5
+00:01:55,000 --> 00:02:35,000
+Organizer desk: reports, status actions, signed announcements.
+
+6
+00:02:35,000 --> 00:03:00,000
+Privacy first: no accounts, opt-in only. LinkUp.
