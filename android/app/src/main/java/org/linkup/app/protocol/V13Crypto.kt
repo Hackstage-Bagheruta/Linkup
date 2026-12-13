@@ -312,12 +312,30 @@ object V13Crypto {
         } catch (_: Exception) {
             return LocDecryptResult.Drop(DropReason.BAD_AEAD)
         }
+        // RADAR-3 v1.3.1 §6: an unknown flag bit is a NAMED drop, not a generic AEAD failure — the
+        // AEAD itself succeeded. Same name as the uplink path (`NetLocProtocol`) and the core
+        // (`validatePlaintextFields` -> 'unknown_flag'), so the field log says which rule fired.
+        if (hasUnknownLocFlag(plainBytes)) {
+            return LocDecryptResult.Drop(DropReason.UNKNOWN_FLAG)
+        }
         val parsed = LocPlaintext.decode(plainBytes)
             ?: return LocDecryptResult.Drop(DropReason.BAD_AEAD)
         if (parsed.seq <= lastRxSeq) {
             return LocDecryptResult.Drop(DropReason.REPLAY_SEQ)
         }
         return LocDecryptResult.Ok(parsed, derived.keyFingerprint)
+    }
+
+    /**
+     * RADAR-3 v1.3.1 §6: bits 3-7 of the LOC plaintext flag byte are unknown and must drop the frame.
+     * Kept out of [LocPlaintext.decode] so the drop can be NAMED ([DropReason.UNKNOWN_FLAG]) instead
+     * of collapsing into `bad_aead`; [LocPlaintext.decode] still rejects the same frame, so no caller
+     * sees a different outcome — only a better reason.
+     */
+    private fun hasUnknownLocFlag(raw16: ByteArray): Boolean {
+        if (raw16.size != Radar3.PLAINTEXT_LEN) return false
+        val flags = raw16[14].toInt() and 0xFF
+        return (flags and Radar3.KNOWN_FLAGS_MASK.inv()) != 0
     }
 
     internal fun buildHeaderBytes(
