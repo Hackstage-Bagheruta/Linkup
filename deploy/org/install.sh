@@ -1,0 +1,585 @@
+#!/usr/bin/env bash
+# LinkUp organizer backend installer — the one operator command.
+#
+# Contract: docs/ops/ORGANIZER-PLATFORM.md v1.2 (frozen route list §5/§6) on branch
+# docs/organizer-platform-spec-e4 @ 4cdb2dc (or newer). Operator doc: docs/ops/ORG-DEPLOY.md.
+#
+# What it does, in one idempotent pass (and prints every change it makes):
+#   ${PREFIX}/<release-id>/   immutable release payload (server/, core/, desk site/, kit/, docs/)
+#   ${PREFIX}/current         symlink -> <release-id>  (rollback.sh flips it back)
+#   ${STATE_DIR}              created ONCE; never chowned, cleaned or removed afterwards
+#   ${ETC_DIR}/org.env        0600, generated if absent, NEVER rewritten unless asked
+#   ${UNIT_FILE}              systemd unit rendered from linkup-org.service.in
+#   <release>/kit/nginx/…rendered.conf    the vhost snippet to paste, with this port/site
+#
+# It never edits a live nginx vhost, never touches anything outside those paths, and makes
+# no network calls. Re-running is safe: every step reports ok / unchanged / would.
+#
+# Usage:
+#   sudo deploy/org/install.sh              # install or update in place
+#   sudo deploy/org/install.sh --dry-run    # print every action, change nothing, need no root
+#        deploy/org/install.sh --preflight  # prerequisites only, print PASS/FAIL, change nothing
+#   sudo deploy/org/install.sh --release-id org-attempt-2 --source /tmp/org-backend
+#   sudo deploy/org/install.sh --seed-file /root/org-seed.hex --desk-secret-file /root/desk.txt
+#   sudo deploy/org/install.sh --rotate-desk-secret   # new desk password (printed once)
+#   sudo deploy/org/install.sh --rotate-key          # new signing seed: re-key every phone
+#        deploy/org/install.sh --no-systemd          # payload + env only (staging, self-test)
+#
+# Keys: an existing org.env is authoritative and is never rewritten, except with --rotate-key
+# / --rotate-desk-secret / an explicit --port. Without a seed source a fresh Ed25519 seed is
+# generated. Seeds and passwords are passed through the ENVIRONMENT only — never argv.
+#
+# Exit: 0 installed/unchanged, 1 refused or failed, 2 bad usage.
+set -euo pipefail
+
+KIT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=deploy/org/lib.sh
+. "${KIT_DIR}/lib.sh"
+
+MODE=install
+SOURCE=""
+RELEASE_ID=""
+SERVICE_ENTRY="server/org/server.mjs"
+PAYLOAD="server core organizer-web fixtures"
+WITH_PATHS=()
+SEED_FILE=""
+SEED_HEX_ARG=""
+ROTATE_KEY=0
+DESK_SECRET_FILE=""
+ROTATE_DESK_SECRET=0
+DESK_USER="lead"
+KEY_ID="1"
+PORT_ARG=""
+SERVICE_USER="linkup-org"
+SERVICE_GROUP="linkup-org"
+DO_SYSTEMD=auto
+
+usage() { sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) MODE=dry-run ;;
+    --preflight) MODE=preflight ;;
+    --source) SOURCE="${2:?--source needs a directory}"; shift ;;
+    --release-id) RELEASE_ID="${2:?--release-id needs a value}"; shift ;;
+    --service-entry) SERVICE_ENTRY="${2:?--service-entry needs a path}"; shift ;;
+    --payload) PAYLOAD="${2:?--payload needs a list}"; shift ;;
+    --with) WITH_PATHS+=("${2:?--with needs a path}"); shift ;;
+    --seed-file) SEED_FILE="${2:?--seed-file needs a path}"; shift ;;
+    --seed-hex) SEED_HEX_ARG="${2:?--seed-hex needs a value}"; shift ;;
+    --rotate-key) ROTATE_KEY=1 ;;
+    --desk-secret-file) DESK_SECRET_FILE="${2:?--desk-secret-file needs a path}"; shift ;;
+    --rotate-desk-secret) ROTATE_DESK_SECRET=1 ;;
+    --desk-user) DESK_USER="${2:?--desk-user needs a value}"; shift ;;
+    --key-id) KEY_ID="${2:?--key-id needs 1..8}"; shift ;;
+    --port) PORT_ARG="${2:?--port needs a value}"; shift ;;
+    --user) SERVICE_USER="${2:?--user needs a value}"; shift ;;
+    --group) SERVICE_GROUP="${2:?--group needs a value}"; shift ;;
+    --systemd) DO_SYSTEMD=yes ;;
+    --no-systemd) DO_SYSTEMD=no ;;
+    -h|--help) usage; exit 0 ;;
+    *) printf 'unknown argument: %s (try --help)\n' "$1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+SRC="${SOURCE:-$(cd -- "${KIT_DIR}/../.." && pwd)}"
+[ -d "$SRC" ] || die "--source ${SRC} is not a directory"
+SRC="$(cd -- "$SRC" && pwd)"
+
+# A throwaway install root can never use the real systemd or the real service account.
+if [ "$ROOT" != "/" ]; then
+  if [ "$DO_SYSTEMD" = auto ]; then DO_SYSTEMD=no; fi
+  if [ "$SERVICE_USER" = "linkup-org" ]; then SERVICE_USER="$(id -un)"; SERVICE_GROUP="$(id -gn)"; fi
+fi
+if [ "$DO_SYSTEMD" = auto ]; then DO_SYSTEMD=yes; fi
+
+# --------------------------------------------------------------------------- release id
+if [ -z "$RELEASE_ID" ]; then
+  if git -C "$SRC" rev-parse --short=12 HEAD >/dev/null 2>&1; then
+    RELEASE_ID="$(git -C "$SRC" rev-parse --short=12 HEAD)"
+  else
+    RELEASE_ID="$(date -u +%Y%m%dT%H%M%SZ)"
+  fi
+fi
+case "$RELEASE_ID" in
+  */*|.*|"") die "--release-id must be a single path segment (got '${RELEASE_ID}')" ;;
+esac
+
+REL_DIR="${PREFIX}/${RELEASE_ID}"
+SITE_ROOT="${PREFIX}/current/site"
+NODE_BIN="$(command -v node || true)"
+CHANGED=0
+
+require_root() {
+  if [ "$ROOT" != "/" ]; then return 0; fi
+  if [ "$(id -u)" -eq 0 ]; then return 0; fi
+  die "must run as root for a real install: sudo deploy/org/install.sh   (or --dry-run / --preflight)"
+}
+
+# Ownership flags. install(1) takes -o/-g, so they are passed as arrays and only when meaningful.
+OWN=()
+ROOT_OWN=()
+if [ "$(id -u)" -eq 0 ] && [ "$ROOT" = "/" ]; then OWN=(-o "$SERVICE_USER" -g "$SERVICE_GROUP"); fi
+if [ "$(id -u)" -eq 0 ]; then ROOT_OWN=(-o root -g root); fi
+
+# Mutating command, or the same command prefixed with "would:" in --dry-run.
+run() {
+  if [ "$MODE" = dry-run ]; then
+    printf '   would: %s\n' "$*"
+    return 0
+  fi
+  "$@"
+  CHANGED=$((CHANGED + 1))
+}
+# Directory / file installers that behave in --dry-run and tolerate an empty ownership array.
+do_dir()  { local mode="$1"; shift; if [ "${#OWN[@]}" -gt 0 ]; then run install -d "${OWN[@]}" -m "$mode" "$@"; else run install -d -m "$mode" "$@"; fi; }
+do_file() { local mode="$1"; local src="$2"; local dst="$3"; if [ "${#OWN[@]}" -gt 0 ]; then run install "${OWN[@]}" -m "$mode" "$src" "$dst"; else run install -m "$mode" "$src" "$dst"; fi; }
+do_env_dir() { local mode="$1"; shift; if [ "${#ROOT_OWN[@]}" -gt 0 ]; then run install -d "${ROOT_OWN[@]}" -m "$mode" "$@"; else run install -d -m "$mode" "$@"; fi; }
+do_env_file() { local mode="$1"; local src="$2"; local dst="$3"; if [ "${#ROOT_OWN[@]}" -gt 0 ]; then run install "${ROOT_OWN[@]}" -m "$mode" "$src" "$dst"; else run install -m "$mode" "$src" "$dst"; fi; }
+
+# =========================================================================== preflight
+say "preflight"
+note "install root : ${ROOT}"
+note "prefix       : ${PREFIX}"
+note "state dir    : ${STATE_DIR}"
+note "env file     : ${ENV_FILE}"
+note "unit file    : ${UNIT_FILE}"
+note "systemd      : ${DO_SYSTEMD}"
+note "source tree  : ${SRC}"
+note "release id   : ${RELEASE_ID}"
+note "service entry: ${SERVICE_ENTRY}"
+
+for p in $PAYLOAD ${WITH_PATHS[@]+"${WITH_PATHS[@]}"}; do
+  [ -e "${SRC}/${p}" ] || die "payload path missing from the source tree: ${SRC}/${p}"
+done
+if [ ! -f "${SRC}/${SERVICE_ENTRY}" ]; then
+  cat >&2 <<EOF
+   FAIL the service entry ${SERVICE_ENTRY} is not in ${SRC}
+
+   This tree does not carry the organizer backend, so there is nothing to run. Point the
+   installer at a checkout that does (branch feat/org-backend as of this writing):
+
+     git -C ${SRC} worktree add /tmp/org-backend feat/org-backend
+     sudo deploy/org/install.sh --source /tmp/org-backend
+
+   deploy/org/selftest.sh exercises the whole kit against a fixture instead.
+EOF
+  exit 1
+fi
+ok "payload present and the service entry ${SERVICE_ENTRY} exists"
+
+[ -n "$NODE_BIN" ] || die "node not found: install Node.js >= 22 (the service uses node:sqlite)"
+NODE_MAJOR="$("$NODE_BIN" -p 'process.versions.node.split(".")[0]')"
+[ "$NODE_MAJOR" -ge 18 ] || die "node $("$NODE_BIN" -v) is too old: Node.js >= 22 required"
+if "$NODE_BIN" -e 'require("node:sqlite")' >/dev/null 2>&1; then
+  ok "node $("$NODE_BIN" -v) at ${NODE_BIN}, node:sqlite available"
+elif [ "$SERVICE_ENTRY" = "server/org/server.mjs" ]; then
+  die "node $("$NODE_BIN" -v) has no node:sqlite: server/org needs Node.js >= 22.5 (storage is SQLite WAL, contract §9 row 22)"
+else
+  warn "node $("$NODE_BIN" -v) has no node:sqlite (fine for a fixture entry, fatal for server/org)"
+fi
+if ! command -v curl >/dev/null 2>&1; then warn "curl not found: verify.sh needs it on this host"; fi
+if ! command -v systemctl >/dev/null 2>&1 && [ "$DO_SYSTEMD" = yes ]; then
+  warn "systemctl not found: the unit is written but not enabled"
+fi
+if ! command -v nginx >/dev/null 2>&1; then
+  note "nginx not on this host: the vhost snippet is shipped, not test-loaded (paste it on the origin)"
+fi
+
+case "$KEY_ID" in 1|2|3|4|5|6|7|8) ;; *) die "--key-id must be 1..8 (key_id 0 is self-signed and never signs desk artifacts, contract §3)" ;; esac
+case "$DESK_USER" in ""|*" "*) die "--desk-user must be a non-empty name without spaces" ;; esac
+
+if [ "$MODE" = preflight ]; then
+  say "preflight complete (nothing was changed)"
+  exit 0
+fi
+
+require_root
+
+# =========================================================================== existing env
+EXISTING_SEED=""
+EXISTING_PORT=""
+EXISTING_SCRYPT=""
+if [ -f "$ENV_FILE" ]; then
+  EXISTING_SEED="$(env_value ORG_SIGNING_SEED_HEX || true)"
+  EXISTING_PORT="$(env_value ORG_PORT || true)"
+  EXISTING_SCRYPT="$(env_value ORG_DESK_SECRET_SCRYPT || true)"
+  ENV_MODE="$(stat -c '%a' "$ENV_FILE")"
+  case "$ENV_MODE" in
+    600|400) ok "existing ${ENV_FILE} mode ${ENV_MODE}" ;;
+    *) warn "existing ${ENV_FILE} mode ${ENV_MODE} exposes secrets; it is tightened to 0600 below" ;;
+  esac
+  if hex64 "${EXISTING_SEED:-}"; then
+    ok "existing signing seed kept (configured key_id ${KEY_ID})"
+  else
+    warn "existing ${ENV_FILE} carries no usable ORG_SIGNING_SEED_HEX"
+  fi
+fi
+
+PORT="${PORT_ARG:-${EXISTING_PORT:-$DEFAULT_PORT}}"
+case "$PORT" in ''|*[!0-9]*) die "ORG_PORT must be numeric (got '${PORT}')" ;; esac
+if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then die "ORG_PORT ${PORT} out of range"; fi
+note "service listens on ${DEFAULT_HOST}:${PORT} (loopback only, nginx terminates TLS)"
+
+# =========================================================================== signing key
+say "organizer signing key"
+SEED=""
+if [ "$ROTATE_KEY" = 1 ]; then
+  if [ -f "$ENV_FILE" ] && [ "$MODE" != dry-run ]; then
+    cp -p "$ENV_FILE" "${ENV_FILE}.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+    ok "previous env file backed up next to it"
+  fi
+  warn "--rotate-key: every phone must import the new public key before it can verify desk frames"
+  SEED="$(openssl rand -hex 32)"
+elif [ -n "$SEED_HEX_ARG" ]; then
+  SEED="$SEED_HEX_ARG"
+  warn "--seed-hex puts a secret into your shell history; prefer --seed-file"
+elif [ -n "$SEED_FILE" ]; then
+  [ -r "$SEED_FILE" ] || die "--seed-file ${SEED_FILE} is not readable"
+  SEED="$(tr -d ' \t\r\n' < "$SEED_FILE")"
+elif hex64 "${EXISTING_SEED:-}"; then
+  SEED="$EXISTING_SEED"
+else
+  SEED="$(openssl rand -hex 32)"
+  note "generated a fresh Ed25519 seed (no seed source given)"
+fi
+hex64 "$SEED" || die "the signing seed must be exactly 64 lowercase hex characters (Ed25519 seed, contract §7)"
+if [ -n "${EXISTING_SEED:-}" ] && [ "$SEED" != "$EXISTING_SEED" ] && [ "$ROTATE_KEY" != 1 ]; then
+  warn "the given seed differs from ${ENV_FILE}: the env file wins (use --rotate-key to change the key)"
+  SEED="$EXISTING_SEED"
+fi
+
+# pk + src_id, derived with the seed in the environment only (contract §7: src_id = SHA-256(pk)[0..8]).
+KEYINFO="$(ORG_SEED_TMP="$SEED" "$NODE_BIN" -e '
+const c = require("node:crypto");
+const seed = Buffer.from(process.env.ORG_SEED_TMP, "hex");
+if (seed.length !== 32) { console.error("bad seed length"); process.exit(1); }
+const der = Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]);
+const pk = c.createPublicKey(c.createPrivateKey({ key: der, format: "der", type: "pkcs8" }))
+  .export({ format: "der", type: "spki" }).subarray(-32);
+const src = c.createHash("sha256").update(pk).digest().subarray(0, 8);
+process.stdout.write(pk.toString("hex") + " " + src.toString("hex"));
+')" || die "could not derive the public key from the seed"
+ORG_PK="${KEYINFO%% *}"
+ORG_SRC_ID="${KEYINFO##* }"
+hex64 "$ORG_PK" || die "derived public key is not 32 bytes of hex"
+ok "key_id ${KEY_ID}: pk ${ORG_PK}"
+note "src_id ${ORG_SRC_ID}  (what phones see as the frame source)"
+
+# =========================================================================== desk credential
+DESK_SECRET=""
+if [ -n "$DESK_SECRET_FILE" ]; then
+  [ -r "$DESK_SECRET_FILE" ] || die "--desk-secret-file ${DESK_SECRET_FILE} is not readable"
+  DESK_SECRET="$(tr -d '\r\n' < "$DESK_SECRET_FILE")"
+  if [ "${#DESK_SECRET}" -lt 12 ]; then
+    die "the desk secret must be at least 12 characters (contract §9 row 25 hashes it with scrypt; a short one is guessable)"
+  fi
+elif [ "$ROTATE_DESK_SECRET" = 1 ] || [ ! -f "$ENV_FILE" ] || [ "${EXISTING_SCRYPT#scrypt\$}" = "$EXISTING_SCRYPT" ]; then
+  DESK_SECRET="$("$NODE_BIN" -e 'process.stdout.write(require("node:crypto").randomBytes(18).toString("hex"))')"
+else
+  note "keeping the desk credential already in ${ENV_FILE}"
+fi
+
+DESK_SCRYPT="$EXISTING_SCRYPT"
+if [ -n "$DESK_SECRET" ] && [ -n "$EXISTING_SCRYPT" ]; then
+  # Same secret as the one already configured? Then this run changes nothing at all.
+  if [ "$(ORG_S="$DESK_SECRET" ORG_H="$EXISTING_SCRYPT" "$NODE_BIN" -e '
+const c = require("node:crypto");
+const fields = process.env.ORG_H.split("$");
+if (fields.length !== 6) { process.stdout.write("no"); process.exit(0); }
+const [, N, r, p, salt, hash] = fields;
+const out = c.scryptSync(process.env.ORG_S, Buffer.from(salt, "hex"), 32,
+  { N: Number(N), r: Number(r), p: Number(p) });
+process.stdout.write(out.toString("hex") === hash ? "yes" : "no");
+')" = "yes" ]; then
+    ok "the desk secret given is already the configured one: nothing to change"
+    DESK_SECRET=""
+  fi
+fi
+if [ -n "$DESK_SECRET" ]; then
+  DESK_SCRYPT="$(ORG_DESK_SECRET_TMP="$DESK_SECRET" "$NODE_BIN" -e '
+const c = require("node:crypto");
+const salt = c.randomBytes(16);
+const hash = c.scryptSync(process.env.ORG_DESK_SECRET_TMP, salt, 32, { N: 16384, r: 8, p: 1 });
+process.stdout.write("scrypt$16384$8$1$" + salt.toString("hex") + "$" + hash.toString("hex"));
+')" || die "could not hash the desk secret with scrypt"
+  case "$DESK_SCRYPT" in
+    scrypt\$16384\$8\$1\$*) ok "desk credential hashed (scrypt N=16384 r=8 p=1, per-user salt — contract §9 row 25)" ;;
+    *) die "scrypt output is not the documented shape" ;;
+  esac
+fi
+
+# =========================================================================== layout
+say "install tree (${PREFIX})"
+if [ -d "$REL_DIR" ] && [ -f "${REL_DIR}/RELEASE" ]; then
+  ok "release ${RELEASE_ID} is already on disk: left untouched (use --release-id <id>-2 for a new one)"
+else
+  do_dir 755 "$PREFIX"
+  do_dir 755 "$REL_DIR"
+  if [ "$MODE" = dry-run ]; then
+    ok "would create the release payload below"
+  fi
+fi
+
+say "state directory (${STATE_DIR})"
+if [ -d "$STATE_DIR" ]; then
+  ok "exists — left exactly as it is (owner $(stat -c '%U:%G' "$STATE_DIR"), mode $(stat -c '%a' "$STATE_DIR"))"
+  note "state is never touched by an install or a rollback: org.db and its WAL survive both"
+else
+  do_dir 750 "$STATE_DIR"
+  ok "created once (owner ${SERVICE_USER}:${SERVICE_GROUP}, mode 0750); org.db appears on first start"
+fi
+
+say "log directory (${LOG_DIR})"
+if [ -d "$LOG_DIR" ]; then
+  ok "exists — left as it is"
+else
+  do_dir 750 "$LOG_DIR"
+  ok "created (only used when the service runs as a plain process, not under systemd)"
+fi
+
+# =========================================================================== payload
+say "release payload (${REL_DIR})"
+if [ -f "${REL_DIR}/RELEASE" ] && [ "$MODE" != dry-run ]; then
+  ok "already installed; nothing copied"
+else
+  for p in $PAYLOAD ${WITH_PATHS[@]+"${WITH_PATHS[@]}"}; do
+    if [ "$MODE" = dry-run ]; then
+      printf '   would: copy %s -> %s/%s\n' "${SRC}/${p}" "$REL_DIR" "$p"
+      continue
+    fi
+    mkdir -p "$(dirname -- "${REL_DIR}/${p}")"
+    cp -a "${SRC}/${p}" "$(dirname -- "${REL_DIR}/${p}")/"
+    CHANGED=$((CHANGED + 1))
+    ok "copied ${p}"
+  done
+
+  # The desk the operator sees: organizer-web/ staged flat at site/ (index.html loads
+  # styles.css / app.js relatively) and under site/organizer-web/ (mirrors deploy/uplink).
+  if [ "$MODE" != dry-run ]; then
+    mkdir -p "${REL_DIR}/site/organizer-web"
+    for asset in index.html styles.css app.js domain.js api.js poll.js mock-service.js README.md; do
+      if [ -f "${SRC}/organizer-web/${asset}" ]; then
+        install -m 644 "${SRC}/organizer-web/${asset}" "${REL_DIR}/site/${asset}"
+        install -m 644 "${SRC}/organizer-web/${asset}" "${REL_DIR}/site/organizer-web/${asset}"
+      fi
+    done
+    if [ -d "${SRC}/fixtures/map" ]; then
+      mkdir -p "${REL_DIR}/site/fixtures/map"
+      cp -a "${SRC}/fixtures/map/." "${REL_DIR}/site/fixtures/map/" 2>/dev/null || true
+    fi
+    if [ ! -f "${SRC}/organizer-web/index.html" ]; then
+      warn "organizer-web/index.html is missing: the desk will not load and verify.sh fails desk-html"
+    fi
+    ok "desk staged at ${REL_DIR}/site (flat + organizer-web/)"
+
+    # The kit that produced this release travels with it: audit trail, not a dependency.
+    mkdir -p "${REL_DIR}/kit/nginx" "${REL_DIR}/docs"
+    for f in install.sh verify.sh rollback.sh lib.sh selftest.sh org.env.example \
+             linkup-org.service.in nginx/linkup-org.locations.conf; do
+      if [ -f "${KIT_DIR}/${f}" ]; then install -m 644 "${KIT_DIR}/${f}" "${REL_DIR}/kit/${f}"; fi
+    done
+    for f in install.sh verify.sh rollback.sh; do
+      if [ -f "${REL_DIR}/kit/${f}" ]; then chmod 755 "${REL_DIR}/kit/${f}"; fi
+    done
+    if [ -f "${SRC}/docs/ops/ORG-DEPLOY.md" ]; then
+      install -m 644 "${SRC}/docs/ops/ORG-DEPLOY.md" "${REL_DIR}/docs/ORG-DEPLOY.md"
+    fi
+    if [ -f "${SRC}/docs/ops/ORGANIZER-PLATFORM.md" ]; then
+      install -m 644 "${SRC}/docs/ops/ORGANIZER-PLATFORM.md" "${REL_DIR}/docs/ORGANIZER-PLATFORM.md"
+    fi
+
+    SOURCE_SHA="$(git -C "$SRC" rev-parse HEAD 2>/dev/null || echo unknown)"
+    SOURCE_REF="$(git -C "$SRC" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+    cat > "${REL_DIR}/RELEASE" <<EOF
+release=${RELEASE_ID}
+source_sha=${SOURCE_SHA}
+source_ref=${SOURCE_REF}
+created=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+service_entry=${SERVICE_ENTRY}
+node=$("$NODE_BIN" -v)
+port=${PORT}
+site_root=${SITE_ROOT}
+state_dir=${STATE_DIR}
+state_owner=${SERVICE_USER}:${SERVICE_GROUP}
+env_file=${ENV_FILE}
+key_id=${KEY_ID}
+org_pk=${ORG_PK}
+org_src_id=${ORG_SRC_ID}
+EOF
+    chmod 644 "${REL_DIR}/RELEASE"
+    ok "kit + contract docs copied into the release; RELEASE records source sha ${SOURCE_SHA:0:12}"
+  fi
+fi
+
+# =========================================================================== current symlink
+say "current symlink (${CURRENT_LINK})"
+PREVIOUS=""
+if [ -e "$CURRENT_LINK" ]; then PREVIOUS="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"; fi
+if [ "$MODE" = dry-run ]; then
+  printf '   would: point current -> %s (was %s)\n' "$REL_DIR" "${PREVIOUS:-nothing}"
+elif [ "$PREVIOUS" = "$REL_DIR" ]; then
+  ok "already points at ${RELEASE_ID} (unchanged)"
+else
+  ln -sfn "$REL_DIR" "${CURRENT_LINK}.tmp.$$"
+  mv -Tf "${CURRENT_LINK}.tmp.$$" "$CURRENT_LINK"
+  printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_ID" \
+    "$(if [ -n "$PREVIOUS" ]; then basename "$PREVIOUS"; else echo none; fi)" >> "$HISTORY_FILE"
+  CHANGED=$((CHANGED + 1))
+  ok "switched: ${PREVIOUS:-nothing} -> ${REL_DIR}"
+  if [ -n "$PREVIOUS" ]; then
+    note "rollback to it: sudo deploy/org/rollback.sh (returns to $(basename "$PREVIOUS"))"
+  fi
+fi
+
+# =========================================================================== env file
+say "environment file (${ENV_FILE})"
+REWRITE_ENV=0
+if [ ! -f "$ENV_FILE" ]; then
+  REWRITE_ENV=1
+elif [ "$ROTATE_KEY" = 1 ] || [ -n "$DESK_SECRET" ]; then
+  REWRITE_ENV=1
+elif [ -n "$EXISTING_PORT" ] && [ "$PORT" != "$EXISTING_PORT" ]; then
+  REWRITE_ENV=1
+  note "--port ${PORT} differs from the configured ${EXISTING_PORT}: rewriting (org.db is untouched)"
+fi
+
+if [ "$MODE" = dry-run ]; then
+  if [ "$REWRITE_ENV" = 1 ]; then
+    printf '   would: write %s (0600, seed %s…, key_id %s, desk user %s)\n' "$ENV_FILE" "${SEED:0:8}" "$KEY_ID" "$DESK_USER"
+  else
+    printf '   would: keep %s and enforce mode 0600\n' "$ENV_FILE"
+  fi
+elif [ "$REWRITE_ENV" = 1 ]; then
+  do_env_dir 750 "$ETC_DIR"
+  TMP_ENV="$(umask 077; mktemp)"
+  DESK_TOKEN="$("$NODE_BIN" -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+  HEAT_TOKEN="$(env_value ORG_HEAT_TOKEN || true)"
+  {
+    printf '# %s — written by deploy/org/install.sh at %s\n' "$ENV_FILE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf '# 0600. Secret values are single-quoted: systemd EnvironmentFile does no expansion,\n'
+    printf '# and quoting keeps the file safe if a human ever sources it in a shell.\n'
+    printf '# Secrets stay out of the repository and out of every command line: systemd\n'
+    printf '# hands this file to the process through EnvironmentFile= and nothing else.\n\n'
+    printf 'ORG_HOST=%s\n' "$DEFAULT_HOST"
+    printf 'ORG_PORT=%s\n' "$PORT"
+    printf 'ORG_DB_PATH=%s/org.db\n' "$STATE_DIR"
+    printf '# the desk root the vhost serves for / (also what the self-test fixture reads)\n'
+    printf 'ORG_SITE_DIR=%s\n' "$SITE_ROOT"
+    printf '\n# organizer signing key — contract §3/§7 (Ed25519 seed, key_id 1..8)\n'
+    printf 'ORG_SIGNING_KEY_ID=%s\n' "$KEY_ID"
+    printf "ORG_SIGNING_SEED_HEX='%s'\n" "$SEED"
+    printf '\n# desk credential — contract §3 + §9 row 25 (scrypt, per-user salt).\n'
+    printf '# The plaintext was printed once by install.sh and is not stored anywhere.\n'
+    printf 'ORG_DESK_USER=%s\n' "$DESK_USER"
+    printf 'ORG_DESK_ROLE=%s\n' "$DESK_USER"
+    printf "ORG_DESK_SECRET_SCRYPT='%s'\n" "${DESK_SCRYPT:-}"
+    printf '\n# Bridge for server/org @ 049339c, which bootstraps a lead bearer from this value\n'
+    printf '# (docs/ops/ORG-DEPLOY.md §7 delta D5). Inert once the service reads the scrypt line.\n'
+    printf "ORG_DESK_TOKEN='%s'\n" "$DESK_TOKEN"
+    printf '\n# heat — contract §6 desk route #7, §3 "Service -> heat"\n'
+    printf 'ORG_HEAT_URL=http://127.0.0.1:8787\n'
+    printf "ORG_HEAT_TOKEN='%s'\n" "$HEAT_TOKEN"
+  } > "$TMP_ENV"
+  do_env_file 600 "$TMP_ENV" "$ENV_FILE"
+  rm -f "$TMP_ENV"
+  ok "written: mode 0600 (owner root on a real install)"
+else
+  chmod 600 "$ENV_FILE"
+  if [ "$(id -u)" -eq 0 ]; then chown root:root "$ENV_FILE"; fi
+  ok "kept as it is (never regenerated); mode 0600 enforced"
+fi
+
+# =========================================================================== systemd unit
+say "systemd unit (${UNIT_FILE})"
+RENDERED_UNIT="$(umask 077; mktemp)"
+sed -e "s#__PREFIX__#${PREFIX}#g" \
+    -e "s#__ENV_FILE__#${ENV_FILE}#g" \
+    -e "s#__STATE_DIR__#${STATE_DIR}#g" \
+    -e "s#__SERVICE_USER__#${SERVICE_USER}#g" \
+    -e "s#__SERVICE_GROUP__#${SERVICE_GROUP}#g" \
+    -e "s#__NODE_BIN__#${NODE_BIN:-/usr/bin/node}#g" \
+    -e "s#__SERVICE_ENTRY__#${SERVICE_ENTRY}#g" \
+    "${KIT_DIR}/linkup-org.service.in" > "$RENDERED_UNIT"
+if [ "$MODE" = dry-run ]; then
+  printf '   would: install %s (User=%s, EnvironmentFile=%s, no secret in ExecStart)\n' "$UNIT_FILE" "$SERVICE_USER" "$ENV_FILE"
+else
+  do_env_dir 755 "$UNIT_DIR"
+  if [ -f "$UNIT_FILE" ] && diff -q "$RENDERED_UNIT" "$UNIT_FILE" >/dev/null 2>&1; then
+    ok "unchanged"
+  else
+    do_env_file 644 "$RENDERED_UNIT" "$UNIT_FILE"
+    ok "installed (User=${SERVICE_USER}, EnvironmentFile=${ENV_FILE}, ReadWritePaths=${STATE_DIR})"
+  fi
+fi
+rm -f "$RENDERED_UNIT"
+
+# =========================================================================== nginx snippet
+say "nginx locations snippet (rendered for this deployment)"
+RENDERED_CONF="${REL_DIR}/kit/nginx/linkup-org.locations.rendered.conf"
+if [ "$MODE" = dry-run ]; then
+  printf '   would: render %s with __ORG_PORT__=%s and __SITE_ROOT__=%s\n' "$RENDERED_CONF" "$PORT" "$SITE_ROOT"
+elif [ -d "$REL_DIR" ]; then
+  sed -e "s#__ORG_PORT__#${PORT}#g" -e "s#__SITE_ROOT__#${SITE_ROOT}#g" \
+      "${KIT_DIR}/nginx/linkup-org.locations.conf" > "$RENDERED_CONF"
+  chmod 644 "$RENDERED_CONF"
+  ok "rendered: (release)/kit/nginx/linkup-org.locations.rendered.conf"
+  note "this kit does not edit a live vhost; the four-step enable is docs/ops/ORG-DEPLOY.md §6"
+fi
+
+# =========================================================================== service
+say "service (systemd=${DO_SYSTEMD})"
+if [ "$MODE" = dry-run ]; then
+  if [ "$DO_SYSTEMD" = yes ]; then
+    printf '   would: systemctl daemon-reload && systemctl enable --now linkup-org.service\n'
+  else
+    printf '   would: not start anything (no systemd in this mode)\n'
+  fi
+elif [ "$DO_SYSTEMD" = yes ] && command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload
+  systemctl enable linkup-org.service >/dev/null 2>&1 || warn "systemctl enable failed"
+  systemctl restart linkup-org.service || warn "systemctl restart failed: journalctl -u linkup-org -n 50 --no-pager"
+  CHANGED=$((CHANGED + 1))
+  sleep 1
+  if systemctl is-active --quiet linkup-org.service; then
+    ok "linkup-org.service is active"
+  else
+    warn "linkup-org.service is NOT active: journalctl -u linkup-org -n 50 --no-pager"
+  fi
+else
+  note "not started here (this mode has no systemd); deploy/org/selftest.sh runs it as a process"
+fi
+
+# =========================================================================== summary
+say "summary"
+if [ "$MODE" = dry-run ]; then
+  printf '   dry-run: nothing was written. Re-run without --dry-run (as root on the host) to apply.\n'
+else
+  printf '   changes this run: %s\n' "$CHANGED"
+fi
+cat <<EOF
+   release  : ${REL_DIR}
+   current  : ${CURRENT_LINK} -> ${RELEASE_ID}
+   state    : ${STATE_DIR} (kept across reinstalls; holds org.db — back it up, never delete it)
+   env      : ${ENV_FILE} (0600)
+   unit     : ${UNIT_FILE}
+   signer   : key_id ${KEY_ID}  pk ${ORG_PK}
+              src_id ${ORG_SRC_ID}  -> this key goes into org_keys.json (SPEC §7.2)
+   listen   : ${DEFAULT_HOST}:${PORT} (loopback; nginx terminates TLS)
+   verify   : sudo deploy/org/verify.sh
+   rollback : sudo deploy/org/rollback.sh      (one command, previous release)
+   docs     : docs/ops/ORG-DEPLOY.md
+EOF
+if [ -n "$DESK_SECRET" ]; then
+  cat <<EOF
+
+   ==> DESK PASSWORD (shown once — put it in your password manager now)
+       user     : ${DESK_USER}
+       password : ${DESK_SECRET}
+
+   Only its scrypt hash is stored, in ${ENV_FILE}. Lost it?
+     sudo deploy/org/install.sh --rotate-desk-secret
+EOF
+fi
+exit 0
