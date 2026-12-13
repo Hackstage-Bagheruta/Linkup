@@ -73,7 +73,7 @@ test('field bug: ±4 dB noise at 1.5 m stays Very hot on every step (old model s
   const seq = V.sequences.find((s) => s.id === 'noise_pm4db_at_1p5m');
   assert.ok(seq.steps.length > 100);
   assert.ok(seq.steps.every((s) => s.expected.levelName === 'very_hot'));
-  assert.ok(seq.steps.every((s) => s.expected.trend !== 'farther'));
+  assert.ok(seq.steps.every((s) => s.expected.trend === null));
   assert.ok(seq.regression.old_rssiTrend_colder_steps > 0);
 });
 
@@ -88,4 +88,24 @@ test('walk away and back: exactly one change per boundary each way', () => {
   const seq = V.sequences.find((s) => s.id === 'walk_away_and_back');
   const changes = seq.steps.filter((s) => s.expected.changed).map((s) => s.expected.levelName);
   assert.deepEqual(changes, ['hot', 'warm', 'cool', 'cold', 'cool', 'warm', 'hot', 'very_hot']);
+});
+
+test('no trend arrow during the first 6 s of Find, then the 3 dB / 4 s rule', () => {
+  let state = newWarmthState();
+  const outs = [];
+  for (let i = 0; i <= 16; i += 1) {
+    const out = findWarmthStep(state, { now: 100 + i * 0.5, distanceM: 15, rssi: -80 + i });
+    state = out.state;
+    outs.push(out.trend);
+  }
+  assert.ok(outs.slice(0, 13).every((t) => t === null)); // t <= 106 (warm-up is inclusive)
+  assert.ok(outs.slice(13).every((t) => t === 'closer'));
+});
+
+test('approach shows the closer arrow only after the warm-up, as a secondary output', () => {
+  const seq = V.sequences.find((s) => s.id === 'trend_closer_secondary');
+  const withArrow = seq.steps.filter((s) => s.expected.trend === 'closer');
+  assert.ok(withArrow.length > 0);
+  assert.ok(withArrow.every((s) => s.input.now - seq.steps[0].input.now > FIND_WARMTH.trendWarmupSec));
+  assert.ok(seq.steps.every((s) => s.expected.levelName != null));
 });

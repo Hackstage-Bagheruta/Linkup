@@ -6,7 +6,8 @@ import Foundation
 /// - Distance = best estimate (`bestDistance`): UWB, else GPS/fused outside its halo, else CAL-2 RSSI, else GPS.
 /// - Level from the 2 s MEDIAN of that distance: Very hot ≤ 2 m, Hot ≤ 10, Warm ≤ 20, Cool ≤ 50, Cold > 50.
 /// - Hysteresis: hotter at the nominal boundary; colder only past boundary + 1 m (2 / 10 m) or + 3 m (20 / 50 m).
-/// - Trend is a small secondary arrow: |ΔRSSI_kalman| ≥ 3 dB between the newest sample and the newest one ≥ 4 s older.
+/// - Trend is a small secondary arrow: |ΔRSSI_kalman| ≥ 3 dB between the newest sample and the newest one ≥ 4 s older,
+///   and never during the first 6 s (inclusive) of a Find session (CAL-2 Kalman warm-up).
 public enum FindWarmth {
     public enum Level: Int, CaseIterable, Equatable, Sendable {
         case veryHot = 0, hot, warm, cool, cold
@@ -36,6 +37,7 @@ public enum FindWarmth {
     public static let medianWindowSec: Double = 2
     public static let trendMinSpanSec: Double = 4
     public static let trendMinDeltaDb: Double = 3
+    public static let trendWarmupSec: Double = 6
     public static let trendKeepSec: Double = 10
 
     public static func nominalLevel(distanceM: Double) -> Level {
@@ -104,6 +106,8 @@ public enum FindWarmth {
         public private(set) var samples: [(t: Double, d: Double)] = []
         public private(set) var rssi: [(t: Double, rssi: Double)] = []
         public private(set) var level: Level?
+        /// Time of the first step of this Find session (trend warm-up).
+        public private(set) var startedAt: Double?
         public private(set) var last: Output?
 
         public init() {}
@@ -118,7 +122,11 @@ public enum FindWarmth {
             let newLevel = FindWarmth.level(distanceM: median ?? .nan, previous: level)
             let changed = level != nil && newLevel != nil && newLevel != level
             level = newLevel
-            let out = Output(level: newLevel, medianM: median, trend: FindWarmth.trend(rssi), changed: changed)
+            let started = startedAt ?? now
+            startedAt = started
+            let warmedUp = now - started > FindWarmth.trendWarmupSec
+            let out = Output(level: newLevel, medianM: median, trend: warmedUp ? FindWarmth.trend(rssi) : nil,
+                             changed: changed)
             last = out
             return out
         }
