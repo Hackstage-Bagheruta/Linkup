@@ -481,7 +481,13 @@ function renderList() {
       filtered: items.length !== state.reports.length,
       connection: state.connection,
     });
-    list.innerHTML = `<div class="empty">${esc(message)}</div>`;
+    // DESK-UI-REFINE: say which kind of "nothing here" this is. A dead feed and a healthy empty
+    // list used to render as the same dashed grey box; the tone is presentation only and the
+    // message text (and therefore every existing assertion) is unchanged.
+    const tone = state.connection?.state === "offline"
+      ? "error"
+      : (items.length !== state.reports.length ? "filtered" : "idle");
+    list.innerHTML = `<div class="empty" data-tone="${tone}">${esc(message)}</div>`;
     return;
   }
   list.innerHTML = items.map((report) => `
