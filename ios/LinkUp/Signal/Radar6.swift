@@ -132,7 +132,8 @@ public enum Radar6 {
         public var bearingDeg: Double
         /// Real distance (the reference's `trueDistanceM`); the view clamps to the rim beyond the range.
         public var distanceM: Double
-        /// Uncertainty radius around the POINT: sqrt(own_acc² + peer_acc²) of the smoothed fixes. 0 for UWB.
+        /// Uncertainty radius around the POINT: sqrt(own_acc² + peer_acc²) of the smoothed fixes. For UWB it is
+        /// `distanceM · tan σ` when the bearing sigma is known (`plotUWB(bearingSigmaDeg:)`), 0 without one.
         public var haloM: Double
         public var precision: Precision
         public var label: String
@@ -300,10 +301,36 @@ public enum Radar6 {
                 "bearing": plot.bearingKnown ? "true" : "false"]
     }
 
-    /// UWB point (RADAR-2 precedence UWB > GPS): exact, no halo.
-    public static func plotUWB(bearingDeg: Double, distanceM: Double) -> Plot? {
+    // MARK: - UWB halo from the bearing sigma
+
+    /// The clamp `uwbHaloM` puts on the sigma: `tan` is finite and positive only below 90°, so a sigma is squeezed
+    /// into `0…uwbMaxSigmaDeg` before it reaches the tangent (120° would give a *negative* halo, 90° an infinite
+    /// one). The clamp is on the ANGLE, never on the halo: capping `haloM` itself would shrink `atan(u / d)` and
+    /// could hand an arrow to a fix whose sigma says the direction is not knowable.
+    public static let uwbMaxSigmaDeg: Double = 88
+
+    /// The halo a UWB point has to carry for `FindCompass` to treat its bearing as honest: `d · tan σ`, so that
+    /// `FindCompass.wedgeDeg` (`atan(u / d)`) *is* the sigma and the #9044 ≤ 25° wedge rule gates a UWB arrow
+    /// exactly as it gates a GPS one.
+    ///
+    /// `nil` sigma (no measured angular uncertainty) → `0`, the value this app has always used, so a caller that
+    /// has no sigma keeps the historical plot byte for byte. A non-finite sigma or distance is refused (`nil`):
+    /// a halo invented from a nonsense uncertainty is worse than no plot.
+    public static func uwbHaloM(distanceM: Double, bearingSigmaDeg: Double?) -> Double? {
+        guard let sigma = bearingSigmaDeg else { return 0 }
+        guard distanceM.isFinite, distanceM >= 0, sigma.isFinite else { return nil }
+        let clampedDeg = min(uwbMaxSigmaDeg, max(0, sigma))
+        return distanceM * tan(clampedDeg * .pi / 180)
+    }
+
+    /// UWB point (RADAR-2 precedence UWB > GPS): the distance is the OS's own, so there is no GPS-style error bar
+    /// around it. The *bearing* still has an uncertainty when one was measured (`bearingSigmaDeg`), and that is
+    /// what `haloM` carries now — a flat 0 was a zero-width cone, so the ≤ 25° arrow rule could never refuse a
+    /// UWB arrow. Without a sigma this is exactly the point it has always been (`haloM: 0`, `precise`, "N m").
+    public static func plotUWB(bearingDeg: Double, distanceM: Double, bearingSigmaDeg: Double? = nil) -> Plot? {
         guard bearingDeg.isFinite, distanceM.isFinite, distanceM >= 0 else { return nil }
-        return Plot(bearingDeg: RadarDirectionMath.normalizeDegrees(bearingDeg), distanceM: distanceM, haloM: 0,
+        guard let halo = uwbHaloM(distanceM: distanceM, bearingSigmaDeg: bearingSigmaDeg) else { return nil }
+        return Plot(bearingDeg: RadarDirectionMath.normalizeDegrees(bearingDeg), distanceM: distanceM, haloM: halo,
                     precision: .precise, label: "\(Int(distanceM.rounded())) m")
     }
 
