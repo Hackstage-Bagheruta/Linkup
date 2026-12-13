@@ -99,3 +99,30 @@ There is no default target: a run names its origin (`--base=`, or `$ORG_E2E_BASE
 (`--local`). It writes a real report — default `--category=4`, fire_smoke — wherever it points, and a
 report whose desk leg did not run stays ACTIVE, so a default origin is a fabricated fire on that desk.
 `tools/org_device_roundtrip_guard.test.mjs` keeps it that way.
+
+## UWB field report (`uwb/uwb_sample_report.mjs`)
+
+Turns the `linkup-events.jsonl` files pulled from the two iPhones of the UWB spike into the per-mark table the field
+check is graded from (`docs/ops/UWB-FIELD-RUNBOOK.md` §3). It reads the additive LOG-v1 `uwb_sample` event
+(`detail = {distance_cm, has_direction, age_ms}`) and prints, per phone and per tape mark: sample count,
+`distance_cm` p10 / median / p90, a robust `sigma = (p90 - p10) / 2.5632`, the count and share of samples the OS
+measured a direction for, and `age_ms` median/max.
+
+```bash
+# four marks attributed by ts_ms (--mark LABEL or --mark LABEL=START..END; offsets are required)
+node tools/uwb/uwb_sample_report.mjs \
+  --mark "0.5 m=2026-12-13T10:00:00Z..2026-12-13T10:00:20Z" \
+  --mark "1 m=2026-12-13T10:01:00Z..2026-12-13T10:01:20Z" \
+  phoneA.jsonl phoneB.jsonl
+
+node tools/uwb/uwb_sample_report.mjs --mark "3 m" phoneA-3m.jsonl phoneB-3m.jsonl   # one mark per pull
+node tools/uwb/uwb_sample_report.mjs --marks marks.json --json phoneA.jsonl phoneB.jsonl
+node --test tools/uwb/uwb_sample_report.test.mjs
+```
+
+Exit codes: `0` every graded mark (default `0.5,1,3`) has samples and at least one with a direction, `1` readable but
+not a pass, `2` no evidence can be produced (bad arguments, unreadable file, the same `dev` in two files). It refuses
+to invent numbers: a mark with no samples prints words, `distance_cm = -1` (no finite distance) is counted and
+excluded from the quantiles rather than averaged in as 0, and samples outside every mark window are reported as a
+hole. Synthetic fixtures, one file per phone: `tools/uwb/samples/` (good run, all-zero-direction run, a gap, and the
+same phone pulled twice).
