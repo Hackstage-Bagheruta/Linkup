@@ -4,8 +4,10 @@ Task **f7452fb1**. Spec only: no app code, no wire change, nothing merged. This 
 port can be assigned from — it says which source answers *which quantity*, for *which pair of phones*, with a
 declared σ and a named refusal for every case where the quantity is not available. It is downstream of
 `docs/spec/FIND-COMPASS.md` (the arrow contract, FROZEN), `docs/research/RANGING-SOURCES.md` (what the radios
-can measure, `ea8b27f`), `docs/SPEC.md` Appendix R (the `RANGE 0x08` carrier, `01c9833`) and
-`tools/ranging/motion_bearing_sim.mjs` (the distance→bearing solver, corrected multi-start version `39d7fbb`).
+can measure, `ea8b27f`), `docs/SPEC.md` Appendix R (the `RANGE 0x08` carrier, `01c9833`),
+`tools/ranging/motion_bearing_sim.mjs` (the distance→bearing solver, corrected multi-start version `39d7fbb`)
+and the two repo-mining docs that landed while this was being written,
+`docs/research/uwb-repos-ios.md` (`832ae01`) and `docs/research/uwb-repos-android.md` (`bdb79cf`).
 
 Status of the pieces, so nobody has to guess:
 
@@ -86,6 +88,7 @@ reason, or explicitly **to be measured**. No port may invent a fourth kind.
 
 | Constant | Value | Provenance | Note |
 |---|---|---|---|
+| **σ precedence** | **reported > prior** | `uwb-repos-android.md` §3.2 [D] | `android.ranging` API **36.1** exposes `hasDistanceStandardDeviation()` / `getDistanceStandardDeviationMeters()` per sample. When a sample carries a reported σ, **use it**; the priors below are the fallback for every API that does not. iOS NI reports no σ, so iOS always uses the prior. |
 | `uwbSigmaM` | 0.3 | `RANGING-SOURCES` §5.1 ([U]/[T3] band 0.1–0.3, conservative end) | **to measure** (§5.1); it is a prior, not a fact |
 | `bleCsSigmaM` | 0.15 | vendor-claimed [D] API 36+ both ends | no iOS equivalent |
 | `nanRttSigmaM` | 2.0 | vendor-claimed [D] band 1–2, conservative end | **to measure** (§5.2) |
@@ -113,13 +116,31 @@ reachable when that gate is enabled **and** the solver has returned a non-ambigu
 
 | Pair | Distance source (σ) | Direction source | **Default UI** | Post-walk UI (gated) | Refusal reason codes | Must never show |
 |---|---|---|---|---|---|---|
-| **iPhone ↔ iPhone** (both U1/U2) | UWB peer ranging (0.3 m) | UWB `direction` / `horizontalAngle`, **`nil` outside FOV or obstructed** [D] | `arrow` + `precisionM` when a fresh non-`nil` direction exists; otherwise `look_around` + distance + **"direction unknown"** | n/a — the walk path is Android-only (`RANGING-SOURCES` §3.4: iOS exposes no RTT) | `uwb_direction_missing`, `heading_missing`, `compass_unusable` | an arrow while `direction == nil`; a held angle past FIND-COMPASS's 5 s |
+| **iPhone ↔ iPhone** (both U1/U2) | UWB peer ranging (0.3 m) | UWB `direction` / `horizontalAngle`, **`nil` outside FOV or obstructed** [D] — **and see the camera caveat below** | `arrow` + `precisionM` when a fresh non-`nil` measured direction exists; otherwise `look_around` + distance + **"direction unknown"** | n/a — the walk path is Android-only (`RANGING-SOURCES` §3.4: iOS exposes no RTT) | `uwb_direction_missing`, `heading_missing`, `compass_unusable` | an arrow while `direction == nil`; a held angle past FIND-COMPASS's 5 s |
 | **iPhone ↔ iPhone** (either without UWB: SE 2/3, 16e) | BLE bound (S3); GPS outdoors (S2) | GPS geometry only | list row "**Close by, no direction**" (F3); warmth trend; GPS arrow outdoors if `d > 2u` | n/a | `rssi_only`, `gps_geometry_unresolved` | any distance number < 5 m; any indoor arrow |
 | **Android ↔ Android, UWB, angle-capable** | UWB (0.3 m) | `isAzimuthalAngleSupported()` azimuth/elevation [D] | `arrow` + `precisionM`; `look_around` when the capability flag is false or the sample is stale | available (better σ than NAN) — still gated off by default | `uwb_direction_missing`, `insufficient_motion`, `ambiguous_geometry` | an arrow on a phone whose capability query says no angles |
 | **Android ↔ Android, UWB, distance-only** (most phones) | UWB (0.3 m) | **none from hardware** | distance label + "**direction unknown**"; warmth / Turn 360° | arrow **only** after a valid turn solve | `distance_only`, `insufficient_motion`, `ambiguous_geometry` | an arrow from the sensor — this row is the §0.1 ruling verbatim |
 | **Android ↔ Android, no UWB, both API 36+ (BLE CS)** | BLE Channel Sounding (0.15 m, vendor) | none from hardware | distance label + "direction unknown" | arrow only after a valid turn solve | `distance_only`, `insufficient_motion`, `ambiguous_geometry` | a bearing derived from the distance *without* the walk gate |
 | **Android ↔ Android, older (API 29+, NAN-RTT)** | Wi-Fi Aware peer RTT (2.0 m) | none from hardware | distance label + "direction unknown"; **"walk to get a direction"** prompt | arrow only after a valid turn solve — this is the row §3.4 was written for | `distance_only`, `insufficient_motion`, `ambiguous_geometry` | a straight-walk arrow; a triangle drawn from three ranges that cannot be a triangle |
 | **iPhone ↔ Android** (any combination) | BLE bound indoors (S3); GPS outdoors (S2) | GPS geometry only, outdoors | "**Close by, no direction**" indoors; GPS arrow outdoors if `d > 2u` **and** both accuracies ≤ 20 m | **not available** — no iPhone RTT, no Android↔iOS NI peer session | `cross_platform`, `rssi_only`, `gps_geometry_unresolved` | any arrow indoors; any implication that UWB works across the pair |
+
+**Two caveats that change how rows 1 and 5–6 are built, both found by the repo mining (`uwb-repos-ios.md`,
+`uwb-repos-android.md`) after this table's shape was settled:**
+
+1. **The iPhone arrow may not exist without the camera.** Apple's own *Finding devices with precision* sample
+   sets `isCameraAssistanceEnabled = true` **unconditionally** and **never reads `NINearbyObject.direction`**
+   (`applesample@5b06896:NIJetpack/NISessionManager.swift:187`, `.direction` appears only in two comments) —
+   the angle it draws comes from `horizontalAngle`, which is a camera-assistance field
+   (`NIJetpack/NISessionManager.swift:225-231`). `supportsDirectionMeasurement` appears nowhere in it. Since
+   Appendix R **Q2 keeps camera assistance OFF for v1**, row 1 must be built expecting **distance only**, and
+   the arrow is unlocked by a measurement, not an assumption: §5.1 must record whether `object.direction`
+   returns non-`nil` with camera assistance **off** on our iPhones. The UI rule above is already complete
+   either way — no measured direction, no arrow — what is pending is a hardware fact, not a decision.
+2. **On a non-UWB Android pair, only the initiator sees the distance.** `android.ranging` delivers UWB data to
+   both ends but **non-UWB data (NAN-RTT, BLE CS) to the initiator only** (`uwb-repos-android.md` §3.2 [D]).
+   So rows 5 and 6 are **asymmetric**: the phone that started the session may show a distance, the other must
+   fall back to what it actually has — a bound, warmth, or `no_data` — and must not echo the initiator's number.
+   The truth table's "distance source" column is therefore a property of *the session role*, not just the pair.
 
 ### 2.2 Pairs that can never have a truthful arrow **offline**, today
 
@@ -141,18 +162,29 @@ simulation. Turning it on is a measurement decision, not a code decision:
 - The gate is a single boolean in the fusion module, defaulted `false`, and its vectors pin **both** states,
   so flipping it is a one-line diff with a vector that proves which behaviour changed.
 
+**The vendor is building the same idea, with a camera.** `androidx.core.uwb` **1.1.0-alpha03** (2026-10-07)
+ships "sensor fusion": an ARCore session derives device odometry from the camera feed and combines it with the
+UWB range to produce a `PreciseEstimate` (`uwb-repos-android.md` §4 [D]). That is the walk recipe with the
+phone doing the walking-maths, and it lands on the **same** output our `WALK_BEARING` produces. Two
+consequences: (a) it is **out of scope for v1** for exactly the reason camera assistance is (§R.6 Q2) — an
+ARCore dependency, a CAMERA permission and a preview surface for a bearing — and (b) it is the *only* thing
+that would make the walk path optional rather than the sole non-AoA route to an Android arrow. It is
+`alpha`, needs camera permission, and is a vendor lock; the walk stays because it needs neither.
+
 ### 2.4 Device reality check — what our own hardware can do
 
-| Device | UWB | Wi-Fi RTT / NAN | BLE CS | Consequence |
+| Device | UWB | Wi-Fi NAN / RTT | BLE CS | Consequence |
 |---|---|---|---|---|
-| iPhone 11+ (U1/U2) | yes | no API (§3.2 of source doc) | no | row 1 is reachable |
+| iPhone 11+ (U1/U2) | yes | no API (§3.2 of source doc) | no | row 1 is reachable — **distance definitely, direction pending §5.1** |
 | iPhone SE 2/3, 16e | **no** | no | no | row 2 only |
-| Galaxy S24 Ultra | yes | — (unverified) | API 36 only | row 3/4 reachable |
-| Galaxy A36 | **no** | **no** — verified on device, no `wifi.rtt`, no UWB | API 36 only | **cannot demonstrate any Android distance row** |
+| Galaxy S24 Ultra | yes | — (unverified) | API 36+ | row 3/4 reachable |
+| Galaxy A36 (`SM-A366B`, RZCY2204JKZ) | **no** | has `android.hardware.wifi.aware` but **not** `android.hardware.wifi.rtt` | API **37**; BT 6.0 radio unconfirmed | **cannot produce a peer distance by any means** — discovery without ranging. Rows 5/6 are out only if a BT 6.0 radio is confirmed; treat as unconfirmed, not supported |
 
-The A36 fact is the one that hurts: our second Android phone cannot measure anything. **The Android pair
-experiment is hardware-blocked** until a second UWB Android device or a wifi.rtt-capable device is available —
-§5.2 states this instead of pretending the check is one device away.
+The A36 facts are the ones that hurt, and they are now precise: it is API **37** (so old enough/new enough to
+matter), it advertises Wi-Fi Aware — so NAN *discovery* works and a developer can easily mistake that for
+ranging — and it has **no** ranging radio at all. **The Android pair experiment is hardware-blocked** until a
+second UWB-capable or `wifi.rtt`-capable device exists; §5.2 states this instead of pretending the check is
+one device away.
 
 ---
 
@@ -185,7 +217,21 @@ token: NIDiscoveryToken archived with NSKeyedArchiver(requiringSecureCoding: tru
   unarchived only after AEAD and every shape rule passed.
 - **Size risk**: `token_len ≤ 420` is what keeps the frame at the 512-byte maximum. If a real archived token
   exceeds 420 bytes, the sender MUST report the exchange unavailable rather than truncate — **`R.4` step 2's
-  on-device measurement is the thing that settles it, and it is unmeasured today.**
+  on-device measurement is the thing that settles it, and it is unmeasured today.** The repo mining looked for
+  a published byte count in five sources and found none, so this stays a measurement, not a citation.
+
+Two things the reference implementations get wrong, and why `RANGE` is the right replacement rather than a
+port of any of them:
+
+- **They trust the token because they trust the transport.** Apple's sample checks only that the blob came
+  from the peer it thinks it is connected to (`NISessionManager.swift:176-179`); nothing binds the token to a
+  cryptographic identity. `pressanykeyplease` goes further and relays tokens over an HTTP stub with no auth
+  (`APIManager.swift:15-32`, `:44`), and `sasodoma` hardcodes a static-STS key and `sessionId = 42`
+  (`UWBRanging.kt:58`, `:62`). `RANGE`'s AEAD under `K_rng`, with `src_id` in the AAD, is the fix: the blob is
+  authenticated by the pair key, not by the channel.
+- **They tear the channel down once ranging starts** (`applesample:NISessionManager.swift:281-283`). We keep
+  it, because `STOP` (§R.5 step 4) has to arrive after the token does — the one place this design
+  deliberately differs from the reference.
 
 The token is opaque precisely so the carrier is transport-agnostic: BLE, the relay, or NET could carry the
 same sealed blob. Only the `mode` byte and `session_id` are Apple-specific, and both are inside the ciphertext.
@@ -282,7 +328,18 @@ Why first: the solver and the ladder are where the honesty lives, and both are p
   switch. **Fix the existing gate defect**: the current check tests `supportsPreciseDistanceMeasurement` and
   never `supportsDirectionMeasurement` (`NearbyInteractionPeerRanging.swift:15`), so the app cannot tell
   "distance only" from "arrow-capable" — the direction flag must read `supportsDirectionMeasurement` and
-  drive `directionKnown`.
+  drive `directionKnown`. Three shapes from the mined repos are worth copying rather than inventing:
+  1. **Ask the peer, not just yourself.** Apple's sample reads the *received token's* capabilities
+     (`applesample:NIJetpack/NISessionManager.swift:198-201`, `token.deviceCapabilities.…`) and refuses a
+     session it cannot run properly. Read `supportsDirectionMeasurement` off the peer token too, so a
+     distance-only pair is known before the first sample arrives.
+  2. **Decode failure is never fatal.** `NSKeyedUnarchiver.unarchivedObject(ofClass: NIDiscoveryToken.self, from:)`
+     in a `try`/`catch` with an error callback. Three of the five mined repos — including Apple's sample —
+     `fatalError` on a remote blob, which lets a paired peer crash us.
+  3. **Bearing closed form** is `azimuth = atan2(x, -z)`, `elevation = asin(y)`, with NaN and an all-zero
+     vector meaning **no direction** — and the reader must accept **either** `direction` **or**
+     `horizontalAngle`, never only one (`dustedrob:…/DirectionAngles.kt:22-31`, `MultiplatformUwbManager.ios.kt:466-477`;
+     reading only `horizontalAngle` was a real bug that left direction-capable iPhones reporting no angle).
 - **Android**: `drop 0x08` (unchanged) plus the capability probe `PackageManager.hasSystemFeature("android.hardware.uwb")`
   and the `RangingCapabilities` angle query. **No model allowlist, ever.**
 - Testable without a second phone: `ranging_vectors.json`'s `initiator`/`responder`/`sender_refuses` groups
@@ -328,10 +385,14 @@ Two UWB iPhones (U1 or later), Find screen open, indoors in a crowd-like space. 
 at **0.5 / 1 / 2 / 3 / 5 / 8 m**, 10 samples each, four configurations (both screens on, one screen off, one
 body between, phone in pocket):
 
+> **Run every distance twice: `isCameraAssistanceEnabled = false`, then `true`.** The first pass is the one
+> that decides the product (Appendix R Q2 keeps it off); the second is the control that separates "the radio
+> measured an angle" from "the camera bought one".
+
 | Record | Why it decides something |
 |---|---|
 | NI `distance` vs tape | replaces `uwbSigmaM` with a measured number (§1.3) |
-| `direction != nil` rate, and `horizontalAngle` vs the geometric bearing | *the* number for row 1: how often an iPhone pair can honestly show an arrow at all |
+| `direction != nil` rate **with camera assistance OFF and ON**, and `horizontalAngle` vs the geometric bearing | **the decisive number for row 1.** Apple's sample only ever gets an angle with camera assistance on, so this A/B is what proves whether a non-camera arrow exists at all — and therefore whether §2.1 row 1 is `arrow`-capable or distance-only |
 | `supportsDirectionMeasurement` / `supportsPreciseDistanceMeasurement` per device | proves the §4.2 gate defect matters or not |
 | archived token size, **in bytes**, max over 20 sessions | settles the `≤ 420` cap in `R.4`; if it binds, §3.1 changes |
 | REQ→RSP latency, retries per session | validates the 2 s / 15 s timings |
@@ -418,10 +479,28 @@ Method:    Android side per its own ranging guide — UwbRangingParams.CONFIG_UN
            (source.android.com OOB spec v3). Then see whether iOS completes a session with a PHONE.
 ```
 
-**The documentation is one-sided, and that is the finding, not a caveat.** Google documents the Android side
-of this handshake; Apple documents `NINearbyAccessoryConfiguration` **for accessories**, requires the
-MFi-licensed protocol specification, and documents nothing for phone-to-phone use [D]. So the experiment
-tests a path only one vendor has described — which is exactly why its prior is low.
+**The documentation is one-sided, and that is the finding, not a caveat.** After reading the two vendor
+sides *as documents* the asymmetry is specific rather than vague, and it points the opposite way from where
+this experiment was originally aimed:
+
+- **Google documents the mirror image of the experiment.** What `developer.android.com` describes is
+  Android **initiator** ↔ iOS **responder**, with matching parameters over custom OOB. Android also exposes
+  `DEVICE_ROLE_RESPONDER` and will respond to any peer speaking the public AOSP Ranging OOB spec
+  (`source.android.com`, v1 for API 36 / v3 for API 37, with a PDL implementation) — so the Android half is
+  testable against **another Android**, which is why §5.2 comes first.
+- **Apple's gate is MFi, not an API.** `NINearbyAccessoryConfiguration` is documented **for accessories**, and
+  the NI Accessory Protocol spec requires the peer's `UWBConfigData` to come "from the UWB middleware" (NI-AP
+  R2 §3.4.4) from an "approved UWB-interoperable solution" (§2.1) — an interface Android's public UWB stack
+  does not expose to an app. Apple's own spec URL redirects to a sign-in; the copy read was Qorvo's mirror.
+- **Five independent code bases range nothing across platforms.** The repo mining
+  (`uwb-repos-ios.md` §0) checked all five and found **zero** iPhone↔Android ranging, including
+  `dustedrob/multi-platform-uwb`, which *looks* like a yes (one KMP library, one API, one BLE service, both
+  platforms): discovery and config exchange work, ranging cannot start (`uwb-repos-ios.md` §4.2). A repo that
+  looks like a yes and is a no is stronger evidence than a doc that says no.
+
+So the experiment tests a path **one vendor describes in the one direction the other vendor forbids**, which
+is why its prior is low and why "the docs say it is documented" is precisely the statement this section
+refuses to accept.
 
 **Verdict: parked, not scheduled** (§0.1 ruling). And the gate on *acting* on a green result is not
 engineering: even if it works it is asymmetric, MFi-adjacent, and one iOS point release from breaking, so a
@@ -495,8 +574,8 @@ carry the direction-unknown marker — the shipped strings, not a new invention:
 | State | Copy (exact) | Where it lives |
 |---|---|---|
 | list row, close | `Close by, no direction` | `ios/LinkUp/Signal/Radar6.swift:339`, `android/.../Radar6Model.kt:385` |
-| point without a bearing | `<label> · direction unknown` | `android/.../MainActivity.kt:1808` |
-| Find screen, no bearing | `Look around — direction unknown, follow the warmth` | `android/.../MainActivity.kt:2054` |
+| point without a bearing | `<label> · direction unknown` | `android/.../MainActivity.kt:1812` |
+| Find screen, no bearing | `Look around — direction unknown, follow the warmth` | `android/.../MainActivity.kt:2058` |
 
 - **Catches removal today:** `compass_vectors.json` `heading_missing_no_arrow`,
   `r6_bad_compass_plot_is_look_around`, `list_with_distance_look_around`, `list_without_distance_no_data`,
@@ -531,7 +610,7 @@ the existing three, which keeps every existing vector valid and every port's exh
 |---|---|---|
 | `ok` | `arrow` | arrow + `label` + `precisionM` |
 | `uwb_direction_missing` | `look_around` | `<label> · direction unknown` |
-| `distance_only` | `look_around` | `<label> · direction unknown` + "walk to get a direction" *(new copy, §6.6)* |
+| `distance_only` | `look_around` | `<label> · direction unknown` + "walk to get a direction" *(new copy, §6.7)* |
 | `cross_platform` | `look_around` | `Close by, no direction` / `<label> · direction unknown` |
 | `rssi_only` | `look_around` | `Close by, no direction` (F3) |
 | `gps_geometry_unresolved` | `look_around` | `<label> · direction unknown` |
@@ -539,13 +618,29 @@ the existing three, which keeps every existing vector valid and every port's exh
 | `rssi_contradicts_gps` | `look_around` | `Look around — direction unknown, follow the warmth` |
 | `compass_unusable` | `look_around` | `Look around — direction unknown, follow the warmth` |
 | `heading_missing` | `look_around` | `Look around — direction unknown, follow the warmth` |
-| `insufficient_motion` | `look_around` | "keep walking, then turn" *(new copy, §6.6)* |
-| `ambiguous_geometry` | `look_around` | "can't resolve — move apart and try again" *(new copy, §6.6)* |
+| `insufficient_motion` | `look_around` | "keep walking, then turn" *(new copy, §6.7)* |
+| `ambiguous_geometry` | `look_around` | "can't resolve — move apart and try again" *(new copy, §6.7)* |
 | `ranging_refused` | `look_around` | `UWB not available with <name>` (Appendix R §R.5) |
 | `pdr_only` | `look_around` | `Close by, no direction` |
 | `no_data` cases | `no_data` | the list's own copy |
 
-### 6.6 Copy needing design review (flagged, not invented here)
+### 6.6 Three copy rules the mined repos settle by counter-example
+
+1. **No metre figure to two decimals.** Apple's sample prints `String(format: "Distance %.2f m", …)` and all
+   four other sources do the same (`uwb-repos-ios.md` §7.2 B7). **They are entitled to it and we are not**:
+   every number they print is a UWB measurement from a single source. Our labels stay F3 — `40 m` / `~8 m` /
+   `close by` / `Nearby, no direction (~25 m)`. This is a deliberate contradiction with five references.
+2. **A coarse bearing is still an invented bearing.** `fitomad` reduces `direction` to
+   `direction.x > 0 ? 90 : -90`, discarding `y` and `z` (`CercaViewModel.swift:234-239`). That is a
+   one-bit direction presented as an angle — the same class of lie as an RSSI arrow, and it fails REQ-C
+   because "left or right" is not a measured bearing. Do not copy it.
+3. **The three-mode shape is confirmed independently.** Apple's guidance is a three-state string machine:
+   no distance ⇒ *"Finding next exhibit…"*; distance but **no** `horizontalAngle` ⇒ **"Move side to side."**;
+   both ⇒ *"Go to the Exhibit."* (`NIJetpack/NICoachingOverlay.swift:43-51`). That is `no_data` /
+   `look_around` / `arrow`, including the middle "we have a distance and no bearing, so tell the user to move"
+   state. Their vocabulary, our rule — and useful evidence that §6.5's shape is not ours alone.
+
+### 6.7 Copy needing design review (flagged, not invented here)
 
 Three states have no shipped string. They are **new copy, required by Slice C, and must go through the usual
 copy pass** — this spec names the intent, not the final wording: the walk prompt (`insufficient_motion`), the
@@ -605,37 +700,48 @@ Two more that are the **lead's**, not mine, and are stated as closed yes/no ques
 | Input | Commit | Used for |
 |---|---|---|
 | `docs/research/RANGING-SOURCES.md` | `ea8b27f` (branch `docs/ranging-sources-rulings`) | the capability matrix, the RTT split, §3.4 distance→bearing, §5.3 fusion rules, the §0.1 rulings |
-| `docs/spec/FIND-COMPASS.md` + `core/radar/compass.mjs` | `origin/main` `42a3c3a` | the arrow contract, F2 gate, modes, hysteresis, REQ-1..4, the frozen enum |
+| `docs/spec/FIND-COMPASS.md` + `core/radar/compass.mjs` | `origin/main` `dc0d2a5` | the arrow contract, F2 gate, modes, hysteresis, REQ-1..4, the frozen enum |
 | `docs/SPEC.md` Appendix R + `core/ranging/*` | `01c9833` (branch `docs/uwb-ranging-spec-merged`) | the `RANGE 0x08` frame, keys, state machine, open questions Q1–Q3 |
-| `core/radar/radar.mjs` (`RADAR6`, `plotR6`, `radarPlot`, F1/F2/F3), `walk.mjs`, `warmth.mjs` | `origin/main` `42a3c3a` | every [INHERITED] constant, the r6 plot fields, the reason-enum precedent |
+| `core/radar/radar.mjs` (`RADAR6`, `plotR6`, `radarPlot`, F1/F2/F3), `walk.mjs`, `warmth.mjs` | `origin/main` `dc0d2a5` | every [INHERITED] constant, the r6 plot fields, the reason-enum precedent |
 | `tools/ranging/motion_bearing_sim.mjs` — **both versions** | `e9200d5` (pushed) and `39d7fbb` (local, **unpushed**) | §5.3; the one-sided vs multi-start contrast that D3 and REQ-A rest on |
-| `docs/research/uwb-repos-ios.md` (task `d3f9f87c`), `docs/research/uwb-repos-android.md` (task `f1b68604`) | pending sibling agents | **not yet folded in** — see §9.1 |
+| `docs/research/uwb-repos-ios.md` | `832ae01` (branch `docs/uwb-repos-ios`) | §2.1 caveat 1, §4.2 gate shapes, §5.4, §6.6, §9.2 |
+| `docs/research/uwb-repos-android.md` | `bdb79cf` (branch `docs/uwb-repos-android`) | §1.3 σ precedence, §2.1 caveat 2, §2.3, §2.4, §5.2, §5.4, §9.2 |
 
 Claim markers carry over from the source doc: **[R]** reproduced on this host, **[D]** vendor documentation,
-**[T3]** third-party, **[U]** unverified, **[INHERITED]** already in the codebase.
+**[T3]** third-party, **[U]** unverified, **[INHERITED]** already in the codebase, plus **[S]** read from a
+repo's source.
 
 **What is not measured, and must not be claimed:** no UWB, no Wi-Fi RTT, no BLE CS and no GPS observation
 exists behind any number in this document. There is no iPhone, no UWB Android phone, no Xcode and no Android
 SDK here. The vendor figures are citations; the solver tables are simulation with Gaussian range error; the
-`σ` values in §1.3 are priors that §5 exists to replace.
+`σ` values in §1.3 are priors that §5 exists to replace. Every number the sibling docs reproduce from our own
+simulator is reproduced here independently at `39d7fbb` and agrees to the decimal — which makes those cells
+`[R]`, and still makes none of them a device measurement.
 
-### 9.1 Sibling research — merge note
+### 9.1 Sibling research — folded in, and what it changed
 
-The two repo-mining docs were still in flight when this was written. When they land, fold in **only** these
-four things, and keep them additive (they change no REQ):
+Both repo-mining docs landed after this draft's shape was settled. They were folded in additively; **no REQ
+moved**, and two things in the draft were corrected by them rather than confirmed:
 
-1. **The `NIDiscoveryToken` archive pattern** (`NSKeyedArchiver` vs `Codable`) — if a reference repo shows the
-   archived token's real size, it may pre-empt §5.1's byte-count measurement and constrain `token_len ≤ 420`.
-2. **Session lifecycle handling** — suspension on background, `invalidate()` ordering, peer-lost. Feeds §3.1's
-   `STOP` rules if any repo shows a case Appendix R misses.
-3. **The cross-platform verdict** from `dustedrob/multi-platform-uwb` — either *confirms* §2.1's iPhone↔Android
-   row or is the first evidence that would reopen §5.4. Both outcomes are actionable; neither changes a REQ.
-4. **`androidx.core.uwb` vs `android.ranging`** and the multilateration solver in
-   `projectuniverse/uwb-indoor-positioning` — the latter is a second opinion on REQ-A's mirror handling, and if
-   it is *silent* about the reflection, that is a finding worth one line in §5.3.
+| Finding | Source | What it did to this document |
+|---|---|---|
+| **Apple's sample never reads `NINearbyObject.direction`**; `horizontalAngle` is a camera-assistance field and camera assistance is set unconditionally | `uwb-repos-ios.md` §1.2, §1.5 | **corrected §2.1 row 1 and §5.1.** The iPhone arrow may not exist without the camera, so row 1 is built expecting distance-only and the arrow is unlocked by measurement. The most consequential change in the whole merge |
+| **`android.ranging` delivers non-UWB data to the initiator only** (UWB is symmetric) | `uwb-repos-android.md` §3.2 | **corrected §2.1** — rows 5/6 are asymmetric by session role, not just by pair. Was missing entirely |
+| **API 36.1 reports a per-sample distance σ** (`getDistanceStandardDeviationMeters()`) | `uwb-repos-android.md` §3.2 | **improved §1.3**: σ precedence is now "reported > prior". The first thing in this spec that can print an honest ±u from hardware rather than from a table |
+| **The A36 is API 37 with `wifi.aware` but no `wifi.rtt`** | `uwb-repos-android.md` §0.1 | **corrected §2.4** — discovery without ranging, the exact confusion worth naming |
+| **`projectuniverse` has no multilateration at all** — one anchor's polar fix, 2 equations / 2 unknowns, so it cannot self-diagnose; its *Known issues* prose states the same half-plane ambiguity | `uwb-repos-android.md` §0 verdict 2, §5.3–5.5 | answered this section's open question. It is **not** a second opinion on REQ-A: it confirms the hazard in prose and ignores it in code, which is the failure REQ-A forbids — a solver with no residual cannot refuse |
+| **Five sources, zero cross-platform ranging**, including `dustedrob` which looks like a yes | `uwb-repos-ios.md` §0, §4.2, §6.2, §7.3 D1 | **sharpened §5.4.** Evidence is now code, not documentation, and it points the opposite way from where the experiment was aimed |
+| **Apple's gate is MFi, not an API** (NI-AP R2 §3.4.4 "from the UWB middleware"); Google documents the *mirror* direction | `uwb-repos-android.md` §6 | **sharpened §5.4** — one-sided is now a specific, citable asymmetry |
+| **`androidx.core.uwb` 1.1.0-alpha03 sensor fusion = software AoA from ARCore** | `uwb-repos-android.md` §4 | new §2.3 note: the vendor's version of the walk idea, out of scope for v1 for the camera reason, and the only thing that would make the walk optional |
+| Token encode/decode, peer-capability read, non-fatal decode, `atan2(x, -z)` bearing, accept `direction` **or** `horizontalAngle` | `uwb-repos-ios.md` §7.1 V1–V4, V9–V10 | new bullets in §4.2 — shapes to copy rather than invent |
+| Distance printed to two decimals in all five sources; `fitomad`'s ±90° "direction"; Apple's three-state guidance | `uwb-repos-ios.md` §7.2 B7, §7.3 D2, §1.6 | new §6.6 — three counter-examples that settle copy rules |
 
-Anything in those docs that contradicts §2.1 or §6 is a review finding against **this** document, not a
-reason to soften a REQ.
+**One thing it did not find, and this is deliberate:** nothing in either doc reports an archived
+`NIDiscoveryToken` size in bytes. The `token_len ≤ 420` cap therefore stays a **measurement** (§5.1), not a
+citation, and no port may treat it as settled because a repo "worked".
+
+Anything in either doc that contradicts §2.1 or §6 is a review finding against **this** document, not a
+reason to soften a REQ. Nothing in them has.
 
 ---
 
