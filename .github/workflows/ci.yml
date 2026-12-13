@@ -153,6 +153,13 @@ jobs:
       # that no run: step names ("invisible red").
       - name: "Organizer backend (server/org: /org/v1 desk API, /device/v1 device API)"
         run: node --test server/org/server.test.mjs
+      - name: "Announcement desk -> device E2E (task f02f3945)"
+        # The seam neither half's suite covers: a real desk session publishes, a real device token
+        # reads the SAME signed frame back, and text equality, ?since=, zone scoping and tamper
+        # rejection are asserted against an independent SPEC decoder (not announce.mjs verifying its
+        # own output). Mutation-checked: breaking the served bytes, the cursor, the zone filter, the
+        # verifier or the auth gate each turns a subtest red.
+        run: node --test server/org/announce.e2e.test.mjs
       - name: Organizer platform conformance (desk + device, independent harness)
         # One harness, both halves: /org/v1 desk surface and /device/v1 device surface (task 1d93e33b).
         # Skips-with-reason while server/org/server.mjs is absent (never a silent pass) and runs the
