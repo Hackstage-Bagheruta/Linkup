@@ -1,5 +1,6 @@
 package org.linkup.app
 
+import android.content.res.Configuration
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
@@ -82,6 +83,7 @@ import org.linkup.app.map.FestivalMapView
 import org.linkup.app.map.MapPalette
 import org.linkup.app.map.MapV1Feature
 import org.linkup.app.map.MeetMapPreviewView
+import org.linkup.app.map.StagesListInsets
 import org.linkup.app.map.MeetMapClickBinder
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.FindWarmth
@@ -106,6 +108,8 @@ import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.ConversationNavController
 import org.linkup.app.ui.ConversationPreviewFormatter
 import org.linkup.app.ui.DestructiveConfirmDialog
+import org.linkup.app.ui.MainTabState
+import org.linkup.app.ui.MainTabStateCodec
 import org.linkup.app.ui.MeetLinkCodec
 import org.linkup.app.ui.ParsedMeetLink
 import org.linkup.app.ui.PoiMeetingDraftController
@@ -482,6 +486,12 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
         }
         for ((k, v) in conversationNav.toStateMap()) {
+            outState.putString(k, v)
+        }
+        // FIELD-MAP 4e3dc1fd: the selected tab used to survive only through the Conversations
+        // controller's incidental KEY_ACTIVE_TAB, and the Stages sub-mode / scroll were not saved at
+        // all — rotating on Stages→Map dropped the user onto the Stages list and destroyed the map.
+        for ((k, v) in MainTabStateCodec.toMap(currentTabState())) {
             outState.putString(k, v)
         }
         festivalMapView?.onSaveInstanceState(outState)
@@ -2862,7 +2872,16 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         val bodyHost = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(6), dp(16), dp(20))
+            // FIELD-MAP 4e3dc1fd: in landscape the floating bottom bar keeps its full height while the
+            // viewport shrinks, so the last Stages row could not be scrolled clear of it. Portrait is
+            // unchanged (20 dp, asserted in StagesListInsetsTest).
+            val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            setPadding(
+                dp(16),
+                dp(6),
+                dp(16),
+                dp(StagesListInsets.scrollBottomPaddingDp(landscape)),
+            )
         }
         val t0 = buildRadarTab()
         val t1 = buildMessagesTab()
@@ -4177,6 +4196,38 @@ class MainActivity : Activity(), LinkUpUiListener {
             syncFullPageVisibility()
         } else {
             selectTabPreservingScroll(snap.activeTab, snap.listScrollY)
+        }
+        restoreMainTabState(savedInstanceState)
+    }
+
+    /** FIELD-MAP 4e3dc1fd: the tab plus the Stages List|Map sub-mode and scroll across rotation. */
+    private fun currentTabState(): MainTabState = MainTabState(
+        activeTab = activeTab,
+        stagesMapMode = stagesMapMode,
+        stagesScrollY = if (activeTab == MainTabState.TAB_STAGES) mainScrollView.scrollY else 0,
+    )
+
+    private fun restoreMainTabState(savedInstanceState: Bundle?) {
+        if (savedInstanceState == null) return
+        // A full-page destination wins over the tab: it was restored above and owns the screen.
+        if (announcementsNav.isOpen() || conversationNav.isConversationOpen()) return
+        if (usernameOnboardingShowing) return
+        val state = MainTabStateCodec.fromMap(
+            mapOf(
+                MainTabState.KEY_ACTIVE_TAB to savedInstanceState.getString(MainTabState.KEY_ACTIVE_TAB),
+                MainTabState.KEY_STAGES_MAP_MODE to savedInstanceState.getString(MainTabState.KEY_STAGES_MAP_MODE),
+                MainTabState.KEY_STAGES_SCROLL_Y to savedInstanceState.getString(MainTabState.KEY_STAGES_SCROLL_Y),
+            ),
+        )
+        val scrollY = if (state.activeTab == MainTabState.TAB_CONVERSATIONS) {
+            conversationNav.snapshot().listScrollY
+        } else {
+            state.scrollToRestore()
+        }
+        selectTabPreservingScroll(state.activeTab, scrollY)
+        if (state.activeTab == MainTabState.TAB_STAGES) {
+            // After selectTab so updateStagesViewport() sees both the tab and the sub-mode.
+            setStagesMapMode(state.stagesMapMode)
         }
     }
 
