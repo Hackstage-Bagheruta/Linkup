@@ -197,7 +197,8 @@
               </fieldset>
 
               <label class="field-label" for="announcement-expiry">Expires in minutes</label>
-              <input id="announcement-expiry" type="number" min="1" max="1440" step="1" value="60" inputmode="numeric">
+              <input id="announcement-expiry" type="number" min="1" max="360" step="1" value="60" inputmode="numeric">
+              <p class="helper" id="expiry-hint">At most 360 minutes: that is the longest lifetime the organizer service signs.</p>
 
               <div class="announcement-actions">
                 <button class="secondary-button" type="button" id="preview-button">Preview</button>

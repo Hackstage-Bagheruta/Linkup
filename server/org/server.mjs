@@ -775,12 +775,34 @@ export function createOrgServer({
       const at = now();
       const announcement = valid.value;
       // spec v2 §6.1/§9 row 13: the server chooses the TTL (default 1800, range 1..21600).
-      const ttlSec = announcement.ttlSec ?? ORG_CONSTANTS.announcementTtlSec;
-      if (!Number.isInteger(ttlSec) || ttlSec < 1 || ttlSec > ORG_CONSTANTS.announcementTtlMaxSec) {
+      const requestedTtl = announcement.ttlSec ?? ORG_CONSTANTS.announcementTtlSec;
+      if (!Number.isInteger(requestedTtl) || requestedTtl < 1 || requestedTtl > ORG_CONSTANTS.announcementTtlMaxSec) {
         sendJson(res, 400, { error: 'invalid_ttl_sec' });
         return;
       }
-      const expiresTs = announcement.expiresTs ?? (at + ttlSec);
+      /**
+       * [ANNOUNCE-COMPOSE-EXPIRY, qa/announce-compose] The desk picks an ABSOLUTE `expires_ts`; the
+       * signed frame carries a TTL. Signing the TTL that belongs to the instant the organizer chose is
+       * what keeps the two statements in agreement — and the desk never sent `ttl_sec`, so before this
+       * every announcement was signed with the 1800 s default no matter what the composer said.
+       *
+       * That disagreement is not cosmetic: `GET /device/v1/announcements` reports
+       * `ttl_sec = expires_ts - created_at`, and the iOS receive path
+       * (ios/LinkUp/Models/AnnouncementsSync.swift, `AnnouncementDTO.verifiedAnnouncement`) returns nil
+       * — the announcement is never shown — as soon as `ttl_sec` or `expires_ts` disagrees with the
+       * frame. So the desk answered "Announcement sent. The server signed the frame", the history said
+       * "Signed", and the phone dropped it. The composer's default (60 min) was one of the dropped ones;
+       * only an expiry of exactly 30 min happened to agree.
+       *
+       * `expires_ts` is therefore re-derived from `at + ttlSec` in every shape (it was already that for
+       * a `ttl_sec`-only body): the frame, the stored row and the device view now carry ONE expiry, and a
+       * value outside the ruled 1..21600 s window is clamped rather than allowed to disagree.
+       */
+      const ttlSec = (announcement.ttlSec === null || announcement.ttlSec === undefined)
+        && Number.isInteger(announcement.expiresTs)
+        ? Math.min(Math.max(announcement.expiresTs - at, 1), ORG_CONSTANTS.announcementTtlMaxSec)
+        : requestedTtl;
+      const expiresTs = at + ttlSec;
       let built;
       try {
         built = announcement.kind === 'alert'
@@ -1327,7 +1349,11 @@ export function createOrgServer({
       if (method === 'OPTIONS') {
         res.writeHead(204, {
           'access-control-allow-origin': '*',
-          'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
+          // [ANNOUNCE-COMPOSE-EXPIRY] DELETE was missing, so a desk served from another origin (the
+          // documented `?api=` dev/staging mode) could not sign out at all: the browser refused the
+          // preflight and the desk still printed "The session token was revoked on the server" while
+          // the token stayed valid for its full 12 h. The frozen list has DELETE /org/v1/session (§6 #1).
+          'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
           'access-control-allow-headers': 'content-type, authorization',
           'access-control-max-age': '600',
         });

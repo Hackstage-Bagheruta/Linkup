@@ -1,5 +1,10 @@
 # Organizer desk — live QA (read-only pass)
 
+> Related: [`ANNOUNCE-COMPOSE-QA.md`](ANNOUNCE-COMPOSE-QA.md) walks the desk's *compose → publish →
+> history → device read-back* flow against a locally booted copy of the same service, and names the
+> one check to look at on the live desk that this read-only pass could not make (the signed
+> announcement TTL vs the expiry the composer shows).
+
 Task: `51f66fdd` DESK-QA-LIVE. Black-box run against the **live** deployment, driving the real HTTP
 surface with a real session. Nothing was written to the service, nothing was deployed, nothing merged.
 
