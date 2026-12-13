@@ -647,7 +647,8 @@
             "levelName": "very_hot",
             "medianM": 1.749521468,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -661,7 +662,8 @@
             "levelName": "very_hot",
             "medianM": 1.749521468,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -675,7 +677,8 @@
             "levelName": "very_hot",
             "medianM": 1.749521468,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -689,7 +692,8 @@
             "levelName": "very_hot",
             "medianM": 1.732281667,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -703,7 +707,8 @@
             "levelName": "very_hot",
             "medianM": 1.715041866,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -717,7 +722,8 @@
             "levelName": "very_hot",
             "medianM": 1.706486142,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -731,7 +737,8 @@
             "levelName": "very_hot",
             "medianM": 1.715041866,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -745,7 +752,8 @@
             "levelName": "very_hot",
             "medianM": 1.732281667,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -759,7 +767,8 @@
             "levelName": "very_hot",
             "medianM": 1.749521468,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -773,7 +782,8 @@
             "levelName": "very_hot",
             "medianM": 1.71543153,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -787,7 +797,8 @@
             "levelName": "very_hot",
             "medianM": 1.715041866,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -801,7 +812,8 @@
             "levelName": "very_hot",
             "medianM": 1.697930417,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -815,7 +827,8 @@
             "levelName": "very_hot",
             "medianM": 1.687648326,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -829,7 +842,8 @@
             "levelName": "very_hot",
             "medianM": 1.679819059,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -843,7 +857,8 @@
             "levelName": "very_hot",
             "medianM": 1.631463933,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -857,7 +872,8 @@
             "levelName": "very_hot",
             "medianM": 1.563828929,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -871,7 +887,8 @@
             "levelName": "very_hot",
             "medianM": 1.508187426,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -885,7 +902,8 @@
             "levelName": "very_hot",
             "medianM": 1.461629018,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -899,7 +917,8 @@
             "levelName": "very_hot",
             "medianM": 1.422129227,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -913,7 +932,8 @@
             "levelName": "very_hot",
             "medianM": 1.393613549,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -927,7 +947,8 @@
             "levelName": "very_hot",
             "medianM": 1.387929387,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -941,7 +962,8 @@
             "levelName": "very_hot",
             "medianM": 1.366340266,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -955,7 +977,8 @@
             "levelName": "very_hot",
             "medianM": 1.347309734,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -969,7 +992,8 @@
             "levelName": "very_hot",
             "medianM": 1.328374116,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -983,7 +1007,8 @@
             "levelName": "very_hot",
             "medianM": 1.31154762,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -997,7 +1022,8 @@
             "levelName": "very_hot",
             "medianM": 1.296537824,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1011,7 +1037,8 @@
             "levelName": "very_hot",
             "medianM": 1.280663389,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1025,7 +1052,8 @@
             "levelName": "very_hot",
             "medianM": 1.266442813,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1039,7 +1067,8 @@
             "levelName": "very_hot",
             "medianM": 1.263485599,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1053,7 +1082,8 @@
             "levelName": "very_hot",
             "medianM": 1.263485599,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1067,7 +1097,8 @@
             "levelName": "very_hot",
             "medianM": 1.263485599,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1081,7 +1112,8 @@
             "levelName": "very_hot",
             "medianM": 1.263485599,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1095,7 +1127,8 @@
             "levelName": "very_hot",
             "medianM": 1.259138526,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1109,7 +1142,8 @@
             "levelName": "very_hot",
             "medianM": 1.259138526,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1123,7 +1157,8 @@
             "levelName": "very_hot",
             "medianM": 1.259138526,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1137,7 +1172,8 @@
             "levelName": "very_hot",
             "medianM": 1.259138526,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1151,7 +1187,8 @@
             "levelName": "very_hot",
             "medianM": 1.259138526,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1165,7 +1202,8 @@
             "levelName": "very_hot",
             "medianM": 1.254973773,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1179,7 +1217,8 @@
             "levelName": "very_hot",
             "medianM": 1.241554477,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1193,7 +1232,8 @@
             "levelName": "very_hot",
             "medianM": 1.229421064,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1207,7 +1247,8 @@
             "levelName": "very_hot",
             "medianM": 1.218438705,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1221,7 +1262,8 @@
             "levelName": "very_hot",
             "medianM": 1.21702013,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1235,7 +1277,8 @@
             "levelName": "very_hot",
             "medianM": 1.214369714,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1249,7 +1292,8 @@
             "levelName": "very_hot",
             "medianM": 1.210461785,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1263,7 +1307,8 @@
             "levelName": "very_hot",
             "medianM": 1.210461785,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1277,7 +1322,8 @@
             "levelName": "very_hot",
             "medianM": 1.210461785,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1291,7 +1337,8 @@
             "levelName": "very_hot",
             "medianM": 1.213437127,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1305,7 +1352,8 @@
             "levelName": "very_hot",
             "medianM": 1.213437127,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1319,7 +1367,8 @@
             "levelName": "very_hot",
             "medianM": 1.213437127,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1333,7 +1382,8 @@
             "levelName": "very_hot",
             "medianM": 1.210461785,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1347,7 +1397,8 @@
             "levelName": "very_hot",
             "medianM": 1.207215835,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1361,7 +1412,8 @@
             "levelName": "very_hot",
             "medianM": 1.205020582,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1375,7 +1427,8 @@
             "levelName": "very_hot",
             "medianM": 1.196657129,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1389,7 +1442,8 @@
             "levelName": "very_hot",
             "medianM": 1.189060481,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1403,7 +1457,8 @@
             "levelName": "very_hot",
             "medianM": 1.182156296,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1417,7 +1472,8 @@
             "levelName": "very_hot",
             "medianM": 1.175878109,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1431,7 +1487,8 @@
             "levelName": "very_hot",
             "medianM": 1.170166379,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1445,7 +1502,8 @@
             "levelName": "very_hot",
             "medianM": 1.16496769,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1459,7 +1517,8 @@
             "levelName": "very_hot",
             "medianM": 1.160234038,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1473,7 +1532,8 @@
             "levelName": "very_hot",
             "medianM": 1.155922228,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1487,7 +1547,8 @@
             "levelName": "very_hot",
             "medianM": 1.151981009,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1501,7 +1562,8 @@
             "levelName": "very_hot",
             "medianM": 1.148388726,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1515,7 +1577,8 @@
             "levelName": "very_hot",
             "medianM": 1.145113561,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1529,7 +1592,8 @@
             "levelName": "very_hot",
             "medianM": 1.143109094,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1543,7 +1607,8 @@
             "levelName": "very_hot",
             "medianM": 1.141279166,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1557,7 +1622,8 @@
             "levelName": "very_hot",
             "medianM": 1.139608336,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1571,7 +1637,8 @@
             "levelName": "very_hot",
             "medianM": 1.139608336,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1585,7 +1652,8 @@
             "levelName": "very_hot",
             "medianM": 1.139608336,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1599,7 +1667,8 @@
             "levelName": "very_hot",
             "medianM": 1.139608336,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1613,7 +1682,8 @@
             "levelName": "very_hot",
             "medianM": 1.139608336,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1627,7 +1697,8 @@
             "levelName": "very_hot",
             "medianM": 1.141706065,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1641,7 +1712,8 @@
             "levelName": "very_hot",
             "medianM": 1.145148589,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1655,7 +1727,8 @@
             "levelName": "very_hot",
             "medianM": 1.148305742,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1669,7 +1742,8 @@
             "levelName": "very_hot",
             "medianM": 1.148305742,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1683,7 +1757,8 @@
             "levelName": "very_hot",
             "medianM": 1.148305742,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1697,7 +1772,8 @@
             "levelName": "very_hot",
             "medianM": 1.148305742,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1711,7 +1787,8 @@
             "levelName": "very_hot",
             "medianM": 1.148305742,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1725,7 +1802,8 @@
             "levelName": "very_hot",
             "medianM": 1.143715796,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1739,7 +1817,8 @@
             "levelName": "very_hot",
             "medianM": 1.138371497,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1753,7 +1832,8 @@
             "levelName": "very_hot",
             "medianM": 1.138371497,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1767,7 +1847,8 @@
             "levelName": "very_hot",
             "medianM": 1.138371497,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1781,7 +1862,8 @@
             "levelName": "very_hot",
             "medianM": 1.138371497,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1795,7 +1877,8 @@
             "levelName": "very_hot",
             "medianM": 1.138371497,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1809,7 +1892,8 @@
             "levelName": "very_hot",
             "medianM": 1.138539564,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1823,7 +1907,8 @@
             "levelName": "very_hot",
             "medianM": 1.155124284,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1837,7 +1922,8 @@
             "levelName": "very_hot",
             "medianM": 1.17050186,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1851,7 +1937,8 @@
             "levelName": "very_hot",
             "medianM": 1.185713693,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1865,7 +1952,8 @@
             "levelName": "very_hot",
             "medianM": 1.199797411,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1879,7 +1967,8 @@
             "levelName": "very_hot",
             "medianM": 1.212822902,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1893,7 +1982,8 @@
             "levelName": "very_hot",
             "medianM": 1.223855596,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1907,7 +1997,8 @@
             "levelName": "very_hot",
             "medianM": 1.223855596,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1921,7 +2012,8 @@
             "levelName": "very_hot",
             "medianM": 1.223855596,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1935,7 +2027,8 @@
             "levelName": "very_hot",
             "medianM": 1.223855596,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1949,7 +2042,8 @@
             "levelName": "very_hot",
             "medianM": 1.223855596,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1963,7 +2057,8 @@
             "levelName": "very_hot",
             "medianM": 1.222546634,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1977,7 +2072,8 @@
             "levelName": "very_hot",
             "medianM": 1.216424798,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -1991,7 +2087,8 @@
             "levelName": "very_hot",
             "medianM": 1.210853414,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2005,7 +2102,8 @@
             "levelName": "very_hot",
             "medianM": 1.205780902,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2019,7 +2117,8 @@
             "levelName": "very_hot",
             "medianM": 1.195089556,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2033,7 +2132,8 @@
             "levelName": "very_hot",
             "medianM": 1.185395667,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2047,7 +2147,8 @@
             "levelName": "very_hot",
             "medianM": 1.182577132,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2061,7 +2162,8 @@
             "levelName": "very_hot",
             "medianM": 1.174041169,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2075,7 +2177,8 @@
             "levelName": "very_hot",
             "medianM": 1.16628925,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2089,7 +2192,8 @@
             "levelName": "very_hot",
             "medianM": 1.16095803,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2103,7 +2207,8 @@
             "levelName": "very_hot",
             "medianM": 1.154398449,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2117,7 +2222,8 @@
             "levelName": "very_hot",
             "medianM": 1.148432371,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2131,7 +2237,8 @@
             "levelName": "very_hot",
             "medianM": 1.143003579,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2145,7 +2252,8 @@
             "levelName": "very_hot",
             "medianM": 1.143003579,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2159,7 +2267,8 @@
             "levelName": "very_hot",
             "medianM": 1.143003579,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2173,7 +2282,8 @@
             "levelName": "very_hot",
             "medianM": 1.143003579,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2187,7 +2297,8 @@
             "levelName": "very_hot",
             "medianM": 1.143003579,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2201,7 +2312,8 @@
             "levelName": "very_hot",
             "medianM": 1.14369162,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2215,7 +2327,8 @@
             "levelName": "very_hot",
             "medianM": 1.148125482,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2229,7 +2342,8 @@
             "levelName": "very_hot",
             "medianM": 1.175778799,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2243,7 +2357,8 @@
             "levelName": "very_hot",
             "medianM": 1.201649503,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2257,7 +2372,8 @@
             "levelName": "very_hot",
             "medianM": 1.225805404,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2271,7 +2387,8 @@
             "levelName": "very_hot",
             "medianM": 1.25280023,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2285,7 +2402,8 @@
             "levelName": "very_hot",
             "medianM": 1.278185463,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2299,7 +2417,8 @@
             "levelName": "very_hot",
             "medianM": 1.302557806,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2313,7 +2432,8 @@
             "levelName": "very_hot",
             "medianM": 1.325252116,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         },
         {
@@ -2327,7 +2447,8 @@
             "levelName": "very_hot",
             "medianM": 1.34635128,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 1000
           }
         }
       ]
@@ -2347,7 +2468,8 @@
             "levelName": "hot",
             "medianM": 2.270574461,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2361,7 +2483,8 @@
             "levelName": "very_hot",
             "medianM": 1.657793023,
             "trend": null,
-            "changed": true
+            "changed": true,
+            "startedAt": 2000
           }
         },
         {
@@ -2375,7 +2498,8 @@
             "levelName": "very_hot",
             "medianM": 1.045011585,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2389,7 +2513,8 @@
             "levelName": "very_hot",
             "medianM": 1.041328827,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2403,7 +2528,8 @@
             "levelName": "very_hot",
             "medianM": 1.045011585,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2417,7 +2543,8 @@
             "levelName": "very_hot",
             "medianM": 1.041328827,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2431,7 +2558,8 @@
             "levelName": "very_hot",
             "medianM": 1.045011585,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2445,7 +2573,8 @@
             "levelName": "very_hot",
             "medianM": 1.077563876,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2459,7 +2588,8 @@
             "levelName": "very_hot",
             "medianM": 1.045011585,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2473,7 +2603,8 @@
             "levelName": "very_hot",
             "medianM": 1.045011585,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2487,7 +2618,8 @@
             "levelName": "very_hot",
             "medianM": 1.110116166,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2501,7 +2633,8 @@
             "levelName": "very_hot",
             "medianM": 1.110116166,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2515,7 +2648,8 @@
             "levelName": "very_hot",
             "medianM": 1.257463624,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2529,7 +2663,8 @@
             "levelName": "very_hot",
             "medianM": 1.257463624,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2543,7 +2678,8 @@
             "levelName": "very_hot",
             "medianM": 1.596558721,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2557,7 +2693,8 @@
             "levelName": "very_hot",
             "medianM": 1.771718015,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2571,7 +2708,8 @@
             "levelName": "very_hot",
             "medianM": 1.9069437,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2585,7 +2723,8 @@
             "levelName": "very_hot",
             "medianM": 1.9069437,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2599,7 +2738,8 @@
             "levelName": "very_hot",
             "medianM": 1.9069437,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2613,7 +2753,8 @@
             "levelName": "very_hot",
             "medianM": 1.771718015,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2627,7 +2768,8 @@
             "levelName": "very_hot",
             "medianM": 1.771718015,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2641,7 +2783,8 @@
             "levelName": "very_hot",
             "medianM": 1.660651576,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2655,7 +2798,8 @@
             "levelName": "very_hot",
             "medianM": 1.624005186,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2669,7 +2813,8 @@
             "levelName": "very_hot",
             "medianM": 1.50341328,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2683,7 +2828,8 @@
             "levelName": "very_hot",
             "medianM": 1.355545052,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2697,7 +2843,8 @@
             "levelName": "very_hot",
             "medianM": 1.355545052,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2711,7 +2858,8 @@
             "levelName": "very_hot",
             "medianM": 1.355545052,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2725,7 +2873,8 @@
             "levelName": "very_hot",
             "medianM": 1.355545052,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2739,7 +2888,8 @@
             "levelName": "very_hot",
             "medianM": 1.50341328,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2753,7 +2903,8 @@
             "levelName": "very_hot",
             "medianM": 1.50341328,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2767,7 +2918,8 @@
             "levelName": "very_hot",
             "medianM": 1.89986309,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2781,7 +2933,8 @@
             "levelName": "very_hot",
             "medianM": 1.89986309,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2795,7 +2948,8 @@
             "levelName": "very_hot",
             "medianM": 1.962637624,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2809,7 +2963,8 @@
             "levelName": "very_hot",
             "medianM": 1.962637624,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2823,7 +2978,8 @@
             "levelName": "very_hot",
             "medianM": 1.962637624,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2837,7 +2993,8 @@
             "levelName": "very_hot",
             "medianM": 1.873250895,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2851,7 +3008,8 @@
             "levelName": "very_hot",
             "medianM": 1.873250895,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2865,7 +3023,8 @@
             "levelName": "very_hot",
             "medianM": 1.790510552,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2879,7 +3038,8 @@
             "levelName": "very_hot",
             "medianM": 1.729692964,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2893,7 +3053,8 @@
             "levelName": "very_hot",
             "medianM": 1.494470649,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2907,7 +3068,8 @@
             "levelName": "very_hot",
             "medianM": 1.729692964,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2921,7 +3083,8 @@
             "levelName": "very_hot",
             "medianM": 1.729692964,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2935,7 +3098,8 @@
             "levelName": "very_hot",
             "medianM": 1.494470649,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2949,7 +3113,8 @@
             "levelName": "very_hot",
             "medianM": 1.494470649,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2963,7 +3128,8 @@
             "levelName": "very_hot",
             "medianM": 1.590317454,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2977,7 +3143,8 @@
             "levelName": "very_hot",
             "medianM": 1.590317454,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -2991,7 +3158,8 @@
             "levelName": "very_hot",
             "medianM": 1.590317454,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3005,7 +3173,8 @@
             "levelName": "very_hot",
             "medianM": 1.590317454,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3019,7 +3188,8 @@
             "levelName": "very_hot",
             "medianM": 1.661777709,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3033,7 +3203,8 @@
             "levelName": "very_hot",
             "medianM": 1.661777709,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3047,7 +3218,8 @@
             "levelName": "very_hot",
             "medianM": 1.661777709,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3061,7 +3233,8 @@
             "levelName": "very_hot",
             "medianM": 1.681801177,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3075,7 +3248,8 @@
             "levelName": "very_hot",
             "medianM": 1.681801177,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3089,7 +3263,8 @@
             "levelName": "very_hot",
             "medianM": 1.661777709,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3103,7 +3278,8 @@
             "levelName": "very_hot",
             "medianM": 1.661777709,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3117,7 +3293,8 @@
             "levelName": "very_hot",
             "medianM": 1.651133157,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3131,7 +3308,8 @@
             "levelName": "very_hot",
             "medianM": 1.661777709,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3145,7 +3323,8 @@
             "levelName": "very_hot",
             "medianM": 1.651133157,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3159,7 +3338,8 @@
             "levelName": "very_hot",
             "medianM": 1.651133157,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3173,7 +3353,8 @@
             "levelName": "very_hot",
             "medianM": 1.645816579,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3187,7 +3368,8 @@
             "levelName": "very_hot",
             "medianM": 1.476757221,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3201,7 +3383,8 @@
             "levelName": "very_hot",
             "medianM": 1.476757221,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3215,7 +3398,8 @@
             "levelName": "very_hot",
             "medianM": 1.651133157,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3229,7 +3413,8 @@
             "levelName": "very_hot",
             "medianM": 1.445879639,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3243,7 +3428,8 @@
             "levelName": "very_hot",
             "medianM": 1.445879639,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3257,7 +3443,8 @@
             "levelName": "very_hot",
             "medianM": 1.316555326,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3271,7 +3458,8 @@
             "levelName": "very_hot",
             "medianM": 1.445879639,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3285,7 +3473,8 @@
             "levelName": "very_hot",
             "medianM": 1.316555326,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3299,7 +3488,8 @@
             "levelName": "very_hot",
             "medianM": 1.445879639,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3313,7 +3503,8 @@
             "levelName": "very_hot",
             "medianM": 1.316555326,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3327,7 +3518,8 @@
             "levelName": "very_hot",
             "medianM": 1.149160608,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3341,7 +3533,8 @@
             "levelName": "very_hot",
             "medianM": 1.149160608,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3355,7 +3548,8 @@
             "levelName": "very_hot",
             "medianM": 1.316555326,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3369,7 +3563,8 @@
             "levelName": "very_hot",
             "medianM": 1.489937409,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3383,7 +3578,8 @@
             "levelName": "very_hot",
             "medianM": 1.663001041,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3397,7 +3593,8 @@
             "levelName": "very_hot",
             "medianM": 1.489937409,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3411,7 +3608,8 @@
             "levelName": "very_hot",
             "medianM": 1.663001041,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3425,7 +3623,8 @@
             "levelName": "very_hot",
             "medianM": 1.663001041,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3439,7 +3638,8 @@
             "levelName": "very_hot",
             "medianM": 1.663001041,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3453,7 +3653,8 @@
             "levelName": "very_hot",
             "medianM": 1.663001041,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         },
         {
@@ -3467,7 +3668,8 @@
             "levelName": "very_hot",
             "medianM": 1.489937409,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 2000
           }
         }
       ]
@@ -3487,7 +3689,8 @@
             "levelName": "very_hot",
             "medianM": 1.464236171,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3501,7 +3704,8 @@
             "levelName": "very_hot",
             "medianM": 1.265003219,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3515,7 +3719,8 @@
             "levelName": "very_hot",
             "medianM": 1.464236171,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3529,7 +3734,8 @@
             "levelName": "very_hot",
             "medianM": 1.673009483,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3543,7 +3749,8 @@
             "levelName": "very_hot",
             "medianM": 1.881782794,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3557,7 +3764,8 @@
             "levelName": "very_hot",
             "medianM": 2.485888552,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3571,7 +3779,8 @@
             "levelName": "hot",
             "medianM": 3.300429393,
             "trend": null,
-            "changed": true
+            "changed": true,
+            "startedAt": 3000
           }
         },
         {
@@ -3585,7 +3794,8 @@
             "levelName": "hot",
             "medianM": 3.375421891,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3599,7 +3809,8 @@
             "levelName": "hot",
             "medianM": 4.202904306,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3613,7 +3824,8 @@
             "levelName": "hot",
             "medianM": 4.665899755,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3627,7 +3839,8 @@
             "levelName": "hot",
             "medianM": 4.905130876,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3641,7 +3854,8 @@
             "levelName": "hot",
             "medianM": 5.013531086,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3655,7 +3869,8 @@
             "levelName": "hot",
             "medianM": 6.081871415,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3669,7 +3884,8 @@
             "levelName": "hot",
             "medianM": 6.388459868,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3683,7 +3899,8 @@
             "levelName": "hot",
             "medianM": 7.132837791,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3697,7 +3914,8 @@
             "levelName": "hot",
             "medianM": 7.212529637,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3711,7 +3929,8 @@
             "levelName": "hot",
             "medianM": 7.687644824,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3725,7 +3944,8 @@
             "levelName": "hot",
             "medianM": 8.836397266,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3739,7 +3959,8 @@
             "levelName": "hot",
             "medianM": 8.943354292,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3753,7 +3974,8 @@
             "levelName": "hot",
             "medianM": 9.499112158,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3767,7 +3989,8 @@
             "levelName": "hot",
             "medianM": 10.264720519,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3781,7 +4004,8 @@
             "levelName": "hot",
             "medianM": 10.630735335,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3795,7 +4019,8 @@
             "levelName": "hot",
             "medianM": 10.709722073,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3809,7 +4034,8 @@
             "levelName": "warm",
             "medianM": 11.526429852,
             "trend": null,
-            "changed": true
+            "changed": true,
+            "startedAt": 3000
           }
         },
         {
@@ -3823,7 +4049,8 @@
             "levelName": "warm",
             "medianM": 11.642613108,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3837,7 +4064,8 @@
             "levelName": "warm",
             "medianM": 12.451917467,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3851,7 +4079,8 @@
             "levelName": "warm",
             "medianM": 12.854936514,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3865,7 +4094,8 @@
             "levelName": "warm",
             "medianM": 13.286075142,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3879,7 +4109,8 @@
             "levelName": "warm",
             "medianM": 13.87228179,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3893,7 +4124,8 @@
             "levelName": "warm",
             "medianM": 14.129992017,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3907,7 +4139,8 @@
             "levelName": "warm",
             "medianM": 15.262605501,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3921,7 +4154,8 @@
             "levelName": "warm",
             "medianM": 15.397203593,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3935,7 +4169,8 @@
             "levelName": "warm",
             "medianM": 16.278243497,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3949,7 +4184,8 @@
             "levelName": "warm",
             "medianM": 16.303188879,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3963,7 +4199,8 @@
             "levelName": "warm",
             "medianM": 17.037211279,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3977,7 +4214,8 @@
             "levelName": "warm",
             "medianM": 17.197632982,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -3991,7 +4229,8 @@
             "levelName": "warm",
             "medianM": 18.281805505,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4005,7 +4244,8 @@
             "levelName": "warm",
             "medianM": 18.483022357,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4019,7 +4259,8 @@
             "levelName": "warm",
             "medianM": 19.035175672,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4033,7 +4274,8 @@
             "levelName": "warm",
             "medianM": 19.296534939,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4047,7 +4289,8 @@
             "levelName": "warm",
             "medianM": 19.795019068,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4061,7 +4304,8 @@
             "levelName": "warm",
             "medianM": 20.581780529,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4075,7 +4319,8 @@
             "levelName": "warm",
             "medianM": 20.690995254,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4089,7 +4334,8 @@
             "levelName": "warm",
             "medianM": 21.848943308,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4103,7 +4349,8 @@
             "levelName": "warm",
             "medianM": 21.870703618,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4117,7 +4364,8 @@
             "levelName": "warm",
             "medianM": 22.778743388,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4131,7 +4379,8 @@
             "levelName": "cool",
             "medianM": 23.212172403,
             "trend": null,
-            "changed": true
+            "changed": true,
+            "startedAt": 3000
           }
         },
         {
@@ -4145,7 +4394,8 @@
             "levelName": "cool",
             "medianM": 23.763422726,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4159,7 +4409,8 @@
             "levelName": "cool",
             "medianM": 23.863536667,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4173,7 +4424,8 @@
             "levelName": "cool",
             "medianM": 24.718477747,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4187,7 +4439,8 @@
             "levelName": "cool",
             "medianM": 25.310996058,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4201,7 +4454,8 @@
             "levelName": "cool",
             "medianM": 25.573957201,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4215,7 +4469,8 @@
             "levelName": "cool",
             "medianM": 25.794006725,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4229,7 +4484,8 @@
             "levelName": "cool",
             "medianM": 26.434929536,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4243,7 +4499,8 @@
             "levelName": "cool",
             "medianM": 27.336717527,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4257,7 +4514,8 @@
             "levelName": "cool",
             "medianM": 27.652905097,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4271,7 +4529,8 @@
             "levelName": "cool",
             "medianM": 27.70651188,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4285,7 +4544,8 @@
             "levelName": "cool",
             "medianM": 28.962920586,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4299,7 +4559,8 @@
             "levelName": "cool",
             "medianM": 29.392717759,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4313,7 +4574,8 @@
             "levelName": "cool",
             "medianM": 29.900571562,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4327,7 +4589,8 @@
             "levelName": "cool",
             "medianM": 30.148124873,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4341,7 +4604,8 @@
             "levelName": "cool",
             "medianM": 30.346022022,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4355,7 +4619,8 @@
             "levelName": "cool",
             "medianM": 31.449769503,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4369,7 +4634,8 @@
             "levelName": "cool",
             "medianM": 31.707092824,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4383,7 +4649,8 @@
             "levelName": "cool",
             "medianM": 32.020546794,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4397,7 +4664,8 @@
             "levelName": "cool",
             "medianM": 32.152955233,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4411,7 +4679,8 @@
             "levelName": "cool",
             "medianM": 32.516283935,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4425,7 +4694,8 @@
             "levelName": "cool",
             "medianM": 33.696429143,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4439,7 +4709,8 @@
             "levelName": "cool",
             "medianM": 34.277431635,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4453,7 +4724,8 @@
             "levelName": "cool",
             "medianM": 34.665485902,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4467,7 +4739,8 @@
             "levelName": "cool",
             "medianM": 34.669004219,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4481,7 +4754,8 @@
             "levelName": "cool",
             "medianM": 35.840624034,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4495,7 +4769,8 @@
             "levelName": "cool",
             "medianM": 35.975763983,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4509,7 +4784,8 @@
             "levelName": "cool",
             "medianM": 36.662625141,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4523,7 +4799,8 @@
             "levelName": "cool",
             "medianM": 36.862779677,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4537,7 +4814,8 @@
             "levelName": "cool",
             "medianM": 37.028319556,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4551,7 +4829,8 @@
             "levelName": "cool",
             "medianM": 37.536870486,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4565,7 +4844,8 @@
             "levelName": "cool",
             "medianM": 38.574848929,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4579,7 +4859,8 @@
             "levelName": "cool",
             "medianM": 39.195847723,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4593,7 +4874,8 @@
             "levelName": "cool",
             "medianM": 39.313972333,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4607,7 +4889,8 @@
             "levelName": "cool",
             "medianM": 40.079258485,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4621,7 +4904,8 @@
             "levelName": "cool",
             "medianM": 40.391571978,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4635,7 +4919,8 @@
             "levelName": "cool",
             "medianM": 41.163516804,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4649,7 +4934,8 @@
             "levelName": "cool",
             "medianM": 41.471100489,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4663,7 +4949,8 @@
             "levelName": "cool",
             "medianM": 42.004941677,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4677,7 +4964,8 @@
             "levelName": "cool",
             "medianM": 42.349956617,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4691,7 +4979,8 @@
             "levelName": "cool",
             "medianM": 42.766669169,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4705,7 +4994,8 @@
             "levelName": "cool",
             "medianM": 43.802351728,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4719,7 +5009,8 @@
             "levelName": "cool",
             "medianM": 44.047393213,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4733,7 +5024,8 @@
             "levelName": "cool",
             "medianM": 44.226720585,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4747,7 +5039,8 @@
             "levelName": "cool",
             "medianM": 44.854008762,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4761,7 +5054,8 @@
             "levelName": "cool",
             "medianM": 45.182032736,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4775,7 +5069,8 @@
             "levelName": "cool",
             "medianM": 46.012113392,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4789,7 +5084,8 @@
             "levelName": "cool",
             "medianM": 46.105300296,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4803,7 +5099,8 @@
             "levelName": "cool",
             "medianM": 46.530887345,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4817,7 +5114,8 @@
             "levelName": "cool",
             "medianM": 47.09182685,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4831,7 +5129,8 @@
             "levelName": "cool",
             "medianM": 47.799207401,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4845,7 +5144,8 @@
             "levelName": "cool",
             "medianM": 48.828919765,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4859,7 +5159,8 @@
             "levelName": "cool",
             "medianM": 48.9788846,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4873,7 +5174,8 @@
             "levelName": "cool",
             "medianM": 49.974026142,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4887,7 +5189,8 @@
             "levelName": "cool",
             "medianM": 50.03696229,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4901,7 +5204,8 @@
             "levelName": "cool",
             "medianM": 50.805175103,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4915,7 +5219,8 @@
             "levelName": "cool",
             "medianM": 51.145122485,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4929,7 +5234,8 @@
             "levelName": "cool",
             "medianM": 51.145364795,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4943,7 +5249,8 @@
             "levelName": "cool",
             "medianM": 52.405008604,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4957,7 +5264,8 @@
             "levelName": "cool",
             "medianM": 52.408223784,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4971,7 +5279,8 @@
             "levelName": "cool",
             "medianM": 52.665954536,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -4985,7 +5294,8 @@
             "levelName": "cold",
             "medianM": 53.650965866,
             "trend": null,
-            "changed": true
+            "changed": true,
+            "startedAt": 3000
           }
         },
         {
@@ -4999,7 +5309,8 @@
             "levelName": "cold",
             "medianM": 53.797233346,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5013,7 +5324,8 @@
             "levelName": "cold",
             "medianM": 54.193046189,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5027,7 +5339,8 @@
             "levelName": "cold",
             "medianM": 54.65136504,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5041,7 +5354,8 @@
             "levelName": "cold",
             "medianM": 55.70307436,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5055,7 +5369,8 @@
             "levelName": "cold",
             "medianM": 55.795621326,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5069,7 +5384,8 @@
             "levelName": "cold",
             "medianM": 56.35865056,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5083,7 +5399,8 @@
             "levelName": "cold",
             "medianM": 56.909118769,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5097,7 +5414,8 @@
             "levelName": "cold",
             "medianM": 57.90838989,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5111,7 +5429,8 @@
             "levelName": "cold",
             "medianM": 58.253639741,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5125,7 +5444,8 @@
             "levelName": "cold",
             "medianM": 58.509611665,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5139,7 +5459,8 @@
             "levelName": "cold",
             "medianM": 58.95479552,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5153,7 +5474,8 @@
             "levelName": "cold",
             "medianM": 59.296407633,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5167,7 +5489,8 @@
             "levelName": "cold",
             "medianM": 60.172200499,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5181,7 +5504,8 @@
             "levelName": "cold",
             "medianM": 60.443270305,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5195,7 +5519,8 @@
             "levelName": "cold",
             "medianM": 60.67963081,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5209,7 +5534,8 @@
             "levelName": "cold",
             "medianM": 61.540594357,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5223,7 +5549,8 @@
             "levelName": "cold",
             "medianM": 62.109790174,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5237,7 +5564,8 @@
             "levelName": "cold",
             "medianM": 62.248020664,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5251,7 +5579,8 @@
             "levelName": "cold",
             "medianM": 63.133112806,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5265,7 +5594,8 @@
             "levelName": "cold",
             "medianM": 63.28841171,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5279,7 +5609,8 @@
             "levelName": "cold",
             "medianM": 63.961764954,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5293,7 +5624,8 @@
             "levelName": "cold",
             "medianM": 64.852905743,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5307,7 +5639,8 @@
             "levelName": "cold",
             "medianM": 65.497621987,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5321,7 +5654,8 @@
             "levelName": "cold",
             "medianM": 65.558646685,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5335,7 +5669,8 @@
             "levelName": "cold",
             "medianM": 66.138024239,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5349,7 +5684,8 @@
             "levelName": "cold",
             "medianM": 66.502980899,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5363,7 +5699,8 @@
             "levelName": "cold",
             "medianM": 66.838731581,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5377,7 +5714,8 @@
             "levelName": "cold",
             "medianM": 67.256612289,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5391,7 +5729,8 @@
             "levelName": "cold",
             "medianM": 67.866357263,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5405,7 +5744,8 @@
             "levelName": "cold",
             "medianM": 68.512948476,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5419,7 +5759,8 @@
             "levelName": "cold",
             "medianM": 68.768967709,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5433,7 +5774,8 @@
             "levelName": "cold",
             "medianM": 69.628751276,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5447,7 +5789,8 @@
             "levelName": "cold",
             "medianM": 69.628751276,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5461,7 +5804,8 @@
             "levelName": "cold",
             "medianM": 69.628751276,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5475,7 +5819,8 @@
             "levelName": "cold",
             "medianM": 69.210035236,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5489,7 +5834,8 @@
             "levelName": "cold",
             "medianM": 69.208873658,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5503,7 +5849,8 @@
             "levelName": "cold",
             "medianM": 68.428411931,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5517,7 +5864,8 @@
             "levelName": "cold",
             "medianM": 67.83688634,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5531,7 +5879,8 @@
             "levelName": "cold",
             "medianM": 67.560036451,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5545,7 +5894,8 @@
             "levelName": "cold",
             "medianM": 66.668432685,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5559,7 +5909,8 @@
             "levelName": "cold",
             "medianM": 66.656956701,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5573,7 +5924,8 @@
             "levelName": "cold",
             "medianM": 66.267254294,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5587,7 +5939,8 @@
             "levelName": "cold",
             "medianM": 65.979496485,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5601,7 +5954,8 @@
             "levelName": "cold",
             "medianM": 65.218706664,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5615,7 +5969,8 @@
             "levelName": "cold",
             "medianM": 64.820307249,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5629,7 +5984,8 @@
             "levelName": "cold",
             "medianM": 63.500136846,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5643,7 +5999,8 @@
             "levelName": "cold",
             "medianM": 63.142438888,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5657,7 +6014,8 @@
             "levelName": "cold",
             "medianM": 62.976212332,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5671,7 +6029,8 @@
             "levelName": "cold",
             "medianM": 62.933030741,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5685,7 +6044,8 @@
             "levelName": "cold",
             "medianM": 62.342952126,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5699,7 +6059,8 @@
             "levelName": "cold",
             "medianM": 61.857428309,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5713,7 +6074,8 @@
             "levelName": "cold",
             "medianM": 61.020873234,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5727,7 +6089,8 @@
             "levelName": "cold",
             "medianM": 60.744402004,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5741,7 +6104,8 @@
             "levelName": "cold",
             "medianM": 59.759711598,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5755,7 +6119,8 @@
             "levelName": "cold",
             "medianM": 59.659816145,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5769,7 +6134,8 @@
             "levelName": "cold",
             "medianM": 59.228348002,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5783,7 +6149,8 @@
             "levelName": "cold",
             "medianM": 58.87881957,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5797,7 +6164,8 @@
             "levelName": "cold",
             "medianM": 57.927114223,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5811,7 +6179,8 @@
             "levelName": "cold",
             "medianM": 57.438040416,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5825,7 +6194,8 @@
             "levelName": "cold",
             "medianM": 56.526112883,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5839,7 +6209,8 @@
             "levelName": "cold",
             "medianM": 56.178663022,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5853,7 +6224,8 @@
             "levelName": "cold",
             "medianM": 55.633685001,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5867,7 +6239,8 @@
             "levelName": "cold",
             "medianM": 55.079005243,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5881,7 +6254,8 @@
             "levelName": "cold",
             "medianM": 54.937812793,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5895,7 +6269,8 @@
             "levelName": "cold",
             "medianM": 54.429410032,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5909,7 +6284,8 @@
             "levelName": "cold",
             "medianM": 54.234284005,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5923,7 +6299,8 @@
             "levelName": "cold",
             "medianM": 53.264974246,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5937,7 +6314,8 @@
             "levelName": "cold",
             "medianM": 53.197948833,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5951,7 +6329,8 @@
             "levelName": "cold",
             "medianM": 52.770806191,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5965,7 +6344,8 @@
             "levelName": "cold",
             "medianM": 51.50440714,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5979,7 +6359,8 @@
             "levelName": "cold",
             "medianM": 51.131246455,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -5993,7 +6374,8 @@
             "levelName": "cold",
             "medianM": 50.882178594,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6007,7 +6389,8 @@
             "levelName": "cold",
             "medianM": 50.67728136,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6021,7 +6404,8 @@
             "levelName": "cool",
             "medianM": 49.673230652,
             "trend": null,
-            "changed": true
+            "changed": true,
+            "startedAt": 3000
           }
         },
         {
@@ -6035,7 +6419,8 @@
             "levelName": "cool",
             "medianM": 49.535265595,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6049,7 +6434,8 @@
             "levelName": "cool",
             "medianM": 48.873180317,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6063,7 +6449,8 @@
             "levelName": "cool",
             "medianM": 48.821367974,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6077,7 +6464,8 @@
             "levelName": "cool",
             "medianM": 47.706236359,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6091,7 +6479,8 @@
             "levelName": "cool",
             "medianM": 47.541776304,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6105,7 +6494,8 @@
             "levelName": "cool",
             "medianM": 47.004615807,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6119,7 +6509,8 @@
             "levelName": "cool",
             "medianM": 46.520411544,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6133,7 +6524,8 @@
             "levelName": "cool",
             "medianM": 46.445282496,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6147,7 +6539,8 @@
             "levelName": "cool",
             "medianM": 45.962555067,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6161,7 +6554,8 @@
             "levelName": "cool",
             "medianM": 45.396114022,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6175,7 +6569,8 @@
             "levelName": "cool",
             "medianM": 44.976027371,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6189,7 +6584,8 @@
             "levelName": "cool",
             "medianM": 44.227829924,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6203,7 +6599,8 @@
             "levelName": "cool",
             "medianM": 43.571752527,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6217,7 +6614,8 @@
             "levelName": "cool",
             "medianM": 42.681802057,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6231,7 +6629,8 @@
             "levelName": "cool",
             "medianM": 42.509022215,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6245,7 +6644,8 @@
             "levelName": "cool",
             "medianM": 42.385327459,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6259,7 +6659,8 @@
             "levelName": "cool",
             "medianM": 41.998002513,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6273,7 +6674,8 @@
             "levelName": "cool",
             "medianM": 41.106802147,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6287,7 +6689,8 @@
             "levelName": "cool",
             "medianM": 40.119978189,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6301,7 +6704,8 @@
             "levelName": "cool",
             "medianM": 40.000252605,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6315,7 +6719,8 @@
             "levelName": "cool",
             "medianM": 39.099160725,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6329,7 +6734,8 @@
             "levelName": "cool",
             "medianM": 38.544355523,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6343,7 +6749,8 @@
             "levelName": "cool",
             "medianM": 38.231539219,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6357,7 +6764,8 @@
             "levelName": "cool",
             "medianM": 37.598821012,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6371,7 +6779,8 @@
             "levelName": "cool",
             "medianM": 37.420433692,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6385,7 +6794,8 @@
             "levelName": "cool",
             "medianM": 36.510180173,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6399,7 +6809,8 @@
             "levelName": "cool",
             "medianM": 36.328741794,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6413,7 +6824,8 @@
             "levelName": "cool",
             "medianM": 36.314582746,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6427,7 +6839,8 @@
             "levelName": "cool",
             "medianM": 35.694674332,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6441,7 +6854,8 @@
             "levelName": "cool",
             "medianM": 34.759668453,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6455,7 +6869,8 @@
             "levelName": "cool",
             "medianM": 34.088854431,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6469,7 +6884,8 @@
             "levelName": "cool",
             "medianM": 33.889795971,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6483,7 +6899,8 @@
             "levelName": "cool",
             "medianM": 33.243774425,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6497,7 +6914,8 @@
             "levelName": "cool",
             "medianM": 33.106113524,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6511,7 +6929,8 @@
             "levelName": "cool",
             "medianM": 32.994602625,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6525,7 +6944,8 @@
             "levelName": "cool",
             "medianM": 31.963612637,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6539,7 +6959,8 @@
             "levelName": "cool",
             "medianM": 31.344746491,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6553,7 +6974,8 @@
             "levelName": "cool",
             "medianM": 30.927598678,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6567,7 +6989,8 @@
             "levelName": "cool",
             "medianM": 30.009132992,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6581,7 +7004,8 @@
             "levelName": "cool",
             "medianM": 29.864748412,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6595,7 +7019,8 @@
             "levelName": "cool",
             "medianM": 29.556462386,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6609,7 +7034,8 @@
             "levelName": "cool",
             "medianM": 28.92394679,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6623,7 +7049,8 @@
             "levelName": "cool",
             "medianM": 28.68036115,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6637,7 +7064,8 @@
             "levelName": "cool",
             "medianM": 27.606698955,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6651,7 +7079,8 @@
             "levelName": "cool",
             "medianM": 27.53808991,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6665,7 +7094,8 @@
             "levelName": "cool",
             "medianM": 26.977803743,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6679,7 +7109,8 @@
             "levelName": "cool",
             "medianM": 26.491809214,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6693,7 +7124,8 @@
             "levelName": "cool",
             "medianM": 26.023316046,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6707,7 +7139,8 @@
             "levelName": "cool",
             "medianM": 25.881974852,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6721,7 +7154,8 @@
             "levelName": "cool",
             "medianM": 24.698436974,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6735,7 +7169,8 @@
             "levelName": "cool",
             "medianM": 24.504767143,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6749,7 +7184,8 @@
             "levelName": "cool",
             "medianM": 23.659840707,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6763,7 +7199,8 @@
             "levelName": "cool",
             "medianM": 23.335470739,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6777,7 +7214,8 @@
             "levelName": "cool",
             "medianM": 22.98052272,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6791,7 +7229,8 @@
             "levelName": "cool",
             "medianM": 22.665890104,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6805,7 +7244,8 @@
             "levelName": "cool",
             "medianM": 22.227280025,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6819,7 +7259,8 @@
             "levelName": "cool",
             "medianM": 21.035808603,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6833,7 +7274,8 @@
             "levelName": "cool",
             "medianM": 20.628532059,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6847,7 +7289,8 @@
             "levelName": "cool",
             "medianM": 20.135752962,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6861,7 +7304,8 @@
             "levelName": "cool",
             "medianM": 20.021466618,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6875,7 +7319,8 @@
             "levelName": "warm",
             "medianM": 19.326710088,
             "trend": null,
-            "changed": true
+            "changed": true,
+            "startedAt": 3000
           }
         },
         {
@@ -6889,7 +7334,8 @@
             "levelName": "warm",
             "medianM": 19.106037433,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6903,7 +7349,8 @@
             "levelName": "warm",
             "medianM": 18.992942334,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6917,7 +7364,8 @@
             "levelName": "warm",
             "medianM": 17.916484549,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6931,7 +7379,8 @@
             "levelName": "warm",
             "medianM": 17.647871568,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6945,7 +7394,8 @@
             "levelName": "warm",
             "medianM": 17.407578296,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6959,7 +7409,8 @@
             "levelName": "warm",
             "medianM": 16.431855862,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6973,7 +7424,8 @@
             "levelName": "warm",
             "medianM": 16.156507142,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -6987,7 +7439,8 @@
             "levelName": "warm",
             "medianM": 15.776809941,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7001,7 +7454,8 @@
             "levelName": "warm",
             "medianM": 14.619908451,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7015,7 +7469,8 @@
             "levelName": "warm",
             "medianM": 14.240618467,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7029,7 +7484,8 @@
             "levelName": "warm",
             "medianM": 14.023021574,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7043,7 +7499,8 @@
             "levelName": "warm",
             "medianM": 13.320056878,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7057,7 +7514,8 @@
             "levelName": "warm",
             "medianM": 13.088149555,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7071,7 +7529,8 @@
             "levelName": "warm",
             "medianM": 12.09838783,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7085,7 +7544,8 @@
             "levelName": "warm",
             "medianM": 11.789820071,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7099,7 +7559,8 @@
             "levelName": "warm",
             "medianM": 11.541525685,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7113,7 +7574,8 @@
             "levelName": "warm",
             "medianM": 10.982085313,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7127,7 +7589,8 @@
             "levelName": "warm",
             "medianM": 10.739174235,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7141,7 +7604,8 @@
             "levelName": "warm",
             "medianM": 10.381480047,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7155,7 +7619,8 @@
             "levelName": "hot",
             "medianM": 9.902977597,
             "trend": null,
-            "changed": true
+            "changed": true,
+            "startedAt": 3000
           }
         },
         {
@@ -7169,7 +7634,8 @@
             "levelName": "hot",
             "medianM": 8.545422651,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7183,7 +7649,8 @@
             "levelName": "hot",
             "medianM": 8.415553485,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7197,7 +7664,8 @@
             "levelName": "hot",
             "medianM": 8.265410915,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7211,7 +7679,8 @@
             "levelName": "hot",
             "medianM": 7.232145279,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7225,7 +7694,8 @@
             "levelName": "hot",
             "medianM": 7.13259565,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7239,7 +7709,8 @@
             "levelName": "hot",
             "medianM": 6.550383624,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7253,7 +7724,8 @@
             "levelName": "hot",
             "medianM": 6.33609815,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7267,7 +7739,8 @@
             "levelName": "hot",
             "medianM": 5.304404109,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7281,7 +7754,8 @@
             "levelName": "hot",
             "medianM": 5.202477858,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7295,7 +7769,8 @@
             "levelName": "hot",
             "medianM": 4.805787416,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7309,7 +7784,8 @@
             "levelName": "hot",
             "medianM": 4.2472385,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7323,7 +7799,8 @@
             "levelName": "hot",
             "medianM": 3.811334923,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7337,7 +7814,8 @@
             "levelName": "hot",
             "medianM": 2.917733377,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7351,7 +7829,8 @@
             "levelName": "hot",
             "medianM": 2.447864604,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         },
         {
@@ -7365,7 +7844,8 @@
             "levelName": "very_hot",
             "medianM": 1.848384656,
             "trend": null,
-            "changed": true
+            "changed": true,
+            "startedAt": 3000
           }
         },
         {
@@ -7379,7 +7859,8 @@
             "levelName": "very_hot",
             "medianM": 1.120907033,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 3000
           }
         }
       ]
@@ -7399,7 +7880,8 @@
             "levelName": "very_hot",
             "medianM": 1.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7413,7 +7895,8 @@
             "levelName": "very_hot",
             "medianM": 2.2,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7427,7 +7910,8 @@
             "levelName": "very_hot",
             "medianM": 1.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7441,7 +7925,8 @@
             "levelName": "very_hot",
             "medianM": 2.2,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7455,7 +7940,8 @@
             "levelName": "very_hot",
             "medianM": 1.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7469,7 +7955,8 @@
             "levelName": "very_hot",
             "medianM": 2.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7483,7 +7970,8 @@
             "levelName": "very_hot",
             "medianM": 1.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7497,7 +7985,8 @@
             "levelName": "very_hot",
             "medianM": 2.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7511,7 +8000,8 @@
             "levelName": "very_hot",
             "medianM": 1.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7525,7 +8015,8 @@
             "levelName": "very_hot",
             "medianM": 2.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7539,7 +8030,8 @@
             "levelName": "very_hot",
             "medianM": 1.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7553,7 +8045,8 @@
             "levelName": "very_hot",
             "medianM": 2.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7567,7 +8060,8 @@
             "levelName": "very_hot",
             "medianM": 1.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7581,7 +8075,8 @@
             "levelName": "very_hot",
             "medianM": 2.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7595,7 +8090,8 @@
             "levelName": "very_hot",
             "medianM": 1.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7609,7 +8105,8 @@
             "levelName": "very_hot",
             "medianM": 2.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7623,7 +8120,8 @@
             "levelName": "very_hot",
             "medianM": 1.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7637,7 +8135,8 @@
             "levelName": "very_hot",
             "medianM": 2.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7651,7 +8150,8 @@
             "levelName": "very_hot",
             "medianM": 1.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7665,7 +8165,8 @@
             "levelName": "very_hot",
             "medianM": 2.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         }
       ]
@@ -7685,7 +8186,8 @@
             "levelName": "hot",
             "medianM": 9.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7699,7 +8201,8 @@
             "levelName": "hot",
             "medianM": 10.2,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7713,7 +8216,8 @@
             "levelName": "hot",
             "medianM": 9.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7727,7 +8231,8 @@
             "levelName": "hot",
             "medianM": 10.2,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7741,7 +8246,8 @@
             "levelName": "hot",
             "medianM": 9.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7755,7 +8261,8 @@
             "levelName": "hot",
             "medianM": 10.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7769,7 +8276,8 @@
             "levelName": "hot",
             "medianM": 9.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7783,7 +8291,8 @@
             "levelName": "hot",
             "medianM": 10.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7797,7 +8306,8 @@
             "levelName": "hot",
             "medianM": 9.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7811,7 +8321,8 @@
             "levelName": "hot",
             "medianM": 10.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7825,7 +8336,8 @@
             "levelName": "hot",
             "medianM": 9.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7839,7 +8351,8 @@
             "levelName": "hot",
             "medianM": 10.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7853,7 +8366,8 @@
             "levelName": "hot",
             "medianM": 9.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7867,7 +8381,8 @@
             "levelName": "hot",
             "medianM": 10.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7881,7 +8396,8 @@
             "levelName": "hot",
             "medianM": 9.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7895,7 +8411,8 @@
             "levelName": "hot",
             "medianM": 10.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7909,7 +8426,8 @@
             "levelName": "hot",
             "medianM": 9.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7923,7 +8441,8 @@
             "levelName": "hot",
             "medianM": 10.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7937,7 +8456,8 @@
             "levelName": "hot",
             "medianM": 9.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7951,7 +8471,8 @@
             "levelName": "hot",
             "medianM": 10.8,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         }
       ]
@@ -7971,7 +8492,8 @@
             "levelName": "warm",
             "medianM": 19,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7985,7 +8507,8 @@
             "levelName": "warm",
             "medianM": 20.75,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -7999,7 +8522,8 @@
             "levelName": "warm",
             "medianM": 19,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8013,7 +8537,8 @@
             "levelName": "warm",
             "medianM": 20.75,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8027,7 +8552,8 @@
             "levelName": "warm",
             "medianM": 19,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8041,7 +8567,8 @@
             "levelName": "warm",
             "medianM": 22.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8055,7 +8582,8 @@
             "levelName": "warm",
             "medianM": 19,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8069,7 +8597,8 @@
             "levelName": "warm",
             "medianM": 22.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8083,7 +8612,8 @@
             "levelName": "warm",
             "medianM": 19,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8097,7 +8627,8 @@
             "levelName": "warm",
             "medianM": 22.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8111,7 +8642,8 @@
             "levelName": "warm",
             "medianM": 19,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8125,7 +8657,8 @@
             "levelName": "warm",
             "medianM": 22.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8139,7 +8672,8 @@
             "levelName": "warm",
             "medianM": 19,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8153,7 +8687,8 @@
             "levelName": "warm",
             "medianM": 22.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8167,7 +8702,8 @@
             "levelName": "warm",
             "medianM": 19,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8181,7 +8717,8 @@
             "levelName": "warm",
             "medianM": 22.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8195,7 +8732,8 @@
             "levelName": "warm",
             "medianM": 19,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8209,7 +8747,8 @@
             "levelName": "warm",
             "medianM": 22.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8223,7 +8762,8 @@
             "levelName": "warm",
             "medianM": 19,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8237,7 +8777,8 @@
             "levelName": "warm",
             "medianM": 22.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         }
       ]
@@ -8257,7 +8798,8 @@
             "levelName": "cool",
             "medianM": 48,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8271,7 +8813,8 @@
             "levelName": "cool",
             "medianM": 50.25,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8285,7 +8828,8 @@
             "levelName": "cool",
             "medianM": 48,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8299,7 +8843,8 @@
             "levelName": "cool",
             "medianM": 50.25,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8313,7 +8858,8 @@
             "levelName": "cool",
             "medianM": 48,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8327,7 +8873,8 @@
             "levelName": "cool",
             "medianM": 52.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8341,7 +8888,8 @@
             "levelName": "cool",
             "medianM": 48,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8355,7 +8903,8 @@
             "levelName": "cool",
             "medianM": 52.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8369,7 +8918,8 @@
             "levelName": "cool",
             "medianM": 48,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8383,7 +8933,8 @@
             "levelName": "cool",
             "medianM": 52.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8397,7 +8948,8 @@
             "levelName": "cool",
             "medianM": 48,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8411,7 +8963,8 @@
             "levelName": "cool",
             "medianM": 52.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8425,7 +8978,8 @@
             "levelName": "cool",
             "medianM": 48,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8439,7 +8993,8 @@
             "levelName": "cool",
             "medianM": 52.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8453,7 +9008,8 @@
             "levelName": "cool",
             "medianM": 48,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8467,7 +9023,8 @@
             "levelName": "cool",
             "medianM": 52.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8481,7 +9038,8 @@
             "levelName": "cool",
             "medianM": 48,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8495,7 +9053,8 @@
             "levelName": "cool",
             "medianM": 52.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8509,7 +9068,8 @@
             "levelName": "cool",
             "medianM": 48,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         },
         {
@@ -8523,7 +9083,8 @@
             "levelName": "cool",
             "medianM": 52.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 4000
           }
         }
       ]
@@ -8543,7 +9104,8 @@
             "levelName": "warm",
             "medianM": 15,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 5000
           }
         },
         {
@@ -8557,7 +9119,8 @@
             "levelName": "warm",
             "medianM": 15,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 5000
           }
         },
         {
@@ -8571,7 +9134,8 @@
             "levelName": "warm",
             "medianM": 15,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 5000
           }
         },
         {
@@ -8585,7 +9149,8 @@
             "levelName": "warm",
             "medianM": null,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 5000
           }
         },
         {
@@ -8599,7 +9164,8 @@
             "levelName": "cold",
             "medianM": 60,
             "trend": null,
-            "changed": true
+            "changed": true,
+            "startedAt": 5000
           }
         },
         {
@@ -8613,7 +9179,8 @@
             "levelName": "cool",
             "medianM": 30.5,
             "trend": null,
-            "changed": true
+            "changed": true,
+            "startedAt": 5000
           }
         }
       ]
@@ -8633,7 +9200,8 @@
             "levelName": "cool",
             "medianM": 30,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8647,7 +9215,8 @@
             "levelName": "cool",
             "medianM": 29.6625,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8661,7 +9230,8 @@
             "levelName": "cool",
             "medianM": 29.325,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8675,7 +9245,8 @@
             "levelName": "cool",
             "medianM": 28.9875,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8689,7 +9260,8 @@
             "levelName": "cool",
             "medianM": 28.65,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8703,7 +9275,8 @@
             "levelName": "cool",
             "medianM": 27.975,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8717,7 +9290,8 @@
             "levelName": "cool",
             "medianM": 27.3,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8731,7 +9305,8 @@
             "levelName": "cool",
             "medianM": 26.625,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8745,7 +9320,8 @@
             "levelName": "cool",
             "medianM": 25.95,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8759,7 +9335,8 @@
             "levelName": "cool",
             "medianM": 25.275,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8773,7 +9350,8 @@
             "levelName": "cool",
             "medianM": 24.6,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8787,7 +9365,8 @@
             "levelName": "cool",
             "medianM": 23.925,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8801,7 +9380,8 @@
             "levelName": "cool",
             "medianM": 23.25,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8815,7 +9395,8 @@
             "levelName": "cool",
             "medianM": 22.575,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8829,7 +9410,8 @@
             "levelName": "cool",
             "medianM": 21.9,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8843,7 +9425,8 @@
             "levelName": "cool",
             "medianM": 21.225,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8857,7 +9440,8 @@
             "levelName": "cool",
             "medianM": 20.55,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8871,7 +9455,8 @@
             "levelName": "warm",
             "medianM": 19.875,
             "trend": null,
-            "changed": true
+            "changed": true,
+            "startedAt": 6000
           }
         },
         {
@@ -8885,7 +9470,8 @@
             "levelName": "warm",
             "medianM": 19.2,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8899,7 +9485,8 @@
             "levelName": "warm",
             "medianM": 18.525,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8913,7 +9500,8 @@
             "levelName": "warm",
             "medianM": 17.85,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8927,7 +9515,8 @@
             "levelName": "warm",
             "medianM": 17.175,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8941,7 +9530,8 @@
             "levelName": "warm",
             "medianM": 16.5,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8955,7 +9545,8 @@
             "levelName": "warm",
             "medianM": 15.825,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8969,7 +9560,8 @@
             "levelName": "warm",
             "medianM": 15.15,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8983,7 +9575,8 @@
             "levelName": "warm",
             "medianM": 14.475,
             "trend": null,
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -8997,7 +9590,8 @@
             "levelName": "warm",
             "medianM": 13.8,
             "trend": "closer",
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -9011,7 +9605,8 @@
             "levelName": "warm",
             "medianM": 13.125,
             "trend": "closer",
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -9025,7 +9620,8 @@
             "levelName": "warm",
             "medianM": 12.45,
             "trend": "closer",
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -9039,7 +9635,8 @@
             "levelName": "warm",
             "medianM": 11.775,
             "trend": "closer",
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -9053,7 +9650,8 @@
             "levelName": "warm",
             "medianM": 11.1,
             "trend": "closer",
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -9067,7 +9665,8 @@
             "levelName": "warm",
             "medianM": 10.425,
             "trend": "closer",
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -9081,7 +9680,8 @@
             "levelName": "hot",
             "medianM": 9.75,
             "trend": "closer",
-            "changed": true
+            "changed": true,
+            "startedAt": 6000
           }
         },
         {
@@ -9095,7 +9695,8 @@
             "levelName": "hot",
             "medianM": 9.075,
             "trend": "closer",
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -9109,7 +9710,8 @@
             "levelName": "hot",
             "medianM": 8.4,
             "trend": "closer",
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -9123,7 +9725,8 @@
             "levelName": "hot",
             "medianM": 7.725,
             "trend": "closer",
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -9137,7 +9740,8 @@
             "levelName": "hot",
             "medianM": 7.05,
             "trend": "closer",
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -9151,7 +9755,8 @@
             "levelName": "hot",
             "medianM": 6.375,
             "trend": "closer",
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -9165,7 +9770,8 @@
             "levelName": "hot",
             "medianM": 5.7,
             "trend": "closer",
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -9179,7 +9785,8 @@
             "levelName": "hot",
             "medianM": 5.025,
             "trend": "closer",
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
           }
         },
         {
@@ -9193,7 +9800,810 @@
             "levelName": "hot",
             "medianM": 4.35,
             "trend": "closer",
-            "changed": false
+            "changed": false,
+            "startedAt": 6000
+          }
+        }
+      ]
+    },
+    {
+      "id": "restart_resets_warmup",
+      "description": "Find closed and reopened at t=7020 while still approaching: fresh tracker, no arrow until > 6 s after the restart (7025.9 and 7026.0 null, 7026.1 closer), startedAt = 7020.",
+      "steps": [
+        {
+          "input": {
+            "now": 7000,
+            "distanceM": 40,
+            "rssi": -88.041199827
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 40,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7000.5,
+            "distanceM": 39.25,
+            "rssi": -87.876793222
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 39.625,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7001,
+            "distanceM": 38.5,
+            "rssi": -87.70921459
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 39.25,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7001.5,
+            "distanceM": 37.75,
+            "rssi": -87.538339119
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 38.875,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7002,
+            "distanceM": 37,
+            "rssi": -87.364034481
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 38.5,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7002.5,
+            "distanceM": 36.25,
+            "rssi": -87.186160218
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 37.75,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7003,
+            "distanceM": 35.5,
+            "rssi": -87.004567061
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 37,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7003.5,
+            "distanceM": 34.75,
+            "rssi": -86.819096179
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 36.25,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7004,
+            "distanceM": 34,
+            "rssi": -86.629578341
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 35.5,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7004.5,
+            "distanceM": 33.25,
+            "rssi": -86.435832993
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 34.75,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7005,
+            "distanceM": 32.5,
+            "rssi": -86.23766722
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 34,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7005.5,
+            "distanceM": 31.75,
+            "rssi": -86.034874593
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 33.25,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7006,
+            "distanceM": 31,
+            "rssi": -85.827233877
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 32.5,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7006.5,
+            "distanceM": 30.25,
+            "rssi": -85.61450758
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 31.75,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7007,
+            "distanceM": 29.5,
+            "rssi": -85.39644032
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 31,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7007.5,
+            "distanceM": 28.75,
+            "rssi": -85.172756981
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 30.25,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7008,
+            "distanceM": 28,
+            "rssi": -84.943160627
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 29.5,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7008.5,
+            "distanceM": 27.25,
+            "rssi": -84.707330132
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 28.75,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7009,
+            "distanceM": 26.5,
+            "rssi": -84.464917479
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 28,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7009.5,
+            "distanceM": 25.75,
+            "rssi": -84.215544668
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 27.25,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7010,
+            "distanceM": 25,
+            "rssi": -83.958800173
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 26.5,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7010.5,
+            "distanceM": 24.25,
+            "rssi": -83.694234859
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 25.75,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7011,
+            "distanceM": 23.5,
+            "rssi": -83.421357245
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 25,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7011.5,
+            "distanceM": 22.75,
+            "rssi": -83.13962802
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 24.25,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7012,
+            "distanceM": 22,
+            "rssi": -82.848453616
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 23.5,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7012.5,
+            "distanceM": 21.25,
+            "rssi": -82.547178688
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 22.75,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7013,
+            "distanceM": 20.5,
+            "rssi": -82.235077221
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 22,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7013.5,
+            "distanceM": 19.75,
+            "rssi": -81.911341999
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 21.25,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7014,
+            "distanceM": 19,
+            "rssi": -81.575072019
+          },
+          "expected": {
+            "level": 3,
+            "levelName": "cool",
+            "medianM": 20.5,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7014.5,
+            "distanceM": 18.25,
+            "rssi": -81.225257376
+          },
+          "expected": {
+            "level": 2,
+            "levelName": "warm",
+            "medianM": 19.75,
+            "trend": null,
+            "changed": true,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7015,
+            "distanceM": 17.5,
+            "rssi": -80.860760974
+          },
+          "expected": {
+            "level": 2,
+            "levelName": "warm",
+            "medianM": 19,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7015.5,
+            "distanceM": 16.75,
+            "rssi": -80.480296227
+          },
+          "expected": {
+            "level": 2,
+            "levelName": "warm",
+            "medianM": 18.25,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7016,
+            "distanceM": 16,
+            "rssi": -80.082399653
+          },
+          "expected": {
+            "level": 2,
+            "levelName": "warm",
+            "medianM": 17.5,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7016.5,
+            "distanceM": 15.25,
+            "rssi": -79.665396874
+          },
+          "expected": {
+            "level": 2,
+            "levelName": "warm",
+            "medianM": 16.75,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7017,
+            "distanceM": 14.5,
+            "rssi": -79.227360045
+          },
+          "expected": {
+            "level": 2,
+            "levelName": "warm",
+            "medianM": 16,
+            "trend": "closer",
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7017.5,
+            "distanceM": 13.75,
+            "rssi": -78.766053963
+          },
+          "expected": {
+            "level": 2,
+            "levelName": "warm",
+            "medianM": 15.25,
+            "trend": "closer",
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7018,
+            "distanceM": 13,
+            "rssi": -78.278867046
+          },
+          "expected": {
+            "level": 2,
+            "levelName": "warm",
+            "medianM": 14.5,
+            "trend": "closer",
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7018.5,
+            "distanceM": 12.25,
+            "rssi": -77.762721774
+          },
+          "expected": {
+            "level": 2,
+            "levelName": "warm",
+            "medianM": 13.75,
+            "trend": "closer",
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7019,
+            "distanceM": 11.5,
+            "rssi": -77.213956807
+          },
+          "expected": {
+            "level": 2,
+            "levelName": "warm",
+            "medianM": 13,
+            "trend": "closer",
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7019.5,
+            "distanceM": 10.75,
+            "rssi": -76.628169285
+          },
+          "expected": {
+            "level": 2,
+            "levelName": "warm",
+            "medianM": 12.25,
+            "trend": "closer",
+            "changed": false,
+            "startedAt": 7000
+          }
+        },
+        {
+          "input": {
+            "now": 7020,
+            "distanceM": 10,
+            "rssi": -76,
+            "restart": true
+          },
+          "expected": {
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 10,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7020
+          }
+        },
+        {
+          "input": {
+            "now": 7020.5,
+            "distanceM": 9.25,
+            "rssi": -75.322834655
+          },
+          "expected": {
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 9.625,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7020
+          }
+        },
+        {
+          "input": {
+            "now": 7021,
+            "distanceM": 8.5,
+            "rssi": -74.588378514
+          },
+          "expected": {
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 9.25,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7020
+          }
+        },
+        {
+          "input": {
+            "now": 7022,
+            "distanceM": 7,
+            "rssi": -72.9019608
+          },
+          "expected": {
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 8.875,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7020
+          }
+        },
+        {
+          "input": {
+            "now": 7023,
+            "distanceM": 5.5,
+            "rssi": -70.80725379
+          },
+          "expected": {
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 7,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7020
+          }
+        },
+        {
+          "input": {
+            "now": 7024,
+            "distanceM": 4,
+            "rssi": -68.041199827
+          },
+          "expected": {
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 5.5,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7020
+          }
+        },
+        {
+          "input": {
+            "now": 7025,
+            "distanceM": 2.5,
+            "rssi": -63.958800173
+          },
+          "expected": {
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 4,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7020
+          }
+        },
+        {
+          "input": {
+            "now": 7025.9,
+            "distanceM": 1.15,
+            "rssi": -57.213956807
+          },
+          "expected": {
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 2.5,
+            "trend": null,
+            "changed": false,
+            "startedAt": 7020
+          }
+        },
+        {
+          "input": {
+            "now": 7026,
+            "distanceM": 1,
+            "rssi": -56
+          },
+          "expected": {
+            "level": 0,
+            "levelName": "very_hot",
+            "medianM": 1.825,
+            "trend": null,
+            "changed": true,
+            "startedAt": 7020
+          }
+        },
+        {
+          "input": {
+            "now": 7026.1,
+            "distanceM": 1,
+            "rssi": -56
+          },
+          "expected": {
+            "level": 0,
+            "levelName": "very_hot",
+            "medianM": 1.075,
+            "trend": "closer",
+            "changed": false,
+            "startedAt": 7020
+          }
+        },
+        {
+          "input": {
+            "now": 7026.5,
+            "distanceM": 1,
+            "rssi": -56
+          },
+          "expected": {
+            "level": 0,
+            "levelName": "very_hot",
+            "medianM": 1,
+            "trend": "closer",
+            "changed": false,
+            "startedAt": 7020
+          }
+        },
+        {
+          "input": {
+            "now": 7027,
+            "distanceM": 1,
+            "rssi": -56
+          },
+          "expected": {
+            "level": 0,
+            "levelName": "very_hot",
+            "medianM": 1,
+            "trend": "closer",
+            "changed": false,
+            "startedAt": 7020
+          }
+        },
+        {
+          "input": {
+            "now": 7028,
+            "distanceM": 1,
+            "rssi": -56
+          },
+          "expected": {
+            "level": 0,
+            "levelName": "very_hot",
+            "medianM": 1,
+            "trend": "closer",
+            "changed": false,
+            "startedAt": 7020
           }
         }
       ]

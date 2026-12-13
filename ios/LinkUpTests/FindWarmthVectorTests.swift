@@ -93,13 +93,15 @@ final class FindWarmthVectorTests: XCTestCase {
         let v = try vectors()
         let tol = num(v["float_tolerance"]) ?? 1e-6
         let seqs = try XCTUnwrap(v["sequences"] as? [[String: Any]])
-        XCTAssertGreaterThanOrEqual(seqs.count, 9)
+        XCTAssertGreaterThanOrEqual(seqs.count, 10)
         for seq in seqs {
             let sid = seq["id"] as? String ?? "?"
             var tracker = FindWarmth.Tracker()
             for (i, step) in (seq["steps"] as? [[String: Any]] ?? []).enumerated() {
                 let input = try XCTUnwrap(step["input"] as? [String: Any])
                 let want = try XCTUnwrap(step["expected"] as? [String: Any])
+                // `restart: true` = Find closed and reopened: a fresh tracker before this step.
+                if input["restart"] as? Bool == true { tracker = FindWarmth.Tracker() }
                 let out = tracker.step(now: num(input["now"]) ?? .nan, distanceM: num(input["distanceM"]),
                                        rssi: num(input["rssi"]))
                 let id = "\(sid)[\(i)]"
@@ -108,6 +110,7 @@ final class FindWarmthVectorTests: XCTestCase {
                 near(out.medianM, num(want["medianM"]), tol, "\(id) median")
                 XCTAssertEqual(out.trend?.rawValue, want["trend"] as? String, "\(id) trend")
                 XCTAssertEqual(out.changed, want["changed"] as? Bool, "\(id) changed")
+                near(tracker.startedAt, num(want["startedAt"]), tol, "\(id) startedAt")
             }
         }
     }
@@ -126,5 +129,26 @@ final class FindWarmthVectorTests: XCTestCase {
             steps += 1
         }
         XCTAssertGreaterThan(steps, 100)
+    }
+
+    /// teodor-mistral review F1/F5: re-initialising the Tracker (Find reopened) restarts the 6 s warm-up even
+    /// though the RSSI keeps rising; the arrow is nil at +5.9 s and +6.0 s and back at +6.1 s.
+    func testReinitTrackerRestartsTrendWarmup() {
+        func rssi(_ t: Double) -> Double { -80 + t } // +1 dB/s: ≥ 3 dB over 4 s once 4 s of history exist
+        var tracker = FindWarmth.Tracker()
+        var t = 0.0
+        while t <= 10 { tracker.step(now: t, distanceM: 15, rssi: rssi(t)); t += 0.5 }
+        XCTAssertEqual(tracker.last?.trend, .closer, "session 1 shows the arrow after its warm-up")
+        XCTAssertEqual(tracker.startedAt, 0)
+
+        tracker = FindWarmth.Tracker() // Find closed and reopened
+        for t in stride(from: 10.5, through: 16.0, by: 0.5) {
+            XCTAssertNil(tracker.step(now: t, distanceM: 15, rssi: rssi(t)).trend, "t=\(t)")
+        }
+        XCTAssertEqual(tracker.startedAt, 10.5)
+        XCTAssertNil(tracker.step(now: 16.4, distanceM: 15, rssi: rssi(16.4)).trend, "+5.9 s")
+        XCTAssertNil(tracker.step(now: 16.5, distanceM: 15, rssi: rssi(16.5)).trend, "+6.0 s (inclusive)")
+        XCTAssertEqual(tracker.step(now: 16.6, distanceM: 15, rssi: rssi(16.6)).trend, .closer, "+6.1 s")
+        XCTAssertEqual(tracker.level, .warm)
     }
 }
