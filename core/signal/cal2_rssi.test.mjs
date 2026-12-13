@@ -70,7 +70,7 @@ test('CAL2_CONSTANTS exposes expected Q/R and UNCALIBRATED txPower values', () =
   assert.equal(CAL2_CONSTANTS.txPowerAndroidDbm, -56.0);
   assert.equal(CAL2_CONSTANTS.txPowerIosDbm, -60.0);
   assert.equal(CAL2_CONSTANTS.timeoutSec, 30.0);
-  assert.equal(CAL2_CONSTANTS.breakpointDistanceM, 2.0);
+  assert.equal(CAL2_CONSTANTS.breakpointDistanceM, 1.0);
 });
 
 test('RADAR-CAL-1: distanceM is strictly monotonic across -65/-65.1 dBm and respects peerPlatform txPower', () => {
