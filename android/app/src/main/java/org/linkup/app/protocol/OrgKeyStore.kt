@@ -5,6 +5,7 @@ import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
 import org.json.JSONArray
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * §7 Organizer Ed25519 key preload table + pure RFC 8032 signature verification.
@@ -71,10 +72,35 @@ sealed class BroadcastVerifyResult {
 }
 
 /**
+ * ANNOUNCE-PENDING-KEYS: told that a key for [keyId] is now usable, whatever installed it.
+ *
+ * A key can reach this table by more than one route — a QR import ([OrgKeyStore.addOrReplace]), a bundled
+ * preload, or (ANNOUNCE-KEY-FETCH) an HTTPS fetch that keeps its candidates in its own table. The listener
+ * does not care which: it exists so that one place ([RelayEngine]) can re-verify announcement frames that were
+ * parked because this phone did not yet have the key ([PendingAnnouncementWaitlist]).
+ *
+ * Must be cheap and must not block. It is called **outside** the store's monitor, so a listener is free to call
+ * back into [OrgKeyStore.get]/[OrgKeyStore.verifyBroadcast].
+ */
+fun interface OrgKeyArrivalListener {
+    fun onOrganizerKeyArrived(keyId: Int)
+}
+
+/**
  * §7.2 Key store holding up to 8 preloaded / QR-imported organizer Ed25519 public keys.
+ *
+ * ANNOUNCE-PENDING-KEYS adds no key source and takes no position on fetched-vs-bundled precedence — that
+ * decision belongs to the fetched-key table and the single-valued [publicKeysById]. What this class adds is the
+ * *arrival signal*: every accepted key fires [notifyKeyArrived], and any table this class does not own is
+ * expected to call [notifyKeyArrived] for the `key_id` values it installs. Re-verification of a held
+ * announcement then runs through [verifyBroadcast], so a fetched key that [verifyBroadcast] can resolve is a
+ * fetched key that un-parks a held frame, with no second verification rule to keep in sync.
  */
 class OrgKeyStore(initialKeys: Collection<OrganizerKey> = emptyList()) {
     private val keys = LinkedHashMap<Int, OrganizerKey>()
+
+    /** ANNOUNCE-PENDING-KEYS: key-arrival observers; copy-on-write because arrival is rare and reads are not. */
+    private val arrivalListeners = CopyOnWriteArrayList<OrgKeyArrivalListener>()
 
     init {
         for (k in initialKeys) {
@@ -82,14 +108,60 @@ class OrgKeyStore(initialKeys: Collection<OrganizerKey> = emptyList()) {
         }
     }
 
-    @Synchronized
+    /**
+     * Installs [key], replacing one at the same `key_id` (§7.2 cap of [BleSpec.MAX_ORG_KEYS] still applies to
+     * new ids). Accepted keys notify every [OrgKeyArrivalListener] — **after** the monitor is released, so a
+     * listener may read the table it was called from and no lock is held across the notification.
+     */
     fun addOrReplace(key: OrganizerKey): Boolean {
-        if (!keys.containsKey(key.keyId) && keys.size >= BleSpec.MAX_ORG_KEYS) {
-            return false
+        val accepted = synchronized(this) {
+            if (!keys.containsKey(key.keyId) && keys.size >= BleSpec.MAX_ORG_KEYS) {
+                false
+            } else {
+                keys[key.keyId] = key
+                true
+            }
         }
-        keys[key.keyId] = key
-        return true
+        if (accepted) {
+            // Outside the monitor on purpose: the listener re-enters the store via verifyBroadcast, and
+            // holding the store monitor while acquiring the engine monitor would invert the receive path's
+            // engine -> store lock order.
+            notifyKeyArrived(key.keyId)
+        }
+        return accepted
     }
+
+    /** Registers [listener] to be told about every key arrival (see [OrgKeyArrivalListener]). */
+    fun addKeyArrivalListener(listener: OrgKeyArrivalListener) {
+        arrivalListeners.add(listener)
+    }
+
+    fun removeKeyArrivalListener(listener: OrgKeyArrivalListener) {
+        arrivalListeners.remove(listener)
+    }
+
+    /**
+     * Tells every observer that a key for [keyId] is now usable.
+     *
+     * [addOrReplace] calls this for its own keys; a second table (today: the HTTPS-fetched candidates on
+     * `feat/android-announce-trust-fetch`) calls it once after installing a batch. Calling it for a `key_id`
+     * this store still cannot resolve is harmless: the held frame simply stays held, because re-verification is
+     * the ordinary [verifyBroadcast] verdict and nothing is trusted on the strength of this signal.
+     */
+    fun notifyKeyArrived(keyId: Int) {
+        if (arrivalListeners.isEmpty()) return
+        for (listener in arrivalListeners) {
+            try {
+                listener.onOrganizerKeyArrived(keyId)
+            } catch (_: RuntimeException) {
+                // A listener is a cache invalidation, never a failure path for installing a key.
+            }
+        }
+    }
+
+    /** The `key_id` values this store can resolve right now (public keys only, never a seed). */
+    @Synchronized
+    fun keyIds(): List<Int> = keys.keys.toList()
 
     @Synchronized
     fun get(keyId: Int): OrganizerKey? = keys[keyId]

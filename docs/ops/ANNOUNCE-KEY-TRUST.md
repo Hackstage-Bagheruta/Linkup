@@ -157,3 +157,35 @@ above, no public seed, and it composes with Path B (the generator wants 2..8).
   the import persisted.
 - Deriving the live desk's `pk`: needs root on the desk host. Nothing in this branch was deployed,
   and CT118/CT120 were not touched.
+
+## 7. When the announcement beats the key (ANNOUNCE-PENDING-KEYS, Android)
+
+A supervisor frame can reach a phone **before** that phone has the key for it — the phone that just walked
+into range of a friend. Until `feat/announce-pending-keys-android` the Android engine answered
+`drop:unknown_key` and the frame was gone: no row, no notification, no error anywhere.
+
+The rule now (mirroring `ios/LinkUp/Protocol/OrganizerFrameKeyWaitlist.swift` and the `pending` outcome of
+`core/announce/ingest.mjs`):
+
+- An **ALERT / STAGE_UPDATE** BCAST whose only defect is a `key_id` this phone cannot resolve is **parked**
+  in `PendingAnnouncementWaitlist` (RAM only). It is not displayed, not notified, not relayed, not inserted
+  into the dedup set, and it cannot spend hop budget.
+- It is **re-verified by the ordinary receive path** — same codec, same key table, same expiry/skew rules,
+  same dedup set — the moment a key for that id exists, whether it arrives by QR/paste import
+  (`OrgKeyStore.addOrReplace`) or by any other table that calls `OrgKeyStore.notifyKeyArrived`.
+- Bounded twice: at most `PendingAnnouncementWaitlist.DEFAULT_CAP` (32) frames, oldest wait evicted first,
+  and no frame waits longer than `DEFAULT_MAX_AGE_SEC` (300 s, the shared clock-skew window) or past its own
+  `expires_at`. A stale wait is **refused, never resurrected**.
+- One wait per `msg_id`: the same announcement fetched over HTTP and relayed over BLE is one parked frame and
+  one display.
+- Bounded rejection of everything else: `key_id 0` (self-signed marker, §7.1), HEATMAP (its own 60 s
+  applicability window and its own HTTP pull) and any bad signature / wrong `src_id` stay **final drops**.
+
+The engine's return value for a parked frame is deliberately still `drop:unknown_key`: that is the canonical
+verdict in the shared `fixtures/ble-v1.json` vector `unknown_key`, and iOS keeps the same verdict with its
+waitlist one layer above. Parking is observable through `RelayEngine.pendingAnnouncementCount()`,
+`pendingAnnouncementFrames()`, `reverifyPendingAnnouncements()` and the diagnostic
+`RelayEventListener.onAnnouncementHeld`. No wire change, no new opcode, no change to key precedence.
+
+Not covered by unit tests: the actual handset behaviour on the festival floor. See §6 — the device run is
+still the gap.

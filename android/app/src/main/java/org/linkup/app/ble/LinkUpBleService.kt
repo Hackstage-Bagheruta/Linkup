@@ -818,6 +818,15 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                     logV1.bcastVerify(frame, ok, keyId, currentRxPeerId, reason?.wireName)
                 }
 
+                override fun onAnnouncementHeld(frame: LinkUpFrame, keyId: Int, pendingCount: Int) {
+                    // ANNOUNCE-PENDING-KEYS: not delivered and not displayed. The announcement stays invisible
+                    // until a key for key_id exists, and is re-verified through this same receive path at that
+                    // point. Nothing is added to deliveredBroadcasts and no notification is raised here.
+                    appendLog(
+                        "RX HELD msg=${frame.msgId.shortHex()} key_id=$keyId ($pendingCount waiting for a key)"
+                    )
+                }
+
                 override fun onBroadcastDelivered(frame: LinkUpFrame, key: OrganizerKey, stageUpdate: StageUpdate?) {
                     if (frame.bcastKind == BcastKind.HEATMAP) {
                         // PARITY-FIX-1 D4 / HEAT.md §5.5: apply only a snapshot that is not from the
