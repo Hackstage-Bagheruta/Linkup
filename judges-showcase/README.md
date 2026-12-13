@@ -46,6 +46,18 @@ Requires Playwright with its bundled Chromium (`python3 -m pip install --user pl
 in [`../organizer-web/fixtures/seed.json`](../organizer-web/fixtures/seed.json), verified by
 `node organizer-web/generate_seed.mjs --check`.
 
+`generate.py --check` compares files, not sentences. What a judge *reads* is asserted separately, at
+phone, laptop and projector sizes:
+
+```sh
+python3 tools/showcase/check_judges_page.py                           # assert the page's claims
+python3 tools/showcase/check_judges_page.py --shots /tmp/shots        # and write the screenshots
+```
+
+It fails if a label family stops appearing, if the crowd heatmap loses its `NOT LIVE` marking, its
+four-step legend or its map credit, if the page fetches anything that is not on loopback, if it
+overflows sideways on a phone, or if the official festival poster's branding comes back.
+
 ## Assets and credit
 
 * `assets/venue-map.svg` — our own map, generated from `fixtures/map/nibiru.geojson` (the MAP-v1 data the
