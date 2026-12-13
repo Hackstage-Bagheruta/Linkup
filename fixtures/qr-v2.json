@@ -1,0 +1,528 @@
+{
+  "spec": "docs/SPEC.md §8.1 — linkup://pair?v=2 (v=2 only since AUDIT-3, 2026-12-13; X25519 pk + Ed25519 ik + 16-byte token t)",
+  "fixture_version": 2,
+  "note": [
+    "Golden vectors for the v=2 pairing QR. One accepted vector with REAL key bytes, and",
+    "one vector per NAMED refusal rule. Expectations are hand-declared, never produced by the",
+    "code under test: the hex<->base64url<->percent conversions below were computed with the",
+    "Python standard library and are re-derived independently by fixtures/test_qr_vectors.py.",
+    "Consumed by android/app/src/test/java/org/linkup/app/protocol/QrFixturesReplayTest.kt",
+    "(executed: real QrPayloadCodec) and ios/LinkUpTests/QrFixturesReplayTests.swift",
+    "(real IdentityCodec.decodeURI in the ios CI job).",
+    "`verdicts` is the pin: `accept` means the codec must return a payload, `refuse` means it",
+    "must return an error. `reason` is a platform-neutral token; `android_message` is the exact",
+    "current QrParseResult.Error string and `ios_error` the current QRPayloadError case, both",
+    "informational-but-asserted — changing a message or a case means changing this file in the",
+    "same commit, which is the point of the file.",
+    "Rows whose verdict legitimately DIFFERS between the platforms are not refusals: they live",
+    "under `divergences`, carry per-platform expectations, and name the audit finding that owns",
+    "them (F-06, F-07, F-08, F-09, N-01, N-02 in docs/ops/QR-PAIRING-AUDIT-IOS.md / -ANDROID.md).",
+    "Nothing in this file is a claim about a camera, a phone, or the BLE FRIEND_REQ/ACK/CONFIRM",
+    "handshake — it is a codec contract only. The app layer that sits on top of it (own-QR and",
+    "keyless-v1 refusal) is pinned by QrScanPolicyTest on Android and AppState on iOS, not here."
+  ],
+  "provenance": {
+    "x25519_pk_a_hex": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+    "x25519_pk_a_source": "RFC 7748 §6.1 Alice public key (real X25519 public key, not filler)",
+    "x25519_pk_b_hex": "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f",
+    "x25519_pk_b_source": "RFC 7748 §6.1 Bob public key",
+    "ed25519_ik_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+    "ed25519_ik_source": "RFC 8032 §7.1 TEST 1 public key (already the organizer key in fixtures/ble-v1.json)",
+    "token_a_hex": "ed57c199519e07319060ff311029ad7d",
+    "token_a_source": "SHA-256(\"linkup-qr-fixtures-v2 token A\")[0..16] — deterministic, non-secret test token",
+    "token_b_hex": "496c900c07b8ceb26256e896409f52bc",
+    "token_b_source": "SHA-256(\"linkup-qr-fixtures-v2 token B\")[0..16]",
+    "token_note": "SPEC §7.4 says the real t is a fresh CSPRNG 16-byte single-use token; fixtures must be reproducible, so these are derived from fixed strings. Only the LENGTH and encoding are contract."
+  },
+  "identity": {
+    "A": "a1a1a1a1a1a1a1a1",
+    "B": "b2b2b2b2b2b2b2b2"
+  },
+  "encoding_bases": {
+    "x25519_pk_a_b64url": "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo",
+    "x25519_pk_b_b64url": "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08",
+    "ed25519_ik_b64url": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+    "token_a_b64url": "7VfBmVGeBzGQYP8xECmtfQ",
+    "token_b_b64url": "SWyQDAe4zrJiVuiWQJ9SvA",
+    "widths": {
+      "id_chars": 16,
+      "pk_chars": 43,
+      "ik_chars": 43,
+      "token_chars": 22
+    }
+  },
+  "accepted": [
+    {
+      "id": "qr-v2-01-accepted-real-keys",
+      "why": "Canonical v=2 friend QR with real X25519 (RFC 7748 Alice) + Ed25519 (RFC 8032 #1) public keys and a 16-byte token; name carries a space (%20) and a multi-byte scalar (Ș = %C8%98).",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "expected": {
+        "ok": true,
+        "kind": "pairV2",
+        "user_id_hex": "a1a1a1a1a1a1a1a1",
+        "display_name": "Ana Ștefan",
+        "display_name_utf8_bytes": 11,
+        "x25519_public_hex": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+        "ed25519_public_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "token_hex": "ed57c199519e07319060ff311029ad7d"
+      },
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v2-02-accepted-astral-name-at-32-bytes",
+      "why": "Second real-key pair (RFC 7748 Bob) with a display name that is exactly the 32-byte limit in 8 astral scalars. Percent-encoded input, so the Android rfc3986Decode UTF-16 re-encode defect (F-07) does not apply — both platforms must yield the same 8 code points.",
+      "uri": "linkup://pair?v=2&id=b2b2b2b2b2b2b2b2&n=%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5&pk=3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=SWyQDAe4zrJiVuiWQJ9SvA",
+      "expected": {
+        "ok": true,
+        "kind": "pairV2",
+        "user_id_hex": "b2b2b2b2b2b2b2b2",
+        "display_name": "🎵🎵🎵🎵🎵🎵🎵🎵",
+        "display_name_utf8_bytes": 32,
+        "x25519_public_hex": "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f",
+        "ed25519_public_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "token_hex": "496c900c07b8ceb26256e896409f52bc"
+      },
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    }
+  ],
+  "refusals": [
+    {
+      "id": "qr-v2-30-missing-version",
+      "reason": "missing_version",
+      "uri": "linkup://pair?id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Missing version parameter 'v'",
+      "ios_error": "missingParameter(\"v\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-31-unknown-version-3",
+      "reason": "unsupported_version",
+      "uri": "linkup://pair?v=3&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Unsupported QR version: v=3",
+      "ios_error": "unsupportedVersion(\"3\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-32-version-leading-zero",
+      "reason": "unsupported_version",
+      "uri": "linkup://pair?v=02&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Unsupported QR version: v=02",
+      "ios_error": "unsupportedVersion(\"02\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-33-unknown-host",
+      "reason": "unknown_host",
+      "uri": "linkup://friend?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Unknown linkup host: friend",
+      "ios_error": "unsupportedHost(\"friend\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-34-host-trailing-slash",
+      "reason": "unknown_host",
+      "uri": "linkup://pair/?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Unknown linkup host: pair/",
+      "ios_error": "unsupportedHost(\"pair/\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-35-empty-query",
+      "reason": "missing_query",
+      "uri": "linkup://pair?",
+      "android_message": "Missing query parameters",
+      "ios_error": "invalidURI",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-36-trailing-ampersand",
+      "reason": "malformed_query",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ&",
+      "android_message": "Malformed query parameters",
+      "ios_error": "invalidURI",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-37-parameter-without-equals",
+      "reason": "malformed_query",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ&flag",
+      "android_message": "Malformed query parameters",
+      "ios_error": "invalidURI",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-38-missing-id",
+      "reason": "missing_id",
+      "uri": "linkup://pair?v=2&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Missing 'id'",
+      "ios_error": "missingParameter(\"id\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-39-uppercase-id",
+      "reason": "invalid_id",
+      "uri": "linkup://pair?v=2&id=A1A1A1A1A1A1A1A1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Invalid 'id' (expected 16 lowercase hex chars)",
+      "ios_error": "invalidParameter(\"id\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-40-short-id",
+      "reason": "invalid_id",
+      "uri": "linkup://pair?v=2&id=a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Invalid 'id' (expected 16 lowercase hex chars)",
+      "ios_error": "invalidParameter(\"id\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-41-non-hex-id",
+      "reason": "invalid_id",
+      "uri": "linkup://pair?v=2&id=zzzzzzzzzzzzzzzz&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Invalid 'id' (expected 16 lowercase hex chars)",
+      "ios_error": "invalidParameter(\"id\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-42-reserved-zero-id",
+      "reason": "reserved_id",
+      "uri": "linkup://pair?v=2&id=0000000000000000&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Reserved user_id rejected",
+      "ios_error": "invalidParameter(\"id\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-43-reserved-broadcast-id",
+      "reason": "reserved_id",
+      "uri": "linkup://pair?v=2&id=ffffffffffffffff&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Reserved user_id rejected",
+      "ios_error": "invalidParameter(\"id\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-44-missing-name",
+      "reason": "missing_name",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Missing 'n'",
+      "ios_error": "missingParameter(\"n\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-45-raw-space-in-name",
+      "reason": "name_raw_plus_or_whitespace",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana Ștefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Raw '+' or whitespace not allowed in 'n'; use RFC 3986 %20/%2B",
+      "ios_error": "invalidParameter(\"n\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-46-raw-plus-in-name",
+      "reason": "name_raw_plus_or_whitespace",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana+Stefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Raw '+' or whitespace not allowed in 'n'; use RFC 3986 %20/%2B",
+      "ios_error": "invalidParameter(\"n\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-47-bad-percent-escape",
+      "reason": "name_bad_percent_escape",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%2&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Invalid percent-encoding in 'n'",
+      "ios_error": "invalidParameter(\"n\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-48-invalid-utf8",
+      "reason": "name_invalid_utf8",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=%C0%AF&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Invalid percent-encoding in 'n'",
+      "ios_error": "invalidParameter(\"n\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-49-name-33-bytes",
+      "reason": "name_too_long",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Display name UTF-8 length must be 1..32 bytes",
+      "ios_error": "invalidParameter(\"n\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-50-missing-pk",
+      "reason": "missing_pk",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Missing 'pk' in v=2 pairing QR",
+      "ios_error": "missingParameter(\"pk\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-51-pk-42-chars",
+      "reason": "invalid_pk",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTm&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Invalid 'pk' (expected 43-char unpadded base64url 32B X25519 key)",
+      "ios_error": "invalidParameter(\"pk\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-52-pk-padded",
+      "reason": "invalid_pk",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo=&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Invalid 'pk' (expected 43-char unpadded base64url 32B X25519 key)",
+      "ios_error": "invalidParameter(\"pk\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-53-pk-noncanonical-pad-bits",
+      "reason": "invalid_pk",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmp&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Invalid 'pk' (expected 43-char unpadded base64url 32B X25519 key)",
+      "ios_error": "invalidParameter(\"pk\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-54-pk-standard-base64-charset",
+      "reason": "invalid_pk",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73+g2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Invalid 'pk' (expected 43-char unpadded base64url 32B X25519 key)",
+      "ios_error": "invalidParameter(\"pk\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-55-missing-ik",
+      "reason": "missing_ik",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Missing 'ik' in v=2 pairing QR",
+      "ios_error": "missingParameter(\"ik\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-56-ik-42-chars",
+      "reason": "invalid_ik",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHUR&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android_message": "Invalid 'ik' (expected 43-char unpadded base64url 32B Ed25519 key)",
+      "ios_error": "invalidParameter(\"ik\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-57-missing-token",
+      "reason": "missing_token",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "android_message": "Missing 't' in v=2 pairing QR",
+      "ios_error": "missingParameter(\"t\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-58-token-21-chars",
+      "reason": "invalid_token",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtf",
+      "android_message": "Invalid 't' (expected 22-char unpadded base64url 16B QR token)",
+      "ios_error": "invalidParameter(\"t\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v2-59-token-noncanonical-pad-bits",
+      "reason": "invalid_token",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfR",
+      "android_message": "Invalid 't' (expected 22-char unpadded base64url 16B QR token)",
+      "ios_error": "invalidParameter(\"t\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    }
+  ],
+  "divergences": [
+    {
+      "id": "qr-v2-div-01-encoded-blank-name",
+      "finding": "F-06 (QR-PAIRING-AUDIT-IOS §8.2) — blank-name rule missing on iOS",
+      "why": "Android isBlank() refuses a name that decodes to spaces; iOS only checks !isEmpty. PINNED AS-IS: do not 'fix' this row without changing both codecs in the same commit.",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=%20&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android": {
+        "verdict": "refuse",
+        "message": "Display name 'n' must not be empty"
+      },
+      "ios": {
+        "verdict": "accept",
+        "display_name": " "
+      }
+    },
+    {
+      "id": "qr-v2-div-02-raw-tab-in-name",
+      "finding": "N-01 (QR-PAIRING-AUDIT-IOS §8.3) — Android refuses any raw whitespace, iOS only U+0020",
+      "why": "A raw TAB reaches the decoders unescaped. Android's isWhitespace() refuses it; iOS's !contains(\" \") lets it through. PINNED AS-IS.",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Alex\tBob&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android": {
+        "verdict": "refuse",
+        "message": "Raw '+' or whitespace not allowed in 'n'; use RFC 3986 %20/%2B"
+      },
+      "ios": {
+        "verdict": "accept",
+        "display_name": "Alex\tBob"
+      }
+    },
+    {
+      "id": "qr-v2-div-03-raw-newline-in-name",
+      "finding": "N-01 — same rule, second whitespace class",
+      "why": "PINNED AS-IS. A friend row can therefore contain a newline on iOS.",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Alex\nBob&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android": {
+        "verdict": "refuse",
+        "message": "Raw '+' or whitespace not allowed in 'n'; use RFC 3986 %20/%2B"
+      },
+      "ios": {
+        "verdict": "accept",
+        "display_name": "Alex\nBob"
+      }
+    },
+    {
+      "id": "qr-v2-div-04-raw-astral-in-name",
+      "finding": "F-07 (QR-PAIRING-AUDIT-IOS §8.2) — per-code-unit re-encode in QrPayloadCodec.rfc3986Decode",
+      "why": "BOTH ACCEPT, and the names differ: Android walks UTF-16 units and each surrogate becomes '?'; iOS walks scalars. This is silent corruption, not a refusal. Note the row deliberately carries NO raw space: a raw U+0020 would be refused by both platforms first (qr-v2-45), and the astral defect would never be reached. PINNED AS-IS.",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=🎵Rave&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "android": {
+        "verdict": "accept",
+        "display_name": "??Rave"
+      },
+      "ios": {
+        "verdict": "accept",
+        "display_name": "🎵Rave"
+      }
+    }
+  ],
+  "encode": [
+    {
+      "id": "qr-v2-enc-01-canonical",
+      "why": "encodeFriendPairV2 must reproduce the accepted vector byte for byte, so encode and decode cannot drift apart.",
+      "user_id_hex": "a1a1a1a1a1a1a1a1",
+      "display_name": "Ana Ștefan",
+      "x25519_public_hex": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "ed25519_public_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "qr_token_hex": "ed57c199519e07319060ff311029ad7d",
+      "expected_uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v2-enc-02-truncated-at-code-point",
+      "why": "A 40-byte name truncates to 8 astral scalars = 32 bytes on both platforms, on a code-point boundary (never half an emoji).",
+      "user_id_hex": "b2b2b2b2b2b2b2b2",
+      "display_name": "🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵",
+      "x25519_public_hex": "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f",
+      "ed25519_public_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "qr_token_hex": "496c900c07b8ceb26256e896409f52bc",
+      "expected_uri": "linkup://pair?v=2&id=b2b2b2b2b2b2b2b2&n=%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5&pk=3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=SWyQDAe4zrJiVuiWQJ9SvA",
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    }
+  ],
+  "encode_divergences": [
+    {
+      "id": "qr-v2-enc-div-01-trailing-space",
+      "finding": "F-09 (QR-PAIRING-AUDIT-IOS §8.2) — encodeFriendPairV2 trims, encodeURI does not",
+      "why": "PINNED AS-IS. Same human name, two different QR texts. Android .trim()s before truncating; iOS truncates only.",
+      "user_id_hex": "a1a1a1a1a1a1a1a1",
+      "display_name": "Alex ",
+      "x25519_public_hex": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+      "ed25519_public_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "qr_token_hex": "ed57c199519e07319060ff311029ad7d",
+      "android_expected_uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Alex&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "ios_expected_uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Alex%20&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ"
+    }
+  ]
+}
