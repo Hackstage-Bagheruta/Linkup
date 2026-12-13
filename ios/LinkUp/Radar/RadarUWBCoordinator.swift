@@ -161,6 +161,9 @@ final class RadarUWBCoordinator {
     /// True once a compass heading has actually arrived. Until it has, the direction of travel is unknown, and
     /// feeding a default of 0 deg would be "you are walking due north" invented from nothing.
     private var hasHeading = false
+    /// FIND-VELOCITY: the walker's fused own velocity (OwnVelocityEstimator: GPS Doppler / PDR / stationary),
+    /// east/north m/s. Preferred over the pedometer-only source when set; nil answer = no estimate right now.
+    var ownVelocityProvider: (() -> (east: Double, north: Double)?)?
 
     /// Active fresh `.uwb` sources keyed by friend `userId` (empty whenever no fresh NI fix exists).
     private(set) var uwbSources: [Data: RadarDirectionSource] = [:]
@@ -434,16 +437,20 @@ final class RadarUWBCoordinator {
         guard case let .uwb(bearing, distance) = native else { return native }
         // A finite bearing is the platform's own measurement: it wins, and no work is done.
         if bearing.isFinite { return native }
-        guard let rangeRate, let pedometer, hasHeading, headingDegrees.isFinite else { return native }
-
-        let speed = pedometer.speedMps
-        let headingRad = headingDegrees * Double.pi / 180
+        guard let rangeRate else { return native }
         // x is EAST and y is NORTH — the convention core/ranging/velocity_bearing.mjs and the Swift port share.
-        guard speed.isFinite, speed >= 0 else { return native }
-        rangeRate.note(
-            rangeMeters: Double(distance),
-            velocity: (x: speed * sin(headingRad), y: speed * cos(headingRad))
-        )
+        let velocity: (x: Double, y: Double)
+        if let provider = ownVelocityProvider {
+            guard let v = provider(), v.east.isFinite, v.north.isFinite else { return native }
+            velocity = (x: v.east, y: v.north)
+        } else {
+            guard let pedometer, hasHeading, headingDegrees.isFinite else { return native }
+            let speed = pedometer.speedMps
+            let headingRad = headingDegrees * Double.pi / 180
+            guard speed.isFinite, speed >= 0 else { return native }
+            velocity = (x: speed * sin(headingRad), y: speed * cos(headingRad))
+        }
+        rangeRate.note(rangeMeters: Double(distance), velocity: velocity)
         guard let recovered = rangeRate.bearing() else { return native }
         return .uwb(bearingDegrees: recovered.bearingDeg, distanceMeters: distance)
     }

@@ -908,7 +908,7 @@ final class AppState: ObservableObject {
         if let exchange = uwbRangeExchange {
             // A peer's RANGE request can arrive before this phone's own session minted a token; announcing it is
             // what lets the exchange answer with a token that belongs to the session that is really running.
-            uwbCoordinator.setLocalTokenHandler { friendID, token in
+            uwbCoordinator?.setLocalTokenHandler { friendID, token in
                 exchange.announce(localToken: token, for: friendID)
             }
         }
@@ -1682,6 +1682,11 @@ final class AppState: ObservableObject {
 
         uwbCoordinator.onChange = { [weak self] in
             self?.syncUWBToRadarSources()
+        }
+        // FIND-VELOCITY: the range-rate solver uses this phone's fused own velocity (GPS / PDR / stationary).
+        uwbCoordinator.ownVelocityProvider = { [weak self] in
+            guard let v = self?.ownVelocity else { return nil }
+            return v.isStationary ? (east: 0, north: 0) : (east: v.eastMps, north: v.northMps)
         }
 
         NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
@@ -4170,6 +4175,23 @@ extension AppState {
     // MARK: Find mode
 
     /// Opens Find for a paired friend: REQ every 2 s, best-for-navigation GPS, NI (UWB) for this friend only.
+    /// FIND-CURVE: no arrow after this long with a live UWB range → ask the walker to change direction.
+    static let findCurvePromptAfterSec: TimeInterval = 8
+
+    /// FIND-CURVE (velocity heuristic, human lead 2026-12-13): the range-rate bearing locks at a TURN, not on a
+    /// straight approach (sim: 2.24 m median travel, 90° corner 99-100%, 45° not enough). When Find has had a UWB
+    /// range for `findCurvePromptAfterSec` and still no usable bearing, tell the walker what motion fixes it.
+    func findCurvePrompt(now: Date = Date()) -> String? {
+        guard let id = findFriendId, let started = findStartedAt,
+              now.timeIntervalSince(started) >= Self.findCurvePromptAfterSec,
+              uwbCoordinator.activeFriendID == id,
+              let outcome = uwbCoordinator.rangeRateOutcome, !outcome.isUsable else { return nil }
+        if let v = ownVelocity, v.isStationary {
+            return "Walk a few steps, then turn a corner (about 90°) and stop — the arrow appears after about 2 m."
+        }
+        return "Turn a corner (about 90° left or right) and stop — the arrow appears at the turn."
+    }
+
     func startFind(_ friendId: Data) {
         guard isPaired(friendId) else { return }
         if findFriendId != nil { stopFind() }

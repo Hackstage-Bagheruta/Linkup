@@ -42,7 +42,6 @@ targets:
         # velocity vector the range-rate solver needs. Without this key startUpdates terminates the app.
         NSMotionUsageDescription: LinkUp uses motion and step activity to know how you are walking, so a nearby friend's precise distance can be turned into a direction while you walk toward them.
         NSLocationWhenInUseUsageDescription: LinkUp uses compass heading and location to orient the friend radar and show your position on the offline festival map.
-        NSMotionUsageDescription: LinkUp uses your steps and heading while Find is open to work out which way your friend is.
         UILaunchScreen: {}
         # NET-LOC (docs/spec/RADAR-3.md §NET) and the crowd heatmap (docs/spec/HEAT.md §3/§6) both use this
         # key. Expanded from LINKUP_CLOUD_BASE_URL (settings.base, so Debug and Release get the same host) —

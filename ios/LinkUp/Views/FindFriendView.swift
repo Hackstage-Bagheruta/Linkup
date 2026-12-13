@@ -147,6 +147,14 @@ struct FindFriendView: View {
             } else {
                 noPinSection(name: name, friend: friend, pairedFriend: pairedFriend, now: now)
             }
+            if pinFind == nil, let curve = appState.findCurvePrompt(now: now) {
+                Label(curve, systemImage: "arrow.turn.up.right")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(LUColor.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+                    .accessibilityIdentifier("find.curvePrompt")
+            }
             Spacer()
             if let pinFind, pinFind.nav.bleCloseRange, let friend {
                 // Close-range Bluetooth handoff (<= 15 m): show BLE turn helper + live BLE telemetry ONLY when close.
