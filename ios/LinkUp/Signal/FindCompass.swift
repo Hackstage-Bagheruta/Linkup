@@ -1,0 +1,145 @@
+import Foundation
+
+/// FIND-COMPASS (877f0fd0 spec, a72003be iOS): the Find screen for ONE friend. Port of `core/radar/compass.mjs`
+/// `findCompassState`, replayed 1:1 by `FindCompassVectorTests` against `core/radar/traces/compass_vectors.json`.
+///
+/// The rule: **the arrow is shown only when the bearing is known** (F2 `plot.bearingKnown` + a usable heading at
+/// the moment of drawing). Otherwise `lookAround` (the UI pairs it with FIND-WARMTH) or `noData`. Never an
+/// invented arrow. Hysteresis: enter after 2 good ticks, leave after 5 s without one; what is held is the ABSOLUTE
+/// bearing re-projected onto the CURRENT heading (REQ-4). See docs/spec/FIND-COMPASS.md.
+public enum FindCompass {
+    /// Consecutive ticks with a usable bearing before the arrow appears.
+    public static let arrowEnterTicks = 2
+    /// Seconds without a usable bearing before the arrow is replaced by "Look around" (held in between).
+    public static let arrowExitSec: Double = 5
+    /// The arrow needs a current heading; unknown accuracy (nil) counts as usable (F2 rule).
+    public static let maxHeadingAccuracyDeg: Double = Radar6.compassMaxAccuracyDeg
+
+    /// Contract spellings (frozen): `arrow` · `look_around` · `no_data`.
+    public enum Mode: String, Equatable, Sendable, CaseIterable {
+        case arrow
+        case lookAround = "look_around"
+        case noData = "no_data"
+    }
+
+    /// RAM-only state, one per selected friend; thread the returned `state` back in as `prev` on the next tick.
+    public struct State: Equatable, Sendable {
+        public var mode: Mode = .noData
+        public var knownStreak: Int = 0
+        public var lastKnownAt: Double?
+        /// ABSOLUTE bearing (degrees from true north) of the last usable-bearing tick — never the drawn angle.
+        public var lastBearingDeg: Double?
+
+        public init(mode: Mode = .noData, knownStreak: Int = 0, lastKnownAt: Double? = nil, lastBearingDeg: Double? = nil) {
+            self.mode = mode
+            self.knownStreak = knownStreak
+            self.lastKnownAt = lastKnownAt
+            self.lastBearingDeg = lastBearingDeg
+        }
+    }
+
+    /// The r6 plot of the selected friend, as the reference sees it: a `point` (`plotR6` / `Radar6.Plot`) or a
+    /// `list` row (`r6ListLabel`, no geometry).
+    public struct PlotInput: Equatable, Sendable {
+        public enum Kind: String, Equatable, Sendable { case point, list }
+        public var kind: Kind
+        public var bearingDeg: Double
+        public var bearingKnown: Bool
+        public var distanceM: Double?
+        public var haloM: Double?
+        public var label: String?
+        public var rssiOverride: Bool
+
+        public init(kind: Kind, bearingDeg: Double = .nan, bearingKnown: Bool = false, distanceM: Double? = nil,
+                    haloM: Double? = nil, label: String? = nil, rssiOverride: Bool = false) {
+            self.kind = kind
+            self.bearingDeg = bearingDeg
+            self.bearingKnown = bearingKnown
+            self.distanceM = distanceM
+            self.haloM = haloM
+            self.label = label
+            self.rssiOverride = rssiOverride
+        }
+
+        /// A point from the r6 plot (GPS / fused / UWB).
+        public init(point p: Radar6.Plot) {
+            self.init(kind: .point, bearingDeg: p.bearingDeg, bearingKnown: p.bearingKnown, distanceM: p.distanceM,
+                      haloM: p.haloM, label: p.label, rssiOverride: p.rssiOverride)
+        }
+
+        /// A Bluetooth-only list row (core `plotR6` list branch): distance = max(0, RSSI distance) or nil.
+        public static func list(rssiDistanceM: Double?) -> PlotInput {
+            let d = rssiDistanceM.flatMap { $0.isFinite ? Swift.max(0, $0) : nil }
+            return PlotInput(kind: .list, distanceM: d, label: Radar6.listLabel(rssiDistanceM: rssiDistanceM))
+        }
+    }
+
+    public struct Output: Equatable, Sendable {
+        public var mode: Mode
+        /// Degrees clockwise from straight ahead, [0, 360); non-nil iff `mode == .arrow`.
+        public var arrowDeg: Double?
+        /// The plot's own label verbatim (F3); nil only when there is no plot.
+        public var label: String?
+        /// `plot.haloM` for a point, nil for a list row / no plot.
+        public var precisionM: Double?
+        public var state: State
+    }
+
+    /// F2 compass rule (mirrors `Radar6.compassOk`) plus a finite heading.
+    static func headingUsable(_ headingDeg: Double?, _ headingAccuracyDeg: Double?) -> Bool {
+        guard let h = headingDeg, h.isFinite else { return false }
+        guard let a = headingAccuracyDeg else { return true }
+        return a.isFinite && a >= 0 && a <= maxHeadingAccuracyDeg
+    }
+
+    /// One Find tick for the selected friend (call once per radar tick, not per redraw).
+    public static func step(plot: PlotInput?, headingDeg: Double?, headingAccuracyDeg: Double?,
+                            prev: State = State(), now: Double = 0) -> Output {
+        let t = now.isFinite ? now : 0
+
+        // Nothing to point at: no plot, or a list row whose distance is unknown. Never latched.
+        guard let plot, !(plot.kind == .list && plot.distanceM == nil) else {
+            return Output(mode: .noData, arrowDeg: nil, label: plot?.label, precisionM: nil,
+                          state: State(mode: .noData, knownStreak: 0, lastKnownAt: nil, lastBearingDeg: nil))
+        }
+
+        let isPoint = plot.kind == .point
+        let headingOk = headingUsable(headingDeg, headingAccuracyDeg)
+        let bearingKnown = isPoint && plot.bearingKnown && headingOk
+        let label = plot.label
+        let precisionM: Double? = isPoint ? plot.haloM.flatMap { $0.isFinite ? $0 : nil } : nil
+
+        if bearingKnown, let heading = headingDeg {
+            let knownStreak = prev.knownStreak + 1
+            let arrowDeg = RadarDirectionMath.normalizeDegrees(plot.bearingDeg - heading)
+            let showArrow = prev.mode == .arrow || knownStreak >= arrowEnterTicks
+            let mode: Mode = showArrow ? .arrow : .lookAround
+            return Output(mode: mode, arrowDeg: showArrow ? arrowDeg : nil, label: label, precisionM: precisionM,
+                          state: State(mode: mode, knownStreak: knownStreak, lastKnownAt: t,
+                                       lastBearingDeg: plot.bearingDeg))
+        }
+
+        // Bearing lost: hold only a POINT with a usable compass and an uncontradicted GPS (REQ-1..3).
+        let canHold = isPoint && headingOk && !plot.rssiOverride
+        let lastKnownAt = prev.lastBearingDeg != nil ? prev.lastKnownAt : nil
+        if canHold, prev.mode == .arrow, let at = lastKnownAt, t - at <= arrowExitSec,
+           let held = prev.lastBearingDeg, let heading = headingDeg {
+            // REQ-4: held ABSOLUTE bearing seen from the CURRENT heading.
+            return Output(mode: .arrow, arrowDeg: RadarDirectionMath.normalizeDegrees(held - heading), label: label,
+                          precisionM: precisionM,
+                          state: State(mode: .arrow, knownStreak: 0, lastKnownAt: prev.lastKnownAt, lastBearingDeg: held))
+        }
+        return Output(mode: .lookAround, arrowDeg: nil, label: label, precisionM: precisionM,
+                      state: State(mode: .lookAround, knownStreak: 0, lastKnownAt: nil, lastBearingDeg: nil))
+    }
+
+    /// Screen angle between ticks: the tick decides the MODE (hysteresis runs on radar ticks), the needle follows
+    /// the live heading by re-projecting the absolute bearing the tick held (`state.lastBearingDeg`) — the same
+    /// REQ-4 projection the tick itself uses. Nil unless the tick reported `arrow` and the live heading is usable.
+    public static func liveArrowDeg(_ out: Output, headingDeg: Double?, headingAccuracyDeg: Double?) -> Double? {
+        guard out.mode == .arrow else { return nil }
+        guard let bearing = out.state.lastBearingDeg, let h = headingDeg,
+              headingUsable(headingDeg, headingAccuracyDeg) else { return out.arrowDeg }
+        return RadarDirectionMath.normalizeDegrees(bearing - h)
+    }
+}
