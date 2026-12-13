@@ -18,7 +18,7 @@ never `--stop`:
 |---|---|
 | `:app:testDebugUnitTest` | **816 tests, 0 failures, 1 skipped** |
 | `:app:testReleaseUnitTest` | **820 tests, 0 failures, 1 skipped** |
-| `:app:assembleDebug` | `app-debug.apk`, 59,592,439 bytes |
+| `:app:assembleDebug` | `app-debug.apk`, **59,719,923 bytes**, sha256 `45a877c88a9c7f9efb8f9390fd873a42550627b08345bfe3ccaa9bd35d420175` |
 
 Artifact identity (`aapt2 dump badging`): `org.linkup.app`, `versionCode=1`, `versionName=1.0`,
 `minSdk 26`, `targetSdk 35`.
@@ -39,9 +39,13 @@ overrides; a tree with no `git` gets `unknown` and does not fail).
 The APK is copied outside the repo so it is not a 60 MB blob in `main`'s history:
 
 ```
-~/linkup-dist/linkup-debug-<sha12>.apk      # beside SHA256SUMS.txt
-adb install -r ~/linkup-dist/linkup-debug-<sha12>.apk
+~/linkup-dist/linkup-debug-3ed0474ba06a.apk   # 59,719,923 B
+~/linkup-dist/SHA256SUMS.txt                  # 45a877c88a9c7f9efb8f9390fd873a42550627b08345bfe3ccaa9bd35d420175
+adb install -r ~/linkup-dist/linkup-debug-3ed0474ba06a.apk
 ```
+
+That stamp (`BUILD_GIT_SHA = 3ed0474ba06a`) is the commit whose sources produced this exact APK, i.e.
+the parent of the commit that only adds this page. Rebuild from a later commit and the stamp follows.
 
 `-r` replaces the app and keeps its data (identity, paired friends, imported organizer keys, the
 "announcements online" preference). `adb uninstall org.linkup.app` first only if you want a clean
@@ -140,3 +144,47 @@ resume-triggered refresh.
    install that cannot reach `POST /device/v1/enroll` gets nothing. `/org/v1/keys` needs no token.
 6. **The 60 s cadence is shared with the report feed.** One pull clock for both (as before this
    branch); iOS schedules them independently.
+
+## 5. What was actually verified on a handset
+
+`SM-A366B` (`RZCY2204JKZ`), the only device attached to this host:
+
+```
+$ adb -s RZCY2204JKZ install -r ~/linkup-dist/linkup-debug-3ed0474ba06a.apk
+Performing Streamed Install
+Success
+$ adb -s RZCY2204JKZ shell dumpsys package org.linkup.app | grep -E "versionName|versionCode"
+    versionCode=1 minSdk=26 targetSdk=35
+    versionName=1.0
+$ adb -s RZCY2204JKZ shell dumpsys package org.linkup.app | grep -E "INTERNET|ACCESS_NETWORK_STATE"
+      android.permission.INTERNET: granted=true
+      android.permission.ACCESS_NETWORK_STATE: granted=true
+$ adb -s RZCY2204JKZ shell dumpsys activity services org.linkup.app | grep -E "ServiceRecord|isForeground"
+  * ServiceRecord{6db9b80 u0 org.linkup.app/.ble.LinkUpBleService c:org.linkup.app}
+    isForeground=true foregroundId=1001 types=0x00000010 ...
+$ adb -s RZCY2204JKZ shell run-as org.linkup.app cat shared_prefs/linkup_uplink.xml
+cat: shared_prefs/linkup_uplink.xml: No such file or directory
+$ adb -s RZCY2204JKZ logcat -d -s LinkUpBle
+I LinkUpBle: DEVICE-API ready: 0 frame(s) queued
+I LinkUpBle: Service initialized: user_id=b01d2ff0621614dd (teodor)
+I LinkUpBle: BLE transport start: srv=true cli=true running=true
+```
+
+Read that honestly:
+
+- the build on the phone is the exact APK above (same install session), the service is up in the
+  foreground, and `INTERNET` / `ACCESS_NETWORK_STATE` are granted — the HTTP path can open a socket;
+- `linkup_uplink.xml` does not exist yet, i.e. **no switch has ever been touched**, which is the
+  state `AnnouncementsSyncSettingsTest` asserts means "fetch announcements: yes";
+- **the live feed was not exercised on this handset.** The device is in airplane mode with Wi-Fi off
+  (`settings get global airplane_mode_on` → `1`, `wifi_on` → `0`, `dumpsys connectivity` →
+  `Active default network: none`), which is the right state for a BLE-only field test and not
+  something this lane changed. `scheduleDeviceSync` bails at `isNetworkOnline()` by design, so no
+  `ORG-KEYS` / `DEVICE-API announcements` line appears. Turn networking on and the next resume
+  (`setAppForeground(true)`) forces the first pass immediately.
+- the phone was locked, so the Settings screen could not be screenshotted; the stamp was read from
+  `dumpsys` / `BuildConfig` of that same build instead.
+
+To prove the feed itself end to end you need either an enrolled install on a networked phone, or the
+local server: `/device/v1/announcements` answers `401` without a device token (the client enrolls once
+and retries once), while `GET /org/v1/keys` is unauthenticated.
