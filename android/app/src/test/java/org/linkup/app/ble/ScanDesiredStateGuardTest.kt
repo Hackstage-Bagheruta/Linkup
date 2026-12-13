@@ -44,33 +44,69 @@ class ScanDesiredStateGuardTest {
         var recoveryArms: Int = 0
             private set
 
+        /** Consecutive failure events observed. The cap is a bound on THIS, not on the arms it produces. */
+        var failures: Int = 0
+            private set
+
         /** Mirror of the runtime permission check inside `startScanning`/the runnable. */
         var permissionsGranted: Boolean = true
 
         /** Mirror of the synchronous `startScanning == false` path (adapter off, quota, revoked race). */
         var radioStartFails: Boolean = false
 
-        private var recoveryScheduled: Boolean = false
-        private var recoveryGeneration: Long = 0L
-        private var failureStreak: Int = 0
+        /**
+         * Mirror of the failure mode re-review 8490 found: `startScan()` returns fine and `onScanFailed`
+         * arrives asynchronously milliseconds later, with no advert ever seen. The harness delivers it inline
+         * because "no time passed" is exactly the point.
+         */
+        var failAsynchronously: Boolean = false
+
+        /** Deterministic clock for the ran-for evidence. */
+        var nowMs: Long = 1_000L
+
+        /** Backoff delay of every armed recovery, in order. */
+        val delays: MutableList<Long> = ArrayList()
+
+        var recoveryScheduled: Boolean = false
+            private set
+        var recoveryGeneration: Long = 0L
+            private set
+        var lastStartMs: Long? = null
+            private set
+
+        /** The real production object: the streak rule is exercised, not re-implemented here. */
+        val streak = ScanFailureStreak()
+
+        /** Convenience for the assertions: the production streak. */
+        val failureStreak: Int get() = streak.current
+
         private val pending = ArrayDeque<() -> Unit>()
 
-        fun startScanning(): Unit {
-            // BH2-04: every explicit start is a new desired generation.
+        fun startScanning(): Unit = startScanningInternal(isRecovery = false)
+
+        fun startScanningInternal(isRecovery: Boolean): Unit {
+            // BH2-04: every start is a new desired generation.
             guard.noteStartRequested()
+            // Re-review 8490: only an explicit start clears the streak; either way the evidence must be
+            // re-proven by this scan. Both rules live in ScanFailureStreak, which is what this call drives.
+            streak.noteStartRequested(isRecovery = isRecovery)
             if (!permissionsGranted) return // the permission gate returns before touching the radio
             stopScanningInternal()
             if (radioStartFails) {
-                // BH2-02 sync-failure path: the start "succeeded" from the caller's view but the radio
-                // never scanned; only ADAPTER_OFF-ish causes arm recovery today, and the streak is kept.
+                // BH2-02 sync-failure path: the start "succeeded" from the caller's view but the radio never
+                // scanned; recovery is armed with no evidence either way.
                 isScanning = false
-                scheduleScanRecovery()
+                scheduleScanRecovery(ranForMs = null)
                 return
             }
             isScanning = true
             radioStarts += 1
-            failureStreak = 0
+            lastStartMs = nowMs
+            if (failAsynchronously) onScanFailed()
         }
+
+        /** `ScanCallback.onScanResult`: the only unambiguous proof that the scan works. */
+        fun deliverScanResult(): Unit = streak.noteResult()
 
         fun stopScanning(): Unit {
             // BH2-04: an explicit stop is also a new desired generation.
@@ -87,16 +123,19 @@ class ScanDesiredStateGuardTest {
         /** `ScanCallback.onScanFailed` — note it trusts a callback that may be arbitrarily stale. */
         fun onScanFailed(): Unit {
             isScanning = false
-            scheduleScanRecovery()
+            val ranForMs = lastStartMs?.let { nowMs - it }
+            scheduleScanRecovery(ranForMs = ranForMs)
         }
 
-        private fun scheduleScanRecovery(): Unit {
+        private fun scheduleScanRecovery(ranForMs: Long?): Unit {
             if (recoveryScheduled) return
-            if (!ScanRestartPolicy.shouldKeepRetrying(failureStreak)) return
+            failures += 1
+            val streakNow = streak.noteFailure(ranForMs)
+            if (!streak.shouldKeepRetrying()) return
             recoveryScheduled = true
-            failureStreak += 1
             recoveryGeneration = guard.currentGeneration()
             recoveryArms += 1
+            delays.add(ScanRestartPolicy.failureBackoffMs(streakNow))
             pending.addLast { runRecovery() }
         }
 
@@ -104,7 +143,7 @@ class ScanDesiredStateGuardTest {
         private fun runRecovery(): Unit {
             recoveryScheduled = false
             if (!guard.mayRunRecovery(recoveryGeneration, isScanning, permissionsGranted)) return
-            startScanning()
+            startScanningInternal(isRecovery = true)
         }
 
         /**
@@ -115,7 +154,7 @@ class ScanDesiredStateGuardTest {
             recoveryScheduled = false
             if (isScanning) return
             if (!permissionsGranted) return
-            startScanning()
+            startScanningInternal(isRecovery = false)
         }
 
         fun hasPendingRecovery(): Boolean = pending.isNotEmpty()
@@ -253,12 +292,94 @@ class ScanDesiredStateGuardTest {
         client.runAllPendingRecoveries()
 
         assertEquals(
-            "BH2-04: the streak is capped, the scan stays down instead of a retry storm",
+            "BH2-04: consecutive failures are capped, the scan stays down instead of a retry storm",
             ScanRestartPolicy.MAX_RECOVERY_ATTEMPTS,
-            client.recoveryArms,
+            client.failures,
         )
+        // One fewer arm than failures: with the streak now derived before the cap decision, the deciding
+        // failure is the one that gives up. (Before re-review 8490 this read 6 because the streak was
+        // incremented before the check, i.e. the loop gave up on the SEVENTH failure.)
+        assertEquals(ScanRestartPolicy.MAX_RECOVERY_ATTEMPTS - 1, client.recoveryArms)
         assertEquals("the radio never actually started", 0, client.radioStarts)
         assertFalse(client.hasPendingRecovery())
+    }
+
+    @Test
+    fun repeatedAsynchronousFailuresBackOffAndStopInsteadOfLoopingAtTheBaseDelay() {
+        // Re-review 8490, the defect: `startScan()` returned fine, the streak was reset, and the failure then
+        // arrived asynchronously — so every retry restarted at 5 s and the cap was never reached. The radio in
+        // this harness "starts" successfully and fails immediately, which is that phone.
+        val client = ClientHarness()
+        client.failAsynchronously = true
+        client.startScanning()
+        client.runAllPendingRecoveries()
+
+        assertEquals(
+            "consecutive async failures must reach the cap, not loop forever",
+            ScanRestartPolicy.MAX_RECOVERY_ATTEMPTS,
+            client.failures,
+        )
+        assertEquals(ScanRestartPolicy.MAX_RECOVERY_ATTEMPTS - 1, client.recoveryArms)
+        assertEquals(
+            "the backoff must actually grow",
+            listOf(5_000L, 10_000L, 20_000L, 40_000L, 60_000L),
+            client.delays,
+        )
+        // The pre-fix shape of this exact test: reset-on-start makes every one of those delays 5_000.
+        assertTrue("a single distinct delay is the bug", client.delays.distinct().size > 1)
+        assertFalse("and it must stop, not retry for the service lifetime", client.hasPendingRecovery())
+    }
+
+    @Test
+    fun aResultIsWhatResetsTheStreakBecauseItIsTheOnlyProofTheScanWorks() {
+        val client = ClientHarness()
+        client.startScanning()
+        client.onScanFailed() // streak 1
+        client.runAllPendingRecoveries() // recovery start: no result, streak must grow
+        client.onScanFailed() // streak 2
+        assertEquals(listOf(5_000L, 10_000L), client.delays)
+        client.runAllPendingRecoveries() // the armed recovery runs; still no result, so the streak stands
+
+        // The radio now demonstrably works, then fails again: this failure starts a fresh streak.
+        client.deliverScanResult()
+        client.onScanFailed()
+        assertEquals("evidence resets the backoff to the base delay", 5_000L, client.delays.last())
+        assertEquals(1, client.failureStreak)
+    }
+
+    @Test
+    fun aScanThatRanLongEnoughCountsAsHealthyEvenWithoutAnAdvert() {
+        // A quiet venue is not a broken radio: 30 s of running scan resets the streak too.
+        assertEquals(1, ScanRestartPolicy.nextFailureStreak(5, ScanRestartPolicy.STABLE_SCAN_MS, sawResult = false))
+        assertEquals(6, ScanRestartPolicy.nextFailureStreak(5, ScanRestartPolicy.STABLE_SCAN_MS - 1, sawResult = false))
+        assertEquals(6, ScanRestartPolicy.nextFailureStreak(5, null, sawResult = false))
+
+        val client = ClientHarness()
+        client.startScanning()
+        client.onScanFailed() // streak 1, 5 s
+        client.runAllPendingRecoveries() // recovery start at nowMs
+        client.nowMs += 31_000 // it ran for half a minute: that is evidence
+        client.onScanFailed()
+        assertEquals("a long healthy run resets the backoff", 5_000L, client.delays.last())
+    }
+
+    @Test
+    fun anExplicitStartGivesAFreshChanceButARecoveryStartDoesNot() {
+        // Keeps the escape hatch honest without reopening the loop: after the cap, only a deliberate start
+        // clears the streak; the recovery chain never does.
+        val client = ClientHarness()
+        client.failAsynchronously = true
+        client.startScanning()
+        client.runAllPendingRecoveries()
+        assertEquals(ScanRestartPolicy.MAX_RECOVERY_ATTEMPTS, client.failures)
+        assertEquals(ScanRestartPolicy.MAX_RECOVERY_ATTEMPTS - 1, client.recoveryArms)
+        assertEquals(ScanRestartPolicy.MAX_RECOVERY_ATTEMPTS, client.failureStreak)
+
+        client.failAsynchronously = false
+        client.startScanning() // the user taps Start: fresh chance
+        assertEquals(0, client.failureStreak)
+        client.onScanFailed() // and the first failure is back at the base delay
+        assertEquals("a deliberate start restarts the backoff curve", 5_000L, client.delays.last())
     }
 
     @Test

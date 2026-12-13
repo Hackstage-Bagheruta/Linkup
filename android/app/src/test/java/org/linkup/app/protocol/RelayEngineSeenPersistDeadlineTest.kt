@@ -1,5 +1,8 @@
 package org.linkup.app.protocol
 
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -173,6 +176,68 @@ class RelayEngineSeenPersistDeadlineTest {
         deadline.fireAll()
         assertEquals(3, store.saves.size)
         assertTrue(store.saves.last().containsKey(id(3)))
+    }
+
+    @Test
+    fun aSlowDeadlineWriteCannotLoseANewerSnapshot() {
+        // Re-review 8490, the engine-level half: A (the deferred snapshot) is inside `store.save` while newer
+        // frames arrive and a newer snapshot B is written. Nothing may be lost, and the newest snapshot must be
+        // the one on disk at the end. The stale-generation rejection itself is proved deterministically in
+        // SeenPersistWriteGuardTest (B-first, then A); this test covers the other interleaving, which a real
+        // preemption can produce and which no unit test can order without hooks.
+        var now = 1_797_000_000L
+        val saves = Collections.synchronizedList(ArrayList<Map<Bytes8, Long>>())
+        val deferredSaveStarted = CountDownLatch(1)
+        val releaseDeferredSave = CountDownLatch(1)
+        val store = object : SeenSetPersistence {
+            override fun load(nowSec: Long): Map<Bytes8, Long> = emptyMap()
+            override fun save(entries: Map<Bytes8, Long>) {
+                val copy = LinkedHashMap(entries)
+                // The first save is the immediate one (it happens on this thread); slow down the deferred one.
+                if (saves.isNotEmpty() && deferredSaveStarted.count > 0L) {
+                    deferredSaveStarted.countDown()
+                    releaseDeferredSave.await(5, TimeUnit.SECONDS)
+                }
+                saves.add(copy)
+            }
+        }
+        val deadline = FakeDeadline()
+        val engine = RelayEngine(
+            ownUserId = id(1),
+            orgKeyStore = OrgKeyStore(),
+            clockSec = { now },
+            seenPersistence = store,
+            seenPersistMinIntervalSec = 2L,
+            seenPersistDeadline = deadline,
+        )
+        engine.preseedSeen(listOf(id(1)), expiresAtSec = now + 600L) // immediate write #1
+        assertEquals(1, saves.size)
+        engine.preseedSeen(listOf(id(2)), expiresAtSec = now + 600L) // deferred, arms the deadline
+        assertEquals(1, deadline.scheduled.size)
+
+        val deadlineThread = Thread { deadline.fireNext() }
+        deadlineThread.start()
+        assertTrue("the deferred write must reach the store", deferredSaveStarted.await(5, TimeUnit.SECONDS))
+
+        // While A sits inside the store, a newer frame arrives and arms a newer snapshot.
+        now += 1
+        engine.preseedSeen(listOf(id(3)), expiresAtSec = now + 600L)
+        releaseDeferredSave.countDown()
+        deadlineThread.join(5_000)
+        assertFalse("the deadline thread must finish", deadlineThread.isAlive)
+        deadline.fireAll() // B: the newest snapshot, written after A
+
+        assertEquals(3, saves.size)
+        assertTrue(
+            "the newer snapshot must be on disk, not overwritten by the older one",
+            saves.last().keys.containsAll(listOf(id(1), id(2), id(3))),
+        )
+        for (i in 1 until saves.size) {
+            assertTrue(
+                "snapshot $i must never be smaller than the one before it (a stale write won)",
+                saves[i].keys.containsAll(saves[i - 1].keys),
+            )
+        }
     }
 
     @Test

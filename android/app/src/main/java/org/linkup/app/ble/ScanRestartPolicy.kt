@@ -34,12 +34,41 @@ internal object ScanRestartPolicy {
      * because no start ever succeeds. After [MAX_RECOVERY_ATTEMPTS] consecutive failures the client
      * stops re-arming and leaves the transport down until the next explicit start (user Start, adapter
      * back on, service restart), which is the honest state instead of a silent retry storm.
+     *
+     * This only bites if the streak survives a start that "succeeded": see [nextFailureStreak], because a scan
+     * that fails *asynchronously* is the case this cap is really for.
      */
     const val MAX_RECOVERY_ATTEMPTS: Int = 6
 
     /** True while another recovery attempt is still justified for this consecutive-failure streak. */
     fun shouldKeepRetrying(failureStreak: Int, maxAttempts: Int = MAX_RECOVERY_ATTEMPTS): Boolean =
         failureStreak < maxAttempts.coerceAtLeast(1)
+
+    /**
+     * A scan that survived this long counts as healthy even if it reported no advert yet (a quiet venue, the
+     * friend out of range): the radio demonstrably works.
+     */
+    const val STABLE_SCAN_MS: Long = 30_000L
+
+    /**
+     * BH2-04 (re-review 8490): the streak for the *next* recovery, given what the failed scan actually proved.
+     *
+     * `startScan()` returning without throwing is **not** evidence that scanning works — the failure that
+     * matters (`onScanFailed`) is asynchronous and can arrive milliseconds later. Resetting the streak on the
+     * call alone made the cap unreachable for exactly the phones the cap exists for: start, fail, back off 5 s
+     * at streak 1, start, fail, back off 5 s at streak 1, forever. So only real evidence resets it — a scan
+     * result arriving, or a scan that ran for [STABLE_SCAN_MS].
+     *
+     * @param previousStreak the streak carried in
+     * @param ranForMs how long the failed scan had been running, or `null` when it never started
+     * @param sawResult whether the scan produced at least one result before failing
+     * @return the streak to back off from (1 = this failure starts a fresh streak)
+     */
+    fun nextFailureStreak(previousStreak: Int, ranForMs: Long?, sawResult: Boolean): Int {
+        val healthy = sawResult || (ranForMs != null && ranForMs >= STABLE_SCAN_MS)
+        if (healthy) return 1
+        return previousStreak.coerceAtLeast(0) + 1
+    }
 
     /**
      * True when a *voluntary* restart (urgent pairing delivery) may run now.

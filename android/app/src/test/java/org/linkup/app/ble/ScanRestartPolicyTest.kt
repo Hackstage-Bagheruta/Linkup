@@ -68,6 +68,16 @@ class ScanRestartPolicyTest {
             ScanRestartPolicy.shouldKeepRetrying(ScanRestartPolicy.MAX_RECOVERY_ATTEMPTS),
         )
         assertFalse(ScanRestartPolicy.shouldKeepRetrying(1_000))
+        // Re-review 8490: the streak must survive a start that "succeeded", so the cap is reachable for a scan
+        // that fails asynchronously. Only evidence resets it.
+        assertEquals(1, ScanRestartPolicy.nextFailureStreak(0, ranForMs = 0, sawResult = false))
+        assertEquals(2, ScanRestartPolicy.nextFailureStreak(1, ranForMs = 0, sawResult = false))
+        assertEquals(6, ScanRestartPolicy.nextFailureStreak(5, ranForMs = 0, sawResult = false))
+        assertEquals(1, ScanRestartPolicy.nextFailureStreak(5, ranForMs = 0, sawResult = true))
+        assertEquals(1, ScanRestartPolicy.nextFailureStreak(5, ranForMs = ScanRestartPolicy.STABLE_SCAN_MS, sawResult = false))
+        assertEquals(6, ScanRestartPolicy.nextFailureStreak(5, ranForMs = null, sawResult = false))
+        // Defensive: a nonsense carried-in streak cannot jump the cap.
+        assertEquals(1, ScanRestartPolicy.nextFailureStreak(-5, ranForMs = 0, sawResult = false))
         // Defensive: a nonsense cap must not disable recovery entirely.
         assertTrue(ScanRestartPolicy.shouldKeepRetrying(0, maxAttempts = 0))
     }

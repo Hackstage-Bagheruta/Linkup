@@ -286,8 +286,11 @@ class LinkUpGattClient(
     // wall-clock jump cannot fake a restart interval; `scanFailureStreak` drives the recovery backoff.
     private var lastScanStartMs: Long? = null
     private var scanRecoveryScheduled: Boolean = false
-    @Volatile
-    private var scanFailureStreak: Int = 0
+    // BH2-04 (re-review 8490): the streak and the "this scan proved it works" flag live in one tested object,
+    // because the bug was a one-line wiring mistake here that no harness could see. A successful startScan()
+    // call is NOT evidence — the failure arrives asynchronously — so only a result (or a scan that ran long
+    // enough) resets the streak.
+    private val scanFailures = ScanFailureStreak()
 
     // BUGHUNT-2 (BH2-04 review): generation + desired-state guard, so a late `onScanFailed` from a scan we
     // already stopped cannot resurrect the scan after an explicit stop or service shutdown.
@@ -310,27 +313,34 @@ class LinkUpGattClient(
             )
             return@Runnable
         }
-        // A failed attempt re-enters onScanFailed, which re-arms the (longer) backoff.
-        onLog("BLE scan recovery attempt (streak=$scanFailureStreak)")
-        startScanning()
+        // A failed attempt re-enters onScanFailed, which re-arms the (longer) backoff. Deliberately the
+        // recovery entry point: a recovery start is not an explicit start, so it must not reset the streak.
+        onLog("BLE scan recovery attempt (streak=${scanFailures.current})")
+        startScanningInternal(isRecovery = true)
     }
 
-    /** BH2-04: after `onScanFailed` nothing ever restarted the scan (silent dead relay). */
-    private fun scheduleScanRecovery(errorCode: Int) {
+    /**
+     * BH2-04: after `onScanFailed` nothing ever restarted the scan (silent dead relay).
+     *
+     * Re-review 8490: the streak is derived from what the failed scan proved
+     * ([ScanRestartPolicy.nextFailureStreak]) instead of being incremented blindly, because a start that
+     * "succeeds" and then fails asynchronously must still count towards the cap.
+     */
+    private fun scheduleScanRecovery(errorCode: Int, ranForMs: Long? = null) {
         if (scanRecoveryScheduled) return
-        if (!ScanRestartPolicy.shouldKeepRetrying(scanFailureStreak)) {
+        val streak = scanFailures.noteFailure(ranForMs)
+        if (!scanFailures.shouldKeepRetrying()) {
             onLog(
-                "BLE scan recovery giving up after $scanFailureStreak consecutive failures " +
+                "BLE scan recovery giving up after $streak consecutive failures " +
                     "(errorCode=$errorCode); the next explicit start re-arms it"
             )
             return
         }
         scanRecoveryScheduled = true
-        scanFailureStreak += 1
         // Capture the generation this recovery belongs to: any later start/stop makes it stale.
         scanRecoveryGeneration = scanDesired.currentGeneration()
-        val delayMs = ScanRestartPolicy.failureBackoffMs(scanFailureStreak)
-        onLog("BLE scan recovery in ${delayMs}ms (errorCode=$errorCode, streak=$scanFailureStreak)")
+        val delayMs = ScanRestartPolicy.failureBackoffMs(streak)
+        onLog("BLE scan recovery in ${delayMs}ms (errorCode=$errorCode, streak=$streak)")
         handler.postDelayed(scanRecoveryRunnable, delayMs)
     }
     private val rankedPassRunnable = Runnable {
@@ -362,11 +372,12 @@ class LinkUpGattClient(
 
         override fun onScanFailed(errorCode: Int) {
             isScanning = false
+            val ranForMs = lastScanStartMs?.let { SystemClock.elapsedRealtime() - it }
             onLog("BLE scan FAILED errorCode=$errorCode")
             // BUGHUNT-2 (BH2-04): without this the transport stayed silently dead for the rest of the
             // service lifetime (UI still showed "connected") after any scan failure, including the
             // SCAN_FAILED_SCANNING_TOO_FREQUENTLY that our own restart storm provoked.
-            scheduleScanRecovery(errorCode)
+            scheduleScanRecovery(errorCode, ranForMs = ranForMs)
         }
     }
 
@@ -407,11 +418,22 @@ class LinkUpGattClient(
     @Volatile
     private var isAmbientScanning: Boolean = false
 
+    /**
+     * Explicit start (user Start, service start, adapter returned). Deliberately resets the failure streak: a
+     * deliberate start is a fresh chance, which is the honest escape hatch once the recovery cap is reached.
+     * The internal recovery path does not get that reset — see [startScanningInternal].
+     */
     @SuppressLint("MissingPermission")
-    fun startScanning(): Boolean {
+    fun startScanning(): Boolean = startScanningInternal(isRecovery = false)
+
+    @SuppressLint("MissingPermission")
+    private fun startScanningInternal(isRecovery: Boolean): Boolean {
         // BH2-04: an explicit start is a new desired generation; every recovery runnable armed before this
         // point is stale and must not act (it belongs to a scan the caller has already replaced).
         scanDesired.noteStartRequested()
+        // BH2-04 (re-review 8490): only an explicit start clears the streak; a recovery start must keep it,
+        // otherwise a radio that fails asynchronously retries at the base delay forever (ScanFailureStreak).
+        scanFailures.noteStartRequested(isRecovery = isRecovery)
         val adapter = bluetoothManager.adapter ?: run {
             onLog("BLE scan failed: no BluetoothAdapter")
             return false
@@ -458,14 +480,12 @@ class LinkUpGattClient(
             onLog("BLE scanning start failed ($startFailure)")
             if (startFailure == BleOpGuard.REASON_ADAPTER_OFF) {
                 // The adapter came back later: give the service a chance to recreate the scan.
-                scheduleScanRecovery(SCAN_ERROR_START_FAILED)
+                scheduleScanRecovery(SCAN_ERROR_START_FAILED, ranForMs = null)
             }
             return false
         }
         isScanning = true
         lastScanStartMs = SystemClock.elapsedRealtime()
-        // BH2-04: a scan is live again, so the consecutive-failure streak restarts from zero.
-        scanFailureStreak = 0
         logV1?.scanStart()
         onLog("BLE scanning started (ScanFilter SERVICE_LINKUP + iOS overflow)")
 
@@ -736,6 +756,9 @@ class LinkUpGattClient(
     }
 
     private fun handleScanResult(result: ScanResult) {
+        // BH2-04 (re-review 8490): a result is the only unambiguous proof that this scan works, so it is what
+        // resets the consecutive-failure streak — not the start call that preceded it.
+        scanFailures.noteResult()
         val device = result.device ?: return
         val addr = device.address ?: return
         val rssi = result.rssi

@@ -151,6 +151,10 @@ class RelayEngine(
     private var seenPersistDirty: Boolean = false
     private var lastSeenPersistSec: Long = Long.MIN_VALUE
     private var seenPersistDeadlinePending: Boolean = false
+    // BH2-07 (re-review 8490): snapshot age, assigned under the monitor when the snapshot is taken, and one
+    // ordered writer so a snapshot taken earlier can never land on disk after a newer one.
+    private var seenPersistGeneration: Long = 0L
+    private val seenPersistWrites = SeenPersistWriteGuard()
 
     init {
         require(ownUserId.isValidUserId()) { "Invalid ownUserId: $ownUserId" }
@@ -856,26 +860,43 @@ class RelayEngine(
         deadline.schedule(delayMs) { onSeenPersistDeadline() }
     }
 
-    /** BH2-07: deadline fired — snapshot under the monitor, write outside it. */
+    /**
+     * BH2-07: deadline fired — snapshot under the monitor, write outside it, **ordered by snapshot age**.
+     *
+     * Re-review 8490: releasing the monitor before the write (which is the point of BH2-07) means the write can
+     * no longer be ordered by the monitor. The generation, taken with the snapshot, is what orders it: if a
+     * newer snapshot has already reached the store, this one is stale and is dropped rather than overwriting it.
+     */
     private fun onSeenPersistDeadline() {
         val store = seenPersistence ?: return
         var snapshot: LinkedHashMap<Bytes8, Long>? = null
+        var generation = 0L
         synchronized(this) {
             seenPersistDeadlinePending = false
             if (seenPersistDirty) {
                 snapshot = LinkedHashMap(seenSet)
+                generation = nextSeenPersistGenerationLocked()
                 lastSeenPersistSec = clockSec()
                 seenPersistDirty = false
             }
         }
         val toWrite = snapshot ?: return
-        store.save(toWrite)
+        seenPersistWrites.write(generation) { store.save(toWrite) }
+    }
+
+    private fun nextSeenPersistGenerationLocked(): Long {
+        seenPersistGeneration += 1
+        return seenPersistGeneration
     }
 
     private fun persistSeenLocked(store: SeenSetPersistence, nowSec: Long = clockSec()) {
-        store.save(LinkedHashMap(seenSet))
+        val snapshot = LinkedHashMap(seenSet)
+        val generation = nextSeenPersistGenerationLocked()
         lastSeenPersistSec = nowSec
         seenPersistDirty = false
+        // Same ordered writer as the deferred path: this one runs while the monitor is held (historical
+        // behaviour, left alone), so a deferred snapshot older than this one is rejected rather than winning.
+        seenPersistWrites.write(generation) { store.save(snapshot) }
     }
 
     /**
@@ -886,21 +907,27 @@ class RelayEngine(
      * write happens **outside** it: `FileSeenSetStore.save` is up to 4096 lines through a temp file, and
      * holding the monitor for that is exactly the stall BH2-07 is about.
      *
-     * @return true when a write happened.
+     * Re-review 8490: writing outside the monitor is exactly why the write order is no longer the monitor
+     * order, so the write goes through the shared [SeenPersistWriteGuard] and a snapshot older than one
+     * already on disk is skipped instead of overwriting it.
+     *
+     * @return true when a write happened (false when there was nothing dirty, or when this snapshot turned out
+     *         to be stale because a newer one had already been written).
      */
     fun flushSeenPersistence(): Boolean {
         val store = seenPersistence ?: return false
         var snapshot: LinkedHashMap<Bytes8, Long>? = null
+        var generation = 0L
         synchronized(this) {
             if (seenPersistDirty) {
                 snapshot = LinkedHashMap(seenSet)
+                generation = nextSeenPersistGenerationLocked()
                 lastSeenPersistSec = clockSec()
                 seenPersistDirty = false
             }
         }
         val toWrite = snapshot ?: return false
-        store.save(toWrite)
-        return true
+        return seenPersistWrites.write(generation) { store.save(toWrite) }
     }
 
     private fun pruneOutboundLocked(nowSec: Long) {
