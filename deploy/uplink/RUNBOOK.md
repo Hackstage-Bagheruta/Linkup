@@ -84,8 +84,8 @@ phone ──HTTPS──▶ Cloudflare edge ──HTTPS (Full strict, Origin CA c
 ├── ios/LinkUp/Resources/org_keys.json    # derived public key only (key_id 1..8), never a seed
 ├── server/heatmap/server.mjs             # the service (HEAT + NET-LOC)
 ├── server/heatmap/README.md
-├── site/{index.html,styles.css,app.js,domain.js,mock-service.js}   # desk, served at /
-├── site/organizer-web/{…same files…}                               # deep-link copy of the desk
+├── site/{index.html,styles.css,app.js,domain.js,api.js,poll.js}     # desk, served at /
+├── site/organizer-web/{…same files…,README.md}                      # deep-link copy of the desk
 ├── site/fixtures/map/nibiru.geojson
 └── RUNBOOK.md                            # this file
 /etc/linkup-uplink/uplink.env             # root:root 0600 – seed + organizer token (NEVER in git)
@@ -321,6 +321,9 @@ Also verified here, without root on the workstation:
   in `$HOME/.cache` (no root, no docker) ran the vhost exactly as `install.sh` rewrites it, in front of
   the real Node server — `nginx -t` clean and **24/24** checks green: `/` 200 with
   `/styles.css`, `/app.js`, `/domain.js`, `/mock-service.js`, `/fixtures/map/nibiru.geojson` all 200;
+  *(that run predates ORG-WEB, which replaced `mock-service.js` with `api.js` + `poll.js`; the same
+  24/24 run against the new flat asset set has not been repeated yet — the whitelist and `install.sh`
+  were updated with the desk, so this line is a re-run item, not a claim)*
   `/health`, `/heatmap`, `PUT`/`GET /loc/<32 hex>` proxied (200/200/204/200); `DELETE /health` → 405
   `Allow: GET, OPTIONS`; `GET /crowd` → 405; `DELETE /loc/<32 hex>` → 405; `OPTIONS` → 204 with
   `access-control-allow-methods: GET,POST,PUT,OPTIONS`; `/organizer`, `/nope`,

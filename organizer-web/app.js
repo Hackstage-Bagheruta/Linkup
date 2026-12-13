@@ -1,104 +1,849 @@
-import { CATEGORIES, visibleReports, setReportStatus, prepareAnnouncement, createMockGateway } from "./domain.js";
-import { createLocalReportService } from "./mock-service.js";
+/**
+ * LinkUp organizer desk - browser wiring for /org/v1.
+ *
+ * No framework, no bundler, no CDN. Every value that reaches the DOM goes through `esc` or
+ * textContent. All logic that can be tested lives in domain.js / api.js / poll.js, so this
+ * file is only translation between those modules and the markup.
+ */
 
-const service = createLocalReportService();
-const gateway = createMockGateway();
-let reports = await service.list();
-let selectedId = null;
-let zoom = 1;
-let mapData;
+import {
+  CATEGORIES,
+  LIMITS,
+  POI_STATUSES,
+  POI_STATUS_LABELS,
+  POLL_INTERVAL_MS,
+  announcementPreviewRows,
+  audienceLabel,
+  connectionState,
+  describeSendResult,
+  emptyListMessage,
+  featurePoints,
+  formatAge,
+  formatClock,
+  heatBadge,
+  heatRows,
+  mapProjection,
+  mergeAnnouncements,
+  resolveApiBase,
+  reportActions,
+  reportCounts,
+  utf8Length,
+  validateAnnouncement,
+  visibleReports,
+  zoneLabel,
+  zoneNamesFromCatalogue,
+  zoneOptions,
+} from "./domain.js";
+import { createOrgApi, fetchDeskSnapshot, ApiError } from "./api.js";
+import { createPoller } from "./poll.js";
+
+const SESSION_KEY = "linkup-org-desk-session";
+
 const $ = (selector) => document.querySelector(selector);
-const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+}[c]));
 
-const categoryFilter = $("#category-filter");
-CATEGORIES.forEach((category) => categoryFilter.add(new Option(category, category)));
+const state = {
+  session: null,
+  reports: [],
+  reportCounts: null,
+  heat: null,
+  venues: { pois: [], features: [] },
+  fallbackFeatures: null,
+  zoneNames: new Map(),
+  selectedId: null,
+  filters: { query: "", status: "all", category: "all", zone: "all" },
+  connection: connectionState({}),
+  sentLocal: [],
+  announcementsRemote: [],
+  announcementsOk: false,
+  pendingPayload: null,
+  lastSyncTs: null,
+  zoom: 1,
+};
 
-function currentFilters() { return { query: $("#search").value, status: $("#status-filter").value, category: categoryFilter.value }; }
-function timeLabel(minutes) { return minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} hr ago`; }
-function renderSummary() {
-  const open = reports.filter((r) => r.status === "open");
-  const affected = open.reduce((sum, r) => sum + r.count, 0);
-  $("#summary").innerHTML = `<div class="metric"><b>${open.length}</b><span>OPEN REPORTS</span></div><div class="metric"><b>${affected}</b><span>REPORT SUBMISSIONS</span></div><div class="metric"><b class="urgent">${open.filter((r) => r.category === "Medical help" || r.category === "Fire or smoke").length}</b><span>URGENT CATEGORIES</span></div>`;
-}
-function renderList() {
-  const items = visibleReports(reports, currentFilters());
-  $("#mapped-count").textContent = items.length;
-  $("#report-list").innerHTML = items.length ? items.map((r) => `<button class="report-card ${r.status} ${selectedId === r.id ? "selected" : ""}" data-id="${esc(r.id)}"><div class="report-top"><span class="report-title">${esc(r.category)}</span><span class="report-count">${r.count} <small>reports</small></span></div><div class="report-meta"><span class="status-pill ${r.status}">${r.status}</span><span>${esc(r.area)}</span><span>· ${timeLabel(r.minutesAgo)}</span></div><div class="report-context">${esc(r.summary)}</div></button>`).join("") : `<div class="empty">No reports match these filters.</div>`;
-  document.querySelectorAll(".report-card").forEach((el) => el.addEventListener("click", () => { selectedId = el.dataset.id; renderList(); renderDetail(); renderMap(); }));
-}
-function renderDetail() {
-  const report = reports.find((r) => r.id === selectedId);
-  const box = $("#report-detail");
-  if (!report) { box.hidden = true; box.innerHTML = ""; return; }
-  box.hidden = false;
-  box.innerHTML = `<h3>${esc(report.category)}</h3><div class="report-meta"><span class="status-pill ${report.status}">${report.status}</span><span>${esc(report.area)}</span><span>· ${timeLabel(report.minutesAgo)}</span></div><p>${esc(report.summary)}</p><div class="detail-stats"><div><b>${report.count}</b><span>Submissions</span></div><div><b>~${report.radiusM} m</b><span>Approx. area</span></div></div><p class="detail-coarse">Approximate location from sample map data. This does not identify a reporter or an exact position.</p><div class="detail-actions"><button class="primary-button" id="toggle-status">${report.status === "open" ? "MARK RESOLVED" : "REOPEN REPORT"}</button><button class="secondary-button" id="close-detail">CLOSE</button></div>`;
-  $("#toggle-status").addEventListener("click", async () => { reports = setReportStatus(reports, report.id, report.status === "open" ? "resolved" : "open"); await service.save(reports); renderAll(); });
-  $("#close-detail").addEventListener("click", () => { selectedId = null; renderAll(); });
-}
-function coordsOf(geometry) {
-  if (geometry.type === "Point") return [geometry.coordinates];
-  if (geometry.type === "LineString") return geometry.coordinates;
-  if (geometry.type === "Polygon") return geometry.coordinates.flat();
-  return [];
-}
-const bounds = { minX: 28.616575, maxX: 28.65606, minY: 43.951519, maxY: 43.976042 };
-function project([lon, lat]) { const pad = 36; const x = pad + ((lon - bounds.minX) / (bounds.maxX - bounds.minX)) * (900 - pad * 2); const y = 30 + ((bounds.maxY - lat) / (bounds.maxY - bounds.minY)) * 540; return [x, y]; }
-function renderFeature(feature) {
-  const kind = feature.properties?.kind ?? "";
-  const g = feature.geometry;
-  const points = coordsOf(g).map(project);
-  if (!points.length) return "";
-  const center = points.reduce((a, p) => [a[0] + p[0] / points.length, a[1] + p[1] / points.length], [0, 0]);
-  let shape = "";
-  if (g.type === "Polygon") shape = `<polygon class="${kind === "stage" ? "map-stage" : "map-area"}" points="${points.map((p) => p.join(",")).join(" ")}"/>`;
-  if (g.type === "LineString") shape = `<polyline class="${kind === "path" ? "map-path" : "map-road"}" points="${points.map((p) => p.join(",")).join(" ")}"/>`;
-  if (g.type === "Point") shape = `<circle class="map-water" cx="${center[0]}" cy="${center[1]}" r="3"/>`;
-  const name = feature.properties?.name;
-  const label = name && ["stage", "water", "wc", "food", "medical"].includes(kind) ? `<text class="${kind === "stage" ? "map-label" : "map-label-small"}" x="${center[0] + 5}" y="${center[1] - 4}">${esc(name)}</text>` : "";
-  return `${shape}${label}`;
-}
-function renderMap() {
-  const svg = $("#festival-map");
-  const items = visibleReports(reports, currentFilters());
-  if (!mapData) { svg.innerHTML = `<text class="no-map" x="50%" y="50%" text-anchor="middle">Loading local map…</text>`; return; }
-  const features = mapData.features.filter((f) => ["Polygon", "LineString", "Point"].includes(f.geometry?.type));
-  if (!features.length) { svg.innerHTML = `<text class="no-map" x="50%" y="50%" text-anchor="middle">Map fixture unavailable · report list remains available</text>`; return; }
-  const base = features.map(renderFeature).join("");
-  const pins = items.map((r) => {
-    const [x, y] = project(r.coordinates);
-    const cls = `report-pin ${r.status} ${selectedId === r.id ? "selected" : ""}`;
-    return `<g class="${cls}" data-id="${esc(r.id)}" transform="translate(${x} ${y})" tabindex="0" role="button" aria-label="${esc(r.category)}, ${r.count} reports"><circle class="pin-halo" r="${selectedId === r.id ? 20 : 16}"/><circle class="pin-core" r="10"/><text class="pin-count" y=".5">${r.count}</text></g>`;
-  }).join("");
-  svg.innerHTML = `<g transform="translate(450 300) scale(${zoom}) translate(-450 -300)">${base}${pins}</g>`;
-  svg.querySelectorAll(".report-pin").forEach((pin) => {
-    const select = () => { selectedId = pin.dataset.id; renderList(); renderDetail(); renderMap(); };
-    pin.addEventListener("click", select); pin.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(); } });
-  });
-}
-function renderAll() { renderSummary(); renderList(); renderDetail(); renderMap(); }
+const apiBase = resolveApiBase({ search: globalThis.location?.search ?? "", origin: globalThis.location?.origin ?? "" });
 
-for (const control of [$("#search"), $("#status-filter"), categoryFilter]) control.addEventListener("input", () => { renderList(); renderMap(); });
-$("#clear-filters").addEventListener("click", () => { $("#search").value = ""; $("#status-filter").value = "all"; categoryFilter.value = "all"; renderAll(); });
-$("#zoom-in").addEventListener("click", () => { zoom = Math.min(zoom * 1.2, 2.2); renderMap(); });
-$("#zoom-out").addEventListener("click", () => { zoom = Math.max(zoom / 1.2, 0.7); renderMap(); });
-$("#reset-demo").addEventListener("click", async () => { reports = await service.reset(); selectedId = null; renderAll(); });
-
-const kind = $("#announcement-kind");
-kind.addEventListener("change", () => { const stage = kind.value === "stage"; $("#stage-fields").hidden = !stage; $("#alert-fields").hidden = stage; $("#announce-status").textContent = ""; $("#announcement-preview").hidden = true; });
-$("#announcement-text").addEventListener("input", (event) => { $("#char-count").textContent = `${new TextEncoder().encode(event.target.value).length} / 200 bytes`; });
-$("#announcement-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const prepared = prepareAnnouncement(kind.value === "alert" ? { kind: "alert", text: $("#announcement-text").value } : { kind: "stage", stage: $("#stage-name").value, act: $("#stage-act").value, crowd: $("#stage-crowd").value });
-  const preview = $("#announcement-preview");
-  if (!prepared.ok) { preview.hidden = true; $("#announce-status").textContent = prepared.error; return; }
-  const receipt = await gateway.preview(prepared.payload);
-  preview.hidden = false;
-  preview.innerHTML = `<b>PREVIEW · NOT SENT</b>${esc(prepared.preview)}<div class="report-meta">Mock gateway · ${new Date(receipt.createdAt).toLocaleTimeString()}</div>`;
-  $("#announce-status").textContent = "Ready for organizer review";
+const api = createOrgApi({
+  baseUrl: apiBase.baseUrl,
+  onUnauthorized: () => {
+    showSessionEnded("Your session expired. Sign in again.");
+  },
 });
 
-// Render the list immediately; loading the offline map fixture should not delay report access.
-renderAll();
-try { const response = await fetch("../fixtures/map/nibiru.geojson"); if (!response.ok) throw new Error("map fixture unavailable"); mapData = await response.json(); }
-catch { mapData = { features: [] }; $("#festival-map").innerHTML = `<text class="no-map" x="50%" y="50%" text-anchor="middle">Map fixture unavailable · report list remains available</text>`; }
+// MARK: - small UI helpers
+
+function setStatus(element, message, tone = "info") {
+  if (!element) return;
+  element.textContent = message;
+  element.dataset.tone = tone;
+  element.hidden = !message;
+}
+
+function show(element, visible) {
+  if (element) element.hidden = !visible;
+}
+
+function ageOf(report) {
+  return report.createdTs === null ? "age unknown" : formatAge((Date.now() - report.createdTs) / 1000);
+}
+
+// MARK: - login / session
+
+function readStoredSession() {
+  try {
+    const raw = globalThis.sessionStorage?.getItem(SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeSession() {
+  try {
+    if (state.session && $("#remember-tab")?.checked) {
+      globalThis.sessionStorage?.setItem(SESSION_KEY, JSON.stringify(state.session));
+    } else {
+      globalThis.sessionStorage?.removeItem(SESSION_KEY);
+    }
+  } catch {
+    // sessionStorage may be blocked; the in-memory token still works.
+  }
+}
+
+function clearStoredSession() {
+  try {
+    globalThis.sessionStorage?.removeItem(SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function showDesk() {
+  show($("#login-view"), false);
+  show($("#desk-view"), true);
+  $("#role-chip").textContent = state.session?.role ?? "organizer";
+  $("#role-chip").hidden = !state.session?.role;
+  renderAll();
+}
+
+function showLogin(message = "", tone = "info") {
+  show($("#desk-view"), false);
+  show($("#login-view"), true);
+  $("#login-pass").value = "";
+  setStatus($("#login-status"), message, tone);
+  $("#login-user").focus();
+}
+
+function showSessionEnded(message) {
+  stopPolling();
+  state.session = null;
+  state.reports = [];
+  state.heat = null;
+  state.venues = { pois: [], features: [] };
+  state.sentLocal = [];
+  state.announcementsRemote = [];
+  state.announcementsOk = false;
+  state.selectedId = null;
+  clearStoredSession();
+  showLogin(message, "error");
+}
+
+$("#api-base").textContent = `${apiBase.baseUrl || globalThis.location?.origin || "this origin"}/org/v1`;
+if (apiBase.rejected) {
+  setStatus($("#login-status"), `Ignored an invalid api override (${apiBase.rejected}); using this origin.`, "error");
+}
+
+$("#login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const user = $("#login-user").value.trim();
+  const password = $("#login-pass").value;
+  if (!user || !password) {
+    setStatus($("#login-status"), "Enter your user name and password.", "error");
+    return;
+  }
+  const submit = $("#login-submit");
+  submit.disabled = true;
+  setStatus($("#login-status"), "Signing in...", "info");
+  try {
+    state.session = await api.login({ user, password });
+    storeSession();
+    setStatus($("#login-status"), "", "info");
+    showDesk();
+    startPolling();
+  } catch (error) {
+    setStatus($("#login-status"), error?.message ?? "Sign-in failed.", "error");
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+$("#logout-button").addEventListener("click", async () => {
+  const button = $("#logout-button");
+  button.disabled = true;
+  try {
+    await api.logout();
+  } finally {
+    button.disabled = false;
+    showSessionEnded("Signed out. The session token was revoked on the server.");
+  }
+});
+
+// MARK: - polling
+
+let poller = null;
+
+function updateConnection(connection) {
+  state.connection = connection;
+  const chip = $("#connection-chip");
+  chip.dataset.state = connection.state;
+  chip.textContent = connection.state === "live"
+    ? "Live"
+    : connection.state === "connecting"
+      ? "Connecting"
+      : connection.state === "stale" || connection.state === "silent"
+        ? "Stale data"
+        : "Offline";
+  const dot = $("#live-dot");
+  if (dot) dot.dataset.state = connection.state;
+
+  const banner = $("#connection-banner");
+  const bannerText = $("#banner-text");
+  if (!connection.stale) {
+    show(banner, false);
+  } else {
+    show(banner, true);
+    banner.dataset.state = connection.state;
+    const retry = poller?.nextDelayMs ? ` Retrying in ${Math.round(poller.nextDelayMs / 1000)} s.` : "";
+    const last = state.lastSyncTs ? ` Showing data from ${formatClock(state.lastSyncTs)}.` : " No data received yet.";
+    bannerText.textContent = `${connection.label}.${last}${retry}`;
+  }
+  renderVenueBadge();
+  renderHeatMeta();
+  const footer = $("#footer-sync");
+  if (footer) {
+    footer.textContent = state.lastSyncTs
+      ? `Last sync ${formatClock(state.lastSyncTs)} · poll every ${Math.round(POLL_INTERVAL_MS / 1000)} s`
+      : "Waiting for the first sync";
+  }
+}
+
+async function pollOnce() {
+  const snapshot = await fetchDeskSnapshot(api);
+  if (snapshot.reports) state.reports = snapshot.reports;
+  state.reportCounts = snapshot.reportCounts ?? null;
+  if (snapshot.heat) state.heat = snapshot.heat;
+  if (snapshot.venues) state.venues = snapshot.venues;
+  state.announcementsOk = snapshot.announcements !== null;
+  if (snapshot.announcements) state.announcementsRemote = snapshot.announcements;
+  if (snapshot.ok) state.lastSyncTs = Date.now();
+  renderAll();
+  if (!snapshot.ok) {
+    const first = snapshot.errors[0];
+    throw first instanceof Error ? first : new ApiError({ status: 0, code: "partial", message: "Part of the desk did not answer." });
+  }
+}
+
+function startPolling() {
+  if (!state.session) return;
+  if (!poller) {
+    poller = createPoller({
+      run: pollOnce,
+      intervalMs: POLL_INTERVAL_MS,
+      onStatus: (connection) => {
+        updateConnection(connection);
+        if (connection.state !== "live" && connection.failures > 0) {
+          renderAll();
+        }
+      },
+    });
+  }
+  poller.start();
+}
+
+function stopPolling() {
+  if (poller) poller.stop();
+}
+
+$("#retry-button").addEventListener("click", () => {
+  if (poller?.running) poller.poke();
+  else startPolling();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!state.session) return;
+  if (document.hidden) stopPolling();
+  else startPolling();
+});
+
+// MARK: - filters
+
+for (const category of CATEGORIES) {
+  const option = document.createElement("option");
+  option.value = String(category.code);
+  option.textContent = `${category.code} - ${category.label}`;
+  $("#category-filter").append(option);
+}
+
+function renderZoneSelectors() {
+  const options = zoneOptions(state.zoneNames);
+  const filter = $("#zone-filter");
+  if (filter.dataset.filled !== "true") {
+    for (const zone of options) {
+      const option = document.createElement("option");
+      option.value = String(zone.id);
+      option.textContent = zone.label;
+      filter.append(option);
+    }
+    filter.dataset.filled = "true";
+  }
+  const picker = $("#zone-options");
+  if (picker.dataset.filled !== "true" && state.zoneNames.size) {
+    picker.innerHTML = "";
+    for (const zone of options) {
+      const id = `zone-check-${zone.id}`;
+      const row = document.createElement("label");
+      row.className = "check-row";
+      row.setAttribute("for", id);
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.id = id;
+      input.value = String(zone.id);
+      input.name = "zone-check";
+      const text = document.createElement("span");
+      text.textContent = zone.label;
+      row.append(input, text);
+      picker.append(row);
+    }
+    picker.dataset.filled = "true";
+  }
+}
+
+function syncFilters() {
+  state.filters = {
+    query: $("#search").value,
+    status: $("#status-filter").value,
+    category: $("#category-filter").value,
+    zone: $("#zone-filter").value,
+  };
+}
+
+for (const control of [$("#search"), $("#status-filter"), $("#category-filter"), $("#zone-filter")]) {
+  control.addEventListener("input", () => {
+    syncFilters();
+    renderList();
+    renderMap();
+  });
+}
+
+$("#clear-filters").addEventListener("click", () => {
+  $("#search").value = "";
+  $("#status-filter").value = "all";
+  $("#category-filter").value = "all";
+  $("#zone-filter").value = "all";
+  syncFilters();
+  renderList();
+  renderMap();
+});
+
+// MARK: - reports
+
+function filteredReports() {
+  syncFilters();
+  return visibleReports(state.reports, { ...state.filters, zoneNames: state.zoneNames });
+}
+
+function renderSummary() {
+  const counts = reportCounts(state.reports);
+  // §6.3 the server sends its own counts; prefer counts.escalated so the strip and the rows can
+  // never disagree (the client tally is only a fallback for an older server).
+  const serverEscalated = Number(state.reportCounts?.escalated);
+  const escalated = Number.isFinite(serverEscalated) ? serverEscalated : counts.escalated;
+  // "Open" is every report the desk can still act on: new and escalated. There is no local
+  // acknowledged bucket, because the server has no acknowledged state (see domain.js header).
+  const open = counts.new + counts.escalated;
+  $("#summary").innerHTML = [
+    `<div class="metric" title="New and escalated reports"><b>${open}</b><span>Open</span></div>`,
+    `<div class="metric" title="Open reports the service has escalated"><b>${escalated}</b><span>Escalated</span></div>`,
+    `<div class="metric" title="Reports whose yes votes reached the category threshold"><b class="urgent">${counts.confirmed}</b><span>At threshold</span></div>`,
+    `<div class="metric"><b>${state.lastSyncTs ? formatClock(state.lastSyncTs).slice(0, 8) : "-"}</b><span>Last sync (UTC)</span></div>`,
+  ].join("");
+}
+
+function renderList() {
+  const items = filteredReports();
+  const list = $("#report-list");
+  if (!items.length) {
+    const message = emptyListMessage({
+      loaded: state.reports.length,
+      filtered: items.length !== state.reports.length,
+      connection: state.connection,
+    });
+    list.innerHTML = `<div class="empty">${esc(message)}</div>`;
+    return;
+  }
+  list.innerHTML = items.map((report) => `
+    <button type="button" class="report-card${state.selectedId === report.id ? " selected" : ""}" data-id="${esc(report.id)}" data-status="${esc(report.status)}" aria-pressed="${state.selectedId === report.id}">
+      <span class="report-top">
+        <span class="report-title">${esc(report.categoryLabel)}</span>
+        <span class="report-meta">
+          ${votesPill(report)}
+          <span class="status-pill" data-status="${esc(report.status)}">${esc(report.statusLabel)}</span>
+        </span>
+      </span>
+      <span class="report-meta">
+        <span>category ${esc(report.categoryCode ?? "not reported")}</span>
+        <span class="report-zone">· ${esc(zoneLabel(report.zoneId, state.zoneNames))}</span>
+        <span>· ${esc(ageOf(report))}</span>
+        <span>· ${esc(report.source)}</span>
+      </span>
+      <span class="report-context">${esc(report.note || "No note supplied.")}</span>
+    </button>`).join("");
+  for (const card of list.querySelectorAll(".report-card")) {
+    card.addEventListener("click", () => selectReport(card.dataset.id));
+  }
+}
+
+/** Votes as the wire reports them; a missing count stays missing instead of becoming zero. */
+function votesPill(report) {
+  if (report.votesYes === null && report.votesNo === null) {
+    return `<span class="votes-pill" title="The server did not report votes">votes not reported</span>`;
+  }
+  const yes = report.votesYes ?? "?";
+  const no = report.votesNo ?? "?";
+  const tone = report.confirmed ? "confirmed" : "open";
+  return `<span class="votes-pill" data-tone="${tone}" title="Yes / no votes, threshold ${report.threshold ?? "?"}">${yes} yes / ${no} no</span>`;
+}
+
+function selectReport(id) {
+  state.selectedId = state.selectedId === id ? null : id;
+  renderList();
+  renderDetail();
+  renderMap();
+}
+
+function renderDetail() {
+  const box = $("#report-detail");
+  const report = state.reports.find((item) => item.id === state.selectedId);
+  if (!report) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  box.hidden = false;
+  const actions = reportActions(report);
+  box.innerHTML = `
+    <h3>${esc(report.categoryLabel)}</h3>
+    <div class="report-meta">
+      <span class="status-pill" data-status="${esc(report.status)}">${esc(report.statusLabel)}</span>
+      ${votesPill(report)}
+      <span>category ${esc(report.categoryCode ?? "not reported")}</span>
+      <span>· ${esc(zoneLabel(report.zoneId, state.zoneNames))}</span>
+      <span>· ${esc(ageOf(report))}</span>
+    </div>
+    ${report.wireStatusDiffers ? `<p class="detail-coarse">The server calls this report "${esc(report.wireStatus)}".</p>` : ""}
+    <p>${esc(report.note || "No free-text note on this report.")}</p>
+    <div class="detail-stats">
+      <div><b>${esc(report.votesYes ?? "-")}</b><span>Yes votes</span></div>
+      <div><b>${esc(report.votesNo ?? "-")}</b><span>No votes</span></div>
+      <div><b>${esc(report.threshold ?? "-")}</b><span>Threshold</span></div>
+      <div><b>${esc(report.votesToThreshold ?? "-")}</b><span>To threshold</span></div>
+    </div>
+    <p class="detail-coarse">${esc(report.createdLabel)} · ${esc(report.source)} · ${esc(report.locationLabel)}. Report ids carry no reporter identity.</p>
+    ${report.photoUrl ? `<p><a class="detail-photo" href="${esc(report.photoUrl)}" rel="noreferrer noopener" target="_blank">Open the attached photo</a></p>` : ""}
+    <div class="detail-actions">
+      ${actions.map((action) => `<button type="button" class="${action.status === "dismissed" ? "secondary-button" : "primary-button"}" data-action="${esc(action.status)}">${esc(action.label)}</button>`).join("")}
+      <button type="button" class="secondary-button" id="close-detail">Close</button>
+    </div>
+    <p class="form-status" id="detail-status" role="status" aria-live="polite"></p>`;
+  $("#close-detail").addEventListener("click", () => {
+    state.selectedId = null;
+    renderList();
+    renderDetail();
+    renderMap();
+  });
+  for (const button of box.querySelectorAll("[data-action]")) {
+    button.addEventListener("click", () => updateReportStatus(report.id, button.dataset.action, button));
+  }
+}
+
+async function updateReportStatus(reportId, status, button) {
+  const previous = state.reports;
+  if (button) button.disabled = true;
+  setStatus($("#detail-status"), "Saving...", "info");
+  try {
+    state.reports = await api.setReportStatus(state.reports, reportId, status);
+    renderAll();
+    setStatus($("#detail-status"), `Saved as ${status}. The next poll confirms it with the server.`, "ok");
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      state.reports = previous.filter((report) => report.id !== reportId);
+      state.selectedId = null;
+      renderAll();
+    }
+    setStatus($("#detail-status"), error?.message ?? "Status update failed.", "error");
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+// MARK: - map
+
+async function loadFallbackGeometry() {
+  if (state.fallbackFeatures) return state.fallbackFeatures;
+  try {
+    const response = await fetch("../fixtures/map/nibiru.geojson");
+    if (!response.ok) throw new Error(`fixture ${response.status}`);
+    const data = await response.json();
+    state.fallbackFeatures = Array.isArray(data?.features) ? data.features : [];
+  } catch {
+    state.fallbackFeatures = [];
+  }
+  return state.fallbackFeatures;
+}
+
+function geometryFeatures() {
+  return state.venues.features?.length ? state.venues.features : (state.fallbackFeatures ?? []);
+}
+
+function shapeFor(feature, project) {
+  const kind = feature?.properties?.kind ?? "";
+  const geometry = feature?.geometry;
+  const points = featurePoints(geometry).map((point) => project(point));
+  if (!points.length) return "";
+  const xy = points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  if (geometry.type === "Polygon") {
+    const cls = kind === "stage" ? "map-stage" : "map-area";
+    return `<polygon class="${cls}" points="${xy}"/>`;
+  }
+  if (geometry.type === "LineString") {
+    const cls = kind === "path" ? "map-path" : kind === "fence" || kind === "wall" ? "map-fence" : "map-road";
+    return `<polyline class="${cls}" points="${xy}"/>`;
+  }
+  if (geometry.type === "Point") {
+    const [x, y] = points[0];
+    return `<circle class="map-water" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3"/>`;
+  }
+  return "";
+}
+
+function renderMap() {
+  const svg = $("#venue-map");
+  const features = geometryFeatures().filter((feature) => feature?.geometry?.coordinates);
+  if (!features.length) {
+    svg.innerHTML = `<text class="no-map" x="450" y="300" text-anchor="middle">Venue geometry unavailable - the report list, heat and venue panels still work</text>`;
+    $("#mapped-count").textContent = "0";
+    return;
+  }
+  const projection = mapProjection(features, { width: 900, height: 600, padding: 44 });
+  const base = features.map((feature) => shapeFor(feature, projection.project)).join("");
+  const pins = filteredReports().filter((report) => report.location).map((report) => {
+    const [x, y] = projection.project([report.location.lon, report.location.lat]);
+    const cx = Math.max(14, Math.min(886, x));
+    const cy = Math.max(14, Math.min(586, y));
+    const votes = report.votesYes === null ? "votes not reported" : `${report.votesYes} yes votes`;
+    return `<g class="report-pin${state.selectedId === report.id ? " selected" : ""}" data-id="${esc(report.id)}" data-status="${esc(report.status)}" transform="translate(${cx.toFixed(1)} ${cy.toFixed(1)})" tabindex="0" role="button" aria-label="${esc(`${report.categoryLabel}, category ${report.categoryCode ?? "not reported"}, ${votes}, ${zoneLabel(report.zoneId, state.zoneNames)}`)}">
+      <circle class="pin-halo" r="${state.selectedId === report.id ? 19 : 15}"/>
+      <circle class="pin-core" r="9"/>
+      <text class="pin-count" y="4">${esc(report.categoryCode ?? "?")}</text>
+    </g>`;
+  }).join("");
+  svg.innerHTML = `<g transform="translate(450 300) scale(${state.zoom.toFixed(2)}) translate(-450 -300)">${base}${pins}</g>`;
+  for (const pin of svg.querySelectorAll(".report-pin")) {
+    const select = () => selectReport(pin.dataset.id);
+    pin.addEventListener("click", select);
+    pin.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        select();
+      }
+    });
+  }
+  $("#mapped-count").textContent = String(filteredReports().filter((report) => report.location).length);
+  $("#map-attribution").textContent = state.venues.features?.length
+    ? "Venue geometry from the organizer service · © OpenStreetMap contributors"
+    : "Bundled venue fixture (no tile requests) · © OpenStreetMap contributors";
+}
+
+$("#zoom-in").addEventListener("click", () => {
+  state.zoom = Math.min(state.zoom * 1.2, 2.4);
+  renderMap();
+});
+
+$("#zoom-out").addEventListener("click", () => {
+  state.zoom = Math.max(state.zoom / 1.2, 0.7);
+  renderMap();
+});
+
+// MARK: - heat
+
+/** Badge, sentence and frame note: re-run on every poll-state change so they never disagree. */
+function renderHeatMeta() {
+  const { rows, freshness } = heatRows(state.heat, state.zoneNames);
+  const badgeState = heatBadge(freshness, state.connection);
+  const badge = $("#heat-stale");
+  badge.dataset.state = badgeState.tone;
+  badge.textContent = badgeState.label;
+  $("#heat-summary").textContent = rows.length
+    ? `${freshness.label}.${badgeState.note} Levels are exactly what the organizer service published; nothing here is estimated by the desk.`
+    : "No heat snapshot received yet. Levels appear here exactly as the organizer service publishes them.";
+  $("#heat-frame").textContent = state.heat?.frameHex
+    ? `Signed heat frame: ${state.heat.frameBytes} B (${state.heat.frameHex.slice(0, 24)}...). Phones verify it as a broadcast.`
+    : "No signed heat frame yet.";
+}
+
+function renderHeat() {
+  const grid = $("#heat-grid");
+  const { rows } = heatRows(state.heat, state.zoneNames);
+  renderHeatMeta();
+  if (!rows.length) {
+    grid.innerHTML = `<div class="empty small">Waiting for the first heat snapshot.</div>`;
+    return;
+  }
+  grid.innerHTML = rows.map((row) => `
+    <article class="heat-cell" data-level="${row.level === null ? "unknown" : row.level}">
+      <span class="heat-zone">${esc(row.name ? `Zone ${row.zoneId} · ${row.name}` : `Zone ${row.zoneId}`)}</span>
+      <span class="heat-level">${esc(row.levelLabel)}</span>
+      <span class="heat-bar" aria-hidden="true"><span style="width:${row.level === null ? 0 : (row.level + 1) * 20}%"></span></span>
+      <span class="heat-reporters">${row.reporters === null ? "reporters not reported" : `${row.reporters} reporter${row.reporters === 1 ? "" : "s"}`}</span>
+    </article>`).join("");
+}
+
+// MARK: - venues and POIs
+
+/** Venue freshness follows the last successful sync, so the badge cannot lag a poll behind. */
+function renderVenueBadge() {
+  const badge = $("#venues-stale");
+  const pois = state.venues.pois ?? [];
+  const tone = !pois.length
+    ? "unknown"
+    : state.connection.state === "live"
+      ? "fresh"
+      : state.connection.state === "connecting"
+        ? "unknown"
+        : "stale";
+  badge.dataset.state = tone;
+  badge.textContent = tone === "fresh" ? "Live" : tone === "stale" ? "Stale" : "No data";
+}
+
+function renderVenues() {
+  const summary = $("#venues-summary");
+  const list = $("#poi-list");
+  const pois = state.venues.pois ?? [];
+  renderVenueBadge();
+  summary.textContent = pois.length
+    ? `${pois.length} points of interest. Status changes are written with PATCH /org/v1/pois/{id}.`
+    : "No venue data yet. The desk lists points of interest as soon as GET /org/v1/venues answers.";
+  if (!pois.length) {
+    list.innerHTML = `<div class="empty small">Waiting for venue data.</div>`;
+    return;
+  }
+  list.innerHTML = pois.map((poi) => `
+    <div class="poi-row">
+      <div>
+        <div class="poi-name">${esc(poi.name)}</div>
+        <div class="poi-kind">${esc(poi.kind)} · id ${esc(poi.id)}</div>
+      </div>
+      <label class="filter-field" for="poi-status-${esc(poi.id)}">
+        <span class="visually-hidden">Status for ${esc(poi.name)}</span>
+        <select id="poi-status-${esc(poi.id)}" data-poi="${esc(poi.id)}">
+          ${POI_STATUSES.map((status) => `<option value="${status}"${poi.status === status ? " selected" : ""}>${POI_STATUS_LABELS[status]}</option>`).join("")}
+        </select>
+      </label>
+    </div>`).join("");
+  for (const select of list.querySelectorAll("select[data-poi]")) {
+    select.addEventListener("change", () => updatePoiStatus(select.dataset.poi, select.value, select));
+  }
+}
+
+async function updatePoiStatus(poiId, status, select) {
+  const statusEl = $("#poi-status");
+  select.disabled = true;
+  setStatus(statusEl, `Updating ${poiId}...`, "info");
+  try {
+    state.venues = { ...state.venues, pois: await api.setPoiStatus(state.venues.pois, poiId, status) };
+    setStatus(statusEl, `${poiId} is now ${POI_STATUS_LABELS[status].toLocaleLowerCase()}.`, "ok");
+    renderVenues();
+  } catch (error) {
+    setStatus(statusEl, error?.message ?? "Venue update failed.", "error");
+    renderVenues();
+  } finally {
+    select.disabled = false;
+  }
+}
+
+// MARK: - announcements
+
+function selectedZoneIds() {
+  return [...document.querySelectorAll("#zone-options input:checked")].map((input) => Number(input.value));
+}
+
+function composerInput() {
+  return {
+    title: $("#announcement-title").value,
+    body: $("#announcement-body").value,
+    priority: Number($("#announcement-priority").value),
+    audienceKind: $("#audience-zones").checked ? "zones" : "all",
+    zoneIds: selectedZoneIds(),
+    expiresInMin: Number($("#announcement-expiry").value),
+  };
+}
+
+function updateCounters() {
+  const titleBytes = utf8Length($("#announcement-title").value);
+  const bodyBytes = utf8Length($("#announcement-body").value);
+  $("#title-count").textContent = `${titleBytes} / ${LIMITS.titleBytes} bytes`;
+  $("#body-count").textContent = `${bodyBytes} / ${LIMITS.bodyBytes} bytes`;
+  $("#title-count").style.color = titleBytes > LIMITS.titleBytes ? "var(--coral)" : "";
+  $("#body-count").style.color = bodyBytes > LIMITS.bodyBytes ? "var(--coral)" : "";
+}
+
+$("#announcement-title").addEventListener("input", updateCounters);
+$("#announcement-body").addEventListener("input", updateCounters);
+
+for (const radio of [$("#audience-all"), $("#audience-zones")]) {
+  radio.addEventListener("change", () => {
+    show($("#zone-picker"), $("#audience-zones").checked);
+  });
+}
+
+$("#zone-clear").addEventListener("click", () => {
+  for (const input of document.querySelectorAll("#zone-options input:checked")) input.checked = false;
+});
+
+function previewAnnouncement() {
+  const result = validateAnnouncement(composerInput(), { now: Date.now() });
+  const box = $("#announcement-preview");
+  const statusEl = $("#announce-status");
+  if (!result.ok) {
+    state.pendingPayload = null;
+    show(box, false);
+    setStatus(statusEl, result.errors.join(" "), "error");
+    return null;
+  }
+  state.pendingPayload = result.payload;
+  const rows = announcementPreviewRows(result.payload, { zoneNames: state.zoneNames });
+  show(box, true);
+  box.innerHTML = `<h3>Preview - not sent yet</h3><dl>${rows.map((row) => `<dt>${esc(row.label)}</dt><dd>${esc(row.value)}</dd>`).join("")}</dl>`;
+  setStatus(statusEl, "Preview ready. Sending signs the frame on the server for phones to verify.", "ok");
+  return result.payload;
+}
+
+$("#preview-button").addEventListener("click", () => {
+  previewAnnouncement();
+});
+
+$("#announcement-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const payload = state.pendingPayload && state.pendingPayload.title === $("#announcement-title").value.trim()
+    ? state.pendingPayload
+    : previewAnnouncement();
+  const statusEl = $("#announce-status");
+  if (!payload) return;
+  const send = $("#send-button");
+  send.disabled = true;
+  setStatus(statusEl, "Sending announcement...", "info");
+  try {
+    const response = await api.sendAnnouncement(payload);
+    const row = describeSendResult(response, {
+      now: Date.now(),
+      request: { payload, audienceLabel: audienceLabel(payload.audience, state.zoneNames) },
+    });
+    state.sentLocal.unshift(row);
+    renderSent();
+    setStatus(
+      statusEl,
+      row.signatureState === "signed"
+        ? `Sent. The server signed the frame (${row.frameBytes} B); phones verify it like any broadcast.`
+        : `Sent, but the signature could not be confirmed in the browser (${row.signatureLabel}).`,
+      row.signatureState === "signed" ? "ok" : "error",
+    );
+    state.pendingPayload = null;
+    show($("#announcement-preview"), false);
+    $("#announcement-title").value = "";
+    $("#announcement-body").value = "";
+    for (const input of document.querySelectorAll("#zone-options input:checked")) input.checked = false;
+    updateCounters();
+  } catch (error) {
+    setStatus(statusEl, error?.message ?? "The announcement was not sent.", "error");
+  } finally {
+    send.disabled = false;
+  }
+});
+
+function renderSent() {
+  const rows = mergeAnnouncements(state.announcementsRemote, state.sentLocal);
+  const list = $("#sent-list");
+  const hint = $("#sent-hint");
+  hint.hidden = rows.length > 0;
+  if (!rows.length) {
+    list.innerHTML = "";
+    hint.textContent = state.announcementsOk
+      ? "Nothing published yet. Every announcement the organizer service signs appears here with its frame."
+      : "No history yet: GET /org/v1/announcements has not answered, so this list would only show what this tab published.";
+    return;
+  }
+  list.innerHTML = rows.map((row) => `
+    <article class="sent-row">
+      <span class="sent-title">${esc(row.title)}</span>
+      <span class="report-meta">
+        <span class="sig-pill" data-state="${esc(row.signatureState)}">${esc(row.signatureLabel)}</span>
+        <span>${esc(row.priorityLabel)}</span>
+        <span>${esc(row.audienceLabel)}</span>
+        <span>· ${esc(row.sentLabel)}</span>
+      </span>
+      <span class="sent-detail">${esc(row.signatureDetail)}</span>
+      <span class="sent-detail">${esc(row.sigPreview)}${row.keyId ? ` · key ${esc(row.keyId)}` : ""}${row.origin === "local" ? " · sent from this tab" : ""}</span>
+    </article>`).join("");
+}
+
+// MARK: - render everything
+
+function renderAll() {
+  renderZoneSelectors();
+  renderSummary();
+  renderList();
+  renderDetail();
+  renderMap();
+  renderHeat();
+  renderVenues();
+  renderSent();
+}
+
+async function bootstrap() {
+  try {
+    const response = await fetch("../fixtures/map/heat_zones.json");
+    if (response.ok) state.zoneNames = zoneNamesFromCatalogue(await response.json());
+  } catch {
+    state.zoneNames = new Map();
+  }
+  renderZoneSelectors();
+  updateCounters();
+  renderAll();
+
+  const stored = readStoredSession();
+  if (stored?.token) {
+    const restored = api.restore(stored);
+    if (restored) {
+      state.session = restored;
+      $("#remember-tab").checked = true;
+      showDesk();
+      startPolling();
+      return;
+    }
+    clearStoredSession();
+  }
+  updateConnection(connectionState({}));
+  showLogin();
+}
+
+// The desk renders its shell before the network is touched: with the API down the operator
+// still sees the panels, the banner and an explanation for every empty region.
+await bootstrap();
+await loadFallbackGeometry();
 renderMap();
