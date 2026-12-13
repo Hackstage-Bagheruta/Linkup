@@ -475,9 +475,10 @@ extension UWBSpikeSession: NISessionDelegate {
                 if let configuration = self.configuration, self.session === session {
                     session.run(configuration)
                 }
-            case .unknown:
-                self.appendLog("removed: unknown reason -> stop")
-                self.phase = .stopped("peer removed (unknown reason)")
+            // No `.unknown` arm on purpose: NINearbyObject.RemovalReason has only `.timeout` and
+            // `.userAction` in the shipped SDK, so `case .unknown` does not compile (found by
+            // alex-claude's first real Xcode build on 2bc321b: "type 'NINearbyObject.RemovalReason'
+            // has no member 'unknown'"). Anything Apple adds later lands in `@unknown default`.
             @unknown default:
                 self.appendLog("removed: unrecognised reason -> stop")
                 self.phase = .stopped("peer removed (unrecognised reason)")
