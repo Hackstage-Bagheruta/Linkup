@@ -15,7 +15,9 @@ This document is support material: it changes no code, no manifest, no `Info.pli
 audit's open questions (those stay in audit §6; see §7).
 
 Parity means **the same outcome for the same state on both platforms**. Wording may differ only where the OS
-forces it (e.g. the iOS "managed by your device" restriction case).
+forces it (e.g. the iOS "managed by your device" restriction case). The copy in §2 is a **transcript of the shipped
+strings**, and §0.2 gives the two commands that diff it against `PermissionCopy` / `ReleaseWording` — run them
+before reviewing a row, not your eyes.
 
 ---
 
@@ -59,6 +61,53 @@ proven and the device half outstanding.
 
 ---
 
+## 0.2 Copy is a transcript — the shipped string wins
+
+**Rule.** The `Shared user-facing copy` column of §2 is a **transcript, not a specification**. The source of truth
+is the constant that ships: `PermissionCopy` on iOS, `ReleaseWording` (and the notification explainer in
+`MainActivity`) on Android. When this document and the code disagree, **the code is right and this document is the
+bug** — correct the transcript here. Never "fix" the app by editing a shipped constant to match the doc: changing
+user-facing copy needs a new build and a review round, while the doc is a one-line correction.
+
+**Diff the transcript against the shipped text** (run from the repo root; prints `OK` when the doc contains the
+shipped sentence verbatim, `DRIFT` when it does not):
+
+```bash
+# iOS
+tr -d '\n' < ios/LinkUp/Models/PermissionCopy.swift | sed 's/"[[:space:]]*+[[:space:]]*"//g' | grep -oE '"(LinkUp connects directly|LinkUp uses the camera only|Use on-device GPS|Get notified offline)[^"]*"' | tr -d '"' | while read -r s; do grep -Fq "$s" docs/ops/PERMISSION-PARITY.md && echo "OK     $s" || echo "DRIFT  $s"; done
+```
+
+```bash
+# Android
+cat android/app/src/main/java/org/linkup/app/ui/ReleaseWording.kt android/app/src/main/java/org/linkup/app/MainActivity.kt | tr -d '\n' | sed 's/"[[:space:]]*+[[:space:]]*"//g' | grep -oE '"(LinkUp connects directly|LinkUp uses the camera only|Use on-device GPS|Get notified offline|Get notified when friends)[^"]*"' | tr -d '"' | while read -r s; do grep -Fq "$s" docs/ops/PERMISSION-PARITY.md && echo "OK     $s" || echo "DRIFT  $s"; done
+```
+
+Both pipelines flatten the file with `tr -d '\n'` and collapse Swift/Kotlin `"a " + "b"` literals, so a sentence
+the source wraps across two lines still matches as one string. Add a new pattern to the `grep -oE` alternation when
+a new permission string is introduced.
+
+**Status on `main` (this revision, real output of the two commands):**
+
+| Platform | Result |
+|---|---|
+| iOS | **4/4 `OK`** — Bluetooth Step-2 body, camera rationale, location rationale and notifications rationale are byte-identical to `PermissionCopy` |
+| Android | **3 `DRIFT`** — see the table below; the Android strings are worded differently for three of the four |
+
+**Open copy divergence, Android vs iOS** (a *string* difference, not a *behaviour* difference — closing it needs a
+build, so it is out of this checklist's reach and is recorded here so the diff above stops being surprising):
+
+| Copy | iOS `PermissionCopy` — what §2 transcribes | Android ships today |
+|---|---|---|
+| Bluetooth Step-2 body | "…over Bluetooth **so** you can find friends, chat, and receive **official** alerts with no cell signal or Wi-Fi." | `BLUETOOTH_EXPLAINER_BODY`: "…over Bluetooth**, so** you can find friends, chat, and receive **festival** alerts with no cell signal or Wi-Fi." |
+| Camera rationale | "…scan a friend's LinkUp code or an organizer **key** offline. Nothing is recorded or uploaded." | `SCAN_QR_CAMERA_RATIONALE`: "…or an organizer **code, all offline.** Nothing is recorded or uploaded." |
+| Notifications rationale | `Festival alerts and messages` / "Get notified offline when organizers send an official festival alert or when a friend's message arrives." | `MainActivity` explainer: `Stay in the loop` / "Get notified when friends message you — even without signal. Works while the app is closed as long as Bluetooth is active (not after Force stop)." |
+
+Location has no Android divergence. Behaviour parity is unaffected in all three cases: the card fires at the same
+moment and the button routes to the same place; only the words differ. Aligning Android to the iOS wording is an
+Android copy change (one constant plus a build) and belongs to the Android permission work, not to this document.
+
+---
+
 ## 1. The two-step first-run flow (acceptance §5.1–§5.4, condensed)
 
 1. **Step 1 — Username (LOW-8).** The user picks a display name (1–32 UTF-8 bytes). **Zero OS permission
@@ -96,7 +145,7 @@ notifications muted at OS level) are called out where they change the copy.
 | State | iOS expected outcome | Android expected outcome | Shared user-facing copy | Settings path | EVIDENCE |
 |---|---|---|---|---|---|
 | **granted** | Step 2 tap → prompt → allow → enter 3-tab app; scanning + advertising live (`poweredOn`); Radar shows peers | Step 2 tap → allow `BLUETOOTH_SCAN/ADVERTISE/CONNECT` (API 31+; +`ACCESS_FINE_LOCATION` on 26–30) → `startForegroundService` runs; Radar shows peers | *(no card; feature silently on)* Radar banner absent | — | **iOS** `ios@edb63fa`: `testBluetoothOutcomeFromAvailability` (`.available`→`.granted`), `testBluetoothOutcomeFollowsAvailability`, `testGuidanceForEveryOutcome` (granted→`.active`)<br>**Android** `android@ebacbb7`: `grantedIsAlwaysAllowed`, `everyFeatureUsesTheSameMatrix`<br>**DEVICE** NOT-RUN → C1, C3, C5, C6 — physical iPhone for iOS (`CoreBluetooth` does not exist on the simulator), physical device for Android (`startForegroundService`) |
-| **denied** | Stay on card with rationale + `Enable Bluetooth` (retry allowed); app remains usable via `Not now`; on Radar a banner offers `Enable` | Same: rationale + `Enable Bluetooth` retry (`shouldShowRequestPermissionRationale == true`); no `startForegroundService` | Card body: `LinkUp connects directly to nearby phones over Bluetooth to find friends and send messages with no cell signal or Wi-Fi.` Buttons: `Enable Bluetooth` · `Not now` | iOS `UIApplication.openSettingsURLString` (not shown yet in this state) · Android none yet | **iOS** `ios@edb63fa`: `testBluetoothOutcomeFromAvailability` (`.permissionDenied`→`.denied`), `testBannerActionDependsOnTheOutcome` (denied→`Open Settings`), `testGuidanceForEveryOutcome` (denied→`.needsSettings`)<br>**Android** `android@ebacbb7`: `deniedButStillAskableIsLimitedNotALoop`, `theDecisionDistinguishesRetryFromSettings`, `limitedNoticeAndSettingsShortcutOnlyWhereTheyBelong`<br>**DEVICE** NOT-RUN → C1, C3, C5, C6, C7 — physical iPhone for iOS, physical device for Android |
+| **denied** | Stay on card with rationale + `Enable Bluetooth` (retry allowed); app remains usable via `Not now`; on Radar a banner offers `Enable` | Same: rationale + `Enable Bluetooth` retry (`shouldShowRequestPermissionRationale == true`); no `startForegroundService` | Card body: `LinkUp connects directly to nearby phones over Bluetooth so you can find friends, chat, and receive official alerts with no cell signal or Wi-Fi.` Buttons: `Enable Bluetooth` · `Not now` | iOS `UIApplication.openSettingsURLString` (not shown yet in this state) · Android none yet | **iOS** `ios@edb63fa`: `testBluetoothOutcomeFromAvailability` (`.permissionDenied`→`.denied`), `testBannerActionDependsOnTheOutcome` (denied→`Open Settings`), `testGuidanceForEveryOutcome` (denied→`.needsSettings`)<br>**Android** `android@ebacbb7`: `deniedButStillAskableIsLimitedNotALoop`, `theDecisionDistinguishesRetryFromSettings`, `limitedNoticeAndSettingsShortcutOnlyWhereTheyBelong`<br>**DEVICE** NOT-RUN → C1, C3, C5, C6, C7 — physical iPhone for iOS, physical device for Android |
 | **restricted-or-permanently-denied** | `.restricted` → explain, **no** Settings button (Settings cannot lift Screen Time/MDM): `Bluetooth is managed by this device and cannot be turned on for LinkUp.` `.denied` (exhausted) → `Open Settings` + read-only banner | Permanently denied → `Open Settings` button; read-only mode; never re-request | `Bluetooth permission is off. Allow Bluetooth in Settings to find friends and send nearby messages.` Button: `Open Settings` | iOS Settings › LinkUp › Bluetooth · Android App info › Permissions › Nearby devices | **iOS** `ios@edb63fa`: `testBluetoothOutcomeFromAvailability` (`.unsupported`→`.restricted`), `testRestrictedCopyDoesNotPromiseSettings`, `testBannerActionDependsOnTheOutcome` (restricted→ no button)<br>**Android** `android@ebacbb7`: `restrictedDeviceNeedsSettingsEvenBeforeAnyAsk`, `permanentDenialNeedsSettings`<br>**DEVICE** NOT-RUN → C1, C3, C5, C6, C7 — the iOS `.restricted` state needs a Screen Time/MDM-restricted device or simulator profile; the Android "Don't ask again" is manual by nature |
 | **not-yet-asked** | `.notDetermined`: **no prompt anywhere before the Step 2 tap**; card is the only entry point | No request on launch; the Step 2 tap is the only entry point (API 31+: 3 BLE perms; 26–30: BLE + `ACCESS_FINE_LOCATION` together) | Step 2 title: `Turn on Bluetooth for offline LinkUp` (card body above) | — | **iOS** `ios@edb63fa`: `testStepTwoIsTheSingleBluetoothExplainer`, `testFirstRunNeverReadsAPermissionStatus`, `testNoOptionalPermissionHasAFirstRunStep`, `testStepTwoAndRationaleCopyIsPinned`<br>**Android** `android@ebacbb7`: `neverAskedPromptsExactlyOnce`, `onlyPromptOnceMayFireTheOsDialogAndOnlyOncePerSession`, `api31PlusBleSetHasNoLocationPermission`, `api26To30BleSetAsksLocationTogetherWithCoarse`<br>**DEVICE** NOT-RUN → C1, C3, C6 — fresh install on both (`simctl uninstall` / `pm revoke`), then observe that **no** prompt fires during Step 1 |
 
@@ -130,7 +179,7 @@ Android's resting pill copy today: `⚠ Bluetooth paused · Tap to turn on` (`Re
 | State | iOS expected outcome | Android expected outcome | Shared user-facing copy | Settings path | EVIDENCE |
 |---|---|---|---|---|---|
 | **granted** | `.authorized` → OS banners for organizer alerts and friend messages; in-app unread badge unaffected | API 33+: `POST_NOTIFICATIONS` granted → foreground-service notification + alert notifications. API 26–32: no runtime permission, treat as granted | *(none)* | — | **iOS** `ios@edb63fa`: `testNotificationOutcomeFromAuthorizationStatus` (`.authorized`→`.granted`)<br>**Android** `android@ebacbb7`: `notificationsAreInstallTimeBeforeApi33`, `optionalNotificationsAreOnlyAddedOnApi33Plus`<br>**DEVICE** NOT-RUN → C5 (`pm grant … POST_NOTIFICATIONS` on API 33+), C6 — banner delivery needs a real send, not a unit test |
-| **denied** | Explainer card shown once per the contextual trigger, `Not now` dismisses forever; feed and badge keep working; `Notifications are off · Turn on` row stays | Same; never bundled with the BLE request; `askedOnce` persisted | Card: `Get notified when friends message you` / `Even without signal. LinkUp shows the friend's name and the message, and opening it takes you to the chat.` Buttons: `Allow notifications` · `Not now`. Row: `Notifications are off · Turn on` | iOS `openNotificationSettingsURLString` (iOS 16+) → Settings › Notifications › LinkUp · Android `Settings.ACTION_APP_NOTIFICATION_SETTINGS` | **iOS** `ios@edb63fa`: `testNotificationOutcomeFromAuthorizationStatus` (`.denied`→`.denied`), `testNoOptionalPermissionHasAFirstRunStep`, `testEveryPermissionHasCompleteCopy`<br>**Android** `android@ebacbb7`: `everyFeatureUsesTheSameMatrix`, `neverAskedPromptsExactlyOnce`, `optionalNotificationsAreOnlyAddedOnApi33Plus`<br>**DEVICE** NOT-RUN → C5 (`pm revoke … POST_NOTIFICATIONS`), C6, C7 — confirm the card appears once at the contextual trigger and never on launch |
+| **denied** | Explainer card shown once per the contextual trigger, `Not now` dismisses forever; feed and badge keep working; `Notifications are off · Turn on` row stays | Same; never bundled with the BLE request; `askedOnce` persisted | Card: `Festival alerts and messages` / `Get notified offline when organizers send an official festival alert or when a friend's message arrives.` Buttons: `Allow notifications` · `Not now`. Row: `Notifications are off · Turn on` | iOS `openNotificationSettingsURLString` (iOS 16+) → Settings › Notifications › LinkUp · Android `Settings.ACTION_APP_NOTIFICATION_SETTINGS` | **iOS** `ios@edb63fa`: `testNotificationOutcomeFromAuthorizationStatus` (`.denied`→`.denied`), `testNoOptionalPermissionHasAFirstRunStep`, `testEveryPermissionHasCompleteCopy`<br>**Android** `android@ebacbb7`: `everyFeatureUsesTheSameMatrix`, `neverAskedPromptsExactlyOnce`, `optionalNotificationsAreOnlyAddedOnApi33Plus`<br>**DEVICE** NOT-RUN → C5 (`pm revoke … POST_NOTIFICATIONS`), C6, C7 — confirm the card appears once at the contextual trigger and never on launch |
 | **restricted-or-permanently-denied** | `.denied` after the single prompt → row/CTA opens **notification** settings; no re-prompt ever | `!shouldShowRequestPermissionRationale` → `Open Settings` via `ACTION_APP_NOTIFICATION_SETTINGS`, fallback `ACTION_APPLICATION_DETAILS_SETTINGS`; no re-prompt | `Notifications are off. Turn them on in Settings to get alerts when the app is closed.` Button: `Open Settings` | iOS Settings › Notifications › LinkUp · Android App › Notifications | **iOS** `ios@edb63fa`: `testNotificationOutcomeFromAuthorizationStatus` (`.denied`→`.denied`; iOS has no `.restricted` for notifications), `testSettingsRoutes` (notification settings URL), `testGuidanceForEveryOutcome`<br>**Android** `android@ebacbb7`: `permanentDenialNeedsSettings`, `limitedNoticeAndSettingsShortcutOnlyWhereTheyBelong`<br>**DEVICE** NOT-RUN → C5, C8 (deep link), C6, C7 |
 | **not-yet-asked** | `.notDetermined`: requested once, only at the contextual trigger (Announcements entered **or** first friend added), never on first launch | API 33+ `.notDetermined` equivalent: same trigger, same once-only flag. API 26–32: no dialog; card may still explain and deep-link | Card copy above | — | **iOS** `ios@edb63fa`: `testNotificationOutcomeFromAuthorizationStatus` (`.notDetermined`→`.notDetermined`), `testNoOptionalPermissionHasAFirstRunStep`, `testStepOneIsAlwaysUsername`<br>**Android** `android@ebacbb7`: `notificationsAreInstallTimeBeforeApi33`, `optionalNotificationsAreOnlyAddedOnApi33Plus`, `neverAskedPromptsExactlyOnce`<br>**DEVICE** NOT-RUN → C5 (`pm revoke`), C6 — fresh install, enter Announcements, confirm exactly one prompt |
 
