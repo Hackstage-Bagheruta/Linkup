@@ -1,0 +1,1376 @@
+{
+  "spec": "docs/spec/PIN-1.md",
+  "generated_by": "core/meet/gen_pin.mjs",
+  "constants": {
+    "pin_scheme": "linkup://pin?",
+    "request_line": "linkup://pinreq",
+    "decline_line": "linkup://pinreq?decline",
+    "max_message_bytes": 280,
+    "min_acc_m": 1,
+    "max_acc_m": 999,
+    "max_t": 9999999999,
+    "ttl_sec": 1800,
+    "future_skew_sec": 300,
+    "labels": {
+      "expired": "Pin expired",
+      "future": "Pin not valid yet",
+      "noFix": "Waiting for your location"
+    },
+    "now": 1786492800
+  },
+  "format": [
+    {
+      "id": "pin_nibiru",
+      "input": {
+        "kind": "pin",
+        "sentence": "Here I am",
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 12,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "Here I am\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786492795",
+        "bytes": 70,
+        "truncated": false
+      }
+    },
+    {
+      "id": "pin_halo",
+      "input": {
+        "kind": "pin",
+        "sentence": "Here I am",
+        "fix": {
+          "lat": 44.476798,
+          "lon": 26.062843,
+          "accM": 25,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "Here I am\nlinkup://pin?lat=44.476798&lon=26.062843&acc=25&t=1786492795",
+        "bytes": 70,
+        "truncated": false
+      }
+    },
+    {
+      "id": "pin_beach_please",
+      "input": {
+        "kind": "pin",
+        "sentence": "Here I am",
+        "fix": {
+          "lat": 43.961921,
+          "lon": 28.647915,
+          "accM": 6,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "Here I am\nlinkup://pin?lat=43.961921&lon=28.647915&acc=6&t=1786492795",
+        "bytes": 69,
+        "truncated": false
+      }
+    },
+    {
+      "id": "pin_link_only",
+      "input": {
+        "kind": "pin",
+        "sentence": "   ",
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 12,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "linkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786492795",
+        "bytes": 60,
+        "truncated": false
+      }
+    },
+    {
+      "id": "pin_trims_sentence",
+      "input": {
+        "kind": "pin",
+        "sentence": "  Here I am \n",
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 12,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "Here I am\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786492795",
+        "bytes": 70,
+        "truncated": false
+      }
+    },
+    {
+      "id": "pin_rounds_6dp_down",
+      "input": {
+        "kind": "pin",
+        "sentence": "Here",
+        "fix": {
+          "lat": 43.96426949,
+          "lon": 28.64299949,
+          "accM": 10,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "Here\nlinkup://pin?lat=43.964269&lon=28.642999&acc=10&t=1786492795",
+        "bytes": 65,
+        "truncated": false
+      }
+    },
+    {
+      "id": "pin_rounds_6dp_up",
+      "input": {
+        "kind": "pin",
+        "sentence": "Here",
+        "fix": {
+          "lat": 43.96426951,
+          "lon": 28.64299951,
+          "accM": 10,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "Here\nlinkup://pin?lat=43.964270&lon=28.643000&acc=10&t=1786492795",
+        "bytes": 65,
+        "truncated": false
+      }
+    },
+    {
+      "id": "pin_acc_ceil",
+      "input": {
+        "kind": "pin",
+        "sentence": "Here",
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 4.2,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "Here\nlinkup://pin?lat=43.964269&lon=28.642998&acc=5&t=1786492795",
+        "bytes": 64,
+        "truncated": false
+      }
+    },
+    {
+      "id": "pin_acc_sub_metre_is_1",
+      "input": {
+        "kind": "pin",
+        "sentence": "Here",
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 0.3,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "Here\nlinkup://pin?lat=43.964269&lon=28.642998&acc=1&t=1786492795",
+        "bytes": 64,
+        "truncated": false
+      }
+    },
+    {
+      "id": "pin_acc_999_max",
+      "input": {
+        "kind": "pin",
+        "sentence": "Here",
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 999,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "Here\nlinkup://pin?lat=43.964269&lon=28.642998&acc=999&t=1786492795",
+        "bytes": 66,
+        "truncated": false
+      }
+    },
+    {
+      "id": "pin_t_floored",
+      "input": {
+        "kind": "pin",
+        "sentence": "Here",
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 12,
+          "t": 1786492795.9
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "Here\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786492795",
+        "bytes": 65,
+        "truncated": false
+      }
+    },
+    {
+      "id": "pin_fix_age_exactly_ttl",
+      "input": {
+        "kind": "pin",
+        "sentence": "Here",
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 12,
+          "t": 1786491000
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "Here\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786491000",
+        "bytes": 65,
+        "truncated": false
+      }
+    },
+    {
+      "id": "pin_long_sentence_truncated",
+      "input": {
+        "kind": "pin",
+        "sentence": "I am right by the big ferris wheel next to the beach bar with the orange umbrellas, come find me before the headliner starts because after that it will be impossible to move anywhere near the main stage, seriously, it gets packed.",
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 12,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "I am right by the big ferris wheel next to the beach bar with the orange umbrellas, come find me before the headliner starts because after that it will be impossible to move anywhere near the main stage, seriously, i…\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786492795",
+        "bytes": 280,
+        "truncated": true
+      }
+    },
+    {
+      "id": "pin_emoji_not_split",
+      "input": {
+        "kind": "pin",
+        "sentence": "Here 🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧",
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 12,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "Here 🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉…\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786492795",
+        "bytes": 271,
+        "truncated": true
+      }
+    },
+    {
+      "id": "pin_exactly_fits",
+      "input": {
+        "kind": "pin",
+        "sentence": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 12,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786492795",
+        "bytes": 280,
+        "truncated": false
+      }
+    },
+    {
+      "id": "pin_one_byte_over",
+      "input": {
+        "kind": "pin",
+        "sentence": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 12,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "message": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786492795",
+        "bytes": 280,
+        "truncated": true
+      }
+    },
+    {
+      "id": "request_with_sentence",
+      "input": {
+        "kind": "request",
+        "sentence": "Where are you?"
+      },
+      "expected": {
+        "message": "Where are you?\nlinkup://pinreq",
+        "bytes": 30,
+        "truncated": false
+      }
+    },
+    {
+      "id": "request_link_only",
+      "input": {
+        "kind": "request",
+        "sentence": ""
+      },
+      "expected": {
+        "message": "linkup://pinreq",
+        "bytes": 15,
+        "truncated": false
+      }
+    },
+    {
+      "id": "request_emoji_truncated",
+      "input": {
+        "kind": "request",
+        "sentence": "📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍"
+      },
+      "expected": {
+        "message": "📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍📍…\nlinkup://pinreq",
+        "bytes": 279,
+        "truncated": true
+      }
+    },
+    {
+      "id": "decline_with_sentence",
+      "input": {
+        "kind": "decline",
+        "sentence": "Not sharing my location right now."
+      },
+      "expected": {
+        "message": "Not sharing my location right now.\nlinkup://pinreq?decline",
+        "bytes": 58,
+        "truncated": false
+      }
+    },
+    {
+      "id": "decline_link_only",
+      "input": {
+        "kind": "decline",
+        "sentence": " "
+      },
+      "expected": {
+        "message": "linkup://pinreq?decline",
+        "bytes": 23,
+        "truncated": false
+      }
+    }
+  ],
+  "format_errors": [
+    {
+      "id": "out_of_bounds_constanta",
+      "input": {
+        "fix": {
+          "lat": 44.1733,
+          "lon": 28.6383,
+          "accM": 10,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "error": "out_of_bounds"
+      }
+    },
+    {
+      "id": "out_of_bounds_just_north_of_nibiru",
+      "input": {
+        "fix": {
+          "lat": 43.985001,
+          "lon": 28.64,
+          "accM": 10,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "error": "out_of_bounds"
+      }
+    },
+    {
+      "id": "out_of_bounds_bucharest_outside_halo",
+      "input": {
+        "fix": {
+          "lat": 44.4268,
+          "lon": 26.1025,
+          "accM": 10,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "error": "out_of_bounds"
+      }
+    },
+    {
+      "id": "invalid_coordinate_nan",
+      "input": {
+        "fix": {
+          "lat": null,
+          "lon": 28.64,
+          "accM": 10,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "error": "invalid_coordinate"
+      }
+    },
+    {
+      "id": "acc_zero",
+      "input": {
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 0,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "error": "invalid_accuracy"
+      }
+    },
+    {
+      "id": "acc_negative",
+      "input": {
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": -1,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "error": "invalid_accuracy"
+      }
+    },
+    {
+      "id": "acc_999_point_1_too_poor",
+      "input": {
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 999.1,
+          "t": 1786492795
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "error": "accuracy_too_poor"
+      }
+    },
+    {
+      "id": "t_zero",
+      "input": {
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 12,
+          "t": 0
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "error": "invalid_time"
+      }
+    },
+    {
+      "id": "stale_fix_ttl_plus_1",
+      "input": {
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 12,
+          "t": 1786490999
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "error": "stale_fix"
+      }
+    },
+    {
+      "id": "future_fix_skew_plus_1",
+      "input": {
+        "fix": {
+          "lat": 43.964269,
+          "lon": 28.642998,
+          "accM": 12,
+          "t": 1786493101
+        },
+        "now": 1786492800
+      },
+      "expected": {
+        "error": "future_fix"
+      }
+    }
+  ],
+  "parse": [
+    {
+      "id": "pin_nibiru",
+      "text": "Here I am\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786492795",
+      "expected": {
+        "card": true,
+        "kind": "pin",
+        "sentence": "Here I am",
+        "lat": "43.964269",
+        "lon": "28.642998",
+        "acc": 12,
+        "t": 1786492795,
+        "venueId": "nibiru"
+      }
+    },
+    {
+      "id": "pin_halo",
+      "text": "Here I am\nlinkup://pin?lat=44.476798&lon=26.062843&acc=25&t=1786492795",
+      "expected": {
+        "card": true,
+        "kind": "pin",
+        "sentence": "Here I am",
+        "lat": "44.476798",
+        "lon": "26.062843",
+        "acc": 25,
+        "t": 1786492795,
+        "venueId": "halo"
+      }
+    },
+    {
+      "id": "pin_beach_please_nested_in_nibiru",
+      "text": "Here I am\nlinkup://pin?lat=43.961921&lon=28.647915&acc=6&t=1786492795",
+      "expected": {
+        "card": true,
+        "kind": "pin",
+        "sentence": "Here I am",
+        "lat": "43.961921",
+        "lon": "28.647915",
+        "acc": 6,
+        "t": 1786492795,
+        "venueId": "beach_please"
+      }
+    },
+    {
+      "id": "pin_link_only",
+      "text": "linkup://pin?lat=43.964269&lon=28.642998&acc=1&t=1786492795",
+      "expected": {
+        "card": true,
+        "kind": "pin",
+        "sentence": "",
+        "lat": "43.964269",
+        "lon": "28.642998",
+        "acc": 1,
+        "t": 1786492795,
+        "venueId": "nibiru"
+      }
+    },
+    {
+      "id": "pin_multiline_sentence",
+      "text": "Hi!\nI'm here  \nlinkup://pin?lat=43.964269&lon=28.642998&acc=999&t=1786492795",
+      "expected": {
+        "card": true,
+        "kind": "pin",
+        "sentence": "Hi!\nI'm here",
+        "lat": "43.964269",
+        "lon": "28.642998",
+        "acc": 999,
+        "t": 1786492795,
+        "venueId": "nibiru"
+      }
+    },
+    {
+      "id": "pin_bbox_edge_inclusive",
+      "text": "Here I am\nlinkup://pin?lat=43.985000&lon=28.665000&acc=10&t=1786492795",
+      "expected": {
+        "card": true,
+        "kind": "pin",
+        "sentence": "Here I am",
+        "lat": "43.985000",
+        "lon": "28.665000",
+        "acc": 10,
+        "t": 1786492795,
+        "venueId": "nibiru"
+      }
+    },
+    {
+      "id": "pin_expired_still_parses",
+      "text": "Here I am\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786485600",
+      "expected": {
+        "card": true,
+        "kind": "pin",
+        "sentence": "Here I am",
+        "lat": "43.964269",
+        "lon": "28.642998",
+        "acc": 12,
+        "t": 1786485600,
+        "venueId": "nibiru"
+      }
+    },
+    {
+      "id": "request",
+      "text": "Where are you?\nlinkup://pinreq",
+      "expected": {
+        "card": true,
+        "kind": "request",
+        "sentence": "Where are you?"
+      }
+    },
+    {
+      "id": "request_link_only",
+      "text": "linkup://pinreq",
+      "expected": {
+        "card": true,
+        "kind": "request",
+        "sentence": ""
+      }
+    },
+    {
+      "id": "decline",
+      "text": "Not now\nlinkup://pinreq?decline",
+      "expected": {
+        "card": true,
+        "kind": "decline",
+        "sentence": "Not now"
+      }
+    },
+    {
+      "id": "decline_link_only",
+      "text": "linkup://pinreq?decline",
+      "expected": {
+        "card": true,
+        "kind": "decline",
+        "sentence": ""
+      }
+    },
+    {
+      "id": "plain_out_of_bounds",
+      "text": "Here I am\nlinkup://pin?lat=44.173300&lon=28.638300&acc=12&t=1786492795",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_between_venues",
+      "text": "Here I am\nlinkup://pin?lat=44.200000&lon=27.300000&acc=12&t=1786492795",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_5dp",
+      "text": "Here I am\nlinkup://pin?lat=43.96427&lon=28.64300&acc=12&t=1786492795",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_7dp",
+      "text": "Here I am\nlinkup://pin?lat=43.9642690&lon=28.6429980&acc=12&t=1786492795",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_leading_zero_lat",
+      "text": "Here I am\nlinkup://pin?lat=043.964269&lon=28.642998&acc=12&t=1786492795",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_acc_zero",
+      "text": "Here I am\nlinkup://pin?lat=43.964269&lon=28.642998&acc=0&t=1786492795",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_acc_1000",
+      "text": "Here I am\nlinkup://pin?lat=43.964269&lon=28.642998&acc=1000&t=1786492795",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_acc_leading_zero",
+      "text": "Here I am\nlinkup://pin?lat=43.964269&lon=28.642998&acc=012&t=1786492795",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_acc_decimal",
+      "text": "Here I am\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12.0&t=1786492795",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_t_leading_zero",
+      "text": "Here I am\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=01786492795",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_t_11_digits",
+      "text": "Here I am\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=17864927950",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_t_negative",
+      "text": "Here I am\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=-1786492795",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_param_order",
+      "text": "Here\nlinkup://pin?lon=28.642998&lat=43.964269&acc=12&t=1786492795",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_missing_t",
+      "text": "Here\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_extra_param",
+      "text": "Here I am\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786492795&x=1",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_trailing_space",
+      "text": "Here I am\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786492795 ",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_crlf",
+      "text": "Here\r\nlinkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786492795\r",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_not_last_line",
+      "text": "linkup://pin?lat=43.964269&lon=28.642998&acc=12&t=1786492795\nsee you",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_uppercase_scheme",
+      "text": "Here\nLINKUP://pin?lat=43.964269&lon=28.642998&acc=12&t=1786492795",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_request_trailing_slash",
+      "text": "Where?\nlinkup://pinreq/",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_request_empty_query",
+      "text": "Where?\nlinkup://pinreq?",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_request_accept",
+      "text": "OK\nlinkup://pinreq?accept",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_decline_with_value",
+      "text": "No\nlinkup://pinreq?decline=1",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_request_with_coords",
+      "text": "Where?\nlinkup://pinreq?lat=43.964269&lon=28.642998",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_no_link",
+      "text": "Here I am",
+      "expected": {
+        "card": false
+      }
+    }
+  ],
+  "status": [
+    {
+      "id": "fresh_age_0",
+      "input": {
+        "t": 1786492800,
+        "now": 1786492800
+      },
+      "expected": {
+        "status": "fresh"
+      }
+    },
+    {
+      "id": "fresh_age_ttl_inclusive",
+      "input": {
+        "t": 1786491000,
+        "now": 1786492800
+      },
+      "expected": {
+        "status": "fresh"
+      }
+    },
+    {
+      "id": "expired_age_ttl_plus_1",
+      "input": {
+        "t": 1786490999,
+        "now": 1786492800
+      },
+      "expected": {
+        "status": "expired"
+      }
+    },
+    {
+      "id": "expired_hours_old",
+      "input": {
+        "t": 1786485600,
+        "now": 1786492800
+      },
+      "expected": {
+        "status": "expired"
+      }
+    },
+    {
+      "id": "fresh_future_skew_inclusive",
+      "input": {
+        "t": 1786493100,
+        "now": 1786492800
+      },
+      "expected": {
+        "status": "fresh"
+      }
+    },
+    {
+      "id": "future_skew_plus_1",
+      "input": {
+        "t": 1786493101,
+        "now": 1786492800
+      },
+      "expected": {
+        "status": "future"
+      }
+    }
+  ],
+  "guidance": [
+    {
+      "id": "arrow_north",
+      "input": {
+        "ownLat": 43.954269,
+        "ownLon": 28.642998,
+        "ownAccM": 5,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 12,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrow",
+        "bearingDeg": 0,
+        "distanceM": 1100,
+        "label": "1.1 km away"
+      }
+    },
+    {
+      "id": "arrow_south",
+      "input": {
+        "ownLat": 43.974269,
+        "ownLon": 28.642998,
+        "ownAccM": 5,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 12,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrow",
+        "bearingDeg": 180,
+        "distanceM": 1100,
+        "label": "1.1 km away"
+      }
+    },
+    {
+      "id": "arrow_east",
+      "input": {
+        "ownLat": 43.964269,
+        "ownLon": 28.632998,
+        "ownAccM": 5,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 12,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrow",
+        "bearingDeg": 90,
+        "distanceM": 800,
+        "label": "800 m away"
+      }
+    },
+    {
+      "id": "arrow_west",
+      "input": {
+        "ownLat": 43.964269,
+        "ownLon": 28.652998,
+        "ownAccM": 5,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 12,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrow",
+        "bearingDeg": 270,
+        "distanceM": 800,
+        "label": "800 m away"
+      }
+    },
+    {
+      "id": "arrow_north_east_to_beach",
+      "input": {
+        "ownLat": 43.955,
+        "ownLon": 28.64,
+        "ownAccM": 8,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.961921",
+          "lon": "28.647915",
+          "acc": 6,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrow",
+        "bearingDeg": 39.5,
+        "distanceM": 1000,
+        "label": "1.0 km away"
+      }
+    },
+    {
+      "id": "arrow_wraps_359_96_to_0",
+      "input": {
+        "ownLat": 43.96,
+        "ownLon": 28.64,
+        "ownAccM": 5,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.970000",
+          "lon": "28.639990",
+          "acc": 5,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrow",
+        "bearingDeg": 0,
+        "distanceM": 1100,
+        "label": "1.1 km away"
+      }
+    },
+    {
+      "id": "arrow_under_100m_1m_steps",
+      "input": {
+        "ownLat": 43.9636,
+        "ownLon": 28.642998,
+        "ownAccM": 4,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 6,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrow",
+        "bearingDeg": 0,
+        "distanceM": 74,
+        "label": "74 m away"
+      }
+    },
+    {
+      "id": "arrow_hundreds_10m_steps",
+      "input": {
+        "ownLat": 43.962,
+        "ownLon": 28.641,
+        "ownAccM": 4,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 6,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrow",
+        "bearingDeg": 32.4,
+        "distanceM": 300,
+        "label": "300 m away"
+      }
+    },
+    {
+      "id": "arrow_just_outside_arrived",
+      "input": {
+        "ownLat": 43.964139,
+        "ownLon": 28.642998,
+        "ownAccM": 3,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 11,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrow",
+        "bearingDeg": 0,
+        "distanceM": 14,
+        "label": "14 m away"
+      }
+    },
+    {
+      "id": "arrow_from_bucharest_to_nibiru_km",
+      "input": {
+        "ownLat": 44.4268,
+        "ownLon": 26.1025,
+        "ownAccM": 20,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 12,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrow",
+        "bearingDeg": 103.4,
+        "distanceM": 209000,
+        "label": "209.0 km away"
+      }
+    },
+    {
+      "id": "arrived_within_sum_of_acc",
+      "input": {
+        "ownLat": 43.9642,
+        "ownLon": 28.642998,
+        "ownAccM": 5,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 8,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrived",
+        "bearingDeg": null,
+        "distanceM": 8,
+        "label": "You're there (~8 m)"
+      }
+    },
+    {
+      "id": "arrived_same_point",
+      "input": {
+        "ownLat": 43.964269,
+        "ownLon": 28.642998,
+        "ownAccM": 1,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 1,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrived",
+        "bearingDeg": null,
+        "distanceM": 0,
+        "label": "You're there (~0 m)"
+      }
+    },
+    {
+      "id": "arrived_poor_own_acc",
+      "input": {
+        "ownLat": 43.962,
+        "ownLon": 28.641,
+        "ownAccM": 400,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 12,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrived",
+        "bearingDeg": null,
+        "distanceM": 300,
+        "label": "You're there (~300 m)"
+      }
+    },
+    {
+      "id": "arrived_halo_indoor",
+      "input": {
+        "ownLat": 44.4769,
+        "ownLon": 26.0627,
+        "ownAccM": 15,
+        "now": 1786492800,
+        "pin": {
+          "lat": "44.476798",
+          "lon": "26.062843",
+          "acc": 25,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrived",
+        "bearingDeg": null,
+        "distanceM": 16,
+        "label": "You're there (~16 m)"
+      }
+    },
+    {
+      "id": "expired_ttl_plus_1",
+      "input": {
+        "ownLat": 43.954269,
+        "ownLon": 28.642998,
+        "ownAccM": 5,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 12,
+          "t": 1786490999
+        }
+      },
+      "expected": {
+        "state": "expired",
+        "bearingDeg": null,
+        "distanceM": null,
+        "label": "Pin expired"
+      }
+    },
+    {
+      "id": "fresh_at_ttl_exactly",
+      "input": {
+        "ownLat": 43.954269,
+        "ownLon": 28.642998,
+        "ownAccM": 5,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 12,
+          "t": 1786491000
+        }
+      },
+      "expected": {
+        "state": "arrow",
+        "bearingDeg": 0,
+        "distanceM": 1100,
+        "label": "1.1 km away"
+      }
+    },
+    {
+      "id": "expired_beats_no_fix",
+      "input": {
+        "ownLat": null,
+        "ownLon": null,
+        "ownAccM": null,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 12,
+          "t": 1786485600
+        }
+      },
+      "expected": {
+        "state": "expired",
+        "bearingDeg": null,
+        "distanceM": null,
+        "label": "Pin expired"
+      }
+    },
+    {
+      "id": "future_beyond_skew",
+      "input": {
+        "ownLat": 43.954269,
+        "ownLon": 28.642998,
+        "ownAccM": 5,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 12,
+          "t": 1786493101
+        }
+      },
+      "expected": {
+        "state": "expired",
+        "bearingDeg": null,
+        "distanceM": null,
+        "label": "Pin not valid yet"
+      }
+    },
+    {
+      "id": "future_within_skew_is_fresh",
+      "input": {
+        "ownLat": 43.954269,
+        "ownLon": 28.642998,
+        "ownAccM": 5,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 12,
+          "t": 1786493100
+        }
+      },
+      "expected": {
+        "state": "arrow",
+        "bearingDeg": 0,
+        "distanceM": 1100,
+        "label": "1.1 km away"
+      }
+    },
+    {
+      "id": "no_fix_null_position",
+      "input": {
+        "ownLat": null,
+        "ownLon": null,
+        "ownAccM": null,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 12,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "no_fix",
+        "bearingDeg": null,
+        "distanceM": null,
+        "label": "Waiting for your location"
+      }
+    },
+    {
+      "id": "no_fix_missing_accuracy",
+      "input": {
+        "ownLat": 43.954269,
+        "ownLon": 28.642998,
+        "ownAccM": null,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 12,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "no_fix",
+        "bearingDeg": null,
+        "distanceM": null,
+        "label": "Waiting for your location"
+      }
+    },
+    {
+      "id": "no_fix_zero_accuracy",
+      "input": {
+        "ownLat": 43.954269,
+        "ownLon": 28.642998,
+        "ownAccM": 0,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 12,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "no_fix",
+        "bearingDeg": null,
+        "distanceM": null,
+        "label": "Waiting for your location"
+      }
+    }
+  ]
+}
