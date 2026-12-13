@@ -90,6 +90,33 @@ class HttpUplinkService(
         }
     }
 
+    /**
+     * HEAT-GRID v2 `GET /grid?cell=`: returns the signed frame bytes from `frame_hex`. 404 (`not_found`) and
+     * `no_grid_data` are ordinary "no data" answers, not errors; a malformed body is ignored the same way.
+     */
+    override fun fetchGrid(cellId: Long): ByteArray? {
+        val root = base ?: return null
+        return try {
+            val conn = (URL("$root/grid?cell=$cellId").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                useCaches = false
+                setRequestProperty("Accept", "application/json")
+            }
+            try {
+                if (conn.responseCode != 200) return null
+                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val parsed = org.linkup.app.protocol.HeatGridSync.parseResponse(raw) ?: return null
+                parsed.frameHex.hexToBytesOrNull()
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     companion object {
         /** Short enough to stay invisible to the user, long enough for a slow mobile network. */
         const val DEFAULT_TIMEOUT_MS = 5_000

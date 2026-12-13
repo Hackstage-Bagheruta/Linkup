@@ -30,6 +30,8 @@ import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStatus
 import org.linkup.app.protocol.HeatmapSnapshot
+import org.linkup.app.protocol.HeatGrid
+import org.linkup.app.protocol.HeatGridSnapshot
 import org.linkup.app.ui.ReleaseWording
 import org.linkup.app.ui.theme.CrowdScale
 import org.linkup.app.ui.theme.LinkUpTheme
@@ -122,9 +124,16 @@ class FestivalMapView @JvmOverloads constructor(
     private var heatSnapshot: HeatmapSnapshot? = null
     private var heatVisible = false
     var heatmapProvider: (() -> HeatmapSnapshot?)? = null
+
+    /** HEAT-GRID v2: global ~50 m cells; drawn for ANY venue, unlike the Nibiru-only v1 zones. */
+    private var gridHeatSource: GeoJsonSource? = null
+    private var gridHeatSnapshot: HeatGridSnapshot? = null
+    var gridHeatProvider: (() -> HeatGridSnapshot?)? = null
+    private var lastGridRenderKey: String? = null
     private val heatRefresh = object : Runnable {
         override fun run() {
             setHeatmap(heatmapProvider?.invoke())
+            setHeatGrid(gridHeatProvider?.invoke())
             postDelayed(this, 30_000L)
         }
     }
@@ -375,6 +384,8 @@ class FestivalMapView @JvmOverloads constructor(
         meetPinSource = null
         reportsSource = null
         heatSource = null
+        gridHeatSource = null
+        lastGridRenderKey = null
         lastHeatmapRenderKey = null
         locationThrottler.reset()
     }
@@ -551,6 +562,49 @@ class FestivalMapView @JvmOverloads constructor(
         refreshHeatmap()
     }
 
+    /** HEAT-GRID v2 snapshot for the active area (any venue); null keeps the last layer until refresh. */
+    fun setHeatGrid(snapshot: HeatGridSnapshot?) {
+        gridHeatSnapshot = snapshot
+        refreshGridHeat()
+    }
+
+    private fun refreshGridHeat() {
+        val snapshot = gridHeatSnapshot
+        val renderKey = buildString {
+            append(heatVisible).append('|').append(snapshot?.timestamp)
+            snapshot?.cells?.forEach { append('|').append(it.cellId).append(':').append(it.level) }
+        }
+        if (renderKey == lastGridRenderKey) return
+        val features = JSONArray()
+        if (heatVisible && snapshot != null) {
+            for (cell in snapshot.cells) {
+                val box = HeatGrid.cellBbox(cell.cellId)
+                val color = if (cell.level == null) {
+                    MapPalette.HEAT_UNKNOWN_HEX
+                } else {
+                    MapPalette.hexOf(CrowdScale.colorForLevel(cell.level))
+                }
+                val ring = JSONArray()
+                    .put(JSONArray().put(box.minLonE6 / 1e6).put(box.minLatE6 / 1e6))
+                    .put(JSONArray().put(box.maxLonE6 / 1e6).put(box.minLatE6 / 1e6))
+                    .put(JSONArray().put(box.maxLonE6 / 1e6).put(box.maxLatE6 / 1e6))
+                    .put(JSONArray().put(box.minLonE6 / 1e6).put(box.maxLatE6 / 1e6))
+                    .put(JSONArray().put(box.minLonE6 / 1e6).put(box.minLatE6 / 1e6))
+                features.put(JSONObject().put("type", "Feature")
+                    .put("properties", JSONObject().put("color", color))
+                    .put("geometry", JSONObject().put("type", "Polygon")
+                        .put("coordinates", JSONArray().put(ring))))
+            }
+        }
+        gridHeatSource?.setGeoJson(
+            JSONObject().put("type", "FeatureCollection").put("features", features).toString(),
+        )
+        if (gridHeatSource != null) {
+            lastGridRenderKey = renderKey
+            refreshHeatChrome()
+        }
+    }
+
     private fun refreshHeatmap() {
         val snapshot = heatSnapshot
         val renderKey = MapHeatmapRenderKey.of(heatVisible, activeVenueHasHeatmap, snapshot)
@@ -570,10 +624,19 @@ class FestivalMapView @JvmOverloads constructor(
             heatSource?.setGeoJson(JSONObject().put("type", "FeatureCollection").put("features", features).toString())
             if (heatSource != null) lastHeatmapRenderKey = renderKey
         }
-        if (::heatButton.isInitialized) heatButton.visibility = if (activeVenueHasHeatmap) VISIBLE else GONE
+        refreshHeatChrome()
+    }
+
+    /** Button/legend use v1 zones or the v2 grid, so the layer is visible at any venue with grid data. */
+    private fun refreshHeatChrome() {
+        val hasGrid = gridHeatSnapshot != null
+        if (::heatButton.isInitialized) {
+            heatButton.visibility = if (activeVenueHasHeatmap || hasGrid) VISIBLE else GONE
+        }
         if (::heatLegend.isInitialized) {
-            heatLegend.visibility = if (heatVisible && activeVenueHasHeatmap) VISIBLE else GONE
-            val age = snapshot?.let { ((System.currentTimeMillis() / 1000L - it.timestamp).coerceAtLeast(0) / 60) }
+            val stamp = gridHeatSnapshot?.timestamp ?: heatSnapshot?.timestamp
+            heatLegend.visibility = if (heatVisible && (activeVenueHasHeatmap || hasGrid)) VISIBLE else GONE
+            val age = stamp?.let { ((System.currentTimeMillis() / 1000L - it).coerceAtLeast(0) / 60) }
             if (age == null) {
                 heatLegend.text = "Crowd: no current data"
             } else {
@@ -914,6 +977,9 @@ class FestivalMapView @JvmOverloads constructor(
         val heat = GeoJsonSource("heat-zones", "{\"type\":\"FeatureCollection\",\"features\":[]}")
         heatSource = heat
         style.addSource(heat)
+        val gridHeat = GeoJsonSource("grid-heat", "{\"type\":\"FeatureCollection\",\"features\":[]}")
+        gridHeatSource = gridHeat
+        style.addSource(gridHeat)
 
         // 3. Flat festival area / camping ground polygons
         val areaLayer = FillLayer(MapStyleBuilder.LAYER_AREA_FILL, MapStyleBuilder.SOURCE_FESTIVAL).apply {
@@ -944,7 +1010,11 @@ class FestivalMapView @JvmOverloads constructor(
         style.addLayer(FillLayer("heat-fill", "heat-zones").apply {
             setProperties(PropertyFactory.fillColor(Expression.get("color")), PropertyFactory.fillOpacity(0.48f))
         })
+        style.addLayer(FillLayer("grid-heat-fill", "grid-heat").apply {
+            setProperties(PropertyFactory.fillColor(Expression.get("color")), PropertyFactory.fillOpacity(0.42f))
+        })
         refreshHeatmap()
+        refreshGridHeat()
 
         // 4. Solid walkway paths
         val pathLayer = LineLayer(MapStyleBuilder.LAYER_PATH_LINE, MapStyleBuilder.SOURCE_FESTIVAL).apply {
