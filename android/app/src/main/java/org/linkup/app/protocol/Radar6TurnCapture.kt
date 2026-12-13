@@ -69,6 +69,11 @@ class Radar6TurnCapture(
     fun estimate(nowSec: Double): RssiEst.TurnEstimate? {
         if (!isActive) return lastEstimate
         prune(nowSec)
+        if (samples.isEmpty()) {
+            // The whole turn aged out of the 20 s window: the cone is stale, drop it.
+            lastEstimate = null
+            return null
+        }
         val turnSamples = samples.map {
             RssiEst.TurnSample(headingDeg = it.headingDeg, rssiDbm = it.rssiDbm)
         }
@@ -92,7 +97,8 @@ class Radar6TurnCapture(
     }
 
     private fun prune(nowSec: Double) {
-        samples.removeAll { nowSec - it.atSec > windowSec }
+        // A sample exactly windowSec old is outside the window ("older than the 20 s window").
+        samples.removeAll { nowSec - it.atSec >= windowSec }
     }
 
     /** Distinct 30° sectors covered by [headings], matching [RssiEst]'s own binning. */
