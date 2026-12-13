@@ -35,7 +35,7 @@ import {
   zoneNamesFromCatalogue,
   zoneOptions,
 } from "./domain.js";
-import { createOrgApi, fetchDeskSnapshot, ApiError } from "./api.js";
+import { createOrgApi, fetchDeskSnapshot, snapshotError, ApiError } from "./api.js";
 import { createPoller } from "./poll.js";
 
 const SESSION_KEY = "linkup-org-desk-session";
@@ -54,6 +54,8 @@ const state = {
   reports: [],
   reportCounts: null,
   heat: null,
+  /** Why the last poll carried no heat snapshot (503 heatmap_unavailable while the uplink is down). */
+  heatError: null,
   venues: { pois: [], features: [] },
   fallbackFeatures: null,
   zoneNames: new Map(),
@@ -264,16 +266,15 @@ async function pollOnce() {
   if (snapshot.reports) state.reports = snapshot.reports;
   state.reportCounts = snapshot.reportCounts ?? null;
   if (snapshot.heat) state.heat = snapshot.heat;
+  state.heatError = snapshot.feedErrors?.heat ?? null;
   if (snapshot.venues) state.venues = snapshot.venues;
   state.announcementsOk = snapshot.announcements !== null;
   if (snapshot.announcements) state.announcementsRemote = snapshot.announcements;
   if (snapshot.ok) state.lastSyncTs = Date.now();
   renderAll();
   if (feed) feed.setAttribute("aria-busy", "false");
-  if (!snapshot.ok) {
-    const first = snapshot.errors[0];
-    throw first instanceof Error ? first : new ApiError({ status: 0, code: "partial", message: "Part of the desk did not answer." });
-  }
+  const failure = snapshotError(snapshot);
+  if (failure) throw failure;
 }
 
 function startPolling() {
@@ -742,9 +743,13 @@ function renderHeatMeta() {
   const badge = $("#heat-stale");
   badge.dataset.state = badgeState.tone;
   badge.textContent = badgeState.label;
+  // A heat-only failure is named here instead of turning the whole desk "Offline" (ORG-DESK-OFFLINE).
+  const heatGap = state.heatError
+    ? ` The organizer service has no heat uplink right now (${state.heatError.code ?? state.heatError.status ?? "error"}).`
+    : "";
   $("#heat-summary").textContent = rows.length
-    ? `${freshness.label}.${badgeState.note} Levels are exactly what the organizer service published; nothing here is estimated by the desk.`
-    : "No heat snapshot received yet. Levels appear here exactly as the organizer service publishes them.";
+    ? `${freshness.label}.${badgeState.note} Levels are exactly what the organizer service published; nothing here is estimated by the desk.${heatGap}`
+    : `No heat snapshot received yet.${heatGap} Levels appear here exactly as the organizer service publishes them.`;
   $("#heat-frame").textContent = state.heat?.frameHex
     ? `Signed heat frame: ${state.heat.frameBytes} B (${state.heat.frameHex.slice(0, 24)}...). Phones verify it as a broadcast.`
     : "No signed heat frame yet.";

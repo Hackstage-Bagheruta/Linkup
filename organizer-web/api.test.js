@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-import { ApiError, createOrgApi, fetchDeskSnapshot } from "./api.js";
+import { ApiError, createOrgApi, fetchDeskSnapshot, snapshotError } from "./api.js";
+import { createPoller } from "./poll.js";
 
 const NOW = 1_797_100_000_000;
 
@@ -282,7 +283,10 @@ test("one desk snapshot keeps the endpoints that answered and reports the ones t
   });
   await api.login({ user: "ops", password: "x" });
   const snapshot = await fetchDeskSnapshot(api);
-  assert.equal(snapshot.ok, false);
+  // A panel that failed is reported, not fatal: reports answered, so the refresh counts (ORG-DESK-OFFLINE).
+  assert.equal(snapshot.ok, true);
+  assert.equal(snapshot.degraded, true);
+  assert.deepEqual(snapshot.failedFeeds, ["heat"]);
   assert.equal(snapshot.reports.length, 1, "a partial failure keeps what did arrive");
   assert.equal(snapshot.heat, null);
   assert.equal(snapshot.errors.length, 1);
@@ -399,4 +403,74 @@ test("the desk ships no mock data layer", async () => {
   assert.ok(!here.includes("organizer-web/src"), "sanity: tests run from organizer-web/");
   assert.ok(/createOrgApi/.test(appSource), "app.js talks to the real client");
   assert.ok(!/localStorage/.test(appSource), "report state is never cached in localStorage");
+});
+
+// ORG-DESK-OFFLINE: a dead heat uplink used to fail the whole desk snapshot, so the poller never
+// recorded a success and the chip sat on "Offline - no successful sync yet" with reports on screen.
+const deskRoutes = ({ heat = () => okJson({ zones: [] }) } = {}) => (call) => {
+  if (call.url.endsWith("/org/v1/session") && call.method === "POST") return okJson(session);
+  if (call.url.includes("/heat")) return heat(call);
+  if (call.url.includes("/reports")) return okJson({ reports: [{ id: "R-1", category: 1, status: "new", created_at: NOW / 1000 - 30 }], counts: { total: 1, active: 1 } });
+  if (call.url.includes("/venues")) return okJson({ pois: [], features: [] });
+  if (call.url.includes("/announcements")) return okJson({ announcements: [] });
+  return okJson(null);
+};
+
+test("a 503 heatmap_unavailable degrades the heat panel and does NOT fail the desk refresh", async () => {
+  const { api } = apiWith(deskRoutes({ heat: () => ({ status: 503, json: { error: "heatmap_unavailable", reason: "fetch failed" } }) }));
+  await api.login({ user: "ops", password: "x" });
+
+  const snapshot = await fetchDeskSnapshot(api);
+  assert.equal(snapshot.ok, true, "reports answered, so the refresh succeeded");
+  assert.equal(snapshot.degraded, true, "the desk still knows a panel is missing");
+  assert.deepEqual(snapshot.failedFeeds, ["heat"]);
+  assert.equal(snapshot.heat, null);
+  assert.equal(snapshot.reports.length, 1, "the 19-row desk list still arrives");
+  assert.equal(snapshot.feedErrors.heat.code, "heatmap_unavailable");
+  assert.equal(snapshotError(snapshot), null, "nothing to throw: the desk is not offline");
+});
+
+test("reports failing is still a failed refresh, so the desk can say it is stale", async () => {
+  const { api } = apiWith((call) => (call.url.includes("/reports") && !call.url.endsWith("/session")
+    ? { status: 503, json: { error: "db_unavailable" } }
+    : deskRoutes()(call)));
+  await api.login({ user: "ops", password: "x" });
+
+  const snapshot = await fetchDeskSnapshot(api);
+  assert.equal(snapshot.ok, false);
+  assert.deepEqual(snapshot.failedFeeds, ["reports"]);
+  const error = snapshotError(snapshot);
+  assert.ok(error instanceof ApiError, "the poller needs an Error to count a failure");
+  assert.equal(error.code, "db_unavailable");
+  assert.equal(snapshotError({ ok: true }), null);
+});
+
+test("the poller reaches live while only heat is down (banner no longer says 'no data received yet')", async () => {
+  const { api } = apiWith(deskRoutes({ heat: () => ({ status: 503, json: { error: "heatmap_unavailable" } }) }));
+  await api.login({ user: "ops", password: "x" });
+
+  const statuses = [];
+  let now = NOW;
+  const poller = createPoller({
+    run: async () => {
+      const snapshot = await fetchDeskSnapshot(api);
+      const failure = snapshotError(snapshot);
+      if (failure) throw failure;
+      return snapshot;
+    },
+    timers: { setTimeout: () => 1, clearTimeout: () => {} },
+    now: () => now,
+    random: () => 0.5,
+    onStatus: (status) => statuses.push(status),
+  });
+
+  poller.start();
+  for (let i = 0; i < 12; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  poller.stop();
+
+  const live = statuses.find((status) => status.state === "live");
+  assert.ok(live, `expected a live status, got ${statuses.map((s) => s.state).join(",")}`);
+  assert.equal(live.stale, false, "no stale banner: the desk received its reports");
+  assert.equal(live.lastSuccessTs, now);
+  assert.equal(poller.failures, 0, "a degraded panel is not a failed poll");
 });
