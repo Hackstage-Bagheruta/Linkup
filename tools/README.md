@@ -57,3 +57,15 @@ python3 tools/calibrate.py --labels tools/samples/cal_synthetic_labels.json tool
 python3 tools/calibrate.py --check-samples        # synthetic samples match the generator
 python3 -m unittest tools/test_calibrate.py
 ```
+
+## Radar Field Check Analyser (`radar/field_check.py`)
+
+Aggregate-only analyser for the radar field check (`docs/ops/RADAR-FIELD-CHECK.md`, task `b0c52740`). Reads LOG-v1 JSONL exports and prints pass/fail per criterion — never device ids, peer addresses or coordinates.
+
+```bash
+python3 tools/radar/field_check.py --segment side=0-120 --segment 40m=300-400 phone-a.jsonl phone-b.jsonl
+python3 tools/radar/field_check.py --json --segment side=12:04:00-12:06:00 phone-a.jsonl
+python3 -m unittest tools/test_field_check.py
+```
+
+`FC-1` (`rssi_override` coverage side by side ≥ 95 %) and `FC-6` (LOC-FAR state flips ≤ 2/h) are graded from `radar_plot`; `FC-2`…`FC-5` are reported `MANUAL` because LOG-v1 carries no bearing flag, ring/zoom geometry, turn capture or accuracy bucket (filed as `7364ffd4`). Exit codes: `0` pass, `1` fail, `2` bad input, `3` inconclusive (no data for a graded criterion).

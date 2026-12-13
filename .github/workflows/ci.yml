@@ -94,7 +94,7 @@ jobs:
       - run: python3 docs/spec_examples.py
       - run: python3 fixtures/generate.py --check
       - run: python3 fixtures/test_vectors.py
-      - run: python3 -m unittest tools/test_calibrate.py tools/test_gate2_check.py tools/test_release_leak_sweep.py
+      - run: python3 -m unittest tools/test_calibrate.py tools/test_gate2_check.py tools/test_release_leak_sweep.py tools/test_field_check.py
       # AUDIT-X: one cross-cutting check that demo keys, the LogV1 peer log, test hooks and
       # debug-only defaults stay out of release code on both platforms (source level; the
       # android job re-runs it with --strict against the release APK it just built).
