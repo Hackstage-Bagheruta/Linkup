@@ -642,6 +642,25 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
 
     assert.equal((await ctx.call('GET', '/nope')).status, 404);
     assert.equal((await ctx.call('GET', '/org/v1/health')).status, 200);
+
+    // D4 [RULED]: the v0 desk aliases are not in the frozen list and are gone — 404 not_found, the
+    // same answer as any unknown path, and NOT a 405 (the path itself no longer exists). The
+    // canonical spellings must still answer; that is what makes the removal safe.
+    for (const [method, path] of [
+      ['POST', '/org/v1/login'],
+      ['POST', '/org/v1/logout'],
+      ['DELETE', '/org/v1/logout'],
+      ['GET', '/org/v1/whoami'],
+      ['GET', '/org/v1/heatmap'],
+    ]) {
+      const gone = await ctx.call(method, path, method === 'GET'
+        ? { token: ctx.leadToken }
+        : { token: ctx.leadToken, body: { username: 'x', password: 'y' } });
+      assert.equal(gone.status, 404, `${method} ${path} is not in the frozen list`);
+      assert.equal(gone.json.error, 'not_found');
+    }
+    assert.equal((await ctx.call('POST', '/org/v1/session', { body: { user: 'nobody', pass: 'nope' } })).status, 401, 'the canonical session route still answers');
+    assert.equal((await ctx.call('GET', '/org/v1/heat', { token: ctx.leadToken })).status, 200, 'the canonical heat route still answers');
   });
 });
 

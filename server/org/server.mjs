@@ -20,10 +20,14 @@
  *  - duplicate_report is NOT a 409: re-posting the same REPORT frame is an idempotent accept
  *    ({accepted:true, duplicate:true}), because phones queue frames offline and retry. Only a
  *    RE-VOTE by the same device is refused silently (first vote wins, LOW-6 §4.2).
- *  - the desk surface uses the frozen spellings: POST/DELETE /org/v1/session, GET /org/v1/whoami,
- *    GET /org/v1/heat + POST /org/v1/heat/{zone_id}, GET /org/v1/venues, PATCH /org/v1/pois/{id},
- *    GET|POST /org/v1/announcements, PATCH /org/v1/reports/{id} {status}. The old /login, /logout
- *    and /heatmap spellings remain as aliases but the contract names are the ones to use.
+ *  - the desk surface is the frozen list and nothing else (§6, ruling D4): POST|DELETE
+ *    /org/v1/session, GET /org/v1/reports, PATCH /org/v1/reports/{id} {status}, GET|POST
+ *    /org/v1/announcements, GET /org/v1/heat, GET /org/v1/venues, PATCH /org/v1/pois/{id}.
+ *    The v0 aliases /login, /logout, /whoami and /heatmap are GONE (404 not_found): a probe that
+ *    still calls them is a broken probe, not a compatibility requirement. /org/v1/health and
+ *    /org/v1/users are served although §6 lists them as absent, because the platform rehearsal
+ *    (BOOT-2) and the deploy gate's desk provisioning probe them; they need a ruling, not a silent
+ *    deletion.
  *  - a RESOLVE frame produced by the desk MUST be served back in
  *    GET /device/v1/reports/active frames[], otherwise no phone ever learns the report is closed.
  *  - desk rows carry TWO independent fields (spec v1.3 §6.3, ORG-BACKEND-STATE-STATUS):
@@ -271,13 +275,9 @@ const bearer = (req) => {
 const ROUTES = new Map([
   ['/org/v1/health', 'GET, OPTIONS'],
   ['/org/v1/session', 'POST, DELETE, OPTIONS'],
-  ['/org/v1/login', 'POST, OPTIONS'],   // alias kept for old callers
-  ['/org/v1/logout', 'POST, OPTIONS'],  // alias kept for old callers
-  ['/org/v1/whoami', 'GET, OPTIONS'],
   ['/org/v1/reports', 'GET, OPTIONS'],
   ['/org/v1/announcements', 'GET, POST, OPTIONS'],
   ['/org/v1/heat', 'GET, OPTIONS'],
-  ['/org/v1/heatmap', 'GET, OPTIONS'],  // alias kept for old callers
   ['/org/v1/venues', 'GET, OPTIONS'],
   ['/org/v1/users', 'POST, OPTIONS'],
   ['/device/v1/enroll', 'POST, OPTIONS'],
@@ -442,7 +442,7 @@ export function createOrgServer({
       return;
     }
 
-    if (method === 'POST' && (url.pathname === '/org/v1/session' || url.pathname === '/org/v1/login')) {
+    if (method === 'POST' && url.pathname === '/org/v1/session') {
       const body = parseJson(await readBody(req));
       // spec v2 §6 #1 [RULED] body: {"secret":"<desk password>"} -> 201
       //   {token, expires_at, username, role, key_id} — the ONLY place the identity is returned.
@@ -498,7 +498,7 @@ export function createOrgServer({
       return;
     }
 
-    if ((method === 'POST' || method === 'DELETE') && (url.pathname === '/org/v1/logout' || url.pathname === '/org/v1/session')) {
+    if (method === 'DELETE' && url.pathname === '/org/v1/session') {
       const token = bearer(req);
       if (!token) { sendJson(res, 401, { error: 'unauthorized' }); return; }
       run(db, 'UPDATE org_tokens SET revoked = 1 WHERE token_hash = ?', sha256Hex(token));
@@ -715,24 +715,6 @@ export function createOrgServer({
       return;
     }
 
-    if (method === 'GET' && url.pathname === '/org/v1/whoami') {
-      const auth = authOrg(req);
-      if (!auth.ok) {
-        sendJson(res, auth.reason === 'rate_limited' ? 429 : 401, { error: auth.reason === 'rate_limited' ? 'rate_limited' : 'unauthorized' });
-        return;
-      }
-      const row = one(db, 'SELECT expires_at FROM org_tokens WHERE token_hash = ?', sha256Hex(bearer(req)));
-      sendJson(res, 200, {
-        user: auth.username,
-        role: auth.role,
-        key_id: signingKeyId,
-        expires_ts: row?.expires_at ?? null,
-        service: ORG_CONSTANTS.service,
-        api_version: ORG_CONSTANTS.apiVersion,
-      });
-      return;
-    }
-
     if (method === 'GET' && url.pathname === '/org/v1/venues') {
       const auth = authOrg(req);
       if (!auth.ok) {
@@ -824,7 +806,7 @@ export function createOrgServer({
       return;
     }
 
-    if (method === 'GET' && (url.pathname === '/org/v1/heat' || url.pathname === '/org/v1/heatmap')) {
+    if (method === 'GET' && url.pathname === '/org/v1/heat') {
       const auth = authOrg(req);
       if (!auth.ok) {
         sendJson(res, auth.reason === 'rate_limited' ? 429 : 401, { error: auth.reason });
