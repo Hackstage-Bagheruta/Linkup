@@ -107,7 +107,7 @@ Probe: the middle of the sand, **43.961921 N, 28.647915 E** (the sand polygon's 
 > - Reports on the sand would be accepted by Nibiru's box anyway; what this section proves is that the fix is
 >   attributed to **Beach Please**, i.e. the tighter box wins (see `resolveVenueId`).
 > - The venue *pill* uses the SAME rule, so the pill and the report label cannot disagree: inside this box —
->   including at its north-west corner (~43.9642 N, 28.6458 E), where the old nearest-centre picker answered
+>   including at its north-west corner (43.964259 N, 28.645742 E), where the old nearest-centre picker answered
 >   `Nibiru` — both must say **Beach Please**. If a phone shows `Nibiru` anywhere on the sand, the mobile half
 >   has not ported `pickVenueForFix` yet; file it against that half, not against the box.
 
