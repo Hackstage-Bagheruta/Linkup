@@ -2,7 +2,6 @@ package org.linkup.app.debug
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -115,7 +114,7 @@ object DeveloperTools {
                 setTypeface(null, Typeface.BOLD)
                 val bg = customBg ?: if (primary) accent else elevated
                 val fg = when {
-                    customBg != null -> Color.WHITE
+                    customBg != null -> LinkUpTheme.textPrimary
                     primary -> LinkUpTheme.onAccent
                     else -> accent
                 }

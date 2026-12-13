@@ -96,6 +96,7 @@ struct FestivalMapView: View {
                     issueReports: appState.issueReportPins,
                     heatZones: appState.heatZones?.zones ?? [],
                     heatmapLevels: showsHeatmap ? appState.heatmapZoneLevels : [],
+                    assistedPosition: appState.assistedOwnPosition,
                     onSelectFeature: { feature in
                         selectedFeature = feature
                     },
@@ -833,6 +834,72 @@ private final class IssueReportAnnotationView: MLNAnnotationView {
     }
 }
 
+// MARK: - LOC-ASSIST "approximate, via nearby friends"
+
+private final class AssistedPositionAnnotation: MLNPointAnnotation {
+    let estimate: LocAssist.Estimate
+
+    init(estimate: LocAssist.Estimate) {
+        self.estimate = estimate
+        super.init()
+        coordinate = CLLocationCoordinate2D(latitude: estimate.latitude, longitude: estimate.longitude)
+        title = LocAssistWording.label
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+enum LocAssistWording {
+    /// Spec text (LOC-ASSIST.md): caption, annotation title and accessibility label are all this one string.
+    static let label = "Approximate position, via nearby friends"
+
+    /// Accessibility value: how wide the circle is.
+    static func accuracyValue(_ e: LocAssist.Estimate) -> String {
+        "within about \(Int(e.accuracyM.rounded())) m"
+    }
+}
+
+/// Hollow grey-violet dot with a caption: visibly NOT the precise GPS blue dot.
+private final class AssistedPositionAnnotationView: MLNAnnotationView {
+    static let tint = UIColor(red: 0.55, green: 0.45, blue: 0.85, alpha: 1)
+
+    init(annotation: AssistedPositionAnnotation) {
+        super.init(reuseIdentifier: nil)
+        self.annotation = annotation
+        frame = CGRect(x: 0, y: 0, width: 200, height: 46)
+        centerOffset = CGVector(dx: 0, dy: 12)
+        layer.zPosition = 950
+
+        let dot = UIView(frame: CGRect(x: 92, y: 0, width: 16, height: 16))
+        dot.backgroundColor = .white
+        dot.layer.cornerRadius = 8
+        dot.layer.borderWidth = 3
+        dot.layer.borderColor = Self.tint.cgColor
+        addSubview(dot)
+
+        let label = UILabel(frame: CGRect(x: 0, y: 20, width: 200, height: 22))
+        label.text = LocAssistWording.label
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.textColor = .white
+        label.textAlignment = .center
+        label.backgroundColor = Self.tint.withAlphaComponent(0.9)
+        label.layer.cornerRadius = 8
+        label.layer.masksToBounds = true
+        addSubview(label)
+
+        isAccessibilityElement = true
+        accessibilityLabel = LocAssistWording.label
+        accessibilityValue = LocAssistWording.accuracyValue(annotation.estimate)
+        accessibilityIdentifier = "map.assistedPosition"
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
 // MARK: - MapLibre UIViewRepresentable
 
 private final class FestivalPointAnnotation: MLNPointAnnotation {
@@ -927,6 +994,8 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
     /// HEAT-2: zone polygons and their levels; an empty `heatmapLevels` hides the layer.
     let heatZones: [HeatZone]
     let heatmapLevels: [HeatmapZoneLevel]
+    /// LOC-ASSIST (0fff0301): my approximate position from nearby friends (no usable GPS), local only.
+    var assistedPosition: LocAssist.Estimate? = nil
     let onSelectFeature: (FestivalMapFeature) -> Void
     let onSelectIssueReport: (Data) -> Void
     let onFocusApplied: (UUID) -> Void
@@ -991,6 +1060,9 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
 
         // HEAT-2: crowd heatmap fill (applied now, or once the style finished loading).
         coordinator.syncHeatmap(zones: heatZones, levels: heatmapLevels, on: mapView)
+
+        // LOC-ASSIST: "approximate, via nearby friends" dot + accuracy circle (never the GPS blue dot).
+        coordinator.syncAssistedPosition(assistedPosition, on: mapView)
 
         // MEET-1: "Open on map" focus (applied now, or once the style finished loading).
         coordinator.onFocusApplied = onFocusApplied
@@ -1136,6 +1208,57 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
             recenterToVenue(on: mapView, is3D: currentIs3D, animated: false)
             applyPendingFocusIfReady(on: mapView, is3D: currentIs3D)
             applyHeatmap(on: mapView)
+            applyAssistedCircle(on: mapView)
+        }
+
+        // MARK: LOC-ASSIST approximate own position
+
+        static let assistSourceId = "loc-assist-circle"
+        static let assistFillLayerId = "loc-assist-fill"
+        private var assistedPosition: LocAssist.Estimate?
+        private var assistAnnotation: AssistedPositionAnnotation?
+
+        func syncAssistedPosition(_ estimate: LocAssist.Estimate?, on mapView: MLNMapView) {
+            guard estimate != assistedPosition else { return }
+            assistedPosition = estimate
+            if let old = assistAnnotation {
+                mapView.removeAnnotation(old)
+                assistAnnotation = nil
+            }
+            if let estimate {
+                let a = AssistedPositionAnnotation(estimate: estimate)
+                assistAnnotation = a
+                mapView.addAnnotation(a)
+            }
+            applyAssistedCircle(on: mapView)
+        }
+
+        /// Accuracy circle as a 48-gon fill (metres → degrees on the local tangent plane).
+        private func applyAssistedCircle(on mapView: MLNMapView) {
+            guard didConfigureLayers, let style = mapView.style else { return }
+            var shapes: [MLNShape] = []
+            if let e = assistedPosition {
+                let n = 48
+                let dLat = e.accuracyM / 111_320.0
+                let dLon = e.accuracyM / (111_320.0 * max(0.01, cos(e.latitude * .pi / 180)))
+                var coords = (0...n).map { i -> CLLocationCoordinate2D in
+                    let a = Double(i) / Double(n) * 2 * .pi
+                    return CLLocationCoordinate2D(latitude: e.latitude + dLat * sin(a), longitude: e.longitude + dLon * cos(a))
+                }
+                shapes.append(MLNPolygonFeature(coordinates: &coords, count: UInt(coords.count)))
+            }
+            let shape = MLNShapeCollectionFeature(shapes: shapes)
+            if let source = style.source(withIdentifier: Self.assistSourceId) as? MLNShapeSource {
+                source.shape = shape
+            } else {
+                let source = MLNShapeSource(identifier: Self.assistSourceId, shape: shape, options: nil)
+                style.addSource(source)
+                let fill = MLNFillStyleLayer(identifier: Self.assistFillLayerId, source: source)
+                fill.fillColor = NSExpression(forConstantValue: AssistedPositionAnnotationView.tint)
+                fill.fillOpacity = NSExpression(forConstantValue: 0.18)
+                fill.fillOutlineColor = NSExpression(forConstantValue: AssistedPositionAnnotationView.tint)
+                style.addLayer(fill)
+            }
         }
 
         static let heatmapSourceId = "heatmap-zones"
@@ -1300,6 +1423,9 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
             }
             if let report = annotation as? IssueReportAnnotation {
                 return IssueReportAnnotationView(annotation: report)
+            }
+            if let assisted = annotation as? AssistedPositionAnnotation {
+                return AssistedPositionAnnotationView(annotation: assisted)
             }
             guard let festivalAnnotation = annotation as? FestivalPointAnnotation else {
                 return nil

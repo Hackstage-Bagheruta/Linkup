@@ -55,8 +55,11 @@ data class Radar6FindSnapshot(
     val accuracyM: Double?,
     val warmerColder: Radar6FindController.WarmerColder,
     val sessionCount: Int,
-    /** Latest filtered BLE RSSI (dBm) for the found friend; feeds the body-turn estimate. */
-    val rssiDbm: Int? = null,
+    /**
+     * Latest Kalman-filtered BLE RSSI (dBm) for the found friend; feeds the body-turn estimate and
+     * FIND-WARMTH's secondary trend (never the level, which comes from distance).
+     */
+    val rssiDbm: Double? = null,
     /** LOC-FUSE: methods behind the fix, e.g. ["ble", "net", "rssi"]. */
     val sources: List<String> = emptyList(),
     /** LOC-FUSE: methods disagree (or RSSI alone) -> the UI shows the imprecise-location hint. */

@@ -5,6 +5,7 @@ import XCTest
 final class Radar6UITests: XCTestCase {
     private let ana = "a1a1a1a1a1a1a1a1"
     private let bob = "b2b2b2b2b2b2b2b2"
+    private let cleo = "c3c3c3c3c3c3c3c3"
     private var app: XCUIApplication!
 
     override func setUp() {
@@ -65,5 +66,25 @@ final class Radar6UITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Colder"].exists)
         app.buttons["find.close"].tap()
         XCTAssertTrue(row.waitForExistence(timeout: 5))
+    }
+
+    /// RADAR-PRECISION F2/F3 (5151407c): Cleo is ~4 m away with an 18 m fix → "close by" with no halo number, on
+    /// the centre "direction unknown" marker; Find shows no arrow and suggests the 360° turn.
+    func testUnknownBearingFriendIsNotDrawnAtABearing() {
+        let marker = app.buttons["radar.unknownBearing.\(cleo)"]
+        XCTAssertTrue(marker.waitForExistence(timeout: 10))
+        XCTAssertTrue(marker.label.contains("Cleo"))
+        XCTAssertTrue(marker.label.contains("close by"))
+        XCTAssertTrue(marker.label.contains("direction unknown"))
+        XCTAssertFalse(marker.label.contains("close by ("), "the halo is not a distance")
+        XCTAssertFalse(app.buttons["radar.point.\(cleo)"].exists)
+        marker.tap()
+
+        let find = app.buttons["radar.card.find"]
+        XCTAssertTrue(find.waitForExistence(timeout: 5))
+        find.tap()
+        XCTAssertTrue(app.staticTexts["find.directionUnknown"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.images["find.arrow"].exists)
+        app.buttons["find.close"].tap()
     }
 }

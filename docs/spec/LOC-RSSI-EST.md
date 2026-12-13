@@ -39,6 +39,10 @@ Task: `59fd3132` · Reference: `core/radar/rssi_est.mjs` · Vectors: `core/radar
 
 ## 3. Method C2 — Body-Turn Bearing (`estimateBearingFromTurn`)
 
+**Input is RAW advert RSSI** (RADAR-PRECISION F4, `5151407c`): each sample pairs one advert's raw RSSI with
+the heading at that advert's timestamp. CAL-2's p75 window + Kalman (time constant ~1.8 s at 10 Hz) lags a
+30°/s turn by ~60° in the turn direction (vectors `turn_lag_*`: raw cw/ccw error ≤ 15°, filtered ≥ 30°).
+
 ### Model & Inputs
 - `samples`: `Array<{ headingDeg, rssi }>` recorded while the finder holds the phone against their chest and rotates ~360°.
 - Human body attenuation at 2.4 GHz (`10–20 dB`) creates a cardioid pattern whose peak aligns with the friend's direction:

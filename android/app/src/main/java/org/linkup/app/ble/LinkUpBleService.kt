@@ -1220,7 +1220,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         val name = peerRegistry.resolveDisplayName(peerId) ?: peerId.shortHex()
         val own = ownRadarFix(nowSec)
         val ownFix = own?.let { Radar6.OwnFix(it.lat, it.lon, it.fix.accuracyM, it.fix.age) }
-        val rssi = peerRegistry.snapshots().firstOrNull { it.userId == peerId }?.distanceM
+        val peerSnapshot = peerRegistry.snapshots().firstOrNull { it.userId == peerId }
+        val rssi = peerSnapshot?.distanceM
+        // FIND-WARMTH trend input: the 1 s tick writes findLastRssi; before that (or when the
+        // peer has not been seen this tick) fall back to the peer's own filtered RSSI.
+        val findRssiDbm = findLastRssi ?: peerSnapshot?.filteredRssiDbm
         val state = fusedPlotFor(
             peerId = peerId,
             peerIdHex = peerIdHex,
@@ -1252,7 +1256,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 accuracyM = plot.peer.accuracyM,
                 warmerColder = findWarmerColder,
                 sessionCount = radar6Find.sessionCount,
-                rssiDbm = findLastRssi?.toInt(),
+                rssiDbm = findRssiDbm,
                 sources = state.methodKeys,
                 imprecise = imprecise,
             )
@@ -1268,7 +1272,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 accuracyM = null,
                 warmerColder = findWarmerColder,
                 sessionCount = radar6Find.sessionCount,
-                rssiDbm = findLastRssi?.toInt(),
+                rssiDbm = findRssiDbm,
                 sources = state.methodKeys,
                 imprecise = false,
             )

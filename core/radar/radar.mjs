@@ -390,15 +390,29 @@ export const RADAR6 = Object.freeze({
   /** Find mode (§Find, no wire change): last FLAG_REQ <= 3 s old → answer every 2 s. */
   findReqMaxAgeSec: 3,
   findMinTxIntervalSec: 2,
-  /**
-   * LOC-FAR (6db53ab1, field bug at Halo Arena): a fresh BLE signal stronger than this (Kalman RSSI, dBm,
-   * strictly greater) means the friend is within a few metres, whatever an indoor GPS says.
-   */
-  closeRssiDbm: -65,
-  /** The RSSI must be at most this old (s, finder clock) to override GPS. */
+  /** RSSI at most this old (s, finder clock) may contradict GPS (LOC-FAR 6db53ab1). */
   closeRssiMaxAgeSec: 10,
-  /** Only a GPS distance beyond this (m) is overridden: a near GPS point keeps its direction. */
-  closeRssiMinGpsM: 10,
+  /**
+   * RADAR-PRECISION F1 (5151407c): RSSI as a PHYSICAL UPPER BOUND on distance, replacing LOC-FAR's single
+   * -65 dBm cut. dMax(r) = 10^((tx - r + margin) / (10 nMin)): tx at 1 m, the lowest path-loss exponent
+   * seen indoors (corridor waveguide) and a constructive-multipath margin. -75 dBm -> ~24 m.
+   * N2: tx -59 is deliberately NOT the per-platform CAL-2 tx (Android -56, iOS -60). It is a bound, not an
+   * estimate: the +6 dB margin covers the whole tx spread (a -56 Android sender is 3 dB inside it) plus
+   * multipath, so the bound never needs the peer platform and does not move when CAL-2 is recalibrated.
+   */
+  rssiBoundTxDbm: -59,
+  rssiBoundNMin: 1.6,
+  rssiBoundMarginDb: 6,
+  /** Hysteresis: enter "RSSI contradicts GPS" after this many consecutive contradicted ticks ... */
+  contradictEnterTicks: 2,
+  /** ... and leave it only after this many seconds without a contradiction. */
+  contradictExitSec: 10,
+  /** F2: a GPS bearing is shown only when both (smoothed) accuracies are at most this (m) ... */
+  bearingMaxAccuracyM: 20,
+  /** ... and the compass heading accuracy is within 0..this (deg). */
+  compassMaxAccuracyDeg: 45,
+  /** F3: an RSSI distance below this (m) is never printed as a number ("close by"). */
+  rssiNumberMinM: 5,
 });
 
 /**
@@ -490,7 +504,53 @@ function newestFixAt(history) {
 function r6Label(distance, halo) {
   if (distance > 2 * halo) return { kind: 'exact', label: `${Math.round(distance)} m` };
   if (distance > halo) return { kind: 'approx', label: `~${Math.round(distance)} m` };
-  return { kind: 'close', label: `close by (~${Math.round(halo)} m)` };
+  // F3: the halo is an uncertainty, not a distance: never print it as "close by (~25 m)".
+  return { kind: 'close', label: 'close by' };
+}
+
+/** F3: RSSI distance label: unknown or < 5 m -> "close by" (no false "~1 m"), else "~N m". */
+function rssiLabel(d) {
+  if (d == null || d < RADAR6.rssiNumberMinM) return { kind: 'close', label: 'close by' };
+  return { kind: 'approx', label: `~${Math.round(d)} m` };
+}
+
+/** F1: largest distance (m) physically compatible with this RSSI; NaN when the RSSI is not finite. */
+export function rssiUpperBoundM(rssiDbm) {
+  if (!Number.isFinite(rssiDbm)) return NaN;
+  return 10 ** ((RADAR6.rssiBoundTxDbm - rssiDbm + RADAR6.rssiBoundMarginDb) / (10 * RADAR6.rssiBoundNMin));
+}
+
+/** F1 (instantaneous): a fresh RSSI (0..10 s) whose upper bound is below the GPS distance. */
+export function rssiContradictsGps(gpsDistanceM, rssiDbm, rssiAgeSec) {
+  return Number.isFinite(gpsDistanceM) && Number.isFinite(rssiAgeSec) &&
+    rssiAgeSec >= 0 && rssiAgeSec <= RADAR6.closeRssiMaxAgeSec &&
+    gpsDistanceM > rssiUpperBoundM(rssiDbm);
+}
+
+/** F1 hysteresis state per friend (RAM only). */
+export function newRssiContradictionState() {
+  return { active: false, streak: 0, lastAt: null };
+}
+
+/**
+ * F1 hysteresis, one call per radar tick per friend: enter after `contradictEnterTicks` consecutive
+ * contradicted ticks; stay while the last contradiction is at most `contradictExitSec` old.
+ */
+export function rssiContradictionStep(state, { now, contradicted }) {
+  const s = state ?? newRssiContradictionState();
+  if (contradicted) {
+    const streak = s.streak + 1;
+    return { active: s.active || streak >= RADAR6.contradictEnterTicks, streak, lastAt: now };
+  }
+  const active = s.active && s.lastAt != null && now - s.lastAt <= RADAR6.contradictExitSec;
+  return { active, streak: 0, lastAt: active ? s.lastAt : null };
+}
+
+/** F2: compass usable for a bearing: unknown (null) counts as usable; else 0..45 deg. */
+function compassOk(headingAccuracyDeg) {
+  if (headingAccuracyDeg == null) return true;
+  return Number.isFinite(headingAccuracyDeg) && headingAccuracyDeg >= 0 &&
+    headingAccuracyDeg <= RADAR6.compassMaxAccuracyDeg;
 }
 
 /**
@@ -531,18 +591,10 @@ export function radarPlotLogDetail(plot, rssiDbm) {
     rssi_b: rssiBucket(rssiDbm),
     label: plot.labelKind,
     rssi_override: plot.rssiOverride === true,
+    bearing: plot.bearingKnown === true,
   };
 }
 
-/**
- * LOC-FAR (6db53ab1): true when a fresh, strong BLE RSSI must override a far GPS distance:
- * rssiDbm > -65 (strict), 0 <= rssiAgeSec <= 10 and the GPS distance > 10 m.
- */
-export function strongRssiOverridesGps(gpsDistanceM, rssiDbm, rssiAgeSec) {
-  return Number.isFinite(gpsDistanceM) && gpsDistanceM > RADAR6.closeRssiMinGpsM &&
-    Number.isFinite(rssiDbm) && rssiDbm > RADAR6.closeRssiDbm &&
-    Number.isFinite(rssiAgeSec) && rssiAgeSec >= 0 && rssiAgeSec <= RADAR6.closeRssiMaxAgeSec;
-}
 
 /**
  * r6 (§1/§2/§4/§5): friend as a POINT with a halo of radius u = sqrt(own_acc^2 + peer_acc^2)
@@ -557,14 +609,22 @@ export function strongRssiOverridesGps(gpsDistanceM, rssiDbm, rssiAgeSec) {
  * @param {Array} [s.peerHistory] [{lat,lon,accuracyM,at}]
  * @param {number|null} [s.rssiDistanceM] fallback distance for the no-GPS list
  * @param {number|null} [s.rangeM] current radar range (auto-zoom); clamps the point to the rim
- * @param {number|null} [s.rssiDbm] LOC-FAR: Kalman-smoothed BLE RSSI of this friend (dBm), or null
- * @param {number|null} [s.rssiAgeSec] LOC-FAR: age of that RSSI (s); RSSI older than 10 s is ignored
+ * @param {number|null} [s.rssiDbm] Kalman-smoothed BLE RSSI of this friend (dBm), or null
+ * @param {number|null} [s.rssiAgeSec] age of that RSSI (s); RSSI older than 10 s is ignored
+ * @param {boolean|null} [s.rssiContradicted] F1 hysteresis output (`rssiContradictionStep(...).active`);
+ *   null -> the instantaneous rule `rssiContradictsGps`
+ * @param {number|null} [s.headingAccuracyDeg] F2 compass accuracy (deg); null = unknown, treated as usable
+ *
+ * RADAR-PRECISION (5151407c, human lead approved; amends the r6 rule "a GPS friend is ALWAYS a point at
+ * the GPS bearing"): the point always carries `bearingKnown`. It is true only when d > 2u, both smoothed
+ * accuracies <= 20 m, the RSSI does not contradict the GPS and the compass is usable; otherwise the UI
+ * draws the friend on the "direction unknown" marker at the centre and Find shows no arrow.
  * @returns {{kind:'point', source:'gps', bearingDeg:number, distanceM:number, trueDistanceM:number,
  *            haloM:number, label:string, labelKind:'exact'|'approx'|'close', clamped:boolean,
  *            rangeM:number|null, own:object, peer:object}
  *          |{kind:'list', source:'rssi', distanceM:number|null, label:string}}
  */
-export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssiDistanceM = null, rangeM = null, peerMaxAgeSec = RADAR6.peerFixTtlSec, rssiDbm = null, rssiAgeSec = null }) {
+export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssiDistanceM = null, rangeM = null, peerMaxAgeSec = RADAR6.peerFixTtlSec, rssiDbm = null, rssiAgeSec = null, rssiContradicted = null, headingAccuracyDeg = null }) {
   const ownOk = own && Number.isFinite(own.lat) && Number.isFinite(own.lon) &&
     Number.isFinite(own.accuracyM) && own.accuracyM > 0 && Number.isFinite(own.age) &&
     own.age >= 0 && own.age <= RADAR3.ownFixMaxAgeSec;
@@ -591,19 +651,24 @@ export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssi
       const trueDistanceM = haversineMeters(smOwn.lat, smOwn.lon, smPeer.lat, smPeer.lon);
       const bearingDeg = initialBearingDegrees(smOwn.lat, smOwn.lon, smPeer.lat, smPeer.lon);
       const haloM = Math.sqrt(smOwn.accuracyM * smOwn.accuracyM + smPeer.accuracyM * smPeer.accuracyM);
-      if (strongRssiOverridesGps(trueDistanceM, rssiDbm, rssiAgeSec)) {
-        // LOC-FAR: an indoor GPS can be confidently wrong by 100+ m; a strong fresh BLE signal cannot.
-        // The friend is "close by"; the point sits at the RSSI distance (0 when unknown), never at the rim.
+      const contradicted = typeof rssiContradicted === 'boolean'
+        ? rssiContradicted
+        : rssiContradictsGps(trueDistanceM, rssiDbm, rssiAgeSec);
+      if (contradicted) {
+        // LOC-FAR + F1: an indoor GPS can be confidently wrong by 100+ m; the BLE signal bounds the distance.
+        // Distance = the RSSI estimate (0 when unknown), never at the rim; no bearing (F2).
         const d = Number.isFinite(rssiDistanceM) ? Math.max(0, rssiDistanceM) : null;
+        const { kind, label } = rssiLabel(d);
         return {
           kind: 'point',
           source: 'gps',
           bearingDeg,
+          bearingKnown: false,
           distanceM: d ?? 0,
           trueDistanceM,
           haloM,
-          label: d == null ? 'close by' : `close by (~${Math.round(d)} m)`,
-          labelKind: 'close',
+          label,
+          labelKind: kind,
           clamped: false,
           rangeM: Number.isFinite(rangeM) ? rangeM : null,
           rssiOverride: true,
@@ -613,10 +678,14 @@ export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssi
       }
       const { kind, label } = r6Label(trueDistanceM, haloM);
       const clamp = Number.isFinite(rangeM) && rangeM > 0 && trueDistanceM > rangeM;
+      const bearingKnown = trueDistanceM > 2 * haloM &&
+        smOwn.accuracyM <= RADAR6.bearingMaxAccuracyM && smPeer.accuracyM <= RADAR6.bearingMaxAccuracyM &&
+        compassOk(headingAccuracyDeg);
       return {
         kind: 'point',
         source: 'gps',
         bearingDeg,
+        bearingKnown,
         distanceM: clamp ? rangeM : trueDistanceM,
         trueDistanceM,
         haloM,
@@ -631,11 +700,17 @@ export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssi
     }
   }
 
-  const d = Number.isFinite(rssiDistanceM) ? Math.max(0, rssiDistanceM) : null;
-  return {
-    kind: 'list',
-    source: 'rssi',
-    distanceM: d,
-    label: d == null ? 'Nearby, no direction' : `Nearby, no direction (~${Math.round(d)} m)`,
-  };
+  return { kind: 'list', source: 'rssi', distanceM: listDistance(rssiDistanceM), label: r6ListLabel(rssiDistanceM) };
+}
+
+function listDistance(rssiDistanceM) {
+  return Number.isFinite(rssiDistanceM) ? Math.max(0, rssiDistanceM) : null;
+}
+
+/** "Nearby, no direction" row: unknown -> plain; < 5 m -> "Close by, no direction" (F3); else "(~N m)". */
+export function r6ListLabel(rssiDistanceM) {
+  const d = listDistance(rssiDistanceM);
+  if (d == null) return 'Nearby, no direction';
+  if (d < RADAR6.rssiNumberMinM) return 'Close by, no direction';
+  return `Nearby, no direction (~${Math.round(d)} m)`;
 }

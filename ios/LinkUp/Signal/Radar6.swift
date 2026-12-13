@@ -1,7 +1,8 @@
 import Foundation
 
-/// RADAR r6 (SPEC_CHANGE #6814, core task 2c543821, iOS task 9ba33e47): a friend with a GPS fix is ALWAYS a
-/// point on the radar, with an uncertainty halo around the point. No ring around me.
+/// RADAR r6 (SPEC_CHANGE #6814, core task 2c543821, iOS task 9ba33e47): a friend with a GPS fix is a point on
+/// the radar, with an uncertainty halo around the point. RADAR-PRECISION (5151407c, human lead approved): the
+/// point is drawn at its bearing only when `bearingKnown`; otherwise on the centre "direction unknown" marker.
 /// Pure port of `core/radar/radar.mjs` r6 (`smoothFixes`, `plotR6`, `pickRangeM`); replays
 /// `core/radar/traces/radar6_vectors.json` in `Radar6VectorTests`.
 public enum Radar6 {
@@ -17,13 +18,23 @@ public enum Radar6 {
     public static let warmerColderMaxM: Double = 10
     /// Find: haptic tick for every 2 m of approach.
     public static let hapticStepM: Double = 2
-    /// LOC-FAR (6db53ab1): a fresh Kalman RSSI strictly above this (dBm) means "next to you", whatever an
-    /// indoor GPS says (core `RADAR6.closeRssiDbm`).
-    public static let closeRssiDbm: Double = -65
-    /// The RSSI must be at most this old (s) to override GPS.
+    /// RSSI at most this old (s) may contradict GPS (LOC-FAR 6db53ab1).
     public static let closeRssiMaxAgeSec: Double = 10
-    /// Only a GPS distance beyond this (m) is overridden; a near GPS point keeps its own distance.
-    public static let closeRssiMinGpsM: Double = 10
+    /// RADAR-PRECISION F1 (5151407c): RSSI as a physical upper bound on distance,
+    /// dMax = 10^((tx − r + margin) / (10 nMin)); −75 dBm → ~24 m (core `RADAR6.rssiBound*`).
+    public static let rssiBoundTxDbm: Double = -59
+    public static let rssiBoundNMin: Double = 1.6
+    public static let rssiBoundMarginDb: Double = 6
+    /// Hysteresis: enter after this many consecutive contradicted ticks …
+    public static let contradictEnterTicks = 2
+    /// … leave only when the last contradiction is older than this (s).
+    public static let contradictExitSec: Double = 10
+    /// F2: a GPS bearing needs both smoothed accuracies ≤ this (m) …
+    public static let bearingMaxAccuracyM: Double = 20
+    /// … and a compass heading accuracy within 0…this (deg).
+    public static let compassMaxAccuracyDeg: Double = 45
+    /// F3: an RSSI distance below this (m) is never printed as a number.
+    public static let rssiNumberMinM: Double = 5
 
     public struct Fix: Equatable, Sendable {
         public var latitude: Double
@@ -112,7 +123,7 @@ public enum Radar6 {
         case precise
         /// u < d ≤ 2u: "~12 m"
         case approximate
-        /// d ≤ u: "close by (~u m)", point still at the GPS bearing, extra-faded halo
+        /// d ≤ u: "close by" (no number: the halo is an uncertainty, not a distance), no bearing
         case closeBy
     }
 
@@ -129,6 +140,9 @@ public enum Radar6 {
         public var rssiOverride: Bool = false
         /// LOC-FAR: the GPS-to-GPS distance of the smoothed fixes (= reference `trueDistanceM`), nil for UWB.
         public var gpsDistanceM: Double? = nil
+        /// RADAR-PRECISION F2: the direction can be known (GPS d > 2u with both acc ≤ 20 m, not contradicted,
+        /// compass usable; or a UWB direction). False → draw on the centre "direction unknown" marker, no arrow.
+        public var bearingKnown: Bool = true
     }
 
     public static func uncertaintyM(ownAccuracyM: Double, peerAccuracyM: Double) -> Double {
@@ -146,8 +160,54 @@ public enum Radar6 {
         switch precision(distanceM: d, haloM: u) {
         case .precise: return "\(Int(d.rounded())) m"
         case .approximate: return "~\(Int(d.rounded())) m"
-        case .closeBy: return "close by (~\(Int(u.rounded())) m)"
+        case .closeBy: return "close by"
         }
+    }
+
+    /// F3: label for an RSSI distance: unknown or < 5 m → "close by", else "~N m".
+    public static func rssiLabel(_ d: Double?) -> (precision: Precision, label: String) {
+        guard let d, d >= rssiNumberMinM else { return (.closeBy, "close by") }
+        return (.approximate, "~\(Int(d.rounded())) m")
+    }
+
+    /// F1: largest distance (m) physically compatible with this RSSI (NaN when not finite).
+    public static func rssiUpperBoundM(_ rssiDbm: Double) -> Double {
+        guard rssiDbm.isFinite else { return .nan }
+        return pow(10, (rssiBoundTxDbm - rssiDbm + rssiBoundMarginDb) / (10 * rssiBoundNMin))
+    }
+
+    /// F1 instantaneous rule: fresh RSSI (0…10 s) whose upper bound is below the GPS distance.
+    public static func rssiContradictsGps(gpsDistanceM: Double, rssiDbm: Double?, rssiAgeSec: Double?) -> Bool {
+        guard gpsDistanceM.isFinite, let rssi = rssiDbm, rssi.isFinite,
+              let age = rssiAgeSec, age.isFinite, age >= 0, age <= closeRssiMaxAgeSec else { return false }
+        return gpsDistanceM > rssiUpperBoundM(rssi)
+    }
+
+    /// F1 hysteresis per friend (core `rssiContradictionStep`), one step per radar tick.
+    public struct ContradictionState: Equatable, Sendable {
+        public var active = false
+        public var streak = 0
+        public var lastAt: Double?
+        public init(active: Bool = false, streak: Int = 0, lastAt: Double? = nil) {
+            self.active = active
+            self.streak = streak
+            self.lastAt = lastAt
+        }
+
+        public func step(now: Double, contradicted: Bool) -> ContradictionState {
+            if contradicted {
+                let s = streak + 1
+                return ContradictionState(active: active || s >= Radar6.contradictEnterTicks, streak: s, lastAt: now)
+            }
+            let keep = active && lastAt.map { now - $0 <= Radar6.contradictExitSec } == true
+            return ContradictionState(active: keep, streak: 0, lastAt: keep ? lastAt : nil)
+        }
+    }
+
+    /// F2: unknown compass accuracy (nil) counts as usable; else 0…45°.
+    public static func compassOk(_ headingAccuracyDeg: Double?) -> Bool {
+        guard let a = headingAccuracyDeg else { return true }
+        return a.isFinite && a >= 0 && a <= compassMaxAccuracyDeg
     }
 
     /// Current own fix as the reference gets it (age ≤ 10 s required).
@@ -170,7 +230,8 @@ public enum Radar6 {
     /// has no timestamped fix either — falling back to `now` would keep a timestamp-less fix on the radar for ever.
     public static func plotGPS(now: Double, own: OwnNow?, peer: Fix?, ownHistory: [Fix] = [], peerHistory: [Fix] = [],
                                peerMaxAgeSec: Double = peerFixTtlSec, rssiDbm: Double? = nil,
-                               rssiAgeSec: Double? = nil, rssiDistanceM: Double? = nil) -> Plot? {
+                               rssiAgeSec: Double? = nil, rssiDistanceM: Double? = nil,
+                               rssiContradicted: Bool? = nil, headingAccuracyDeg: Double? = nil) -> Plot? {
         guard let own, let p = peer,
               own.latitude.isFinite, own.longitude.isFinite, own.accuracyM.isFinite, own.accuracyM > 0,
               own.ageSec.isFinite, own.ageSec >= 0, own.ageSec <= Radar3.ownFixMaxAgeSec
@@ -188,15 +249,18 @@ public enum Radar6 {
         let d = RadarDirectionMath.haversineDistanceMeters(lat1: o.latitude, lon1: o.longitude, lat2: f.latitude, lon2: f.longitude)
         let bearing = RadarDirectionMath.initialBearingDegrees(lat1: o.latitude, lon1: o.longitude, lat2: f.latitude, lon2: f.longitude)
         let u = uncertaintyM(ownAccuracyM: o.accuracyM, peerAccuracyM: f.accuracyM)
-        if strongRssiOverridesGps(gpsDistanceM: d, rssiDbm: rssiDbm, rssiAgeSec: rssiAgeSec) {
-            // LOC-FAR: an indoor GPS can be confidently wrong by 100+ m; a strong fresh BLE signal cannot.
+        let contradicted = rssiContradicted ?? rssiContradictsGps(gpsDistanceM: d, rssiDbm: rssiDbm, rssiAgeSec: rssiAgeSec)
+        if contradicted {
+            // LOC-FAR + F1: an indoor GPS can be confidently wrong by 100+ m; the BLE signal bounds the distance.
             let r = rssiDistanceM.flatMap { $0.isFinite ? Swift.max(0, $0) : nil }
-            return Plot(bearingDeg: bearing, distanceM: r ?? 0, haloM: u, precision: .closeBy,
-                        label: r.map { "close by (~\(Int($0.rounded())) m)" } ?? "close by",
-                        rssiOverride: true, gpsDistanceM: d)
+            let l = rssiLabel(r)
+            return Plot(bearingDeg: bearing, distanceM: r ?? 0, haloM: u, precision: l.precision, label: l.label,
+                        rssiOverride: true, gpsDistanceM: d, bearingKnown: false)
         }
+        let known = d > 2 * u && o.accuracyM <= bearingMaxAccuracyM && f.accuracyM <= bearingMaxAccuracyM &&
+            compassOk(headingAccuracyDeg)
         return Plot(bearingDeg: bearing, distanceM: d, haloM: u, precision: precision(distanceM: d, haloM: u),
-                    label: label(distanceM: d, haloM: u), gpsDistanceM: d)
+                    label: label(distanceM: d, haloM: u), gpsDistanceM: d, bearingKnown: known)
     }
 
     // MARK: - LOC-FAR LOG-v1 radar_plot buckets (core RADAR_PLOT_LOG, LOC-FUSE §8)
@@ -232,15 +296,8 @@ public enum Radar6 {
         }
         return ["halo_b": meterBucket(plot.haloM), "gps_dist_b": meterBucket(plot.gpsDistanceM),
                 "rssi_b": rssiBucket(freshRssiDbm), "label": kind,
-                "rssi_override": plot.rssiOverride ? "true" : "false"]
-    }
-
-    /// LOC-FAR (core `strongRssiOverridesGps`): RSSI > -65 dBm (strict), 0 ≤ age ≤ 10 s, GPS distance > 10 m.
-    public static func strongRssiOverridesGps(gpsDistanceM: Double, rssiDbm: Double?, rssiAgeSec: Double?) -> Bool {
-        guard gpsDistanceM.isFinite, gpsDistanceM > closeRssiMinGpsM,
-              let rssi = rssiDbm, rssi.isFinite, rssi > closeRssiDbm,
-              let age = rssiAgeSec, age.isFinite, age >= 0, age <= closeRssiMaxAgeSec else { return false }
-        return true
+                "rssi_override": plot.rssiOverride ? "true" : "false",
+                "bearing": plot.bearingKnown ? "true" : "false"]
     }
 
     /// UWB point (RADAR-2 precedence UWB > GPS): exact, no halo.
@@ -265,10 +322,22 @@ public enum Radar6 {
         return (max(0, distanceM) / rangeM * maxRadius, false)
     }
 
-    /// "Nearby, no direction (~X m)" row text for an RSSI-only friend (reference list label).
+    /// RADAR-PRECISION N1: Bluetooth row text under the radar / in Conversations. CAL-2's band text prints meters
+    /// only inside Very close ("Very close · About 1 m"); an RSSI distance below 5 m is never a number (F3), so that
+    /// case reads "Close by". Other bands keep their word ("Nearby" / "Far" / "Not nearby").
+    public static func peerRowText(proximityText: String, rssiDistanceM: Double?) -> String {
+        if let d = rssiDistanceM, d.isFinite, max(0, d) < rssiNumberMinM, proximityText.contains("·") {
+            return "Close by"
+        }
+        return proximityText
+    }
+
+    /// Row text for an RSSI-only friend (core `r6ListLabel`): < 5 m → "Close by, no direction" (F3).
     public static func listLabel(rssiDistanceM: Double?) -> String {
         guard let d = rssiDistanceM, d.isFinite else { return "Nearby, no direction" }
-        return "Nearby, no direction (~\(Int(max(0, d).rounded())) m)"
+        let m = max(0, d)
+        if m < rssiNumberMinM { return "Close by, no direction" }
+        return "Nearby, no direction (~\(Int(m.rounded())) m)"
     }
 
     // MARK: - Find mode helpers

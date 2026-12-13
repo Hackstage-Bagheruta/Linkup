@@ -35,13 +35,49 @@ export const CAL2_CONSTANTS = Object.freeze({
   /** UNCALIBRATED: receiver offset per platform (dB, added to raw RSSI; 0 until CAL-4). */
   rxOffsetAndroidDbm: 0.0,
   rxOffsetIosDbm: 0.0,
-  /** Short-range path-loss exponent (d <= 2 m, used ONLY for "About X m" inside Very close). */
+  /** Short-range path-loss exponent (d <= breakpointDistanceM). */
   pathLossShortN: 2.0,
-  /** UNCALIBRATED: crowd far-band path-loss exponent (reference only; far bands hide meters). */
+  /** UNCALIBRATED: crowd far-band path-loss exponent (continuous two-slope above breakpointDistanceM). */
   pathLossCrowdN: 2.7,
+  /** Breakpoint distance (meters) where the continuous two-slope model switches from pathLossShortN to pathLossCrowdN. */
+  breakpointDistanceM: 2.0,
   minValidRssiDbm: -127.0,
   maxValidRssiDbm: 20.0,
 });
+
+/**
+ * RADAR-CAL-1 (91bddc30 Part A): per-platform reference TX power at 1 m.
+ * Uses txPowerIosDbm (-60 dBm) when peerPlatform is 'ios', else txPowerAndroidDbm (-56 dBm).
+ */
+export function txPowerForPlatform(peerPlatform, cfg = CAL2_CONSTANTS) {
+  if (typeof peerPlatform === 'string' && peerPlatform.trim().toLowerCase() === 'ios') {
+    return cfg.txPowerIosDbm;
+  }
+  return cfg.txPowerAndroidDbm;
+}
+
+/**
+ * RADAR-CAL-1 (91bddc30 Part A): continuous, strictly monotonic two-slope log-distance estimator.
+ * - For d <= breakpointDistanceM (2.0 m): d = 10^((tx - rssi) / (10 * nShort))
+ * - For d >  breakpointDistanceM (2.0 m): d = d_bp * 10^((tx - delta_bp - rssi) / (10 * nCrowd))
+ *   where delta_bp = 10 * nShort * log10(d_bp).
+ * Eliminates the 2.82 m -> 2.17 m backward jump at -65 dBm and removes hysteresis dependence.
+ */
+export function rssiToCal2DistanceMeters(
+  filteredRssiDbm,
+  txPowerDbm = CAL2_CONSTANTS.txPowerAndroidDbm,
+  cfg = CAL2_CONSTANTS,
+) {
+  const nShort = cfg.pathLossShortN;
+  const nCrowd = cfg.pathLossCrowdN;
+  const dBp = cfg.breakpointDistanceM;
+  const deltaBp = 10.0 * nShort * Math.log10(dBp);
+  const rssiAtBp = txPowerDbm - deltaBp;
+  if (filteredRssiDbm >= rssiAtBp) {
+    return rssiToDistanceMeters(filteredRssiDbm, { txPowerDbm, pathLossExponent: nShort });
+  }
+  return dBp * Math.pow(10, (rssiAtBp - filteredRssiDbm) / (10.0 * nCrowd));
+}
 
 /**
  * Deterministic 75th-percentile nearest-rank index for n >= 1 sorted ascending values:
@@ -135,6 +171,7 @@ export class Cal2RssiTracker {
   /**
    * @param {{
    *   txPowerDbm?: number,
+   *   peerPlatform?: 'ios' | 'android' | 'unknown' | null,
    *   rxOffsetDbm?: number,
    *   processNoiseQPerSec?: number,
    *   measurementNoiseR?: number,
@@ -143,7 +180,7 @@ export class Cal2RssiTracker {
    * }} [opts]
    */
   constructor(opts = {}) {
-    this.txPowerDbm = opts.txPowerDbm ?? CAL2_CONSTANTS.txPowerAndroidDbm;
+    this.txPowerDbm = opts.txPowerDbm ?? txPowerForPlatform(opts.peerPlatform);
     this.rxOffsetDbm = opts.rxOffsetDbm ?? CAL2_CONSTANTS.rxOffsetAndroidDbm;
     this.timeoutSec = opts.timeoutSec ?? CAL2_CONSTANTS.timeoutSec;
     this.prefilter = new RssiP75Prefilter(opts.prefilterWindowSec ?? CAL2_CONSTANTS.prefilterWindowSec);
@@ -188,12 +225,7 @@ export class Cal2RssiTracker {
     this.lastFilteredRssi = est.filteredRssiDbm;
     this.currentBand = classifyRssiBand(est.filteredRssiDbm, this.currentBand);
 
-    const distanceM = rssiToDistanceMeters(est.filteredRssiDbm, {
-      txPowerDbm: this.txPowerDbm,
-      pathLossExponent: this.currentBand === 'IMMEDIATE'
-        ? CAL2_CONSTANTS.pathLossShortN
-        : CAL2_CONSTANTS.pathLossCrowdN,
-    });
+    const distanceM = rssiToCal2DistanceMeters(est.filteredRssiDbm, this.txPowerDbm);
 
     return {
       prefilteredRssiDbm: p75Rssi,

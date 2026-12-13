@@ -8,7 +8,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import org.linkup.app.protocol.Radar6FindController
+import org.linkup.app.protocol.WarmthState
 import org.linkup.app.ui.theme.LinkUpTheme
 
 /**
@@ -33,6 +33,8 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
     private val nameView: TextView
     private val sourcesView: TextView
     private val impreciseView: TextView
+    private val warmthTitleView: TextView
+    private val warmthTrendView: TextView
     private val findView: Radar6FindView
     private val turnResultView: TextView
     private val turnProgressView: TextView
@@ -110,6 +112,31 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
         }
         column.addView(impreciseView)
 
+        // FIND-WARMTH: the level by distance is the main Find state; the trend arrow is secondary.
+        val warmthRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        warmthTitleView = TextView(context).apply {
+            text = WarmthUi.LABEL_SEARCHING
+            setTextColor(LinkUpTheme.textSecondary)
+            textSize = 34f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            contentDescription = "Find warmth level"
+        }
+        warmthTrendView = TextView(context).apply {
+            setTextColor(LinkUpTheme.textSecondary)
+            textSize = 22f
+            setTypeface(null, Typeface.BOLD)
+            visibility = View.GONE
+            setPadding(dp(8), 0, 0, 0)
+        }
+        warmthRow.addView(warmthTitleView)
+        warmthRow.addView(warmthTrendView)
+        column.addView(warmthRow)
+
         findView = Radar6FindView(context).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -184,8 +211,8 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
     }
 
     /**
-     * Pushes one Find snapshot. [warmerColder] is the pure controller state; [sourceLabel] /
-     * [impreciseHint] are the LOC-FUSE display decisions; [turn] is the body-turn state.
+     * Pushes one Find snapshot. [warmth] is the level-by-distance state (main headline); the
+     * [sourceLabel] / [impreciseHint] LOC-FUSE decisions and the [turn] cone are unchanged.
      */
     fun update(
         relativeBearingDeg: Double?,
@@ -193,26 +220,30 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
         ageSec: Long?,
         accuracyM: Double?,
         label: String?,
-        warmerColder: Radar6FindController.WarmerColder,
+        warmth: WarmthState?,
         sourceLabel: String? = null,
         impreciseHint: String? = null,
         turn: TurnUi? = null,
     ) {
         findView.setBearing(relativeBearingDeg)
         findView.setDistance(distanceM, ageSec, accuracyM, label)
-        findView.setWarmerColder(
-            when (warmerColder) {
-                Radar6FindController.WarmerColder.NONE -> null
-                Radar6FindController.WarmerColder.WARMER -> Radar6FindView.WarmerColder.WARMER
-                Radar6FindController.WarmerColder.COLDER -> Radar6FindView.WarmerColder.COLDER
-                Radar6FindController.WarmerColder.ARRIVED -> Radar6FindView.WarmerColder.ARRIVED
-            },
-        )
+        applyWarmth(warmth)
         sourcesView.text = sourceLabel.orEmpty()
         sourcesView.visibility = if (sourceLabel.isNullOrBlank()) View.GONE else View.VISIBLE
         impreciseView.text = impreciseHint.orEmpty()
         impreciseView.visibility = if (impreciseHint.isNullOrBlank()) View.GONE else View.VISIBLE
         applyTurn(turn)
+    }
+
+    /** Level title (iOS copy, red -> blue) with the small, secondary closer/farther arrow. */
+    private fun applyWarmth(warmth: WarmthState?) {
+        val level = warmth?.level
+        warmthTitleView.text = WarmthUi.label(level)
+        warmthTitleView.setTextColor(WarmthUi.color(level) ?: LinkUpTheme.textSecondary)
+        val arrow = WarmthUi.trendArrow(warmth?.trend)
+        warmthTrendView.text = arrow.orEmpty()
+        warmthTrendView.contentDescription = WarmthUi.trendDescription(warmth?.trend)
+        warmthTrendView.visibility = if (arrow == null) View.GONE else View.VISIBLE
     }
 
     private fun applyTurn(turn: TurnUi?) {

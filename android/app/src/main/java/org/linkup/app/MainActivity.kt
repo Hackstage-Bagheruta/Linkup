@@ -24,6 +24,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
@@ -68,6 +70,7 @@ import org.linkup.app.ble.OnboardingPermissionInput
 import org.linkup.app.ble.OnboardingPermissionPolicy
 import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.ble.Radar6FindBridge
+import org.linkup.app.ble.Radar6FindSnapshot
 import org.linkup.app.ble.Radar6ListEntry
 import org.linkup.app.ble.StageCardState
 import org.linkup.app.ble.radar6SourceHints
@@ -81,10 +84,12 @@ import org.linkup.app.map.MapV1Feature
 import org.linkup.app.map.MeetMapPreviewView
 import org.linkup.app.map.MeetMapClickBinder
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.FindWarmth
 import org.linkup.app.protocol.HeatmapSyncSettings
 import org.linkup.app.protocol.PairingPromptState
 import org.linkup.app.protocol.Radar3
-import org.linkup.app.protocol.Radar6FindController
+import org.linkup.app.protocol.WarmthLevel
+import org.linkup.app.protocol.WarmthState
 import org.linkup.app.protocol.ReportCategory
 import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
@@ -95,6 +100,8 @@ import org.linkup.app.signal.CompassAccuracy
 import org.linkup.app.signal.FusedCrowdLevel
 import org.linkup.app.signal.RadarHeading
 import org.linkup.app.ui.AnnouncementsNavController
+import org.linkup.app.ui.AnnouncementsNavSnapshot
+import org.linkup.app.widget.LinkUpAppWidgetProvider
 import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.ConversationNavController
 import org.linkup.app.ui.ConversationPreviewFormatter
@@ -154,8 +161,9 @@ class MainActivity : Activity(), LinkUpUiListener {
     private val night: Boolean
         get() = LinkUpTheme.IS_DARK
     private val canvasColor get() = LinkUpTheme.background
-    private val surface get() = LinkUpTheme.surface2
-    private val elevatedSurface get() = LinkUpTheme.surface3
+    // `surface` = tokens.md `surface1` (solid cards); `elevatedSurface` = `surface2` (pressed/nested).
+    private val surface get() = LinkUpTheme.surface1
+    private val elevatedSurface get() = LinkUpTheme.surface2
     private val dividerColor get() = LinkUpTheme.glassBorder
     private val textColor get() = LinkUpTheme.textPrimary
     private val secondary get() = LinkUpTheme.textSecondary
@@ -163,16 +171,16 @@ class MainActivity : Activity(), LinkUpUiListener {
     private val green get() = LinkUpTheme.accent
     private val violet get() = LinkUpTheme.violet
     private val violetSoft get() = LinkUpTheme.violetSoft
-    private val yellow get() = Color.parseColor("#FFD60A")
-    private val orange get() = Color.parseColor("#FF9F0A")
+    // REDESIGN-3: the only "warning" colours the palette allows are the CROWD-COLORS tokens
+    // (tokens.md §1c) — no stray #FFD60A/#FF9F0A system yellows/oranges.
+    private val yellow get() = CrowdScale.YELLOW
+    private val orange get() = CrowdScale.ORANGE
     private val red get() = LinkUpTheme.alert
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
-    private fun withAlpha(color: Int, alphaFraction: Float): Int {
-        val a = (alphaFraction.coerceIn(0f, 1f) * 255f).roundToInt()
-        return (color and 0x00FFFFFF) or (a shl 24)
-    }
+    private fun withAlpha(color: Int, alphaFraction: Float): Int =
+        LinkUpTheme.withAlpha(color, alphaFraction)
 
     private fun rounded(color: Int, radiusDp: Int = 14, strokeColor: Int? = null): GradientDrawable =
         GradientDrawable().apply {
@@ -228,6 +236,11 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var radar6TurnActive: Boolean = false
     private var radar6TurnRssiDbm: Int? = null
 
+    // FIND-WARMTH: the headline is a level by best distance; RSSI only feeds the secondary arrow.
+    private val radar6FindWarmth = FindWarmth()
+    private var radar6FindWarmthState: WarmthState? = null
+    private var radar6FindWarmthLastStepSec = 0.0
+
     // Tab 1: Conversations
     private lateinit var notificationsOffBanner: LinearLayout
     private lateinit var messagesBluetoothOffBanner: LinearLayout
@@ -280,6 +293,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var announcementsPageScroll: ScrollView
     private val announcementsNav = AnnouncementsNavController()
     private var pendingOpenAnnouncements = false
+    private var pendingOpenStages = false
 
     // Modal sheet views (hidden by default)
     private lateinit var pairingSheetView: LinearLayout
@@ -315,6 +329,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             festivalMapView?.bindSharedLocationSource(svc.sharedLocation)
             syncLocationUiState(svc)
             renderState()
+            if (pendingOpenStages) {
+                pendingOpenStages = false
+                selectTab(AnnouncementsNavSnapshot.TAB_STAGES)
+            }
             if (pendingOpenAnnouncements) {
                 pendingOpenAnnouncements = false
                 openAnnouncementsFromNotification()
@@ -472,6 +490,12 @@ class MainActivity : Activity(), LinkUpUiListener {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES, false)) {
+            // PARITY 7ba130d0: widget tap -> Stages tab (same tab for both widget sizes).
+            intent.removeExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES)
+            selectTab(AnnouncementsNavSnapshot.TAB_STAGES)
+            return
+        }
         if (intent.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false)) {
             if (bleService != null) {
                 openAnnouncementsFromNotification()
@@ -1230,14 +1254,15 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         tabButtons.forEachIndexed { i, btn ->
             val selected = i == idx
-            val tabColor = LinkUpTheme.tabAccent(i)
+            // REDESIGN-3 (5c9b760d): every tab shares one active style — solid green pill with a
+            // black icon/label (tokens.md §6). No per-tab colour any more.
             btn.isSelected = selected
             btn.background = if (selected) {
                 LinkUpTheme.pill(this, LinkUpTheme.tabPillFill(i))
             } else {
                 rounded(Color.TRANSPARENT, 22)
             }
-            val tint = if (selected) tabColor else secondary
+            val tint = if (selected) LinkUpTheme.tabActiveInk(i) else secondary
             btn.setTextColor(tint)
             btn.compoundDrawables.filterNotNull().forEach { it.mutate().setTint(tint) }
         }
@@ -1490,7 +1515,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     private fun showPoiSheet(kind: String, name: String?, feature: MapV1Feature? = null) {
         val displayTitle = name?.takeIf { it.isNotBlank() } ?: MapPalette.humanKindLabel(kind)
-        val kindColor = Color.parseColor(MapPalette.hexForKind(kind, night))
+        val kindColor = MapPalette.colorOf(MapPalette.hexForKind(kind, night))
         val wrapper = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(canvasColor)
@@ -1505,7 +1530,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         val badge = TextView(this).apply {
             text = MapPalette.shortGlyphForKind(kind)
             gravity = Gravity.CENTER
-            setTextColor(if (kind == "charging" || kind == "info") Color.BLACK else Color.WHITE)
+            setTextColor(if (kind == "charging" || kind == "info") LinkUpTheme.onAccent else LinkUpTheme.textPrimary)
             textSize = 16f
             setTypeface(null, Typeface.BOLD)
             background = rounded(kindColor, 12)
@@ -1790,7 +1815,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             leftCol.addView(TextView(this).apply {
                 text = entry.name.ifBlank { "Friend" }
-                setTextColor(violet)
+                setTextColor(textColor)
                 textSize = 15f
                 setTypeface(null, Typeface.BOLD)
             })
@@ -1850,6 +1875,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         radar6FindPeerBytes = peerId
         radar6TurnActive = false
         radar6TurnRssiDbm = null
+        // FIND-WARMTH: a new Find session starts a new median window and 6 s trend warm-up.
+        radar6FindWarmth.reset()
+        radar6FindWarmthState = null
+        radar6FindWarmthLastStepSec = 0.0
         radar6FindOverlay?.show(name)
         updateRadar6FindOverlay()
     }
@@ -1865,6 +1894,9 @@ class MainActivity : Activity(), LinkUpUiListener {
         radar6FindPeerName = null
         radar6FindPeerBytes = null
         radar6TurnRssiDbm = null
+        radar6FindWarmth.reset()
+        radar6FindWarmthState = null
+        radar6FindWarmthLastStepSec = 0.0
         radar6FindOverlay?.hide()
     }
 
@@ -1892,7 +1924,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         val snapshot = bridge.radar6FindSnapshot()?.takeIf { it.peerIdHex == peerIdHex }
         val point = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
             ?.points?.firstOrNull { it.peerIdHex == peerIdHex }
-        radar6TurnRssiDbm = snapshot?.rssiDbm
+        updateRadar6FindWarmth(snapshot)
+        radar6TurnRssiDbm = snapshot?.rssiDbm?.roundToInt()
         val gpsRelativeBearingDeg = point?.let {
             RadarHeading.relativeBearingDeg(it.bearingDeg, currentHeadingDeg, radarHeadingUp)
         }
@@ -1918,7 +1951,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             ageSec = snapshot?.ageSec,
             accuracyM = snapshot?.accuracyM ?: point?.haloM,
             label = snapshot?.label ?: point?.label,
-            warmerColder = snapshot?.warmerColder ?: Radar6FindController.WarmerColder.NONE,
+            warmth = radar6FindWarmthState,
             sourceLabel = hints?.label,
             impreciseHint = hints?.detail,
             turn = Radar6FindOverlay.TurnUi(
@@ -1929,6 +1962,36 @@ class MainActivity : Activity(), LinkUpUiListener {
                 bearingText = turnEstimate?.let { radar6TurnBearingText(it) },
             ),
         )
+    }
+
+    /**
+     * FIND-WARMTH at roughly the 1 s render cadence: feed the best distance ([trueDistanceM]
+     * first) plus the Kalman RSSI to the pure tracker. The tracker keeps the last level when a
+     * tick has no distance, so the overlay always renders the last state (Searching before any
+     * fix). One short vibration per actual level change, never on the first level.
+     */
+    private fun updateRadar6FindWarmth(snapshot: Radar6FindSnapshot?) {
+        val nowSec = System.currentTimeMillis() / 1000.0
+        if (radar6FindWarmthState != null && nowSec - radar6FindWarmthLastStepSec < 0.9) return
+        radar6FindWarmthLastStepSec = nowSec
+        val distanceM = snapshot?.trueDistanceM ?: snapshot?.distanceM
+        val state = radar6FindWarmth.update(nowSec, distanceM, snapshot?.rssiDbm)
+        radar6FindWarmthState = state
+        if (state.changed) state.level?.let { vibrateFindWarmth(it) }
+    }
+
+    /** Per-level buzz guarded by the normal VIBRATE permission and device capability. */
+    private fun vibrateFindWarmth(level: WarmthLevel) {
+        val durationMs = FindWarmth.hapticFor(level)
+        if (durationMs <= 0L) return
+        if (checkSelfPermission(Manifest.permission.VIBRATE) != PackageManager.PERMISSION_GRANTED) return
+        val vibrator = getSystemService(Vibrator::class.java) ?: return
+        if (!vibrator.hasVibrator()) return
+        try {
+            vibrator.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (_: Exception) {
+            // Vibrator can disappear (battery saver, OEM policy); Find continues silently.
+        }
     }
 
     /**
@@ -2361,7 +2424,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
                 topRow.addView(TextView(this).apply {
                     text = name
-                    setTextColor(violet)
+                    // REDESIGN-3: titles are white; pink stays on the avatar/badge, never a whole row.
+                    setTextColor(textColor)
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
                     maxLines = 1
@@ -2454,7 +2518,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
                 topRow.addView(TextView(this).apply {
                     text = name
-                    setTextColor(violet)
+                    // REDESIGN-3: titles are white; pink stays on the avatar/badge, never a whole row.
+                    setTextColor(textColor)
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
                     maxLines = 1
@@ -2839,7 +2904,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         val tabPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = LinkUpTheme.pill(this@MainActivity, LinkUpTheme.surface1, LinkUpTheme.glassBorder)
+            background = LinkUpTheme.pill(this@MainActivity, LinkUpTheme.surface0, LinkUpTheme.glassBorder)
             setPadding(dp(5), dp(4), dp(5), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -3773,8 +3838,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             isAllCaps = false
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(violet)
-            background = rounded(surface, 18, withAlpha(violet, 0.40f))
+            // REDESIGN-3: structural control, not a people accent (rule 2).
+            setTextColor(textColor)
+            background = rounded(surface, 18, dividerColor)
             stateListAnimator = null
             minHeight = dp(38)
             minimumHeight = dp(38)
@@ -3790,7 +3856,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         conversationTitleView = TextView(this).apply {
             text = ""
-            setTextColor(violet)
+            setTextColor(textColor)
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
@@ -3883,8 +3949,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             isAllCaps = false
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = rounded(withAlpha(violet, 0.35f), 20)
+            setTextColor(LinkUpTheme.textPrimary)
+            // REDESIGN-3 (rule 2): a primary action is green, never pink.
+            background = rounded(withAlpha(accent, 0.35f), 20)
             isEnabled = false
             stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
@@ -3948,8 +4015,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         conversationByteCounter.setTextColor(if (bytes > 280) red else secondary)
         val valid = bytes in 1..280
         conversationSendBtn.isEnabled = valid
-        conversationSendBtn.background = rounded(if (valid) violet else withAlpha(violet, 0.35f), 20)
-        conversationSendBtn.setTextColor(if (valid) LinkUpTheme.onAccent else Color.WHITE)
+        conversationSendBtn.background = rounded(if (valid) accent else withAlpha(accent, 0.35f), 20)
+        conversationSendBtn.setTextColor(if (valid) LinkUpTheme.onAccent else LinkUpTheme.textPrimary)
     }
 
     private fun openConversationPage(recipient: Bytes8, friendName: String) {
@@ -4086,7 +4153,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             )
             conversationNav.restoreFromStateMap(map)
         }
-        if (launchIntent?.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false) == true) {
+        if (launchIntent?.getBooleanExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES, false) == true) {
+            pendingOpenStages = true
+            launchIntent.removeExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES)
+        } else if (launchIntent?.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false) == true) {
             pendingOpenAnnouncements = true
         } else if (launchIntent != null) {
             handleDirectConversationIntent(launchIntent, applyUi = false)
@@ -4241,7 +4311,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                     text = m.text
                     setTextColor(textColor)
                     textSize = 15f
-                    background = if (m.isOutgoing) LinkUpTheme.violetBubble(this@MainActivity) else rounded(surface, 16)
+                    background = if (m.isOutgoing) LinkUpTheme.ownBubble(this@MainActivity) else rounded(surface, 16)
                     setPadding(dp(12), dp(8), dp(12), dp(8))
                 })
             }
@@ -4286,7 +4356,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     private fun buildMeetMessageBubble(card: ParsedMeetLink, isOutgoing: Boolean): LinearLayout {
-        val bubbleBg = if (isOutgoing) LinkUpTheme.violetBubble(this) else rounded(surface, 16)
+        val bubbleBg = if (isOutgoing) LinkUpTheme.ownBubble(this) else rounded(surface, 16)
         val buttonText = if (isOutgoing) textColor else accent
         val buttonBg = if (isOutgoing) withAlpha(violet, 0.28f) else withAlpha(accent, 0.14f)
 
@@ -4815,7 +4885,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         setTypeface(null, Typeface.BOLD)
         val bg = customBg ?: if (primary) accent else elevatedSurface
         val fg = when {
-            customBg != null -> Color.WHITE
+            customBg != null -> LinkUpTheme.textPrimary
             primary -> LinkUpTheme.onAccent
             else -> accent
         }

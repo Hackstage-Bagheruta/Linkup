@@ -18,11 +18,11 @@ import org.maplibre.android.style.expressions.Expression
  */
 internal object MapStyleExpressions {
 
-    /** Escalated report dot, same red as the previous match output. */
-    const val REPORTS_DOT_ESCALATED_HEX = "#FF453A"
+    /** Escalated report dot: alert red. The value lives in [MapPalette] (REDESIGN-3). */
+    const val REPORTS_DOT_ESCALATED_HEX = MapPalette.REPORT_ALERT_HEX
 
-    /** Normal report dot, same amber as the previous match fallback. */
-    const val REPORTS_DOT_DEFAULT_HEX = "#FF9F1C"
+    /** Normal report dot: the `crowd3` amber. The value lives in [MapPalette] (REDESIGN-3). */
+    const val REPORTS_DOT_DEFAULT_HEX = MapPalette.REPORT_DOT_HEX
 
     /** Stage labels: the layer sets `icon-allow-overlap = true`, so these always draw on top. */
     fun stageLabelFilter(): Expression =

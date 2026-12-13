@@ -27,22 +27,31 @@ final class Radar6Tests: XCTestCase {
         XCTAssertEqual(p.haloM, (64.0 + 100.0).squareRoot(), accuracy: 1e-9)
         XCTAssertEqual(p.precision, .approximate)
         XCTAssertEqual(p.label, "~15 m")
+        XCTAssertFalse(p.bearingKnown, "u < d <= 2u: direction not knowable (RADAR-PRECISION F2)")
     }
 
     func testLabelsByDistanceVersusHalo() {
         XCTAssertEqual(Radar6.label(distanceM: 12, haloM: 5), "12 m")        // d > 2u
         XCTAssertEqual(Radar6.label(distanceM: 10, haloM: 5), "~10 m")       // d = 2u
         XCTAssertEqual(Radar6.label(distanceM: 12, haloM: 8), "~12 m")       // u < d ≤ 2u
-        XCTAssertEqual(Radar6.label(distanceM: 8, haloM: 8), "close by (~8 m)") // d = u
-        XCTAssertEqual(Radar6.label(distanceM: 3, haloM: 14.2), "close by (~14 m)")
+        XCTAssertEqual(Radar6.label(distanceM: 8, haloM: 8), "close by") // d = u: no halo number (RADAR-PRECISION F3)
+        XCTAssertEqual(Radar6.label(distanceM: 3, haloM: 14.2), "close by")
         XCTAssertEqual(Radar6.precision(distanceM: 3, haloM: 14), .closeBy)
     }
 
-    func testCloseByStillHasABearing() throws {
+    func testPeerRowNeverPrintsASubFiveMetreRssiNumber() {
+        XCTAssertEqual(Radar6.peerRowText(proximityText: "Very close · About 1 m", rssiDistanceM: 1.2), "Close by")
+        XCTAssertEqual(Radar6.peerRowText(proximityText: "Nearby", rssiDistanceM: 3), "Nearby")
+        XCTAssertEqual(Radar6.peerRowText(proximityText: "Far", rssiDistanceM: 20), "Far")
+        XCTAssertEqual(Radar6.peerRowText(proximityText: "Very close · About 2.5 m", rssiDistanceM: nil), "Very close · About 2.5 m")
+    }
+
+    func testCloseByHasNoKnownBearing() throws {
         let p = try XCTUnwrap(Radar6.plotGPS(now: 0, own: own(acc: 10, age: 0), peer: fix(eastM: 4, acc: 10, t: 0)))
         XCTAssertEqual(p.precision, .closeBy)
         XCTAssertEqual(p.bearingDeg, 90, accuracy: 0.5)
-        XCTAssertEqual(p.label, "close by (~14 m)")
+        XCTAssertEqual(p.label, "close by")
+        XCTAssertFalse(p.bearingKnown, "d <= u: no bearing (F2)")
     }
 
     func testUWBPointHasNoHalo() throws {
@@ -125,7 +134,7 @@ final class Radar6Tests: XCTestCase {
 
     func testNoDirectionListLabel() {
         XCTAssertEqual(Radar6.listLabel(rssiDistanceM: 7.6), "Nearby, no direction (~8 m)")
-        XCTAssertEqual(Radar6.listLabel(rssiDistanceM: 0.2), "Nearby, no direction (~0 m)")
+        XCTAssertEqual(Radar6.listLabel(rssiDistanceM: 0.2), "Close by, no direction")
         XCTAssertEqual(Radar6.listLabel(rssiDistanceM: nil), "Nearby, no direction")
     }
 

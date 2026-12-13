@@ -45,6 +45,9 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // PARITY 7ba130d0: the widget test inflates both RemoteViews layouts through the real
+        // RemoteViews.apply() path, which needs the merged resources in the unit-test runtime.
+        unitTests.isIncludeAndroidResources = true
         unitTests.all { test ->
             // CI-1 (692f5662): opt-in mirror/offline controls for Robolectric's runtime
             // MavenDependencyResolver so HTTP 429 from repo1.maven.org does not fail tests.

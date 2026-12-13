@@ -10,6 +10,8 @@ import {
   classifyRssiBand,
   formatProximityDisplay,
   p75OfSorted,
+  rssiToCal2DistanceMeters,
+  txPowerForPlatform,
 } from './cal2_rssi.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -48,6 +50,9 @@ test('all CAL-2 step-response, body-dip, and timeout scenarios replay within 1e-
         assert.ok(Math.abs(out.filteredRssiDbm - st.expected.filtered_rssi) <= 1e-5);
         assert.equal(out.band, st.expected.band);
         assert.equal(out.displayText, st.expected.display_text);
+        if (typeof st.expected.distance_m === 'number') {
+          assert.ok(Math.abs(out.distanceM - st.expected.distance_m) <= 1e-5);
+        }
       } else if (st.op === 'check_timeout') {
         assert.equal(tracker.bandAt(st.now), st.expected.band);
       }
@@ -65,4 +70,28 @@ test('CAL2_CONSTANTS exposes expected Q/R and UNCALIBRATED txPower values', () =
   assert.equal(CAL2_CONSTANTS.txPowerAndroidDbm, -56.0);
   assert.equal(CAL2_CONSTANTS.txPowerIosDbm, -60.0);
   assert.equal(CAL2_CONSTANTS.timeoutSec, 30.0);
+  assert.equal(CAL2_CONSTANTS.breakpointDistanceM, 2.0);
+});
+
+test('RADAR-CAL-1: distanceM is strictly monotonic across -65/-65.1 dBm and respects peerPlatform txPower', () => {
+  for (const v of VECTORS.platform_tx_vectors) {
+    assert.equal(txPowerForPlatform(v.peer_platform), v.expected_tx_power_dbm);
+  }
+  const iosTracker = new Cal2RssiTracker({ peerPlatform: 'ios' });
+  assert.equal(iosTracker.txPowerDbm, CAL2_CONSTANTS.txPowerIosDbm);
+  const androidTracker = new Cal2RssiTracker({ peerPlatform: 'android' });
+  assert.equal(androidTracker.txPowerDbm, CAL2_CONSTANTS.txPowerAndroidDbm);
+
+  // Verify every vector and strict monotonicity per platform (no 2.82 -> 2.17 m backward jump)
+  for (const platform of ['android', 'ios']) {
+    const rows = VECTORS.distance_monotonicity_vectors.filter((r) => r.peer_platform === platform);
+    assert.ok(rows.length >= 10);
+    let prevDist = 0;
+    for (const r of rows) {
+      const actual = rssiToCal2DistanceMeters(r.filtered_rssi, r.tx_power_dbm);
+      assert.ok(Math.abs(actual - r.expected_distance_m) <= 1e-5);
+      assert.ok(actual > prevDist, `distanceM must strictly increase as RSSI drops (${platform} @ ${r.filtered_rssi}: ${actual} <= ${prevDist})`);
+      prevDist = actual;
+    }
+  }
 });

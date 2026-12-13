@@ -94,7 +94,7 @@ jobs:
       - run: python3 docs/spec_examples.py
       - run: python3 fixtures/generate.py --check
       - run: python3 fixtures/test_vectors.py
-      - run: python3 -m unittest tools/test_calibrate.py tools/test_gate2_check.py tools/test_release_leak_sweep.py
+      - run: python3 -m unittest tools/test_calibrate.py tools/test_gate2_check.py tools/test_release_leak_sweep.py tools/test_field_check.py
       # AUDIT-X: one cross-cutting check that demo keys, the LogV1 peer log, test hooks and
       # debug-only defaults stay out of release code on both platforms (source level; the
       # android job re-runs it with --strict against the release APK it just built).
@@ -111,11 +111,12 @@ jobs:
       - run: node core/radar/gen_radar3.mjs --check
       - run: node core/radar/gen_fuse.mjs --check
       - run: node core/radar/gen_warmth.mjs --check
+      - run: node core/radar/gen_assist.mjs --check
       - run: node core/netloc/gen_netloc.mjs --check
       - run: node core/heatmap/gen_heatmap.mjs --check
       - run: node core/reports/gen_reports.mjs --check
       - run: node core/map/gen_venues.mjs --check
-      - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/radar/warmth.test.mjs core/netloc/netloc.test.mjs
+      - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/radar/warmth.test.mjs core/radar/assist.test.mjs core/netloc/netloc.test.mjs
       - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs
       - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js
       # FIELD-HEATMAP (176ee670): the crowd chain end to end against the shipped server entry point

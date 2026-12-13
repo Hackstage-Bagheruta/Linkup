@@ -1,7 +1,6 @@
 package org.linkup.app.ui.theme
 
 import android.content.Context
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.widget.TextView
@@ -19,11 +18,11 @@ object LinkUpTheme {
     /** The redesign ships a single dark scheme. */
     const val IS_DARK: Boolean = true
 
-    // --- Backgrounds & surfaces ---
-    val background: Int = 0xFF000000.toInt()              // #000000
-    val surface1: Int = 0xFF0C0D0C.toInt()                // #0C0D0C
-    val surface2: Int = 0xFF161816.toInt()                // #161816
-    val surface3: Int = 0xFF191B19.toInt()                // #191B19
+    // --- Backgrounds & surfaces (names follow tokens.md §1 exactly) ---
+    val background: Int = 0xFF000000.toInt()              // `bg`       #000000 every screen canvas
+    val surface0: Int = 0xFF0C0D0C.toInt()                // `surface0` #0C0D0C tab bar / nav strip
+    val surface1: Int = 0xFF161816.toInt()                // `surface1` #161816 solid cards, text fields, sheets
+    val surface2: Int = 0xFF191B19.toInt()                // `surface2` #191B19 pressed / nested, own chat bubble
 
     // --- Glass card: white 5% fill + white 9% border, radius 22dp ---
     val glassFill: Int = 0x0DFFFFFF                       // white @ 5%  (0.05 * 255 = 12.75)
@@ -45,13 +44,40 @@ object LinkUpTheme {
     val alert: Int = 0xFFFF6A60.toInt()                   // #FF6A60 errors, announcements, urgent alerts
     val alertSoft: Int = 0x29FF6A60.toInt()               // #FF6A60 @ 16%
 
-    /** Active tab accent follows tab role: Radar = green, Conversations = violet, Stages = green. */
-    fun tabAccent(tabIndex: Int): Int = when (tabIndex) {
-        1 -> violet
-        else -> accent
-    }
+    /**
+     * REDESIGN-3 (tokens.md rule 2 + §6 Android): one active tab style for every tab — no per-tab
+     * colour. The pill is solid green and the icon/label on it is black, so the tab bar reads the
+     * same on Radar, Conversations and Stages.
+     */
+    val tabActive: Int get() = accent
+    val onTabActive: Int get() = onAccent
 
-    fun tabPillFill(tabIndex: Int): Int = withAlpha(tabAccent(tabIndex), 0.16f)
+    fun tabAccent(tabIndex: Int): Int = tabActive
+
+    fun tabPillFill(tabIndex: Int): Int = tabActive
+
+    /** Icon/label colour drawn on the active tab pill (black on solid green, WCAG AA). */
+    fun tabActiveInk(tabIndex: Int): Int = onTabActive
+
+    // --- CROWD-COLORS data scale (tokens.md §1c, iOS `LUColor.crowd0..4`) ---
+    /** Data scale only: never for buttons or brand. Values live in [CrowdScale]. */
+    val crowd0: Int get() = CrowdScale.GREEN
+    val crowd1: Int get() = CrowdScale.GREEN
+    val crowd2: Int get() = CrowdScale.YELLOW
+    val crowd3: Int get() = CrowdScale.ORANGE
+    val crowd4: Int get() = CrowdScale.RED
+
+    // --- Scrims drawn over map / radar imagery (no tokens.md row; the one value lives here) ---
+    /** Label / report scrim on the dark scheme (`#2C2C2E` @ 82%). */
+    val scrim: Int get() = 0xD22C2C2E.toInt()
+    /** The same scrim over a light basemap (white @ 88%). */
+    val scrimLight: Int get() = 0xE1FFFFFF.toInt()
+    /** Status-bar scrim over the live camera preview (QR scanner), so the text stays legible. */
+    val previewScrim: Int get() = 0xAA0B1020.toInt()
+
+    // --- Machine-readable QR inks: a scanner needs pure black modules on a pure white plate ---
+    val qrPlate: Int get() = 0xFFFFFFFF.toInt()
+    val qrInk: Int get() = 0xFF000000.toInt()
 
     /** Friend initial-letter avatar circle: violetSoft fill + thin violet@45% ring. */
     fun friendAvatar(context: Context): GradientDrawable =
@@ -61,20 +87,24 @@ object LinkUpTheme {
             setStroke(dp(context, 1f).toInt().coerceAtLeast(1), withAlpha(violet, 0.45f))
         }
 
-    /** Own outgoing chat bubble: VioletSoft fill + subtle violet hairline (pair with white text). */
-    fun violetBubble(context: Context, radiusDp: Float = 16f): GradientDrawable =
+    /**
+     * Own outgoing chat bubble (tokens.md rule 2 "Chat" + iOS `MessagesView`): `surface2` fill with a
+     * 1dp `accent` @ 55% hairline. Pink stays on the avatar and the ✓✓, never on a whole bubble.
+     * Incoming bubbles are `surface1` + `glassBorder`.
+     */
+    fun ownBubble(context: Context, radiusDp: Float = 16f): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            setColor(violetSoft)
+            setColor(surface2)
             cornerRadius = dp(context, radiusDp)
-            setStroke(dp(context, 1f).toInt().coerceAtLeast(1), withAlpha(violet, 0.40f))
+            setStroke(dp(context, 1f).toInt().coerceAtLeast(1), withAlpha(accent, 0.55f))
         }
 
     /** QR code plate frame: crisp white plate framed by violet border (REDESIGN-2). */
     fun qrFrame(context: Context, radiusDp: Float = 14f): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            setColor(Color.WHITE)
+            setColor(qrPlate)
             cornerRadius = dp(context, radiusDp)
             setStroke(dp(context, 2.5f).toInt().coerceAtLeast(2), violet)
         }
@@ -83,7 +113,7 @@ object LinkUpTheme {
     fun featuredVioletCard(context: Context, radiusDp: Float = 16f): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            setColor(compositeOver(violetGlow, surface2))
+            setColor(compositeOver(violetGlow, surface1))
             cornerRadius = dp(context, radiusDp)
             setStroke(dp(context, 1f).toInt().coerceAtLeast(1), withAlpha(violet, 0.35f))
         }
@@ -92,7 +122,7 @@ object LinkUpTheme {
     fun announcementCard(context: Context, hasUnread: Boolean, radiusDp: Float = 14f): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            setColor(surface2)
+            setColor(surface1)
             cornerRadius = dp(context, radiusDp)
             setStroke(
                 dp(context, if (hasUnread) 1.5f else 1f).toInt().coerceAtLeast(1),
