@@ -169,3 +169,28 @@ test('clamped point distance equals the range and keeps the true distance', () =
     assert.ok(haversineMeters(c.expected.own.lat, c.expected.own.lon, c.expected.peer.lat, c.expected.peer.lon) > 0);
   }
 });
+
+test('LOC-FAR: strong fresh RSSI overrides a far indoor GPS distance ("close by")', () => {
+  const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
+  const run = (id) => plotR6(byId[id].input);
+  for (const id of ['indoor_poor_gps_close_rssi', 'indoor_poor_gps_rssi_just_over_minus65_override', 'indoor_poor_gps_rssi_age_10s_override']) {
+    const p = run(id);
+    assert.equal(p.kind, 'point', id);
+    assert.equal(p.labelKind, 'close', id);
+    assert.equal(p.rssiOverride, true, id);
+    assert.ok(p.distanceM < 10 && p.trueDistanceM > 100, id);
+    assert.equal(p.label, byId[id].expected.label, id);
+  }
+  assert.equal(run('indoor_poor_gps_rssi_unknown_distance').label, 'close by');
+  for (const id of ['indoor_poor_gps_rssi_boundary_minus65_no_override', 'indoor_poor_gps_rssi_stale_11s_no_override',
+    'near_gps_strong_rssi_keeps_gps', 'weak_rssi_far_gps_keeps_gps']) {
+    assert.equal(run(id).rssiOverride, false, id);
+  }
+  // Both accuracies bigger than the distance: never a far distance.
+  assert.equal(run('both_acc_bigger_than_distance_close_by').labelKind, 'close');
+  // A stale far fix is not drawn at all.
+  assert.equal(run('stale_fix_far').kind, 'list');
+  for (const c of V.plot) {
+    if (c.expected.kind === 'point') assert.equal(run(c.id).rssiOverride, c.expected.rssiOverride, c.id);
+  }
+});

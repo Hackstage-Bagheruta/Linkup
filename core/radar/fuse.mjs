@@ -158,7 +158,7 @@ export function fusedPeerFix(fused, now) {
  * @param {object} s plotR6 arguments plus `sources` (the friend's methods).
  * @returns {{fused: object|null, plot: object}} the fused fix and the r6 plot it produced.
  */
-export function plotR6Fused({ now, own, sources, ownHistory = [], peerHistory = [], rssiDistanceM = null, rangeM = null, peerMaxAgeSec, k }) {
+export function plotR6Fused({ now, own, sources, ownHistory = [], peerHistory = [], rssiDistanceM = null, rangeM = null, peerMaxAgeSec, k, rssiDbm = null, rssiAgeSec = null }) {
   const fused = fuseLocations(sources, now, k == null ? {} : { k });
   const plot = plotR6({
     now,
@@ -168,6 +168,8 @@ export function plotR6Fused({ now, own, sources, ownHistory = [], peerHistory = 
     peerHistory,
     rssiDistanceM,
     rangeM,
+    rssiDbm,
+    rssiAgeSec,
     ...(peerMaxAgeSec == null ? {} : { peerMaxAgeSec }),
   });
   return { fused, plot };

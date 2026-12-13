@@ -390,6 +390,15 @@ export const RADAR6 = Object.freeze({
   /** Find mode (§Find, no wire change): last FLAG_REQ <= 3 s old → answer every 2 s. */
   findReqMaxAgeSec: 3,
   findMinTxIntervalSec: 2,
+  /**
+   * LOC-FAR (6db53ab1, field bug at Halo Arena): a fresh BLE signal stronger than this (Kalman RSSI, dBm,
+   * strictly greater) means the friend is within a few metres, whatever an indoor GPS says.
+   */
+  closeRssiDbm: -65,
+  /** The RSSI must be at most this old (s, finder clock) to override GPS. */
+  closeRssiMaxAgeSec: 10,
+  /** Only a GPS distance beyond this (m) is overridden: a near GPS point keeps its direction. */
+  closeRssiMinGpsM: 10,
 });
 
 /**
@@ -485,6 +494,16 @@ function r6Label(distance, halo) {
 }
 
 /**
+ * LOC-FAR (6db53ab1): true when a fresh, strong BLE RSSI must override a far GPS distance:
+ * rssiDbm > -65 (strict), 0 <= rssiAgeSec <= 10 and the GPS distance > 10 m.
+ */
+export function strongRssiOverridesGps(gpsDistanceM, rssiDbm, rssiAgeSec) {
+  return Number.isFinite(gpsDistanceM) && gpsDistanceM > RADAR6.closeRssiMinGpsM &&
+    Number.isFinite(rssiDbm) && rssiDbm > RADAR6.closeRssiDbm &&
+    Number.isFinite(rssiAgeSec) && rssiAgeSec >= 0 && rssiAgeSec <= RADAR6.closeRssiMaxAgeSec;
+}
+
+/**
  * r6 (§1/§2/§4/§5): friend as a POINT with a halo of radius u = sqrt(own_acc^2 + peer_acc^2)
  * around the point, or a "Nearby, no direction" list entry when there is no GPS fix.
  *
@@ -497,12 +516,14 @@ function r6Label(distance, halo) {
  * @param {Array} [s.peerHistory] [{lat,lon,accuracyM,at}]
  * @param {number|null} [s.rssiDistanceM] fallback distance for the no-GPS list
  * @param {number|null} [s.rangeM] current radar range (auto-zoom); clamps the point to the rim
+ * @param {number|null} [s.rssiDbm] LOC-FAR: Kalman-smoothed BLE RSSI of this friend (dBm), or null
+ * @param {number|null} [s.rssiAgeSec] LOC-FAR: age of that RSSI (s); RSSI older than 10 s is ignored
  * @returns {{kind:'point', source:'gps', bearingDeg:number, distanceM:number, trueDistanceM:number,
  *            haloM:number, label:string, labelKind:'exact'|'approx'|'close', clamped:boolean,
  *            rangeM:number|null, own:object, peer:object}
  *          |{kind:'list', source:'rssi', distanceM:number|null, label:string}}
  */
-export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssiDistanceM = null, rangeM = null, peerMaxAgeSec = RADAR6.peerFixTtlSec }) {
+export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssiDistanceM = null, rangeM = null, peerMaxAgeSec = RADAR6.peerFixTtlSec, rssiDbm = null, rssiAgeSec = null }) {
   const ownOk = own && Number.isFinite(own.lat) && Number.isFinite(own.lon) &&
     Number.isFinite(own.accuracyM) && own.accuracyM > 0 && Number.isFinite(own.age) &&
     own.age >= 0 && own.age <= RADAR3.ownFixMaxAgeSec;
@@ -529,6 +550,26 @@ export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssi
       const trueDistanceM = haversineMeters(smOwn.lat, smOwn.lon, smPeer.lat, smPeer.lon);
       const bearingDeg = initialBearingDegrees(smOwn.lat, smOwn.lon, smPeer.lat, smPeer.lon);
       const haloM = Math.sqrt(smOwn.accuracyM * smOwn.accuracyM + smPeer.accuracyM * smPeer.accuracyM);
+      if (strongRssiOverridesGps(trueDistanceM, rssiDbm, rssiAgeSec)) {
+        // LOC-FAR: an indoor GPS can be confidently wrong by 100+ m; a strong fresh BLE signal cannot.
+        // The friend is "close by"; the point sits at the RSSI distance (0 when unknown), never at the rim.
+        const d = Number.isFinite(rssiDistanceM) ? Math.max(0, rssiDistanceM) : null;
+        return {
+          kind: 'point',
+          source: 'gps',
+          bearingDeg,
+          distanceM: d ?? 0,
+          trueDistanceM,
+          haloM,
+          label: d == null ? 'close by' : `close by (~${Math.round(d)} m)`,
+          labelKind: 'close',
+          clamped: false,
+          rangeM: Number.isFinite(rangeM) ? rangeM : null,
+          rssiOverride: true,
+          own: smOwn,
+          peer: smPeer,
+        };
+      }
       const { kind, label } = r6Label(trueDistanceM, haloM);
       const clamp = Number.isFinite(rangeM) && rangeM > 0 && trueDistanceM > rangeM;
       return {
@@ -542,6 +583,7 @@ export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssi
         labelKind: kind,
         clamped: clamp,
         rangeM: Number.isFinite(rangeM) ? rangeM : null,
+        rssiOverride: false,
         own: smOwn,
         peer: smPeer,
       };
