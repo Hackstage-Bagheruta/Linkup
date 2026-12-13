@@ -507,6 +507,9 @@ final class AppState: ObservableObject {
     private var crowdLevelHysteresis = CrowdLevelHysteresis()
     private let stageGeofence = StageGeofence.bundled
     private var lastLocation: CLLocation?
+    /// LOC-ASSIST phase 1 (0fff0301): my approximate position from nearby friends when my own fix is missing,
+    /// stale, poor or indoor-wrong. LOCAL ONLY: map dot + venue pick; never sent in LOC / NET-LOC / uploads.
+    @Published private(set) var assistedOwnPosition: LocAssist.Estimate?
     // LOW-6 issue reports (docs/spec/LOW-6.md §4, §5)
     private var issueReportStore = IssueReportStore()
     private let anonymousReportKeyStore: AnonymousReportKeyStoring
@@ -940,10 +943,17 @@ final class AppState: ObservableObject {
         recomputeVenueSelection()
     }
 
+    /// LOC-ASSIST: the automatic venue pick uses the assisted position while my own fix is not usable
+    /// (e.g. no GPS inside Sala Halo); a manual pick still wins.
+    private var venueSelectionFix: (lat: Double, lon: Double)? {
+        if let a = assistedOwnPosition { return (lat: a.latitude, lon: a.longitude) }
+        return lastVenueGPSFix
+    }
+
     private func recomputeVenueSelection() {
         let updated = VenueSelector.selectVenue(
             venueCatalog,
-            gpsFix: lastVenueGPSFix,
+            gpsFix: venueSelectionFix,
             manualVenueId: manualVenueId
         )
         if updated != activeVenueSelection {
@@ -1398,6 +1408,7 @@ final class AppState: ObservableObject {
     /// When a friend has an active UWB fix (RADAR-2): finite UWB bearing wins; distance-only UWB (`NaN` bearing)
     /// keeps the reliable GPS bearing while taking the precise distance from UWB.
     func refreshRadar3Sources(now: Date = Date()) {
+        refreshLocAssist(now: now)
         let ts = UInt32(now.timeIntervalSince1970)
         let own = radar3OwnPosition(now: now)
         radar6RecordPeerFixes(now: ts)
@@ -3637,6 +3648,58 @@ extension AppState {
         values["rssi_override"] = .bool(plot.rssiOverride)
         values["bearing"] = .bool(plot.bearingKnown)
         eventLogger.logRadarPlot(peerId: friendId, detail: values, nowMs: Int64(t * 1000))
+    }
+
+    // MARK: - LOC-ASSIST phase 1 (0fff0301, docs/spec/LOC-ASSIST.md)
+
+    /// Anchors = paired friends with a LOC fix (BLE LOC, else NET-LOC) and a fresh BLE sighting. A NET fix is
+    /// aged on the older of its sender `created_at` and our receive time, so a re-delivered old mailbox fix
+    /// cannot pose as fresh.
+    func locAssistAnchors(now: Date) -> [LocAssist.Anchor] {
+        let t = now.timeIntervalSince1970
+        let ts = UInt32(max(0, min(t, Double(UInt32.max))))
+        let ble = Dictionary(discoveredPeers.map { ($0.userId, $0) }, uniquingKeysWith: { a, _ in a })
+        return pairedFriends.compactMap { friend in
+            guard let peer = ble[friend.id] else { return nil }
+            let fix: (lat: Double, lon: Double, acc: Double, at: Double)?
+            if let b = Radar3.cachedFix(locationSharing.entry(for: friend.id), now: ts) {
+                fix = (b.latitude, b.longitude, b.accuracyMeters, Double(b.rxAt))
+            } else if let n = locationSharing.netEntry(for: friend.id)?.netFix, let rx = n.rxAt {
+                fix = (n.latitude, n.longitude, n.accuracyMeters, Double(min(rx, n.createdAt)))
+            } else {
+                fix = nil
+            }
+            guard let fix else { return nil }
+            return LocAssist.Anchor(id: friend.id.hexString, latitude: fix.lat, longitude: fix.lon, accuracyM: fix.acc,
+                                    rxAt: fix.at, rssiDbm: peer.smoothedRSSI,
+                                    rssiAgeSec: t - peer.lastSeen.timeIntervalSince1970,
+                                    rssiDistanceM: peer.estimatedMeters)
+        }
+    }
+
+    /// LOC-FAR inside LOC-ASSIST: my GPS is "indoor-wrong" when a friend I hear strongly (fresh Kalman RSSI
+    /// > -65 dBm) is more than 10 m away by GPS — the same rule that turns the radar label into "close by".
+    private func ownFixIndoorWrong(own: CLLocation, anchors: [LocAssist.Anchor]) -> Bool {
+        anchors.contains { a in
+            let d = RadarDirectionMath.haversineDistanceMeters(lat1: own.coordinate.latitude, lon1: own.coordinate.longitude,
+                                                               lat2: a.latitude, lon2: a.longitude)
+            return Radar6.strongRssiOverridesGps(gpsDistanceM: d, rssiDbm: a.rssiDbm, rssiAgeSec: a.rssiAgeSec)
+        }
+    }
+
+    func refreshLocAssist(now: Date = Date()) {
+        let t = now.timeIntervalSince1970
+        let anchors = locAssistAnchors(now: now)
+        let own = lastLocation.flatMap { loc -> LocAssist.Own? in
+            guard loc.horizontalAccuracy > 0 else { return nil }
+            return LocAssist.Own(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude,
+                                 accuracyM: loc.horizontalAccuracy, ageSec: t - loc.timestamp.timeIntervalSince1970,
+                                 indoorWrong: ownFixIndoorWrong(own: loc, anchors: anchors))
+        }
+        let estimate = LocAssist.estimate(now: t, own: own, anchors: anchors)
+        guard estimate != assistedOwnPosition else { return }
+        assistedOwnPosition = estimate
+        recomputeVenueSelection()
     }
 
     /// Every paired friend the radar can show: a point (fused GPS / UWB) or, if only seen over BLE, a list row.
