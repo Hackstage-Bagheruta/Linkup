@@ -50,7 +50,7 @@ Every vector also records `errorToTruthM`; the test asserts the truth is always 
 
 ### Use
 
-- **Map:** an "approximate, via nearby friends" dot with its accuracy circle and that label, visually
+- **Map:** an "Approximate position, via nearby friends" dot with its accuracy circle and that label, visually
   distinct from the GPS dot (never shown as a precise GPS position).
 - **Venue picker:** the automatic venue selection uses the assisted position when the own fix is not
   usable (Sala Halo when inside its `selection_bbox`). A manual pick still wins.
