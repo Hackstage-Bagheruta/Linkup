@@ -16,11 +16,6 @@ struct BroadcastsView: View {
     var body: some View {
         NavigationStack(path: $appState.stagesNavigationPath) {
             VStack(spacing: 0) {
-                UpNextTicker(items: tickerItems)
-                    .padding(.horizontal)
-                    .padding(.top, LUSpacing.xs)
-                    .padding(.bottom, LUSpacing.s)
-
                 Picker("View", selection: $viewMode) {
                     ForEach(StagesViewMode.allCases) { mode in
                         Text(mode.rawValue).tag(mode)
@@ -28,6 +23,7 @@ struct BroadcastsView: View {
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
+                .padding(.top, LUSpacing.xs)
                 .padding(.bottom, 8)
 
                 switch viewMode {
@@ -39,7 +35,7 @@ struct BroadcastsView: View {
                 }
             }
             .background(LUColor.background.ignoresSafeArea())
-            .navigationTitle("STAGES & ALERTS")
+            .navigationTitle("ALERTS")
             .navigationBarTitleDisplayMode(viewMode == .map ? .inline : .large)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -88,20 +84,6 @@ struct BroadcastsView: View {
         }
     }
 
-    /// Ticker copy comes from the live stage records (seeded from `widget-seed.json`),
-    /// falling back to the bundled seed so the strip is never empty.
-    private var tickerItems: [String] {
-        let source = appState.stages.isEmpty ? SharedStageStore.fallbackSeedStages : appState.stages
-        var items: [String] = []
-        for stage in source {
-            items.append("\(stage.stage) · \(stage.act)")
-            if let next = stage.next, !next.isEmpty {
-                items.append("\(stage.stage) next · \(next)")
-            }
-        }
-        return items
-    }
-
     private var listContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: LUSpacing.l) {
@@ -121,7 +103,6 @@ struct BroadcastsView: View {
                 }
 
                 announcementsEntryCard
-                stagesSection
             }
             .padding(.horizontal)
             .padding(.vertical, LUSpacing.s)
@@ -206,143 +187,9 @@ struct BroadcastsView: View {
                 : "Announcements"
         )
     }
-
-    // MARK: - Stages Section (§5.4)
-
-    private var stagesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                LUHeading(lead: "", highlight: "Live", trail: "Stages")
-                Spacer()
-            }
-
-            if appState.stages.isEmpty {
-                Text("Waiting for stage updates from the organizers…")
-                    .font(.subheadline)
-                    .foregroundStyle(LUColor.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .glassCard()
-            } else {
-                ForEach(Array(appState.stages.enumerated()), id: \.element.id) { index, stage in
-                    let card = StageCardView(
-                        stage: stage,
-                        fallbackPeopleRange: appState.crowdDisplay.rangeText,
-                        showVerifiedBadge: stage.updatedAt != nil
-                    )
-                    .glassCard()
-                    // REDESIGN-3: the one featured card on Stages (first stage) gets the 7% pink tint.
-                    if index == 0 {
-                        card.luFeatured()
-                    } else {
-                        card
-                    }
-                }
-            }
-        }
-    }
 }
 
-// MARK: - UP NEXT ticker
-
-/// Infinite horizontal marquee of stage/act names separated by green ▼.
-/// Static (manually scrollable) when Reduce Motion is on.
-struct UpNextTicker: View {
-    let items: [String]
-    var pointsPerSecond: Double = 36
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var rowWidth: CGFloat = 0
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Text("Up next")
-                .font(LUFont.chip)
-                .textCase(.uppercase)
-                .foregroundStyle(LUColor.onAccent)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(LUColor.accent, in: Capsule())
-                .fixedSize()
-
-            // Hidden sizing line gives the strip its Dynamic-Type height; the marquee is overlaid.
-            Text("Ag")
-                .font(LUFont.label)
-                .hidden()
-                .frame(maxWidth: .infinity)
-                .overlay(alignment: .leading) { marquee }
-                .clipped()
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: .black, location: 0.04),
-                            .init(color: .black, location: 0.92),
-                            .init(color: .clear, location: 1),
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
-        .background(LUColor.surface0, in: Capsule())
-        .overlay(Capsule().strokeBorder(LUColor.glassStroke, lineWidth: 1))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Up next: " + items.joined(separator: ", "))
-    }
-
-    @ViewBuilder
-    private var marquee: some View {
-        if reduceMotion || rowWidth <= 0 {
-            ScrollView(.horizontal, showsIndicators: false) {
-                row
-            }
-        } else {
-            TimelineView(.animation) { context in
-                let elapsed = context.date.timeIntervalSinceReferenceDate
-                let offset = CGFloat((elapsed * pointsPerSecond).truncatingRemainder(dividingBy: Double(rowWidth)))
-                HStack(spacing: 0) {
-                    row
-                    row
-                }
-                .offset(x: -offset)
-            }
-        }
-    }
-
-    private var row: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                Text(item)
-                    .font(LUFont.label)
-                    .textCase(.uppercase)
-                    .foregroundStyle(LUColor.textPrimary)
-                Text("  ▼  ")
-                    .font(LUFont.label)
-                    .foregroundStyle(LUColor.accent)
-            }
-        }
-        .fixedSize()
-        .background(
-            GeometryReader { proxy in
-                Color.clear.preference(key: TickerRowWidthKey.self, value: proxy.size.width)
-            }
-        )
-        .onPreferenceChange(TickerRowWidthKey.self) { width in
-            if abs(width - rowWidth) > 0.5 { rowWidth = width }
-        }
-    }
-}
-
-private struct TickerRowWidthKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
-// MARK: - Reusable Stage Card View (Shared by Stages List & Offline 3D Map Sheet)
+// MARK: - Reusable Stage Card View (Offline 3D Map Sheet)
 
 struct StageCardView: View {
     let stage: StageUpdateRecord
@@ -358,15 +205,6 @@ struct StageCardView: View {
                     .textCase(.uppercase)
                     .foregroundStyle(LUColor.textPrimary)
                 Spacer()
-                if let queueMin = stage.queueMin {
-                    // CROWD-COLORS: queue chip on the traffic-light scale (<5 / 5–14 / 15–29 / ≥30 min).
-                    Label(ReleaseWording.queueWait(minutes: queueMin), systemImage: "clock")
-                        .monospacedDigit()
-                        .luChip(
-                            tint: CrowdScale.color(forQueueMinutes: queueMin),
-                            fill: CrowdScale.color(forQueueMinutes: queueMin).opacity(0.16)
-                        )
-                }
             }
 
             if showVerifiedBadge {
