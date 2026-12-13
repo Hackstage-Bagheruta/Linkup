@@ -112,23 +112,20 @@ class WidgetRemoteViewsTest {
     // ---- content through the real inflation path -------------------------------------------
 
     @Test
-    fun `small renders the primary stage, its act, queue and crowd word`() {
+    fun `small renders the primary stage, its act and queue without crowd`() {
         seedSnapshot(snapshotJson)
         val root = inflate(small = true)
 
         assertEquals("LinkUp", root.findViewById<TextView>(R.id.widget_title).text.toString())
-        assertEquals("About 120 people around", root.findViewById<TextView>(R.id.widget_people).text.toString())
+        assertEquals(View.GONE, root.findViewById<View>(R.id.widget_people).visibility)
         assertEquals("Main Stage", root.findViewById<TextView>(R.id.widget_stage).text.toString())
         assertEquals("Signal Coast", root.findViewById<TextView>(R.id.widget_act).text.toString())
         assertEquals("~12 min wait", root.findViewById<TextView>(R.id.widget_queue).text.toString())
-        assertEquals("Crowded", root.findViewById<TextView>(R.id.widget_crowd_label).text.toString())
+        assertEquals(View.GONE, root.findViewById<View>(R.id.widget_crowd_label).visibility)
         assertEquals(View.GONE, root.findViewById<View>(R.id.widget_message).visibility)
 
-        // CROWD-COLORS: level 3 = orange, three lit dots, the fourth unlit.
-        val litColor = (root.findViewById<View>(R.id.widget_dot_0).background as android.graphics.drawable.ColorDrawable).color
-        val unlitColor = (root.findViewById<View>(R.id.widget_dot_3).background as android.graphics.drawable.ColorDrawable).color
-        assertEquals(org.linkup.app.ui.theme.CrowdScale.colorForLevel(3), litColor)
-        assertFalse("fourth dot is unlit for level 3", litColor == unlitColor)
+        assertEquals(View.GONE, root.findViewById<View>(R.id.widget_crowd_dots).visibility)
+
     }
 
     @Test
@@ -139,10 +136,10 @@ class WidgetRemoteViewsTest {
         assertEquals("LinkUp Stages", root.findViewById<TextView>(R.id.widget_title).text.toString())
         assertEquals("Main Stage", root.findViewById<TextView>(R.id.widget_stage_1).text.toString())
         assertEquals("~12 min wait", root.findViewById<TextView>(R.id.widget_queue_1).text.toString())
-        assertEquals("Crowded", root.findViewById<TextView>(R.id.widget_crowd_label_1).text.toString())
+        assertEquals(View.GONE, root.findViewById<View>(R.id.widget_crowd_label_1).visibility)
         assertEquals("Garden Stage", root.findViewById<TextView>(R.id.widget_stage_2).text.toString())
         assertEquals("~3 min wait", root.findViewById<TextView>(R.id.widget_queue_2).text.toString())
-        assertEquals("Easy", root.findViewById<TextView>(R.id.widget_crowd_label_2).text.toString())
+        assertEquals(View.GONE, root.findViewById<View>(R.id.widget_crowd_label_2).visibility)
         assertEquals(View.GONE, root.findViewById<View>(R.id.widget_message).visibility)
         assertEquals(View.VISIBLE, root.findViewById<View>(R.id.widget_divider).visibility)
     }

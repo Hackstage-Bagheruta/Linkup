@@ -214,12 +214,6 @@ struct BroadcastsView: View {
             HStack(alignment: .firstTextBaseline) {
                 LUHeading(lead: "", highlight: "Live", trail: "Stages")
                 Spacer()
-                // CAL-1: the same range as the Radar chip; never a single people number.
-                Label(appState.crowdChipText, systemImage: "person.3.fill")
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
-                    .accessibilityLabel("\(ReleaseWording.crowdEstimateTitle): \(appState.crowdChipText)")
             }
 
             if appState.stages.isEmpty {
@@ -244,13 +238,6 @@ struct BroadcastsView: View {
                     }
                 }
             }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(ReleaseWording.stagesFooter)
-                Text(ReleaseWording.crowdEstimateDisclaimer)
-            }
-            .font(.caption)
-            .foregroundStyle(LUColor.textTertiary)
         }
     }
 }
@@ -363,10 +350,6 @@ struct StageCardView: View {
     let fallbackPeopleRange: String?
     var showVerifiedBadge: Bool = false
 
-    private var displayedRange: String? {
-        stage.peopleRange ?? fallbackPeopleRange
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
@@ -404,48 +387,6 @@ struct StageCardView: View {
                 }
                 Spacer()
             }
-
-            HStack(spacing: 12) {
-                if let crowd = stage.crowd {
-                    crowdMeter(level: crowd)
-                }
-
-                Spacer()
-
-                // Per-stage estimate only when there is one; the section chip covers "no data".
-                if let range = displayedRange {
-                    // Range only next to the people icon ("800–2,000"), as in the widget; the full sentence
-                    // is in the header chip and the accessibility label.
-                    Label(range, systemImage: "person.3")
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .luChip()
-                        .accessibilityLabel("\(ReleaseWording.crowdEstimateTitle): \(ReleaseWording.peopleRange(range))")
-                }
-            }
         }
-    }
-
-    /// CROWD-COLORS: lit segments all take the current level's colour (green → yellow → orange → red);
-    /// the level word uses it too, the rest of the label stays secondary white.
-    private func crowdMeter(level: Int) -> some View {
-        let clamped = CrowdScale.clampedLevel(level)
-        let color = CrowdScale.color(forLevel: clamped)
-        return HStack(spacing: 4) {
-            ForEach(0..<4, id: \.self) { idx in
-                Capsule()
-                    .fill(idx < clamped ? color : LUColor.glassStroke)
-                    .frame(width: 18, height: 8)
-            }
-            (Text("Crowd: ").foregroundColor(LUColor.textSecondary)
-                + Text(CrowdScale.label(forLevel: clamped)).foregroundColor(color))
-                .font(.caption2.weight(.medium))
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.leading, 4)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(ReleaseWording.crowdLevel(clamped))
     }
 }
