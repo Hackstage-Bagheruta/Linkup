@@ -5086,6 +5086,16 @@ extension AppState {
     /// direction for the friend Find is open for beat a GPS bearing derived from two error bars, and the ±σ wedge
     /// is the one `UWBBearingSigma` derived from that same vector. Everything else is unchanged: with no UWB fix
     /// this returns exactly what it returned before.
+    /// FIND-UWB-DISTANCE (human lead 2026-12-13): the raw UWB distance for the friend Find is open for — the same
+    /// `NINearbyObject.distance` sample the spike displayed, unsmoothed and unbanded — as the Find screen's main
+    /// number. Nil when no UWB range exists for that friend (then the Bluetooth/GPS wording is shown as before).
+    var findUWBDistanceText: String? {
+        guard let id = findFriendId,
+              UWBFindFeed.admits(fixFriendID: id, activePeerID: uwbCoordinator.activeFriendID, findFriendID: id),
+              let fix = uwbCoordinator.bearingFix(for: id) else { return nil }
+        return UWBFindDistance.display(fix.distanceM, ageSeconds: fix.ageSeconds)
+    }
+
     func findCompassPlot(for friend: Radar6Friend?) -> FindCompass.PlotInput? {
         guard let friend else { return nil }
         let uwb = uwbFindPlot(for: friend.id)

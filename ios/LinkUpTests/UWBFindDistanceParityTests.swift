@@ -284,4 +284,18 @@ final class UWBFindDistanceParityTests: XCTestCase {
         }
         XCTAssertEqual(seen, [.uwb, .gps, .rssi])
     }
+
+    // MARK: - FIND-UWB-DISTANCE: the main Find number is the raw UWB distance
+
+    func testTheMainFindDistanceIsTheRawUWBRangeInWholeMetresAndCentimetresUnderOne() {
+        XCTAssertEqual(UWBFindDistance.display(2.34), "2 m")
+        XCTAssertEqual(UWBFindDistance.display(2.5), "3 m")
+        XCTAssertEqual(UWBFindDistance.display(1.0), "1 m")
+        XCTAssertEqual(UWBFindDistance.display(0.85), "0.85 m")
+        XCTAssertEqual(UWBFindDistance.display(0.07), "0.07 m")
+        XCTAssertEqual(UWBFindDistance.display(12.4, ageSeconds: 6.4), "12 m · 6 s old")
+        XCTAssertNil(UWBFindDistance.display(nil))
+        XCTAssertNil(UWBFindDistance.display(.nan))
+        XCTAssertNil(UWBFindDistance.display(-1))
+    }
 }
