@@ -37,6 +37,12 @@ import {
   toMillis,
   utf8Length,
   validateAnnouncement,
+  TERMINAL_STATUSES,
+  STATUSES,
+  SERVER_ACCEPTED_STATUSES,
+  STATUS_LABELS,
+  STATUS_ACTION_LABELS,
+  TRANSITIONS,
   visibleReports,
   zoneLabel,
   zoneNamesFromCatalogue,
@@ -51,7 +57,7 @@ const NOW = 1_797_100_000_000; // fixed clock, epoch ms
 const reportDtos = [
   { id: "R-1", created_at: NOW / 1000 - 60, category: 0, yes: 12, no: 1, threshold: 10, zone_id: 0, lat: "43.965850", lon: "28.643050", note: "Dense crowd at the west gate", status: "escalated" },
   { id: "R-2", created_at: NOW / 1000 - 600, category: 7, yes: 1, no: 0, threshold: 25, zone_id: 11, coarse_latlon: null, note: "Water point empty", status: "active" },
-  { id: "R-3", created_at: NOW / 1000 - 1200, category: 1, yes: 4, no: 0, threshold: 3, zone_id: 0, coarse_latlon: { lat: 43.96621, lon: 28.6431 }, note: "First aid needed", status: "ack" },
+  { id: "R-3", created_at: NOW / 1000 - 1200, category: 1, yes: 4, no: 0, threshold: 3, zone_id: 0, coarse_latlon: { lat: 43.96621, lon: 28.6431 }, note: "First aid needed", status: "active" },
   { id: "R-4", created_at: NOW / 1000 - 2400, category: 8, yes: 26, no: 2, threshold: 25, zone_id: 11, coarse_latlon: "43.9622,28.6441", note: "Slippery floor at the south facilities", status: "resolved" },
 ];
 
@@ -152,7 +158,10 @@ test("review filters combine search, status, category code and zone", () => {
   assert.deepEqual(visibleReports(reports, { zone: "0", zoneNames }).map((r) => r.id), ["R-1", "R-3"]);
   assert.deepEqual(visibleReports(reports, { query: "main stage", zoneNames }).map((r) => r.id), ["R-1", "R-3"]);
   assert.deepEqual(visibleReports(reports, { query: "medical emergency" }).map((r) => r.id), ["R-3"], "search matches the LOW-6 label");
-  assert.deepEqual(visibleReports(reports, { status: "new" }).map((r) => r.id), ["R-1", "R-2"]);
+  assert.deepEqual(visibleReports(reports, { status: "new" }).map((r) => r.id), ["R-3", "R-2"],
+    "new is the desk state for a wire-active report");
+  assert.deepEqual(visibleReports(reports, { status: "escalated" }).map((r) => r.id), ["R-1"],
+    "escalated filters on its own state instead of hiding inside new");
   assert.equal(visibleReports(reports, { status: "all" }).length, 4);
 });
 
@@ -165,30 +174,73 @@ test("the list is ordered by yes votes and then age, not by any severity", () =>
   ].sort(byVotesThenAge);
   assert.deepEqual(tie.map((r) => r.id), ["new", "old"], "equal votes fall back to newest first");
   assert.equal(reports.find((r) => r.id === "R-1").wireStatus, "escalated");
-  assert.equal(reports.find((r) => r.id === "R-1").status, "new", "escalated maps to the desk's new");
+  assert.equal(reports.find((r) => r.id === "R-1").status, "escalated", "escalated keeps its own desk state");
+  assert.equal(reports.find((r) => r.id === "R-1").statusLabel, "Escalated");
   assert.equal(reports.find((r) => r.id === "R-4").status, "resolved");
 });
 
 test("status transitions are enumerated and never mutate the source list", () => {
-  assert.equal(canTransition("new", "ack"), true);
-  assert.equal(canTransition("new", "resolved"), false);
-  assert.equal(canTransition("ack", "resolved"), true);
-  assert.equal(canTransition("resolved", "new"), true);
-  assert.deepEqual(reportActions(reports.find((r) => r.id === "R-1")).map((a) => a.status), ["ack", "dismissed"]);
+  // Resolve and Dismiss are the only wire actions, and they are offered from every non-terminal
+  // state - including escalated, which used to be flattened into `new` and lost its affordances.
+  assert.equal(canTransition("new", "resolved"), true);
+  assert.equal(canTransition("new", "dismissed"), true);
+  assert.equal(canTransition("escalated", "resolved"), true);
+  assert.equal(canTransition("escalated", "dismissed"), true);
+  assert.equal(canTransition("resolved", "resolved"), false);
+  assert.equal(canTransition("dismissed", "dismissed"), false);
+  assert.equal(canTransition("new", "ack"), false, "ack is not a wire status any more");
+  assert.deepEqual(reportActions(reports.find((r) => r.id === "R-1")).map((a) => a.status), ["resolved", "dismissed"]);
+  assert.deepEqual(reportActions(reports.find((r) => r.id === "R-1")).map((a) => a.label), ["Resolve", "Dismiss"]);
+  assert.deepEqual(reportActions(reports.find((r) => r.id === "R-2")).map((a) => a.status), ["resolved", "dismissed"]);
+  assert.deepEqual(reportActions(reports.find((r) => r.id === "R-4")), [], "resolved is terminal: no un-resolve exists");
 
-  const acked = applyStatusTransition(reports, "R-1", "ack", NOW);
-  assert.equal(acked.find((r) => r.id === "R-1").status, "ack");
-  assert.equal(acked.find((r) => r.id === "R-1").statusLabel, "Acknowledged");
-  assert.equal(reports.find((r) => r.id === "R-1").status, "new", "source list untouched");
-
-  const resolved = applyStatusTransition(acked, "R-1", "resolved", NOW);
+  const resolved = applyStatusTransition(reports, "R-1", "resolved", NOW);
   assert.equal(resolved.find((r) => r.id === "R-1").status, "resolved");
-  const reopened = applyStatusTransition(resolved, "R-1", "new", NOW);
-  assert.equal(reopened.find((r) => r.id === "R-1").status, "new");
+  assert.equal(resolved.find((r) => r.id === "R-1").statusLabel, "Resolved");
+  assert.equal(reports.find((r) => r.id === "R-1").status, "escalated", "source list untouched");
 
-  assert.throws(() => applyStatusTransition(reports, "R-1", "resolved", NOW), /Cannot move report R-1/);
-  assert.throws(() => applyStatusTransition(reports, "missing", "ack", NOW), /not found/);
+  const dismissed = applyStatusTransition(reports, "R-2", "dismissed", NOW);
+  assert.equal(dismissed.find((r) => r.id === "R-2").status, "dismissed");
+
+  assert.throws(() => applyStatusTransition(reports, "R-1", "new", NOW), /Cannot move report R-1/);
+  assert.throws(() => applyStatusTransition(reports, "R-1", "ack", NOW), /Unsupported report status|Cannot move/);
+  assert.throws(() => applyStatusTransition(reports, "missing", "resolved", NOW), /not found/);
   assert.throws(() => applyStatusTransition(reports, "R-1", "archived", NOW), /Unsupported report status/);
+});
+
+test("every status the desk can emit is one the server accepts (no more invalid_status)", () => {
+  // The organizer service answers PATCH /org/v1/reports/{id} with 400 invalid_status for anything
+  // outside {resolved, dismissed} (server/org/server.mjs, frozen spellings). The desk used to send
+  // {status:"ack"}, which 400'd, so Resolve - gated behind that ack - never unlocked and no
+  // organizer could resolve a report at all (platform rehearsal, test/platform-e2e, UI-4/UI-5).
+  // This test is the tripwire: a future action cannot reintroduce a status the server rejects.
+  assert.deepEqual([...SERVER_ACCEPTED_STATUSES], ["resolved", "dismissed"], "the server's accepted set");
+
+  const emitted = new Set();
+  for (const from of STATUSES) {
+    for (const to of TRANSITIONS[from] ?? []) emitted.add(to);
+    for (const action of reportActions({ status: from, id: "R-x" })) emitted.add(action.status);
+  }
+  assert.deepEqual([...emitted].sort(), [...SERVER_ACCEPTED_STATUSES].sort(),
+    "the desk can only emit statuses the server accepts, and it can emit all of them");
+
+  for (const to of emitted) {
+    assert.ok(SERVER_ACCEPTED_STATUSES.includes(to), `${to} must be inside the server's accepted set`);
+    assert.ok(!STATUSES.includes("ack"), "ack is not a desk state");
+    assert.equal(TRANSITIONS.ack, undefined, "there is no ack row to transition from");
+    assert.equal(STATUS_LABELS.ack, undefined, "there is no Acknowledged label to render");
+    assert.equal(STATUS_ACTION_LABELS.ack, undefined, "there is no Acknowledge button");
+  }
+
+  // Terminal states expose no action, so nothing can be sent for them at all.
+  for (const terminal of TERMINAL_STATUSES) {
+    assert.deepEqual(reportActions({ status: terminal, id: "R-x" }), [], `${terminal} is terminal`);
+  }
+  // Every non-terminal state offers exactly the accepted set, escalated included.
+  for (const open of STATUSES.filter((status) => !TERMINAL_STATUSES.includes(status))) {
+    assert.deepEqual(reportActions({ status: open, id: "R-x" }).map((a) => a.status), [...SERVER_ACCEPTED_STATUSES],
+      `${open} offers Resolve and Dismiss`);
+  }
 });
 
 test("announcement composer enforces the contract field limits in UTF-8 bytes", () => {
