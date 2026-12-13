@@ -672,6 +672,79 @@ final class UWBFindTokenTests: XCTestCase {
                        "the answer carries the token that was current when the request was answered")
     }
 
+    // MARK: - UWB-TOKEN-RACE (field b9bbdee 08:46: first opener timed out, second ranged against a dead session)
+
+    /// While we wait for B's answer, B's own REQUEST carries B's token: it is the answer.
+    @MainActor
+    func testARequestFromTheAwaitedPeerIsAdoptedAsItsAnswer() async throws {
+        let clock = FakeClock()
+        let exchange = makeTimedExchange(clock)
+        let request = RangingExchangeRequest(friendID: friendB, mode: PrecisionRanging.mode, nonce: nonce,
+                                             localToken: archivedToken(bytes: 100))
+        async let reply = exchange.exchangeToken(request)
+        try await Task.sleep(nanoseconds: 20_000_000)
+        let tokenB = archivedToken(bytes: 150)
+        _ = exchange.accept(try requestCarrier(nonce: UUID(), token: tokenB), from: friendB)
+        let got = try await reply
+        XCTAssertEqual(got.peerToken, tokenB)
+        XCTAssertEqual(got.nonce, nonce, "the reply is bound to OUR request's nonce")
+        XCTAssertEqual(got.friendID, friendB)
+        XCTAssertEqual(exchange.requestsAdopted, 1)
+        XCTAssertEqual(exchange.requestsAnswered, 1, "and B still gets our token back")
+    }
+
+    /// A request from someone other than the awaited friend is never adopted.
+    @MainActor
+    func testARequestFromAnotherFriendIsNotAdopted() async throws {
+        let clock = FakeClock()
+        let exchange = makeTimedExchange(clock)
+        let request = RangingExchangeRequest(friendID: friendB, mode: PrecisionRanging.mode, nonce: nonce,
+                                             localToken: archivedToken(bytes: 100))
+        let task = Task { try await exchange.exchangeToken(request) }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        _ = exchange.accept(try requestCarrier(nonce: UUID(), token: archivedToken(bytes: 150)), from: friendA)
+        XCTAssertEqual(exchange.requestsAdopted, 0)
+        task.cancel()
+        _ = try? await task.value
+    }
+
+    /// The session behind the announced token ended: a request that arrives now is deferred to the next live
+    /// session instead of being answered with a dead token (what the second opener ranged against in the field).
+    @MainActor
+    func testARetractedTokenIsNeverSentAsAnAnswer() throws {
+        let clock = FakeClock()
+        var sentCarriers: [Data] = []
+        let exchange = makeTimedExchange(clock, sent: { sentCarriers.append($0) })
+        exchange.announce(localToken: archivedToken(bytes: 200), for: friendA)
+        exchange.retractLocalToken()
+
+        let outcome = exchange.accept(try requestCarrier(nonce: nonce, token: archivedToken(bytes: 90)), from: friendA)
+        XCTAssertEqual(outcome, .deferred(peer: friendA))
+        XCTAssertTrue(sentCarriers.isEmpty, "no answer with the dead session's token")
+
+        clock.advance(1)
+        exchange.announce(localToken: archivedToken(bytes: 230), for: friendA)  // the retry's live session
+        let answered = try sentCarriers.compactMap { try? UWBRangeTokenFrame.decode([$0]) }.last
+        XCTAssertEqual(answered?.kind, .response)
+        XCTAssertEqual(answered?.token, archivedToken(bytes: 230))
+    }
+
+    /// Find retries only an attempt that lost the peer's token, while Find is open, under the cap.
+    func testFindRetriesOnlyALostTokenWhileFindIsOpen() {
+        typealias C = PrecisionRanging
+        XCTAssertTrue(C.shouldRetryFind(attempt: 1, consented: true, state: .bluetooth, lastRefusal: .peerTokenRefused))
+        XCTAssertFalse(C.shouldRetryFind(attempt: 1, consented: false, state: .bluetooth, lastRefusal: .peerTokenRefused),
+                       "Find closed")
+        XCTAssertFalse(C.shouldRetryFind(attempt: 1, consented: true, state: .precision, lastRefusal: .peerTokenRefused),
+                       "already ranging")
+        XCTAssertFalse(C.shouldRetryFind(attempt: 1, consented: true, state: .bluetooth, lastRefusal: .niUnavailableHardware),
+                       "a gate refusal does not heal by retrying")
+        XCTAssertFalse(C.shouldRetryFind(attempt: 1, consented: true, state: .denied, lastRefusal: .peerTokenRefused),
+                       "the user denied Nearby Interaction")
+        XCTAssertFalse(C.shouldRetryFind(attempt: C.findMaxAttempts, consented: true, state: .bluetooth,
+                                         lastRefusal: .peerTokenRefused), "capped")
+    }
+
     /// The carrier bytes for one request, so these tests read as "a peer asked" rather than as encoder plumbing.
     private func requestCarrier(nonce: UUID, token: Data) throws -> Data {
         try XCTUnwrap(UWBRangeTokenFrame.encode(kind: .request,

@@ -263,6 +263,9 @@ final class PrecisionRanging {
     /// `RANGE` exchange can answer a peer's request with a token that belongs to the session that is actually
     /// running. Declared and called only in a DEBUG build — nothing here exists in a Release build.
     var onLocalToken: ((_ friendID: Data, _ token: Data) -> Void)?
+    /// UWB-TOKEN-RACE: the session that minted the last reported token has ended (`finish`). The exchange must stop
+    /// answering with it.
+    var onLocalTokenRetracted: (() -> Void)?
     #endif
 
     /// - Parameter staleAfter: how old a sample may be and still count as fresh. Defaults to the one constant the
@@ -507,6 +510,22 @@ final class PrecisionRanging {
         }
     }
 
+    /// UWB-TOKEN-RACE: pause between two Find attempts. Short, because the friend is usually opening Find right now.
+    nonisolated static let findRetryDelaySec: TimeInterval = 1.0
+    /// UWB-TOKEN-RACE: at most this many attempts per opening of Find (~9 s each: 8 s wait + 1 s pause, ~5 min).
+    nonisolated static let findMaxAttempts = 32
+
+    /// Pure retry rule: only a stopped session whose last attempt lost the peer's token, while Find still holds
+    /// consent for the friend, and under the attempt cap.
+    nonisolated static func shouldRetryFind(
+        attempt: Int,
+        consented: Bool,
+        state: State,
+        lastRefusal: StartRefusal?
+    ) -> Bool {
+        attempt < findMaxAttempts && consented && state == .bluetooth && lastRefusal == .peerTokenRefused
+    }
+
     /// Call on Radar exit, app background, selected friend change, or consent withdrawal.
     func stop() {
         finish(in: .bluetooth)
@@ -519,6 +538,9 @@ final class PrecisionRanging {
         fix = nil
         selectedFriend = nil
         native.stop()
+        #if DEBUG
+        onLocalTokenRetracted?()
+        #endif
         setState(next)
     }
 

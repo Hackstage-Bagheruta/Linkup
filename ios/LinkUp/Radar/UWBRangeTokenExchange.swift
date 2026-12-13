@@ -128,6 +128,8 @@ final class UWBRangeTokenExchange: AuthenticatedRangingExchange {
     /// use, or an answer that arrived after its window. This is the number that tells "nobody answered in time"
     /// apart from "the wrong peer answered" without pulling a log.
     private(set) var staleRequestsRefused = 0
+    /// UWB-TOKEN-RACE: requests taken as the answer to our own pending request.
+    private(set) var requestsAdopted = 0
 
     init(
         isPaired: @escaping (Data) -> Bool,
@@ -253,6 +255,12 @@ final class UWBRangeTokenExchange: AuthenticatedRangingExchange {
         }
         seenRequests[nonce] = (token: token, at: now)
 
+        // UWB-TOKEN-RACE (field b9bbdee 08:46): a REQUEST carries the peer's own token, so while we are waiting for
+        // THIS peer's answer it is an answer. Without this, two phones that open Find a few seconds apart each wait for
+        // a RESPONSE to their own nonce; the first one times out, and the second one ranges against a session the
+        // first has already torn down.
+        adoptRequestAsResponseIfAwaiting(token: token, from: peerID, now: now)
+
         // Nothing minted yet: this is the mint-then-answer race `announce` closes, not an error. Only this case is
         // deferred — waiting is what fixes it.
         guard let localToken, !localToken.isEmpty else {
@@ -298,6 +306,31 @@ final class UWBRangeTokenExchange: AuthenticatedRangingExchange {
         readyReplies[nonce] = reply
         onEvent?("range_token_response_accepted bytes=\(token.count)")
         return .accepted(peer: peerID, bytes: token.count)
+    }
+
+    /// The `awaiting` job is for `peerID` and still inside its window: take the request's token as its reply.
+    private func adoptRequestAsResponseIfAwaiting(token: Data, from peerID: Data, now: TimeInterval) {
+        guard let job = awaiting, job.friendID == peerID, now <= job.deadline, readyReplies[job.nonce] == nil,
+              !token.isEmpty, token != localToken else { return }
+        readyReplies[job.nonce] = AuthenticatedRangingReply(
+            friendID: job.friendID,
+            mode: job.mode,
+            nonce: Self.uuid(fromNonceData: job.nonce),
+            peerToken: token,
+            peerConsented: true
+        )
+        requestsAdopted += 1
+        onEvent?("range_token_request_adopted_as_response bytes=\(token.count)")
+    }
+
+    /// UWB-TOKEN-RACE: the local `NISession` that minted the announced token is gone (Find closed, or the attempt
+    /// gave up). A token of a dead session must never be sent as an answer: the peer would run NI against nothing.
+    /// Requests that arrive now are deferred until the next `announce`, i.e. answered by the next live session.
+    func retractLocalToken() {
+        guard localToken != nil else { return }
+        localToken = nil
+        localTokenFriend = nil
+        onEvent?("range_token_local_retracted")
     }
 
     // MARK: - Local token

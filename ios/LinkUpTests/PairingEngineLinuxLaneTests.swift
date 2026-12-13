@@ -33,7 +33,8 @@ final class PairingEngineLinuxLaneTests: XCTestCase {
     private func makeEngine(ownId: Data, now: UInt32 = 1_000) -> PairingEngine {
         let engine = PairingEngine(
             ownId: ownId,
-            deviceKeys: DeviceKeyStore(ed25519SeedData: Data(repeating: 0x11, count: 32),
+            // `try!`: the real DeviceKeyStore init throws on iOS; the Linux stub does not (a warning there only).
+            deviceKeys: try! DeviceKeyStore(ed25519SeedData: Data(repeating: 0x11, count: 32),
                                        x25519PrivateData: Data(repeating: 0x22, count: 32)),
             initialNow: now,
             nowProvider: { now },
