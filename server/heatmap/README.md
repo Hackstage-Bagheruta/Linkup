@@ -130,3 +130,17 @@ The tests start the server on an ephemeral port with a controllable clock and co
 accept + rate limit, bad signature, a verifiable signed HEATMAP frame, `/loc` round-trip/latest-wins/TTL,
 malformed `/loc` bodies/paths, `405`/`404` routing, the `413` body caps, the trusted-proxy client-IP rules
 (unit + end-to-end through the Sybil IP-prefix caps), and graceful `SIGTERM` shutdown behaviour of the worker.
+
+### End-to-end chain check (task `176ee670`)
+
+```bash
+node server/heatmap/verify_local_e2e.mjs
+```
+
+Spawns this server as a child process on a free loopback port and walks the crowd chain the way the phones
+do it — 3 signed `POST /crowd` from distinct `/24`s, `GET /heatmap`, verification of the 126 B frame against
+`fixtures/org_keys.test.json`, the BLE relay (`relayHeatmapFrame` at hop 1 and 2, hop 3 refused), an offline
+`HeatmapClientStore` applying the relayed frame, the Release `unknown_key_id` drop (AUDIT-1), the
+`reemit_sec` cache/re-sign cycle, expiry at `ttl+1`, and the `POST /organizer` override. Exit code 0 means
+every step passed; CI runs it after the unit tests, and its output is the evidence in
+`docs/ops/FIELD-HEATMAP-CHECKLIST.md` §1.
