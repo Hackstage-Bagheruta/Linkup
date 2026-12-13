@@ -222,18 +222,30 @@ test('a relay preserves hop_count, TTL and the signature instead of resetting th
   assert.equal(third.relayedFrameHex, null, 'no hop budget left');
 });
 
-test('an HTTP fetch is not a hop and spends no hop budget', () => {
+test('an HTTP fetch is not a hop — and is still handed to the radio', () => {
+  // ANNOUNCE-OFFLINE-RELAY (7ae700aa): these are two different statements and this test exists because they were
+  // once conflated. (1) A fetch spends no hop budget and renumbers nothing: the received `hop_count` stays the
+  // desk's 0. (2) The phone STILL queues the frame for rebroadcast, because it is the only phone that can reach
+  // the desk — if it does not transmit, every offline phone around it hears nothing.
   const ingest = newIngest();
   const frame = alert();
   const result = ingest.ingest(frame, { path: INGEST_PATH.HTTP, row: rowFor(frame) });
 
   assert.equal(result.outcome, INGEST_OUTCOME.DELIVER);
-  assert.equal(result.announcement.hopCount, 0, 'the fetched copy keeps the desk s hop_count');
-  assert.equal(result.relayedFrameHex, null, 'the internet path does not add a radio hop');
+  assert.equal(result.announcement.hopCount, 0, "the fetched copy keeps the desk's hop_count");
 
-  // ...and the phone can still relay it over BLE afterwards, starting from hop 1, not 2.
-  const relayed = relayCopy(frame, MY_ID);
-  assert.equal(Buffer.from(relayed, 'hex')[3], 1);
+  assert.ok(result.relayedFrameHex, 'a fetched announcement IS queued for rebroadcast');
+  const relayed = Buffer.from(result.relayedFrameHex, 'hex');
+  assert.equal(relayed[3], 1, 'the copy this phone transmits is one hop: its own');
+  assert.equal(relayed.subarray(38, 46).toString('hex'), MY_ID, 'this phone is in the hop trace');
+  assert.equal(
+    relayed.subarray(46).toString('hex'),
+    Buffer.from(frame, 'hex').subarray(38).toString('hex'),
+    'payload + signature are untouched, so it still verifies at the far end',
+  );
+  // Same copy the BLE path produces for the same bytes: one relay rule, not two.
+  const viaBle = newIngest().ingest(frame, { path: INGEST_PATH.BLE, peerId: PEER_ID });
+  assert.equal(result.relayedFrameHex, viaBle.relayedFrameHex);
 });
 
 test('an expired frame is dropped on both paths, and re-checked when keys arrive', () => {
@@ -491,6 +503,34 @@ test('relayCopy refuses to add a hop this phone already made', () => {
   const once = relayCopy(frame, MY_ID);
   assert.equal(Buffer.from(once, 'hex')[3], 1);
   assert.equal(relayCopy(once, MY_ID), null, 'no loop back onto ourselves');
+});
+
+test('a re-verified held frame is ALSO handed back for the radio', () => {
+  // ANNOUNCE-OFFLINE-RELAY: before the key arrives this phone was holding the frame and therefore transmitting
+  // nothing. The moment it verifies, the frame is something this phone can put on the air — and it may be the only
+  // phone in range of the ones that still need it. Losing this second hop turns "held, then verified" into
+  // "held, then verified, then silently stops travelling" (found by tools/e2e/announce_offline_relay.test.mjs).
+  const ingest = new AnnouncementIngest({ orgKeys: {}, ownId: MY_ID, now: () => T0 });
+  const frame = alert({ text: 'Water point open at the north gate' });
+  assert.equal(ingest.ingest(frame, { path: INGEST_PATH.BLE, peerId: PEER_ID }).outcome, INGEST_OUTCOME.PENDING);
+
+  const applied = ingest.addOrgKey(DESK_KEY_ID, DESK_PK);
+  assert.equal(applied.reverified.length, 1);
+  assert.equal(applied.relayed.length, 1, 'the re-verified frame is queued for rebroadcast');
+  const relayed = Buffer.from(applied.relayed[0], 'hex');
+  assert.equal(relayed[3], 1, 'this phone is the hop it spends');
+  assert.equal(relayed.subarray(38, 46).toString('hex'), MY_ID);
+
+  // A forgery that was held alongside it hands back nothing: it was refused, so there is nothing to transmit.
+  const second = new AnnouncementIngest({ orgKeys: {}, ownId: MY_ID, now: () => T0 });
+  const forged = Buffer.from(alert({ msgIdHex: 'ffeeddccbbaa9988' }), 'hex');
+  forged[forged.length - 1] ^= 0xff;
+  assert.equal(second.ingest(forged, { path: INGEST_PATH.BLE, peerId: PEER_ID }).outcome, INGEST_OUTCOME.PENDING);
+  const refusedApply = second.addOrgKey(DESK_KEY_ID, DESK_PK);
+  assert.equal(refusedApply.reverified.length, 0);
+  assert.equal(refusedApply.relayed.length, 0);
+  assert.equal(refusedApply.refused[0].reason, 'signature');
+  assert.equal(second.announcements().length, 0);
 });
 
 test('the refusal vocabulary keeps local reasons apart from frame-decode reasons', () => {

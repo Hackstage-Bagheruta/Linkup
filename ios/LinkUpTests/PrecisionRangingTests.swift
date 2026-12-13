@@ -132,16 +132,18 @@ final class PrecisionRangingTests: XCTestCase {
         XCTAssertEqual(adapter.prepareCount, 1)
     }
 
-    /// R3(b) follow-up tracked from 00ee065: verifies the internal expiry Task clears `fix`,
-    /// transitions `.precision -> .waiting`, fires `onChange`, and cancels on fresh observation or stop().
+    /// R3(b) follow-up tracked from 00ee065, amended by FIND-DISTANCE-TRUTH (task 727cf0a4): the expiry Task
+    /// transitions `.precision -> .waiting`, fires `onChange`, and cancels on a fresh observation or `stop()` —
+    /// but it **no longer deletes the measurement**. `estimate(for:)` (the radar's fresh-only view) goes nil, and
+    /// `lastSample(for:)` keeps returning the number with its age, which is what the Find screen prints.
     @MainActor
-    func testExpiryTimerClearsFixAndFallsBackToWaiting() async throws {
+    func testExpiryTimerMarksTheSessionQuietButKeepsTheLastSample() async throws {
         let adapter = MockNative()
         let ranging = PrecisionRanging(
             native: adapter,
             exchange: MockExchange(),
             enabled: true,
-            freshness: 0.05
+            staleAfter: 0.05
         )
         var transitions: [PrecisionRanging.State] = []
         ranging.onChange = { transitions.append(ranging.state) }
@@ -153,11 +155,19 @@ final class PrecisionRangingTests: XCTestCase {
         adapter.events?(.observation(fix))
         XCTAssertEqual(ranging.state, .precision)
         XCTAssertEqual(ranging.estimate(for: friend), fix)
+        let fresh = try XCTUnwrap(ranging.lastSample(for: friend))
+        XCTAssertLessThan(fresh.ageSeconds, 0.05, "the sample was just delivered")
+        XCTAssertFalse(fresh.isStale(staleAfter: ranging.staleAfter))
 
-        // Wait past freshness (50 ms) so the expiry Task fires cleanly.
+        // Wait past the staleness window (50 ms) so the expiry Task fires cleanly.
         try await Task.sleep(nanoseconds: 120_000_000)
         XCTAssertEqual(ranging.state, .waiting)
+        // The radar's fresh-only view is gone...
         XCTAssertNil(ranging.estimate(for: friend))
+        // ...but the measurement is not: Find shows it with its age instead of a blank.
+        let stale = try XCTUnwrap(ranging.lastSample(for: friend))
+        XCTAssertEqual(stale.observation.meters, 2.5)
+        XCTAssertTrue(stale.isStale(staleAfter: ranging.staleAfter))
         XCTAssertEqual(transitions.last, .waiting)
 
         // A fresh observation restores .precision, and stopping cancels the pending expiry Task
@@ -166,8 +176,29 @@ final class PrecisionRangingTests: XCTestCase {
         XCTAssertEqual(ranging.state, .precision)
         ranging.stop()
         XCTAssertEqual(ranging.state, .bluetooth)
+        XCTAssertNil(ranging.lastSample(for: friend), "stop() drops the sample: the session is over")
         try await Task.sleep(nanoseconds: 90_000_000)
         XCTAssertEqual(ranging.state, .bluetooth)
+    }
+
+    /// FIND-DISTANCE-TRUTH: the adapter reports the NI configuration it ran, and the session keeps it, so the Find
+    /// path can log the same camera-assistance decision the spike logs instead of taking the default silently.
+    @MainActor
+    func testAdapterReportsTheCameraAssistanceItConfigured() async {
+        let adapter = MockNative()
+        let ranging = PrecisionRanging(native: adapter, exchange: MockExchange(), enabled: true)
+        var reported: [Bool] = []
+        ranging.onConfiguration = { reported.append($0) }
+        ranging.setConsent(true, for: friend)
+        await ranging.start(friendID: friend)
+
+        adapter.events?(.configured(cameraAssistance: false))
+        XCTAssertEqual(reported, [false])
+        XCTAssertEqual(ranging.cameraAssistance, false)
+
+        adapter.events?(.configured(cameraAssistance: true))
+        XCTAssertEqual(reported, [false, true])
+        XCTAssertEqual(ranging.cameraAssistance, true)
     }
 
 }

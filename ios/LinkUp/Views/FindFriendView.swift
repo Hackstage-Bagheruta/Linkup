@@ -202,8 +202,9 @@ struct FindFriendView: View {
             Image(systemName: "location.north.fill")
                 .font(.system(size: 160, weight: .bold))
                 .foregroundStyle(LUColor.violet)
-                .rotationEffect(.degrees(angle))
-                .animation(.easeOut(duration: 0.25), value: angle)
+                // FIND-COMPASS-WRAP-UI (cf58ecdf): shortest arc, so a bearing crossing north moves 2 degrees
+                // instead of spinning 358. Never `.rotationEffect(.degrees(angle))` on a wrapped angle.
+                .shortestArcRotation(angle, animation: .easeOut(duration: 0.25))
                 .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
                 .accessibilityIdentifier("find.arrow")
             distanceText(label)
@@ -294,9 +295,14 @@ struct FindFriendView: View {
                 .font(.system(size: 32, weight: .bold, design: .rounded))
                 .foregroundStyle(LUColor.textPrimary)
                 .accessibilityIdentifier("find.ble.nearby")
-            // #9044: honest band copy ("nearby" / "distance uncertain"), never "close by" for a GPS error bar.
+            // FIND-DISTANCE-TRUTH: the measured number first when a UWB fix exists, then the #9044 band copy
+            // ("nearby" / "distance uncertain"), never "close by" for a GPS error bar.
+            measuredDistanceText(appState.findCompass?.measuredText)
             distanceText(appState.findCompass?.distanceText ?? Radar6Wording.findDistance(friend)
                 ?? Radar6Wording.cardDistance(friend))
+            #if DEBUG
+            measuredDebugLine(appState.findCompass)
+            #endif
             Text("Request \(name)'s location pin to get a compass arrow.")
                 .font(.footnote)
                 .foregroundStyle(LUColor.textSecondary)
@@ -367,26 +373,23 @@ struct FindFriendView: View {
                     FindWedge(halfAngleDeg: w)
                         .fill(LUColor.violet.opacity(0.18))
                         .frame(width: 240, height: 240)
-                        .rotationEffect(.degrees(angle))
-                        .animation(.easeOut(duration: 0.3), value: angle)
+                        // FIND-COMPASS-WRAP-UI (cf58ecdf): the wedge turns with the needle, and the needle's
+                        // relative bearing is wrapped into [0,360), so both must take the shorter arc.
+                        .shortestArcRotation(angle)
                         .accessibilityHidden(true)
                 }
                 Image(systemName: "location.north.fill")
                     .font(.system(size: 160, weight: .bold))
                     .foregroundStyle(LUColor.violet)
-                    .rotationEffect(.degrees(angle))
-                    .animation(.easeOut(duration: 0.3), value: angle)
+                    .shortestArcRotation(angle)
                     .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
                     .accessibilityIdentifier("find.arrow")
             }
+            measuredDistanceText(compass?.measuredText)
             distanceText(compass?.distanceText ?? distance ?? compass?.label)
-            if let w = Radar6Wording.findWedge(compass?.wedgeDeg) {
-                Text(w)
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(LUColor.textSecondary)
-                    .accessibilityIdentifier("find.wedge")
-            }
-            precisionText(compass?.precisionM, uwb: friend?.uwb == true)
+            #if DEBUG
+            measuredDebugLine(compass)
+            #endif
         case .lookAround:
             // No arrow, no flame: the honest "no direction" text and the approximate distance.
             Text(Radar6Wording.findDirectionUnknown)
@@ -394,8 +397,11 @@ struct FindFriendView: View {
                 .foregroundStyle(LUColor.textPrimary)
                 .multilineTextAlignment(.center)
                 .accessibilityIdentifier("find.lookAround")
+            measuredDistanceText(compass?.measuredText)
             distanceText(compass?.distanceText ?? distance ?? compass?.label)
-            precisionText(compass?.precisionM, uwb: friend?.uwb == true)
+            #if DEBUG
+            measuredDebugLine(compass)
+            #endif
         case .noData:
             Image(systemName: "location.slash")
                 .font(.system(size: 90, weight: .semibold))
@@ -424,16 +430,40 @@ struct FindFriendView: View {
         }
     }
 
-    /// FIND-COMPASS `precisionM` (the halo u the label refuses to print as a distance, F3); nothing for a list row.
+    /// FIND-DISTANCE-TRUTH (task 727cf0a4): the **measured** UWB distance as the lead ruled it — metres, one
+    /// decimal, no sigma (`UWBFindDistance.copy`): `~2.3 m`, or `~2.3 m · 6 s old` when the last NI sample is stale.
+    ///
+    /// The band wording (`distanceText`) is shown as well; this is the number next to it, which is what Find never
+    /// had: before this a perfectly good 2.34 m range was rendered as the word "nearby".
     @ViewBuilder
-    private func precisionText(_ precisionM: Double?, uwb: Bool) -> some View {
-        if let text = Radar6Wording.findPrecision(precisionM, uwb: uwb) {
+    private func measuredDistanceText(_ text: String?) -> some View {
+        if let text {
             Text(text)
-                .font(.footnote.monospacedDigit())
-                .foregroundStyle(LUColor.textSecondary)
-                .accessibilityIdentifier("find.precision")
+                .font(.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(LUColor.textPrimary)
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier("find.measuredDistance")
         }
     }
+
+    #if DEBUG
+    /// DEBUG-only diagnostics for the same fix: the numbers that belong in a bug report and must never be user copy
+    /// (the halo, the wedge half-angle and the raw measured copy including its age). No coordinates, no token.
+    ///
+    /// The sigma stays here, per the human lead: users do not care about it, the wedge math that decides whether an
+    /// arrow may be drawn does.
+    @ViewBuilder
+    private func measuredDebugLine(_ compass: FindCompass.Output?) -> some View {
+        if let compass, compass.measuredText != nil {
+            let halo = compass.precisionM.map { String(format: "%.2f m", $0) } ?? "nil"
+            let wedge = compass.wedgeDeg.map { String(format: "%.1f°", $0) } ?? "nil"
+            Text("uwb measured \(compass.measuredText ?? "nil") · halo \(halo) · wedge \(wedge)")
+                .font(.caption2.monospaced())
+                .foregroundStyle(LUColor.textTertiary)
+                .accessibilityIdentifier("find.measuredDebug")
+        }
+    }
+    #endif
 
     /// Level title ("Hot") with the small secondary closer / farther arrow, which is never the main state.
     /// Not drawn since the COMPASS tab decision (2026-12-13); kept for FIND-WARMTH.
@@ -471,10 +501,12 @@ struct FindFriendView: View {
                         .stroke(LUColor.violet.opacity(0.9), lineWidth: 1)
                 }
                 .frame(width: 160, height: 160)
-                .rotationEffect(.degrees(RadarDirectionMath.relativeBearing(
+                // FIND-COMPASS-WRAP-UI (cf58ecdf): same rule for the turn cone — relativeBearing is wrapped into
+                // [0,360), so the cone must not swing the long way when the heading crosses north.
+                .shortestArcRotation(RadarDirectionMath.relativeBearing(
                     targetBearingDegrees: bearing.bearingDeg,
                     deviceHeadingDegrees: appState.headingDegrees
-                )))
+                ))
                 .accessibilityIdentifier("find.turn.cone")
                 Button {
                     appState.cancelFindTurn()
@@ -562,19 +594,7 @@ enum Radar6Wording {
         guard let d = f.rssiDistanceM, d.isFinite else { return nil }
         return Radar6.rssiLabel(max(0, d)).label
     }
-    /// #9044: "arrow ±10°" under a wedge; nothing without one.
-    static func findWedge(_ deg: Double?) -> String? {
-        guard let d = deg, d.isFinite, d > 0 else { return nil }
-        return "arrow ±\(Int(d.rounded(.toNearestOrAwayFromZero)))°"
-    }
     static let noDataHint = "No distance or direction yet. Keep LinkUp open — Find updates as soon as your friend is in range."
-
-    /// `precisionM` → "Precision: ±8 m"; nil (list row / no plot) → no line. UWB has no halo: ±1 m as on the card.
-    static func findPrecision(_ precisionM: Double?, uwb: Bool) -> String? {
-        guard let p = precisionM, p.isFinite else { return nil }
-        if uwb { return "Precision: ±1 m" }
-        return "Precision: ±\(Int(p.rounded())) m"
-    }
 
     /// VoiceOver for the arrow: clock-face style ("ahead", "to your right", …).
     static func arrowAccessibility(_ deg: Double) -> String {

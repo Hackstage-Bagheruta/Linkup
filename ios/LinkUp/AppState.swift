@@ -1015,12 +1015,28 @@ final class AppState: ObservableObject {
                 exchange.announce(localToken: token, for: friendID)
             }
         }
+        // UWB-FIND-GATE-DIAG: one `find_gate` record per Find start attempt. Without it the gate's verdict exists
+        // only on the screen, and field run #2 could not say which of five conditions refused (find_sessions > 0,
+        // find_uwb_used = 0, zero RANGE frames). Strings only: the line carries no token and no peer id.
+        self.uwbCoordinator.setGateDiagnosticSink { [weak self] diagnostic in
+            self?.eventLogger.logFindGate(
+                refusal: diagnostic.refusal?.rawValue ?? "none",
+                line: diagnostic.line
+            )
+        }
         #endif
 
         configureCallbacks()
         refreshAnnouncementNotificationStatus()
         startTransportIfFirstRunDone()
         eventLogger.logUWBCaps(detail: NearbyInteractionPeerRanging.capabilitySnapshot().mapValues { .bool($0) })
+        // FIND-DISTANCE-TRUTH (task 727cf0a4): the Find NI path configures camera assistance through the SAME helper
+        // the DEBUG spike uses (`UWBSessionGate.cameraAssistanceEnabled`), and it logs the chosen value instead of
+        // taking the platform default in silence. The spike sheet's meter is the distance truth, so the only
+        // accuracy-affecting setting must not be able to differ invisibly.
+        self.uwbCoordinator.onCameraAssistanceDecision = { [weak self] cameraAssistance in
+            self?.eventLogger.logUWBConfig(cameraAssistance: cameraAssistance, path: "find")
+        }
     }
 
     /// LOW-9: once onboarding is finished, BLE starts at launch without waiting for the UI, so a background
@@ -1795,6 +1811,16 @@ final class AppState: ObservableObject {
         uwbCoordinator.ownVelocityProvider = { [weak self] in
             guard let v = self?.ownVelocity else { return nil }
             return v.isStationary ? (east: 0, north: 0) : (east: v.eastMps, north: v.northMps)
+        }
+        // UWB-MEASURED-PITCH (31bc4253): the Find azimuth projects the NI direction with a MEASURED pitch when one
+        // exists, instead of the 45° constant that cost 14.2° of bearing at 2 m and could flip the arrow below 1.5 m.
+        // Same `OwnVelocitySource` samples that already drive step detection — no second motion manager, no extra
+        // permission. nil (permission denied / no sample) degrades to the constant and says so in the Find path line.
+        uwbCoordinator.deviceGravityProvider = { [weak self] in self?.ownVelocitySource.latestGravity }
+        // And push it on its OWN cadence (0.5 s), because a compass heading only fires when the yaw changes: a user who
+        // tilts the phone without turning it would otherwise keep a stale pitch, which is the bug this removes.
+        ownVelocitySource.onGravity = { [weak self] gravity in
+            self?.uwbCoordinator.updateAttitude(.fromGravity(x: gravity?.x, y: gravity?.y, z: gravity?.z))
         }
         // UWB-GUIDED-TURN: the latch's travel budget is measured on the same PDR total the guidance uses.
         uwbCoordinator.ownTravelProvider = { [weak self] in self?.ownVelocitySource.travelM ?? 0 }
@@ -4479,7 +4505,29 @@ extension AppState {
             turnDeg: Int(findTurn.turnDeg.rounded()),
             travelM: ownVelocitySource.travelM,
             arrowHeld: debugLatchedArrowHeld,
-            refusal: debugRangeRateRefusal
+            pitch: uwbCoordinator?.pitchDebugValue ?? FindPathStatus.assumedPitch,
+            refusal: debugRangeRateRefusal,
+            sessionRefusal: debugRangingDiagnostics.lastRefusal?.rawValue,
+            sessionRefusalAgeSec: debugRangingDiagnostics.lastRefusalAgeSec,
+            capabilities: debugFindCapabilities
+        )
+    }
+
+    /// UWB-FIND-GATE-DIAG: the ranging gate's diagnostics (last start refusal + age + capability answers + the
+    /// exchange's token-refusal word). Read-only, and cheap: one struct of value types.
+    private var debugRangingDiagnostics: PrecisionRanging.Diagnostics {
+        uwbCoordinator.rangingDiagnostics
+    }
+
+    /// The capability answers the Find start gate reads, in the shape the debug line prints them.
+    private var debugFindCapabilities: FindPathStatus.Capabilities {
+        let caps = debugRangingDiagnostics.capabilities
+        return FindPathStatus.Capabilities(
+            osSupported: caps.osSupported,
+            appActive: caps.appActive,
+            preciseDistance: caps.supportsPreciseDistance,
+            direction: caps.supportsDirection,
+            measured: caps.measured
         )
     }
 
@@ -4746,9 +4794,18 @@ extension AppState {
     /// this returns exactly what it returned before.
     func findCompassPlot(for friend: Radar6Friend?) -> FindCompass.PlotInput? {
         guard let friend else { return nil }
-        if let uwb = uwbFindPlot(for: friend.id) { return uwb }
-        if let plot = friend.plot { return FindCompass.PlotInput(point: plot) }
-        return .list(rssiDistanceM: friend.rssiDistanceM)
+        let uwb = uwbFindPlot(for: friend.id)
+        let gps = friend.plot.map { FindCompass.PlotInput(point: $0) }
+        let list = FindCompass.PlotInput.list(rssiDistanceM: friend.rssiDistanceM)
+        // FIND-DISTANCE-TRUTH: the order is a tested rule (`UWBFindSource.preferred`), not an implicit chain of
+        // `if let`s — a live UWB fix beats a GPS/RSSI plot for the same friend (`UWB > GPS > RSSI`). Written as
+        // comparisons on purpose: this file is not compiled by the Linux lane, so it stays free of optional-pattern
+        // bridges it cannot prove.
+        let preferred = UWBFindSource.preferred(uwb: uwb != nil, gps: gps != nil,
+                                                rssi: friend.rssiDistanceM != nil)
+        if preferred == .uwb { return uwb }
+        if preferred == .gps { return gps }
+        return list
     }
 
     /// The UWB fix for the Find screen, or nil when the live NI peer is not the friend Find is open for.
@@ -4758,7 +4815,7 @@ extension AppState {
                                  findFriendID: findFriendId),
               let fix = uwbCoordinator.bearingFix(for: friendID) else { return nil }
         return UWBFindFeed.plot(bearingDeg: fix.bearingDeg, distanceM: fix.distanceM,
-                                bearingSigmaDeg: fix.bearingSigmaDeg)
+                                bearingSigmaDeg: fix.bearingSigmaDeg, ageSeconds: fix.ageSeconds)
     }
 
     #if DEBUG

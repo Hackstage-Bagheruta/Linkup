@@ -44,9 +44,16 @@ final class BearingLatchTests: XCTestCase {
         // window rate, which is the retraction-that-looks-like-a-bug with extra steps.
         var latch = BearingLatch()
         obtain(&latch, at: 1_000, bearing: 45)
-        XCTAssertNil(latch.update(nowMs: 1_500, peerKey: "a", rangeM: 4.05, travelM: 2.1, solve: candidate(120, 3)))
-        XCTAssertEqual(latch.held?.bearingDeg, 45)
+        // UWB-DIRECTION-ACCURACY (194edba9 follow-up): the example here used to be a 75 deg disagreement
+        // (45 -> 120). That now INVALIDATES by design — rule 5 — because 75 deg is the peer moving, not window
+        // noise. The property this test exists for (a later window does not REPLACE the held arrow) still holds
+        // inside the angular deadband, which is both sigmas plus `angularMarginDeg`.
+        XCTAssertNil(latch.update(nowMs: 1_500, peerKey: "a", rangeM: 4.05, travelM: 2.1, solve: candidate(49, 3)))
+        XCTAssertEqual(latch.held?.bearingDeg, 45, "a nearby re-solve must not move the arrow")
         XCTAssertEqual(latch.held?.sigmaDeg, 8)
+        // ...and past the deadband it does invalidate, which is the new rule doing its job.
+        XCTAssertEqual(latch.update(nowMs: 1_600, peerKey: "a", rangeM: 4.05, travelM: 2.1, solve: candidate(120, 3)),
+                       .bearingChanged)
     }
 
     func testAHeldBearingStaysPutWhileTheWalkerHoldsStillAndRangesArrive() {
@@ -92,16 +99,38 @@ final class BearingLatchTests: XCTestCase {
 
     // MARK: - RULE 2: the peer's range jumped
 
-    func testRule2DistanceJumpDropsTheBearing() {
+    func testRule2UnexplainedRangeDropsTheBearing() {
         var latch = BearingLatch()
         obtain(&latch, range: 4.0)
-        // 1.4 m of change is inside the 1.5 m budget (and inside the peer's own walking speed over a few samples).
-        XCTAssertNil(latch.update(nowMs: 1_300, peerKey: "a", rangeM: 5.4, travelM: 2.0, solve: nil))
+        // UWB-DIRECTION-ACCURACY (194edba9 follow-up): this rule used to need a BARE 1.5 m of range change, which
+        // let a peer who side-steps at constant range keep a stale arrow for 6.8 s and 48 deg. The threshold is now
+        // the change MY OWN TRAVEL cannot explain, at 0.35 m — a peer moving across the line of sight shifts the
+        // range by 0.1 m in 1.6 s at 3 m, and that is already evidence the "peer is stationary" declaration failed.
+        XCTAssertEqual(BearingLatch.maxUnexplainedRangeM, 0.35, accuracy: 1e-9)
+        // 0.2 m of unexplained change is inside the noise budget.
+        XCTAssertNil(latch.update(nowMs: 1_300, peerKey: "a", rangeM: 4.2, travelM: 2.0, solve: nil))
         XCTAssertNotNil(latch.held)
-        // 1.6 m is not: the solve declared the peer stationary, and it is not.
-        XCTAssertEqual(latch.update(nowMs: 1_400, peerKey: "a", rangeM: 5.6, travelM: 2.0, solve: nil),
+        // 0.4 m is not: the solve declared the peer stationary, and it is not.
+        XCTAssertEqual(latch.update(nowMs: 1_400, peerKey: "a", rangeM: 4.4, travelM: 2.0, solve: nil),
                        .distanceJumped)
         XCTAssertNil(latch.held)
+    }
+
+    func testRule2IgnoresRangeChangeThatMyOwnWalkingExplains() {
+        // Walking straight AT a stationary peer closes the range at walking speed and does not change the bearing
+        // at all. Before this rule was net of travel it dropped a bearing that was 0.0 deg wrong after 1.07 s.
+        var latch = BearingLatch()
+        obtain(&latch, range: 6.0, travel: 0.0)
+        var travel = 0.0
+        var range = 6.0
+        for step in 1...15 {                       // 1.5 s at 1.4 m/s = 2.1 m closed
+            travel += 0.14
+            range -= 0.14
+            XCTAssertNil(latch.update(nowMs: 1_000 + Int64(step) * 100, peerKey: "a", rangeM: range,
+                                      travelM: travel, solve: candidate(45)),
+                         "closing the range by walking is not evidence the peer moved")
+        }
+        XCTAssertNotNil(latch.held)
     }
 
     func testRule2IsMeasuredFromTheObtainedRangeNotFromTheLastSample() {
@@ -170,13 +199,30 @@ final class BearingLatchTests: XCTestCase {
     func testRule4TravelDropsTheBearing() {
         var latch = BearingLatch()
         obtain(&latch, travel: 2.0)
-        // 3.0 m of travel: still inside the budget (the rule is strictly greater).
-        XCTAssertNil(latch.update(nowMs: 1_500, peerKey: "a", rangeM: 4.0, travelM: 5.0, solve: nil))
+        // UWB-DIRECTION-ACCURACY (task 194edba9): this test USED to assert that 3.0 m of travel at a 4 m standoff
+        // was still inside the budget. That expectation was itself the defect: 3 m at 4 m is 36.9 deg of accumulated
+        // bearing error held behind a single-digit wedge, and at the 2 m standoff the screen actually uses it is 56 deg.
+        // The budget is `tan(25 deg) x standoff` now, so at 4 m it is 1.865 m and the boundary moved with it. The
+        // old numbers are not relaxed anywhere else: the 25 deg contract is pinned end-to-end in
+        // `BearingLatchStalenessTests`.
+        XCTAssertEqual(BearingLatch.travelBudgetM(standoffM: 4.0), 1.8652, accuracy: 0.001)
+        XCTAssertEqual(BearingLatch.maxTravelM, 3.0, "the cap still applies to distant peers")
+        // 1.86 m of travel at 4 m: still inside the budget (the rule is strictly greater).
+        XCTAssertNil(latch.update(nowMs: 1_500, peerKey: "a", rangeM: 4.0, travelM: 3.86, solve: nil))
         XCTAssertNotNil(latch.held)
-        // 3.1 m: the bearing from the old point is no longer the bearing.
-        XCTAssertEqual(latch.update(nowMs: 1_600, peerKey: "a", rangeM: 4.0, travelM: 5.1, solve: nil), .travelled)
+        // 1.87 m: the bearing from the old point is no longer the bearing.
+        XCTAssertEqual(latch.update(nowMs: 1_600, peerKey: "a", rangeM: 4.0, travelM: 3.87, solve: nil), .travelled)
         XCTAssertNil(latch.held)
-        XCTAssertEqual(BearingLatch.maxTravelM, 3.0)
+    }
+
+    func testRule4BudgetGrowsWithStandoffAndIsCappedForDistantPeers() {
+        // A bearing is a direction FROM A POINT: the error a hold accumulates is atan(travel / standoff), so the
+        // budget has to know the standoff. 25 deg is the number the Find screen already refuses arrows beyond.
+        XCTAssertEqual(BearingLatch.maxHoldErrorDeg, 25.0, "must stay equal to FindCompass.maxWedgeDeg")
+        XCTAssertEqual(BearingLatch.travelBudgetM(standoffM: 2.0), 0.9326, accuracy: 0.001)
+        XCTAssertEqual(BearingLatch.travelBudgetM(standoffM: 8.0), 3.0, accuracy: 0.001, "capped for distant peers")
+        XCTAssertEqual(BearingLatch.travelBudgetM(standoffM: nil), BearingLatch.maxTravelM,
+                       "an unknown standoff keeps the historical cap; rule 3 bounds that case on time")
     }
 
     func testRule4FiresInEitherDirectionOfTravel() {
@@ -211,11 +257,18 @@ final class BearingLatchTests: XCTestCase {
                        .ttlExpired)
     }
 
-    func testDistanceIsReportedBeforeTravel() {
-        // Distance and travel can both be broken on the same call: the peer's motion is the more specific reason.
+    func testARangeJumpOwnTravelExplainsIsAttributedToTravel() {
+        // UWB-TANGENTIAL-INVALIDATION (rule 2 attribution): `distance_jumped` now means "the range moved by more
+        // than my own travel can account for". Here 7 m of own travel explains the 5 m range change, so the
+        // specific reason is that WE walked, not that the peer jumped - and the wedge term for own travel covers it.
         var latch = BearingLatch()
         obtain(&latch, at: 1_000, range: 4.0, travel: 2.0)
         XCTAssertEqual(latch.update(nowMs: 1_500, peerKey: "a", rangeM: 9.0, travelM: 9.0, solve: nil),
+                       .travelled)
+        // ...and an unexplained jump still reports the peer.
+        var still = BearingLatch()
+        obtain(&still, at: 1_000, range: 4.0, travel: 2.0)
+        XCTAssertEqual(still.update(nowMs: 1_500, peerKey: "a", rangeM: 9.0, travelM: 2.0, solve: nil),
                        .distanceJumped)
     }
 
@@ -257,6 +310,6 @@ final class BearingLatchTests: XCTestCase {
     func testInvalidationRawValuesAreTheLoggedReasons() {
         // `arrow_invalidated.reason` carries these strings: they are the field run's vocabulary, so they are pinned.
         XCTAssertEqual(BearingLatch.Invalidation.allCases.map(\.rawValue),
-                       ["peer_changed", "distance_jumped", "ttl_expired", "travelled"])
+                       ["peer_changed", "distance_jumped", "ttl_expired", "travelled", "bearing_changed"])
     }
 }

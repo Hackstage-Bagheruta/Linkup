@@ -160,9 +160,16 @@ class QrV2FixtureTest(unittest.TestCase):
             self.assertEqual(len(b64url_decode(params["pk"])), 32, row["id"])
             self.assertEqual(len(b64url_decode(params["ik"])), 32, row["id"])
             self.assertEqual(len(b64url_decode(params["t"])), 16, row["id"])
-            # The name must be exactly the percent-encoding of the declared display name.
+            # The name must be exactly the percent-encoding of the declared display name — EXCEPT for a
+            # row that exists precisely to carry a RAW (unescaped) name (`raw_input`), which must instead
+            # be the literal name with no escapes at all. F-07's row is that case: the whole point is that
+            # an unescaped astral scalar must survive decoding, not be re-encoded by the fixture.
             self.assertEqual(pct_decode(params["n"]), exp["display_name"], row["id"])
-            self.assertEqual(pct_encode(exp["display_name"]), params["n"], row["id"])
+            if row.get("raw_input"):
+                self.assertEqual(params["n"], exp["display_name"], row["id"])
+                self.assertNotIn("%", params["n"], row["id"])
+            else:
+                self.assertEqual(pct_encode(exp["display_name"]), params["n"], row["id"])
             self.assertEqual(
                 len(exp["display_name"].encode("utf-8")), exp["display_name_utf8_bytes"], row["id"]
             )
@@ -310,14 +317,29 @@ class QrV1FixtureTest(unittest.TestCase):
         self.assertEqual(uris["qr-v1-03-multibyte-f2-01"],
                          "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan")
 
-    def test_org_kid_sign_divergence_is_real(self):
-        """F-08/F-10: Android's toIntOrNull accepts '+5', iOS's digits-only guard does not."""
-        row = {r["id"]: r for r in self.doc["divergences"]}["qr-v1-div-01-org-kid-raw-plus-five"]
+    def test_org_kid_raw_sign_is_refused_on_both_platforms(self):
+        """F-08/F-10, closed by QR-DEVICE-PASS: `kid=+5` used to be an Android-only ACCEPT.
+
+        The row is no longer a divergence: both codecs now demand digits before the 0..255 range check
+        (SPEC §8.2 `kid=<key_id decimal>`), so the vector lives in `refusals` like any other single-rule
+        rejection. This test pins the URI and the shared verdict so the accept cannot come back.
+        """
+        row = {r["id"]: r for r in self.doc["refusals"]}["qr-v1-55-org-kid-raw-plus-five"]
         raw_kid = own_uri_params(row["uri"], "kid")
         self.assertEqual(raw_kid, "+5")
-        self.assertEqual(int(raw_kid), 5, "python int() agrees with Kotlin toIntOrNull, refusing with iOS")
-        self.assertEqual(row["android"], {"verdict": "accept", "key_id": 5})
-        self.assertEqual(row["ios"]["verdict"], "refuse")
+        self.assertEqual(int(raw_kid), 5, "python int() still accepts '+5' — the codecs must not")
+        self.assertEqual(row["reason"], "invalid_kid")
+        self.assertEqual(row["verdicts"], {"android": "refuse", "ios": "refuse"})
+        self.assertEqual(
+            {r["id"] for r in self.doc["divergences"]},
+            {
+                "qr-v1-div-02-org-raw-space-in-label",
+                "qr-v1-div-03-org-raw-plus-in-label",
+                "qr-v1-div-04-org-encoded-blank-label",
+                "qr-v1-div-05-trailing-newline-trim",
+            },
+            "the kid-sign divergence must not come back",
+        )
 
     def test_encode_rows_round_trip_through_an_independent_encoder(self):
         for row in self.doc["encode"]:

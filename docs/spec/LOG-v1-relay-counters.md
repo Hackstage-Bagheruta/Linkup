@@ -104,9 +104,13 @@ ignores an `ev` it does not grade, and every key is optional for an analyzer.
 | `arrow_obtained` | `sigma` | int | The solver's own 1-sigma for that bearing, whole degrees. |
 | `arrow_obtained` | `travel_cm` | int | The walker's PDR travel when the bearing was obtained, **centimetres** (same reason as `uwb_sample.distance_cm`: `LogDetailValue` has no double). |
 | `arrow_invalidated` | `reason` | string | The latch rule that dropped the arrow: `peer_changed`, `distance_jumped`, `ttl_expired` or `travelled`. |
+| `find_gate` | `refusal` | string | UWB-FIND-GATE-DIAG. One record per Find start attempt: `none` when the Nearby Interaction session started, otherwise the typed refusal — `flag_off`, `no_consent`, `ni_unavailable_os`, `ni_unavailable_state`, `ni_unavailable_hardware`, `no_exchange`, `cancelled`, `session_setup_failed`, `peer_token_refused`. |
+| `find_gate` | `line` | string | The same verdict with the answers the gate read: `flag`/`consent`/`ni` (composite availability), `os`/`active`/`precise`/`dir` (`caps=unknown` when the adapter cannot itemise), `exchange=present/available`, `cancelled`, and a token-free `detail` (an exchange refusal name or the first failed reply check). ≤ 240 chars. |
 
 None of them carries a coordinate or a peer identifier: the record's `peer` key stays null, as on every other event
-in this file. `relay_stats` already carries `find_sessions` and `find_uwb_used`, so a run can be read for "was Find
+in this file. `find_gate` exists because a field run recorded `find_sessions > 0` with `find_uwb_used = 0` and zero
+`RANGE` frames: the start gate returned silently, so five different causes were indistinguishable off-device. It
+carries no token, no hex id and no coordinate — asserted on the serialised line in `UWBFindGateTests`. `relay_stats` already carries `find_sessions` and `find_uwb_used`, so a run can be read for "was Find
 even open?" without these four; they answer "what did the guidance do once it was?".
 
 ## Mapping to simulator metrics

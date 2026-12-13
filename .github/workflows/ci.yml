@@ -95,6 +95,11 @@ jobs:
       - run: python3 fixtures/generate.py --check
       - run: python3 fixtures/test_vectors.py
       - run: python3 -m unittest tools/test_calibrate.py tools/test_gate2_check.py tools/test_release_leak_sweep.py tools/test_field_check.py
+      # Portrait-only guard (UWB-DIRECTION-ACCURACY follow-up, 194edba9): the UWB azimuth is projected in the
+      # DEVICE frame with +x right / +y top, i.e. portrait, so an undeclared orientation silently rotates every
+      # UWB bearing by +/-90 deg. Fails on a missing/landscape UISupportedInterfaceOrientations, on a landscape
+      # ~ipad key if iPad ever ships, and on any Swift source that reintroduces an orientation override.
+      - run: python3 -m unittest tools/test_ios_orientation.py
       # AUDIT-X: one cross-cutting check that demo keys, the LogV1 peer log, test hooks and
       # debug-only defaults stay out of release code on both platforms (source level; the
       # android job re-runs it with --strict against the release APK it just built).
@@ -137,6 +142,15 @@ jobs:
       # both paths, hop_count/ttl preserved by a relay, expiry, and "held until the keys arrive, then verified".
       - name: "Announcement ingest: peer-relayed == web-fetched (signature, dedupe, hops, pending keys)"
         run: node --test core/announce/ingest.test.mjs
+      - run: node --test core/uwb/uwb.test.mjs tools/ranging/motion_bearing_sim.test.mjs tools/ranging/bearing_error_budget.test.mjs
+      # ANNOUNCE-OFFLINE-RELAY (7ae700aa, P0): the chain a festival depends on, end to end. Boots the REAL
+      # organizer backend in-process on loopback (:memory:), publishes a REAL desk-signed announcement, has ONE
+      # phone fetch it over real HTTP (keys + announcements), then cuts the network for every other phone and
+      # requires the announcement to arrive over the BLE relay and verify there — including the phone that has
+      # never fetched the org keys, which must HOLD it and re-verify when the key arrives offline, never display
+      # it early. No live host is contacted and no report is posted: everything is 127.0.0.1 + :memory:.
+      - name: "Announcement offline relay: fetch on one phone → BLE → airplane-mode phone still verifies"
+        run: node --test tools/e2e/announce_offline_relay.test.mjs
       - run: node --test core/uwb/uwb.test.mjs tools/ranging/motion_bearing_sim.test.mjs
       # UWB-DIRECTION-ALGO (563ada23): the bearing-from-range-rate solver. core/ is this repo's shared, pure,
       # ported-algorithm layer and ios/LinkUp/Signal/RangeRateBearing.swift replays the SAME vectors file
@@ -144,6 +158,7 @@ jobs:
       # of a cross-platform contract, not a JS unit test. tools/check_vectors.mjs picks up its generator
       # automatically (core/ranging/gen_velocity_bearing.mjs).
       - run: node --test core/ranging/velocity_bearing.test.mjs
+      - run: node --test tools/ranging/bearing_error_budget.test.mjs
       - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js organizer-web/seed.test.mjs organizer-web/api.test.js organizer-web/poll.test.js organizer-web/labels.test.js organizer-web/a11y.test.js organizer-web/desk-ui.test.js
       # BUGHUNT-3 (fb8749a3) cross-platform parity gate: fails on a new iOS/Android divergence from core and on
       # a documented one that stops reproducing without the audit doc moving with it.
@@ -179,6 +194,13 @@ jobs:
         # own output). Mutation-checked: breaking the served bytes, the cursor, the zone filter, the
         # verifier or the auth gate each turns a subtest red.
         run: node --test server/org/announce.e2e.test.mjs
+      - name: "Reports visibility E2E (REPORTS-VISIBILITY: can an organizer SEE reports?)"
+        # Boots the real org service, enrols real installs and posts real signed LOW-6 REPORT/VOTE
+        # frames through POST /device/v1/frames, then drives the desk's OWN client modules
+        # (organizer-web/api.js -> fetchDeskSnapshot, domain.js -> mapReports/visibleReports) to check
+        # counts, the list, every panel filter (status / category / zone / since) and that no DTO field
+        # the panel renders is missing from the wire. Exit 1 = a report an organizer cannot see.
+        run: node server/org/reports-visibility.e2e.mjs
       - name: Organizer platform conformance (desk + device, independent harness)
         # One harness, both halves: /org/v1 desk surface and /device/v1 device surface (task 1d93e33b).
         # Skips-with-reason while server/org/server.mjs is absent (never a silent pass) and runs the

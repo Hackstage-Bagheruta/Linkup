@@ -17,6 +17,12 @@
 # Packages must be built in **debug** configuration: the new sources are inside `#if DEBUG`, and `swift test`
 # defaults to debug, which defines it. `swift test -c release` would silently compile none of them.
 #
+# FIND-DISTANCE-TRUTH (task 727cf0a4): `Signal/UWBFindDistance.swift` joins the sandbox, and the parity claim of that
+# task is asserted here against the REAL `FindCompass`/`UWBFindFeed` — one distance value renders the same
+# user-visible string through the spike's copy (`UWBSpikeFinding.label`) and Find's (`UWBFindDistance.copy`), a
+# measured UWB row is not an RSSI row (`rssiOverride`), a stale sample keeps its number and gains an age, and Find
+# prefers a live UWB fix over a GPS/RSSI plot.
+#
 # UWB-FIND-TOKEN (task 9f2d80e4) extends the same sandbox with the `RANGE` (0x08) token carrier
 # (`ios/LinkUp/Radar/UWBRangeTokenFrame.swift`), the exchange that answers it (`UWBRangeTokenExchange.swift`), the
 # honest `±σ` bearing model used by Find (`UWBFindBearing.swift`), the real `PrecisionRanging` and the real
@@ -55,6 +61,9 @@ product_sources=(
     "ios/LinkUp/Radar/UWBFindBearing.swift"
     "ios/LinkUp/Radar/PrecisionRanging.swift"
     "ios/LinkUp/Signal/FindCompass.swift"
+    # FIND-DISTANCE-TRUTH (task 727cf0a4): the measured-distance user copy, the rssiOverride/provenance rule and
+    # the UWB > GPS > RSSI order Find consults. Foundation only, no dependencies.
+    "ios/LinkUp/Signal/UWBFindDistance.swift"
     "ios/LinkUp/Logging/EventLogger.swift"
     # UWB-GUIDED-TURN: the observed turn + guided copy (defect 2/3), the bearing latch (defect 1), the DEBUG Find-path
     # line, and the PDR travel accumulator the first two are measured on. Foundation only — `OwnVelocitySource.swift`
@@ -86,6 +95,17 @@ test_sources=(
     "ios/LinkUpTests/FindPathStatusTests.swift"
     # OWN-VELOCITY's own suite, extended with the PDR travel accumulator the guidance reads.
     "ios/LinkUpTests/OwnVelocityEstimatorTests.swift"
+    # UWB-MEASURED-PITCH (31bc4253): the measured attitude, the pitch it recovers, the sigma it collapses, the safe
+    # degradation when Motion & Fitness is denied or gravity is NaN, and the red proof that the old 45° constant was
+    # 30°+ wrong for a phone held flat at 2 m.
+    "ios/LinkUpTests/RadarUWBPitchTests.swift"
+    # FIND-DISTANCE-TRUTH: the spike↔Find distance parity (one string for 2.34 m), the visible age of a stale
+    # sample, the rssiOverride/`canHoldArrow` provenance rule and the UWB > GPS > RSSI order.
+    "ios/LinkUpTests/UWBFindDistanceParityTests.swift"
+    # UWB-FIND-GATE-DIAG (task e97f4f81): one test per Find start refusal, the two post-gate families, the
+    # `find_gate` record, and the gate/caps segments of the DEBUG Find-path line. `PrecisionRanging` and
+    # `FindPathStatus` are already copied above; this suite needs nothing Linux cannot compile.
+    "ios/LinkUpTests/UWBFindGateTests.swift"
 )
 for source in "${test_sources[@]}"; do
     cp "$repo_root/$source" "$work/Tests/LinkUpTests/"

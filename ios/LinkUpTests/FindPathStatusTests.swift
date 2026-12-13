@@ -110,10 +110,14 @@ final class FindPathStatusTests: XCTestCase {
     func testTheLineIsExactAndCarriesNoCoordinateOrPeerId() {
         // Pinned whole: the line is read off a phone screen in the field, so its shape is the contract. Note what is
         // NOT in it — no latitude/longitude, no hex user id, no token, no message id.
+        // UWB-FIND-GATE-DIAG (task e97f4f81) appended two segments: `gate` (the Find start refusal, `ok` when the
+        // session start was not refused) and `caps` (the capability answers that gate read; `unknown` when the
+        // adapter cannot itemise them — the default here, and the honest answer for an adapter that cannot).
         XCTAssertEqual(FindPathStatus.line(inputs()),
                        "find_sessions 1 \u{00b7} find_uwb_used 1 \u{00b7} velocity_sample 42 \u{00b7} motion started "
                        + "\u{00b7} exchange req 3/ans 3/ok 2 \u{00b7} peer open friend \u{00b7} turn turning 45 deg "
-                       + "\u{00b7} travel 2.1 m \u{00b7} arrow none")
+                       + "\u{00b7} travel 2.1 m \u{00b7} pitch assumed 45 deg \u{00b7} arrow none "
+                       + "\u{00b7} gate ok \u{00b7} caps unknown")
         let line = FindPathStatus.line(inputs())
         XCTAssertFalse(line.lowercased().contains("user_id"))
         XCTAssertFalse(line.contains("@"))

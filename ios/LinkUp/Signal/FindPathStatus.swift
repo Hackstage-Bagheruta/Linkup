@@ -17,6 +17,56 @@ import Foundation
 /// Pure: counts in, text out. `FindPathStatusTests` pins the line and every verdict. No coordinates, no peer id: the
 /// peer appears only as "open friend" / "not the open friend", exactly the identity the tester already knows.
 public enum FindPathStatus {
+    /// UWB-FIND-GATE-DIAG (task e97f4f81): the capability answers the Find start gate reads, as the phone reports
+    /// them. `measured == false` means the adapter could not itemise them, and the line says `unknown` rather than
+    /// printing four guesses.
+    public struct Capabilities: Equatable, Sendable {
+        public var osSupported: Bool
+        public var appActive: Bool
+        public var preciseDistance: Bool
+        public var direction: Bool
+        public var measured: Bool
+
+        public init(
+            osSupported: Bool = false,
+            appActive: Bool = false,
+            preciseDistance: Bool = false,
+            direction: Bool = false,
+            measured: Bool = false
+        ) {
+            self.osSupported = osSupported
+            self.appActive = appActive
+            self.preciseDistance = preciseDistance
+            self.direction = direction
+            self.measured = measured
+        }
+    }
+
+    /// The vocabulary split, in one place.
+    ///
+    /// A Find attempt can refuse at two different stages and the two used to be indistinguishable on the phone:
+    /// * `sessionStart` — the Nearby Interaction session never existed (`PrecisionRanging.StartRefusal`).
+    /// * `tokenRequest` — the session existed locally, but the peer's discovery token never arrived
+    ///   (`UWBRangeTokenExchange`'s `UWBRangeTokenRefusal`, with its own `requestsSent`/`requestsAnswered` counters).
+    ///
+    /// Field run #2 could not tell these apart, so `find_uwb_used = 0` with zero `RANGE 0x08` frames was read as
+    /// "UWB does nothing" instead of "the gate refused before any token was asked for".
+    public enum RefusalStage: String, Equatable, Sendable, CaseIterable {
+        case sessionStart = "session_start"
+        case tokenRequest = "token_request"
+    }
+
+    /// One refusal, named with the stage that produced it.
+    public struct Refusal: Equatable, Sendable {
+        public var stage: RefusalStage
+        public var name: String
+
+        public init(stage: RefusalStage, name: String) {
+            self.stage = stage
+            self.name = name
+        }
+    }
+
     /// Everything the line and the verdict read. Assembled by `AppState.debugFindPathStatus`.
     public struct Inputs: Equatable, Sendable {
         /// `relay_stats.find_sessions`: incremented by `startFind`, i.e. by opening Find on a friend.
@@ -43,10 +93,25 @@ public enum FindPathStatus {
         public var turnDeg: Int
         public var travelM: Double
         public var arrowHeld: Bool
+        /// UWB-MEASURED-PITCH (31bc4253): where the Find azimuth's pitch came from on this tick —
+        /// `measured 37 deg` when a CoreMotion gravity sample drove the projection, `assumed 45 deg` when it fell back
+        /// to the historical constant (Motion & Fitness denied, no sample yet, or a non-finite vector). This is the one
+        /// field a tester needs to confirm the fix on a phone: tilt the phone flat and the number must follow.
+        public var pitch: String
         /// Why the range-rate solver has no bearing right now (`RangeRateBearingTracker.Outcome.reason`), or nil when
         /// it has one / has not tried. This is the sentence the next field run needs instead of "the arrow did not
         /// appear": `peer_stationary`, `motion_too_small`, `mirror_ambiguous`, …
         public var refusal: String?
+
+        // MARK: UWB-FIND-GATE-DIAG (task e97f4f81)
+        /// `PrecisionRanging.StartRefusal.rawValue` for the last Find start attempt: why no Nearby Interaction session
+        /// ran. `nil` when the last attempt got past the gate (or Find was never started).
+        public var sessionRefusal: String?
+        /// Age of `sessionRefusal` in seconds, so a stale verdict from an earlier Find is not read as this one.
+        public var sessionRefusalAgeSec: Double?
+        /// The capability answers the gate reads (`supportsPreciseDistanceMeasurement`, `supportsDirectionMeasurement`,
+        /// app active, OS).
+        public var capabilities: Capabilities
 
         public init(
             findSessions: Int = 0,
@@ -64,7 +129,11 @@ public enum FindPathStatus {
             turnDeg: Int = 0,
             travelM: Double = 0,
             arrowHeld: Bool = false,
-            refusal: String? = nil
+            pitch: String = FindPathStatus.assumedPitch,
+            refusal: String? = nil,
+            sessionRefusal: String? = nil,
+            sessionRefusalAgeSec: Double? = nil,
+            capabilities: Capabilities = Capabilities()
         ) {
             self.findSessions = findSessions
             self.findUWBUsed = findUWBUsed
@@ -81,7 +150,11 @@ public enum FindPathStatus {
             self.turnDeg = turnDeg
             self.travelM = travelM
             self.arrowHeld = arrowHeld
+            self.pitch = pitch
             self.refusal = refusal
+            self.sessionRefusal = sessionRefusal
+            self.sessionRefusalAgeSec = sessionRefusalAgeSec
+            self.capabilities = capabilities
         }
     }
 
@@ -108,12 +181,20 @@ public enum FindPathStatus {
             "peer \(i.activePeerIsOpenFriend ? "open friend" : "not the open friend")",
             "turn \(i.turnPhase) \(i.turnDeg) deg",
             "travel \(travelText(i.travelM))",
+            "pitch \(i.pitch)",
             "arrow \(i.arrowHeld ? "held" : "none")",
+            "gate \(gateText(i))",
+            "caps \(capsText(i.capabilities))",
         ].joined(separator: " · ") + refusalSuffix(i)
     }
 
     /// What to do about it, in one sentence.
+    ///
+    /// UWB-FIND-GATE-DIAG: a refused session start comes first, because it explains every other number on the line —
+    /// `find_uwb_used 0` with `gate ni_unavailable_state` is a foregrounding bug, while the same counter with
+    /// `gate ok` is a token/radio problem.
     public static func headline(_ i: Inputs) -> String {
+        if i.findOpen, let gate = sessionRefusalHeadline(i) { return gate }
         switch verdict(i) {
         case .notInFind:
             if i.findSessions == 0 {
@@ -140,12 +221,93 @@ public enum FindPathStatus {
         return .ranging
     }
 
+    /// Both stages in one list, in the order they happen: session start first, then the token request. Empty when
+    /// neither refused. This is the "one place" the two vocabularies meet — the line, the headline and the tests all
+    /// read it from here.
+    public static func refusals(_ i: Inputs) -> [Refusal] {
+        var out: [Refusal] = []
+        if let session = i.sessionRefusal, !session.isEmpty {
+            out.append(Refusal(stage: .sessionStart, name: session))
+        }
+        if i.rangeExchangeWired, let token = i.lastRefusal, !token.isEmpty {
+            out.append(Refusal(stage: .tokenRequest, name: token))
+        }
+        return out
+    }
+
+    /// `ok`, or the session-start refusal with its age: `ni_unavailable_state (4s)`. An age the phone cannot report
+    /// is omitted rather than printed as `0s`.
+    static func gateText(_ i: Inputs) -> String {
+        guard let name = i.sessionRefusal, !name.isEmpty else { return "ok" }
+        guard let age = i.sessionRefusalAgeSec, age.isFinite else { return name }
+        return "\(name) (\(ageText(age)))"
+    }
+
+    /// `ok`/`unknown` or the four answers in the order the gate reads them.
+    static func capsText(_ c: Capabilities) -> String {
+        guard c.measured else { return "unknown" }
+        return "os \(c.osSupported ? "ok" : "old") · active \(c.appActive ? "yes" : "no")"
+            + " · precise \(c.preciseDistance ? "yes" : "no") · dir \(c.direction ? "yes" : "no")"
+    }
+
+    /// The one sentence for a refused session start, or nil when there is none to explain.
+    public static func sessionRefusalHeadline(_ i: Inputs) -> String? {
+        guard let name = i.sessionRefusal, !name.isEmpty else { return nil }
+        let age = i.sessionRefusalAgeSec.flatMap { $0.isFinite ? ageText($0) : nil }
+        let when = age.map { " (\($0) ago)" } ?? ""
+        let p = i.capabilities
+        switch name {
+        case "flag_off":
+            return "Find could not start UWB: flag_off — linkup.radar2Uwb.v1 is off and this call did not come from "
+                + "Find's own start path\(when)."
+        case "no_consent":
+            return "Find could not start UWB: no_consent — this friend has no in-memory consent on this phone\(when). "
+                + "Reopen Find on the same friend."
+        case "ni_unavailable_os":
+            return "Find could not start UWB: ni_unavailable_os — Nearby Interaction needs iOS 17 or newer\(when)."
+        case "ni_unavailable_state":
+            return "Find could not start UWB: ni_unavailable_state — the app was not ACTIVE when the session was "
+                + "asked for\(when) (backgrounded, or still launching). Open Find with the app in the foreground; "
+                + "this one is not a radio problem."
+        case "ni_unavailable_hardware":
+            return "Find could not start UWB: ni_unavailable_hardware — this iPhone reports no precise-distance "
+                + "radio\(when) (SE 2/3 and 16e have none), or the adapter could not itemise it"
+                + (p.measured ? " (precise \(p.preciseDistance ? "yes" : "no"), active \(p.appActive ? "yes" : "no"))" : "")
+                + "."
+        case "no_exchange":
+            return "Find could not start UWB: no_exchange — the RANGE token exchange is not wired\(when) "
+                + "(linkup.uwbRangeTokenExchange.v1 + a DEBUG build). No token request can leave this phone."
+        case "cancelled":
+            return "Find could not start UWB: cancelled — the start was already cancelled\(when). Reopen Find."
+        case "session_setup_failed":
+            return "Find could not start UWB: session_setup_failed — NISession itself refused\(when); the detail is "
+                + "in the find_gate record."
+        case "peer_token_refused":
+            return "Find got a session locally but never the peer's token: peer_token_refused\(when) — see the "
+                + "exchange line for the exchange's own word (requests/answers) and the find_gate detail."
+        default:
+            return "Find could not start UWB: \(name)\(when)."
+        }
+    }
+
+    /// `4s`, `1.2s`, `45s` — whole seconds above ten, one decimal below, so the line stays short.
+    static func ageText(_ seconds: Double) -> String {
+        guard seconds.isFinite else { return "0s" }
+        let clamped = min(max(seconds, 0), 86_400)
+        if clamped >= 10 { return "\(Int(clamped.rounded()))s" }
+        return String(format: "%.1fs", clamped)
+    }
+
     /// ` · why <reason>` while there is no arrow and the solver has refused one, else nothing. The reason is the
     /// solver's own vocabulary, so the line answers "why is there no arrow?" without a log pull.
     static func refusalSuffix(_ i: Inputs) -> String {
         guard !i.arrowHeld, let reason = i.refusal, !reason.isEmpty else { return "" }
         return " · why \(reason)"
     }
+
+    /// The constant the pitch falls back to, in the line's vocabulary. Kept here so the line has one spelling of
+    /// "assumed" and a test can pin it.
+    public static let assumedPitch = "assumed 45 deg"
 
     /// `off` when the exchange was never wired, else its counters and its last refusal name.
     static func exchangeText(_ i: Inputs) -> String {

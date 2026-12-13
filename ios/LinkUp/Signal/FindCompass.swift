@@ -61,12 +61,22 @@ public enum FindCompass {
         public var distanceM: Double?
         public var haloM: Double?
         public var label: String?
+        /// True iff this distance came from Bluetooth RSSI (`DistanceProvenance.rssi`). Find refuses to hold an arrow
+        /// across a gap for an RSSI-derived distance; a measured UWB row must never set it
+        /// (`UWBFindDistance.canHoldArrow`, FIND-DISTANCE-TRUTH).
         public var rssiOverride: Bool
         /// GPS-to-GPS distance (reference `trueDistanceM`); nil → `distanceM`. Feeds the #9044 bands and wedge.
         public var trueDistanceM: Double?
+        /// FIND-DISTANCE-TRUTH (task 727cf0a4): the **measured** distance as user copy — metres, one decimal, no
+        /// sigma (`UWBFindDistance.copy`). Nil for a plot that did not come from a UWB measurement.
+        ///
+        /// This is a number next to the band wording, not a replacement for it: `distanceText` keeps the frozen
+        /// #9044/F3 copy the vector replay pins, and a caller shows both.
+        public var measuredText: String?
 
         public init(kind: Kind, bearingDeg: Double = .nan, bearingKnown: Bool = false, distanceM: Double? = nil,
-                    haloM: Double? = nil, label: String? = nil, rssiOverride: Bool = false, trueDistanceM: Double? = nil) {
+                    haloM: Double? = nil, label: String? = nil, rssiOverride: Bool = false, trueDistanceM: Double? = nil,
+                    measuredText: String? = nil) {
             self.trueDistanceM = trueDistanceM
             self.kind = kind
             self.bearingDeg = bearingDeg
@@ -75,6 +85,7 @@ public enum FindCompass {
             self.haloM = haloM
             self.label = label
             self.rssiOverride = rssiOverride
+            self.measuredText = measuredText
         }
 
         /// A point from the r6 plot (GPS / fused / UWB).
@@ -101,6 +112,9 @@ public enum FindCompass {
         public var precisionM: Double?
         /// #9044 honest distance copy (`distanceText`): "~N m" / bands / "distance uncertain"; list row = its label.
         public var distanceText: String? = nil
+        /// FIND-DISTANCE-TRUTH: the measured UWB metres as user copy (`~2.3 m`, or `~2.3 m · 6 s old`), or nil when
+        /// the plot did not come from a UWB measurement. Shown next to `distanceText`, never instead of it.
+        public var measuredText: String? = nil
         /// #9044 wedge half-angle (deg) while an arrow is shown; nil otherwise.
         public var wedgeDeg: Double? = nil
         public var state: State
@@ -145,7 +159,7 @@ public enum FindCompass {
         // Nothing to point at: no plot, or a list row whose distance is unknown. Never latched.
         guard let plot, !(plot.kind == .list && plot.distanceM == nil) else {
             return Output(mode: .noData, arrowDeg: nil, label: plot?.label, precisionM: nil,
-                          distanceText: plot?.label, wedgeDeg: nil,
+                          distanceText: plot?.label, measuredText: plot?.measuredText, wedgeDeg: nil,
                           state: State(mode: .noData, knownStreak: 0, lastKnownAt: nil, lastBearingDeg: nil))
         }
 
@@ -163,23 +177,26 @@ public enum FindCompass {
             let showArrow = prev.mode == .arrow || knownStreak >= arrowEnterTicks
             let mode: Mode = showArrow ? .arrow : .lookAround
             return Output(mode: mode, arrowDeg: showArrow ? arrowDeg : nil, label: label, precisionM: precisionM,
-                          distanceText: text, wedgeDeg: showArrow ? wedge : nil,
+                          distanceText: text, measuredText: plot.measuredText, wedgeDeg: showArrow ? wedge : nil,
                           state: State(mode: mode, knownStreak: knownStreak, lastKnownAt: t,
                                        lastBearingDeg: plot.bearingDeg))
         }
 
-        // Bearing lost: hold only a POINT with a usable compass and an uncontradicted GPS (REQ-1..3).
-        let canHold = isPoint && headingOk && !plot.rssiOverride
+        // Bearing lost: hold only a POINT with a usable compass and a distance that is not an RSSI estimate
+        // (REQ-1..3). The rule lives in `UWBFindDistance.canHoldArrow` so FIND-DISTANCE-TRUTH can test it: a measured
+        // UWB row is not RSSI-derived, so it holds (the bug this replaces marked it `rssiOverride: true` and lost it).
+        let canHold = UWBFindDistance.canHoldArrow(isPoint: isPoint, headingUsable: headingOk,
+                                                  distanceCameFromRSSI: plot.rssiOverride)
         let lastKnownAt = prev.lastBearingDeg != nil ? prev.lastKnownAt : nil
         if canHold, prev.mode == .arrow, let at = lastKnownAt, t - at <= arrowExitSec,
            let held = prev.lastBearingDeg, let heading = headingDeg {
             // REQ-4: held ABSOLUTE bearing seen from the CURRENT heading.
             return Output(mode: .arrow, arrowDeg: RadarDirectionMath.normalizeDegrees(held - heading), label: label,
-                          precisionM: precisionM, distanceText: text, wedgeDeg: wedge,
+                          precisionM: precisionM, distanceText: text, measuredText: plot.measuredText, wedgeDeg: wedge,
                           state: State(mode: .arrow, knownStreak: 0, lastKnownAt: prev.lastKnownAt, lastBearingDeg: held))
         }
         return Output(mode: .lookAround, arrowDeg: nil, label: label, precisionM: precisionM,
-                      distanceText: text, wedgeDeg: nil,
+                      distanceText: text, measuredText: plot.measuredText, wedgeDeg: nil,
                       state: State(mode: .lookAround, knownStreak: 0, lastKnownAt: nil, lastBearingDeg: nil))
     }
 

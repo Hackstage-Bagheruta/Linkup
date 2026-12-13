@@ -123,7 +123,7 @@ final class GuidedTurnLogTests: XCTestCase {
         XCTAssertEqual(detail["reason"] as? String, "ttl_expired")
         // Every reason the latch can produce is a value the log can carry.
         XCTAssertEqual(Set(BearingLatch.Invalidation.allCases.map(\.rawValue)),
-                       ["peer_changed", "distance_jumped", "ttl_expired", "travelled"])
+                       ["peer_changed", "distance_jumped", "ttl_expired", "travelled", "bearing_changed"])
     }
 
     func testAWholeRunCarriesNoCoordinateAndNoIdentifier() throws {
