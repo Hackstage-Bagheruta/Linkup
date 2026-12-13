@@ -1,8 +1,18 @@
-# LinkUp Organizer Platform — spec v1
+# LinkUp Organizer Platform — spec v1.1
 
 Task: **`ca41bd00` ORG-SPEC** (this document). Sibling tasks: `d2fa3447` ORG-BACKEND, `f27a7b4e` ORG-WEB,
 `f0ff4363` ORG-IOS, `4971d189` ORG-ANDROID, `4bbac11d` ORG-REPORTS-SYNC.
-Branch: `docs/organizer-platform-spec`. Status: **v1 — implementation contract for four agents.**
+Branch: `docs/organizer-platform-spec`. Status: **v1.1 — implementation contract for four agents.**
+
+> **v1.1 supersedes the route surface of v1 (`e806092`) and is now the single source of truth.** The lead's
+> **frozen route list** (bus #7468) wins over the routes v1 had recovered from `CONTRACT v0`. §5 and §6 carry
+> **exactly** that list and nothing else; there is no `/org/v1/login`, no `/org/v1/logout`, no
+> `/org/v1/whoami`, no `/org/v1/heat/{zone}`, no `/reports/{id}/resolve`, no `/reports/{id}/annotation` and no
+> `/device/v1/heatmap`. Every correction, and why, is itemised in
+> [Changes since `e806092`](#changes-since-e806092) so a reviewer reads the delta rather than the whole document.
+> LOW-6 semantics, retention, storage, the auth model and the do-not-log rule are carried forward — and where v1
+> had pinned a *different value* for one of those, it is corrected to the value the ruling states, listed in the
+> same delta section.
 
 This is the document the four coding agents work against. It does not invent a protocol: reports and votes are
 **LOW-6**, announcements are **BLE-SPEC §5.3/§5.4**, the heat surface is **UPLINK-API v1.1**, and the test
@@ -23,13 +33,22 @@ against, and every section below is labelled with how much authority it carries:
 | **[FROZEN]** | Pinned by merged spec + merged code. Changing it is a `SPEC_CHANGE`: `docs/spec/LOW-6.md`, `docs/SPEC.md` §5/§7, `docs/ops/UPLINK-API.md` v1.1, `core/reports/report.mjs`, `core/heatmap/heatmap.mjs`. |
 | **[V0]** | CONTRACT v0 surface, recovered from the in-flight clients (see below). Authoritative until the lead says otherwise, but not byte-checked against a spec text. |
 | **[OPEN]** | v0 does not reach it, or it was not in this dispatch. Pinned here as a *default* so coding can proceed; the lead may override. |
-| **[SUPERSEDED]** | Contradicted by a merged spec. Do **not** implement. |
+| **[SUPERSEDED]** | Contradicted by a merged spec **or** by the lead's frozen route list. Do **not** implement. |
+| **[RULED]** | Fixed by the lead's frozen route list (bus #7468) and the ruling that it wins over `CONTRACT v0`. |
 
 Recovery sources for **[V0]**: `~/.cache/wt-org-android/android/app/src/main/java/org/linkup/app/protocol/OrgReport.kt`
 (task `4971d189`, cites "CONTRACT v0": `/device/v1/*` paths, bearer install token), plus the lead's correction
 message in task `ca41bd00` (auth, `/org/v1` vs `/device/v1`, announcements, heat proxy, venues, errors, storage,
 privacy, deployment = human step). Open items are collected in §15 and were raised with the lead on the bus
 (`[task:ca41bd00] NEED`, msg 7305) before this document was frozen.
+
+**Where the route list comes from now (v1.1).** The lead's frozen list in bus #7468 is the authority for every
+path in this platform, and the lead ruled that it beats v1's recovered `CONTRACT v0` routes. So the two tables in
+§5 and §6 are **[RULED]**, not **[V0]**: a path that is not in them does not exist, a path that is in them is
+spelled exactly as written. Routes are the *only* thing the ruling changed wholesale; `CONTRACT v0`'s request-body
+details survived only where the ruling explicitly restated them (`{secret}` for login, `{kind, text, audience,
+priority}` for announcements, `{status}` for resolve, `{zones:[…]}` for heat), and are **[SUPERSEDED]** everywhere
+else (`{user, pass}`, `{action}`, bare `{kind, text}`, `note`/`photo`/`severity`, `title`/`body`).
 
 ---
 
@@ -82,9 +101,9 @@ only definition of the REPORT/VOTE/RESOLVE payloads; `docs/spec/LOW-6.md` is the
 
 | Actor | Credential | What it may do | Notes |
 |---|---|---|---|
-| **Attendee device** | bearer **install token** = the install's anonymous Ed25519 public key, 64 lowercase hex **[V0]** | `POST /device/v1/frames` (REPORT/VOTE it originates or relayed frames it received), `GET /device/v1/reports/active`, `GET /device/v1/announcements`, `GET /device/v1/heatmap` | No accounts, no cookies, no registration endpoint. The token is the LOW-6 anonymous reporting key (`AnonymousReportKey`, LOW-6 §5), which is already the HEAT `install_pubkey`: one install identity, no new secret. |
+| **Attendee device** | bearer **install token** = the install's anonymous Ed25519 **public key, 64 lowercase hex** (the token *is* the pubkey; no separate secret is issued) **[RULED]** | `POST /device/v1/enroll` (once per install), `POST /device/v1/frames`, `GET /device/v1/reports/active?since=`, `GET /device/v1/announcements?since=` | No accounts, no cookies, no registration form, no opaque token and no token expiry: possession of the key is proved by the enroll signature (§5.1) and every later call is `Authorization: Bearer <64 hex>`. The key is the LOW-6 anonymous reporting key (`AnonymousReportKey`, LOW-6 §5), which is already the HEAT `install_pubkey`: one install identity, no new secret. |
 | **Organizer (phone)** | unlocked organizer key in the device's key table (`key_id` 1..8, SPEC §7.2 + QR import §8.2) | sees the report list/map, taps Resolve (emits a real `RESOLVE` BCAST), publishes announcements over BLE | LOW-6 §5 last bullet. Works offline; no desk account needed. |
-| **Desk session** | `POST /org/v1/session` → session token (HttpOnly cookie or `Authorization: Bearer`) **[OPEN — exact mechanism, §15.2]** | everything under `/org/v1` | Server-side secret, never in the repo; rate-limited login; no third-party IdP in v1. |
+| **Desk session** | `POST /org/v1/session` with body `{"secret":"<desk password>"}` → session token, sent back as `Authorization: Bearer <token>` **[RULED route + body]**; users are stored with **scrypt** password hashes and a **role** of `organizer` or `lead` **[RULED]** | everything under `/org/v1` | **There is no `/org/v1/whoami`**: the session identity (username, role, signer `key_id`) is returned by `POST /org/v1/session` and by nothing else, so the desk must cache it from login. `DELETE /org/v1/session` ends it. Server-side secrets never enter the repo; login is rate-limited; no third-party IdP in v1. |
 | **Desk → signed artifacts** | the **organizer signing key** (`key_id` 1..8, Ed25519 seed in the env file) | signs announcements and RESOLVE frames on behalf of the desk | Same key table phones trust. A desk that cannot sign can only *read*. |
 | **Service → heat** | `HEAT_ORGANIZER_TOKEN` bearer (UPLINK-API §8) | `POST /organizer` zone override | Constant-time compare; endpoint answers `403 organizer_disabled` when unset. |
 
@@ -94,9 +113,12 @@ Rules:
    The desk never sends an unsigned "trust me" instruction.
 2. **[FROZEN]** `key_id 1..8` only; `key_id 0` is self-signed (REPORT/VOTE) and is rejected for
    announcements, RESOLVE and HEATMAP.
-3. **[V0]** Device auth is a bearer install token; **there is no device account, no password, no e-mail**.
-4. **[OPEN]** Desk role granularity beyond "can sign" vs "read-only" (e.g. per-role resolve rights) — §15.2.
-5. Secrets (`HEAT_SIGNING_SEED_HEX`, organizer seed, `HEAT_ORGANIZER_TOKEN`, desk session secret) live in
+3. **[RULED]** Device auth is a bearer install token (the pubkey hex, §5.1); **there is no device account, no
+   password, no e-mail, no token store**. Desk users are two roles only — `organizer` and `lead` — with scrypt
+   password hashes and opaque session bearers.
+4. **[RULED]** Role granularity is exactly `organizer | lead`; both may resolve reports and publish
+   announcements, and `lead` additionally manages desk users. Anything finer is out of v1 (§14.10).
+5. Secrets (`HEAT_SIGNING_SEED_HEX`, organizer seed, `HEAT_ORGANIZER_TOKEN`, desk session/users secret) live in
    `/etc/linkup-uplink/uplink.env` (`root:root 0600`), never in the repo (UPLINK-API §9.1, RUNBOOK §4.2).
 
 ---
@@ -113,35 +135,78 @@ Rules:
 | Bad JSON | `400 {"error":"invalid_json"}`; empty body → `400 {"error":"empty_body"}` |
 | Unknown path | `404 {"error":"not_found"}`; wrong method on a real path → `405 {"error":"method_not_allowed"}` + `Allow` |
 | Internal failure | `500 {"error":"internal"}` (no stack traces) |
-| CORS | reference server emits `*`; **[OPEN]** allow-list for `/org/v1` (§15.2) |
+| CORS | reference server emits `*`; `/org/v1` is **same-origin only** (the desk is served from the same host), so no wildcard on the desk surface |
 
-Additional codes used by this platform (all **[V0]**/derived from the frame validators):
+**The error set is closed [RULED]:** `400`, `401`, `403`, `404`, `405` (always with an `Allow` header),
+`409`, `413`, `429`, `500`. Any other status is a defect. Codes outside this list and outside LOW-6's decode
+reasons (`503 report_sync_unavailable` in v1) are gone: an unconfigured backend is an operator error, not a
+client-visible state.
 
 | Status | `error` | Cause |
 |---|---|---|
 | `400` | `<LOW-6 decode reason>` | reported verbatim from the frame validator: `bad_signature`, `bad_src_id`, `outside_bounds`, `category`, `bad_payload_len`, `bad_ttl`, `bad_version`, `bad_kind`, … (LOW-6 §2.4, `core/reports/report.mjs`) |
-| `400` | `frame_hex_invalid` | `frame` is not lowercase hex / wrong length |
-| `401` | `unauthorized` | missing/invalid device install token or desk session |
-| `403` | `forbidden` · `not_signer` | session is read-only · desk tried to sign with a key it does not hold |
-| `409` | `duplicate_report` | `report_id` already known (idempotent replay is still `accepted: true`, see §5.1) |
+| `400` | `frame_hex_invalid` | `frame` is not lowercase hex of the right length **[RULED]** — a malformed frame is a `400`, never a `409` and never a silent accept |
+| `400` | `invalid_json` · `empty_body` · `body_too_large`→`413` | transport-level rejections (§3 UPLINK-API) |
+| `400` | `unknown_field:<name>` | a field the frozen body does not define (e.g. `title`, `severity`, `photo_b64`) |
+| `401` | `unauthorized` | missing/expired desk session, or a device bearer that is not a 64-hex install pubkey |
+| `403` | `forbidden` · `not_signer` | role `organizer` doing a `lead` action · desk tried to sign with a key it does not hold |
+| `404` | `not_found` | no such route, no such `report_id`/`poi_id` |
+| `405` | `method_not_allowed` | wrong method on a real path; **must** carry `Allow: <methods>, OPTIONS` |
+| `409` | `conflict` | a state transition that cannot apply (e.g. patching a report that is already `resolved`). A repeated REPORT/VOTE frame is **idempotent, never `409`** (§5.2) |
+| `413` | `body_too_large` | over the 4096 B generic cap |
 | `429` | `rate_limited` | LOW-6 §4 limits (3 REPORTs / 600 s / device), or an edge limit |
-| `503` | `report_sync_unavailable` | hosted sync not configured (the shipped, offline-only case) |
+| `500` | `internal` | unhandled failure; no stack trace, no request body in the response |
 
-**Storage [OPEN — §15.4]** default pinned for v1 so the backend can start:
+**Storage [RULED — §15.4]:** one SQLite database in **WAL** mode at `/var/lib/linkup-org/org.db`.
 
-- **Frames and derived report state live in RAM** (same discipline as `server/heatmap/server.mjs`), rebuilt from
-  posted frames; a restart loses them and devices re-post (`since`-based fetch heals).
-- **Announcements persist** to a single JSON file on disk (they must survive a restart; they are public and
-  signed), max 200 records, oldest dropped.
-- **Desk annotations** (organizer-only, §8.4) are RAM + same file, TTL = the report TTL.
-- No PII store exists. No database server is required in v1.
+- Tables: `devices`, `device_tokens`, `org_users`, `org_tokens`, `reports`, `votes`, `announcements`, `pois`,
+  `audit` — created on first start (`node:sqlite`, zero npm dependencies, `PRAGMA journal_mode = WAL`,
+  `PRAGMA busy_timeout = 5000`, `PRAGMA foreign_keys = ON`).
+- The path is deployment configuration (`ORG_DB_PATH`), **not** a repository path; the dev default
+  `.org-data/org.db` is a scratch database, and tests use `':memory:'` (which skips WAL — an in-memory DB needs
+  no journal).
+- **Retention [RULED]: reports 7 days, audit 30 days.** A report row disappears after its own LOW-6 TTL
+  (§8.2) *and* no later than 7 days; the `audit` table (organizer actions: who resolved/published/patched what,
+  and when) is pruned at 30 days.
+- **No PII store exists.** There is no free-text column anywhere in the schema, no photo column, and no
+  attendee identity beyond the anonymous per-install key (LOW-6 §5).
+- **Do-not-log rule [RULED]:** the service never writes a client IP or port to a log file, and never emits a log
+  line that pairs an IP with a report id, an install key, a session or a mailbox. Access logging is off for
+  `/org/v1` and `/device/v1` at the vhost (`deploy/uplink/linkup-uplink.conf`: `access_log off` on the mailbox
+  and sync locations). Only counts and error reasons may be logged. This is the same rule that keeps UPLINK-API's
+  mailbox blind (§12.7, UPLINK-API §10).
 
 ---
 
-## 5. Device API — `/device/v1` **[V0 namespace; bodies FROZEN by LOW-6 §6]**
+## 5. Device API — `/device/v1` **[RULED: four routes, nothing else; bodies FROZEN by LOW-6 §6]**
 
 Phone endpoints. Sync is **off** in the shipped builds (no base URL) until the client change lands; this section
 is what those clients implement.
+
+**The complete device surface [RULED]:** `POST /device/v1/enroll`, `POST /device/v1/frames`,
+`GET /device/v1/reports/active?since=`, `GET /device/v1/announcements?since=`. Anything else — in particular
+`/device/v1/heatmap` and `POST /device/v1/reports` — does not exist and must not be called.
+
+### 5.0 `POST /device/v1/enroll` — register the install key **[RULED preimage]**
+
+Once per install, before the first frame post. It proves the device holds the private key for the pubkey it will
+use as its bearer token.
+
+```json
+{"install_pubkey":"<64 lowercase hex>","sig":"<128 lowercase hex>"}
+```
+
+- **Signed bytes [RULED]: `"linkup-device-enroll-v1" || pubkey(32)`** — the 23-byte ASCII domain string followed
+  by the raw 32-byte Ed25519 public key, **55 bytes total**, Ed25519 pure (§7 rules: RFC 8032, no prehash, no
+  context). No timestamp, no nonce and no frame header take part in the preimage.
+- `201` → `{"enrolled":true,"install_pubkey":"<64 hex>"}`. From then on the bearer token **is** the pubkey hex:
+  `Authorization: Bearer <64 hex>` on every `/device/v1` call. No opaque token is minted and none expires.
+- Errors: `400 invalid_install_pubkey` · `400 invalid_signature` (not 128 hex) · `401 bad_signature` (the
+  signature does not verify) · `429 rate_limited` (enroll attempts are limited per pubkey). Re-enrolling the same
+  key is harmless and idempotent.
+- The domain string keeps enroll **domain-separated** from every other signature in the product: LOW-6 frames sign
+  `header || payload` with no ASCII domain, and the HEAT uplink signs `"linkup-heat-up-v1" || …` (HEAT §3.2). An
+  enroll signature therefore can never be replayed as a frame or as a crowd uplink.
 
 ### 5.1 `POST /device/v1/frames` — post a signed frame **[FROZEN body]**
 
@@ -191,7 +256,7 @@ LOW-6 §6:
   (`yes`/`no`) instead of the "~N" approximate BLE counts.
 - `since` filters by `created_at`; a client that has been offline passes its last seen timestamp.
 
-### 5.3 `GET /device/v1/announcements?since=<unix>` — fetch announcements **[V0 path, shape OPEN — §15.5]**
+### 5.3 `GET /device/v1/announcements?since=<unix>` — fetch announcements **[RULED path; honours `?since=`]**
 
 Pinned default so the clients can code:
 
@@ -207,11 +272,13 @@ Pinned default so the clients can code:
   renders; a verified frame MAY be injected into the BLE outbound queue so offline phones receive it (§7).
 - `kind` is a convenience mirror of the frame's payload byte; the authoritative value is inside the frame.
 
-### 5.4 `GET /device/v1/heatmap` — heat proxy **[V0 "heat proxy"]**
+### 5.4 No `/device/v1/heatmap` **[RULED — removed]**
 
-Returns the **identical** envelope as UPLINK-API §6.3 (`version, snapshot_at, ttl_sec, reemit_sec, zone_count,
-frame_hex, frame_b64`) so a client has one decoder. The platform proxies or re-signs nothing; the frame stays
-signed by the HEAT key `key_id` 1..8 and is verified against `org_keys.json`.
+v1 proposed a device-side heat proxy; the frozen list has no such route. Phones get the heatmap from the
+**uplink** surface instead: `GET https://linkup.zuik.us.to/heatmap`, envelope `version, snapshot_at, ttl_sec,
+reemit_sec, zone_count, frame_hex, frame_b64` (UPLINK-API §5, HEAT §6), verified with `org_keys.json` and the same
+decoder as BLE. The platform neither proxies nor re-signs it — `/org/v1/heat` (§6) is the desk's view of the same
+data.
 
 ### 5.5 `POST /device/v1/reports` — **[SUPERSEDED]**
 
@@ -222,37 +289,81 @@ category's vote threshold, not from a client-chosen severity. Use `POST /device/
 
 ---
 
-## 6. Desk API — `/org/v1` **[V0 namespace; shapes OPEN where marked]**
+## 6. Desk API — `/org/v1` **[RULED: nine routes, nothing else]**
 
-Browser-facing. Every route requires a desk session (§3) and returns the shared error envelope (§4).
-Nothing here is reachable from a device token; nothing under `/device/v1` is reachable from a desk session.
+Browser-facing. Every route except `POST /org/v1/session` requires a desk session bearer (§3) and returns the
+closed error envelope (§4). Nothing here is reachable from a device token; nothing under `/device/v1` is
+reachable from a desk session.
 
-| # | Method | Path | Purpose | Body / query | Status |
-|---|---|---|---|---|---|
-| 1 | `POST` | `/org/v1/session` | log in, create session | `{"secret":"<desk password>"}` **[OPEN §15.2]** | V0 |
-| 2 | `DELETE` | `/org/v1/session` | log out | — | V0 |
-| 3 | `GET` | `/org/v1/reports` | desk feed | `?status=&category=&since=` | V0 (fields = §5.2 + annotations) |
-| 4 | `POST` | `/org/v1/reports/{report_id}/resolve` | resolve → signs a RESOLVE frame | `{}` | V0 (frame FROZEN) |
-| 5 | `POST` | `/org/v1/reports/{report_id}/annotation` | organizer-only note | `{"text":"<≤280 chars>"}` **[OPEN §15.6]** | OPEN |
-| 6 | `POST` | `/org/v1/announcements` | publish an announcement | `{"kind":"alert","text":"…"}` or `{"kind":"stage","stage":{…}}` | V0 (frame FROZEN) |
-| 7 | `GET` | `/org/v1/announcements` | published history | `?since=` | V0 |
-| 8 | `POST` | `/org/v1/heat/{zone_id}` | zone override | `{"level":0..4|null}` | V0 (delegates to UPLINK-API `POST /organizer`) |
-| 9 | `GET` | `/org/v1/heat` | current signed heatmap | — | V0 (proxy of `GET /heatmap`) |
-| 10 | `GET` | `/org/v1/venues` | venues of this deployment | — | OPEN §15.3 |
-| 11 | `GET` | `/org/v1/whoami` | session identity + signer `key_id` | — | OPEN §15.2 |
+**The frozen list — these nine and nothing else [RULED]:**
 
-Details that are frozen regardless of v0's route list:
+| # | Method | Path | Purpose | Body / query | Response |
+|---:|---|---|---|---|---|
+| 1 | `POST` | `/org/v1/session` | log in, create session | `{"secret":"<desk password>"}` | `201 {"token","expires_at","username","role","key_id"}` — **the only place the session identity is returned** |
+| 2 | `DELETE` | `/org/v1/session` | log out | — | `204` |
+| 3 | `GET` | `/org/v1/reports` | desk feed | `?status=&category=&since=` | `200 {"reports":[…]}` — fields = §5.2 + `resolved_at`/`resolved_by` |
+| 4 | `PATCH` | `/org/v1/reports/{id}` | resolve / dismiss → signs a RESOLVE frame | `{"status":"resolved"\|"dismissed"}` | `200 {"id","status","frame_hex"?}` — **`{status}` is the body and the same `status` comes back** |
+| 5 | `GET` | `/org/v1/announcements` | published history | `?since=` | `200 {"announcements":[…]}` (§6.2) |
+| 6 | `POST` | `/org/v1/announcements` | publish a signed announcement | `{"kind","text","audience","priority"}` (§6.1) | `201 {"id","msg_id","kind","created_at","ttl_sec","frame_hex","audience","priority"}` |
+| 7 | `GET` | `/org/v1/heat` | current heat, desk view | — | `200 {"zones":[{"zone_id","name","level","updated_at","source"},…]}` |
+| 8 | `GET` | `/org/v1/venues` | venues of this deployment | — | `200 {"venues":[{"venue_id","name","bbox","zone_count","timezone"}]}` |
+| 9 | `PATCH` | `/org/v1/pois/{id}` | update a point of interest | `{"status":"open"\|"busy"\|"closed"\|"moved"}` | `200 {"id","status","updated_at"}` |
 
-- **#4 Resolve** MUST emit a real LOW-6 RESOLVE frame: payload 11 B (`key_id` 1..8, `kind 0x05`, `ver 0x01`,
-  `report_id`), header `ttl_sec 21600`, `src_id = SHA-256(org_pk)[0..8]`, `dst_id = BROADCAST_ID`, trailing
-  64 B Ed25519 signature over the SPEC §7.1 preimage. It is broadcast over BLE to phones *and* to `/device/v1`.
-  Resolving must be idempotent per `report_id`.
-- **#6 Announcements** MUST produce a signed BCAST §5.3/§5.4 frame (§7 below). The desk never "sends text": it
-  signs a frame.
-- **#8 Heat** MUST respect the existing freshness rule: an override wins for `now - updated_at < 900` s with
-  `updated_at <= now + 60` (HEAT §4 step 1, UPLINK-API §6.4).
-- Every write answers with the artifact it created (`msg_id`, `frame_hex`, `created_at`) so the desk can show
-  exactly what went out.
+**Deliberately absent [SUPERSEDED]** — a client that calls any of these is broken:
+
+- `POST /org/v1/login` and `POST /org/v1/logout` → use `POST` / `DELETE /org/v1/session`.
+- `POST /org/v1/reports/{id}/resolve` → use `PATCH /org/v1/reports/{id}` with `{"status":"resolved"}`.
+- `POST /org/v1/reports/{id}/annotation` → there is no annotation route in the frozen list (§8.4).
+- `POST /org/v1/heat/{zone_id}` → the desk **reads** `/org/v1/heat`; a zone override is the uplink's
+  `POST /organizer` (UPLINK-API §6.4), and POI status is `PATCH /org/v1/pois/{id}`.
+- `GET /org/v1/whoami` → the session identity comes from `POST /org/v1/session` and from nothing else (§3).
+- `GET /org/v1/heatmap` (the route is `/org/v1/heat`), `GET /org/v1/health`, `GET|POST /org/v1/users`, and any
+  `{"action":…}` request body.
+
+Details frozen regardless of the shape of a row:
+
+- **#4 Resolve/Dismiss** MUST emit a real LOW-6 RESOLVE frame when it moves a report to `resolved`: payload 11 B
+  (`key_id` 1..8, `kind 0x05`, `ver 0x01`, `report_id`), header `ttl_sec 21600`,
+  `src_id = SHA-256(org_pk)[0..8]`, `dst_id = BROADCAST_ID`, trailing 64 B Ed25519 signature over the SPEC §7.1
+  preimage. It reaches phones over BLE *and* through `GET /device/v1/reports/active` (`frames[]`). Patching is
+  idempotent per `report_id`: re-patching the same status emits no second frame and is **not** a `409`.
+- **#6 Announcements** MUST produce a signed BCAST `0x01`/`0x02` frame (§7). The desk never "sends text": it
+  signs a frame, and the response carries `frame_hex` so the desk can show exactly what went out.
+- **#7 Heat** is read-only for the desk: `{"zones":[…]}` carrying the level the signed frame carries (a fresh
+  organizer override wins for `now − updated_at < 900` s with `updated_at ≤ now + 60`, HEAT §4 step 1).
+- **#9 POIs** are the desk-side operational status of a map point; it never emits a frame and never reaches a
+  phone.
+- Every write answers with the artifact it created (`id`/`msg_id`, `frame_hex`, `created_at`, `ttl_sec`) so the
+  desk can display exactly what went out.
+
+### 6.1 `POST /org/v1/announcements` body **[RULED]**
+
+```json
+{"kind":"alert","text":"Gate 3 is closed, use Gate 4","audience":{"kind":"all","zone_ids":[]},"priority":0}
+```
+
+| Field | Type | Rule |
+|---|---|---|
+| `kind` | string or int | **`0x01` = alert** (`"alert"`, `1`) and **`0x02` = stage_update** (`"stage_update"`, `2`). Both are valid kinds — neither one is the only one. |
+| `text` | string | The frame body as UTF-8. `kind 0x01`: **1..200 bytes** of alert text. `kind 0x02`: the SPEC §5.4 stage JSON — `{"stage":"Main","act":"…","next":"…","queue_min":12,"crowd":3}`, `stage` + `act` required — serialised, **1..392 bytes**. |
+| `audience` | object | `{"kind":"all","zone_ids":[]}` (default when absent) or `{"kind":"zones","zone_ids":[0..63,…]}`. Zone scoping filters which devices *render* it; the signed frame itself is a `BROADCAST_ID` broadcast (§14.12). |
+| `priority` | int | **0..2**, default `0`. Desk-side ordering only: it is not in the frame and cannot be pushed to phones. |
+
+`title`, `body`, `expires_ts`, `severity` and a nested `stage` object are **not** fields of this body —
+`title`/`body` are [SUPERSEDED] (§14.2). `ttl_sec` is chosen by the server (default **1800**, range 1..21600,
+§9 row 13).
+
+### 6.2 `GET /org/v1/announcements` item shape **[RULED route; shape pinned here]**
+
+```json
+{"announcements":[{"id":"<16 hex>","msg_id":"<16 hex>","kind":"alert","key_id":1,
+  "created_at":1797099900,"ttl_sec":1800,"expires_ts":1797101700,
+  "priority":0,"audience":{"kind":"all","zone_ids":[]},
+  "text":"Gate 3 is closed, use Gate 4","frame_hex":"<hex of the exact signed BCAST frame>"}]}
+```
+
+`id` and `msg_id` are the same value (the frame's `msg_id`), carried under both names so neither client has to
+change its mapper. `?since=<unix>` filters on `created_at`. The phone-side shape is §5.3.
 
 ---
 
@@ -283,7 +394,7 @@ Header (38 B, SPEC §5.1) for an announcement the desk publishes:
 | `hop_count` / `max_hops` | `0` on emit, `2` max on relay |
 | `msg_id` | 8 random bytes (**the announcement id**) |
 | `created_at` | publish time, `u32` BE |
-| `ttl_sec` | `u16` BE; **[OPEN]** default **1800** (SPEC allows 1..21600; the desk should not publish longer than the shift) |
+| `ttl_sec` | `u16` BE; default **1800** (SPEC allows 1..21600; the desk should not publish longer than the shift) |
 | `src_id` | `SHA-256(org_pk)[0..8]` — MUST equal the first 8 bytes of the SHA-256 of the signing key |
 | `dst_id` | `ffffffffffffffff` (`BROADCAST_ID`) |
 | `payload_len` | `2 + body.length` |
@@ -328,7 +439,7 @@ SPEC §5.3; `BROADCAST_ID` matches `REPORT_CONSTANTS.broadcastId`.
 | Item | Authority |
 |---|---|
 | REPORT `0x03` payload (44 B: `key_id 0x00`, `kind 0x03`, `ver 0x01`, `category`, `lat_e6`, `lon_e6`, `reporter_pk[32]`) | LOW-6 §2.2, `core/reports/report.mjs` |
-| VOTE `0x04` payload (44 B: `vote 1|0`, `report_id[8]`, `voter_pk[32]`) | LOW-6 §2.2 |
+| VOTE `0x04` payload (44 B: `vote 1\|0`, `report_id[8]`, `voter_pk[32]`) | LOW-6 §2.2 |
 | RESOLVE `0x05` payload (11 B, organizer `key_id` 1..8, signed by the **LOW-5** organizer key table) | LOW-6 §2.2/§2.3 |
 | Signature / `src_id` rules | SPEC §7.1, LOW-6 §2.3 |
 | Festival bbox `lat 43.945..43.985`, `lon 28.610..28.665` (inclusive) | LOW-6 §2.2, MEET-1 §1 |
@@ -349,12 +460,21 @@ SPEC §5.3; `BROADCAST_ID` matches `REPORT_CONSTANTS.broadcastId`.
 | 8 | `spill_flooding` | 25 | 2 h (7200 s) |
 | 9 | `long_queue` | 25 | 30 min |
 
-> **Category count:** the `ca41bd00` correction says "12 fixed categories / `category 0..11`". LOW-6 §1 states
-> the human lead removed two of them → **10**, and `core/reports/report.mjs` validates `category 0..9`,
-> `10..255 → drop` (the shared vectors even decode-test `category 10 and 255` as errors). v1 therefore freezes
-> **0..9** and marks the 12-category claim **SUPERSEDED by LOW-6**. Raised with the lead before freezing (bus
-> `[task:ca41bd00] NEED`, msg 7305); if the lead re-adds codes 10/11 it is a LOW-6 `SPEC_CHANGE` (`ver` bump),
-> not a platform change.
+> **The numeric contract, unambiguously [RULED].** `category` is **an integer in `0..9`** — the ten LOW-6 §3
+> categories, in this order: `0` overcrowding, `1` medical, `2` fight, `3` lost_person, `4` fire_smoke,
+> `5` blocked_exit, `6` toilets_unusable, `7` no_water, `8` spill_flooding, `9` long_queue. The id strings in the
+> table above are **UI labels, never a wire value**: nothing may be sent, stored, or compared as
+> `"overcrowding"`. `10..255` → **drop** (LOW-6 §2.2, `core/reports/report.mjs`).
+>
+> There is **no severity field, no free text and no photo** anywhere in this contract. The 44-byte REPORT payload
+> is exactly `key_id 0x00 | kind 0x03 | ver 0x01 | category | lat_e6 | lon_e6 | reporter_pk[32]`, and the position
+> is **the phone's own GPS fix at 1e-6 degrees** (`i32`, half away from zero) which MUST lie inside the festival
+> bbox `lat 43.945..43.985`, `lon 28.610..28.665` (inclusive) or the frame is dropped (LOW-6 §2.2). Urgency is
+> derived from the category's Yes threshold and the exact vote count — never from a client-chosen number.
+>
+> **The desk front-end is wrong today and must be corrected:** `organizer-web/` invents **five string categories**
+> and a **severity** field. Both are [SUPERSEDED] — ten numeric categories `0..9`, no severity (task `f27a7b4e`
+> ORG-WEB, §13).
 
 Status rules the desk must render exactly (LOW-6 §4.4, first match wins): `resolved` → `expired`
 (`now ≥ created_at + TTL` **or** `no > yes + 1`; the reporter counts as one Yes) → `escalated`
@@ -370,16 +490,17 @@ Status rules the desk must render exactly (LOW-6 §4.4, first match wins): `reso
 - **[OPEN]** per-device attestation (App Attest / Play Integrity) — LOW-6 §5.1 says the server may add it later
   without a wire change; still a human-lead decision (UPLINK-API §13.1).
 
-### 8.4 No free text on reports; desk annotation is organizer-only
+### 8.4 No free text on reports; no annotation route **[RULED]**
 
 - **[FROZEN]** LOW-6 §5: "No personal data, no free text: frames carry only the category, the position, the time
   and the anonymous key." A report **must not** carry a note, a photo, a name, a severity or a device model.
-- Therefore the v0 DTO's `note` (≤280 chars), `photo_b64` (≤96 000 chars) and `severity` are **[SUPERSEDED]**
-  (`OrgReport.kt` §5.5).
-- If the desk needs its own note ("crew assigned", "gate re-opened"), it is a **desk-side annotation** attached to
-  a `report_id`, visible only to organizers, with retention = the report's TTL and no attendee-visible path.
-  Shape and retention are **[OPEN]** (§15.6); default pinned: ≤280 chars, RAM + `annotations.json`, purged with
-  the report.
+- Therefore the v0 DTO's `note` (≤280 chars), `photo_b64` (≤96 000 chars), `severity` and coarse position are
+  **[SUPERSEDED]** (`OrgReport.kt` §5.5, §8.2).
+- v1 proposed a desk-side `POST /org/v1/reports/{id}/annotation`. The frozen route list contains **no annotation
+  route**, so v1.1 removes it **[SUPERSEDED]**: the desk must not depend on one, and the annotation field in the
+  shipped desk has to be removed (or kept strictly in browser memory and never posted) until the lead adds a route.
+- If it is ever re-added, these invariants are already fixed: organizer-only, ≤280 chars, never attendee-visible,
+  never inside a signed frame, purged with the report.
 
 ---
 
@@ -396,42 +517,48 @@ Status rules the desk must render exactly (LOW-6 §4.4, first match wins): `reso
 | 7 | VOTE `ttl_sec` | `min(3600, expires_at − now)`, ≥ 1 | `maxVoteTtlSec` |
 | 8 | Dedup window (frames) | `created_at + ttl_sec + 300`, cap 4096, evict earliest-expiring | SPEC §6.1 step 5 |
 | 9 | Device dedup of returned frames | by `msg_id`, same as BLE | LOW-6 §6 |
-| 10 | Announcement retention (server) | **[OPEN §15.5]** default: 200 records / oldest dropped; `created_at + ttl + 300` bound | this doc |
+| 10 | Announcement retention (server) | 200 records / oldest dropped; `created_at + ttl + 300` bound | this doc (§15.5) |
 | 11 | Announcement alert body | 1..**200** UTF-8 bytes | SPEC §5.3 |
 | 12 | Announcement stage JSON | 1..**392** bytes | SPEC §5.3/§5.4 |
-| 13 | Announcement `ttl_sec` default | **[OPEN]** 1800 (range 1..21600) | this doc |
+| 13 | Announcement `ttl_sec` default | **1800** (range 1..21600) | this doc (§15.5) |
 | 14 | Heat snapshot TTL / re-emit | **300 s / 90 s** | UPLINK-API §9 |
 | 15 | Heat aggregation window | 180 s; 3 distinct reporters; organizer override fresh < 900 s | HEAT §4 |
 | 16 | Zone override freshness | `now − updated_at < 900`, `updated_at ≤ now + 60` | HEAT §4 step 1 |
 | 17 | `/loc` mailbox | 120 s TTL, 120 req/min/IP, 2048 B | UPLINK-API §9 |
 | 18 | Generic body cap | 4096 B → `413` | UPLINK-API §3 |
-| 19 | Desk login attempts | **[OPEN §15.2]** default 10 / 15 min / IP | this doc |
-| 20 | Desk session lifetime | **[OPEN §15.2]** default 12 h idle, 7 d absolute | this doc |
+| 19 | Desk login attempts | 10 / 15 min / IP (pinned) | this doc |
+| 20 | Desk session lifetime | 12 h idle, 7 d absolute (pinned) | this doc |
 | 21 | Mailbox / RAM caps | `/loc` 50 000 mailboxes; rate table pruned per request | UPLINK-API §9 |
-| 22 | Storage | frames + report state **RAM**; announcements + annotations a single JSON file; no DB | §4, §15.4 |
+| 22 | Storage | **SQLite in WAL mode** at `/var/lib/linkup-org/org.db` (`ORG_DB_PATH`), `node:sqlite`, zero npm deps | §4, §15.4 **[RULED]** |
+| 23 | Report retention | **7 days** hard cap, or the category TTL if sooner | §4 **[RULED]** |
+| 24 | Audit retention | **30 days** (`audit` table: `ts, actor, action, target`) | §4 **[RULED]** |
+| 25 | Desk password hash | scrypt `N=16384, r=8, p=1, keylen=32`, per-user salt; roles `organizer`/`lead` | §3 **[RULED]** |
 
 ---
 
 ## 10. Desk screens (`organizer-web/`)
 
 Inventory derived from the existing prototype (`organizer-web/index.html` sections 01–03, `domain.js`) plus the
-LOW-6 organizer capability. The prototype is the visual baseline; the mock service is replaced by `/org/v1`.
+LOW-6 organizer capability. The prototype is the visual baseline; the mock service is replaced by the nine frozen
+`/org/v1` routes of §6 — and by nothing else.
 
-| # | Screen / panel | Content | Source | Status |
+| # | Screen / panel | Content | Route | Status |
 |---|---|---|---|---|
-| 1 | **Report map** (01) | zone polygons (`fixtures/map/nibiru.geojson`), report dots by category icon, escalation styling, "~N" vs exact counts | `/org/v1/reports`, `/org/v1/heat` | prototype exists |
-| 2 | **Incoming reports** (02) | list with text filter, status filter (`active/escalated/resolved/expired`) and category filter; newest first | `/org/v1/reports` | prototype exists |
-| 3 | **Report detail** | category label, position (6 dp), `created_at`, exact `yes`/`no`, status, threshold; **Resolve** button; annotation field (organizer-only) | `/org/v1/reports/{id}/resolve`, `…/annotation` | partial |
-| 4 | **Escalations queue** | only `escalated` (Confirmed) reports, oldest first — the operational hit list | `/org/v1/reports?status=escalated` | **[OPEN]** new panel (v0 mentions the desk list) |
-| 5 | **Announcement composer** (03) | alert text (≤200 UTF-8 bytes, live counter) **or** stage update (`stage`,`act`,`next`,`queue_min`,`crowd`); publish → shows the signed frame id and state | `POST /org/v1/announcements` | prototype has a mock gateway |
-| 6 | **Announcement history** | what was published, when, by which `key_id`, `msg_id` | `GET /org/v1/announcements` | **[OPEN]** |
-| 7 | **Heat control** | zone list + `0..4` override / clear, freshness countdown (15 min) | `POST /org/v1/heat/{zone_id}` | **[OPEN]** |
-| 8 | **Keys & session** | signer `key_id` + 8-hex fingerprint (`OrganizerKeyFingerprint`), session state, log out | `GET /org/v1/whoami` | **[OPEN]** |
-| 9 | **Venue** | which venue/zone fixture this deployment serves | `GET /org/v1/venues` | **[OPEN]** |
+| 1 | **Report map** (01) | zone polygons (`fixtures/map/nibiru.geojson`), dots by **numeric category `0..9`** icon, escalation styling, "~N" (BLE) vs exact counts (sync) | `GET /org/v1/reports`, `GET /org/v1/heat` | prototype exists — category rework needed |
+| 2 | **Incoming reports** (02) | list filtered by status (`active/escalated/resolved/expired`) and by **numeric** category; newest first | `GET /org/v1/reports` | prototype exists (filter must switch to numbers) |
+| 3 | **Report detail** | category label from LOW-6 §3, position (6 dp from `lat_e6`/`lon_e6`), `created_at`, exact `yes`/`no`, status, threshold, **Resolve/Dismiss**; **no annotation field, no severity** | `PATCH /org/v1/reports/{id}` | partial — annotation + severity removed |
+| 4 | **Escalations queue** | only `escalated` (Confirmed), oldest first — the operational hit list | `GET /org/v1/reports?status=escalated` | new |
+| 5 | **Announcement composer** (03) | `kind` `0x01` alert (text ≤200 UTF-8 bytes, live counter) or `0x02` stage_update (stage JSON ≤392 bytes); `audience` all/zones; `priority` 0..2; publish shows the signed frame id and state | `POST /org/v1/announcements` | prototype has a mock gateway |
+| 6 | **Announcement history** | what was published, when, by which `key_id`, `msg_id`, `frame_hex` | `GET /org/v1/announcements` | new |
+| 7 | **Heat panel** | zone list with the level the signed frame carries + freshness countdown (15 min). **Read-only**: an override is the uplink/operator action (`POST /organizer`), not a desk route | `GET /org/v1/heat` | new |
+| 8 | **Session panel** | `username`, `role`, signer `key_id` + 8-hex fingerprint (`OrganizerKeyFingerprint`), log out. Identity comes from the login response — **there is no `/whoami`** | `POST` / `DELETE /org/v1/session` | new |
+| 9 | **Venue panel** | which venue/zone fixture this deployment serves | `GET /org/v1/venues` | new |
+| 10 | **POI status** | per-point `open`/`busy`/`closed`/`moved` | `PATCH /org/v1/pois/{id}` | new |
 
 The desk is a **web app served from the same origin** (`https://linkup.zuik.us.to/`, static files under
 `/opt/linkup-uplink/site`), so `/org/v1` is same-origin and CORS stays closed for the desk. The prototype's
-local-storage state is demo-only and is not part of v1 (§13).
+local-storage state is demo-only and is not part of v1 (§13). A call to any route outside §6 — `/login`,
+`/logout`, `/whoami`, `/heat/{zone}`, `/reports/{id}/resolve`, `/device/v1/heatmap` — is a defect, not a variant.
 
 ---
 
@@ -455,12 +582,14 @@ everyone, state `resolved`.
 relay carry the same bytes → phones verify with `org_keys.json`, alert shows as a banner, stage update feeds the
 stage widget (newest `created_at` per `stage` wins, SPEC §5.4).
 
-**Heat.** Phone with "Share crowd data" ON posts signed uplinks (`/crowd`) and fetches `/device/v1/heatmap`;
-zone levels come from the signed frame; a fresh desk override wins in the next snapshot.
+**Heat.** Phone with "Share crowd data" ON posts signed uplinks (`POST /crowd`) and fetches the signed snapshot
+from the **uplink** host (`GET /heatmap`, UPLINK-API §5 — there is no device heat route, §5.4); zone levels come
+from the signed frame; a fresh organizer override wins in the next snapshot.
 
 **Degraded modes.** No network → everything above still works over BLE except desk visibility; server down →
-`503 report_sync_unavailable`, clients keep queueing (backoff 30 s → 900 s, ≤ 50 items, exp. backoff
-`min(900, 30·2^(n−1))`), BLE unaffected; no organizer key → phone can read, cannot resolve/publish.
+the client sees `500`/transport errors (there is no `503` state in the closed error set, §4), keeps queueing
+(backoff 30 s → 900 s, ≤ 50 items, exp. backoff `min(900, 30·2^(n−1))`), BLE unaffected; no organizer key → the
+phone can read, cannot resolve/publish.
 
 ---
 
@@ -470,10 +599,12 @@ zone levels come from the signed frame; a fresh desk override wins in the next s
    category, the reporter's own GPS fix, time and the anonymous key (LOW-6 §5).
 2. **[FROZEN]** The anonymous reporting key is separate from `user_id`, the LOW-2 identity key `ik` and the
    location key `pk`; never displayed, never linked to a name (LOW-6 §5).
-3. **[V0]** Device auth is an install token; no accounts, no e-mail, no password, no contacts, no address book.
+3. **[RULED]** Device auth is the install's Ed25519 pubkey as a bearer token, proven once by an enroll
+   signature; no accounts, no e-mail, no password, no contacts, no address book.
 4. **[FROZEN]** The desk never receives anything a phone would not broadcast to all phones: reports, votes,
    resolutions, announcements and the signed heatmap.
-5. Desk annotations are organizer-only, bounded and purged with the report (§8.4); they never leave `/org/v1`.
+5. There is **no annotation route** in v1.1 (§8.4): when one is added it stays organizer-only, bounded and
+   purged with the report, and it never reaches a phone or a signed frame.
 6. No third-party analytics, no tracking pixels, no fingerprinting on desk or device routes.
 7. **[FROZEN]** The uplink privacy rules still hold for the shared host: no IP+mailbox logs, zero PII on
    `/crowd`, blind mailbox (UPLINK-API §10).
@@ -488,8 +619,8 @@ zone levels come from the signed frame; a fresh desk override wins in the next s
 | `ca41bd00` **ORG-SPEC** | teodor-extra4 | this document | `docs/ops/ORGANIZER-PLATFORM.md`, `organizer-web/README.md`, `docs/ops/DEPLOY.md` | four agents can code without asking for the contract |
 | `d2fa3447` **ORG-BACKEND** | (backend owner) | `/org/v1` + `/device/v1` service | `server/org/**` (new), reuse `server/heatmap/server.mjs` patterns, `core/reports/report.mjs` for validation | frame verification reuses core (no second parser); RESOLVE + announcement signing byte-identical to §6/§7; caps from §9 |
 | `4bbac11d` **ORG-REPORTS-SYNC** | teodor-extra1 | LOW-6 §6 abstract interface → real provider | `server/org/**` (sync routes), `core/reports/**` untouched, client adapters behind existing flags | `POST /device/v1/frames` + `GET /device/v1/reports/active` match §5.1/§5.2 verbatim; idempotent by `msg_id`; restart-safe by re-post |
-| `f27a7b4e` **ORG-WEB** | (web owner) | desk UI on `/org/v1` | `organizer-web/**` (replace `mock-service.js`, `createMockGateway()`) | screens §10 items 1–8 usable; composer enforces 200 B / stage schema; no direct BLE/gateway from the browser |
-| `f0ff4363` **ORG-IOS** | (iOS owner) | device sync + organizer view | `ios/LinkUp/**` (sync client, announcements, report list), tests | posts/fetches §5.1/§5.2 with the same frame codec as BLE; no new key; sync stays off unless configured |
+| `f27a7b4e` **ORG-WEB** | (web owner) | desk UI on the nine frozen `/org/v1` routes | `organizer-web/**` (replace `mock-service.js`, `createMockGateway()`) | screens §10 items 1–10 usable; **only** §6 routes are called; **numeric** categories `0..9` and **no severity** (§8.2); composer sends `{kind, text, audience, priority}`, alert ≤200 B / stage JSON ≤392 B; identity from the login response (**no `/whoami`**); no direct BLE/gateway from the browser |
+| `f0ff4363` **ORG-IOS** | (iOS owner) | device sync + organizer view | `ios/LinkUp/**` (sync client, announcements, report list), tests | enrolls (§5.0, 55-byte preimage) then posts/fetches §5.1–§5.3 with the same frame codec as BLE; bearer = install pubkey hex; no new key; sync stays off unless configured |
 | `4971d189` **ORG-ANDROID** | (Android owner) | same on Android | `android/app/src/main/java/org/linkup/app/**` (+ `protocol/`) | same acceptance; **drop** `note`/`photo_b64`/`severity`/coarse-position (§5.5) |
 
 Rules for the coders: **no wire changes** (any need for one is a `SPEC_CHANGE` on LOW-6/SPEC/HEAT, not a platform
@@ -509,7 +640,8 @@ frame codec so a desk artifact and a BLE artifact are the same bytes.
 7. **No map-tile proxy or satellite layer** — the desk renders the bundled vector fixture only.
 8. **No analytics, dashboards-over-time, heat history, CSV/PDF export, or after-action reports.**
 9. **No multi-venue administration** in one deployment (one venue per install; §15.3).
-10. **No role hierarchy beyond read-only vs can-sign** (§15.2); no per-zone operator assignment.
+10. **No role hierarchy beyond `organizer` and `lead`** (§3); no desk role below organizer, no per-zone operator
+    assignment.
 11. **No editing or deleting a published announcement** — publish a new one; frames are immutable and signed.
 12. **No deleting reports** — only resolve (signed) or let them expire (TTL / `no > yes + 1`).
 13. **No device attestation** in v1 (App Attest / Play Integrity is an open human-lead decision).
@@ -522,22 +654,26 @@ frame codec so a desk artifact and a BLE artifact are the same bytes.
 
 ## 15. Open questions
 
-Blocking = an agent cannot finish without an answer; the pinned default applies until then.
+Blocking = an agent cannot finish without an answer; the pinned default applies until then. **Rows marked
+RESOLVED are no longer questions** — the lead's ruling decided them, and the body of this document already
+implements the answer.
 
-| # | Question | Default pinned for v1 | Blocking? |
+| # | Question | Answer / pinned value | Status |
 |---:|---|---|---|
-| 15.1 | `CONTRACT v0` text itself (never reached the ORG-SPEC dispatch) | reconstruct from LOW-6/SPEC/uplink + client WIP (§0) | no — defaults are stated |
-| 15.2 | Desk auth mechanism, roles, CORS allow-list, login rate limit, session lifetime | single shared desk secret → HttpOnly session cookie, 10 attempts/15 min/IP, 12 h idle / 7 d absolute, same-origin only, read-only vs can-sign | **yes** (ORG-BACKEND starts here) |
-| 15.3 | `Venue` fields | one venue per deployment: `{venue_id, name, bbox, zone_count, timezone}` | no |
-| 15.4 | Storage model (v0 says "storage") | RAM for frames/state, one JSON file for announcements + annotations, no DB | no |
-| 15.5 | `announcements` device/desk response shape, default `ttl_sec`, retention | §5.3 shape, `ttl 1800`, 200 records / `created_at+ttl+300` | no |
-| 15.6 | Desk annotation shape/retention (organizer-only field) | ≤280 chars, RAM + file, purged with the report | no |
-| 15.7 | Category count 10 (LOW-6) vs 12 (dispatch) | **10, codes 0..9** (§8.2) | **yes** — raised (NEED msg 7305) |
-| 15.8 | Does the desk sign announcements server-side (organizer seed in env) or upload pre-signed frames? | server-side signing with `key_id` from env, so the browser never holds a key | **yes** (ORG-BACKEND) |
-| 15.9 | Device sync namespace: v0 `/device/v1/*` vs LOW-6 §6 `/v1/frames` | `/device/v1/frames` + `/device/v1/reports/active` (§5.1/§5.2) | no |
-| 15.10 | Does the desk need the heat proxy at all, or read `/heatmap` directly? | proxy `/org/v1/heat` for same-origin simplicity | no |
-| 15.11 | Attestation before public exposure | out of v1; keep the aggregator non-public until decided | no |
-| 15.12 | Announcement audience scoping (all zones vs zone subset) | all devices (BROADCAST_ID); zone scoping would be a wire change | no |
+| 15.1 | `CONTRACT v0` text itself (never reached the ORG-SPEC dispatch) | reconstructed from LOW-6/SPEC/uplink + client WIP (§0); the route list is no longer reconstructed — it is the lead's frozen list | RESOLVED |
+| 15.2 | Desk auth mechanism, roles, login rate limit, session lifetime | `POST /org/v1/session {secret}` → opaque bearer; `DELETE /org/v1/session`; users with scrypt hashes; roles `organizer`/`lead`; 10 attempts / 15 min / IP; 12 h idle, 7 d absolute; identity returned by login only (**no `/whoami`**) | RESOLVED (ruling) |
+| 15.3 | `Venue` fields | one venue per deployment: `{venue_id, name, bbox, zone_count, timezone}` | open (no blocker) |
+| 15.4 | Storage model | **SQLite WAL** at `/var/lib/linkup-org/org.db`; reports 7 d, audit 30 d; no PII column | RESOLVED (ruling) |
+| 15.5 | `announcements` shapes, default `ttl_sec`, retention | desk body §6.1, desk item §6.2, device shape §5.3; `ttl 1800` (max 21600); 200 records / oldest dropped | RESOLVED (ruling + pinned) |
+| 15.6 | Desk annotation endpoint | **removed** — the frozen list has no annotation route (§8.4) | RESOLVED (ruling) |
+| 15.7 | Category count 10 (LOW-6) vs 12 (dispatch) | **10, numeric codes `0..9`**, no severity, no free text, no photo; GPS fix at 1e-6 inside the bbox (§8.2) | RESOLVED (ruling + LOW-6) |
+| 15.8 | Server-side signing vs upload of pre-signed frames | server-side signing with `key_id` from env, so the browser never holds a key | open (default pinned) |
+| 15.9 | Device namespace and routes | `POST /device/v1/enroll`, `POST /device/v1/frames`, `GET /device/v1/reports/active?since=`, `GET /device/v1/announcements?since=` (§5) | RESOLVED (ruling) |
+| 15.10 | Does the desk need a heat proxy / a zone-override route? | desk **reads** `GET /org/v1/heat`; overrides stay on the uplink `POST /organizer`; no `/org/v1/heat/{zone}` | RESOLVED (ruling) |
+| 15.11 | Attestation before public exposure | out of v1; keep the aggregator non-public until the human lead decides (UPLINK-API §13.1) | open |
+| 15.12 | Announcement audience scoping | body accepts `audience {kind:"all"\|"zones", zone_ids[]}`; the signed frame stays a `BROADCAST_ID` broadcast, so `zones` only filters rendering | RESOLVED (ruling) |
+| 15.13 | The **path** of the enroll exchange (the ruling fixed its preimage, not its path) | pinned to `POST /device/v1/enroll`, the only path any implementation serves; if the lead prefers another path it is a one-line change in §5.0 + `server/org/server.mjs` | open (default pinned) |
+| 15.14 | `403 not_signer` and the `lead` role's extra powers | `lead` may manage desk users; both roles may resolve and publish | open (default pinned) |
 
 ---
 
@@ -556,8 +692,59 @@ Blocking = an agent cannot finish without an answer; the pinned default applies 
 - Tasks: `ca41bd00` (this spec), `d2fa3447`, `f27a7b4e`, `f0ff4363`, `4971d189`, `4bbac11d`, `20231198` /
   `02a258ce` / `1837bea6` / `b5f734cf` (LOW-6 lineage), `ac613561` (uplink contract).
 
+## Changes since `e806092`
+
+Short delta for review — v1.1 corrects the route surface to the lead's frozen list (bus #7468) and the values the
+ruling restated. Nothing outside this list changed.
+
+| What was wrong in `e806092` | Corrected to | Why |
+|---|---|---|
+| login as `POST /org/v1/login` (alias `POST /org/v1/logout`) | `POST /org/v1/session` and `DELETE /org/v1/session` | frozen list; the `/login`, `/logout` aliases are gone |
+| `POST /org/v1/session` body `{user, pass}` in the recovery notes | body `{secret}` only | frozen list |
+| `POST /org/v1/reports/{id}/resolve` with `{}` | `PATCH /org/v1/reports/{id}` with `{status}` returning `{status}` | frozen list |
+| `POST /org/v1/reports/{id}/annotation` | no annotation route at all | frozen list has none; §8.4 keeps the invariants in case it returns |
+| `POST /org/v1/announcements` body `{kind:"alert",text}` / `{kind:"stage",stage}` | body `{kind, text, audience, priority}`; `0x01` alert **and** `0x02` stage_update both valid; `title`/`body`/nested `stage` gone | frozen list (was not a bare `{kind,text}`) |
+| `POST /org/v1/heat/{zone_id}` with `{level}` | removed; desk reads `GET /org/v1/heat` → `{zones:[…]}`; overrides stay on the uplink `POST /organizer` | frozen list |
+| `GET /org/v1/whoami` | removed; session identity is returned by `POST /org/v1/session` and nowhere else | frozen list |
+| `GET /org/v1/heatmap` | `GET /org/v1/heat` | frozen list |
+| `GET /device/v1/heatmap` | removed; phones use the uplink `GET /heatmap` | frozen list |
+| error set mixed `503 report_sync_unavailable`, `409 duplicate_report` | closed set `400/401/403/404/405 (+Allow)/409/413/429/500`, `frame_hex_invalid` for a bad frame, duplicate frame = idempotent (never `409`) | frozen list |
+| device token described only as "bearer install token" | token **is** the per-install Ed25519 pubkey hex, `POST /device/v1/enroll` proves possession | frozen list |
+| no enroll preimage | `"linkup-device-enroll-v1" \|\| pubkey(32)` = 55 B, Ed25519 pure | frozen list |
+| storage "RAM + one JSON file, no DB" (§4, §15.4) | SQLite **WAL** at `/var/lib/linkup-org/org.db` | ruling stated the storage/auth/retention model; v1 had pinned RAM-only, so the text was corrected to the stated model and cross-checked against `server/org/db.mjs` |
+| no retention numbers for reports/audit | reports **7 d**, audit **30 d** | ruling |
+| roles "read-only vs can-sign" | `organizer` \| `lead`, scrypt password hashes | ruling |
+| categories described in prose only | **numeric `0..9`**, with an explicit note that `organizer-web/` invents 5 string categories + a `severity` field and must be fixed | ruling: the desk front-end is wrong, the doc must be unambiguous |
+| audience/priority left open | `audience {kind:"all"\|"zones", zone_ids[]}`, `priority 0..2` | ruling body + shipped desk/backend |
+
+**Deliberately not changed:** every LOW-6 semantic (thresholds 3/10/25, per-category TTLs, `no > yes + 1`,
+3 reports/600 s, 1 vote per report, first-vote-wins), the SPEC §5.3/§5.4 announcement frame layout and the
+SPEC §7.1 preimage, the RESOLVE frame (`ttl 21600`), the bbox, the do-not-log rule and the privacy invariants.
+Not one wire byte moved: the entire change is paths, request/response bodies, storage/retention values and
+wording.
+
+**Known implementation deltas the backend owner must close** (recorded here so nothing is silent; the contract
+above is the target, `server/org/` at `049339c` is not there yet):
+
+1. `POST /org/v1/enroll` does not exist; the enroll preimage is `linkup-org-enroll-v1 \|\| ts(u32) \|\| pubkey`
+   with a timestamp, and enroll mints an opaque 32-byte token with a 30-day TTL instead of using the pubkey hex as
+   the bearer.
+2. The route table still serves `/org/v1/login`, `/org/v1/logout`, `/org/v1/whoami`, `/org/v1/health`,
+   `/org/v1/users`, `/org/v1/heatmap`, `POST /org/v1/heat/{zone_id}` and `POST /org/v1/reports/{id}/resolve`.
+3. `POST /org/v1/announcements` rejects `priority` on the alert branch and still accepts the legacy
+   `title`/`body` pair; `stage_update` arrives as `type`/`stage`, not as `kind 0x02` + `text`.
+4. Errors: `503 report_sync_unavailable` and a `409 duplicate_report` remain in the code path.
+
 ## Changelog
 
+- **2026-12-13 — v1.1.** Route surface rewritten to the lead's frozen list (bus #7468, ruling: the frozen list wins
+  over `CONTRACT v0`): nine desk routes and four device routes, no `/login`, `/logout`, `/whoami`, `/heat/{zone}`,
+  `/reports/{id}/resolve`, `/reports/{id}/annotation`, `/device/v1/heatmap`; announcements `{kind, text, audience,
+  priority}` with `0x01` and `0x02` both valid; resolve via `PATCH … {status}`; heat via `{zones:[…]}`; closed error
+  set with `405`+`Allow` and `frame_hex_invalid`; enroll preimage `"linkup-device-enroll-v1"\|\|pubkey(32)` and the
+  pubkey hex as the device bearer; storage SQLite WAL at `/var/lib/linkup-org/org.db`; reports 7 d / audit 30 d;
+  roles `organizer`/`lead` with scrypt; numeric categories `0..9` with no severity/free text/photo and the 1e-6 bbox
+  contract stated explicitly. Delta table in [Changes since `e806092`](#changes-since-e806092).
 - **2026-12-13 — v1.** First version. Reports/votes/resolve adopted from LOW-6 (10 categories 0..9, thresholds
   3/10/25, per-category TTL, `no > yes + 1` expiry, 3 reports/600 s, 1 vote/report); the 5-category enum from
   CONTRACT v0 and the `note`/`photo`/`severity`/coarse-position DTO marked SUPERSEDED; announcements frozen to
