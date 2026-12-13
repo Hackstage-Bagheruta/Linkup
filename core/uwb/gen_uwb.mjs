@@ -47,6 +47,10 @@ function negotiationVectors() {
     { id: 'background', local: cap(), remote: cap(), context: { authenticatedOob: true, appForeground: false }, expected: { useUwb: false, mode: 'none', reason: 'foreground_only', measurements: { distance: false, direction: false } } },
     { id: 'radar-closed', local: cap(), remote: cap(), context: { authenticatedOob: true, radarOpen: false }, expected: { useUwb: false, mode: 'none', reason: 'foreground_only', measurements: { distance: false, direction: false } } },
     { id: 'no-consent', local: cap(), remote: cap(), context: { authenticatedOob: true, consent: false }, expected: { useUwb: false, mode: 'none', reason: 'consent', measurements: { distance: false, direction: false } } },
+    // Exactly on the Jetpack floor. The literal 31 is deliberate: it must NOT be written as
+    // UWB.minAndroidApi, or a moved floor would move the input together with the rule and this case
+    // could never disagree with it (see the PROBES entry in tools/vector_dependency.test.mjs).
+    { id: 'android-at-floor', local: cap({ apiLevel: 31 }), remote: cap(), context: { authenticatedOob: true }, expected: { useUwb: true, mode: 'android-jetpack', reason: 'ok', measurements: { distance: true, direction: true } } },
     { id: 'android-too-old', local: cap({ apiLevel: 30 }), remote: cap(), context: { authenticatedOob: true }, expected: { useUwb: false, mode: 'none', reason: 'unsupported', measurements: { distance: false, direction: false } } },
     { id: 'accessory-too-old', local: accessory({ apiLevel: 35 }), remote: accessory(), context: { authenticatedOob: true }, expected: { useUwb: false, mode: 'none', reason: 'unsupported', measurements: { distance: false, direction: false } } },
     { id: 'distance-only', local: cap({ direction: false }), remote: cap(), context: { authenticatedOob: true }, expected: { useUwb: true, mode: 'android-jetpack', reason: 'ok', measurements: { distance: true, direction: false } } },

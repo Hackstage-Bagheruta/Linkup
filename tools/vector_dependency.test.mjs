@@ -75,8 +75,10 @@ function snapshot() {
  */
 const PROBES = {
   'core/uwb/gen_uwb.mjs': [
-    // The contract's floor is this generator's premise: raise minAndroidApi from 31 to 32 and every case that
-    // sits exactly on the Jetpack boundary flips its negotiate() verdict, so the committed vectors must move.
+    // The contract's floor is this generator's premise: raise minAndroidApi from 31 to 32 and the
+    // 'android-at-floor' case (apiLevel 31, hardcoded on purpose) flips its negotiate() verdict to
+    // unsupported, so the committed vectors must move. Without that case the mutation only changed the
+    // echoed constants.min_android_api and the probe was a false green (alex-claude, #9240).
     { file: 'core/uwb/uwb.mjs', from: 'minAndroidApi: 31,', to: 'minAndroidApi: 32,' },
   ],
   'core/heatmap/gen_heatmap.mjs': [

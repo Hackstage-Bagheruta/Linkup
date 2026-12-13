@@ -492,6 +492,48 @@
       }
     },
     {
+      "id": "android-at-floor",
+      "local": {
+        "mode": "android-jetpack",
+        "apiLevel": 31,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "remote": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "context": {
+        "authenticatedOob": true
+      },
+      "expected": {
+        "useUwb": true,
+        "mode": "android-jetpack",
+        "reason": "ok",
+        "measurements": {
+          "distance": true,
+          "direction": true
+        }
+      },
+      "actual": {
+        "useUwb": true,
+        "mode": "android-jetpack",
+        "reason": "ok",
+        "measurements": {
+          "distance": true,
+          "direction": true
+        }
+      }
+    },
+    {
       "id": "android-too-old",
       "local": {
         "mode": "android-jetpack",
