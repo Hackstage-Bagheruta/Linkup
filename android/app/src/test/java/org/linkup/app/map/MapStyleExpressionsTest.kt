@@ -1,8 +1,8 @@
 package org.linkup.app.map
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 
@@ -119,7 +119,10 @@ class MapStyleExpressionsTest {
     @Test
     fun allowOverlapIsOnlyEverALiteralInFestivalMapView() {
         val source = locateFestivalMapView()
-        assumeTrue("FestivalMapView.kt not reachable from the test working dir; skipping source guard", source != null)
+        assertNotNull(
+            "FestivalMapView.kt not reachable from the test working dir; source guard must fail instead of skipping (BUGHUNT-5 T3)",
+            source,
+        )
         val text = source!!.readText()
 
         for (property in listOf("iconAllowOverlap", "iconIgnorePlacement")) {
