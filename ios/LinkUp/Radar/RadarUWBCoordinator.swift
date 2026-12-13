@@ -22,8 +22,12 @@ public enum RadarUWBPolicy {
     /// the debug carrier needs its own switch, and a Release build has neither.
     public static let rangeExchangeDefaultsKey = "linkup.uwbRangeTokenExchange.v1"
 
+    /// Field-test default, not a product decision: a DEBUG build with the key unset exchanges tokens so the phones
+    /// on the field sheet run the build the repo describes. Release has no exchange at all (this whole block is DEBUG).
+    public static let rangeExchangeUnsetDefault = true
+
     public static func isRangeExchangeEnabled(in defaults: UserDefaults = .standard) -> Bool {
-        defaults.bool(forKey: rangeExchangeDefaultsKey)
+        (defaults.object(forKey: rangeExchangeDefaultsKey) as? Bool) ?? rangeExchangeUnsetDefault
     }
     #endif
 }

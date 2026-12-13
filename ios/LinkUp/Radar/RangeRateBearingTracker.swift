@@ -25,8 +25,17 @@ import Foundation
 public enum RangeRateBearingPolicy {
     public static let enabledDefaultsKey = "linkup.uwbRangeRateBearing.v1"
 
+    /// Release ships OFF when the key is unset.
+    public static let releaseUnsetDefault = false
+    #if DEBUG
+    /// Field-test default, not a product decision: DEBUG builds run the range-rate arrow unless the key says NO.
+    public static let unsetDefault = true
+    #else
+    public static let unsetDefault = releaseUnsetDefault
+    #endif
+
     public static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
-        defaults.bool(forKey: enabledDefaultsKey)
+        (defaults.object(forKey: enabledDefaultsKey) as? Bool) ?? unsetDefault
     }
 }
 
