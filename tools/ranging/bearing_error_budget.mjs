@@ -23,6 +23,7 @@
  * Reproduce one row:
  *   node tools/ranging/bearing_error_budget.mjs --row heading_offset
  *   node tools/ranging/bearing_error_budget.mjs --row pitch_projection
+ *   node tools/ranging/bearing_error_budget.mjs --row pitch_measured   # the same geometry with the pitch measured
  *   node tools/ranging/bearing_error_budget.mjs --row yaw_drift
  *   node tools/ranging/bearing_error_budget.mjs --row antenna_offset
  *   node tools/ranging/bearing_error_budget.mjs --row range_rate
@@ -217,6 +218,56 @@ export function rowPitchProjection({ truePitchesDeg = [0, 20, 70], azimuthsDeg =
 }
 
 // ---------------------------------------------------------------------------------------------------
+// Row 2b — the SAME projection with the pitch MEASURED (UWB-MEASURED-PITCH, 31bc4253)
+// ---------------------------------------------------------------------------------------------------
+/**
+ * The fix for row 2, priced the same way so the two rows are comparable: the assumed pitch is replaced by a
+ * measured one (CoreMotion gravity, `p = atan2(-g.y, -g.z)`), so the error that remains is no longer "45 deg
+ * vs the truth" but "the residual by which the measurement is still wrong".
+ *
+ * What the residual is: several degrees from a 25 Hz gravity vector that a hand is also shaking, plus the
+ * smoothing lag (`OwnVelocitySource.gravitySmoothing = 0.85`, ~0.25 s at 25 Hz) while the user tilts. It is
+ * NOT measured on a device here, which is exactly why it is swept over 1/2/5 deg: the fix's benefit depends
+ * on being under about 5 deg, and above that it degrades toward the row above rather than breaking anything.
+ *
+ * Same geometry grid as `rowPitchProjection` (all tilts x off-axis angles, elevation from a 1.2 m height
+ * difference), and the reported number is the worst |azimuth error| in degrees of BEARING, so a value here
+ * can be read directly against a row above it.
+ */
+export function rowPitchMeasured({ residualDeg = [1, 2, 5], residualSigmaDeg = [2, 10], truePitchesDeg = [0, 20, 45, 70], azimuthsDeg = [0, 20, 45, 90], distancesM = [1, 2, 5], heightDiffM = 1.2 } = {}) {
+  const at = (residual, distanceM) => {
+    const elevationDeg = Math.atan(heightDiffM / distanceM) * DEG;
+    let worst = 0;
+    for (const p of truePitchesDeg) for (const a of azimuthsDeg) {
+      const d = deviceDirection(a, elevationDeg, p);
+      // Worst of the two ends of the residual band: the measured pitch is this far off the truth, either way.
+      for (const signed of [-residual, residual]) {
+        const recovered = relativeAzimuthDeg(d, p + signed);
+        if (recovered == null) continue;
+        worst = Math.max(worst, Math.abs(wrap180(recovered - a)));
+      }
+    }
+    return worst;
+  };
+  const grid = residualDeg.map((r) => ({
+    residualDeg: r,
+    perDistanceDeg: distancesM.map((d) => at(r, d)),
+  }));
+  const ship = grid.find((g) => g.residualDeg === 2) ?? grid[grid.length - 1];
+  return {
+    row: 'pitch_measured',
+    note: `pitch measured from gravity, residual ${residualDeg.join('/')} deg, vs the ${DEFAULT_PITCH_DEG} deg constant on the same geometry grid (elevation from a ${heightDiffM} m height difference)`,
+    residualDeg,
+    residualSigmaDeg,
+    perDistanceDeg: ship.perDistanceDeg,
+    grid,
+    // The band the p95/p99 wedge claim would use: what the app can honestly say its pitch error is.
+    pitchSigmaDeg: { assumed: residualSigmaDeg[1], measured: residualSigmaDeg[0] },
+    explainsSometimesOff: false,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------
 // Row 3 — yaw drift with a magnetometer indoors
 // ---------------------------------------------------------------------------------------------------
 /**
@@ -404,6 +455,7 @@ export function rows() {
   return {
     heading_offset: rowHeadingOffset(),
     pitch_projection: rowPitchProjection(),
+    pitch_measured: rowPitchMeasured(),
     yaw_drift: rowYawDrift(),
     antenna_offset: rowAntennaOffset(),
     range_rate: rowRangeRate(),
@@ -449,6 +501,7 @@ function main() {
   const say = (v) => (Number.isFinite(v) ? `${v.toFixed(1)}°` : '—');
   console.log(`| constant heading offset (magnetic vs true north, portrait/landscape) | ${say(all.heading_offset.perDistanceDeg[0])} | ${say(all.heading_offset.perDistanceDeg[1])} | ${say(all.heading_offset.perDistanceDeg[2])} | **zero — cancels in code** | **no** |`);
   console.log(`| azimuth pitch assumption (${DEFAULT_PITCH_DEG}° fixed vs real hold) | ${say(all.pitch_projection.perDistanceDeg[0])}${all.pitch_projection.signFlipAtDistanceM[0] ? ' *' : ''} | ${say(all.pitch_projection.perDistanceDeg[1])} | ${say(all.pitch_projection.perDistanceDeg[2])} | arrow swings as you tilt; *1 m is a projection SIGN FLIP (arrow behind you) | **yes** |`);
+  console.log(`| azimuth pitch MEASURED (2° residual, UWB-MEASURED-PITCH 31bc4253) | ${say(all.pitch_measured.perDistanceDeg[0])} | ${say(all.pitch_measured.perDistanceDeg[1])} | ${say(all.pitch_measured.perDistanceDeg[2])} | the row above, removed instead of priced | **no longer — that is the fix** |`);
   const driftBad = all.yaw_drift.drift[all.yaw_drift.drift.length - 1];
   console.log(`| yaw drift, mag-only indoors (${driftBad.diffusionDeg2PerS}°/√s) | ${say(driftBad.holdErrorDeg)} | ${say(driftBad.holdErrorDeg)} | ${say(driftBad.holdErrorDeg)} | live 0; ≤5 s hold only | partly — hold window only |`);
   console.log(`| antenna/housing offset 10 cm | ${say(all.antenna_offset.perDistanceDeg[0])} | ${say(all.antenna_offset.perDistanceDeg[1])} | ${say(all.antenna_offset.perDistanceDeg[2])} | atan(b/d), biggest close in | no — too small |`);
@@ -462,6 +515,7 @@ function main() {
   console.log(`  yaw_drift: ${all.yaw_drift.drift.map((d) => `D=${d.diffusionDeg2PerS}: σ30 ${f1(d.sigma30sDeg)}° σ60 ${f1(d.sigma60sDeg)}° live ${f2(d.livePathErrorDeg)}° hold ${f2(d.holdErrorDeg)}°`).join(' | ')}`);
   console.log(`  pitch_projection: ${all.pitch_projection.grid.map((g) => `${g.truePitchDeg}° real → ${g.errors.map((e) => `${e.azimuthDeg}° off-axis: ${f1(e[2])}°`).join(', ')}`).join(' | ')}`);
   console.log(`    median over the tilt x off-axis grid: ${all.pitch_projection.perDistanceMedianDeg.map((v, k) => `${[1, 2, 5][k]} m: ${f1(v)}°`).join(', ')}; sign flip (arrow behind you) at ${all.pitch_projection.signFlipAtDistanceM.map((f, k) => `${[1, 2, 5][k]} m: ${f ? 'yes' : 'no'}`).join(', ')}`);
+  console.log(`  pitch_measured: worst bearing error vs pitch residual ${all.pitch_measured.grid.map((g) => `${g.residualDeg}° → ${g.perDistanceDeg.map((v, k) => `${[1, 2, 5][k]} m: ${f2(v)}°`).join(', ')}`).join(' | ')}`);
   console.log(`  antenna_offset: b=10 cm → ${all.antenna_offset.geometry[2].perDistanceDeg.map((v, k) => `${[1, 2, 5][k]} m: ${f1(v)}°`).join(', ')}`);
   console.log(`  range_rate: σ_ρ̇ ${f2(all.range_rate.sigmaRhoDotValue)} m/s → closed form ${f1(all.range_rate.closedLoopDeg)}°, MC median ${f1(all.range_rate.mc.medianDeg)}° p90 ${f1(all.range_rate.mc.p90Deg)}° (${all.range_rate.mc.resolved}/${all.range_rate.mc.trials} resolved)`);
   console.log(`    degenerate: ${all.range_rate.degenerate.map((d) => `|Δv| ${d.dvRmsMps} → ${f1(d.sigmaDeg)}°`).join(', ')}`);

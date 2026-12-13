@@ -18,6 +18,7 @@ import {
   relativeAzimuthDeg,
   rowAntennaOffset,
   rowHeadingOffset,
+  rowPitchMeasured,
   rowPitchProjection,
   rowRangeRate,
   rowRangeStep,
@@ -147,6 +148,41 @@ test('deterministic: the same seeds give the same numbers', () => {
   const a = monteCarloRangeRate({ sigmaRangeM: 0.1, dvRmsMps: 2, pairs: 20, trials: 50 });
   const b = monteCarloRangeRate({ sigmaRangeM: 0.1, dvRmsMps: 2, pairs: 20, trials: 50 });
   assert.deepEqual(a, b);
+});
+
+test('measuring the pitch buys at least 10x at every distance (the fix, priced like the cause)', () => {
+  const assumed = rowPitchProjection();
+  const measured = rowPitchMeasured();
+  // Compare like with like: the assumed row's worst case is the same metric on the same grid.
+  for (const [k, d] of [1, 2, 5].entries()) {
+    const worstAssumed = [...assumed.grid.flatMap((g) => g.errors.map((e) => e[d]))]
+      .filter(Number.isFinite)
+      .reduce((a, b) => Math.max(a, b), 0);
+    assert.ok(
+      worstAssumed > 10 * measured.perDistanceDeg[k],
+      `${d} m: assumed ${worstAssumed.toFixed(1)}° must be >10x the measured 2° residual ${measured.perDistanceDeg[k].toFixed(2)}°`,
+    );
+  }
+});
+
+test('the measured-pitch error is linear in the residual and shrinks with distance', () => {
+  const row = rowPitchMeasured();
+  // byDistance[distanceIndex][residualIndex]: rows are the residual sweep, columns the distance sweep.
+  const byDistance = [0, 1, 2].map((k) => row.grid.map((g) => g.perDistanceDeg[k]));
+  // Monotone in the residual at every distance...
+  for (const series of byDistance) {
+    assert.ok(series[0] < series[1] && series[1] < series[2], `residual ordering: ${series}`);
+  }
+  // ...linear to within the small-angle approximation (2° residual = 2x the 1° one, to 1%).
+  assert.ok(Math.abs(byDistance[0][1] / byDistance[0][0] - 2) < 0.01,
+            `1 m: 2° residual must be ~2x the 1° one, got ${byDistance[0][1] / byDistance[0][0]}`);
+  // ...and smaller far away, because the elevation falls with distance.
+  for (let r = 0; r < 3; r++) {
+    assert.ok(byDistance[0][r] > byDistance[1][r] && byDistance[1][r] > byDistance[2][r],
+              `distance ordering at residual index ${r}`);
+  }
+  // The shipping assumption (2° residual) keeps the arrow inside 3° of bearing at every distance.
+  for (const v of row.perDistanceDeg) assert.ok(v < 3, `2° residual must stay under 3° of bearing, got ${v}`);
 });
 
 test('DEFAULT_PITCH_DEG mirrors RadarUWBCoordinator.defaultPitchRadians', () => {

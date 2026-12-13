@@ -1796,6 +1796,16 @@ final class AppState: ObservableObject {
             guard let v = self?.ownVelocity else { return nil }
             return v.isStationary ? (east: 0, north: 0) : (east: v.eastMps, north: v.northMps)
         }
+        // UWB-MEASURED-PITCH (31bc4253): the Find azimuth projects the NI direction with a MEASURED pitch when one
+        // exists, instead of the 45° constant that cost 14.2° of bearing at 2 m and could flip the arrow below 1.5 m.
+        // Same `OwnVelocitySource` samples that already drive step detection — no second motion manager, no extra
+        // permission. nil (permission denied / no sample) degrades to the constant and says so in the Find path line.
+        uwbCoordinator.deviceGravityProvider = { [weak self] in self?.ownVelocitySource.latestGravity }
+        // And push it on its OWN cadence (0.5 s), because a compass heading only fires when the yaw changes: a user who
+        // tilts the phone without turning it would otherwise keep a stale pitch, which is the bug this removes.
+        ownVelocitySource.onGravity = { [weak self] gravity in
+            self?.uwbCoordinator.updateAttitude(.fromGravity(x: gravity?.x, y: gravity?.y, z: gravity?.z))
+        }
         // UWB-GUIDED-TURN: the latch's travel budget is measured on the same PDR total the guidance uses.
         uwbCoordinator.ownTravelProvider = { [weak self] in self?.ownVelocitySource.travelM ?? 0 }
         #if DEBUG
@@ -4479,6 +4489,7 @@ extension AppState {
             turnDeg: Int(findTurn.turnDeg.rounded()),
             travelM: ownVelocitySource.travelM,
             arrowHeld: debugLatchedArrowHeld,
+            pitch: uwbCoordinator?.pitchDebugValue ?? FindPathStatus.assumedPitch,
             refusal: debugRangeRateRefusal
         )
     }

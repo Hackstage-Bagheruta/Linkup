@@ -113,7 +113,7 @@ final class FindPathStatusTests: XCTestCase {
         XCTAssertEqual(FindPathStatus.line(inputs()),
                        "find_sessions 1 \u{00b7} find_uwb_used 1 \u{00b7} velocity_sample 42 \u{00b7} motion started "
                        + "\u{00b7} exchange req 3/ans 3/ok 2 \u{00b7} peer open friend \u{00b7} turn turning 45 deg "
-                       + "\u{00b7} travel 2.1 m \u{00b7} arrow none")
+                       + "\u{00b7} travel 2.1 m \u{00b7} pitch assumed 45 deg \u{00b7} arrow none")
         let line = FindPathStatus.line(inputs())
         XCTAssertFalse(line.lowercased().contains("user_id"))
         XCTAssertFalse(line.contains("@"))
