@@ -3623,7 +3623,18 @@
       "gt75",
       "le75"
     ],
-    "minIntervalSec": 30
+    "minIntervalSec": 30,
+    "triggerKeys": [
+      "halo_b",
+      "gps_dist_b",
+      "rssi_b",
+      "label",
+      "rssi_override",
+      "bearing"
+    ],
+    "bearingStepDeg": 10,
+    "headingSectorDeg": 30,
+    "rssiStepDb": 2
   },
   "log_buckets": {
     "meters": [
@@ -3747,7 +3758,12 @@
           "rssi_b": "gt55",
           "label": "close",
           "rssi_override": true,
-          "bearing": false
+          "bearing": false,
+          "own_acc_b": "le50",
+          "peer_acc_b": "le50",
+          "range_b": "r250",
+          "plotted_r_b": "unplaced",
+          "bearing_b": "none"
         }
       },
       {
@@ -3758,7 +3774,12 @@
           "rssi_b": "gt55",
           "label": "close",
           "rssi_override": true,
-          "bearing": false
+          "bearing": false,
+          "own_acc_b": "le50",
+          "peer_acc_b": "le50",
+          "range_b": "r250",
+          "plotted_r_b": "unplaced",
+          "bearing_b": "none"
         }
       },
       {
@@ -3769,7 +3790,12 @@
           "rssi_b": "gt75",
           "label": "close",
           "rssi_override": true,
-          "bearing": false
+          "bearing": false,
+          "own_acc_b": "le50",
+          "peer_acc_b": "le50",
+          "range_b": "r250",
+          "plotted_r_b": "unplaced",
+          "bearing_b": "none"
         }
       },
       {
@@ -3780,7 +3806,12 @@
           "rssi_b": "none",
           "label": "exact",
           "rssi_override": false,
-          "bearing": false
+          "bearing": false,
+          "own_acc_b": "le50",
+          "peer_acc_b": "le50",
+          "range_b": "r250",
+          "plotted_r_b": "unplaced",
+          "bearing_b": "none"
         }
       },
       {
@@ -3791,7 +3822,12 @@
           "rssi_b": "gt55",
           "label": "close",
           "rssi_override": true,
-          "bearing": false
+          "bearing": false,
+          "own_acc_b": "le50",
+          "peer_acc_b": "le50",
+          "range_b": "r250",
+          "plotted_r_b": "unplaced",
+          "bearing_b": "none"
         }
       },
       {
@@ -3802,7 +3838,12 @@
           "rssi_b": "gt55",
           "label": "close",
           "rssi_override": true,
-          "bearing": false
+          "bearing": false,
+          "own_acc_b": "le5",
+          "peer_acc_b": "le5",
+          "range_b": "r25",
+          "plotted_r_b": "unplaced",
+          "bearing_b": "none"
         }
       },
       {
@@ -3813,7 +3854,12 @@
           "rssi_b": "le75",
           "label": "approx",
           "rssi_override": true,
-          "bearing": false
+          "bearing": false,
+          "own_acc_b": "le10",
+          "peer_acc_b": "le10",
+          "range_b": "r250",
+          "plotted_r_b": "unplaced",
+          "bearing_b": "none"
         }
       },
       {
@@ -3824,7 +3870,12 @@
           "rssi_b": "le75",
           "label": "approx",
           "rssi_override": true,
-          "bearing": false
+          "bearing": false,
+          "own_acc_b": "le10",
+          "peer_acc_b": "le10",
+          "range_b": "r250",
+          "plotted_r_b": "unplaced",
+          "bearing_b": "none"
         }
       },
       {
@@ -3835,7 +3886,12 @@
           "rssi_b": "le75",
           "label": "exact",
           "rssi_override": false,
-          "bearing": true
+          "bearing": true,
+          "own_acc_b": "le5",
+          "peer_acc_b": "le5",
+          "range_b": "r25",
+          "plotted_r_b": "f0.8",
+          "bearing_b": "b60"
         }
       },
       {
@@ -3846,7 +3902,12 @@
           "rssi_b": "le75",
           "label": "exact",
           "rssi_override": false,
-          "bearing": true
+          "bearing": true,
+          "own_acc_b": "le5",
+          "peer_acc_b": "le5",
+          "range_b": "r100",
+          "plotted_r_b": "f0.8",
+          "bearing_b": "b200"
         }
       },
       {
@@ -3857,7 +3918,12 @@
           "rssi_b": "gt75",
           "label": "approx",
           "rssi_override": true,
-          "bearing": false
+          "bearing": false,
+          "own_acc_b": "le50",
+          "peer_acc_b": "le50",
+          "range_b": "r250",
+          "plotted_r_b": "unplaced",
+          "bearing_b": "none"
         }
       },
       {
@@ -3868,7 +3934,12 @@
           "rssi_b": "gt75",
           "label": "close",
           "rssi_override": true,
-          "bearing": false
+          "bearing": false,
+          "own_acc_b": "le50",
+          "peer_acc_b": "le50",
+          "range_b": "r250",
+          "plotted_r_b": "unplaced",
+          "bearing_b": "none"
         }
       },
       {
@@ -3879,7 +3950,12 @@
           "rssi_b": "le75",
           "label": "approx",
           "rssi_override": true,
-          "bearing": false
+          "bearing": false,
+          "own_acc_b": "le10",
+          "peer_acc_b": "le10",
+          "range_b": "r250",
+          "plotted_r_b": "unplaced",
+          "bearing_b": "none"
         }
       },
       {
@@ -3890,7 +3966,12 @@
           "rssi_b": "gt55",
           "label": "exact",
           "rssi_override": false,
-          "bearing": true
+          "bearing": true,
+          "own_acc_b": "le10",
+          "peer_acc_b": "le10",
+          "range_b": "r250",
+          "plotted_r_b": "f0.6",
+          "bearing_b": "b40"
         }
       },
       {
@@ -3901,7 +3982,603 @@
           "rssi_b": "le75",
           "label": "exact",
           "rssi_override": false,
-          "bearing": true
+          "bearing": true,
+          "own_acc_b": "le5",
+          "peer_acc_b": "le5",
+          "range_b": "r50",
+          "plotted_r_b": "f0.8",
+          "bearing_b": "b30"
+        }
+      }
+    ]
+  },
+  "log_fields": {
+    "bearing": [
+      {
+        "deg": -4,
+        "bucket": "b0"
+      },
+      {
+        "deg": 0,
+        "bucket": "b0"
+      },
+      {
+        "deg": 4.9,
+        "bucket": "b0"
+      },
+      {
+        "deg": 5,
+        "bucket": "b10"
+      },
+      {
+        "deg": 124.9,
+        "bucket": "b120"
+      },
+      {
+        "deg": 355,
+        "bucket": "b0"
+      },
+      {
+        "deg": 359.9,
+        "bucket": "b0"
+      },
+      {
+        "deg": 720,
+        "bucket": "b0"
+      },
+      {
+        "deg": null,
+        "bucket": "none"
+      }
+    ],
+    "range": [
+      {
+        "m": 25,
+        "bucket": "r25"
+      },
+      {
+        "m": 50,
+        "bucket": "r50"
+      },
+      {
+        "m": 100,
+        "bucket": "r100"
+      },
+      {
+        "m": 250,
+        "bucket": "r250"
+      },
+      {
+        "m": 30,
+        "bucket": "none"
+      },
+      {
+        "m": 0,
+        "bucket": "none"
+      },
+      {
+        "m": null,
+        "bucket": "none"
+      }
+    ],
+    "plotted": [
+      {
+        "plot": {
+          "bearingKnown": true,
+          "distanceM": 12,
+          "rangeM": 25
+        },
+        "bucket": "f0.5"
+      },
+      {
+        "plot": {
+          "bearingKnown": true,
+          "distanceM": 50,
+          "rangeM": 50
+        },
+        "bucket": "f1.0"
+      },
+      {
+        "plot": {
+          "bearingKnown": true,
+          "distanceM": 0.4,
+          "rangeM": 25
+        },
+        "bucket": "f0.0"
+      },
+      {
+        "plot": {
+          "bearingKnown": false,
+          "distanceM": 12,
+          "rangeM": 25
+        },
+        "bucket": "unplaced"
+      },
+      {
+        "plot": {
+          "bearingKnown": true,
+          "distanceM": 12,
+          "rangeM": null
+        },
+        "bucket": "none"
+      }
+    ],
+    "turn_rssi": [
+      {
+        "dbm": -67.4,
+        "bucket": "m68"
+      },
+      {
+        "dbm": -68,
+        "bucket": "m68"
+      },
+      {
+        "dbm": -60.1,
+        "bucket": "m62"
+      },
+      {
+        "dbm": -90,
+        "bucket": "m90"
+      },
+      {
+        "dbm": 1,
+        "bucket": "p0"
+      },
+      {
+        "dbm": null,
+        "bucket": "none"
+      }
+    ],
+    "truth": {
+      "id": "bearing_shown_precise_outdoor",
+      "truthBearingDeg": 47,
+      "detail": {
+        "halo_b": "le10",
+        "gps_dist_b": "le50",
+        "rssi_b": "none",
+        "label": "exact",
+        "rssi_override": false,
+        "bearing": true,
+        "own_acc_b": "le5",
+        "peer_acc_b": "le5",
+        "range_b": "r50",
+        "plotted_r_b": "f0.8",
+        "bearing_b": "b30",
+        "truth_bearing_b": "b50"
+      }
+    },
+    "trigger": {
+      "base": "halo_b=le10|gps_dist_b=le50|rssi_b=none|label=exact|rssi_override=false|bearing=true",
+      "field_keys_changed_same_trigger": true,
+      "label_changed_new_trigger": true
+    },
+    "turn_capture": [
+      {
+        "id": "turn_estimate_with_truth",
+        "input": {
+          "samples": [
+            {
+              "headingDeg": 0,
+              "rssiRaw": -69,
+              "rssiFiltered": -71
+            },
+            {
+              "headingDeg": 10,
+              "rssiRaw": -67.78,
+              "rssiFiltered": -69.78
+            },
+            {
+              "headingDeg": 20,
+              "rssiRaw": -66.61,
+              "rssiFiltered": -68.61
+            },
+            {
+              "headingDeg": 30,
+              "rssiRaw": -65.5,
+              "rssiFiltered": -67.5
+            },
+            {
+              "headingDeg": 40,
+              "rssiRaw": -64.5,
+              "rssiFiltered": -66.5
+            },
+            {
+              "headingDeg": 50,
+              "rssiRaw": -63.64,
+              "rssiFiltered": -65.64
+            },
+            {
+              "headingDeg": 60,
+              "rssiRaw": -62.94,
+              "rssiFiltered": -64.94
+            },
+            {
+              "headingDeg": 70,
+              "rssiRaw": -62.42,
+              "rssiFiltered": -64.42
+            },
+            {
+              "headingDeg": 80,
+              "rssiRaw": -62.11,
+              "rssiFiltered": -64.11
+            },
+            {
+              "headingDeg": 90,
+              "rssiRaw": -62,
+              "rssiFiltered": -64
+            },
+            {
+              "headingDeg": 100,
+              "rssiRaw": -62.11,
+              "rssiFiltered": -64.11
+            },
+            {
+              "headingDeg": 110,
+              "rssiRaw": -62.42,
+              "rssiFiltered": -64.42
+            },
+            {
+              "headingDeg": 120,
+              "rssiRaw": -62.94,
+              "rssiFiltered": -64.94
+            },
+            {
+              "headingDeg": 130,
+              "rssiRaw": -63.64,
+              "rssiFiltered": -65.64
+            },
+            {
+              "headingDeg": 140,
+              "rssiRaw": -64.5,
+              "rssiFiltered": -66.5
+            },
+            {
+              "headingDeg": 150,
+              "rssiRaw": -65.5,
+              "rssiFiltered": -67.5
+            },
+            {
+              "headingDeg": 160,
+              "rssiRaw": -66.61,
+              "rssiFiltered": -68.61
+            },
+            {
+              "headingDeg": 170,
+              "rssiRaw": -67.78,
+              "rssiFiltered": -69.78
+            },
+            {
+              "headingDeg": 180,
+              "rssiRaw": -69,
+              "rssiFiltered": -71
+            },
+            {
+              "headingDeg": 190,
+              "rssiRaw": -70.22,
+              "rssiFiltered": -72.22
+            },
+            {
+              "headingDeg": 200,
+              "rssiRaw": -71.39,
+              "rssiFiltered": -73.39
+            },
+            {
+              "headingDeg": 210,
+              "rssiRaw": -72.5,
+              "rssiFiltered": -74.5
+            },
+            {
+              "headingDeg": 220,
+              "rssiRaw": -73.5,
+              "rssiFiltered": -75.5
+            },
+            {
+              "headingDeg": 230,
+              "rssiRaw": -74.36,
+              "rssiFiltered": -76.36
+            },
+            {
+              "headingDeg": 240,
+              "rssiRaw": -75.06,
+              "rssiFiltered": -77.06
+            },
+            {
+              "headingDeg": 250,
+              "rssiRaw": -75.58,
+              "rssiFiltered": -77.58
+            },
+            {
+              "headingDeg": 260,
+              "rssiRaw": -75.89,
+              "rssiFiltered": -77.89
+            },
+            {
+              "headingDeg": 270,
+              "rssiRaw": -76,
+              "rssiFiltered": -78
+            },
+            {
+              "headingDeg": 280,
+              "rssiRaw": -75.89,
+              "rssiFiltered": -77.89
+            },
+            {
+              "headingDeg": 290,
+              "rssiRaw": -75.58,
+              "rssiFiltered": -77.58
+            },
+            {
+              "headingDeg": 300,
+              "rssiRaw": -75.06,
+              "rssiFiltered": -77.06
+            },
+            {
+              "headingDeg": 310,
+              "rssiRaw": -74.36,
+              "rssiFiltered": -76.36
+            },
+            {
+              "headingDeg": 320,
+              "rssiRaw": -73.5,
+              "rssiFiltered": -75.5
+            },
+            {
+              "headingDeg": 330,
+              "rssiRaw": -72.5,
+              "rssiFiltered": -74.5
+            },
+            {
+              "headingDeg": 340,
+              "rssiRaw": -71.39,
+              "rssiFiltered": -73.39
+            },
+            {
+              "headingDeg": 350,
+              "rssiRaw": -70.22,
+              "rssiFiltered": -72.22
+            }
+          ],
+          "estimate": {
+            "bearingDeg": 92.3,
+            "spreadDeg": 34.6
+          },
+          "truthBearingDeg": 90
+        },
+        "expected": {
+          "n": 36,
+          "sector_n": [
+            "3",
+            "3",
+            "3",
+            "3",
+            "3",
+            "3",
+            "3",
+            "3",
+            "3",
+            "3",
+            "3",
+            "3"
+          ],
+          "raw_b": [
+            "m68",
+            "m66",
+            "m64",
+            "m64",
+            "m64",
+            "m68",
+            "m72",
+            "m74",
+            "m76",
+            "m76",
+            "m76",
+            "m72"
+          ],
+          "filt_b": [
+            "m70",
+            "m68",
+            "m66",
+            "m66",
+            "m66",
+            "m70",
+            "m74",
+            "m76",
+            "m78",
+            "m78",
+            "m78",
+            "m74"
+          ],
+          "est_bearing_b": "b90",
+          "spread_b": "s30",
+          "truth_bearing_b": "b90"
+        }
+      },
+      {
+        "id": "turn_no_estimate_no_truth",
+        "input": {
+          "samples": [
+            {
+              "headingDeg": 0,
+              "rssiRaw": -69,
+              "rssiFiltered": -71
+            },
+            {
+              "headingDeg": 10,
+              "rssiRaw": -67.78,
+              "rssiFiltered": -69.78
+            },
+            {
+              "headingDeg": 20,
+              "rssiRaw": -66.61,
+              "rssiFiltered": -68.61
+            },
+            {
+              "headingDeg": 30,
+              "rssiRaw": -65.5,
+              "rssiFiltered": -67.5
+            },
+            {
+              "headingDeg": 40,
+              "rssiRaw": -64.5,
+              "rssiFiltered": -66.5
+            },
+            {
+              "headingDeg": 50,
+              "rssiRaw": -63.64,
+              "rssiFiltered": -65.64
+            },
+            {
+              "headingDeg": 60,
+              "rssiRaw": -62.94,
+              "rssiFiltered": -64.94
+            },
+            {
+              "headingDeg": 70,
+              "rssiRaw": -62.42,
+              "rssiFiltered": -64.42
+            },
+            {
+              "headingDeg": 80,
+              "rssiRaw": -62.11,
+              "rssiFiltered": -64.11
+            },
+            {
+              "headingDeg": 90,
+              "rssiRaw": -62,
+              "rssiFiltered": -64
+            },
+            {
+              "headingDeg": 100,
+              "rssiRaw": -62.11,
+              "rssiFiltered": -64.11
+            },
+            {
+              "headingDeg": 110,
+              "rssiRaw": -62.42,
+              "rssiFiltered": -64.42
+            }
+          ],
+          "estimate": null,
+          "truthBearingDeg": null
+        },
+        "expected": {
+          "n": 12,
+          "sector_n": [
+            "3",
+            "3",
+            "3",
+            "3",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ],
+          "raw_b": [
+            "m68",
+            "m66",
+            "m64",
+            "m64",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none"
+          ],
+          "filt_b": [
+            "m70",
+            "m68",
+            "m66",
+            "m66",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none"
+          ],
+          "est_bearing_b": "none",
+          "spread_b": "none"
+        }
+      },
+      {
+        "id": "turn_garbage_samples_skipped",
+        "input": {
+          "samples": [
+            {
+              "headingDeg": 370,
+              "rssiRaw": -70
+            },
+            {
+              "headingDeg": null,
+              "rssiRaw": -60
+            },
+            {
+              "headingDeg": 15,
+              "rssiRaw": null
+            },
+            {
+              "headingDeg": -15,
+              "rssiRaw": -71.9,
+              "rssiFiltered": null
+            }
+          ],
+          "estimate": null
+        },
+        "expected": {
+          "n": 2,
+          "sector_n": [
+            "1",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "1"
+          ],
+          "raw_b": [
+            "m70",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "m72"
+          ],
+          "filt_b": [
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none"
+          ],
+          "est_bearing_b": "none",
+          "spread_b": "none"
         }
       }
     ]

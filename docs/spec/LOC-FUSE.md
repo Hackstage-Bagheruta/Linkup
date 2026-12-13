@@ -163,6 +163,8 @@ once per friend per 30 s, or at once when the detail changes:
 | `rssi_b` | fresh (≤ 10 s) Kalman RSSI: `gt55` (> −55), `gt65` (−65 < x ≤ −55), `gt75` (−75 < x ≤ −65), `le75`, `none` |
 | `label` | `exact` / `approx` / `close` |
 | `rssi_override` | bool |
+| `bearing` | bool (§9 F2) |
+| `own_acc_b`, `peer_acc_b`, `range_b`, `plotted_r_b`, `bearing_b`, `truth_bearing_b` | §10 (LOG-RADAR-FIELDS) |
 
 Vectors: `radar6_vectors.json` `plot` ids `indoor_*`, `near_gps_strong_rssi_keeps_gps`,
 `weak_rssi_far_gps_keeps_gps`, `both_acc_bigger_than_distance_close_by`, `stale_fix_far`; `log_constants`
@@ -203,3 +205,38 @@ scale. iPhone ↔ iPhone CAL-2 uses the iOS tx power.
 advert (CAL-2's Kalman lag biased the bearing by ~60° in the turn direction); see `LOC-RSSI-EST.md`.
 
 `radar_plot` (§8) gains `bearing` (bool).
+
+## 10. LOG-RADAR-FIELDS: field checks from the log (task `7364ffd4`)
+
+`tools/radar/field_check.py` could grade only two of the six radar field checks; FC-2..FC-5 needed
+screenshots. These keys close those gaps. Additive only (LOG-v1 addendum rules: gate 2 ignores unknown
+`ev` and extra `detail` keys), buckets and angles only, never coordinates or peer addresses.
+
+**`radar_plot` detail, new keys** (`radarPlotLogDetail(plot, rssiDbm, {truthBearingDeg})`):
+
+| Key | Values | Check |
+|---|---|---|
+| `own_acc_b`, `peer_acc_b` | smoothed own / peer accuracy, metre buckets as `halo_b` | FC-5 (GPS acc ≤ 10 m = `le2`/`le5`/`le10`) |
+| `range_b` | auto-zoom range `r25` `r50` `r100` `r250`, else `none` | FC-3 |
+| `plotted_r_b` | drawn radius / plot radius to 0.1: `f0.0` … `f1.0` (clamped = `f1.0`); `unplaced` when `bearing` is false (centre "direction unknown" marker); `none` without a range | FC-3 |
+| `bearing_b` | drawn GPS bearing, nearest 10°: `b0` … `b350`; `none` when `bearing` is false | FC-5 |
+| `truth_bearing_b` | true bearing from the field protocol sheet, same buckets. **Absent = unknown** (never 0°); only written when the tester entered it | FC-5 |
+
+Throttle: the 30 s per-friend rule (§8) re-logs early only when a **trigger key** changes
+(`RADAR_PLOT_LOG.triggerKeys` = `halo_b gps_dist_b rssi_b label rssi_override bearing`,
+`radarPlotLogTrigger`); the keys above ride along and never force a record by themselves.
+
+**New event `turn_capture`** (one per finished Turn 360°, `peer` = truncated id;
+`turnCaptureLogDetail({samples, estimate, truthBearingDeg})`), FC-4:
+
+| Key | Values |
+|---|---|
+| `n` | int, valid samples (heading and raw RSSI finite) |
+| `sector_n` | 12 strings, samples per 30° heading sector `[30i, 30i+30)` |
+| `raw_b`, `filt_b` | 12 strings, median raw advert RSSI / CAL-2 filtered RSSI per sector, floored to 2 dB (`m68` = −68…−66.01 dBm), `none` if empty |
+| `est_bearing_b`, `spread_b` | estimator bearing (nearest 10°, `b…`) and cone half-width (`s30`…`s60`); `none` without an estimate |
+| `truth_bearing_b` | as above: absent = unknown |
+
+Vectors: `radar6_vectors.json` `log_fields` (`bearing`, `range`, `plotted`, `turn_rssi`, `truth`, `trigger`,
+`turn_capture`) and the extended `log_buckets.plots` details; `radar6.test.mjs` checks each FC-2..FC-5 gap.
+Writers (iOS, Android) and the `field_check.py` grading follow in the same task (teodor-mistral).

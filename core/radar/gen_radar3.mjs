@@ -37,6 +37,12 @@ import {
   meterBucket,
   rssiBucket,
   radarPlotLogDetail,
+  radarPlotLogTrigger,
+  bearingBucket,
+  rangeBucket,
+  plottedRadiusBucket,
+  turnRssiBucket,
+  turnCaptureLogDetail,
   rssiUpperBoundM,
   rssiContradictsGps,
   newRssiContradictionState,
@@ -617,6 +623,51 @@ const log_buckets = {
   })),
 };
 
+// LOG-RADAR-FIELDS (7364ffd4): field-check keys. Angles and buckets only, never coordinates.
+const log_fields = (() => {
+  const halo = r6plot.find((c) => c.id === 'bearing_shown_precise_outdoor');
+  if (!halo || halo.expected.kind !== 'point') throw new Error('bearing_shown_precise_outdoor missing');
+  const truth = { id: 'bearing_shown_precise_outdoor', truthBearingDeg: 47, detail: radarPlotLogDetail(halo.expected, null, { truthBearingDeg: 47 }) };
+  if (truth.detail.truth_bearing_b !== 'b50') throw new Error('truth bucket');
+  // Turn 360: 36 headings, raw = cardioid toward 90 deg, filtered = 2 dB lower and lagging; samples stay
+  // deterministic (no RNG) because the detail is a pure summary of what the phone captured.
+  const samples = Array.from({ length: 36 }, (_, i) => {
+    const h = i * 10;
+    const raw = -62 - 7 * (1 - Math.cos(((h - 90) * Math.PI) / 180));
+    return { headingDeg: h, rssiRaw: Math.round(raw * 100) / 100, rssiFiltered: Math.round((raw - 2) * 100) / 100 };
+  });
+  const turn_capture = [
+    { id: 'turn_estimate_with_truth', input: { samples, estimate: { bearingDeg: 92.3, spreadDeg: 34.6 }, truthBearingDeg: 90 } },
+    { id: 'turn_no_estimate_no_truth', input: { samples: samples.slice(0, 12), estimate: null, truthBearingDeg: null } },
+    { id: 'turn_garbage_samples_skipped', input: { samples: [{ headingDeg: 370, rssiRaw: -70 }, { headingDeg: null, rssiRaw: -60 }, { headingDeg: 15, rssiRaw: NaN }, { headingDeg: -15, rssiRaw: -71.9, rssiFiltered: null }], estimate: null } },
+  ].map((c) => ({ ...c, input: JSON.parse(JSON.stringify(c.input, (k, v) => (typeof v === 'number' && !Number.isFinite(v) ? null : v))), expected: turnCaptureLogDetail(c.input) }));
+  if ('truth_bearing_b' in turn_capture[1].expected) throw new Error('absent truth must be absent');
+  return {
+    bearing: [-4, 0, 4.9, 5, 124.9, 355, 359.9, 720, null].map((deg) => ({ deg, bucket: bearingBucket(deg ?? NaN) })),
+    range: [25, 50, 100, 250, 30, 0, null].map((m) => ({ m, bucket: rangeBucket(m) })),
+    plotted: [
+      { plot: { bearingKnown: true, distanceM: 12, rangeM: 25 } },
+      { plot: { bearingKnown: true, distanceM: 50, rangeM: 50 } },
+      { plot: { bearingKnown: true, distanceM: 0.4, rangeM: 25 } },
+      { plot: { bearingKnown: false, distanceM: 12, rangeM: 25 } },
+      { plot: { bearingKnown: true, distanceM: 12, rangeM: null } },
+    ].map((c) => ({ ...c, bucket: plottedRadiusBucket(c.plot) })),
+    turn_rssi: [-67.4, -68, -60.1, -90, 1, null].map((dbm) => ({ dbm, bucket: turnRssiBucket(dbm ?? NaN) })),
+    truth,
+    trigger: (() => {
+      const a = radarPlotLogDetail(halo.expected, null);
+      const moved = { ...a, plotted_r_b: 'f0.9', bearing_b: 'b60', own_acc_b: 'le10' };
+      const relabelled = { ...a, label: 'close' };
+      return {
+        base: radarPlotLogTrigger(a),
+        field_keys_changed_same_trigger: radarPlotLogTrigger(moved) === radarPlotLogTrigger(a),
+        label_changed_new_trigger: radarPlotLogTrigger(relabelled) !== radarPlotLogTrigger(a),
+      };
+    })(),
+    turn_capture,
+  };
+})();
+
 const doc6 = {
   spec: 'RADAR-6 r6 (human lead 2026-12-13): a GPS friend is always a POINT + halo; no-GPS friends go to the list',
   generator: 'node core/radar/gen_radar3.mjs',
@@ -628,6 +679,7 @@ const doc6 = {
   find_cadence,
   log_constants: RADAR_PLOT_LOG,
   log_buckets,
+  log_fields,
   rssi_bound,
   contradiction_seq,
 };

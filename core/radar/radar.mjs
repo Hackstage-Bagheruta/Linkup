@@ -566,6 +566,18 @@ export const RADAR_PLOT_LOG = Object.freeze({
   rssiLabels: ['gt55', 'gt65', 'gt75', 'le75'],
   /** at most one record per friend per this many seconds, unless the bucket tuple changes */
   minIntervalSec: 30,
+  /**
+   * LOG-RADAR-FIELDS (7364ffd4): only these keys count as "the detail changed" for the 30 s throttle; the
+   * field-check keys added later (accuracy, range, drawn radius, bearing angle) ride along but never force
+   * an extra record, so a walking friend does not flood the log.
+   */
+  triggerKeys: Object.freeze(['halo_b', 'gps_dist_b', 'rssi_b', 'label', 'rssi_override', 'bearing']),
+  /** bearing buckets (radar_plot `bearing_b` / `truth_bearing_b`, turn_capture estimates): nearest N degrees */
+  bearingStepDeg: 10,
+  /** turn_capture heading sectors (degrees) */
+  headingSectorDeg: 30,
+  /** turn_capture RSSI buckets: floor to N dB */
+  rssiStepDb: 2,
 });
 
 export function meterBucket(m) {
@@ -580,19 +592,114 @@ export function rssiBucket(dbm) {
   return RADAR_PLOT_LOG.rssiLabels[i < 0 ? RADAR_PLOT_LOG.rssiLabels.length - 1 : i];
 }
 
+/** Nearest `bearingStepDeg` (0..350), e.g. 'b120'; not finite → 'none'. Never a position, only an angle. */
+export function bearingBucket(deg) {
+  if (!Number.isFinite(deg)) return 'none';
+  const step = RADAR_PLOT_LOG.bearingStepDeg;
+  const b = ((Math.round(deg / step) * step) % 360 + 360) % 360;
+  return `b${b}`;
+}
+
+/** Auto-zoom range (one of `RADAR6.rangesM`) as 'r25' / 'r50' / 'r100' / 'r250'; anything else → 'none'. */
+export function rangeBucket(rangeM) {
+  return RADAR6.rangesM.includes(rangeM) ? `r${rangeM}` : 'none';
+}
+
+/**
+ * Where the point was DRAWN, as a fraction of the plot radius rounded to 0.1 ('f0.0' … 'f1.0'; a clamped
+ * point is 'f1.0'). 'unplaced' when the bearing is unknown (F2: drawn on the centre "direction unknown"
+ * marker, not at a radius); 'none' without a valid range. With `range_b` it gives the drawn distance, to
+ * compare with `label` / `gps_dist_b` (field check FC-3).
+ */
+export function plottedRadiusBucket(plot) {
+  if (plot.bearingKnown !== true) return 'unplaced';
+  if (!Number.isFinite(plot.rangeM) || plot.rangeM <= 0 || !Number.isFinite(plot.distanceM)) return 'none';
+  const f = Math.min(1, Math.max(0, plot.distanceM / plot.rangeM));
+  return `f${(Math.round(f * 10) / 10).toFixed(1)}`;
+}
+
 /**
  * LOG-v1 `radar_plot` detail for one r6 point (never coordinates): halo, GPS distance and RSSI buckets,
  * the label kind shown and whether the RSSI override fired. `rssiDbm` is passed only when fresh (≤ 10 s).
+ *
+ * LOG-RADAR-FIELDS (7364ffd4, additive): `own_acc_b` / `peer_acc_b` (smoothed accuracies, metre buckets),
+ * `range_b`, `plotted_r_b`, `bearing_b` (the drawn GPS bearing, 'none' when not shown) and, only when the
+ * caller knows it from the field protocol sheet, `truth_bearing_b` — absent means unknown, never 0°.
+ * @param {object} plot `plotR6` / `plotR6Fused` point
+ * @param {number|null} rssiDbm fresh Kalman RSSI or null
+ * @param {{truthBearingDeg?: number|null}} [opts]
  */
-export function radarPlotLogDetail(plot, rssiDbm) {
-  return {
+export function radarPlotLogDetail(plot, rssiDbm, opts = {}) {
+  const detail = {
     halo_b: meterBucket(plot.haloM),
     gps_dist_b: meterBucket(plot.trueDistanceM),
     rssi_b: rssiBucket(rssiDbm),
     label: plot.labelKind,
     rssi_override: plot.rssiOverride === true,
     bearing: plot.bearingKnown === true,
+    own_acc_b: meterBucket(plot.own?.accuracyM),
+    peer_acc_b: meterBucket(plot.peer?.accuracyM),
+    range_b: rangeBucket(plot.rangeM),
+    plotted_r_b: plottedRadiusBucket(plot),
+    bearing_b: plot.bearingKnown === true ? bearingBucket(plot.bearingDeg) : 'none',
   };
+  if (Number.isFinite(opts?.truthBearingDeg)) detail.truth_bearing_b = bearingBucket(opts.truthBearingDeg);
+  return detail;
+}
+
+/** The throttle's change key: the `triggerKeys` subset of a `radar_plot` detail, as one stable string. */
+export function radarPlotLogTrigger(detail) {
+  return RADAR_PLOT_LOG.triggerKeys.map((k) => `${k}=${detail[k]}`).join('|');
+}
+
+/** turn_capture RSSI bucket: floor to `rssiStepDb`, e.g. -67.4 → 'm68'; not finite → 'none'. */
+export function turnRssiBucket(dbm) {
+  if (!Number.isFinite(dbm)) return 'none';
+  const step = RADAR_PLOT_LOG.rssiStepDb;
+  const v = Math.floor(dbm / step) * step;
+  return v < 0 ? `m${-v}` : `p${v}`;
+}
+
+/**
+ * LOG-v1 `turn_capture` detail (LOG-RADAR-FIELDS, field check FC-4), one record per finished Turn 360°.
+ * The heading/RSSI pairs are summarised per 30° heading sector (index i = headings [30i, 30i+30)):
+ * `sector_n` sample counts, `raw_b` / `filt_b` medians of the raw advert RSSI and of the CAL-2 filtered
+ * RSSI (2 dB buckets, 'none' for an empty sector). `est_bearing_b` / `spread_b` from the estimator
+ * ('none' when it returned no estimate); `truth_bearing_b` only when known from the field sheet.
+ * Never coordinates, never peer addresses.
+ * @param {{samples: Array<{headingDeg:number, rssiRaw:number, rssiFiltered?:number|null}>,
+ *          estimate: {bearingDeg:number, spreadDeg:number}|null, truthBearingDeg?: number|null}} a
+ */
+export function turnCaptureLogDetail({ samples, estimate, truthBearingDeg = null }) {
+  const width = RADAR_PLOT_LOG.headingSectorDeg;
+  const count = Math.round(360 / width);
+  const raw = Array.from({ length: count }, () => []);
+  const filt = Array.from({ length: count }, () => []);
+  let n = 0;
+  for (const s of Array.isArray(samples) ? samples : []) {
+    if (!s || !Number.isFinite(s.headingDeg) || !Number.isFinite(s.rssiRaw)) continue;
+    const h = ((s.headingDeg % 360) + 360) % 360;
+    const i = Math.min(count - 1, Math.floor(h / width));
+    raw[i].push(s.rssiRaw);
+    if (Number.isFinite(s.rssiFiltered)) filt[i].push(s.rssiFiltered);
+    n += 1;
+  }
+  const med = (a) => {
+    if (a.length === 0) return NaN;
+    const b = [...a].sort((x, y) => x - y);
+    const m = b.length >> 1;
+    return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
+  };
+  const detail = {
+    n,
+    sector_n: raw.map((a) => String(a.length)),
+    raw_b: raw.map((a) => turnRssiBucket(med(a))),
+    filt_b: filt.map((a) => turnRssiBucket(med(a))),
+    est_bearing_b: estimate ? bearingBucket(estimate.bearingDeg) : 'none',
+    spread_b: estimate && Number.isFinite(estimate.spreadDeg) ? `s${Math.round(estimate.spreadDeg / RADAR_PLOT_LOG.bearingStepDeg) * RADAR_PLOT_LOG.bearingStepDeg}` : 'none',
+  };
+  if (Number.isFinite(truthBearingDeg)) detail.truth_bearing_b = bearingBucket(truthBearingDeg);
+  return detail;
 }
 
 

@@ -13,6 +13,13 @@ import {
   meterBucket,
   rssiBucket,
   radarPlotLogDetail,
+  radarPlotLogTrigger,
+  bearingBucket,
+  rangeBucket,
+  plottedRadiusBucket,
+  turnRssiBucket,
+  turnCaptureLogDetail,
+  RADAR_PLOT_LOG,
   smoothFixes,
   pickRangeM,
   plotR6,
@@ -248,4 +255,48 @@ test('LOC-FAR: LOG-v1 radar_plot buckets (no coordinates)', () => {
     assert.deepEqual(d, c.detail, c.id);
     assert.ok(!JSON.stringify(d).match(/lat|lon|\d{2}\.\d{3}/), 'no coordinates');
   }
+});
+
+test('LOG-RADAR-FIELDS: bucket helpers replay (angles and buckets only)', () => {
+  const F = V.log_fields;
+  for (const c of F.bearing) assert.equal(bearingBucket(c.deg ?? NaN), c.bucket, String(c.deg));
+  for (const c of F.range) assert.equal(rangeBucket(c.m), c.bucket, String(c.m));
+  for (const c of F.plotted) assert.equal(plottedRadiusBucket(c.plot), c.bucket, JSON.stringify(c.plot));
+  for (const c of F.turn_rssi) assert.equal(turnRssiBucket(c.dbm ?? NaN), c.bucket, String(c.dbm));
+  for (const c of F.turn_capture) {
+    const d = turnCaptureLogDetail(c.input);
+    assert.deepEqual(d, c.expected, c.id);
+    assert.equal(d.sector_n.length, 360 / RADAR_PLOT_LOG.headingSectorDeg);
+  }
+  const byId = Object.fromEntries(V.plot.map((cc) => [cc.id, cc]));
+  assert.deepEqual(radarPlotLogDetail(plotR6(byId[F.truth.id].input), null, { truthBearingDeg: F.truth.truthBearingDeg }), F.truth.detail);
+  assert.equal(F.trigger.field_keys_changed_same_trigger, true);
+  assert.equal(F.trigger.label_changed_new_trigger, true);
+  assert.equal(radarPlotLogTrigger(radarPlotLogDetail(plotR6(byId[F.truth.id].input), null)), F.trigger.base);
+});
+
+// The four MANUAL rows of tools/radar/field_check.py (FC-2..FC-5) name the log gaps these keys close.
+test('LOG-RADAR-FIELDS: radar_plot / turn_capture can answer field checks FC-2..FC-5', () => {
+  const plots = V.log_buckets.plots.map((c) => c.detail);
+  assert.ok(plots.length >= 6);
+  for (const d of plots) {
+    // FC-2 "no bearing shown indoors": a bool on every record.
+    assert.equal(typeof d.bearing, 'boolean');
+    // FC-3 "label equals the drawn ring": range + drawn radius (+ label / gps_dist_b already there).
+    assert.match(d.range_b, /^(r25|r50|r100|r250|none)$/);
+    assert.match(d.plotted_r_b, /^(f(0\.\d|1\.0)|unplaced|none)$/);
+    if (!d.bearing) assert.equal(d.plotted_r_b, 'unplaced');
+    // FC-5 "arrow within +/-30 deg with GPS acc <= 10 m": accuracy buckets + the drawn bearing.
+    assert.ok(RADAR_PLOT_LOG.meterLabels.includes(d.own_acc_b) || d.own_acc_b === 'none');
+    assert.ok(RADAR_PLOT_LOG.meterLabels.includes(d.peer_acc_b) || d.peer_acc_b === 'none');
+    assert.equal(d.bearing ? /^b\d+$/.test(d.bearing_b) : d.bearing_b === 'none', true);
+    // Truth is absent unless the field sheet gives it (absent != 0 deg).
+    assert.equal('truth_bearing_b' in d, false);
+    assert.ok(!JSON.stringify(d).match(/lat|lon|\d{2}\.\d{3}/), 'no coordinates');
+  }
+  assert.ok(plots.some((d) => d.bearing) && plots.some((d) => !d.bearing));
+  // FC-4 "Turn 360 cone within +/-30 deg": per-sector raw + filtered RSSI, estimate, truth.
+  const tc = V.log_fields.turn_capture[0].expected;
+  for (const k of ['n', 'sector_n', 'raw_b', 'filt_b', 'est_bearing_b', 'spread_b', 'truth_bearing_b']) assert.ok(k in tc, k);
+  assert.ok(!JSON.stringify(V.log_fields).match(/lat|lon/), 'no coordinates');
 });
