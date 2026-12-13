@@ -84,6 +84,9 @@ import org.linkup.app.protocol.ReportStore
 import org.linkup.app.protocol.ReportSyncService
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.hexToBytes
+import org.linkup.app.signal.CalibrationLogStore
+import org.linkup.app.signal.CalibrationRecorder
+import org.linkup.app.signal.CalibrationWindowRecord
 import org.linkup.app.signal.CrowdLevelConstants
 import org.linkup.app.signal.CrowdLevelHysteresis
 import org.linkup.app.signal.CrowdLevelModel
@@ -228,6 +231,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     // CAL-3: close-ring crowd levels, geofenced stage attribution, and off-callback advert batching.
     private val advertBatcher = PassiveAdvertBatcher()
     private val closeRingCrowd = WindowedHll()
+    // CAL-4 (task 67fd8ba6): DEBUG builds write one `cal_window` line per finished 15 s bucket to
+    // cal-v1.jsonl for tools/calibrate.py (same record format as the iOS CalibrationLogFile).
+    // Release builds never allocate either object (`BuildConfig.DEBUG` is a compile-time constant).
+    private var calibrationRecorder: CalibrationRecorder? = null
+    private var calibrationStore: CalibrationLogStore? = null
     private val crowdLevelHysteresis = CrowdLevelHysteresis()
     private var stageGeofence: StageGeofence? = null
     @Volatile
@@ -467,6 +475,13 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             store = JsonlRingLogStore(LinkUpLogFileProvider.resolveLogFile(this)),
             enabled = BuildConfig.DEBUG,
         )
+        if (BuildConfig.DEBUG) {
+            // CAL-4: the recorder and its cal-v1.jsonl store exist in debug builds only.
+            calibrationRecorder = CalibrationRecorder()
+            calibrationStore = CalibrationLogStore(
+                LinkUpLogFileProvider.resolveCalibrationLogFile(this),
+            )
+        }
         loadWidgetSeed()
         loadStageGeofence()
         sharedLocation = SharedLocationController(this) { msg -> appendLog(msg) }.apply {
@@ -668,6 +683,12 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             onAmbientBleSeen = { address, rssi ->
                 // CAL-3: O(1) locked per-device batching off main thread; drained on the 2 s crowd tick.
                 advertBatcher.record(address, rssi, System.currentTimeMillis() / 1000L)
+                // CAL-4: the recorder sees every raw sample (16 per device per bucket), like iOS.
+                calibrationRecorder?.observeAmbient(address, rssi, System.currentTimeMillis() / 1000.0)
+            },
+            onLinkUpPeerSeen = { userIdHex, rssi ->
+                // CAL-4: LinkUp peers are logged by user_id (never a MAC); ambient adverts only count.
+                calibrationRecorder?.observePeer(userIdHex, rssi, System.currentTimeMillis() / 1000.0)
             },
             onFrameHandedOver = { frame ->
                 if (frame.type == FrameType.MSG && conversationStore.markSent(frame.msgId)) {
@@ -2105,6 +2126,53 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         notifyUi()
     }
 
+    /**
+     * CAL-4: writes the bucket that just closed to cal-v1.jsonl. [nWindow] is the HLL union over the
+     * 2-minute window, [fgSec] the foreground scan seconds credited inside it — both read from the same
+     * CAL-1 estimator the UI uses, so the fitter never sees a second, drifting counter.
+     */
+    private fun writeCalibrationWindow(nowSec: Long) {
+        val recorder = calibrationRecorder ?: return
+        val store = calibrationStore ?: return
+        val nowSecDouble = nowSec.toDouble()
+        val finished = recorder.rollIfNeeded(nowSecDouble) ?: return
+        val scope = crowdStageName ?: NEARBY_SCOPE
+        val rawWindow = stageWidgetStore.windowedAggregator.rawEstimate(scope, nowSecDouble)
+        val fgSec = stageWidgetStore.windowedAggregator.activeForegroundSeconds(nowSecDouble)
+        store.append(
+            CalibrationWindowRecord(
+                dev = ownUserId.toHex(),
+                model = Build.MODEL ?: "android",
+                bucketStartMs = (finished.startSec * 1000.0).toLong(),
+                tsMs = (finished.endSec * 1000.0).toLong(),
+                nWindow = roundTo(rawWindow, 2),
+                closeRingN = finished.closeRingN,
+                closeRingDbm = recorder.closeRingDbm,
+                fgSec = roundTo(fgSec, 1),
+                bucketDevices = finished.bucketDevices,
+                droppedDevices = finished.droppedDevices,
+                peers = finished.peers,
+            ),
+        )
+    }
+
+    private fun roundTo(value: Double, decimals: Int): Double {
+        if (!value.isFinite()) return 0.0
+        var factor = 1.0
+        repeat(decimals) { factor *= 10.0 }
+        return Math.round(value * factor) / factor
+    }
+
+    /** CAL-4 (Developer screen): lines and bytes of cal-v1.jsonl; `null` on a release build. */
+    fun calibrationLogSummary(): Pair<Int, Long>? = calibrationStore?.let { it.lineCount() to it.sizeBytes() }
+
+    fun clearCalibrationLog() {
+        calibrationStore?.clear()
+        calibrationRecorder?.reset()
+        appendLog("CAL-4 cal-v1.jsonl cleared")
+        notifyUi()
+    }
+
     fun clearEventLog() {
         logV1.store.clear()
         synchronized(messagesLock) {
@@ -2154,6 +2222,10 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         val nowSec = nowMs / 1000L
         val stage = geofencedStageName(nowMs)
         crowdStageName = stage
+
+        // CAL-4: close the previous 15 s bucket first, so the record's n_window/fg_sec are read while the
+        // window still holds it (same ordering rule as the iOS rollCalibrationBucketIfNeeded).
+        writeCalibrationWindow(nowSec)
 
         val batch = advertBatcher.drain()
         val scope = stage ?: NEARBY_SCOPE

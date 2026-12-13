@@ -25,7 +25,11 @@ When a fit is in, update the constant in **all three** implementations in one ch
 - **iOS:** Debug builds write `Documents/cal-v1.jsonl`, one line per finished 15 s bucket. The code is `#if DEBUG` in `AppState.swift` and the debug-only `DeveloperView.swift`, so Release builds don't contain it.
   - Export from **Radar → Settings → Developer → Calibration (debug) → Export calibration log** (AirDrop / Files). **Clear calibration log** empties it.
   - The file stops growing at 5 MB, which is about 3 days of continuous logging.
-- **Android:** not built yet. A port has to write the same record format, `os: "android"`. That is a follow-up for an Android owner; `tools/calibrate.py` already accepts both platforms.
+- **Android:** debug builds write the same record format with `os: "android"` to `files/logs/cal-v1.jsonl`
+  (`android/.../signal/CalibrationRecorder.kt`, wired in `LinkUpBleService` only when `BuildConfig.DEBUG`).
+  Export/clear from **Developer → CAL-4 Calibration Log** (export shares the file through
+  `LinkUpLogFileProvider`; the same 5 MB append-only cap as iOS). `tools/calibrate.py` already accepts both
+  platforms, so one labels file fits the Android and the iOS logs.
 - Logging only covers time when the app is **in the foreground with the screen on**. The crowd count only runs then (CAL-1 foreground accounting), and `fg_sec` shows how much of each window was really scanned.
 
 ### 2.1 Record format (`cal_window`, v1)

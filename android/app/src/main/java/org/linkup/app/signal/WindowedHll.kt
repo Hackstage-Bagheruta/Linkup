@@ -420,6 +420,15 @@ class WindowedStageCrowdAggregator(
         return stages.getOrPut(stageId) { WindowedHll(precision) }
     }
 
+    /**
+     * CAL-4 (task 67fd8ba6): the raw 2-minute HLL union for one scope, unrounded, so `cal-v1.jsonl`
+     * records the same `n_window` a fitter would compute from the estimator instead of a rounded UI
+     * count. Returns 0.0 for a scope that has not been observed yet.
+     */
+    @Synchronized
+    fun rawEstimate(stageId: String, nowSec: Double = clockDoubleSec()): Double =
+        stages[stageId]?.estimate(nowSec) ?: 0.0
+
     @Synchronized
     fun observe(stageId: String, deviceAddr: String, nowSec: Long = clockSec()) {
         getOrCreateStage(stageId).add(deviceAddr, nowSec)

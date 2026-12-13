@@ -1,0 +1,1 @@
+{"bucket_devices":40,"bucket_start_ms":1797064800000,"close_ring_dbm":-70,"close_ring_n":7,"dev":"a1a1a1a1a1a1a1a1","dropped_devices":0,"fg_sec":118.0,"kind":"cal_window","model":"sdk_gphone64_x86_64","n_window":123.45,"os":"android","peers":[{"id":"b2b2b2b2b2b2b2b2","n":9,"rssi_p75":-61}],"ts_ms":1797064815000,"v":1}

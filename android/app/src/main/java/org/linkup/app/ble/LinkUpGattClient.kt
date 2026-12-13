@@ -254,6 +254,11 @@ class LinkUpGattClient(
     private val peerRegistry: PeerSessionRegistry,
     private val onPeerUpdated: () -> Unit,
     private val onAmbientBleSeen: (address: String, rssi: Int) -> Unit = { _, _ -> },
+    /**
+     * CAL-4 (debug builds): a scan result belonging to a *known LinkUp peer*, with its `user_id`.
+     * Ambient (non-LinkUp) adverts never reach this hook — they only count in the HLL.
+     */
+    private val onLinkUpPeerSeen: (userIdHex: String, rssi: Int) -> Unit = { _, _ -> },
     private val onFrameHandedOver: ((org.linkup.app.protocol.LinkUpFrame) -> Unit)? = null,
     private val logV1: LogV1Logger? = null,
     /**
@@ -640,6 +645,7 @@ class LinkUpGattClient(
         handler.post {
             val now = System.currentTimeMillis()
             val cachedUserId = peerRegistry.onScanSeen(addr, rssi)
+            cachedUserId?.let { onLinkUpPeerSeen(it.toHex(), rssi) }
             if (!overflowCandidate) {
                 val densityKey = cachedUserId?.toHex() ?: addr
                 connectionController.recordLinkUpAdvert(densityKey, now)?.let { density ->

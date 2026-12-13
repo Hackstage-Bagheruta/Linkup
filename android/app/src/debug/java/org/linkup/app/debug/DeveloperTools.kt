@@ -184,6 +184,48 @@ object DeveloperTools {
 
         root.addView(feedback)
 
+        root.addView(section("CAL-4 Calibration Log (cal-v1.jsonl)"))
+        val (calLines, calBytes) = svc?.calibrationLogSummary() ?: (0 to 0L)
+        val calKb = ((calBytes + 1023L) / 1024L).coerceAtLeast(0L)
+        val calCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surface, 14)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        calCard.addView(TextView(activity).apply {
+            text = "Windows: $calLines \u00B7 $calKb KB / 5 MB (append-only)\n" +
+                "One line per finished 15 s bucket \u2014 feed it to tools/calibrate.py."
+            setTextColor(secondary)
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+        })
+        root.addView(calCard)
+
+        root.addView(pill("Export calibration log (.jsonl)", primary = true) {
+            val s = svc ?: return@pill
+            activity.startActivity(
+                LinkUpLogFileProvider.buildCalibrationExportIntent(activity, s.ownUserId.shortHex()),
+            )
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(10) }
+        })
+
+        root.addView(pill("Clear calibration log") {
+            svc?.clearCalibrationLog()
+            feedback.text = "Calibration log cleared."
+            feedback.visibility = View.VISIBLE
+            onRefresh()
+        }.apply {
+            setTextColor(red)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(6) }
+        })
+
         root.addView(section("Demo & Diagnostic Tools"))
         root.addView(pill("Reset Passive HLL Counter") {
             svc?.resetPassiveCrowdCounter()
