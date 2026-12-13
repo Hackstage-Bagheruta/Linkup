@@ -630,7 +630,7 @@
   "sequences": [
     {
       "id": "noise_pm4db_at_1p5m",
-      "description": "Phone at 1.5 m, raw RSSI ±4 dB at 4 Hz through CAL-2 (tx -56 dBm): stays Very hot for all 121 steps and shows no trend arrow (the 6 s warm-up hides the CAL-2 Kalman convergence from -62.6 to -58 dBm); the old ±1 dB/3 s model said \"Colder\" on the steps counted in regression.",
+      "description": "Phone at 1.5 m, raw RSSI ±4 dB at 4 Hz through CAL-2 (tx -56 dBm): the first 10 steps read Hot (the Kalman is still at -62.6..-62.1 dBm, i.e. past the 2 m breakpoint at -62.0206 dBm, so the two-slope far branch gives 2.09..2.00 m), then Very hot for the remaining 111 steps once it crosses the breakpoint (-62.0 -> -58 dBm); no trend arrow at any step (the 6 s warm-up hides the Kalman convergence), and no colder step ever, so the field bug stays fixed; the old ±1 dB/3 s model said \"Colder\" on the steps counted in regression.",
       "regression": {
         "old_rssiTrend_colder_steps": 7,
         "steps": 121
@@ -639,13 +639,13 @@
         {
           "input": {
             "now": 1000,
-            "distanceM": 1.749521468,
+            "distanceM": 2.093939307,
             "rssi": -62.558820449
           },
           "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.749521468,
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 2.093939307,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -654,13 +654,13 @@
         {
           "input": {
             "now": 1000.25,
-            "distanceM": 1.749521468,
+            "distanceM": 2.093939307,
             "rssi": -62.558820449
           },
           "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.749521468,
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 2.093939307,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -669,13 +669,13 @@
         {
           "input": {
             "now": 1000.5,
-            "distanceM": 1.715041866,
+            "distanceM": 2.052671913,
             "rssi": -62.325417608
           },
           "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.749521468,
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 2.093939307,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -684,13 +684,13 @@
         {
           "input": {
             "now": 1000.75,
-            "distanceM": 1.697930417,
+            "distanceM": 2.032191835,
             "rssi": -62.20783699
           },
           "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.732281667,
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 2.07330561,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -699,13 +699,13 @@
         {
           "input": {
             "now": 1001,
-            "distanceM": 1.687648326,
+            "distanceM": 2.01988557,
             "rssi": -62.136612731
           },
           "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.715041866,
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 2.052671913,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -714,13 +714,13 @@
         {
           "input": {
             "now": 1001.25,
-            "distanceM": 1.679819059,
+            "distanceM": 2.010515002,
             "rssi": -62.082087615
           },
           "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.706486142,
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 2.042431874,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -733,9 +733,9 @@
             "rssi": -61.818812336
           },
           "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.715041866,
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 2.032191835,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -748,9 +748,9 @@
             "rssi": -61.618718346
           },
           "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.732281667,
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 2.026038703,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -763,9 +763,9 @@
             "rssi": -61.213305028
           },
           "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.749521468,
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 2.01988557,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -778,9 +778,9 @@
             "rssi": -60.687467763
           },
           "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.71543153,
+            "level": 1,
+            "levelName": "hot",
+            "medianM": 2.010515002,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -795,9 +795,9 @@
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.715041866,
+            "medianM": 1.954072248,
             "trend": null,
-            "changed": false,
+            "changed": true,
             "startedAt": 1000
           }
         },
@@ -810,7 +810,7 @@
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.697930417,
+            "medianM": 1.909571469,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -825,7 +825,7 @@
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.687648326,
+            "medianM": 1.822490409,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -840,7 +840,7 @@
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.679819059,
+            "medianM": 1.71543153,
             "trend": null,
             "changed": false,
             "startedAt": 1000

@@ -106,7 +106,7 @@ function noiseAt1p5m() {
   }
   return runSequence(
     'noise_pm4db_at_1p5m',
-    'Phone at 1.5 m, raw RSSI ±4 dB at 4 Hz through CAL-2 (tx -56 dBm): stays Very hot for all 121 steps and shows no trend arrow (the 6 s warm-up hides the CAL-2 Kalman convergence from -62.6 to -58 dBm); the old ±1 dB/3 s model said "Colder" on the steps counted in regression.',
+    'Phone at 1.5 m, raw RSSI ±4 dB at 4 Hz through CAL-2 (tx -56 dBm): the first 10 steps read Hot (the Kalman is still at -62.6..-62.1 dBm, i.e. past the 2 m breakpoint at -62.0206 dBm, so the two-slope far branch gives 2.09..2.00 m), then Very hot for the remaining 111 steps once it crosses the breakpoint (-62.0 -> -58 dBm); no trend arrow at any step (the 6 s warm-up hides the Kalman convergence), and no colder step ever, so the field bug stays fixed; the old ±1 dB/3 s model said "Colder" on the steps counted in regression.',
     inputs,
     { regression: { old_rssiTrend_colder_steps: oldColder, steps: inputs.length } },
   );

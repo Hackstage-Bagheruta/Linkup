@@ -71,12 +71,26 @@ test('sequences replay step by step', () => {
   }
 });
 
-test('field bug: ±4 dB noise at 1.5 m stays Very hot on every step (old model said Colder)', () => {
+test('field bug: ±4 dB noise at 1.5 m never goes colder (old ±1 dB/3 s model said Colder)', () => {
   const seq = V.sequences.find((s) => s.id === 'noise_pm4db_at_1p5m');
   assert.ok(seq.steps.length > 100);
-  assert.ok(seq.steps.every((s) => s.expected.levelName === 'very_hot'));
-  assert.ok(seq.steps.every((s) => s.expected.trend === null));
-  assert.ok(seq.regression.old_rssiTrend_colder_steps > 0);
+
+  // The invariant that fixes the field bug: the level may only move HOTTER, never colder, and never flickers.
+  // WARMTH-VECTORS (a46e2254): after RADAR-CAL-1's two-slope distance (ede0a54) the first samples sit just past
+  // the 2 m breakpoint (-62.0206 dBm) and read `hot` (2.09..2.00 m) until the CAL-2 Kalman crosses it; the old
+  // single-slope-from-1 m curve read them as 1.75 m and called them `very_hot`. Both are "no colder step"; the
+  // sequence now encodes the transition explicitly instead of asserting a name that the maths no longer implies.
+  const levels = seq.steps.map((s) => s.expected.level);
+  assert.ok(
+    levels.every((l, i) => i === 0 || l <= levels[i - 1]),
+    `level must never go colder (monotonically non-increasing index), got ${levels.join(',')}`,
+  );
+  const transitions = levels.filter((l, i) => i > 0 && l !== levels[i - 1]).length;
+  assert.equal(transitions, 1, 'exactly one transition (hot -> very_hot): no flicker back to hot');
+  assert.equal(levels[levels.length - 1], 0, 'ends at very_hot');
+  assert.equal(new Set(levels).size, 2, 'only hot and very_hot appear');
+  assert.ok(seq.steps.every((s) => s.expected.trend === null), 'no trend arrow at any step');
+  assert.ok(seq.regression.old_rssiTrend_colder_steps > 0, 'the regression block still records the old bug');
 });
 
 test('no flicker around any boundary', () => {
