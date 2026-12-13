@@ -631,8 +631,8 @@ struct RadarView: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 2) {
-                // CAL-2 band: "Very close · About 1 m" / "Nearby" / "Far" / "Not nearby" (meters only inside Very close).
-                Text(peer.proximityText)
+                // CAL-2 band words; never a sub-5 m RSSI number (RADAR-PRECISION N1): "Close by" / "Nearby" / "Far".
+                Text(Radar6.peerRowText(proximityText: peer.proximityText, rssiDistanceM: peer.estimatedMeters))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(LUColor.textPrimary)
                     .lineLimit(1)

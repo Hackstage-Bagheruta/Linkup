@@ -309,8 +309,8 @@ struct MessagesView: View {
                         .font(.headline)
                         .foregroundStyle(LUColor.textPrimary)
                     if let peer = nearbyPeer {
-                        // Live distance stays green (tokens.md rule 2). CAL-2 band words; meters only inside Very close.
-                        Text(peer.proximityText)
+                        // Live distance stays green (tokens.md rule 2). CAL-2 band words, never a sub-5 m number (N1).
+                        Text(Radar6.peerRowText(proximityText: peer.proximityText, rssiDistanceM: peer.estimatedMeters))
                             .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
                     }
                     Spacer()

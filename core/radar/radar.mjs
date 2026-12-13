@@ -396,6 +396,9 @@ export const RADAR6 = Object.freeze({
    * RADAR-PRECISION F1 (5151407c): RSSI as a PHYSICAL UPPER BOUND on distance, replacing LOC-FAR's single
    * -65 dBm cut. dMax(r) = 10^((tx - r + margin) / (10 nMin)): tx at 1 m, the lowest path-loss exponent
    * seen indoors (corridor waveguide) and a constructive-multipath margin. -75 dBm -> ~24 m.
+   * N2: tx -59 is deliberately NOT the per-platform CAL-2 tx (Android -56, iOS -60). It is a bound, not an
+   * estimate: the +6 dB margin covers the whole tx spread (a -56 Android sender is 3 dB inside it) plus
+   * multipath, so the bound never needs the peer platform and does not move when CAL-2 is recalibrated.
    */
   rssiBoundTxDbm: -59,
   rssiBoundNMin: 1.6,

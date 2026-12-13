@@ -175,7 +175,10 @@ Field bug (Halo, standing together): wrong direction, and a "25 m" label next to
 `rssiContradicted` (hysteresis output) and `headingAccuracyDeg`.
 
 **F1 — RSSI is an upper bound on distance.** `rssiUpperBoundM(r) = 10^((tx − r + margin)/(10·nMin))`
-with `tx = −59`, `nMin = 1.6`, `margin = 6 dB` (−65 → 5.6 m, −75 → 23.7 m, −85 → 100 m). The GPS is
+with `tx = −59`, `nMin = 1.6`, `margin = 6 dB` (−65 → 5.6 m, −75 → 23.7 m, −85 → 100 m). `tx` is not
+CAL-2's per-platform tx (Android −56, iOS −60): the bound must hold for any sender, and the 6 dB margin
+covers that spread (an Android sender is 3 dB inside it) plus constructive multipath, so it needs no peer
+platform and stays fixed when CAL-2 is recalibrated (RADAR-CAL-1). The GPS is
 contradicted when the RSSI is fresh (0…10 s) and the GPS distance is above the bound
 (`rssiContradictsGps`). Hysteresis per friend, one step per radar tick (`rssiContradictionStep`): enter
 after 2 consecutive contradicted ticks, stay while the last contradiction is ≤ 10 s old. The caller passes

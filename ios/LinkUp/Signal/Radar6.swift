@@ -322,6 +322,16 @@ public enum Radar6 {
         return (max(0, distanceM) / rangeM * maxRadius, false)
     }
 
+    /// RADAR-PRECISION N1: Bluetooth row text under the radar / in Conversations. CAL-2's band text prints meters
+    /// only inside Very close ("Very close · About 1 m"); an RSSI distance below 5 m is never a number (F3), so that
+    /// case reads "Close by". Other bands keep their word ("Nearby" / "Far" / "Not nearby").
+    public static func peerRowText(proximityText: String, rssiDistanceM: Double?) -> String {
+        if let d = rssiDistanceM, d.isFinite, max(0, d) < rssiNumberMinM, proximityText.contains("·") {
+            return "Close by"
+        }
+        return proximityText
+    }
+
     /// Row text for an RSSI-only friend (core `r6ListLabel`): < 5 m → "Close by, no direction" (F3).
     public static func listLabel(rssiDistanceM: Double?) -> String {
         guard let d = rssiDistanceM, d.isFinite else { return "Nearby, no direction" }

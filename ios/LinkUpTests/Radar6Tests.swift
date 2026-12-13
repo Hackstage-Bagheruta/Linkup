@@ -39,6 +39,13 @@ final class Radar6Tests: XCTestCase {
         XCTAssertEqual(Radar6.precision(distanceM: 3, haloM: 14), .closeBy)
     }
 
+    func testPeerRowNeverPrintsASubFiveMetreRssiNumber() {
+        XCTAssertEqual(Radar6.peerRowText(proximityText: "Very close · About 1 m", rssiDistanceM: 1.2), "Close by")
+        XCTAssertEqual(Radar6.peerRowText(proximityText: "Nearby", rssiDistanceM: 3), "Nearby")
+        XCTAssertEqual(Radar6.peerRowText(proximityText: "Far", rssiDistanceM: 20), "Far")
+        XCTAssertEqual(Radar6.peerRowText(proximityText: "Very close · About 2.5 m", rssiDistanceM: nil), "Very close · About 2.5 m")
+    }
+
     func testCloseByHasNoKnownBearing() throws {
         let p = try XCTUnwrap(Radar6.plotGPS(now: 0, own: own(acc: 10, age: 0), peer: fix(eastM: 4, acc: 10, t: 0)))
         XCTAssertEqual(p.precision, .closeBy)
