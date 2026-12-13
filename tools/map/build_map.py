@@ -148,6 +148,32 @@ def _parse_osm_height(tags: Dict[str, Any], default_h: float) -> float:
     return default_h
 
 
+# Additive provenance properties (POI-1). MAP-v1's frozen *required* set is id/kind/name/stage/height_m;
+# these are extra, optional keys that travel with a correction so the shipped fixture says out loud which
+# of its own shapes are invented. Both clients tolerate them: iOS decodes FestivalMapProperties with an
+# explicit CodingKeys set and re-sanitises the payload before MapLibre, and Android copies properties
+# through without a whitelist. Nothing here is required by either client.
+OPTIONAL_PROVENANCE_KEYS: Tuple[str, ...] = (
+    "source",
+    "confidence",
+    "assumed",
+    "assumed_fields",
+    "assumed_basis",
+    "plan_ref",
+    "note",
+)
+CONFIDENCE_VALUES: Set[str] = {"high", "med", "low"}
+
+
+def _provenance_props(props: Dict[str, Any]) -> Dict[str, Any]:
+    """Copy the optional provenance keys from a correction onto the built feature."""
+    out: Dict[str, Any] = {}
+    for key in OPTIONAL_PROVENANCE_KEYS:
+        if key in props and props[key] is not None:
+            out[key] = props[key]
+    return out
+
+
 def _make_feature(
     fid: str,
     kind: str,
@@ -155,6 +181,7 @@ def _make_feature(
     geometry: Dict[str, Any],
     height_m: Optional[float] = None,
     stage: Optional[str] = None,
+    provenance: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     h = DEFAULT_HEIGHT_M.get(kind, 0.0) if height_m is None else float(height_m)
     props: Dict[str, Any] = {
@@ -165,6 +192,8 @@ def _make_feature(
     }
     if stage is not None:
         props["stage"] = stage
+    if provenance:
+        props.update(provenance)
     return {
         "type": "Feature",
         "id": fid,
@@ -324,6 +353,7 @@ def apply_corrections(
                 geometry=geom,
                 height_m=props.get("height_m"),
                 stage=props.get("stage"),
+                provenance=_provenance_props(props),
             )
             continue
 
@@ -336,6 +366,12 @@ def apply_corrections(
         name = props.get("name", existing["properties"].get("name"))
         height_m = props.get("height_m", existing["properties"].get("height_m"))
         stage = props.get("stage") if "stage" in props else existing["properties"].get("stage")
+        provenance = {
+            key: existing["properties"][key]
+            for key in OPTIONAL_PROVENANCE_KEYS
+            if key in existing["properties"]
+        }
+        provenance.update(_provenance_props(props))
         out[fid] = _make_feature(
             fid=fid,
             kind=kind,
@@ -343,6 +379,7 @@ def apply_corrections(
             geometry=geom,
             height_m=height_m,
             stage=stage,
+            provenance=provenance,
         )
 
     return out
@@ -470,6 +507,24 @@ def validate_map_v1(
         height_m = props.get("height_m")
         if isinstance(height_m, bool) or not isinstance(height_m, (int, float)) or not math.isfinite(height_m) or height_m < 0:
             errors.append(f"{ctx} ({fid}): height_m must be finite number >= 0, got {height_m!r}")
+
+        # Optional additive provenance (POI-1): validate shape only when present, never require it.
+        if "assumed" in props and not isinstance(props["assumed"], bool):
+            errors.append(f"{ctx} ({fid}): assumed must be a boolean, got {props['assumed']!r}")
+        if "confidence" in props:
+            conf = props["confidence"]
+            if not isinstance(conf, str) or conf not in CONFIDENCE_VALUES:
+                errors.append(f"{ctx} ({fid}): confidence must be one of {sorted(CONFIDENCE_VALUES)}, got {conf!r}")
+        if "assumed_fields" in props:
+            fields_ = props["assumed_fields"]
+            if not isinstance(fields_, list) or not all(isinstance(x, str) for x in fields_):
+                errors.append(f"{ctx} ({fid}): assumed_fields must be a list of strings")
+        if "source" in props:
+            src = props["source"]
+            if not isinstance(src, list) or not src or not all(isinstance(x, str) and x for x in src):
+                errors.append(f"{ctx} ({fid}): source must be a non-empty list of non-empty strings")
+        if props.get("assumed") is True and not props.get("assumed_fields"):
+            errors.append(f"{ctx} ({fid}): assumed=true requires a non-empty assumed_fields list")
 
         if kind == "stage":
             st = props.get("stage")

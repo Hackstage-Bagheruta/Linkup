@@ -1,332 +1,1013 @@
 {
-  "type": "FeatureCollection",
-  "features": [
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "replace",
-        "id": "osm-way-1366545872",
-        "kind": "area",
-        "name": "Nibiru Festival Grounds",
-        "height_m": 0
-      },
-      "geometry": null
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "delete",
-        "id": "osm-way-24590733"
-      },
-      "geometry": null
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "stage-main",
-        "kind": "stage",
-        "name": "Main Stage",
-        "stage": "Main Stage",
-        "height_m": 8
-      },
-      "geometry": {
-        "type": "Polygon",
-        "coordinates": [
-          [
-            [28.64255, 43.96565],
-            [28.64355, 43.96565],
-            [28.64355, 43.96605],
-            [28.64255, 43.96605],
-            [28.64255, 43.96565]
-          ]
-        ]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "stage-garden",
-        "kind": "stage",
-        "name": "Garden Stage",
-        "stage": "Garden Stage",
-        "height_m": 8
-      },
-      "geometry": {
-        "type": "Polygon",
-        "coordinates": [
-          [
-            [28.64485, 43.96285],
-            [28.64555, 43.96285],
-            [28.64555, 43.96320],
-            [28.64485, 43.96320],
-            [28.64485, 43.96285]
-          ]
-        ]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "tent-chill",
-        "kind": "tent",
-        "name": "Chill Tent",
-        "height_m": 4
-      },
-      "geometry": {
-        "type": "Polygon",
-        "coordinates": [
-          [
-            [28.64105, 43.96420],
-            [28.64165, 43.96420],
-            [28.64165, 43.96455],
-            [28.64105, 43.96455],
-            [28.64105, 43.96420]
-          ]
-        ]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "tent-hype-play",
-        "kind": "tent",
-        "name": "Hype Play Pavilion",
-        "height_m": 4
-      },
-      "geometry": {
-        "type": "Polygon",
-        "coordinates": [
-          [
-            [28.64430, 43.96450],
-            [28.64495, 43.96450],
-            [28.64495, 43.96490],
-            [28.64430, 43.96490],
-            [28.64430, 43.96450]
-          ]
-        ]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "bar-promenade",
-        "kind": "bar",
-        "name": "Promenade Bar",
-        "height_m": 3
-      },
-      "geometry": {
-        "type": "Polygon",
-        "coordinates": [
-          [
-            [28.64265, 43.96390],
-            [28.64310, 43.96390],
-            [28.64310, 43.96412],
-            [28.64265, 43.96412],
-            [28.64265, 43.96390]
-          ]
-        ]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "bar-beer-garden",
-        "kind": "bar",
-        "name": "Beer Garden",
-        "height_m": 3
-      },
-      "geometry": {
-        "type": "Polygon",
-        "coordinates": [
-          [
-            [28.64405, 43.96340],
-            [28.64455, 43.96340],
-            [28.64455, 43.96368],
-            [28.64405, 43.96368],
-            [28.64405, 43.96340]
-          ]
-        ]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "food-north",
-        "kind": "food",
-        "name": "Food Court North",
-        "height_m": 3
-      },
-      "geometry": {
-        "type": "Polygon",
-        "coordinates": [
-          [
-            [28.64140, 43.96520],
-            [28.64200, 43.96520],
-            [28.64200, 43.96545],
-            [28.64140, 43.96545],
-            [28.64140, 43.96520]
-          ]
-        ]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "food-promenade",
-        "kind": "food",
-        "name": "Food Court Promenade",
-        "height_m": 3
-      },
-      "geometry": {
-        "type": "Polygon",
-        "coordinates": [
-          [
-            [28.64335, 43.96295],
-            [28.64390, 43.96295],
-            [28.64390, 43.96320],
-            [28.64335, 43.96320],
-            [28.64335, 43.96295]
-          ]
-        ]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "wc-north",
-        "kind": "wc",
-        "name": "WC North",
-        "height_m": 2.5
-      },
-      "geometry": {
-        "type": "Point",
-        "coordinates": [28.64175, 43.96585]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "wc-south",
-        "kind": "wc",
-        "name": "WC South",
-        "height_m": 2.5
-      },
-      "geometry": {
-        "type": "Point",
-        "coordinates": [28.64420, 43.96245]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "medical-central",
-        "kind": "medical",
-        "name": "First Aid / Medical",
-        "height_m": 2.5
-      },
-      "geometry": {
-        "type": "Point",
-        "coordinates": [28.64225, 43.96475]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "info-central",
-        "kind": "info",
-        "name": "Info & Lost Found",
-        "height_m": 2.5
-      },
-      "geometry": {
-        "type": "Point",
-        "coordinates": [28.64330, 43.96435]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "charging-hub",
-        "kind": "charging",
-        "name": "Charging Hub",
-        "height_m": 2.5
-      },
-      "geometry": {
-        "type": "Point",
-        "coordinates": [28.64295, 43.96345]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "water-north",
-        "kind": "water",
-        "name": "Free Water North",
-        "height_m": 0
-      },
-      "geometry": {
-        "type": "Point",
-        "coordinates": [28.64215, 43.96550]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "water-south",
-        "kind": "water",
-        "name": "Free Water South",
-        "height_m": 0
-      },
-      "geometry": {
-        "type": "Point",
-        "coordinates": [28.64465, 43.96270]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "exit-east",
-        "kind": "exit",
-        "name": "Emergency Exit East",
-        "height_m": 0
-      },
-      "geometry": {
-        "type": "Point",
-        "coordinates": [28.64625, 43.96385]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "op": "add",
-        "id": "fence-arena-north",
-        "kind": "fence",
-        "name": "North Arena Perimeter",
-        "height_m": 0
-      },
-      "geometry": {
-        "type": "LineString",
-        "coordinates": [
-          [28.64120, 43.96625],
-          [28.64305, 43.96635],
-          [28.64495, 43.96600]
-        ]
-      }
-    }
+ "type": "FeatureCollection",
+ "metadata": {
+  "note": "Build input for fixtures/map/nibiru.geojson. The POI features below are GENERATED - do not edit them by hand: edit tools/map/poi_plan.json and run python3 tools/map/build_poi_shapes.py --write. Non-POI housekeeping ops (replace/delete) are maintained by hand as before.",
+  "poi_plan": "tools/map/poi_plan.json",
+  "poi_plan_version": 1,
+  "poi_plan_seed": 20261213,
+  "poi_generator": "tools/map/build_poi_shapes.py",
+  "managed_kinds": [
+   "area",
+   "bar",
+   "charging",
+   "exit",
+   "food",
+   "info",
+   "medical",
+   "stage",
+   "tent",
+   "water",
+   "wc"
+  ],
+  "external_assets_used": 0,
+  "replaced_legacy_poi_ids": [
+   "area-backstage",
+   "bar-garden",
+   "bar-main",
+   "charging-hub",
+   "exit-north",
+   "exit-south",
+   "food-court",
+   "food-market",
+   "food-market-beach",
+   "info-desk",
+   "medical-first-aid",
+   "stage-garden",
+   "stage-main",
+   "tent-hospitality",
+   "water-north",
+   "water-south",
+   "wc-beach",
+   "wc-central",
+   "wc-north",
+   "wc-south"
   ]
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "replace",
+    "id": "osm-way-1366545872",
+    "kind": "area",
+    "name": "Nibiru Festival Grounds",
+    "height_m": 0
+   },
+   "geometry": null
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "delete",
+    "id": "osm-way-24590733"
+   },
+   "geometry": null
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "fence-arena-north",
+    "kind": "fence",
+    "name": "North Arena Perimeter",
+    "height_m": 0
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      28.6412,
+      43.96625
+     ],
+     [
+      28.64305,
+      43.96635
+     ],
+     [
+      28.64495,
+      43.966
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "area-backstage",
+    "kind": "area",
+    "name": "Backstage",
+    "height_m": 4.0,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name",
+     "height"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#area-backstage"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#area-backstage",
+    "note": "Behind the main stage by construction. kind is 'area' on purpose: MAP-v1 has no 'backstage' kind, and the SPEC_CHANGE proposing one has been sent (see docs/MAP-POI-SHAPES.md)."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.643181,
+       43.964399
+      ],
+      [
+       28.643868,
+       43.964399
+      ],
+      [
+       28.643868,
+       43.964714
+      ],
+      [
+       28.643181,
+       43.964714
+      ],
+      [
+       28.643181,
+       43.964399
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "bar-garden",
+    "kind": "bar",
+    "name": "Garden Bar",
+    "height_m": 3.0,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#bar-garden"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#bar-garden",
+    "note": "Second bar, south of the first one, so the app has more than one bar to route to."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.641536,
+       43.963675
+      ],
+      [
+       28.641972,
+       43.963675
+      ],
+      [
+       28.641972,
+       43.9639
+      ],
+      [
+       28.641536,
+       43.9639
+      ],
+      [
+       28.641536,
+       43.963675
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "bar-main",
+    "kind": "bar",
+    "name": "Main Bar",
+    "height_m": 3.0,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#bar-main"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#bar-main",
+    "note": "West of the stage, on the walking line between the stage and the west side of the frame."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.641518,
+       43.964054
+      ],
+      [
+       28.642017,
+       43.964054
+      ],
+      [
+       28.642017,
+       43.964279
+      ],
+      [
+       28.641518,
+       43.964279
+      ],
+      [
+       28.641518,
+       43.964054
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "charging-hub",
+    "kind": "charging",
+    "name": "Charging Hub",
+    "height_m": 2.5,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#charging-hub"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#charging-hub",
+    "note": "Invented; a single small block (18 m2) on the west walking line."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.642212,
+       43.963826
+      ],
+      [
+       28.642287,
+       43.963826
+      ],
+      [
+       28.642287,
+       43.963853
+      ],
+      [
+       28.642212,
+       43.963853
+      ],
+      [
+       28.642212,
+       43.963826
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "exit-north",
+    "kind": "exit",
+    "name": "Exit North",
+    "height_m": 0.0,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#exit-north"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#exit-north",
+    "note": "Point by contract (MAP-v1 allows only Point for kind=exit). Invented position on the north edge; the number and positions of real secondary exits are unpublished and must be surveyed."
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.643483,
+     43.965595
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "exit-south",
+    "kind": "exit",
+    "name": "Exit South",
+    "height_m": 0.0,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#exit-south"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#exit-south",
+    "note": "Point by contract. Invented position towards the south edge."
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.643137,
+     43.963272
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "food-court",
+    "kind": "food",
+    "name": "Food Court",
+    "height_m": 3.0,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#food-court"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#food-court",
+    "note": "East of the stage; the largest food block."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.644658,
+       43.964034
+      ],
+      [
+       28.645282,
+       43.964034
+      ],
+      [
+       28.645282,
+       43.964304
+      ],
+      [
+       28.644658,
+       43.964304
+      ],
+      [
+       28.644658,
+       43.964034
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "food-market",
+    "kind": "food",
+    "name": "Food Market",
+    "height_m": 3.0,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#food-market"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#food-market",
+    "note": "Second food block, south of the Food Court."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.64403,
+       43.964069
+      ],
+      [
+       28.644529,
+       43.964069
+      ],
+      [
+       28.644529,
+       43.964294
+      ],
+      [
+       28.64403,
+       43.964294
+      ],
+      [
+       28.64403,
+       43.964069
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "food-market-beach",
+    "kind": "food",
+    "name": "Food Market (beach_please frame)",
+    "height_m": 3.0,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#food-market-beach"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#food-market-beach",
+    "note": "Invented; gives the nested venue a food block of its own."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.646856,
+       43.961457
+      ],
+      [
+       28.64723,
+       43.961457
+      ],
+      [
+       28.64723,
+       43.961637
+      ],
+      [
+       28.646856,
+       43.961637
+      ],
+      [
+       28.646856,
+       43.961457
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "info-desk",
+    "kind": "info",
+    "name": "Info Desk",
+    "height_m": 2.5,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#info-desk"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#info-desk",
+    "note": "Invented; near the origin so the app has an info point in the middle of the layout."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.64321,
+       43.963577
+      ],
+      [
+       28.643322,
+       43.963577
+      ],
+      [
+       28.643322,
+       43.963631
+      ],
+      [
+       28.64321,
+       43.963631
+      ],
+      [
+       28.64321,
+       43.963577
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "medical-first-aid",
+    "kind": "medical",
+    "name": "First Aid",
+    "height_m": 2.5,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#medical-first-aid"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#medical-first-aid",
+    "note": "Invented; placed south-west of the origin, in the empty middle of the frame."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.642623,
+       43.963347
+      ],
+      [
+       28.642772,
+       43.963347
+      ],
+      [
+       28.642772,
+       43.963401
+      ],
+      [
+       28.642623,
+       43.963401
+      ],
+      [
+       28.642623,
+       43.963347
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "stage-garden",
+    "kind": "stage",
+    "name": "Garden Stage",
+    "height_m": 8.0,
+    "stage": "Garden Stage",
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#stage-garden"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#stage-garden",
+    "note": "The second widget-seed stage. Deliberately placed in the Nibiru frame and NORTH of the beach_please box: tools/map/build_venues.py enforces P2.11 (no stage point inside beach_please's selection_bbox, so venue attribution stays Nibiru at the stages). Stage name from our fixtures/widget-seed.json."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.645461,
+       43.964821
+      ],
+      [
+       28.645835,
+       43.964821
+      ],
+      [
+       28.645835,
+       43.965001
+      ],
+      [
+       28.645461,
+       43.965001
+      ],
+      [
+       28.645461,
+       43.964821
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "stage-main",
+    "kind": "stage",
+    "name": "Main Stage",
+    "height_m": 8.0,
+    "stage": "Main Stage",
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#stage-main"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#stage-main",
+    "note": "Largest invented footprint, nearest the frame origin: the headline stage every layout needs. Stage name comes from our own fixtures/widget-seed.json."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.642987,
+       43.963934
+      ],
+      [
+       28.643735,
+       43.963934
+      ],
+      [
+       28.643735,
+       43.964294
+      ],
+      [
+       28.642987,
+       43.964294
+      ],
+      [
+       28.642987,
+       43.963934
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "tent-hospitality",
+    "kind": "tent",
+    "name": "Hospitality Tent",
+    "height_m": 4.0,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#tent-hospitality"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#tent-hospitality",
+    "note": "Generic tent of the kind any site has; placed in the north-east quadrant to fill the frame rather than for any observed reason."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.64517,
+       43.964426
+      ],
+      [
+       28.645544,
+       43.964426
+      ],
+      [
+       28.645544,
+       43.964606
+      ],
+      [
+       28.64517,
+       43.964606
+      ],
+      [
+       28.64517,
+       43.964426
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "water-north",
+    "kind": "water",
+    "name": "Water Point North",
+    "height_m": 0.0,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#water-north"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#water-north",
+    "note": "Point by contract (MAP-v1 allows only Point for kind=water). Invented."
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.642702,
+     43.964308
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "water-south",
+    "kind": "water",
+    "name": "Water Point South",
+    "height_m": 0.0,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#water-south"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#water-south",
+    "note": "Point by contract. Invented."
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.644911,
+     43.96318
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "wc-beach",
+    "kind": "wc",
+    "name": "WC (beach_please frame)",
+    "height_m": 2.5,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#wc-beach"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#wc-beach",
+    "note": "Invented; gives the nested venue a WC of its own."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.648629,
+       43.96138
+      ],
+      [
+       28.648816,
+       43.96138
+      ],
+      [
+       28.648816,
+       43.961434
+      ],
+      [
+       28.648629,
+       43.961434
+      ],
+      [
+       28.648629,
+       43.96138
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "wc-central",
+    "kind": "wc",
+    "name": "WC Central",
+    "height_m": 2.5,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#wc-central"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#wc-central",
+    "note": "Second block on the north side, ~140 m east of WC North."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.644097,
+       43.964782
+      ],
+      [
+       28.644321,
+       43.964782
+      ],
+      [
+       28.644321,
+       43.964836
+      ],
+      [
+       28.644097,
+       43.964836
+      ],
+      [
+       28.644097,
+       43.964782
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "wc-north",
+    "kind": "wc",
+    "name": "WC North",
+    "height_m": 2.5,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#wc-north"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#wc-north",
+    "note": "Small block on the north side. 18 x 6 m = 108 m2, invented."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.642377,
+       43.964759
+      ],
+      [
+       28.642601,
+       43.964759
+      ],
+      [
+       28.642601,
+       43.964813
+      ],
+      [
+       28.642377,
+       43.964813
+      ],
+      [
+       28.642377,
+       43.964759
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "op": "add",
+    "id": "wc-south",
+    "kind": "wc",
+    "name": "WC South",
+    "height_m": 2.5,
+    "confidence": "low",
+    "assumed": true,
+    "assumed_fields": [
+     "position",
+     "size",
+     "name"
+    ],
+    "assumed_basis": "invented layout (poi_plan.json v1, seed 20261213): no external map, asset, image, text or coordinate was used",
+    "source": [
+     "repo:tools/map/poi_plan.json#wc-south"
+    ],
+    "plan_ref": "tools/map/poi_plan.json#wc-south",
+    "note": "South side block, so all three WC features are on different sides of the site."
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.642926,
+       43.963299
+      ],
+      [
+       28.643151,
+       43.963299
+      ],
+      [
+       28.643151,
+       43.963353
+      ],
+      [
+       28.642926,
+       43.963353
+      ],
+      [
+       28.642926,
+       43.963299
+      ]
+     ]
+    ]
+   }
+  }
+ ]
 }

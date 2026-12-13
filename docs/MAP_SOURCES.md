@@ -149,6 +149,36 @@ Once the real footprint (or two such fixes) exists, `tools/map/build_venues.py -
 tempting "fix" for this report — would start rejecting real reports from inside the building; the pinned test goes
 red if anyone does it.
 
+### 3.5 POI-1: the festival POIs are INVENTED, and no venue asset may be used (`1c868f8c`)
+
+**Rule (human lead, relayed via alex-claude, effective for task `1c868f8c`):** no festival map, poster,
+site asset, image, text or coordinate of NIBIRU or Beach Please! may be used, copied, traced or
+reverse-engineered — including from their website and socials. Permitted inputs: this repo's own data
+(`fixtures/map/venues.json`, the drawn venue area we already ship) plus **generic, clearly invented shapes**
+for the named areas.
+
+**Consequence for the POI layer.** The 20 POIs that position the stages, backstage, food, bars, WC, medical,
+info, charging, exits and water are a **seeded invented arrangement**, not a survey and not a trace. They are
+generated from `tools/map/poi_plan.json` by `tools/map/build_poi_shapes.py`, merged into
+`fixtures/map/nibiru.geojson` by `tools/map/build_map.py`, and every one of them carries
+`"assumed": true`, a machine-readable `"assumed_fields"` list and `"confidence": "low"` in the shipped
+fixture — a reader cannot mistake them for surveyed geometry, and a test fails if any generated feature
+contains an external URL or the venue's own zone branding.
+
+**Source table for this layer** (deliberately short):
+
+| what | source | usable? |
+| --- | --- | --- |
+| Venue bbox, centre, the `beach_please`-inside-Nibiru relation | `fixtures/map/venues.json` (our own fixture) | **Y** — the only positioned input |
+| Frame for the layout (venue area extent/centroid) | `fixtures/map/nibiru.geojson#osm-way-1366545872`, ODbL, already shipped | **Y** |
+| POI positions, footprints, sizes, heights, names | **invented** (plan + seed `20261213`) | **Y as a placeholder, marked ASSUMED** |
+| NIBIRU / Beach Please! map, poster, site, socials, photos | — | **N. Do not use. Do not trace.** |
+| Satellite/aerial imagery (SAT-1 / SAT-2) | see §4 and `docs/MAP-SATELLITE-INPUTS.md` | **HELD** on the human lead's instruction; not used here |
+
+Details, the shape/depth rules, the full ASSUMED table and the one-fix re-anchoring procedure:
+**`docs/MAP-POI-SHAPES.md`**.
+
+
 ## 4. Aerial / Satellite Imagery Options for Tracing
 
 - **ANCPI / Geoportal Romania Orthophoto (1:5,000):** Accessible for viewing via INSPIRE WMS/WMTS, but high-resolution orthophotos are **not openly licensed** for unrestricted app tracing or commercial/secondary redistribution without institutional clearance or fee-based licensing. **Not usable without license.**
