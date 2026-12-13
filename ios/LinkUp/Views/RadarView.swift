@@ -11,7 +11,6 @@ struct RadarView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    statusHeader
                     limitedModeCard
                     if appState.bluetoothAvailability.showsPersistentWarning {
                         BluetoothStatusBanner(availability: appState.bluetoothAvailability)
@@ -105,78 +104,6 @@ struct RadarView: View {
                 Button("Not now", role: .cancel) { appState.answerRadar3SharePrompt(share: false) }
             } message: {
                 Text(Radar3Wording.promptMessage)
-            }
-        }
-    }
-
-    // MARK: - Status Strip
-
-    private func crowdLevelChip(_ fused: FusedCrowdLevel) -> some View {
-        let color = CrowdScale.color(forLevel: fused.level)
-        let label = CrowdScale.label(forLevel: fused.level)
-        let place = appState.crowdStageName.map { "at \($0)" } ?? "near you"
-        let source = fused.source == .organizer ? " · from organizers" : ""
-        return (Text(label).foregroundColor(color) + Text(" \(place)\(source)").foregroundColor(LUColor.textSecondary))
-            .font(.caption.weight(.semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
-            .luChip(tint: color, fill: color.opacity(0.16))
-            .accessibilityLabel("Crowd \(place): \(label), \(fused.level) of 4\(source)")
-    }
-
-    private var statusHeader: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                Label {
-                    Text(appState.blePoweredOn ? ReleaseWording.worksOffline : appState.bleStatusText)
-                } icon: {
-                    Image(systemName: appState.blePoweredOn ? "airplane" : "antenna.radiowaves.left.and.right.slash")
-                }
-                .luChip(
-                    tint: appState.blePoweredOn ? LUColor.accent : LUColor.alert,
-                    fill: appState.blePoweredOn ? LUColor.accentSoft : LUColor.alertSoft
-                )
-
-                Spacer()
-
-                // CAL-1: people range over the last 2 minutes; "—" until there is enough data
-                // (>= 30 s foreground scanning and >= 5 devices). Release-UX state when Bluetooth is off.
-                Label(appState.crowdChipText, systemImage: "person.3.fill")
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .luChip()
-                    .accessibilityLabel(
-                        "\(ReleaseWording.crowdEstimateTitle): "
-                            + (appState.blePoweredOn
-                                ? (appState.crowdDisplay.text ?? "Not enough data yet")
-                                : appState.crowdChipText)
-                    )
-            }
-
-            // CAL-3: crowd level where you are (organizer level while fresh, else the close-ring estimate).
-            if let fused = appState.fusedCrowdLevel {
-                HStack {
-                    crowdLevelChip(fused)
-                    Spacer()
-                }
-            }
-
-            HStack {
-                // REDESIGN-3: small pink dose on the radar even with no friends nearby (you are a person).
-                HStack(spacing: 4) {
-                    Image(systemName: "person.crop.circle.fill")
-                        .foregroundStyle(LUColor.violet)
-                        .accessibilityHidden(true)
-                    Text("Me: ").foregroundColor(LUColor.textSecondary)
-                        + Text(appState.displayName).foregroundColor(LUColor.violet)
-                }
-                .font(.subheadline)
-                Spacer()
-                #if DEBUG
-                Text("ID \(Data(appState.ownUserId.prefix(4)).hexString)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(LUColor.textSecondary)
-                #endif
             }
         }
     }

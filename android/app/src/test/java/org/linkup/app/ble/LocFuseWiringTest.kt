@@ -108,6 +108,7 @@ class LocFuseWiringTest {
 
     private fun point(): Radar6Plot.Point = Radar6Plot.Point(
         bearingDeg = 45.0,
+        bearingKnown = true,
         distanceM = 10.0,
         trueDistanceM = 10.0,
         haloM = 7.81025,

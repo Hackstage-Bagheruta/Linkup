@@ -43,25 +43,14 @@ export const KNOWN_DIVERGENCES = Object.freeze({
     why: 'Android ReportProtocol.kt:86-90 VENUE_BOUNDS (nibiru+halo) vs core report.mjs:92 / IssueReports.swift:78 (single nibiru bbox)',
   },
 
-  // D2/D3 — Android's two report decoders; tracked in PARITY-FIX-1 (a900532b).
-  'report/vector-path/report_payload_byte_flipped': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'FrameCodec.kt:351 geometry before signature vs ReportProtocol.kt:422' },
-  'report/vector-path/report_key_id_1': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'FrameCodec.kt:335 broadcast_kind vs ReportProtocol.kt:412 key_id' },
-  'report/vector-path/report_src_id_altered': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'OrgKeyStore.kt:118 organizer_source vs ReportProtocol.kt:421 src_id' },
-  'report/vector-path/report_src_id_all_00': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'FrameCodec.kt:259 source vs ReportProtocol.kt:358 src_id_reserved' },
-  'report/vector-path/report_src_id_all_ff': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'FrameCodec.kt:259 source vs ReportProtocol.kt:358 src_id_reserved' },
-  'report/vector-path/vote_src_id_all_ff': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'FrameCodec.kt:259 source vs ReportProtocol.kt:358 src_id_reserved' },
-  'report/vector-path/report_unknown_kind_7': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'FrameCodec.kt:309 broadcast_kind vs ReportProtocol.kt:372 unknown_kind' },
-  'report/vector-path/report_payload_version_2': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'FrameCodec.kt:338 payload_len vs ReportProtocol.kt:378 payload_version' },
-  'report/vector-path/report_category_10': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'FrameCodec.kt:343 payload_len vs ReportProtocol.kt:426 category' },
-  'report/vector-path/report_category_255': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'FrameCodec.kt:343 payload_len vs ReportProtocol.kt:426 category' },
-  'report/vector-path/report_outside_bbox': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'FrameCodec.kt:351 payload_len vs ReportProtocol.kt:430 out_of_bounds' },
-  'report/vector-path/vote_value_2': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'FrameCodec.kt:366 payload_len vs ReportProtocol.kt:447 vote_value' },
+  // D2/D3 — CLOSED by PARITY-FIX-1 (a900532b): FrameCodec no longer validates LOW-6 payload
+  // semantics; the wire path runs ReportProtocol.decodeFrame (signature before category/bounds/ttl/
+  // vote) and maps to the same DropReason vocabulary as iOS. Every report row is in the suites now.
   // The same disagreement seen through the shipped pipeline on one tampered vector.
-  'report/negative/report_payload_byte_flipped': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'Android wire path drops payload_len before the signature; core/iOS say signature' },
 
-  // D4 — HEATMAP future-dated grace; tracked in PARITY-FIX-1 (a900532b).
-  'heat/future/future_61s': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'RelayEngine.kt:335-338 (60 s) vs RelayEngine.swift:353 (300 s)' },
-  'heat/future/future_200s': { status: 'tracked', ref: 'PARITY-FIX-1 (a900532b)', why: 'RelayEngine.kt:335-338 (60 s) vs RelayEngine.swift:353 (300 s)' },
+  // D4 — CLOSED by PARITY-FIX-1 (a900532b): one pipeline clock skew (300 s) on both ports;
+  // HEAT.md §5.5's 60 s future rule is enforced when the snapshot is applied, so the frame is
+  // still relayed/deduped and the store rejects `future_timestamp`.
 });
 
 function runDriver() {

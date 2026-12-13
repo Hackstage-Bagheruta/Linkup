@@ -137,13 +137,7 @@ class LinkUpAppWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_title, content.title)
             views.setTextColor(R.id.widget_title, LinkUpTheme.accent)
 
-            if (content.peopleRange != null) {
-                views.setTextViewText(R.id.widget_people, content.peopleRange)
-                views.setTextColor(R.id.widget_people, LinkUpTheme.violet)
-                views.setViewVisibility(R.id.widget_people, View.VISIBLE)
-            } else {
-                views.setViewVisibility(R.id.widget_people, View.GONE)
-            }
+            views.setViewVisibility(R.id.widget_people, View.GONE)
 
             if (small) {
                 bindSmall(views, content)
@@ -183,7 +177,9 @@ class LinkUpAppWidgetProvider : AppWidgetProvider() {
             }
 
             val dots = intArrayOf(R.id.widget_dot_0, R.id.widget_dot_1, R.id.widget_dot_2, R.id.widget_dot_3)
-            bindCrowd(views, row, R.id.widget_crowd_label, dots)
+            views.setViewVisibility(R.id.widget_crowd_label, View.GONE)
+            views.setViewVisibility(R.id.widget_crowd_dots, View.GONE)
+            for (id in dots) views.setViewVisibility(id, View.GONE)
         }
 
         /** 4x2: up to two stages with queue wait + crowd word (iOS `:118-160`). */
@@ -233,30 +229,13 @@ class LinkUpAppWidgetProvider : AppWidgetProvider() {
                 } else {
                     views.setViewVisibility(ids.queue, View.GONE)
                 }
-                bindCrowd(views, row, ids.crowdLabel, ids.dots)
+                views.setViewVisibility(ids.crowdLabel, View.GONE)
+                for (id in ids.dots) views.setViewVisibility(id, View.GONE)
             }
 
             // The divider only exists between two rendered rows (iOS draws it between `prefix(2)` rows).
             views.setViewVisibility(R.id.widget_divider, if (rows.size >= 2) View.VISIBLE else View.GONE)
             views.setInt(R.id.widget_divider, "setBackgroundColor", LinkUpTheme.withAlpha(LinkUpTheme.textPrimary, 0.09f))
-        }
-
-        /** Crowd word + 4-dot meter in the CROWD-COLORS scale; hidden when the organizer published no level. */
-        private fun bindCrowd(views: RemoteViews, row: WidgetStageRow, labelId: Int, dots: IntArray) {
-            val color = row.crowdColor
-            if (color == null) {
-                views.setViewVisibility(labelId, View.GONE)
-                for (id in dots) views.setViewVisibility(id, View.GONE)
-                return
-            }
-            views.setViewVisibility(labelId, View.VISIBLE)
-            views.setTextViewText(labelId, row.crowdLabel ?: "")
-            views.setTextColor(labelId, LinkUpTheme.textSecondary)
-            val unlit = LinkUpTheme.withAlpha(LinkUpTheme.textPrimary, 0.25f)
-            for ((index, id) in dots.withIndex()) {
-                views.setViewVisibility(id, View.VISIBLE)
-                views.setInt(id, "setBackgroundColor", if (index < row.litDots) color else unlit)
-            }
         }
 
         private fun bindMessage(views: RemoteViews, message: String?) {

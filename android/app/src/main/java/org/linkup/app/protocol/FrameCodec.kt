@@ -339,52 +339,13 @@ object FrameCodec {
                             return FrameDecodeResult.Drop(DropReason.INVALID_UTF8)
                         }
                     }
-                    BcastKind.REPORT -> {
-                        if (keyId != ReportConstants.SELF_SIGNED_KEY_ID) {
-                            return FrameDecodeResult.Drop(DropReason.BROADCAST_KIND)
-                        }
-                        if (payloadLen != ReportConstants.REPORT_PAYLOAD_LEN ||
-                            payload[2] != ReportConstants.PAYLOAD_VERSION
-                        ) {
-                            return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
-                        }
-                        val cat = ReportCategory.fromCode(payload[3].toInt() and 0xFF)
-                            ?: return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
-                        val pBuf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
-                        if (!ReportProtocol.inBounds(pBuf.getInt(4), pBuf.getInt(8))) {
-                            return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
-                        }
-                        if (ttlSec != cat.ttlSec) {
-                            return FrameDecodeResult.Drop(DropReason.TTL)
-                        }
-                    }
-                    BcastKind.VOTE -> {
-                        if (keyId != ReportConstants.SELF_SIGNED_KEY_ID) {
-                            return FrameDecodeResult.Drop(DropReason.BROADCAST_KIND)
-                        }
-                        if (payloadLen != ReportConstants.VOTE_PAYLOAD_LEN ||
-                            payload[2] != ReportConstants.PAYLOAD_VERSION
-                        ) {
-                            return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
-                        }
-                        val voteVal = payload[3].toInt() and 0xFF
-                        if (voteVal > 1) {
-                            return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
-                        }
-                        if (ttlSec !in BleSpec.MIN_TTL_SEC..ReportConstants.MAX_VOTE_TTL_SEC) {
-                            return FrameDecodeResult.Drop(DropReason.TTL)
-                        }
-                    }
-                    BcastKind.RESOLVE -> {
-                        if (keyId == ReportConstants.SELF_SIGNED_KEY_ID) {
-                            return FrameDecodeResult.Drop(DropReason.UNKNOWN_KEY)
-                        }
-                        if (payloadLen != ReportConstants.RESOLVE_PAYLOAD_LEN ||
-                            payload[2] != ReportConstants.PAYLOAD_VERSION
-                        ) {
-                            return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
-                        }
-                    }
+                    // LOW-6 (PARITY-FIX-1 D2/D3): REPORT / VOTE / RESOLVE payload semantics are NOT
+                    // checked here. FrameCodec is the generic §5 wire decoder; ReportProtocol.decodeFrame
+                    // is the single LOW-6 decoder and it authenticates (src_id + Ed25519) BEFORE
+                    // category/bounds/ttl/vote checks, exactly like core and iOS. Keeping the old inline
+                    // rules here rejected tampered frames as payload_len before the signature and hid
+                    // the real reason from LOG-v1.
+                    BcastKind.REPORT, BcastKind.VOTE, BcastKind.RESOLVE -> Unit
                     BcastKind.HEATMAP -> {
                         if (keyId !in 1..8) return FrameDecodeResult.Drop(DropReason.BROADCAST_KIND)
                         if (ttlSec > 300) return FrameDecodeResult.Drop(DropReason.TTL)

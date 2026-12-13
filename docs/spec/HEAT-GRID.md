@@ -338,20 +338,41 @@ Inventory (as of this commit — the file is generated, so read it rather than t
 
 ---
 
-## 9. Open questions for the reviewer (BLE/crypto review, before any port)
+## 9. Rulings from the BLE/crypto review
+
+Five questions came out of the BLE/crypto review; all five are now ruled. The rulings were made by the
+BLE/crypto reviewer and confirmed by the human lead (`@alex-claude` NEED `488d678a`). Each question keeps its
+original wording; the paragraph under it is the decision, not a restatement of it.
 
 1. **The privacy delta in §1.** v1 = ~zone, scoped to a known festival; v2 = ~50 m cell, globally, per install,
    once per 60 s. Three options: (a) accept it as the price of "works everywhere"; (b) uplink at a coarser cell
    (~200 m) and emit the fine cell only to devices physically nearby over BLE — this changes the 3-reporter
    semantics, because a 200 m floor is a different floor; (c) rotate the install key per cell/day so one
-   install cannot be tracked across cells. This contract does not choose; the codec is the same for all three,
-   but (b) changes §5 and (c) changes §4.1.
+   install cannot be tracked across cells.
+
+   RULED (a): the fine 50 m cell on the uplink is accepted, as specced. The mitigations in force are opt-in OFF
+   by default, the 3-reporter floor, and no coordinates or identity in the frame. There is no key rotation now —
+   (c) would weaken Sybil dedup, which costs more than the cross-cell tracking it prevents. Revisit it before
+   public deploy, together with App Attest / Play Integrity.
 2. **§4.1's preimage shape** (`linkup-heat-up-v2` || cell_id u64 || level || people_bucket || window_end ||
    pubkey = 63 B). Is a u64 `cell_id` field the right width given ids are currently 5 bytes, or should the
    preimage carry the 5 significant bytes and a scheme byte?
+
+   RULED: the u64 BE `cell_id` in the preimage stays. The server REJECTS `cell_id >= 2^40`, and it rejects any
+   id outside the domain; there is a vector for it. The scheme stays inside the domain string (`-v2`): a new
+   scheme means a new string, never a reshaped field of an old one.
 3. **`peopleBucket` is not in the cell record.** v1 carried a people range bucket; v2 publishes `level` plus a
    reporter-count bucket only. Is that a loss the UI cares about, or is "how many reporters agree" enough?
+
+   RULED: `reporterBucket` is enough; there is no `peopleBucket` in v2.
 4. **`0x0f` sentinel.** §3 keeps `0x0f` as a read-only "measured but suppressed" marker. Is that worth the
    ambiguity with a future level 5, or should v2 declare the high nibble strictly `0..4` and reserve nothing?
+
+   RULED: the high nibble is strictly `0..4` and the reader rejects `0x0f`. There is no sentinel. A cell that
+   cannot be published is simply not emitted, so "suppressed" is an absence on the wire, not a value in a nibble.
 5. **Cell 16-cell cap.** 104 B payload / 222 B at hop 2 is comfortable now. If a city needs more cells per
    frame, the cap is the thing that moves first; is a 32-cell variant worth defining before the first port?
+
+   RULED: 16 cells per frame is enough now; no 32-cell variant until a measured case shows up.
+
+These rulings are frozen, and a change to any of them is a SPEC_CHANGE.
