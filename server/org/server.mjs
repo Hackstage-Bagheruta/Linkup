@@ -470,20 +470,22 @@ export function createOrgServer({
         return;
       }
       const at = now();
+      // §6.3: `?status=` filters the organizer WORKFLOW; `?state=` filters the LOW-6 lifecycle.
       const statusFilter = url.searchParams.get('status');
+      const stateFilter = url.searchParams.get('state');
       const rows = all(db, 'SELECT * FROM reports ORDER BY created_at DESC LIMIT 200');
       const reports = rows
         .map((row) => deskReportDto(row, all(db, 'SELECT yes FROM votes WHERE report_id = ? AND pending = 0', row.id), at))
-        .filter((r) => !statusFilter || r.status === statusFilter);
+        .filter((r) => (!statusFilter || r.status === statusFilter) && (!stateFilter || r.state === stateFilter));
       sendJson(res, 200, {
         generated_at: at,
         categories: CATEGORIES.map((c) => ({ code: c.code, id: c.id, threshold: c.threshold, ttl_sec: c.ttlSec })),
         counts: {
           total: reports.length,
-          active: reports.filter((r) => r.status === 'active').length,
-          escalated: reports.filter((r) => r.status === 'escalated').length,
-          resolved: reports.filter((r) => r.status === 'resolved').length,
-          expired: reports.filter((r) => r.status === 'expired').length,
+          active: reports.filter((r) => r.state === 'active').length,
+          escalated: reports.filter((r) => r.state === 'escalated').length,
+          resolved: reports.filter((r) => r.state === 'resolved').length,
+          expired: reports.filter((r) => r.state === 'expired').length,
         },
         reports,
       });
@@ -526,15 +528,15 @@ export function createOrgServer({
           }).frameHex;
           emitted = true;
         }
-        run(db, 'UPDATE reports SET resolved_at = ?, resolved_by = ?, resolution_status = ?, resolution_frame = ? WHERE id = ?',
-          at, auth.username, status, frameHex, id);
+        run(db, 'UPDATE reports SET resolved_at = ?, resolved_by = ?, resolution_status = ?, resolution_frame = ?, workflow_status = ? WHERE id = ?',
+          at, auth.username, status, frameHex, status, id);
         run(db, 'INSERT INTO audit (ts, actor, action, target) VALUES (?, ?, ?, ?)', at, auth.username, status, id);
       }
-      const current = one(db, 'SELECT resolved_at, resolution_status, resolution_frame FROM reports WHERE id = ?', id);
+      const current = one(db, 'SELECT resolved_at, resolution_status, resolution_frame, workflow_status FROM reports WHERE id = ?', id);
       sendJson(res, 200, {
         report_id: id,
         id,
-        status: current.resolution_status ?? status,
+        status: current.workflow_status ?? current.resolution_status ?? status,
         action: current.resolution_status === 'dismissed' ? 'dismiss' : 'resolve',
         resolved_at: current.resolved_at ?? null,
         resolution_status: current.resolution_status ?? null,

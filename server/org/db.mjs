@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS reports (
   resolved_at  INTEGER,
   resolved_by  TEXT,
   resolution_status TEXT,               -- 'resolved' | 'dismissed'
-  resolution_frame TEXT                 -- signed LOW-6 RESOLVE frame (hex) once resolved
+  resolution_frame TEXT,                -- signed LOW-6 RESOLVE frame (hex) once resolved
+  workflow_status TEXT NOT NULL DEFAULT 'new' -- desk workflow: new | resolved | dismissed (§6.3)
 );
 CREATE INDEX IF NOT EXISTS reports_reporter_ts ON reports(reporter, created_at);
 
@@ -116,6 +117,17 @@ export function openDb(dbPath = ':memory:') {
   if (dbPath !== ':memory:') db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(SCHEMA);
+
+  // v1.1 additive migration: desk workflow status is independent of the LOW-6 lifecycle. A database
+  // created before this column existed is upgraded in place; every already-closed report carries its
+  // resolution word over so the two fields agree after the split.
+  try {
+    db.exec("ALTER TABLE reports ADD COLUMN workflow_status TEXT NOT NULL DEFAULT 'new'");
+  } catch {
+    /* column already present */
+  }
+  db.exec(`UPDATE reports SET workflow_status = resolution_status
+           WHERE resolved_at IS NOT NULL AND resolution_status IS NOT NULL AND workflow_status = 'new'`);
 
   return {
     db,

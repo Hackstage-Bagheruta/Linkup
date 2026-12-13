@@ -123,23 +123,33 @@ export function activeReportDto(row, voteRows, nowSec) {
   };
 }
 
-/** Desk DTO: the public fields plus the organizer extras (threshold, age, TTL, resolution). */
+/**
+ * Desk DTO: the public fields plus the organizer extras (threshold, age, TTL, resolution).
+ *
+ * §6.3 [RULED] the desk carries TWO independent fields:
+ *   state  — the LOW-6 lifecycle coming off the network (active|escalated|resolved|expired|dismissed)
+ *   status — the organizer workflow written only by PATCH (new|resolved|dismissed)
+ * The device route keeps its frozen `status` = lifecycle spelling (activeReportDto unchanged).
+ */
 export function deskReportDto(row, voteRows, nowSec) {
   const cat = categoryOf(row.category);
-  const base = activeReportDto(row, voteRows, nowSec);
+  const { status: state, ...base } = activeReportDto(row, voteRows, nowSec);
+  const status = row.workflow_status ?? row.resolution_status ?? 'new';
   return {
     ...base,
     id: base.report_id,
+    state,
+    status,
     category_name: cat?.id ?? 'unknown',
     threshold: cat?.threshold ?? null,
     ttl_sec: cat?.ttlSec ?? 0,
-    votes_to_threshold: base.status === 'active'
+    votes_to_threshold: state === 'active'
       ? Math.max(0, (cat?.threshold ?? 0) - base.yes)
       : 0,
     age_sec: Math.max(0, nowSec - row.created_at),
     expires_in_sec: Math.max(0, row.expires_at - nowSec),
-    resolved: base.status === 'resolved' || base.status === 'dismissed',
-    resolution_status: row.resolution_status ?? (base.status === 'resolved' ? 'resolved' : null),
+    resolved: state === 'resolved' || state === 'dismissed',
+    resolution_status: row.resolution_status ?? (state === 'resolved' ? 'resolved' : null),
     resolved_at: row.resolved_at ?? null,
     resolved_by: row.resolved_by ?? null,
     resolution_frame_hex: row.resolution_frame ?? null,

@@ -264,6 +264,52 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     assert.equal('severity' in dto, false);
   });
 
+  await t.test('desk: state AND status are two independent fields, filters split, RESOLVE still flows', async () => {
+    const seed = '44'.repeat(32);
+    const id = crypto.randomBytes(8).toString('hex');
+    const created = await ctx.call('POST', '/device/v1/frames', {
+      token: await bearerFor(ctx, seed),
+      body: { frame: reportFrame(seed, { category: 2, lat: 43.961, lon: 28.641, createdAt: ctx.nowSec(), msgIdHex: id }) },
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.json));
+
+    let desk = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
+    let dto = desk.json.reports.find((r) => r.report_id === id);
+    assert.equal(dto.state, 'active', 'fresh report: state is the LOW-6 lifecycle');
+    assert.equal(dto.status, 'new', 'fresh report: status is the organizer workflow');
+
+    // §6.3: ?status= is the workflow, ?state= is the lifecycle.
+    const byWorkflow = await ctx.call('GET', '/org/v1/reports?status=new', { token: ctx.leadToken });
+    assert.ok(byWorkflow.json.reports.some((r) => r.report_id === id), '?status=new must include an untouched report');
+    const byLifecycle = await ctx.call('GET', '/org/v1/reports?state=active', { token: ctx.leadToken });
+    assert.ok(byLifecycle.json.reports.some((r) => r.report_id === id), '?state=active must include it');
+    const notExpired = await ctx.call('GET', '/org/v1/reports?state=expired', { token: ctx.leadToken });
+    assert.ok(!notExpired.json.reports.some((r) => r.report_id === id), '?state=expired must not include an active report');
+    const notResolved = await ctx.call('GET', '/org/v1/reports?status=resolved', { token: ctx.leadToken });
+    assert.ok(!notResolved.json.reports.some((r) => r.report_id === id), '?status=resolved must not include a new report');
+
+    // One PATCH moves the workflow, which emits the signed RESOLVE; the lifecycle follows.
+    const patch = await ctx.call('PATCH', `/org/v1/reports/${id}`, { token: ctx.leadToken, body: { status: 'resolved' } });
+    assert.equal(patch.status, 200, JSON.stringify(patch.json));
+    assert.equal(patch.json.status, 'resolved');
+    desk = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
+    dto = desk.json.reports.find((r) => r.report_id === id);
+    assert.equal(dto.state, 'resolved');
+    assert.equal(dto.status, 'resolved');
+
+    const feed = await ctx.call('GET', '/device/v1/reports/active', { token: await enrollDevice(ctx, makeDevice()) });
+    const resolveFrames = feed.json.frames.filter((hex) => {
+      const decoded = verifyFrame(hex, { 1: DEMO_PK });
+      return decoded.ok && decoded.kind === 'resolve' && decoded.reportId === id;
+    });
+    assert.equal(resolveFrames.length, 1, 'the desk PATCH must still reach phones as a signed RESOLVE frame');
+
+    // The device DTO keeps its frozen spelling: status = lifecycle, and there is no state key.
+    const deviceRow = feed.json.reports.find((r) => r.report_id === id);
+    assert.equal(deviceRow.status, 'resolved');
+    assert.equal('state' in deviceRow, false);
+  });
+
   await t.test('frame feed: GET /device/v1/reports/active returns aggregates + frames, no per-device leak', async () => {
     const seed = '33'.repeat(32);
     const msgId = crypto.randomBytes(8).toString('hex');
@@ -296,7 +342,8 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
       assert.equal(created.status, 200, JSON.stringify(created.json));
 
       let desk = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
-      assert.equal(desk.json.reports.find((r) => r.report_id === msgId).status, 'active');
+      assert.equal(desk.json.reports.find((r) => r.report_id === msgId).state, 'active');
+      assert.equal(desk.json.reports.find((r) => r.report_id === msgId).status, 'new');
 
       for (let i = 0; i < cat.threshold; i += 1) {
         const voterSeed = nextSeed();
@@ -310,7 +357,8 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
 
       desk = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
       const dto = desk.json.reports.find((r) => r.report_id === msgId);
-      assert.equal(dto.status, 'escalated');
+      assert.equal(dto.state, 'escalated', 'state is the LOW-6 lifecycle');
+      assert.equal(dto.status, 'new', 'status is the organizer workflow, untouched by votes');
       assert.equal(dto.yes, cat.threshold);
       assert.equal(dto.votes_to_threshold, 0);
       assert.equal(dto.threshold, cat.threshold);
@@ -361,7 +409,7 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
       assert.equal(noVote.status, 200);
     }
     const desk = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
-    assert.equal(desk.json.reports.find((r) => r.report_id === msgId).status, 'expired');
+    assert.equal(desk.json.reports.find((r) => r.report_id === msgId).state, 'expired');
 
     // TTL: long_queue expires at its own category TTL (1800 s), and votes after that are refused
     const ttlMsgId = crypto.randomBytes(8).toString('hex');
@@ -400,7 +448,9 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     assert.equal(decoded.reportId, id);
 
     const desk = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
-    assert.equal(desk.json.reports.find((r) => r.report_id === id).status, 'resolved');
+    const closed = desk.json.reports.find((r) => r.report_id === id);
+    assert.equal(closed.state, 'resolved', 'the signed RESOLVE drives the lifecycle');
+    assert.equal(closed.status, 'resolved', 'PATCH wrote the organizer workflow');
 
     // no more votes on a resolved report
     const v = await ctx.call('POST', '/device/v1/frames', {
@@ -538,7 +588,8 @@ test('ORG-BACKEND: state survives a restart (SQLite WAL on disk)', async (t) => 
   const json = await desk.json();
   const found = json.reports.find((r) => r.report_id === report.msg_id);
   assert.ok(found, 'report survives the restart');
-  assert.equal(found.status, 'active');
+  assert.equal(found.state, 'active', 'the LOW-6 lifecycle survives the restart');
+  assert.equal(found.status, 'new', 'the workflow column migrates with a default for an untouched report');
   assert.equal(found.lat, '43.960000');
   assert.equal(found.category, 4);
 
