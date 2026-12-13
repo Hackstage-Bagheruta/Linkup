@@ -11,7 +11,7 @@
   --stroke-soft: #1f231f;
   --text: #f4f6f3;
   --muted: #9da49d;
-  --faint: #687068;
+  --faint: #8d948d; /* was #687068: 3.4-3.9:1, failed WCAG AA; now 5.4-6.4:1 */
   --green: #00ff00;
   --green-dim: #1f7a1f;
   --pink: #e24cf8;
@@ -164,7 +164,66 @@ button { font: inherit; color: inherit; }
 button.small { padding: 8px 12px; font-size: 10px; }
 button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 
-:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+/* One visible focus indicator for every focusable thing, ≥3:1 against its background. */
+:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+a:focus-visible,
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible,
+summary:focus-visible,
+svg :focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+}
+
+/* The green ring must never disappear on a green control. */
+.primary-button:focus-visible,
+.brand-mark:focus-visible {
+  outline-color: #ffffff;
+  box-shadow: 0 0 0 6px #00ff0066;
+}
+
+/* Screen-reader skip target and programmatic focus: no ring needed on a heading/section. */
+h1:focus-visible [tabindex="-1"]:focus-visible,
+h1[tabindex="-1"]:focus-visible,
+.detail-card[tabindex="-1"]:focus-visible,
+.preview[tabindex="-1"]:focus-visible {
+  outline: 3px dashed var(--green);
+  outline-offset: 4px;
+}
+
+/* ---------- skip link ---------- */
+
+.skip-link {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translate(-50%, -120%);
+  z-index: 100;
+  background: var(--green);
+  color: #041004;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: .02em;
+  padding: 10px 16px;
+  border-radius: 0 0 10px 10px;
+  text-decoration: none;
+  transition: transform .12s ease;
+}
+
+.skip-link:focus-visible,
+.skip-link:focus {
+  transform: translate(-50%, 0);
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+}
 
 input[type="text"], input[type="search"], input[type="password"], input[type="number"], select, textarea {
   width: 100%;
@@ -350,6 +409,51 @@ main { max-width: 1600px; margin: auto; padding: 26px 4.2vw 36px; }
 .votes-pill[data-tone="confirmed"] { color: var(--coral); border-color: #ff6a604d; background: #ff6a6012; }
 .votes-pill[data-tone="open"] { color: var(--yellow); border-color: #ffe14d3d; }
 
+.toast {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--green-dim);
+  border-left: 3px solid var(--green);
+  border-radius: 10px;
+  background: #0d140e;
+  color: var(--text);
+  font-size: 12px;
+  min-height: 0;
+}
+
+.toast:empty { display: none; }
+.toast[data-tone="error"] { border-color: #7a2b26; border-left-color: var(--coral); color: #ffd9d5; }
+
+.filter-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 11px; color: var(--muted); min-height: 0; }
+.filter-status:empty { display: none; }
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--green-dim);
+  background: #0d140e;
+  color: var(--text);
+  border-radius: 50px;
+  padding: 4px 10px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.filter-chip[aria-current="true"] { border-color: var(--green); color: var(--green); }
+.filter-chip[aria-current="true"] .chip-x { color: var(--green); }
+
+.poi-table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+.poi-table th,
+.poi-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--stroke-soft); vertical-align: middle; }
+.poi-table th { font-size: 9px; letter-spacing: .1em; color: var(--muted); font-weight: 800; }
+.poi-table td { font-size: 12px; }
+.poi-table td select { padding: 6px 8px; font-size: 11px; }
+.poi-table tbody tr:last-child td { border-bottom: 0; }
+.poi-table .poi-kind { display: block; font-size: 9px; color: var(--faint); }
+
+.sent-list > * { display: block; }
+
 .empty { border: 1px dashed var(--stroke); border-radius: 12px; padding: 18px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .empty.small { padding: 12px; font-size: 11px; }
 
@@ -422,7 +526,7 @@ main { max-width: 1600px; margin: auto; padding: 26px 4.2vw 36px; }
 
 /* ---------- heat ---------- */
 
-.heat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 12px 0 0; }
+.heat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 12px 0 0; list-style: none; padding: 0; }
 
 .heat-cell {
   border: 1px solid var(--stroke);
@@ -467,7 +571,7 @@ main { max-width: 1600px; margin: auto; padding: 26px 4.2vw 36px; }
 
 .sent-block { margin-top: 18px; border-top: 1px solid var(--stroke-soft); padding-top: 12px; }
 .sent-heading { margin: 0 0 4px; font-size: 11px; letter-spacing: .1em; color: var(--muted); font-weight: 800; }
-.sent-list { display: grid; gap: 8px; margin-top: 8px; }
+.sent-list { display: grid; gap: 8px; margin-top: 8px; list-style: none; padding: 0; }
 
 .sent-row { border: 1px solid var(--stroke); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; }
 .sent-row .sent-title { font-size: 12px; font-weight: 700; }
@@ -504,5 +608,19 @@ footer { display: flex; justify-content: space-between; gap: 12px; padding: 22px
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .primary-button:hover { transform: none; }
+  *,
+  *::before,
+  *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .primary-button:hover,
+  .secondary-button:hover,
+  .report-card:hover,
+  .skip-link {
+    transform: none;
+  }
 }
