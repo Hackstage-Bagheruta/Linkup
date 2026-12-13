@@ -63,6 +63,35 @@ findCompassState({ plot, headingDeg, headingAccuracyDeg, prevState, now }) ->
 - `precisionM` = `plot.haloM` for a point (`u`, the uncertainty the label refuses to print as a distance, F3);
   `null` for a list row, which has no geometry.
 
+### Return contract — **[RULED]**, closed and frozen
+
+A Swift or Kotlin port must **map** this, not invent around it: the field names, the enum spellings and the
+nullability are the contract. Everything below is pinned by `compass_vectors.json` and replayed by
+`core/radar/compass.test.mjs`.
+
+| field | type | present | frozen value set / rule |
+|---|---|---|---|
+| `mode` | string enum | always | **exactly** `"arrow"` · `"look_around"` · `"no_data"` — snake_case, no other spelling, no `"unknown"`/`"idle"`/`"waiting"`. The port switch must be exhaustive over these three |
+| `arrowDeg` | number \| null | `number` **iff** `mode === "arrow"`; `null` otherwise | `[0, 360)`, degrees **clockwise from straight ahead** (0 = the friend is in front of the phone): `normalizeDegrees(plot.bearingDeg − headingDeg)`. Never negative, never 360 |
+| `label` | string \| null | `string` whenever a plot exists; `null` only when `plot` is `null` | copied **verbatim** from `plot.label` — `"40 m"` · `"~8 m"` · `"close by"` · `"Nearby, no direction (~25 m)"`. The compass never formats, rounds or re-derives a label (F3 owns them) |
+| `precisionM` | number \| null | `number` for a point, `null` for a list row or no plot | `= plot.haloM`, unrounded, the same `u` the label refuses to print as a distance (F3) |
+| `state` | object | always | RAM-only, never persisted, never on the wire. Thread it back as `prevState` next tick; selecting a different friend resets it to `newCompassState()` |
+
+`state` is opaque to the UI but **not** to the port, because a port round-trips it between ticks. Its fields are
+frozen too:
+
+| `state` field | type | meaning |
+|---|---|---|
+| `mode` | `"arrow"` \| `"look_around"` \| `"no_data"` | the mode that was reported last tick; `mode` and `state.mode` agree in every vector |
+| `knownStreak` | integer ≥ 0 | consecutive usable-bearing ticks (drives `arrowEnterTicks`); reset to 0 by `look_around` and `no_data` |
+| `lastKnownAt` | number \| null | local seconds of the last usable-bearing tick, `null` when none is held |
+| `lastArrowDeg` | number \| null | the angle actually shown last tick, `null` when nothing is held |
+
+Constants (`COMPASS`, exported and read by the generator as well — the port copies the numbers, never recomputes
+them): `arrowEnterTicks = 2`, `arrowExitSec = 5`, `maxHeadingAccuracyDeg = RADAR6.compassMaxAccuracyDeg` (45).
+`COMPASS_MODE` is `{ arrow: "arrow", lookAround: "look_around", noData: "no_data" }` — the key names are internal,
+**the string values are the contract**.
+
 ## 4. Hysteresis — the arrow must not flicker
 
 A bearing sitting on the F2 boundary would flip arrow ↔ look_around every tick (the same flicker
@@ -73,11 +102,36 @@ RADAR-WALK-1).
   *Look around* — one tick is not evidence.
 - **Exit**: only after `arrowExitSec = 5` s without a usable bearing; the last known angle is held meanwhile, so
   one bad tick does not blank the needle.
-- **What the hold may NOT cover**, because these are different failures wearing the same flag:
-  - a **missing or bad compass** (`headingOk` false) → immediate `look_around`. The angle is computed from that
-    heading, so holding it would draw a needle for a direction the phone is no longer facing;
-  - an **RSSI-contradicted GPS** (`rssiOverride`) → no hold. The bearing is junk, not noisy;
-  - a **list row** → no hold, and `no_data` already caught the distance-less case.
+### The three refusals — normative, not illustrative **[RULED]**
+
+"The arrow is held for 5 s" is where a port will accidentally hold a *junk* bearing. Each refusal below is a
+requirement with the vector ids that pin it, so a port can check itself against the file instead of inferring the
+rule from case names. A port that holds the angle in any of these three is **wrong even if its arrow looks
+right** — and it will look right, because the held angle came from a real bearing a moment earlier.
+
+**REQ-1 — a missing or bad compass goes to `look_around` immediately, with no hold.**
+`headingDeg` not finite, or `headingAccuracyDeg` outside `0..45`, means the angle cannot be computed, so a held
+angle would draw a needle for a direction the phone is no longer facing. The compass gate lives *inside* the
+hover: `canHold` requires `headingOk`. Vectors: `heading_missing_no_arrow`, `compass_46_deg_not_usable`,
+`compass_exactly_45_deg_usable` (inclusive boundary — 45 is usable, 46 is not), `r6_bad_compass_plot_is_look_around`,
+and sequence `compass_degrading_mid_find` where tick 2 (compass 60°) must be `look_around` even though tick 1 was
+`arrow`.
+
+**REQ-2 — an RSSI-contradicted GPS (F1) goes to `look_around` immediately, with no hold.**
+`plot.rssiOverride === true` means the GPS direction is the thing we stopped trusting (LOC-FAR + F1), so it is
+junk rather than noise: no hold. Vector: `r6_rssi_override_plot_is_look_around`. This is the F1/F2 distinction in
+one line — F1 says the *distance* is bounded by the radio, F2 says the *direction* is therefore unknown.
+
+**REQ-3 — a list row never holds an arrow.**
+`plot.kind === "list"` has no geometry at all: `look_around` when the row carries a distance
+(`list_with_distance_look_around`, `r6_no_peer_fix_is_list`), `no_data` when the distance is unknown
+(`list_without_distance_no_data`). A latched angle surviving onto a list row is the exact defect the vectors
+caught in the first draft of this module.
+
+The positive half is normative too: `hold_arrow_through_one_bad_tick` (2 s, still `arrow`),
+`hold_boundary_exactly_5s_still_arrow` (5 s exactly, still `arrow`, `<=` not `<`) and
+`hold_expires_after_5s_look_around` (6 s, `look_around`, angle dropped). Sequence
+`boundary_flicker_does_not_flip_every_tick` requires **at most one** mode change over seven alternating ticks.
 
 ## 5. Worked states (all pinned in the vectors)
 
