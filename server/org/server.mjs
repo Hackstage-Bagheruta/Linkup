@@ -13,12 +13,24 @@
  * LOW-6 (docs/spec/LOW-6.md, core/reports/report.mjs) is the single source for categories,
  * thresholds, TTLs and the 3-reports/10-min anti-abuse rule. No free text is stored.
  *
- * Env: ORG_PORT (8788), ORG_HOST (127.0.0.1), ORG_DB_PATH, ORG_HEAT_URL, ORG_SIGNING_SEED_HEX,
- *      ORG_SIGNING_KEY_ID (1), ORG_DESK_TOKEN (bootstrap lead token), ORG_BOOTSTRAP_USER/PASSWORD.
+ * Env: ORG_PORT (8788), ORG_HOST (127.0.0.1), ORG_DB_PATH, ORG_HEAT_URL, ORG_HEAT_TOKEN,
+ *      ORG_HEAT_ZONES_PATH, ORG_SIGNING_SEED_HEX, ORG_SIGNING_KEY_ID (1), ORG_DESK_TOKEN.
+ *
+ * RULINGS BAKED IN (do not re-open — the conformance harness pins them):
+ *  - duplicate_report is NOT a 409: re-posting the same REPORT frame is an idempotent accept
+ *    ({accepted:true, duplicate:true}), because phones queue frames offline and retry. Only a
+ *    RE-VOTE by the same device is refused silently (first vote wins, LOW-6 §4.2).
+ *  - the desk surface uses the frozen spellings: POST/DELETE /org/v1/session, GET /org/v1/whoami,
+ *    GET /org/v1/heat + POST /org/v1/heat/{zone_id}, GET /org/v1/venues, PATCH /org/v1/pois/{id},
+ *    GET|POST /org/v1/announcements, PATCH /org/v1/reports/{id} {status}. The old /login, /logout
+ *    and /heatmap spellings remain as aliases but the contract names are the ones to use.
+ *  - a RESOLVE frame produced by the desk MUST be served back in
+ *    GET /device/v1/reports/active frames[], otherwise no phone ever learns the report is closed.
  */
 
 import http from 'node:http';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, one, all, run } from './db.mjs';
@@ -28,6 +40,7 @@ import {
   ORG_REPORT_CONSTANTS,
   activeReportDto,
   countVotes,
+  decodeFrame,
   decodeReportFrame,
   deskReportDto,
   frameTimeError,
@@ -36,13 +49,17 @@ import {
   reportState,
 } from './reports.mjs';
 import { keyFromSeed } from '../../core/reports/report.mjs';
+// HEATMAP frames (GET /heatmap) are a different BCAST kind than LOW-6 report/vote/resolve frames:
+// they MUST be decoded with the HEAT decoder, never with the LOW-6 one (one decoder per frame kind).
+import { HEAT_CONSTANTS, buildHeatmapFrame, decodeHeatmapFrame } from '../../core/heatmap/heatmap.mjs';
 import {
+  buildAlertFrame,
   buildResolutionFrame,
   buildStageUpdateFrame,
-  validateStageUpdate,
+  validateAnnouncement,
   verifyFrame,
 } from './announce.mjs';
-import { createHeatProxy } from './heat.mjs';
+import { createHeatProxy, parseHeatmapLevels } from './heat.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
@@ -69,7 +86,7 @@ const nowSecDefault = () => Math.floor(Date.now() / 1000);
 // small crypto helpers
 
 const sha256Hex = (value) => crypto.createHash('sha256').update(value).digest('hex');
-const randomToken = () => crypto.randomBytes(32).toString('base64url');
+const randomToken = () => crypto.randomBytes(32).toString('hex'); // opaque 32-byte hex bearer (msg 7313)
 
 function scryptHex(password, saltHex) {
   const { N, r, p, keylen } = ORG_CONSTANTS.scrypt;
@@ -148,6 +165,15 @@ function readBody(req, maxBytes = ORG_CONSTANTS.maxBodyBytes) {
   });
 }
 
+const safeJson = (text) => {
+  if (typeof text !== 'string' || text === '') return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
 const parseJson = (buf) => {
   if (!buf || buf.length === 0) throw new Error('empty_body');
   try {
@@ -167,11 +193,15 @@ const bearer = (req) => {
 /** method -> Allow header for every known path. Anything else is 404. */
 const ROUTES = new Map([
   ['/org/v1/health', 'GET, OPTIONS'],
-  ['/org/v1/login', 'POST, OPTIONS'],
-  ['/org/v1/logout', 'POST, OPTIONS'],
+  ['/org/v1/session', 'POST, DELETE, OPTIONS'],
+  ['/org/v1/login', 'POST, OPTIONS'],   // alias kept for old callers
+  ['/org/v1/logout', 'POST, OPTIONS'],  // alias kept for old callers
+  ['/org/v1/whoami', 'GET, OPTIONS'],
   ['/org/v1/reports', 'GET, OPTIONS'],
-  ['/org/v1/announcements', 'POST, OPTIONS'],
-  ['/org/v1/heatmap', 'GET, OPTIONS'],
+  ['/org/v1/announcements', 'GET, POST, OPTIONS'],
+  ['/org/v1/heat', 'GET, OPTIONS'],
+  ['/org/v1/heatmap', 'GET, OPTIONS'],  // alias kept for old callers
+  ['/org/v1/venues', 'GET, OPTIONS'],
   ['/org/v1/users', 'POST, OPTIONS'],
   ['/device/v1/enroll', 'POST, OPTIONS'],
   ['/device/v1/frames', 'POST, OPTIONS'],
@@ -192,6 +222,9 @@ export function createOrgServer({
   port = 8788,
   dbPath = process.env.ORG_DB_PATH || path.join(REPO_ROOT, '.org-data/org.db'),
   heatUrl = process.env.ORG_HEAT_URL || 'http://127.0.0.1:8787',
+  heatToken = process.env.ORG_HEAT_TOKEN || process.env.HEAT_ORGANIZER_TOKEN || null,
+  heatZonesPath = process.env.ORG_HEAT_ZONES_PATH || process.env.HEAT_ZONES_PATH
+    || path.join(REPO_ROOT, 'fixtures/map/heat_zones.json'),
   signingSeedHex = process.env.ORG_SIGNING_SEED_HEX || null,
   signingKeyId = Number(process.env.ORG_SIGNING_KEY_ID || 1),
   deskToken = process.env.ORG_DESK_TOKEN || null,
@@ -201,12 +234,23 @@ export function createOrgServer({
 } = {}) {
   const { db, close: closeDb } = openDb(dbPath);
   const heat = heatProxy ?? createHeatProxy({ baseUrl: heatUrl });
+  // Bundled zones double as the venue/POI list (MSG 7313 §6 #10): id, name, centroid from the polygon.
+  const zonesDoc = JSON.parse(fs.readFileSync(heatZonesPath, 'utf8'));
+  const zones = (zonesDoc.zones ?? []).map((z) => {
+    const ring = z.polygon ?? z.ring ?? [];
+    const pts = ring.map(([lon, lat]) => [lon, lat]);
+    const lat = pts.length ? pts.reduce((a, p) => a + p[1], 0) / pts.length : null;
+    const lon = pts.length ? pts.reduce((a, p) => a + p[0], 0) / pts.length : null;
+    return { id: `zone-${z.id}`, zone_id: z.id, name: z.name ?? `zone ${z.id}`, lat, lon };
+  });
+  const zoneCount = zonesDoc.zone_count ?? zones.length;
 
   // --- org signing key -----------------------------------------------------
   if (!signingSeedHex) {
     throw new Error('ORG_SIGNING_SEED_HEX is required: resolutions and announcements must be signed');
   }
-  const { publicKey: orgPublicKey } = keyFromSeed(signingSeedHex);
+  const orgSigningKey = keyFromSeed(signingSeedHex);
+  const orgPublicKey = orgSigningKey.publicKey;
   const orgKeys = { [signingKeyId]: orgPublicKey.toString('hex') };
 
   /** Bootstrap: ORG_DESK_TOKEN creates/refreshes a `lead` user's token at start (root-only env). */
@@ -294,9 +338,11 @@ export function createOrgServer({
       return;
     }
 
-    if (method === 'POST' && url.pathname === '/org/v1/login') {
+    if (method === 'POST' && (url.pathname === '/org/v1/session' || url.pathname === '/org/v1/login')) {
       const body = parseJson(await readBody(req));
-      if (typeof body?.username !== 'string' || typeof body?.password !== 'string') {
+      const user = body?.user ?? body?.username;
+      const pass = body?.pass ?? body?.password;
+      if (typeof user !== 'string' || typeof pass !== 'string') {
         sendJson(res, 400, { error: 'invalid_credentials_body' });
         return;
       }
@@ -304,22 +350,23 @@ export function createOrgServer({
         sendJson(res, 429, { error: 'rate_limited' });
         return;
       }
-      const user = one(db, 'SELECT username, role, pw_salt, pw_scrypt, disabled FROM org_users WHERE username = ?', body.username);
-      const okScrypt = user && !user.disabled
-        && constantTimeEquals(scryptHex(body.password, user.pw_salt), user.pw_scrypt);
+      const row = one(db, 'SELECT username, role, pw_salt, pw_scrypt, disabled FROM org_users WHERE username = ?', user);
+      const okScrypt = row && !row.disabled
+        && constantTimeEquals(scryptHex(pass, row.pw_salt), row.pw_scrypt);
       if (!okScrypt) {
-        sendJson(res, 401, { error: 'invalid_credentials' });
+        sendJson(res, 401, { error: 'unauthorized' });
         return;
       }
       const token = randomToken();
+      const expiresTs = now() + ORG_CONSTANTS.orgTokenTtlSec;
       run(db, 'INSERT INTO org_tokens (token_hash, username, created_at, expires_at, revoked) VALUES (?, ?, ?, ?, 0)',
-        sha256Hex(token), user.username, now(), now() + ORG_CONSTANTS.orgTokenTtlSec);
-      run(db, 'INSERT INTO audit (ts, actor, action, target) VALUES (?, ?, ?, ?)', now(), user.username, 'login', null);
-      sendJson(res, 200, { token, role: user.role, expires_at: now() + ORG_CONSTANTS.orgTokenTtlSec });
+        sha256Hex(token), row.username, now(), expiresTs);
+      run(db, 'INSERT INTO audit (ts, actor, action, target) VALUES (?, ?, ?, ?)', now(), row.username, 'session', null);
+      sendJson(res, 200, { token, role: row.role, expires_ts: expiresTs, expires_at: expiresTs });
       return;
     }
 
-    if (method === 'POST' && url.pathname === '/org/v1/logout') {
+    if ((method === 'POST' || method === 'DELETE') && (url.pathname === '/org/v1/logout' || url.pathname === '/org/v1/session')) {
       const token = bearer(req);
       if (!token) { sendJson(res, 401, { error: 'unauthorized' }); return; }
       run(db, 'UPDATE org_tokens SET revoked = 1 WHERE token_hash = ?', sha256Hex(token));
@@ -364,9 +411,11 @@ export function createOrgServer({
         return;
       }
       const at = now();
+      const statusFilter = url.searchParams.get('status');
       const rows = all(db, 'SELECT * FROM reports ORDER BY created_at DESC LIMIT 200');
-      const reports = rows.map((row) =>
-        deskReportDto(row, all(db, 'SELECT yes FROM votes WHERE report_id = ? AND pending = 0', row.id), at));
+      const reports = rows
+        .map((row) => deskReportDto(row, all(db, 'SELECT yes FROM votes WHERE report_id = ? AND pending = 0', row.id), at))
+        .filter((r) => !statusFilter || r.status === statusFilter);
       sendJson(res, 200, {
         generated_at: at,
         categories: CATEGORIES.map((c) => ({ code: c.code, id: c.id, threshold: c.threshold, ttl_sec: c.ttlSec })),
@@ -383,46 +432,56 @@ export function createOrgServer({
     }
 
     const orgReportMatch = REPORT_PATH.exec(url.pathname);
-    if (orgReportMatch && method === 'PATCH') {
+    const resolvePathMatch = /^\/org\/v1\/reports\/([0-9a-f]{16})\/resolve$/.exec(url.pathname);
+    if ((orgReportMatch && method === 'PATCH') || (resolvePathMatch && method === 'POST')) {
       const auth = authOrg(req);
       if (!requireRole(auth, ['organizer', 'lead'])) {
-        sendJson(res, auth.ok ? 403 : 401, { error: auth.ok ? 'forbidden' : auth.reason });
+        sendJson(res, auth.ok ? 403 : 401, { error: auth.ok ? 'forbidden' : 'unauthorized' });
         return;
       }
-      const body = parseJson(await readBody(req));
-      const action = body?.action;
-      if (action !== 'resolve' && action !== 'dismiss') {
-        sendJson(res, 400, { error: 'invalid_action' });
+      const body = method === 'POST' && resolvePathMatch ? { status: 'resolved' } : parseJson(await readBody(req));
+      // Frozen spellings (msg 7313 + ORGANIZER-PLATFORM §6): {status:"resolved"|"dismissed"}.
+      // The old {action:"resolve"|"dismiss"} shape is still accepted so nothing breaks mid-flight.
+      const status = body?.status ?? (body?.action === 'resolve' ? 'resolved' : body?.action === 'dismiss' ? 'dismissed' : undefined);
+      if (status !== 'resolved' && status !== 'dismissed') {
+        sendJson(res, 400, { error: 'invalid_status' });
         return;
       }
-      const id = orgReportMatch[1];
+      const id = (orgReportMatch ?? resolvePathMatch)[1];
       const row = one(db, 'SELECT * FROM reports WHERE id = ?', id);
       if (!row) {
         sendJson(res, 404, { error: 'not_found' });
         return;
       }
       const at = now();
-      // `dismiss` and `resolve` both close the report; the difference is the signed frame the phones
-      // get: resolve emits the LOW-6 RESOLVE frame, dismiss records an organizer-only dismissal
-      // (still a resolution for the desk, but it does not claim the issue was confirmed).
-      let resolution = null;
-      if (action === 'resolve') {
-        resolution = buildResolutionFrame({
-          signingSeedHex,
-          keyId: signingKeyId,
-          reportIdHex: id,
-          createdAt: at,
-        });
+      // Idempotent by report_id: a second resolve NEVER emits a second RESOLVE frame.
+      let frameHex = row.resolution_frame ?? null;
+      let emitted = false;
+      if (!row.resolved_at) {
+        if (status === 'resolved') {
+          frameHex = buildResolutionFrame({
+            signingSeedHex,
+            keyId: signingKeyId,
+            reportIdHex: id,
+            createdAt: at,
+          }).frameHex;
+          emitted = true;
+        }
+        run(db, 'UPDATE reports SET resolved_at = ?, resolved_by = ?, resolution_status = ?, resolution_frame = ? WHERE id = ?',
+          at, auth.username, status, frameHex, id);
+        run(db, 'INSERT INTO audit (ts, actor, action, target) VALUES (?, ?, ?, ?)', at, auth.username, status, id);
       }
-      run(db, 'UPDATE reports SET resolved_at = ?, resolved_by = ?, resolution_frame = ? WHERE id = ?',
-        at, auth.username, resolution?.frameHex ?? null, id);
-      run(db, 'INSERT INTO audit (ts, actor, action, target) VALUES (?, ?, ?, ?)', at, auth.username, action, id);
+      const current = one(db, 'SELECT resolved_at, resolution_status, resolution_frame FROM reports WHERE id = ?', id);
       sendJson(res, 200, {
+        report_id: id,
         id,
-        action,
-        resolved_at: at,
-        resolution_frame_hex: resolution?.frameHex ?? null,
-        resolution_kind: resolution ? REPORT_CONSTANTS.kindResolve : null,
+        status: current.resolution_status ?? status,
+        action: current.resolution_status === 'dismissed' ? 'dismiss' : 'resolve',
+        resolved_at: current.resolved_at ?? null,
+        resolution_status: current.resolution_status ?? null,
+        resolution_frame_hex: current.resolution_frame ?? null,
+        resolution_kind: current.resolution_frame ? REPORT_CONSTANTS.kindResolve : null,
+        emitted,
       });
       return;
     }
@@ -430,41 +489,189 @@ export function createOrgServer({
     if (method === 'POST' && url.pathname === '/org/v1/announcements') {
       const auth = authOrg(req);
       if (!requireRole(auth, ['organizer', 'lead'])) {
-        sendJson(res, auth.ok ? 403 : 401, { error: auth.ok ? 'forbidden' : auth.reason });
+        sendJson(res, auth.ok ? 403 : 401, { error: auth.ok ? 'forbidden' : 'unauthorized' });
         return;
       }
       const body = parseJson(await readBody(req));
-      if (body?.type !== undefined && body.type !== 'stage_update') {
-        sendJson(res, 400, { error: 'unsupported_type' });
-        return;
-      }
-      const valid = validateStageUpdate(body);
+      const valid = validateAnnouncement(body);
       if (!valid.ok) {
         sendJson(res, 400, { error: valid.reason });
         return;
       }
       const at = now();
-      const built = buildStageUpdateFrame({
-        signingSeedHex,
-        keyId: signingKeyId,
-        payload: valid.value,
-        createdAt: at,
-      });
-      run(db, 'INSERT INTO announcements (id, kind, frame_hex, created_at, created_by) VALUES (?, ?, ?, ?, ?)',
-        built.msgIdHex, 'stage_update', built.frameHex, at, auth.username);
-      run(db, 'INSERT INTO audit (ts, actor, action, target) VALUES (?, ?, ?, ?)', at, auth.username, 'announce_stage', built.msgIdHex);
+      const announcement = valid.value;
+      let built;
+      try {
+        built = announcement.kind === 'alert'
+          ? buildAlertFrame({ signingSeedHex, keyId: signingKeyId, text: announcement.text, createdAt: at })
+          : buildStageUpdateFrame({ signingSeedHex, keyId: signingKeyId, payload: announcement.payload, createdAt: at });
+      } catch (err) {
+        sendJson(res, 400, { error: 'invalid_announcement', reason: String(err?.message || err) });
+        return;
+      }
+      run(db, `INSERT INTO announcements (id, kind, frame_hex, title, body, priority, audience, created_at, expires_ts, created_by)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        built.msgIdHex, announcement.kind, built.frameHex, announcement.title ?? null,
+        announcement.body ?? null, announcement.priority ?? null,
+        JSON.stringify(announcement.audience), at, announcement.expiresTs, auth.username);
+      run(db, 'INSERT INTO audit (ts, actor, action, target) VALUES (?, ?, ?, ?)', at, auth.username, `announce_${announcement.kind}`, built.msgIdHex);
       sendJson(res, 201, {
         id: built.msgIdHex,
-        kind: 'stage_update',
+        kind: announcement.kind,
         created_at: at,
+        expires_ts: announcement.expiresTs,
         ttl_sec: built.ttlSec,
+        audience: announcement.audience,
+        title: announcement.title ?? null,
+        body: announcement.body ?? null,
+        priority: announcement.priority ?? null,
+        text: announcement.text ?? null,
         frame_hex: built.frameHex,
-        verify: verifyFrame(built.frameHex, orgKeys),
+        signed_frame_b64: Buffer.from(built.frameHex, 'hex').toString('base64'),
       });
       return;
     }
 
-    if (method === 'GET' && url.pathname === '/org/v1/heatmap') {
+    if (method === 'GET' && url.pathname === '/org/v1/announcements') {
+      const auth = authOrg(req);
+      if (!auth.ok) {
+        sendJson(res, auth.reason === 'rate_limited' ? 429 : 401, { error: auth.reason === 'rate_limited' ? 'rate_limited' : 'unauthorized' });
+        return;
+      }
+      const sinceRaw = url.searchParams.get('since');
+      const since = sinceRaw === null ? 0 : Number(sinceRaw);
+      if (!Number.isFinite(since) || since < 0) {
+        sendJson(res, 400, { error: 'invalid_since' });
+        return;
+      }
+      const rows = all(db, 'SELECT * FROM announcements WHERE created_at >= ? ORDER BY created_at DESC LIMIT 50', since);
+      sendJson(res, 200, {
+        announcements: rows.map((r) => ({
+          id: r.id,
+          kind: r.kind,
+          created_at: r.created_at,
+          expires_ts: r.expires_ts,
+          title: r.title,
+          body: r.body,
+          priority: r.priority,
+          audience: safeJson(r.audience) ?? { kind: 'all', zone_ids: [] },
+          frame_hex: r.frame_hex,
+          signed_frame_b64: Buffer.from(r.frame_hex, 'hex').toString('base64'),
+        })),
+      });
+      return;
+    }
+
+    if (method === 'GET' && url.pathname === '/org/v1/whoami') {
+      const auth = authOrg(req);
+      if (!auth.ok) {
+        sendJson(res, auth.reason === 'rate_limited' ? 429 : 401, { error: auth.reason === 'rate_limited' ? 'rate_limited' : 'unauthorized' });
+        return;
+      }
+      const row = one(db, 'SELECT expires_at FROM org_tokens WHERE token_hash = ?', sha256Hex(bearer(req)));
+      sendJson(res, 200, {
+        user: auth.username,
+        role: auth.role,
+        key_id: signingKeyId,
+        expires_ts: row?.expires_at ?? null,
+        service: ORG_CONSTANTS.service,
+        api_version: ORG_CONSTANTS.apiVersion,
+      });
+      return;
+    }
+
+    if (method === 'GET' && url.pathname === '/org/v1/venues') {
+      const auth = authOrg(req);
+      if (!auth.ok) {
+        sendJson(res, auth.reason === 'rate_limited' ? 429 : 401, { error: auth.reason === 'rate_limited' ? 'rate_limited' : 'unauthorized' });
+        return;
+      }
+      const statuses = new Map(all(db, 'SELECT poi_id, status FROM poi_status').map((r) => [r.poi_id, r.status]));
+      sendJson(res, 200, {
+        venue: zonesDoc.venue ?? zonesDoc.name ?? 'nibiru',
+        zone_count: zoneCount,
+        zones: zones.map((z) => ({ zone_id: z.zone_id, id: z.id, name: z.name })),
+        pois: zones.map((z) => ({
+          id: z.id,
+          zone_id: z.zone_id,
+          name: z.name,
+          lat: z.lat,
+          lon: z.lon,
+          status: statuses.get(z.id) ?? 'open',
+        })),
+      });
+      return;
+    }
+
+    const poiMatch = /^\/org\/v1\/pois\/([A-Za-z0-9._:-]{1,64})$/.exec(url.pathname);
+    if (poiMatch && method === 'PATCH') {
+      const auth = authOrg(req);
+      if (!requireRole(auth, ['organizer', 'lead'])) {
+        sendJson(res, auth.ok ? 403 : 401, { error: auth.ok ? 'forbidden' : 'unauthorized' });
+        return;
+      }
+      const body = parseJson(await readBody(req));
+      const status = body?.status;
+      if (!['open', 'busy', 'closed', 'moved'].includes(status)) {
+        sendJson(res, 400, { error: 'invalid_status' });
+        return;
+      }
+      const poi = zones.find((z) => z.id === poiMatch[1] || `zone-${z.zone_id}` === poiMatch[1]);
+      if (!poi) {
+        sendJson(res, 404, { error: 'not_found' });
+        return;
+      }
+      run(db, `INSERT INTO poi_status (poi_id, status, updated_at, updated_by) VALUES (?, ?, ?, ?)
+               ON CONFLICT(poi_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at,
+                 updated_by = excluded.updated_by`, poi.id, status, now(), auth.username);
+      sendJson(res, 200, { id: poi.id, zone_id: poi.zone_id, status, updated_at: now() });
+      return;
+    }
+
+    const heatZoneMatch = /^\/org\/v1\/heat\/(\d{1,3})$/.exec(url.pathname);
+    if (heatZoneMatch && method === 'POST') {
+      const auth = authOrg(req);
+      if (!requireRole(auth, ['organizer', 'lead'])) {
+        sendJson(res, auth.ok ? 403 : 401, { error: auth.ok ? 'forbidden' : 'unauthorized' });
+        return;
+      }
+      const zoneId = Number(heatZoneMatch[1]);
+      if (!Number.isInteger(zoneId) || zoneId < 0 || zoneId >= zoneCount) {
+        sendJson(res, 400, { error: 'invalid_zone' });
+        return;
+      }
+      const body = parseJson(await readBody(req));
+      if (!(body?.level === null || (Number.isInteger(body?.level) && body.level >= 0 && body.level <= 4))) {
+        sendJson(res, 400, { error: 'invalid_level' });
+        return;
+      }
+      if (!heatToken) {
+        sendJson(res, 503, { error: 'heat_write_disabled', reason: 'ORG_HEAT_TOKEN unset' });
+        return;
+      }
+      try {
+        const upstream = await fetch(`${heatUrl.replace(/\/$/, '')}/organizer`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${heatToken}` },
+          body: JSON.stringify({ zone_id: zoneId, level: body.level, updated_at: now() }),
+          signal: AbortSignal.timeout(1500),
+        });
+        if (!upstream.ok) {
+          sendJson(res, 502, { error: 'heat_write_failed', status: upstream.status });
+          return;
+        }
+      } catch (err) {
+        sendJson(res, 504, { error: 'heat_write_timeout', reason: String(err?.message || err) });
+        return;
+      }
+      // The override must be visible on the very next desk read, so drop the proxied snapshot.
+      heat.invalidate?.();
+      run(db, 'INSERT INTO audit (ts, actor, action, target) VALUES (?, ?, ?, ?)', now(), auth.username, 'heat_override', String(zoneId));
+      sendJson(res, 200, { zone_id: zoneId, level: body.level, forwarded: true, updated_at: now() });
+      return;
+    }
+
+    if (method === 'GET' && (url.pathname === '/org/v1/heat' || url.pathname === '/org/v1/heatmap')) {
       const auth = authOrg(req);
       if (!auth.ok) {
         sendJson(res, auth.reason === 'rate_limited' ? 429 : 401, { error: auth.reason });
@@ -475,7 +682,67 @@ export function createOrgServer({
         sendJson(res, 503, { error: 'heatmap_unavailable', reason: result.error });
         return;
       }
-      sendJson(res, 200, { ...result.body, cached: result.cached, stale_reason: result.stale_reason ?? null });
+      const upstream = result.body;
+      // zones[] comes from the frame's own levels (never from a second source), so the desk and the
+      // phones cannot disagree about a level.
+      let levels = null;
+      let upstreamVerified = false;
+      let decodedReason = null;
+      try {
+        const decoded = decodeHeatmapFrame(upstream.frame_hex, orgKeys);
+        if (decoded.ok) {
+          upstreamVerified = true;
+          levels = decoded.frame.levels;
+        } else {
+          decodedReason = decoded.reason;
+        }
+      } catch (err) {
+        decodedReason = String(err?.message || err);
+      }
+      if (!upstreamVerified) {
+        // The uplink may sign with a key this deployment does not carry. The levels are still the
+        // authority for the map, so re-sign exactly those levels with the organizer key: every frame
+        // the desk or a phone receives verifies against org_keys.json.
+        const parsed = parseHeatmapLevels(upstream.frame_hex);
+        if (parsed.ok) levels = parsed.levels;
+      }
+      let frameHex = upstream.frame_hex;
+      let resigned = false;
+      let snapshotAt = upstream.snapshot_at ?? null;
+      let ttlSec = upstream.ttl_sec ?? HEAT_CONSTANTS.ttlSec;
+      if (Array.isArray(levels) && !upstreamVerified) {
+        try {
+          frameHex = Buffer.from(buildHeatmapFrame({
+            keyId: signingKeyId,
+            privateKey: orgSigningKey.privateKey,
+            publicKey: orgPublicKey,
+            msgId: crypto.randomBytes(8),
+            snapshotAt: now(),
+            ttlSec: HEAT_CONSTANTS.ttlSec,
+            levels,
+          })).toString('hex');
+          resigned = true;
+          snapshotAt = now();
+          ttlSec = HEAT_CONSTANTS.ttlSec;
+        } catch {
+          frameHex = upstream.frame_hex;
+        }
+      }
+      const zoneLevels = Array.isArray(levels)
+        ? levels.map((level, zoneId) => ({ zone_id: zoneId, level: level === null ? 'unknown' : level }))
+        : [];
+      sendJson(res, 200, {
+        ...upstream,
+        frame_hex: frameHex,
+        snapshot_at: snapshotAt,
+        ttl_sec: ttlSec,
+        zones: zoneLevels,
+        upstream_frame_verified: upstreamVerified,
+        upstream_decode_error: decodedReason,
+        resigned,
+        cached: result.cached,
+        stale_reason: result.stale_reason ?? null,
+      });
       return;
     }
 
@@ -533,13 +800,14 @@ export function createOrgServer({
       // ONE decoder for the whole project: core/reports decodeFrame (LOW-6 §4, SPEC §7.1).
       const decoded = decodeReportFrame(body.frame, orgKeys);
       if (!decoded.ok) {
-        sendJson(res, 400, { error: 'bad_frame', reason: decoded.reason });
+        // Contract §4 spelling: a frame that cannot be decoded is `frame_hex_invalid`.
+        sendJson(res, 400, { error: 'frame_hex_invalid', reason: decoded.reason });
         return;
       }
       const frame = decoded.frame;
       const timeError = frameTimeError(frame, now());
       if (timeError) {
-        sendJson(res, 400, { error: 'bad_frame', reason: timeError });
+        sendJson(res, 400, { error: 'frame_hex_invalid', reason: timeError });
         return;
       }
       if (frame.kind === 'resolve') {
@@ -608,10 +876,8 @@ export function createOrgServer({
       }
       const existing = one(db, 'SELECT yes FROM votes WHERE report_id = ? AND voter = ?', frame.reportId, frame.srcId);
       if (existing) {
-        if (existing.yes !== (frame.yes ? 1 : 0)) {
-          run(db, 'UPDATE votes SET yes = ?, created_at = ?, pending = 0 WHERE report_id = ? AND voter = ?',
-            frame.yes ? 1 : 0, at, frame.reportId, frame.srcId);
-        }
+        // LOW-6 §4.2 first vote wins: a later, even contrary, vote from the same device is accepted
+        // over HTTP but never re-counted and never flips the tally.
       } else {
         run(db, 'INSERT INTO votes (report_id, voter, yes, created_at, pending) VALUES (?, ?, ?, ?, 0)',
           frame.reportId, frame.srcId, frame.yes ? 1 : 0, at);
@@ -640,21 +906,60 @@ export function createOrgServer({
         .map((row) => ({ row, dto: activeReportDto(row, all(db, 'SELECT yes FROM votes WHERE report_id = ? AND pending = 0', row.id), at) }))
         .filter(({ dto }) => dto.status === 'active' || dto.status === 'escalated' || dto.status === 'resolved')
         .map(({ dto }) => dto);
-      const frames = rows
-        .filter((row) => row.frame_hex)
-        .map((row) => row.frame_hex)
-        .concat(all(db, 'SELECT frame_hex FROM reports WHERE resolved_at IS NOT NULL AND resolution_frame IS NOT NULL ORDER BY resolved_at DESC LIMIT 20')
-          .map((r) => r.frame_hex)
-          .filter(Boolean));
-      sendJson(res, 200, { server_time: at, reports, frames });
+      // frames[] = the exact REPORT frames of the reports above PLUS the signed RESOLVE frame of
+      // every resolved report, so a phone can close a report it can no longer see as active.
+      const reportFrames = rows.filter((row) => row.frame_hex).map((row) => row.frame_hex);
+      const resolveFrames = all(
+        db,
+        'SELECT id, resolution_frame FROM reports WHERE resolved_at IS NOT NULL AND resolution_frame IS NOT NULL ORDER BY resolved_at DESC LIMIT 50',
+      ).map((r) => r.resolution_frame).filter(Boolean);
+      sendJson(res, 200, { server_time: at, reports, frames: [...reportFrames, ...resolveFrames] });
       return;
     }
 
     if (method === 'GET' && url.pathname === '/device/v1/announcements') {
       const auth = authDevice(req);
       if (!auth.ok) { sendJson(res, 401, { error: auth.reason }); return; }
-      const rows = all(db, 'SELECT id, kind, frame_hex, created_at FROM announcements ORDER BY created_at DESC LIMIT 5');
-      sendJson(res, 200, { announcements: rows.map((r) => ({ id: r.id, kind: r.kind, created_at: r.created_at, frame_hex: r.frame_hex })) });
+      const sinceRaw = url.searchParams.get('since');
+      const since = sinceRaw === null ? 0 : Number(sinceRaw);
+      if (!Number.isFinite(since) || since < 0) {
+        sendJson(res, 400, { error: 'invalid_since' });
+        return;
+      }
+      // Audience zone scoping: a device may name the zone it is standing in (zone / zone_id /
+      // zones=a,b). Broadcast announcements (zone_ids: []) reach everyone; a zone-scoped one only
+      // reaches a reader inside that zone. The frame stays a BCAST either way.
+      const zoneParam = url.searchParams.get('zone') ?? url.searchParams.get('zone_id') ?? url.searchParams.get('zones');
+      let zoneFilter = null;
+      if (zoneParam !== null) {
+        const wanted = String(zoneParam).split(',').map((v) => Number(v.trim()));
+        if (wanted.length === 0 || wanted.some((v) => !Number.isInteger(v) || v < 0)) {
+          sendJson(res, 400, { error: 'invalid_zone' });
+          return;
+        }
+        zoneFilter = new Set(wanted);
+      }
+      const allRows = all(db, 'SELECT * FROM announcements WHERE created_at >= ? ORDER BY created_at DESC LIMIT 20', since);
+      const rows = zoneFilter === null ? allRows : allRows.filter((r) => {
+        const aud = safeJson(r.audience);
+        const zonesOf = Array.isArray(aud?.zone_ids) ? aud.zone_ids.map(Number) : [];
+        return zonesOf.length === 0 || zonesOf.some((z) => zoneFilter.has(z));
+      });
+      sendJson(res, 200, {
+        announcements: rows.map((r) => ({
+          id: r.id,
+          msg_id: r.id,
+          kind: r.kind,
+          created_at: r.created_at,
+          expires_ts: r.expires_ts,
+          title: r.title,
+          body: r.body,
+          priority: r.priority,
+          audience: safeJson(r.audience) ?? { kind: 'all', zone_ids: [] },
+          frame_hex: r.frame_hex,
+          signed_frame_b64: Buffer.from(r.frame_hex, 'hex').toString('base64'),
+        })),
+      });
       return;
     }
 
@@ -665,6 +970,18 @@ export function createOrgServer({
       return;
     }
     if (REPORT_PATH.test(url.pathname)) {
+      sendJson(res, 405, { error: 'method_not_allowed' }, { allow: 'PATCH, OPTIONS' });
+      return;
+    }
+    if (/^\/org\/v1\/reports\/[0-9a-f]{16}\/resolve$/.test(url.pathname)) {
+      sendJson(res, 405, { error: 'method_not_allowed' }, { allow: 'POST, OPTIONS' });
+      return;
+    }
+    if (/^\/org\/v1\/heat\/\d{1,3}$/.test(url.pathname)) {
+      sendJson(res, 405, { error: 'method_not_allowed' }, { allow: 'POST, OPTIONS' });
+      return;
+    }
+    if (/^\/org\/v1\/pois\/[A-Za-z0-9._:-]{1,64}$/.test(url.pathname)) {
       sendJson(res, 405, { error: 'method_not_allowed' }, { allow: 'PATCH, OPTIONS' });
       return;
     }

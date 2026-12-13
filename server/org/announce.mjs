@@ -1,21 +1,17 @@
 /**
- * ORG-BACKEND (d2fa3447): announcement + resolution signing.
+ * ORG-BACKEND (d2fa3447): announcement + resolution signing, SPEC-correct.
  *
- * Two frames are produced here, both with the organiser Ed25519 key and both verifiable with the
- * SAME decoder a phone uses over BLE (`decodeFrame` from core/reports/report.mjs):
+ * Frame layouts (docs/SPEC.md §5.1-§5.4, §7.1; LOW-6 §3 for RESOLVE):
+ *   BCAST 0x03, dst = ff..ff, payload_len = 2 + body.length:
+ *     payload[0] = key_id (organizer key 1..8, never 0)
+ *     payload[1] = kind   0x01 ALERT (UTF-8 text, 1..200 bytes)
+ *                         0x02 STAGE_UPDATE (UTF-8 JSON per §5.4, 1..392 bytes)
+ *     payload[2..] = body  — there is NO version byte
+ *   signed bytes = header(hop_count forced 0) || payload, Ed25519, pure, no prehash.
+ *   RESOLVE is BCAST kind 0x05 built by core/reports `buildResolveFrame` (11-byte payload).
  *
- *  1. STAGE_UPDATE — BCAST kind 0x02, payload is the JSON of docs/SPEC.md §5.4:
- *       {"stage":"Main","act":"Band Name","next":"Other Band","queue_min":12,"crowd":3}
- *     Header fields come from core/reports `encodeHeader` (38 B, max_hops 2, BCAST 0x03), signed
- *     bytes = header(hop_count 0) || payload (SPEC §5.5).
- *
- *  2. RESOLVE — LOW-6 kind 0x05, built by core/reports `buildResolveFrame` (11-byte payload,
- *     `key_id` in 1..8), so a resolution the desk triggers over HTTPS is byte-identical to the one
- *     phones relay over BLE.
- *
- * ALERT text announcements (kind 0x01) are deliberately NOT built here: LOW-6/SPEC define the
- * STAGE_UPDATE payload byte layout but the free-text ALERT body only as a phone-side screen, and
- * inventing a wire layout would break the "one decoder" promise. Documented as a gap in the DONE.
+ * The conformance harness (test/org-conformance) verified this layout against SPEC §7.1/§7.2; the
+ * earlier `ver|kind` payload was wrong and is gone.
  */
 
 import crypto from 'node:crypto';
@@ -29,19 +25,44 @@ import {
   srcIdFor,
 } from '../../core/reports/report.mjs';
 
+export const ALERT_KIND = 0x01;
 export const STAGE_UPDATE_KIND = 0x02;
 /** SPEC §5.2 header is 38 bytes; core/reports does not export a headerLen constant for it. */
 const HEADER_LEN = 38;
-/** Kind registry seat for STAGE_UPDATE is 0x02 (docs/SPEC.md §5.1); key ids 1..8 are organiser keys. */
-const STAGE_PAYLOAD_VERSION = 0x01;
+
+export const ANNOUNCE_LIMITS = Object.freeze({
+  alertBytes: 200,
+  stageBytes: 392,
+  titleChars: 80,
+  bodyChars: 500,
+  priorityMax: 2,
+});
+
+const AUDIENCES = new Set(['all', 'zones']);
 
 /**
- * Validate the organizer's stage-update JSON (docs/SPEC.md §5.4).
- * Unknown keys are ignored by the spec; we reject them instead so the signed bytes are predictable.
+ * Validate an audience object (msg 7313): {kind:"all"|"zones", zone_ids?:number[]}.
+ * Absent audience means "all".
+ */
+export function validateAudience(audience) {
+  if (audience === undefined || audience === null) return { ok: true, value: { kind: 'all', zone_ids: [] } };
+  if (typeof audience !== 'object' || Array.isArray(audience)) return { ok: false, reason: 'invalid_audience' };
+  const kind = audience.kind ?? 'all';
+  if (!AUDIENCES.has(kind)) return { ok: false, reason: 'invalid_audience' };
+  const ids = audience.zone_ids ?? [];
+  if (!Array.isArray(ids) || ids.some((id) => !Number.isInteger(id) || id < 0 || id > 63)) {
+    return { ok: false, reason: 'invalid_audience' };
+  }
+  return { ok: true, value: { kind, zone_ids: [...ids] } };
+}
+
+/**
+ * Validate a stage-update JSON body (docs/SPEC.md §5.4). Unknown keys are rejected so the signed
+ * bytes are predictable; `audience` / `expires_ts` are envelope fields, not payload fields.
  */
 export function validateStageUpdate(body) {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return { ok: false, reason: 'body_type' };
-  const allowed = new Set(['stage', 'act', 'next', 'queue_min', 'crowd', 'type']);
+  const allowed = new Set(['stage', 'act', 'next', 'queue_min', 'crowd', 'type', 'audience', 'expires_ts']);
   for (const key of Object.keys(body)) {
     if (!allowed.has(key)) return { ok: false, reason: `unknown_field:${key}` };
   }
@@ -65,28 +86,67 @@ export function validateStageUpdate(body) {
   if (body.next !== undefined) payload.next = body.next;
   if (body.queue_min !== undefined) payload.queue_min = body.queue_min;
   if (body.crowd !== undefined) payload.crowd = body.crowd;
+  if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > ANNOUNCE_LIMITS.stageBytes) {
+    return { ok: false, reason: 'stage_too_long' };
+  }
   return { ok: true, value: payload };
 }
 
 /**
- * Build a signed STAGE_UPDATE BCAST frame.
- * @returns {{frameHex: string, msgIdHex: string, createdAt: number, ttlSec: number}}
+ * Validate the three announcement bodies the desk may send (msg 7313 + ORGANIZER-PLATFORM §6 #6):
+ *   {kind:"alert", text, audience?, expires_ts?}                       -> ALERT 0x01
+ *   {type:"stage_update", stage, act, ..., audience?, expires_ts?}     -> STAGE_UPDATE 0x02
+ *   {title, body, priority, audience, expires_ts}                      -> v0 alert (title||body text)
  */
-export function buildStageUpdateFrame({
-  signingSeedHex,
-  keyId = 1,
-  payload,
-  createdAt,
-  ttlSec = 600,
-  msgIdHex = crypto.randomBytes(8).toString('hex'),
-}) {
+export function validateAnnouncement(body) {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return { ok: false, reason: 'body_type' };
+  const audience = validateAudience(body.audience);
+  if (!audience.ok) return audience;
+  const expiresTs = body.expires_ts;
+  if (expiresTs !== undefined && (!Number.isInteger(expiresTs) || expiresTs < 0)) {
+    return { ok: false, reason: 'invalid_expires_ts' };
+  }
+
+  if (body.kind === 'alert' || (body.kind === undefined && typeof body.text === 'string' && body.title === undefined && body.stage === undefined)) {
+    if (typeof body.text !== 'string' || body.text.trim() === '') return { ok: false, reason: 'invalid_text' };
+    if (Buffer.byteLength(body.text, 'utf8') > ANNOUNCE_LIMITS.alertBytes) return { ok: false, reason: 'text_too_long' };
+    const allowed = new Set(['kind', 'text', 'audience', 'expires_ts']);
+    for (const key of Object.keys(body)) {
+      if (!allowed.has(key)) return { ok: false, reason: `unknown_field:${key}` };
+    }
+    return { ok: true, value: { kind: 'alert', frameKind: ALERT_KIND, text: body.text, audience: audience.value, expiresTs: expiresTs ?? null } };
+  }
+
+  if (body.type === 'stage_update' || body.stage !== undefined) {
+    const stage = validateStageUpdate(body);
+    if (!stage.ok) return stage;
+    return { ok: true, value: { kind: 'stage_update', frameKind: STAGE_UPDATE_KIND, payload: stage.value, audience: audience.value, expiresTs: expiresTs ?? null } };
+  }
+
+  if (typeof body.title === 'string' || typeof body.body === 'string') {
+    if (typeof body.title !== 'string' || body.title.trim() === '') return { ok: false, reason: 'invalid_title' };
+    if (body.title.length > ANNOUNCE_LIMITS.titleChars) return { ok: false, reason: 'title_too_long' };
+    if (typeof body.body !== 'string' || body.body.trim() === '') return { ok: false, reason: 'invalid_body' };
+    if (body.body.length > ANNOUNCE_LIMITS.bodyChars) return { ok: false, reason: 'body_too_long' };
+    const priority = body.priority ?? 0;
+    if (!Number.isInteger(priority) || priority < 0 || priority > ANNOUNCE_LIMITS.priorityMax) {
+      return { ok: false, reason: 'invalid_priority' };
+    }
+    const text = `${body.title}\n${body.body}`;
+    if (Buffer.byteLength(text, 'utf8') > ANNOUNCE_LIMITS.alertBytes) return { ok: false, reason: 'text_too_long' };
+    return { ok: true, value: { kind: 'alert', frameKind: ALERT_KIND, text, title: body.title, body: body.body, priority, audience: audience.value, expiresTs: expiresTs ?? null } };
+  }
+
+  return { ok: false, reason: 'unknown_announcement' };
+}
+
+/** Low-level signer: payload = key_id | kind | UTF-8 body. */
+function signBcast({ signingSeedHex, keyId, kind, bodyBytes, createdAt, ttlSec, msgIdHex }) {
   if (!Number.isInteger(keyId) || keyId < 1 || keyId > 8) {
-    throw new RangeError('STAGE_UPDATE key_id must be an organizer key in 1..8 (never 0)');
+    throw new RangeError('announcement key_id must be an organizer key in 1..8 (never 0)');
   }
   const { privateKey, publicKey } = keyFromSeed(signingSeedHex);
-  const body = Buffer.from(JSON.stringify(payload), 'utf8');
-  // payload = ver(1) || kind(1) || json  (the kind/ver prefix keeps one decode path for BCASTs)
-  const payloadBuf = Buffer.concat([Buffer.from([STAGE_PAYLOAD_VERSION, STAGE_UPDATE_KIND]), body]);
+  const payload = Buffer.concat([Buffer.from([keyId, kind]), bodyBytes]);
   const header = encodeHeader({
     hopCount: 0,
     maxHops: REPORT_CONSTANTS.maxHops,
@@ -94,20 +154,89 @@ export function buildStageUpdateFrame({
     createdAt,
     ttlSec,
     srcId: srcIdFor(publicKey),
-    payloadLen: payloadBuf.length,
+    payloadLen: payload.length,
   });
-  const sig = crypto.sign(null, signedBytes(header, payloadBuf), privateKey);
-  return {
-    frameHex: Buffer.concat([header, payloadBuf, sig]).toString('hex'),
-    msgIdHex,
-    createdAt,
-    ttlSec,
-  };
+  const sig = crypto.sign(null, signedBytes(header, payload), privateKey);
+  return { frameHex: Buffer.concat([header, payload, sig]).toString('hex'), msgIdHex, createdAt, ttlSec, keyId, kind };
+}
+
+/** ALERT (0x01) frame carrying UTF-8 text. */
+export function buildAlertFrame({ signingSeedHex, keyId = 1, text, createdAt, ttlSec = 600, msgIdHex = crypto.randomBytes(8).toString('hex') }) {
+  const bodyBytes = Buffer.from(text, 'utf8');
+  if (bodyBytes.length < 1 || bodyBytes.length > ANNOUNCE_LIMITS.alertBytes) {
+    throw new RangeError(`alert body must be 1..${ANNOUNCE_LIMITS.alertBytes} UTF-8 bytes`);
+  }
+  return signBcast({ signingSeedHex, keyId, kind: ALERT_KIND, bodyBytes, createdAt, ttlSec, msgIdHex });
+}
+
+/** STAGE_UPDATE (0x02) frame carrying the SPEC §5.4 JSON. */
+export function buildStageUpdateFrame({ signingSeedHex, keyId = 1, payload, createdAt, ttlSec = 600, msgIdHex = crypto.randomBytes(8).toString('hex') }) {
+  const bodyBytes = Buffer.from(JSON.stringify(payload), 'utf8');
+  if (bodyBytes.length < 1 || bodyBytes.length > ANNOUNCE_LIMITS.stageBytes) {
+    throw new RangeError(`stage body must be 1..${ANNOUNCE_LIMITS.stageBytes} bytes`);
+  }
+  return signBcast({ signingSeedHex, keyId, kind: STAGE_UPDATE_KIND, bodyBytes, createdAt, ttlSec, msgIdHex });
 }
 
 /**
- * Build the LOW-6 RESOLVE frame for a report (kind 0x05, organizer key).
- * Straight through core/reports so the bytes match what phones verify.
+ * Verify an announcement frame exactly as a phone does over BLE (SPEC §5.3/§5.4 + §7.1).
+ * @returns {{ok:true, keyId:number, kind:'alert'|'stage', text:string, msgId:string, createdAt:number, ttlSec:number}
+ *          |{ok:false, reason:string}}
+ */
+export function verifyAnnouncementFrame(frameHex, orgKeys = {}) {
+  if (typeof frameHex !== 'string' || !/^[0-9a-f]+$/.test(frameHex)) return { ok: false, reason: 'frame_hex' };
+  const f = Buffer.from(frameHex, 'hex');
+  if (f.length < HEADER_LEN + 3 + REPORT_CONSTANTS.signatureLen) return { ok: false, reason: 'length' };
+  if (f[0] !== REPORT_CONSTANTS.frameVersion || f[1] !== REPORT_CONSTANTS.typeBcast) return { ok: false, reason: 'not_bcast' };
+  const hopCount = f[3];
+  const payloadLen = f.readUInt16BE(36);
+  const traceEnd = HEADER_LEN + 8 * hopCount;
+  if (f.length !== traceEnd + payloadLen + REPORT_CONSTANTS.signatureLen) return { ok: false, reason: 'length' };
+  const payload = f.subarray(traceEnd, traceEnd + payloadLen);
+  const sig = f.subarray(traceEnd + payloadLen);
+  if (payloadLen < 3 || payloadLen > 394) return { ok: false, reason: 'payload_len' };
+  const keyId = payload[0];
+  const kindByte = payload[1];
+  if (keyId === 0 || keyId > 8) return { ok: false, reason: 'key_id' };
+  if (kindByte !== ALERT_KIND && kindByte !== STAGE_UPDATE_KIND) return { ok: false, reason: 'unknown_kind' };
+  const bodyLen = payloadLen - 2;
+  const maxBody = kindByte === ALERT_KIND ? ANNOUNCE_LIMITS.alertBytes : ANNOUNCE_LIMITS.stageBytes;
+  if (bodyLen < 1 || bodyLen > maxBody) return { ok: false, reason: 'payload_len' };
+  const pkHex = orgKeys[keyId];
+  if (!pkHex) return { ok: false, reason: 'unknown_key' };
+  const pk = Buffer.from(pkHex, 'hex');
+  const srcId = f.subarray(20, 28);
+  if (!srcIdFor(pk).equals(srcId)) return { ok: false, reason: 'src_id' };
+  const header = f.subarray(0, HEADER_LEN);
+  let verified = false;
+  try {
+    verified = crypto.verify(null, signedBytes(header, payload), crypto.createPublicKey({
+      key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), pk]),
+      format: 'der',
+      type: 'spki',
+    }), sig);
+  } catch {
+    verified = false;
+  }
+  if (!verified) return { ok: false, reason: 'signature' };
+  return {
+    ok: true,
+    keyId,
+    kind: kindByte === ALERT_KIND ? 'alert' : 'stage',
+    kindByte,
+    text: payload.subarray(2).toString('utf8'),
+    msgId: f.subarray(6, 14).toString('hex'),
+    createdAt: f.readUInt32BE(14),
+    ttlSec: f.readUInt16BE(18),
+  };
+}
+
+/** Back-compat alias used by the unit tests. */
+export const verifyStageUpdateFrame = verifyAnnouncementFrame;
+
+/**
+ * LOW-6 RESOLVE frame for a report (kind 0x05, organizer key) — straight through core/reports so the
+ * bytes match what phones verify, including ttl_sec = REPORT_CONSTANTS.resolveTtlSec.
  */
 export function buildResolutionFrame({
   signingSeedHex,
@@ -131,51 +260,7 @@ export function buildResolutionFrame({
   };
 }
 
-/**
- * Verify a frame the way a phone does (LOW-6 §4 / SPEC §7.1): key table is {keyId: pkHex|Buffer}.
- * Returns {ok, reason, frame}.
- */
+/** Verify a LOW-6 frame the way a phone does (RESOLVE included). */
 export function verifyFrame(frameHex, orgKeys) {
   return decodeFrame(frameHex, orgKeys);
-}
-
-/**
- * Verify a STAGE_UPDATE BCAST the way a phone does (SPEC §7.1): key_id in the org table, src_id matches
- * SHA-256(org_pk)[0..8], Ed25519 signature over header(hop 0) || payload. LOW-6's `decodeFrame` only
- * knows the LOW-6 kinds, so this re-uses the same primitives instead of inventing a decoder.
- */
-export function verifyStageUpdateFrame(frameHex, orgKeys = {}) {
-  if (typeof frameHex !== 'string' || !/^[0-9a-f]+$/.test(frameHex)) return { ok: false, reason: 'frame_hex' };
-  const f = Buffer.from(frameHex, 'hex');
-  if (f.length < HEADER_LEN + 2 + REPORT_CONSTANTS.signatureLen) return { ok: false, reason: 'length' };
-  if (f[0] !== REPORT_CONSTANTS.frameVersion || f[1] !== REPORT_CONSTANTS.typeBcast) return { ok: false, reason: 'not_bcast' };
-  const hopCount = f[3];
-  const payloadLen = f.readUInt16BE(36);
-  const payloadStart = HEADER_LEN + 8 * hopCount;
-  if (f.length !== payloadStart + payloadLen + REPORT_CONSTANTS.signatureLen) return { ok: false, reason: 'length' };
-  const payload = f.subarray(payloadStart, payloadStart + payloadLen);
-  if (payload.length < 2) return { ok: false, reason: 'payload_len' };
-  if (payload[0] !== STAGE_PAYLOAD_VERSION || payload[1] !== STAGE_UPDATE_KIND) return { ok: false, reason: 'not_stage_update' };
-  // src_id (SHA-256(org_pk)[0..8]) identifies the key, so match it against the org key table and
-  // verify the Ed25519 signature over header(hop 0) || payload.
-  const srcId = f.subarray(20, 28);
-  const sig = f.subarray(payloadStart + payloadLen);
-  const candidates = Object.entries(orgKeys);
-  for (const [id, hexPk] of candidates) {
-    const pk = Buffer.from(hexPk, 'hex');
-    if (!srcIdFor(pk).equals(srcId)) continue;
-    const header = f.subarray(0, HEADER_LEN);
-    const signed = Buffer.concat([header, payload]);
-    if (!crypto.verify(null, signed, crypto.createPublicKey({
-      key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), pk]),
-      format: 'der',
-      type: 'spki',
-    }), sig)) {
-      return { ok: false, reason: 'signature' };
-    }
-    let json = null;
-    try { json = JSON.parse(payload.subarray(2).toString('utf8')); } catch { return { ok: false, reason: 'payload_json' }; }
-    return { ok: true, kind: 'stage_update', keyId: Number(id), payload: json, createdAt: f.readUInt32BE(14), ttlSec: f.readUInt16BE(18) };
-  }
-  return { ok: false, reason: 'unknown_key' };
 }

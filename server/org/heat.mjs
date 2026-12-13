@@ -7,6 +7,8 @@
  * (bounded cache) or a 503 with a reason, never a hanging request.
  */
 
+import { HEAT_CONSTANTS, unpackLevels } from '../../core/heatmap/heatmap.mjs';
+
 const DEFAULT_TIMEOUT_MS = 1500;
 const DEFAULT_TTL_MS = 3000;
 
@@ -47,6 +49,10 @@ export function createHeatProxy({
   }
 
   return {
+    /** Drop the snapshot so the next get() re-reads the uplink (used after a desk override). */
+    invalidate() {
+      cache = null;
+    },
     /** Never rejects: always resolves to a JSON-able result. */
     async get({ nowMs = Date.now() } = {}) {
       if (cache && nowMs - cache.at < ttlMs) return { ok: true, body: cache.body, cached: true };
@@ -58,5 +64,50 @@ export function createHeatProxy({
     status() {
       return { baseUrl, timeoutMs, ttlMs, hasCache: cache !== null, lastError };
     },
+  };
+}
+
+/**
+ * STRUCTURAL parse of a HEATMAP frame (docs/spec/HEAT.md §5-§6): header fields + packed levels only.
+ * It deliberately does NOT authenticate: it exists so the desk can still show levels from an uplink
+ * that signs with a key this deployment does not carry in org_keys.json, and re-sign those levels
+ * with the organizer key before handing the frame to a browser or phone. Anything that needs
+ * authenticity uses core/heatmap decodeHeatmapFrame.
+ */
+export function parseHeatmapLevels(frameHexOrBytes) {
+  let buf;
+  try {
+    buf = Buffer.isBuffer(frameHexOrBytes)
+      ? frameHexOrBytes
+      : Buffer.from(String(frameHexOrBytes), 'hex');
+  } catch {
+    return { ok: false, reason: 'not_hex' };
+  }
+  const headerLen = HEAT_CONSTANTS.headerLen;
+  if (!buf || buf.length < headerLen + HEAT_CONSTANTS.payloadHeaderLen + 1 + HEAT_CONSTANTS.signatureLen) {
+    return { ok: false, reason: 'frame_too_short' };
+  }
+  const hopCount = buf[3];
+  const payloadLen = buf.readUInt16BE(36);
+  const payloadStart = headerLen + 8 * hopCount;
+  if (payloadStart + payloadLen > buf.length) return { ok: false, reason: 'length_mismatch' };
+  const payload = buf.subarray(payloadStart, payloadStart + payloadLen);
+  if (payload.length < HEAT_CONSTANTS.payloadHeaderLen + 1) return { ok: false, reason: 'bad_payload_len' };
+  const keyId = payload[0];
+  const kind = payload[1];
+  const snapshotAt = payload.readUInt32BE(3);
+  const zoneCount = payload[7];
+  if (kind !== HEAT_CONSTANTS.kindHeatmap) return { ok: false, reason: 'bad_kind' };
+  const unpacked = unpackLevels(payload.subarray(8), zoneCount);
+  if (!unpacked.ok) return { ok: false, reason: unpacked.reason };
+  return {
+    ok: true,
+    keyId,
+    kind,
+    snapshotAt,
+    ttlSec: buf.readUInt16BE(18),
+    hopCount,
+    zoneCount,
+    levels: unpacked.levels,
   };
 }

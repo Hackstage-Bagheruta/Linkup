@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS reports (
   reporter     TEXT NOT NULL,             -- install_pk of the reporter (anonymous install key)
   resolved_at  INTEGER,
   resolved_by  TEXT,
+  resolution_status TEXT,               -- 'resolved' | 'dismissed'
   resolution_frame TEXT                 -- signed LOW-6 RESOLVE frame (hex) once resolved
 );
 CREATE INDEX IF NOT EXISTS reports_reporter_ts ON reports(reporter, created_at);
@@ -72,11 +73,24 @@ CREATE TABLE IF NOT EXISTS votes (
 CREATE INDEX IF NOT EXISTS votes_report ON votes(report_id);
 
 CREATE TABLE IF NOT EXISTS announcements (
-  id           TEXT PRIMARY KEY,
-  kind         TEXT NOT NULL,             -- 'stage_update'
-  frame_hex    TEXT NOT NULL,
+  id           TEXT PRIMARY KEY,          -- msg_id of the signed frame (hex)
+  kind         TEXT NOT NULL,             -- 'alert' | 'stage_update'
+  frame_hex    TEXT NOT NULL,             -- the exact signed BCAST
+  title        TEXT,
+  body         TEXT,
+  priority     INTEGER,
+  audience     TEXT NOT NULL,             -- JSON {"kind":"all"|"zones","zone_ids":[...]}
   created_at   INTEGER NOT NULL,
+  expires_ts   INTEGER,
   created_by   TEXT NOT NULL
+);
+
+-- Bundled MAP-v1 POIs (fixtures/map/heat_zones.json) plus the desk's live temp status.
+CREATE TABLE IF NOT EXISTS poi_status (
+  poi_id       TEXT PRIMARY KEY,
+  status       TEXT NOT NULL CHECK (status IN ('open','busy','closed','moved')),
+  updated_at   INTEGER NOT NULL,
+  updated_by   TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS audit (

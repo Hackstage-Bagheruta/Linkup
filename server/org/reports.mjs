@@ -67,11 +67,12 @@ export function countVotes(voteRows) {
  * LOW-6 §3 state machine, byte-for-byte the semantics of core/reports `ReportStore.state`:
  *   resolved > expired (TTL, or No > Yes + 1) > escalated (yes >= threshold) > active.
  */
-export function reportState({ resolvedAt, expiresAt, categoryCode, votes, nowSec }) {
+export function reportState({ resolvedAt, resolvedStatus, expiresAt, categoryCode, votes, nowSec }) {
   const { yes, no } = votes;
   const cat = categoryOf(categoryCode);
   if (!cat) return { yes, no, status: 'unknown' };
-  if (resolvedAt) return { yes, no, status: 'resolved' };
+  // A desk closure keeps its own word: 'resolved' (confirmed) or 'dismissed' (organizer-only).
+  if (resolvedAt) return { yes, no, status: resolvedStatus === 'dismissed' ? 'dismissed' : 'resolved' };
   if (nowSec >= expiresAt || no > yes + 1) return { yes, no, status: 'expired' };
   if (yes >= cat.threshold) return { yes, no, status: 'escalated' };
   return { yes, no, status: 'active' };
@@ -83,6 +84,7 @@ export function activeReportDto(row, voteRows, nowSec) {
   const votes = countVotes(voteRows);
   const state = reportState({
     resolvedAt: row.resolved_at,
+    resolvedStatus: row.resolution_status,
     expiresAt: row.expires_at,
     categoryCode: row.category,
     votes,
@@ -116,7 +118,8 @@ export function deskReportDto(row, voteRows, nowSec) {
       : 0,
     age_sec: Math.max(0, nowSec - row.created_at),
     expires_in_sec: Math.max(0, row.expires_at - nowSec),
-    resolved: base.status === 'resolved',
+    resolved: base.status === 'resolved' || base.status === 'dismissed',
+    resolution_status: row.resolution_status ?? (base.status === 'resolved' ? 'resolved' : null),
     resolved_at: row.resolved_at ?? null,
     resolved_by: row.resolved_by ?? null,
     resolution_frame_hex: row.resolution_frame ?? null,
