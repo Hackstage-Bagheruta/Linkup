@@ -472,6 +472,34 @@ test("heat staleness is honest about missing, expired and future snapshots", () 
   assert.equal(missing.label, "No heat snapshot received yet");
 });
 
+test("an absent heat service is named as such, never dressed up as 'No data'", () => {
+  // The shipped org stack answers GET /org/v1/heat with 503 heat_not_deployed: there is no HEAT
+  // service behind ORG_HEAT_URL (enabling HEAT_GRID is the lead's call). The panel must say that,
+  // rather than implying a snapshot is merely late or that the desk is offline.
+  const notDeployed = { code: "heat_not_deployed", status: 503, message: "heat is not deployed" };
+  const freshness = heatFreshness(null, NOW, notDeployed);
+  assert.equal(freshness.available, false);
+  assert.equal(freshness.reason, "not_deployed");
+  assert.equal(freshness.error, notDeployed);
+  assert.match(freshness.label, /not deployed/i);
+  const badgeState = heatBadge(freshness, { state: "live" });
+  assert.deepEqual([badgeState.tone, badgeState.label], ["unknown", "Not deployed"]);
+  assert.match(badgeState.note, /estimated/, "it says nothing is estimated");
+
+  // A deployed-but-silent uplink keeps a different word, so the operator can tell them apart.
+  const timedOut = heatFreshness(null, NOW, { code: "heatmap_unavailable", status: 503 });
+  assert.equal(timedOut.reason, "unavailable");
+  assert.equal(heatBadge(timedOut, { state: "live" }).label, "Unavailable");
+
+  // heatRows threads the error through, so the chip and the rows cannot disagree.
+  const rows = heatRows(null, null, NOW, notDeployed);
+  assert.equal(rows.freshness.reason, "not_deployed");
+  assert.equal(rows.rows.length, 0, "no zone row is invented for a service that is not there");
+
+  // Without an error the older wording stays: absent data is still absent data.
+  assert.equal(heatFreshness(null, NOW).reason, "no_snapshot");
+});
+
 /** Same frame as the base64 helper, as the frozen `frame_hex` string. */
 function signedFrameHex(options = {}) {
   return [...decodeFrame(signedFrameBase64(options))].map((b) => b.toString(16).padStart(2, "0")).join("");

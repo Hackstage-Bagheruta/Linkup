@@ -226,7 +226,16 @@ export function createOrgApi({
   };
 }
 
-/** One poll cycle over every desk endpoint the operator can see. */
+/**
+ * One poll cycle over every desk endpoint the operator can see.
+ *
+ * Heat is the one endpoint that may legitimately not exist: deploy/org ships the org stack WITHOUT a
+ * heat service behind ORG_HEAT_URL (enabling HEAT_GRID is an operator decision), so a 503 there is a
+ * deployment fact, not "the desk is offline". A heat failure is therefore reported separately as
+ * `heatError` and does not put the desk's connection badge into a failing state — that badge is about
+ * the reports and the venue list actually syncing. The heat panel still says exactly what went wrong,
+ * in its own words, and never shows an estimated level (see heatFreshness/heatBadge).
+ */
 export async function fetchDeskSnapshot(api) {
   const [reports, heat, venues, announcements] = await Promise.allSettled([
     api.reports(),
@@ -240,6 +249,11 @@ export async function fetchDeskSnapshot(api) {
     if (result.status === "rejected") feedErrors[name] = result.reason;
   }
   const errors = Object.values(feedErrors);
+  // The heat failure is kept as its own field as well as in the generic lists: the desk panel has to
+  // be able to say which failure it is (503 heatmap_unavailable = deployed and unwell,
+  // 503 heat_not_deployed = no heat service on this origin at all), and neither wording may invent a
+  // level. Both readings come from the same rejected feed, so nothing is counted twice.
+  const heatError = feedErrors.heat ?? null;
   const authExpired = errors.some((error) => error?.authExpired);
   if (authExpired) throw errors.find((error) => error?.authExpired);
   /**
@@ -252,6 +266,7 @@ export async function fetchDeskSnapshot(api) {
     reports: reports.status === "fulfilled" ? reports.value : null,
     reportCounts: reports.status === "fulfilled" ? (reports.value?.serverCounts ?? null) : null,
     heat: heat.status === "fulfilled" ? heat.value : null,
+    heatError,
     venues: venues.status === "fulfilled" ? venues.value : null,
     announcements: announcements.status === "fulfilled" ? announcements.value : null,
     errors,

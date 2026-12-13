@@ -13,6 +13,30 @@ const DEFAULT_TIMEOUT_MS = 1500;
 const DEFAULT_TTL_MS = 3000;
 
 /**
+ * "Nobody is listening there" is not the same finding as "it answered badly", and the desk has to be
+ * able to say which one it is. A connection-establishment failure means the heat service is NOT
+ * DEPLOYED on this origin (deploy/org ships the org stack without HEAT_GRID); a slow or 5xx uplink
+ * means it is deployed and unwell. Undici hides the syscall, so the message is the only signal when
+ * `cause.code` is absent.
+ */
+const NOT_DEPLOYED_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+]);
+
+function classifyFailure(err) {
+  if (err?.name === 'AbortError') return { kind: 'timeout', error: 'timeout' };
+  const code = err?.cause?.code ?? err?.code ?? null;
+  if (code && NOT_DEPLOYED_CODES.has(code)) return { kind: 'not_deployed', error: `not_deployed:${code}` };
+  const message = String(err?.message || err);
+  if (!code && /fetch failed/i.test(message)) return { kind: 'not_deployed', error: 'not_deployed:connect' };
+  return { kind: 'unreachable', error: message };
+}
+
+/**
  * @param {object} opts
  * @param {string} opts.baseUrl        e.g. http://127.0.0.1:8787
  * @param {number} [opts.timeoutMs]
@@ -26,7 +50,9 @@ export function createHeatProxy({
   fetchImpl = globalThis.fetch,
 } = {}) {
   let cache = null; // { at, body }
-  let lastError = null;
+  // The last observation, kept so /org/v1/health can state what this deployment actually has without
+  // making a request of its own (a health check must never depend on a dead upstream).
+  let last = { ok: null, kind: 'unprobed', error: null, at: null };
 
   async function fetchSnapshot(nowMs) {
     const url = `${baseUrl.replace(/\/$/, '')}/heatmap`;
@@ -34,15 +60,21 @@ export function createHeatProxy({
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await fetchImpl(url, { signal: controller.signal, headers: { accept: 'application/json' } });
-      if (!res.ok) throw new Error(`heatmap_status_${res.status}`);
+      if (!res.ok) {
+        const failure = res.status >= 500
+          ? { kind: 'unreachable', error: `heatmap_status_${res.status}` }
+          : { kind: 'not_deployed', error: `not_deployed:status_${res.status}` };
+        throw Object.assign(new Error(failure.error), { heatFailure: failure });
+      }
       const body = await res.json();
       if (!body || typeof body.frame_hex !== 'string') throw new Error('heatmap_invalid');
       cache = { at: nowMs, body };
-      lastError = null;
+      last = { ok: true, kind: 'ok', error: null, at: nowMs };
       return { ok: true, body, cached: false };
     } catch (err) {
-      lastError = err?.name === 'AbortError' ? 'timeout' : String(err?.message || err);
-      return { ok: false, error: lastError, cached: cache !== null };
+      const failure = err?.heatFailure ?? classifyFailure(err);
+      last = { ok: false, kind: failure.kind, error: failure.error, at: nowMs };
+      return { ok: false, kind: failure.kind, error: failure.error, cached: cache !== null };
     } finally {
       clearTimeout(timer);
     }
@@ -59,10 +91,28 @@ export function createHeatProxy({
       const fresh = await fetchSnapshot(nowMs);
       if (fresh.ok) return fresh;
       if (cache) return { ok: true, body: cache.body, cached: true, stale_reason: fresh.error };
-      return { ok: false, error: fresh.error };
+      return { ok: false, kind: fresh.kind, error: fresh.error };
     },
+    /**
+     * What this deployment has, not what it wishes it had. `deployed:false` is the honest answer on
+     * the shipped org stack (no HEAT service behind ORG_HEAT_URL); the desk says so instead of
+     * painting an outage, and `HEAT_GRID` stays off until a human lead deploys heat.
+     */
     status() {
-      return { baseUrl, timeoutMs, ttlMs, hasCache: cache !== null, lastError };
+      return {
+        base_url: baseUrl,
+        configured: Boolean(baseUrl),
+        deployed: last.ok === true ? true : last.kind === 'not_deployed' ? false : null,
+        state: last.ok === true ? 'ok' : last.kind,
+        last_error: last.error,
+        last_checked_at: last.at,
+        timeoutMs,
+        ttlMs,
+        hasCache: cache !== null,
+        // kept for readers of the older shape
+        baseUrl,
+        lastError: last.error,
+      };
     },
   };
 }
