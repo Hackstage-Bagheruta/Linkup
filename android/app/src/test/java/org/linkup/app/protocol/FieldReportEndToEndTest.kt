@@ -1,10 +1,13 @@
 package org.linkup.app.protocol
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * 850023c5 FIELD-REPORT Android end-to-end BLE flow + SPEC_CHANGE #7415 multi-venue bbox tests:
@@ -145,6 +148,35 @@ class FieldReportEndToEndTest {
         assertEquals(
             ReportProtocol.ReportFixState.OK,
             ReportProtocol.classifyReportFix(true, 44.4752, 26.069, nowMs - 1_000L, nowMs),
+        )
+    }
+
+    @Test
+    fun venueBoundsMatchFixturesVenuesJsonSelectionBboxes() {
+        val candidates = listOf(
+            File("../../fixtures/map/venues.json"),
+            File("../fixtures/map/venues.json"),
+            File("fixtures/map/venues.json"),
+        )
+        val venuesFile = candidates.firstOrNull { it.exists() }
+            ?: error("Could not locate fixtures/map/venues.json in ${candidates.map { it.path }}")
+        val root = JSONObject(venuesFile.readText(Charsets.UTF_8))
+        val venues = root.getJSONArray("venues")
+        val expected = (0 until venues.length()).map { i ->
+            val venueObj = venues.getJSONObject(i)
+            val bbox = venueObj.getJSONArray("selection_bbox")
+            ReportConstants.VenueBoundsE6(
+                id = venueObj.getString("id"),
+                minLatE6 = (bbox.getDouble(1) * 1_000_000.0).roundToInt(),
+                maxLatE6 = (bbox.getDouble(3) * 1_000_000.0).roundToInt(),
+                minLonE6 = (bbox.getDouble(0) * 1_000_000.0).roundToInt(),
+                maxLonE6 = (bbox.getDouble(2) * 1_000_000.0).roundToInt(),
+            )
+        }
+        assertEquals(
+            "ReportConstants.VENUE_BOUNDS drifted from fixtures/map/venues.json selection_bbox",
+            expected,
+            ReportConstants.VENUE_BOUNDS,
         )
     }
 }
