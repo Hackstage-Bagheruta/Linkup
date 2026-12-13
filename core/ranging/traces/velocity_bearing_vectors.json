@@ -20,6 +20,7 @@
     "nearFieldGridDeg": 0.5,
     "nearFieldRefineIters": 40,
     "mirrorSeparationDeg": 45,
+    "mirrorTwinFloorDeg": 10,
     "ambiguousCostRatio": 1.1
   },
   "cases": [
@@ -704,15 +705,15 @@
         }
       },
       "expected": {
-        "verdict": "ok",
-        "reason": "",
-        "bearingDeg": 350.21432115,
-        "sigmaDeg": 8.243854336,
-        "source": "velocity",
+        "verdict": "refuse",
+        "reason": "mirror_ambiguous",
+        "bearingDeg": null,
+        "sigmaDeg": null,
+        "source": "none",
         "nPairs": 9,
         "refusals": {
           "native": "native_absent",
-          "velocity": ""
+          "velocity": "mirror_ambiguous"
         }
       }
     },
@@ -1596,15 +1597,15 @@
         }
       },
       "expected": {
-        "verdict": "ok",
-        "reason": "",
-        "bearingDeg": 146.829068634,
-        "sigmaDeg": 2.619235119,
-        "source": "velocity",
+        "verdict": "refuse",
+        "reason": "mirror_ambiguous",
+        "bearingDeg": null,
+        "sigmaDeg": null,
+        "source": "none",
         "nPairs": 21,
         "refusals": {
           "native": "native_absent",
-          "velocity": ""
+          "velocity": "mirror_ambiguous"
         }
       }
     },
@@ -3699,15 +3700,15 @@
         }
       },
       "expected": {
-        "verdict": "ok",
-        "reason": "",
-        "bearingDeg": 148.219608272,
-        "sigmaDeg": 5.55365754,
-        "source": "velocity",
+        "verdict": "refuse",
+        "reason": "mirror_ambiguous",
+        "bearingDeg": null,
+        "sigmaDeg": null,
+        "source": "none",
         "nPairs": 21,
         "refusals": {
           "native": "native_absent",
-          "velocity": ""
+          "velocity": "mirror_ambiguous"
         }
       }
     },

@@ -109,9 +109,17 @@ final class RangeRateBearingTracker {
         rangeMeters: Double,
         velocity: (x: Double, y: Double)?,
         peerVelocity: [RangeRateBearing.VelocitySample]? = nil,
+        ageSeconds: Double = 0,
         at now: TimeInterval? = nil
     ) {
-        let t = now ?? clock()
+        // DIRFRAME (task b38e79f6): the instant is the OBSERVATION's, not this call's. The coordinator calls the
+        // solver from every heading callback and every gravity tick as well as from every Nearby Interaction
+        // observation, and all three re-read the same `PrecisionRanging` sample. Stamping a re-read with `clock()`
+        // appended a second copy of the same `rho` at a later time — a zero-slope sample in a 3-sample window,
+        // i.e. "the range is not changing", i.e. a different bearing. Measured on the synthetic walk in
+        // `FindDirectionFrame` (`docs/ops/FIND-DIRECTION-FRAME.md`): 21.6 deg of error at a peer dead behind and a
+        // spurious refusal at the abeam bearings, with the ranges themselves perfect.
+        let t = RangeRateBearing.sampleTime(now: now ?? clock(), ageSeconds: ageSeconds)
         guard t.isFinite, rangeMeters.isFinite, rangeMeters >= 0 else { return }
 
         // Out-of-order or duplicated instants would put a non-positive dt inside a slope fit. Drop them: the
@@ -128,7 +136,11 @@ final class RangeRateBearingTracker {
         if ranges.count > Self.maxRanges { ranges.removeFirst(ranges.count - Self.maxRanges) }
         if selfVel.count > Self.maxRanges { selfVel.removeFirst(selfVel.count - Self.maxRanges) }
 
-        solve(peerVelocity: peerVelocity, at: t)
+        // The freshness of an OUTCOME is measured on the wall clock the caller reads (`bearing(now:)` is called
+        // with `clock()`), so the solve is stamped with the call instant even though the samples it consumed are
+        // stamped with their own. A window built from a 0.4 s old observation is 0.4 s less fresh than the same
+        // window used to be: that is the honest reading of an old measurement, not a regression.
+        solve(peerVelocity: peerVelocity, at: now ?? clock())
     }
 
     private func solve(peerVelocity: [RangeRateBearing.VelocitySample]?, at now: TimeInterval) {
