@@ -118,7 +118,7 @@ jobs:
       - run: node core/map/gen_venues.mjs --check
       - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/radar/warmth.test.mjs core/radar/assist.test.mjs core/netloc/netloc.test.mjs
       - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs
-      - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js organizer-web/api.test.js organizer-web/poll.test.js organizer-web/labels.test.js
+      - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js organizer-web/api.test.js organizer-web/poll.test.js organizer-web/labels.test.js organizer-web/seed.test.mjs
       # FIELD-HEATMAP (176ee670): the crowd chain end to end against the shipped server entry point
       # (crowd upload -> signed 126 B frame -> BLE relay -> offline client store). docs/ops/FIELD-HEATMAP-CHECKLIST.md §1.
       - run: node server/heatmap/verify_local_e2e.mjs
