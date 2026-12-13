@@ -30,7 +30,7 @@ Environment:
 | `HEAT_SIGNING_SEED_HEX` | public Demo Test Key #1 seed | Ed25519 seed; must match `key_id` in the org-key table |
 | `HEAT_ORG_KEYS_PATH` | `ios/LinkUp/Resources/org_keys.json` | public-key trust table (see below) |
 | `HEAT_ZONES_PATH` | `fixtures/map/heat_zones.json` | fixed zone polygons |
-| `HEAT_REEMIT_SEC` | `90` | snapshot cache/re-emit interval; reported as `reemit_sec` by both `/health` and the `/heatmap` body (envelope metadata, not part of the signed frame) |
+| `HEAT_REEMIT_SEC` | `90` | snapshot cache/re-emit interval; reported as `reemit_sec` by both `/health` and the `/heatmap` body (envelope metadata, not part of the signed frame). Anything that is not a positive integer is ignored with ONE startup warning and the 90 s default is used, so a typo cannot pin the cache |
 | `HEAT_ORGANIZER_TOKEN` | unset (endpoint disabled) | bearer token for `POST /organizer` |
 | `HEAT_TRUSTED_PROXIES` | `127.0.0.1,::1` | hops allowed to speak for the client via `CF-Connecting-IP`; empty = trust none |
 

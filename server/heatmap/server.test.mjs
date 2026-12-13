@@ -13,6 +13,7 @@ import {
 import {
   createHeatServer,
   DEMO_SIGNING_SEED_HEX,
+  parseReemitSec,
   DEFAULT_TRUSTED_PROXIES,
   isTrustedProxy,
   normalizeIp,
@@ -367,46 +368,49 @@ test('the trusted proxy IP feeds the Sybil IP-prefix rules', async (t) => {
 });
 
 /**
+ * Start the real CLI (`node server/heatmap/server.mjs`) on port 0 and resolve once it logs the bound port.
+ * `stdout()` returns everything the child has printed so far, so a test can assert on single log lines.
+ */
+async function spawnCli(t, extraEnv = {}) {
+  const env = { ...process.env, HEAT_PORT: '0', HEAT_ORG_KEYS_PATH: TEST_ORG_KEYS_PATH };
+  delete env.HEAT_REEMIT_SEC; // ambient env must not leak into the "nothing configured" case
+  Object.assign(env, extraEnv);
+
+  const child = spawn(process.execPath, [SERVER_PATH], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+
+  const port = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`server did not start in time: ${stdout}${stderr}`)), 10_000);
+    child.stdout.on('data', () => {
+      const m = /listening on http:\/\/[^:]+:(\d+)/.exec(stdout);
+      if (m) {
+        clearTimeout(timer);
+        resolve(Number(m[1]));
+      }
+    });
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`server exited early (${code}): ${stdout}${stderr}`));
+    });
+  });
+  t.after(() => child.kill('SIGKILL'));
+  return { base: `http://127.0.0.1:${port}`, stdout: () => stdout, output: () => stdout + stderr };
+}
+
+/**
  * HEAT-REEMIT-FIELD regression: `HEAT_REEMIT_SEC` used to reach the cache cycle and `/health` but not the
  * signed `/heatmap` body, which hardcoded `HEAT_CONSTANTS.reemitSec` (90) inside
  * `HeatmapAggregator.buildSignedSnapshot()`. Both endpoints must report the effective value the server is
  * evicting on, while the default (nothing configured) stays 90.
  */
 test('HEAT_REEMIT_SEC is the effective reemit_sec in /health AND the signed /heatmap body', async (t) => {
-  /** Start the real CLI on port 0 and resolve the base URL once it logs the bound port. */
-  const spawnCli = async (extraEnv) => {
-    const env = { ...process.env, HEAT_PORT: '0', HEAT_ORG_KEYS_PATH: TEST_ORG_KEYS_PATH };
-    delete env.HEAT_REEMIT_SEC; // ambient env must not leak into the "nothing configured" case
-    Object.assign(env, extraEnv);
-
-    const child = spawn(process.execPath, [SERVER_PATH], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (d) => { stderr += d; });
-
-    const port = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`server did not start in time: ${stdout}${stderr}`)), 10_000);
-      child.stdout.on('data', (d) => {
-        stdout += d;
-        const m = /listening on http:\/\/[^:]+:(\d+)/.exec(stdout);
-        if (m) {
-          clearTimeout(timer);
-          resolve(Number(m[1]));
-        }
-      });
-      child.once('exit', (code) => {
-        clearTimeout(timer);
-        reject(new Error(`server exited early (${code}): ${stdout}${stderr}`));
-      });
-    });
-    t.after(() => child.kill('SIGKILL'));
-    return `http://127.0.0.1:${port}`;
-  };
-
   await t.test('HEAT_REEMIT_SEC=2 shows up in /health and in the snapshot body', async () => {
-    const base = await spawnCli({ HEAT_REEMIT_SEC: '2' });
+    const base = (await spawnCli(t, { HEAT_REEMIT_SEC: '2' })).base;
     const health = await (await fetch(`${base}/health`)).json();
     assert.equal(health.reemit_sec, 2, '/health reports the configured interval');
 
@@ -417,11 +421,105 @@ test('HEAT_REEMIT_SEC is the effective reemit_sec in /health AND the signed /hea
   });
 
   await t.test('with nothing configured the documented default of 90 is unchanged', async () => {
-    const base = await spawnCli({});
+    const base = (await spawnCli(t, {})).base;
     const health = await (await fetch(`${base}/health`)).json();
     assert.equal(health.reemit_sec, HEAT_CONSTANTS.reemitSec);
     const json = await (await fetch(`${base}/heatmap`)).json();
     assert.equal(json.reemit_sec, HEAT_CONSTANTS.reemitSec);
     assert.equal(json.reemit_sec, 90);
+  });
+});
+
+/**
+ * HEAT_REEMIT_SEC validation: `Number("abc")` is NaN, and `at - createdAt >= NaN` is always false, so a typo
+ * used to freeze the snapshot cache forever while `/health` printed `reemit_sec: null`. The env var is now
+ * validated once at boot: a bad value falls back to the documented 90 s and is named in ONE log line.
+ */
+test('HEAT_REEMIT_SEC validation: a non-numeric value falls back to 90 and cannot wedge the cache', async (t) => {
+  await t.test('parseReemitSec: unset keeps 90, valid values pass through, junk falls back and is reported once', () => {
+    const warnings = [];
+    const collect = (message) => warnings.push(message);
+
+    assert.equal(parseReemitSec(undefined, collect), 90);
+    assert.equal(parseReemitSec('', collect), 90, 'an empty value means "not configured"');
+    assert.equal(parseReemitSec('7', collect), 7, 'a valid value is honoured');
+    assert.equal(parseReemitSec(' 2 ', collect), 2);
+    assert.equal(warnings.length, 0, 'nothing is logged for valid or unset values');
+
+    for (const junk of ['abc', '2.5', '0', '-5', 'NaN', '1e3s']) {
+      const before = warnings.length;
+      assert.equal(parseReemitSec(junk, collect), 90, `${junk} must fall back to 90`);
+      assert.equal(warnings.length, before + 1, `${junk} must log exactly one line`);
+    }
+    assert.match(warnings[0], /HEAT_REEMIT_SEC="abc"/);
+    assert.match(warnings[0], /using 90 s/);
+  });
+
+  await t.test('the fallback interval keeps expiring the cache (NaN would pin it forever)', async () => {
+    const org = keyFromSeed(DEMO_SIGNING_SEED_HEX);
+    let clock = T0;
+    const mk = (reemitSec) => createHeatServer({
+      port: 0,
+      orgKeysPath: TEST_ORG_KEYS_PATH,
+      reemitSec,
+      now: () => clock,
+      nowMs: () => clock * 1000,
+      log: () => {},
+    });
+
+    // Old behaviour: Number('abc') === NaN reaches the cache comparison and the snapshot never re-signs.
+    const nanServer = mk(Number('abc'));
+    const nanPort = (await nanServer.start()).port;
+    t.after(() => nanServer.server.close());
+    const nanBase = `http://127.0.0.1:${nanPort}`;
+    const nanFirst = await (await fetch(`${nanBase}/heatmap`)).json();
+    assert.equal(nanFirst.reemit_sec, null, 'JSON has no NaN: the body shows null (the reported symptom)');
+    clock += 10_000;
+    const nanLater = await (await fetch(`${nanBase}/heatmap`)).json();
+    assert.equal(nanLater.snapshot_at, nanFirst.snapshot_at, 'a NaN interval caches forever');
+
+    // With the validated value the same second request is a fresh snapshot.
+    clock = T0;
+    const fixed = mk(parseReemitSec('abc'));
+    const fixedPort = (await fixed.start()).port;
+    t.after(() => fixed.server.close());
+    const fixedBase = `http://127.0.0.1:${fixedPort}`;
+    const first = await (await fetch(`${fixedBase}/heatmap`)).json();
+    assert.equal(first.reemit_sec, 90);
+    clock += 91;
+    const later = await (await fetch(`${fixedBase}/heatmap`)).json();
+    assert.equal(later.reemit_sec, 90);
+    assert.ok(later.snapshot_at > first.snapshot_at, 'the cache expires again after the fallback interval');
+    assert.equal(decodeHeatmapFrame(later.frame_hex, new Map([[1, org.publicKey]]), { nowSec: clock }).ok, true);
+  });
+
+  await t.test('the real CLI with HEAT_REEMIT_SEC=abc serves 90 everywhere and logs it exactly once', async () => {
+    const cli = await spawnCli(t, { HEAT_REEMIT_SEC: 'abc' });
+
+    const health = await (await fetch(`${cli.base}/health`)).json();
+    assert.equal(health.reemit_sec, 90, '/health must fall back to 90, never null');
+
+    const json = await (await fetch(`${cli.base}/heatmap`)).json();
+    assert.equal(json.reemit_sec, 90, '/heatmap body must fall back to 90 as well');
+
+    const out = cli.stdout();
+    const warningLines = out.split('\n').filter((line) => line.includes('HEAT_REEMIT_SEC'));
+    assert.equal(warningLines.length, 1, `exactly one log line, got ${JSON.stringify(warningLines)}`);
+    assert.match(warningLines[0], /HEAT_REEMIT_SEC="abc"/, 'the line names the bad value');
+    assert.match(warningLines[0], /using 90 s/);
+    assert.equal(/\n\s+at /.test(out), false, 'no stack trace');
+    assert.equal(out.includes('Error'), false, 'no error object is printed');
+
+    // Repeated requests must not repeat the warning.
+    await fetch(`${cli.base}/health`);
+    await fetch(`${cli.base}/heatmap`);
+    assert.equal(cli.stdout().split('\n').filter((line) => line.includes('HEAT_REEMIT_SEC')).length, 1);
+  });
+
+  await t.test('a valid HEAT_REEMIT_SEC is still honoured end to end', async () => {
+    const cli = await spawnCli(t, { HEAT_REEMIT_SEC: '3' });
+    assert.equal((await (await fetch(`${cli.base}/health`)).json()).reemit_sec, 3);
+    assert.equal((await (await fetch(`${cli.base}/heatmap`)).json()).reemit_sec, 3);
+    assert.equal(cli.stdout().includes('WARNING: ignoring HEAT_REEMIT_SEC'), false, 'a valid value logs no warning');
   });
 });
