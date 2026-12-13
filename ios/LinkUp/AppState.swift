@@ -3560,9 +3560,15 @@ extension AppState {
         return r
     }
 
-    /// F2: compass accuracy for the bearing gate; a negative CLHeading accuracy (none yet / invalid) is "unknown".
+    /// F2: compass accuracy for the bearing gate. A negative CLHeading accuracy means INVALID (or no heading yet)
+    /// on a device, so it is passed through and hides the bearing. The simulator has no compass at all: there it
+    /// counts as unknown (nil = usable) so the UI tests and demos still show bearings.
     private var radar6HeadingAccuracyDeg: Double? {
-        headingAccuracyDegrees >= 0 ? headingAccuracyDegrees : nil
+        #if targetEnvironment(simulator)
+        return headingAccuracyDegrees >= 0 ? headingAccuracyDegrees : nil
+        #else
+        return headingAccuracyDegrees
+        #endif
     }
 
     /// `radar6Plot` without the LOG side effect. `rssiContradicted` nil = the instantaneous F1 rule.

@@ -3202,6 +3202,54 @@
       }
     },
     {
+      "id": "bearing_hidden_compass_invalid_negative",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 44.475511534,
+          "lon": 26.06925207,
+          "accuracyM": 5,
+          "rxAt": 104
+        },
+        "headingAccuracyDeg": -1,
+        "rangeM": 50
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 30.000019,
+        "bearingKnown": false,
+        "distanceM": 40.000025,
+        "trueDistanceM": 40.000025,
+        "haloM": 7.071068,
+        "label": "40 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 50,
+        "rssiOverride": false,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 44.475512,
+          "lon": 26.069252,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
       "id": "bearing_shown_precise_outdoor",
       "input": {
         "now": 105,

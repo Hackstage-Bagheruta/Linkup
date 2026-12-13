@@ -558,6 +558,8 @@ const r6Cases = [
   ['bearing_hidden_approx_u_lt_d_le_2u', { now: 105, own: haloOwn({ accuracyM: 10 }), peer: haloPeer(20, 30, 10), rangeM: 25 }],
   ['bearing_hidden_acc_gt_20', { now: 105, own: haloOwn({ accuracyM: 25 }), peer: haloPeer(200, 30, 5), rangeM: 250 }],
   ['bearing_hidden_compass_60', { now: 105, own: haloOwn({ accuracyM: 5 }), peer: haloPeer(40, 30, 5), headingAccuracyDeg: 60, rangeM: 50 }],
+  // A negative heading accuracy is an INVALID compass reading on a device (CLHeading): no bearing.
+  ['bearing_hidden_compass_invalid_negative', { now: 105, own: haloOwn({ accuracyM: 5 }), peer: haloPeer(40, 30, 5), headingAccuracyDeg: -1, rangeM: 50 }],
   ['bearing_shown_precise_outdoor', { now: 105, own: haloOwn({ accuracyM: 5 }), peer: haloPeer(40, 30, 5), headingAccuracyDeg: 10, rssiDbm: -88, rssiAgeSec: 1, rssiDistanceM: 30, rangeM: 50 }],
   ['bearing_shown_acc_20_compass_45', { now: 105, own: haloOwn({ accuracyM: 20 }), peer: haloPeer(100, 30, 5), headingAccuracyDeg: 45, rangeM: 100 }],
   // A far stale peer fix (60 s old) is never drawn: list with the RSSI distance instead.

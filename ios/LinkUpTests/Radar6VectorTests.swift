@@ -205,6 +205,12 @@ final class Radar6VectorTests: XCTestCase {
         XCTAssertFalse(Radar6.rssiContradictsGps(gpsDistanceM: 20, rssiDbm: -75, rssiAgeSec: 1))
         XCTAssertFalse(Radar6.rssiContradictsGps(gpsDistanceM: 150, rssiDbm: -50, rssiAgeSec: 10.5), "stale RSSI")
         XCTAssertFalse(Radar6.rssiContradictsGps(gpsDistanceM: 150, rssiDbm: nil, rssiAgeSec: nil))
+        XCTAssertTrue(ids.contains("bearing_hidden_compass_invalid_negative"))
+        // F2 compass gate: a negative CLHeading accuracy is INVALID on a device → no bearing.
+        XCTAssertFalse(Radar6.compassOk(-1))
+        XCTAssertFalse(Radar6.compassOk(46))
+        XCTAssertTrue(Radar6.compassOk(45))
+        XCTAssertTrue(Radar6.compassOk(nil))
     }
 
     func testRssiBoundAndContradictionSequence() throws {

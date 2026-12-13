@@ -225,7 +225,7 @@ test('RADAR-PRECISION F1: bound is monotonic, -75 dBm ~ 24 m; hysteresis sequenc
 
 test('RADAR-PRECISION F2: bearing only when knowable', () => {
   const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
-  for (const id of ['bearing_hidden_d_le_u', 'bearing_hidden_approx_u_lt_d_le_2u', 'bearing_hidden_acc_gt_20', 'bearing_hidden_compass_60']) {
+  for (const id of ['bearing_hidden_d_le_u', 'bearing_hidden_approx_u_lt_d_le_2u', 'bearing_hidden_acc_gt_20', 'bearing_hidden_compass_60', 'bearing_hidden_compass_invalid_negative']) {
     assert.equal(plotR6(byId[id].input).bearingKnown, false, id);
   }
   for (const id of ['bearing_shown_precise_outdoor', 'bearing_shown_acc_20_compass_45']) {
