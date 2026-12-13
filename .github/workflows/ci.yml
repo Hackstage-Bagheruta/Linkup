@@ -137,7 +137,7 @@ jobs:
       # both paths, hop_count/ttl preserved by a relay, expiry, and "held until the keys arrive, then verified".
       - name: "Announcement ingest: peer-relayed == web-fetched (signature, dedupe, hops, pending keys)"
         run: node --test core/announce/ingest.test.mjs
-      - run: node --test core/uwb/uwb.test.mjs tools/ranging/motion_bearing_sim.test.mjs
+      - run: node --test core/uwb/uwb.test.mjs tools/ranging/motion_bearing_sim.test.mjs tools/ranging/bearing_error_budget.test.mjs
       # UWB-DIRECTION-ALGO (563ada23): the bearing-from-range-rate solver. core/ is this repo's shared, pure,
       # ported-algorithm layer and ios/LinkUp/Signal/RangeRateBearing.swift replays the SAME vectors file
       # (core/ranging/traces/velocity_bearing_vectors.json) in RangeRateBearingTests, so this step is one half
