@@ -344,9 +344,9 @@ main { max-width: 1600px; margin: auto; padding: 26px 4.2vw 36px; }
 .status-pill[data-status="resolved"] { color: var(--green); border-color: #00ff0035; background: #00ff0011; }
 .status-pill[data-status="dismissed"] { color: var(--faint); }
 
-.severity-pill { font-size: 9px; font-weight: 800; letter-spacing: .1em; color: var(--muted); border: 1px solid var(--stroke); border-radius: 50px; padding: 3px 8px; }
-.severity-pill[data-severity="2"] { color: var(--yellow); border-color: #ffe14d3d; }
-.severity-pill[data-severity="3"] { color: var(--coral); border-color: #ff6a604d; }
+.votes-pill { font-size: 9px; font-weight: 800; letter-spacing: .06em; color: var(--muted); border: 1px solid var(--stroke); border-radius: 50px; padding: 3px 8px; }
+.votes-pill[data-tone="confirmed"] { color: var(--coral); border-color: #ff6a604d; background: #ff6a6012; }
+.votes-pill[data-tone="open"] { color: var(--yellow); border-color: #ffe14d3d; }
 
 .empty { border: 1px dashed var(--stroke); border-radius: 12px; padding: 18px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .empty.small { padding: 12px; font-size: 11px; }

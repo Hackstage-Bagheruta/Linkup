@@ -66,12 +66,12 @@
         <div>
           <p class="eyebrow">Field operations <span>·</span> live organizer desk</p>
           <h1>Report <em>desk</em></h1>
-          <p class="subhead">Reports arrive from phones, open by status, and are handled here. Locations are coarse and only present when the reporter opted in.</p>
+          <p class="subhead">Reports arrive from phones as LOW-6 categories with yes/no votes. They are ordered by votes and age; the desk never sees who reported.</p>
         </div>
         <div class="summary" id="summary" aria-live="polite">
           <div class="metric"><b>-</b><span>Open</span></div>
           <div class="metric"><b>-</b><span>Acknowledged</span></div>
-          <div class="metric"><b>-</b><span>Urgent open</span></div>
+          <div class="metric"><b>-</b><span>At threshold</span></div>
           <div class="metric"><b>-</b><span>Last sync</span></div>
         </div>
       </section>
@@ -132,7 +132,7 @@
               <button id="zoom-out" type="button" aria-label="Zoom the venue map out">−</button>
             </div>
           </div>
-          <div class="map-foot"><span><b id="mapped-count">0</b> reports shown with a coarse location</span><span>Pins are approximate areas, never reporter positions.</span></div>
+          <div class="map-foot"><span><b id="mapped-count">0</b> reports carry a location</span><span>Pins are the location the report itself carries, never a reporter identity.</span></div>
         </div>
 
         <div class="right-column">

@@ -28,8 +28,10 @@ This directory implements the desk side only; the server lives in `server/org/` 
   optionally in `sessionStorage` for one tab (checkbox on the form, off by default). The role
   chip shows what the server returned. Signing out calls `DELETE /org/v1/session` and drops the
   token locally even if the revocation request fails.
-- **Live reports** - filters by status, category, zone and free text; a detail panel with the
-  actions the current status allows (`new → ack|dismissed`, `ack → resolved|dismissed|new`,
+- **Live reports** - LOW-6 §3 integer categories (`0..9`, never a bucket of our own, an
+  out-of-range code renders as `Unknown (<n>)`), yes/no votes, ordered by votes then age; there
+  is no severity on the wire and none in the model. Filters by status, category code, zone and
+  free text; a detail panel with the actions the current status allows (`new → ack|dismissed`, `ack → resolved|dismissed|new`,
   `resolved|dismissed → ack|new`) written with `PATCH /org/v1/reports/{id}`.
 - **Venue map** - the venue geometry from `GET /org/v1/venues`, with coarse report pins for
   reports that carry the reporter's opt-in `coarse_latlon`. No tiles, no precise coordinates.
@@ -119,7 +121,14 @@ unfrozen name (`/org/v1/login`, `/org/v1/logout`, `/org/v1/heatmap`, `/org/v1/he
   timestamp value as seconds, milliseconds or ISO-8601 on the way in.
 - `coarse_latlon` is accepted as `[lat, lon]`, `{lat, lon}` or `"lat,lon"` - CONTRACT v0 fixes
   the field name but not the encoding, so the mapper is deliberately tolerant and always
-  rounds to 4 decimal places.
+  rounds to 4 decimal places. A phone fix arrives as `lat`/`lon` at 6 decimals (LOW-6 §2) and is
+  labelled as a reported fix, not as a coarse area; `null` coordinates mean "no location" and
+  never become `0,0`.
+- Categories are the LOW-6 §3 codes 0..9 with their exact labels; thresholds and TTLs are
+  mirrored from `core/reports/report.mjs` so the desk can show "votes to threshold". An unknown
+  or missing code is displayed as `Unknown (<n>)` / `Category not reported` - never coerced into
+  a real category. LOW-6 wire states (`active|escalated|resolved|expired`) are shown verbatim in
+  the detail panel when they say something the desk's own status label does not.
 - `GET /org/v1/venues` may answer with a GeoJSON `FeatureCollection` or a plain POI list. When
   some entries carry a `status`, only those are listed as points of interest and the rest is
   drawn as map background; when none do, every entry is listed so nothing disappears silently.

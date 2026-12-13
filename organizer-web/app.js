@@ -8,7 +8,6 @@
 
 import {
   CATEGORIES,
-  CATEGORY_LABELS,
   LIMITS,
   POI_STATUSES,
   POI_STATUS_LABELS,
@@ -284,8 +283,8 @@ document.addEventListener("visibilitychange", () => {
 
 for (const category of CATEGORIES) {
   const option = document.createElement("option");
-  option.value = category;
-  option.textContent = CATEGORY_LABELS[category];
+  option.value = String(category.code);
+  option.textContent = `${category.code} - ${category.label}`;
   $("#category-filter").append(option);
 }
 
@@ -363,7 +362,7 @@ function renderSummary() {
   $("#summary").innerHTML = [
     `<div class="metric" title="New and acknowledged reports"><b>${open}</b><span>Open</span></div>`,
     `<div class="metric"><b>${counts.ack}</b><span>Acknowledged</span></div>`,
-    `<div class="metric"><b class="urgent">${counts.urgent}</b><span>Urgent open</span></div>`,
+    `<div class="metric" title="Reports whose yes votes reached the category threshold"><b class="urgent">${counts.confirmed}</b><span>At threshold</span></div>`,
     `<div class="metric"><b>${state.lastSyncTs ? formatClock(state.lastSyncTs).slice(0, 8) : "-"}</b><span>Last sync (UTC)</span></div>`,
   ].join("");
 }
@@ -385,12 +384,13 @@ function renderList() {
       <span class="report-top">
         <span class="report-title">${esc(report.categoryLabel)}</span>
         <span class="report-meta">
-          <span class="severity-pill" data-severity="${report.severity}">${esc(report.severityLabel)}</span>
+          ${votesPill(report)}
           <span class="status-pill" data-status="${esc(report.status)}">${esc(report.statusLabel)}</span>
         </span>
       </span>
       <span class="report-meta">
-        <span class="report-zone">${esc(zoneLabel(report.zoneId, state.zoneNames))}</span>
+        <span>category ${esc(report.categoryCode ?? "not reported")}</span>
+        <span class="report-zone">· ${esc(zoneLabel(report.zoneId, state.zoneNames))}</span>
         <span>· ${esc(ageOf(report))}</span>
         <span>· ${esc(report.source)}</span>
       </span>
@@ -399,6 +399,17 @@ function renderList() {
   for (const card of list.querySelectorAll(".report-card")) {
     card.addEventListener("click", () => selectReport(card.dataset.id));
   }
+}
+
+/** Votes as the wire reports them; a missing count stays missing instead of becoming zero. */
+function votesPill(report) {
+  if (report.votesYes === null && report.votesNo === null) {
+    return `<span class="votes-pill" title="The server did not report votes">votes not reported</span>`;
+  }
+  const yes = report.votesYes ?? "?";
+  const no = report.votesNo ?? "?";
+  const tone = report.confirmed ? "confirmed" : "open";
+  return `<span class="votes-pill" data-tone="${tone}" title="Yes / no votes, threshold ${report.threshold ?? "?"}">${yes} yes / ${no} no</span>`;
 }
 
 function selectReport(id) {
@@ -419,20 +430,23 @@ function renderDetail() {
   box.hidden = false;
   const actions = reportActions(report);
   box.innerHTML = `
-    <h3>${esc(report.categoryLabel)} report</h3>
+    <h3>${esc(report.categoryLabel)}</h3>
     <div class="report-meta">
       <span class="status-pill" data-status="${esc(report.status)}">${esc(report.statusLabel)}</span>
-      <span class="severity-pill" data-severity="${report.severity}">Severity: ${esc(report.severityLabel)}</span>
-      <span>${esc(zoneLabel(report.zoneId, state.zoneNames))}</span>
+      ${votesPill(report)}
+      <span>category ${esc(report.categoryCode ?? "not reported")}</span>
+      <span>· ${esc(zoneLabel(report.zoneId, state.zoneNames))}</span>
       <span>· ${esc(ageOf(report))}</span>
     </div>
-    <p>${esc(report.note || "No note supplied by the reporter.")}</p>
+    ${report.wireStatusDiffers ? `<p class="detail-coarse">The server calls this report "${esc(report.wireStatus)}".</p>` : ""}
+    <p>${esc(report.note || "No free-text note on this report.")}</p>
     <div class="detail-stats">
-      <div><b>${esc(report.source)}</b><span>Source</span></div>
-      <div><b>${esc(report.createdLabel)}</b><span>Created</span></div>
-      <div><b>${esc(report.coarse ? "Shared" : "Not shared")}</b><span>Location</span></div>
+      <div><b>${esc(report.votesYes ?? "-")}</b><span>Yes votes</span></div>
+      <div><b>${esc(report.votesNo ?? "-")}</b><span>No votes</span></div>
+      <div><b>${esc(report.threshold ?? "-")}</b><span>Threshold</span></div>
+      <div><b>${esc(report.votesToThreshold ?? "-")}</b><span>To threshold</span></div>
     </div>
-    <p class="detail-coarse">${esc(report.coarseLabel)}. Report ids carry no reporter identity.</p>
+    <p class="detail-coarse">${esc(report.createdLabel)} · ${esc(report.source)} · ${esc(report.locationLabel)}. Report ids carry no reporter identity.</p>
     ${report.photoUrl ? `<p><a class="detail-photo" href="${esc(report.photoUrl)}" rel="noreferrer noopener" target="_blank">Open the attached photo</a></p>` : ""}
     <div class="detail-actions">
       ${actions.map((action) => `<button type="button" class="${action.status === "ack" ? "secondary-button" : "primary-button"}" data-action="${esc(action.status)}">${esc(action.label)}</button>`).join("")}
@@ -520,14 +534,15 @@ function renderMap() {
   }
   const projection = mapProjection(features, { width: 900, height: 600, padding: 44 });
   const base = features.map((feature) => shapeFor(feature, projection.project)).join("");
-  const pins = filteredReports().filter((report) => report.coarse).map((report) => {
-    const [x, y] = projection.project([report.coarse.lon, report.coarse.lat]);
+  const pins = filteredReports().filter((report) => report.location).map((report) => {
+    const [x, y] = projection.project([report.location.lon, report.location.lat]);
     const cx = Math.max(14, Math.min(886, x));
     const cy = Math.max(14, Math.min(586, y));
-    return `<g class="report-pin${state.selectedId === report.id ? " selected" : ""}" data-id="${esc(report.id)}" data-status="${esc(report.status)}" transform="translate(${cx.toFixed(1)} ${cy.toFixed(1)})" tabindex="0" role="button" aria-label="${esc(`${report.categoryLabel}, ${report.statusLabel}, ${zoneLabel(report.zoneId, state.zoneNames)}`)}">
+    const votes = report.votesYes === null ? "votes not reported" : `${report.votesYes} yes votes`;
+    return `<g class="report-pin${state.selectedId === report.id ? " selected" : ""}" data-id="${esc(report.id)}" data-status="${esc(report.status)}" transform="translate(${cx.toFixed(1)} ${cy.toFixed(1)})" tabindex="0" role="button" aria-label="${esc(`${report.categoryLabel}, category ${report.categoryCode ?? "not reported"}, ${votes}, ${zoneLabel(report.zoneId, state.zoneNames)}`)}">
       <circle class="pin-halo" r="${state.selectedId === report.id ? 19 : 15}"/>
       <circle class="pin-core" r="9"/>
-      <text class="pin-count" y="4">${report.severity}</text>
+      <text class="pin-count" y="4">${esc(report.categoryCode ?? "?")}</text>
     </g>`;
   }).join("");
   svg.innerHTML = `<g transform="translate(450 300) scale(${state.zoom.toFixed(2)}) translate(-450 -300)">${base}${pins}</g>`;
@@ -541,7 +556,7 @@ function renderMap() {
       }
     });
   }
-  $("#mapped-count").textContent = String(filteredReports().filter((report) => report.coarse).length);
+  $("#mapped-count").textContent = String(filteredReports().filter((report) => report.location).length);
   $("#map-attribution").textContent = state.venues.features?.length
     ? "Venue geometry from the organizer service · © OpenStreetMap contributors"
     : "Bundled venue fixture (no tile requests) · © OpenStreetMap contributors";
@@ -775,7 +790,7 @@ function renderSent() {
         <span>· ${esc(row.sentLabel)}</span>
       </span>
       <span class="sent-detail">${esc(row.signatureDetail)}</span>
-      <span class="sent-detail">sig ${esc(row.sigPreview)}${row.keyId ? ` · key ${esc(row.keyId)}` : ""}${row.origin === "local" ? " · sent from this tab" : ""}</span>
+      <span class="sent-detail">${esc(row.sigPreview)}${row.keyId ? ` · key ${esc(row.keyId)}` : ""}${row.origin === "local" ? " · sent from this tab" : ""}</span>
     </article>`).join("");
 }
 
