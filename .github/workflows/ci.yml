@@ -102,6 +102,9 @@ jobs:
       # The sweep must fail when a leak is reintroduced, otherwise it is decoration.
       - run: python3 tools/release_leak_sweep.py --negative-control
       - run: python3 tools/map/build_map.py --check && python3 tools/map/test_build_map.py
+      # VENUE-HALO + REPORT-3VENUES: venues.json (incl. the derived beach_please box) is generated,
+      # so it needs the same --check drift gate as the other fixtures.
+      - run: python3 tools/map/build_venues.py --check && python3 tools/map/test_build_venues.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -116,7 +119,7 @@ jobs:
       - run: node core/reports/gen_reports.mjs --check
       - run: node core/map/gen_venues.mjs --check
       - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/radar/warmth.test.mjs core/netloc/netloc.test.mjs
-      - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs
+      - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/reports/venue_bounds.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs
       - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js
       - name: Naming guard (the product is called LinkUp)
         shell: bash
