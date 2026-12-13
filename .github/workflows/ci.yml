@@ -171,6 +171,14 @@ jobs:
         # Skips-with-reason while server/org/server.mjs is absent (never a silent pass) and runs the
         # full contract suite as soon as ORG-BACKEND lands. See docs/ops/ORGANIZER-PLATFORM-CONFORMANCE.md.
         run: node --test server/org/conformance.test.mjs
+      - name: "iOS device enrollment wire (POST /device/v1/enroll, the bytes the Swift client builds)"
+        # DEVICE-ENROLL-IOS: `ios/LinkUpTests/DeviceEnrollTests.swift` builds the 56-byte preimage and the request
+        # body from `fixtures/device-enroll-v1.json`; this suite POSTs that same request, verbatim, at the repo's
+        # own `createOrgServer` and then reads a real signed announcement with the bearer it answers. The Swift
+        # half runs in the `ios` job (xcodebuild); the pure halves also run on Linux via
+        # `tools/ios/device_enroll_pure_tests.sh`. Named here because `core/vectors.test.mjs` fails the build on
+        # any test file on disk that no `run:` step names ("invisible red").
+        run: node --test tools/ios/device_enroll_wire.test.mjs
       - name: "Organizer platform rehearsal (real Chromium: desk lifecycle + enroll probe)"
         # docs/ops/PLATFORM-REHEARSAL.md: drives a real browser over the frozen contract end to end.
         # Exit 1 = an assertion failed; exit 2 = infrastructure (no Chromium) and is never a silent pass.
