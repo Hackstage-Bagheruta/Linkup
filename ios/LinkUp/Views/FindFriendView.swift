@@ -96,6 +96,12 @@ struct FindFriendView: View {
     private func content(now: Date) -> some View {
         let id = appState.findFriendId
         let friend = id.flatMap { fid in appState.radar6Friends(now: now).first { $0.id == fid } }
+        // PIN-1: a friend with a fresh pin is found by `pinGuidance` (static pin, live me); otherwise unchanged.
+        let pinFind = appState.findPinGuidance(now: now, liveFriendVisible: friend != nil)
+        let name = friend?.name
+            ?? id.flatMap { fid in appState.pairedFriends.first { $0.id == fid } }
+                .map { $0.displayName.isEmpty ? "Friend" : $0.displayName }
+            ?? "Friend"
         VStack(spacing: 24) {
             HStack {
                 if let onMinimize {
@@ -109,7 +115,7 @@ struct FindFriendView: View {
                     .accessibilityLabel("Back to Compass")
                     .accessibilityIdentifier("find.minimize")
                 }
-                Text(friend?.name ?? "Friend")
+                Text(name)
                     .font(.title2.weight(.bold))
                     .foregroundStyle(LUColor.textPrimary)
                     .accessibilityIdentifier("find.name")
@@ -125,51 +131,16 @@ struct FindFriendView: View {
                 .accessibilityIdentifier("find.close")
             }
             Spacer()
-            // FIND-COMPASS (a72003be, docs/spec/FIND-COMPASS.md): the mode comes from `FindCompass.step`, stepped
-            // once per radar tick. Arrow only when the bearing is known; otherwise "Direction unknown here".
-            let compass = appState.findCompass
-            let distance = Radar6Wording.findDistance(friend)
-            // The arrow needs mode == .arrow AND a usable live heading; otherwise the look_around branch (REQ-1).
-            switch FindCompass.screen(compass, hasFriend: friend != nil, headingDeg: appState.headingDegrees,
-                                      headingAccuracyDeg: appState.findCompassHeadingAccuracyDeg) {
-            case .arrow(let angle):
-                // Clockwise from the top = the phone's facing direction (0 = the friend is straight ahead).
-                Image(systemName: "location.north.fill")
-                    .font(.system(size: 160, weight: .bold))
-                    .foregroundStyle(LUColor.violet)
-                    .rotationEffect(.degrees(angle))
-                    .animation(.easeOut(duration: 0.3), value: angle)
-                    .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
-                    .accessibilityIdentifier("find.arrow")
-                distanceText(distance ?? compass?.label)
-                precisionText(compass?.precisionM, uwb: friend?.uwb == true)
-            case .lookAround:
-                // No arrow, no flame: the honest "no direction" text and the approximate distance.
-                Text(Radar6Wording.findDirectionUnknown)
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
-                    .foregroundStyle(LUColor.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .accessibilityIdentifier("find.lookAround")
-                distanceText(distance ?? compass?.label)
-                precisionText(compass?.precisionM, uwb: friend?.uwb == true)
-            case .noData:
-                Image(systemName: "location.slash")
-                    .font(.system(size: 90, weight: .semibold))
-                    .foregroundStyle(LUColor.textTertiary)
-                    .accessibilityHidden(true)
-                Text(compass?.label ?? Radar6Wording.notNearby)
-                    .font(.title3)
-                    .foregroundStyle(LUColor.textSecondary)
-                    .accessibilityIdentifier("find.distance")
-                Text(Radar6Wording.noDataHint)
-                    .font(.footnote)
-                    .foregroundStyle(LUColor.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .accessibilityIdentifier("find.noData")
+            if let pinFind {
+                pinSection(pinFind, now: now)
+            } else {
+                compassSection(friend: friend)
             }
             Spacer()
-            // LOC-RSSI-EST C2: body attenuation into a direction — a bearing cone, never a lat/lon.
-            findTurnSection(friend: friend)
+            if pinFind == nil {
+                // LOC-RSSI-EST C2: body attenuation into a direction — a bearing cone, never a lat/lon.
+                findTurnSection(friend: friend)
+            }
             if let friend {
                 VStack(spacing: 4) {
                     Text(Radar6Wording.cardUpdated(friend))
@@ -192,6 +163,102 @@ struct FindFriendView: View {
             // One haptic per level change (never on the first level), stronger the hotter it gets.
             guard let level, appState.findWarmth?.changed == true else { return }
             UIImpactFeedbackGenerator(style: Radar6Wording.levelHaptic(level)).impactOccurred()
+        }
+    }
+
+    /// PIN-1 §5: arrow → `bearingDeg − true heading` + "<dist> away"; arrived → "You're there (~N m)", no arrow;
+    /// expired / no own fix → their label, no arrow. The pin's age and venue stay visible underneath.
+    @ViewBuilder
+    private func pinSection(_ pinFind: (pin: PinLink.Pin, guidance: PinLink.Guidance), now: Date) -> some View {
+        let screen = PinFindScreen.make(pinFind.guidance, headingDeg: appState.headingDegrees,
+                                        headingAccuracyDeg: appState.findCompassHeadingAccuracyDeg)
+        switch screen {
+        case .arrow(let angle, let label):
+            Image(systemName: "location.north.fill")
+                .font(.system(size: 160, weight: .bold))
+                .foregroundStyle(LUColor.violet)
+                .rotationEffect(.degrees(angle))
+                .animation(.easeOut(duration: 0.3), value: angle)
+                .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
+                .accessibilityIdentifier("find.arrow")
+            distanceText(label)
+        case .noDirection(let label):
+            Text(Radar6Wording.findDirectionUnknown)
+                .font(.system(size: 30, weight: .bold, design: .rounded))
+                .foregroundStyle(LUColor.textPrimary)
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier("find.lookAround")
+            distanceText(label)
+        case .arrived(let label):
+            Image(systemName: "mappin.circle.fill")
+                .font(.system(size: 120, weight: .semibold))
+                .foregroundStyle(LUColor.violet)
+                .accessibilityHidden(true)
+            Text(label)
+                .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(LUColor.textPrimary)
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier("find.pin.arrived")
+        case .unavailable(let label):
+            Image(systemName: "mappin.slash")
+                .font(.system(size: 90, weight: .semibold))
+                .foregroundStyle(LUColor.textTertiary)
+                .accessibilityHidden(true)
+            Text(label)
+                .font(.title3)
+                .foregroundStyle(LUColor.textSecondary)
+                .accessibilityIdentifier("find.pin.unavailable")
+        }
+        Text("Pin · " + PinWording.cardDetail(pin: pinFind.pin, now: now.timeIntervalSince1970))
+            .font(.footnote.monospacedDigit())
+            .foregroundStyle(LUColor.textSecondary)
+            .accessibilityIdentifier("find.pin.detail")
+    }
+
+    /// FIND-COMPASS (a72003be, docs/spec/FIND-COMPASS.md) for a friend without a pin: unchanged behaviour.
+    @ViewBuilder
+    private func compassSection(friend: Radar6Friend?) -> some View {
+        // The mode comes from `FindCompass.step`, stepped once per radar tick. Arrow only when the bearing is
+        // known; otherwise "Direction unknown here".
+        let compass = appState.findCompass
+        let distance = Radar6Wording.findDistance(friend)
+        // The arrow needs mode == .arrow AND a usable live heading; otherwise the look_around branch (REQ-1).
+        switch FindCompass.screen(compass, hasFriend: friend != nil, headingDeg: appState.headingDegrees,
+                                  headingAccuracyDeg: appState.findCompassHeadingAccuracyDeg) {
+        case .arrow(let angle):
+            // Clockwise from the top = the phone's facing direction (0 = the friend is straight ahead).
+            Image(systemName: "location.north.fill")
+                .font(.system(size: 160, weight: .bold))
+                .foregroundStyle(LUColor.violet)
+                .rotationEffect(.degrees(angle))
+                .animation(.easeOut(duration: 0.3), value: angle)
+                .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
+                .accessibilityIdentifier("find.arrow")
+            distanceText(distance ?? compass?.label)
+            precisionText(compass?.precisionM, uwb: friend?.uwb == true)
+        case .lookAround:
+            // No arrow, no flame: the honest "no direction" text and the approximate distance.
+            Text(Radar6Wording.findDirectionUnknown)
+                .font(.system(size: 30, weight: .bold, design: .rounded))
+                .foregroundStyle(LUColor.textPrimary)
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier("find.lookAround")
+            distanceText(distance ?? compass?.label)
+            precisionText(compass?.precisionM, uwb: friend?.uwb == true)
+        case .noData:
+            Image(systemName: "location.slash")
+                .font(.system(size: 90, weight: .semibold))
+                .foregroundStyle(LUColor.textTertiary)
+                .accessibilityHidden(true)
+            Text(compass?.label ?? Radar6Wording.notNearby)
+                .font(.title3)
+                .foregroundStyle(LUColor.textSecondary)
+                .accessibilityIdentifier("find.distance")
+            Text(Radar6Wording.noDataHint)
+                .font(.footnote)
+                .foregroundStyle(LUColor.textSecondary)
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier("find.noData")
         }
     }
 

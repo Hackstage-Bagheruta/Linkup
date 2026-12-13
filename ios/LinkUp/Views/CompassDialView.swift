@@ -73,6 +73,12 @@ struct CompassDialView: View {
         let name = friend?.name
             ?? appState.pairedFriends.first { $0.id == id }.map { $0.displayName.isEmpty ? "Friend" : $0.displayName }
             ?? "Friend"
+        // PIN-1: a friend with a fresh pin drives the dial through `pinGuidance` (same gating as the Find screen).
+        if let pinFind = appState.findPinGuidance(now: now, liveFriendVisible: friend != nil) {
+            let pinScreen = PinFindScreen.make(pinFind.guidance, headingDeg: appState.headingDegrees,
+                                               headingAccuracyDeg: appState.findCompassHeadingAccuracyDeg)
+            return CompassDialModel.make(findFriendName: name, pinScreen: pinScreen)
+        }
         let screen = FindCompass.screen(appState.findCompass, hasFriend: friend != nil,
                                         headingDeg: appState.headingDegrees,
                                         headingAccuracyDeg: appState.findCompassHeadingAccuracyDeg)

@@ -329,7 +329,7 @@ struct MessagesView: View {
                                 .foregroundStyle(FriendChatView.statusColor(state))
                                 .accessibilityLabel(state.title)
                         }
-                        Text(MeetLink.previewText(last.text))
+                        Text(PinLink.previewText(last.text) ?? MeetLink.previewText(last.text))
                             .font(.subheadline)
                             .foregroundStyle(LUColor.textSecondary)
                             .lineLimit(1)
@@ -500,6 +500,9 @@ private struct FriendChatView: View {
                         .font(.body)
                 }
             }
+        } else if let pin = PinLink.parse(message.text) {
+            // PIN-1: pin / request / decline card; anything that does not parse stays plain text.
+            PinMessageCard(message: message, parsed: pin, friend: friend)
         } else {
             Text(message.text)
                 .font(.body)
@@ -560,8 +563,58 @@ private struct FriendChatView: View {
         }
     }
 
+    /// PIN-1: the draft (if any) is the editable sentence, else the suggested default.
+    private func pinSentence(default fallback: String) -> String {
+        let draft = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return draft.isEmpty ? fallback : draft
+    }
+
+    /// PIN-1 actions: "Send location" (a pin from my own current fix; disabled with a hint without a usable fix)
+    /// and "Request location". Each is one user tap; nothing is ever sent on its own.
+    private var pinActions: some View {
+        TimelineView(.periodic(from: .now, by: 2)) { context in
+            let blocker = appState.pinSendBlocker(now: context.date)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Button {
+                        if appState.sendPin(to: friend, sentence: pinSentence(default: PinLink.defaultPinSentence)) {
+                            draftText = ""
+                        }
+                    } label: {
+                        Label(PinWording.sendLocation, systemImage: "mappin.and.ellipse")
+                    }
+                    .disabled(blocker != nil)
+                    .accessibilityHint(blocker.map(PinWording.blockerHint) ?? "Sends your current location once")
+                    .accessibilityIdentifier("chat.sendLocation")
+
+                    Button {
+                        if appState.sendPinRequest(to: friend,
+                                                   sentence: pinSentence(default: PinLink.defaultRequestSentence)) {
+                            draftText = ""
+                        }
+                    } label: {
+                        Label(PinWording.requestLocation, systemImage: "location.magnifyingglass")
+                    }
+                    .accessibilityIdentifier("chat.requestLocation")
+                    Spacer(minLength: 0)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .font(.caption.weight(.semibold))
+                .tint(LUColor.violet)
+                if let blocker {
+                    Text(PinWording.blockerHint(blocker))
+                        .font(.caption2)
+                        .foregroundStyle(LUColor.textSecondary)
+                        .accessibilityIdentifier("chat.sendLocation.hint")
+                }
+            }
+        }
+    }
+
     private var composeBar: some View {
         VStack(spacing: 4) {
+            pinActions
             HStack(spacing: 8) {
                 TextField("Message \(friend.displayName)…", text: $draftText, axis: .vertical)
                     .lineLimit(1...4)

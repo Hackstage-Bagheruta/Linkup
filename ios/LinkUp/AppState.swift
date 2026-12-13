@@ -436,6 +436,9 @@ final class AppState: ObservableObject {
     private var radar6PeerHistory: [Data: [(fix: Radar6.Fix, maxAge: Double, viaInternet: Bool)]] = [:]
     /// Friend currently open in Find mode (full screen), nil otherwise.
     @Published private(set) var findFriendId: Data?
+    /// PIN-1: when the current Find was opened (RAM only), so a pin that expires during this Find stays on screen
+    /// as "Pin expired" instead of silently switching targets.
+    private var findStartedAt: Date?
     /// FIND-WARMTH (d4b9c76f): level by distance (2 s median + hysteresis) of the found friend; the Kalman RSSI
     /// only drives the small secondary trend arrow. RAM only.
     private var findWarmthTracker = FindWarmth.Tracker()
@@ -986,7 +989,7 @@ final class AppState: ObservableObject {
         let input = MessageNotificationPolicy.Input(
             msgIdHex: message.id.hexString,
             senderId: message.senderId,
-            text: MeetLink.previewText(message.text),
+            text: PinLink.previewText(message.text) ?? MeetLink.previewText(message.text),
             isOutgoing: message.isOutgoing,
             isNewMessage: isNew,
             friendName: pairedFriends.first(where: { $0.id == message.senderId })?.displayName,
@@ -3848,6 +3851,7 @@ extension AppState {
         guard isPaired(friendId) else { return }
         if findFriendId != nil { stopFind() }
         findFriendId = friendId
+        findStartedAt = Date()
         resetFindWarmth()
         resetFindCompass()
         findUsedUWB = false
@@ -3870,6 +3874,7 @@ extension AppState {
     func stopFind() {
         guard let id = findFriendId else { return }
         findFriendId = nil
+        findStartedAt = nil
         resetFindWarmth()
         resetFindCompass()
         findWalkEstimate = nil
@@ -3883,6 +3888,103 @@ extension AppState {
         uwbCoordinator.stopFind(for: id)
         headingMonitor.setFindMode(false)
         refreshRadar3BackgroundLocation()
+    }
+
+    // MARK: PIN-1 static friend pin (docs/spec/PIN-1.md)
+    //
+    // A pin is one point in time, sent by a user tap, to one friend, inside an ordinary E2E MSG. Nothing here sends
+    // on its own (never an auto-reply) and nothing here logs: pins live in the message history and in RAM only.
+
+    /// The own fix a pin is formatted from: the phone's last GPS fix (never a picked or relayed point).
+    func pinOwnFix() -> PinLink.Fix? {
+        guard let location = lastLocation, location.horizontalAccuracy > 0 else { return nil }
+        return PinLink.Fix(lat: location.coordinate.latitude, lon: location.coordinate.longitude,
+                           accM: location.horizontalAccuracy, t: location.timestamp.timeIntervalSince1970)
+    }
+
+    /// Why "Send location" / Accept cannot send right now, or nil when a pin can be formatted (§2.2).
+    func pinSendBlocker(now: Date = Date()) -> PinLink.FormatError? {
+        guard let fix = pinOwnFix() else { return .invalidCoordinate }
+        do {
+            _ = try PinLink.formatPinLine(fix, now: now.timeIntervalSince1970)
+            return nil
+        } catch {
+            return (error as? PinLink.FormatError) ?? .invalidCoordinate
+        }
+    }
+
+    /// "Send location" / Accept: a pin from the own current fix. Returns false (nothing sent) when refused.
+    @discardableResult
+    func sendPin(to friend: PairedFriend, sentence: String = PinLink.defaultPinSentence, now: Date = Date()) -> Bool {
+        guard let fix = pinOwnFix(),
+              let composed = try? PinLink.formatPinMessage(sentence: sentence, fix: fix, now: now.timeIntervalSince1970)
+        else {
+            errorMessage = "Your location isn't available right now."
+            return false
+        }
+        return sendMessage(to: friend, text: composed.message)
+    }
+
+    /// "Request location": no coordinates.
+    @discardableResult
+    func sendPinRequest(to friend: PairedFriend, sentence: String = PinLink.defaultRequestSentence) -> Bool {
+        sendMessage(to: friend, text: PinLink.formatRequestMessage(sentence: sentence).message)
+    }
+
+    /// Decline on a request card: no coordinates.
+    @discardableResult
+    func sendPinDecline(to friend: PairedFriend, sentence: String = PinLink.defaultDeclineSentence) -> Bool {
+        sendMessage(to: friend, text: PinLink.formatDeclineMessage(sentence: sentence).message)
+    }
+
+    /// Texts this friend SENT me, in history order (my own pins are never a target).
+    private func incomingTexts(from friendId: Data) -> [String] {
+        messages.filter { !$0.isOutgoing && $0.senderId == friendId }.map(\.text)
+    }
+
+    /// The friend's latest FRESH pin (largest t, a tie goes to the later message), recomputed from the history.
+    func latestFreshPin(from friendId: Data, now: Date = Date()) -> PinLink.Pin? {
+        PinLink.latestFreshPin(in: incomingTexts(from: friendId), now: now.timeIntervalSince1970)?.pin
+    }
+
+    /// The pin Find points to for the friend open in Find: the latest fresh pin; once it expires during THIS Find
+    /// it is kept (guidance then says "Pin expired") unless the friend is live on the radar, which then takes over.
+    func findPin(now: Date = Date(), liveFriendVisible: Bool) -> PinLink.Pin? {
+        guard let id = findFriendId else { return nil }
+        if let fresh = latestFreshPin(from: id, now: now) { return fresh }
+        guard !liveFriendVisible, let started = findStartedAt else { return nil }
+        let t = now.timeIntervalSince1970
+        var held: PinLink.Pin?
+        for text in incomingTexts(from: id) {
+            guard let pin = PinLink.parse(text)?.pin,
+                  PinLink.status(t: pin.t, now: t) == .expired,
+                  Double(pin.t) + PinLink.ttlSec >= started.timeIntervalSince1970 else { continue }
+            if let current = held, pin.t < current.t { continue }
+            held = pin
+        }
+        return held
+    }
+
+    /// `pinGuidance` from my LIVE position (a fix older than the radar's own-fix limit counts as no fix).
+    func pinGuidance(to pin: PinLink.Pin?, now: Date = Date()) -> PinLink.Guidance {
+        let own = lastLocation.flatMap { location -> CLLocation? in
+            let age = now.timeIntervalSince(location.timestamp)
+            return location.horizontalAccuracy > 0 && age <= Radar3.ownFixMaxAgeSec ? location : nil
+        }
+        return PinLink.guidance(ownLat: own?.coordinate.latitude, ownLon: own?.coordinate.longitude,
+                                ownAccM: own?.horizontalAccuracy, pin: pin, now: now.timeIntervalSince1970)
+    }
+
+    /// Find with a pin: guidance toward `findPin`, or nil when the friend has no pin (FindCompass unchanged).
+    func findPinGuidance(now: Date = Date(), liveFriendVisible: Bool) -> (pin: PinLink.Pin, guidance: PinLink.Guidance)? {
+        guard let pin = findPin(now: now, liveFriendVisible: liveFriendVisible) else { return nil }
+        return (pin, pinGuidance(to: pin, now: now))
+    }
+
+    /// Chat "Find" on a pin card: open Find for that friend on the Compass tab.
+    func findFromPin(_ friendId: Data) {
+        startFind(friendId)
+        selectedTab = .radar
     }
 
     // MARK: FIND-COMPASS (a72003be, core/radar/compass.mjs)

@@ -172,7 +172,7 @@ struct RadarView: View {
                     .accessibilityIdentifier("radar.friends.empty")
                 } else {
                     ForEach(rows) { row in
-                        friendRow(row)
+                        friendRow(row, now: context.date)
                     }
                 }
 
@@ -191,7 +191,13 @@ struct RadarView: View {
         }
     }
 
-    private func friendRow(_ row: FriendRow) -> some View {
+    private func pinLine(_ friendId: Data, now: Date) -> String? {
+        guard let pin = appState.latestFreshPin(from: friendId, now: now) else { return nil }
+        return PinWording.friendListLine(guidance: appState.pinGuidance(to: pin, now: now), pin: pin,
+                                         now: now.timeIntervalSince1970)
+    }
+
+    private func friendRow(_ row: FriendRow, now: Date) -> some View {
         let hex = row.id.hexString
         let peer = appState.discoveredPeers.first { $0.userId == row.id }
         let text = distanceText(row)
@@ -220,6 +226,15 @@ struct RadarView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                             .accessibilityIdentifier("radar.friend.label.\(hex)")
+                        // PIN-1: the friend's latest fresh pin, if any ("Pin · 240 m away · 2 min ago").
+                        if let pinLine = pinLine(row.id, now: now) {
+                            Text(pinLine)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(LUColor.violet)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .accessibilityIdentifier("radar.friend.pin.\(hex)")
+                        }
                         if let peer, let hint = appState.radar3Hint(for: peer) {
                             Text(Radar3Wording.hintText(hint))
                                 .font(.caption2)
@@ -233,7 +248,7 @@ struct RadarView: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(row.name), \(text)")
+            .accessibilityLabel([row.name, text, pinLine(row.id, now: now)].compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint("Show card")
             .accessibilityIdentifier("radar.friend.\(hex)")
 
