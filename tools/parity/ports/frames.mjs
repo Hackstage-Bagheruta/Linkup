@@ -279,27 +279,10 @@ export function androidDecode(raw) {
       if (bodyLen < SPEC.stageBodyMin || bodyLen > SPEC.stageBodyMax)
         return { ok: false, reason: 'payload_len', where: 'kt:328' };
       if (!strictUtf8(payload.subarray(2))) return { ok: false, reason: 'invalid_utf8', where: 'kt:331' };
-    } else if (kind === BC_KINDS.REPORT) {
-      // :334-353
-      if (keyId !== 0) return { ok: false, reason: 'broadcast_kind', where: 'kt:335' };
-      if (payloadLen !== 44 || payload[2] !== 1) return { ok: false, reason: 'payload_len', where: 'kt:338' };
-      if (![0, 1, 2, 3, 4, 5, 6, 7, 8, 9].includes(payload[3]))
-        return { ok: false, reason: 'payload_len', where: 'kt:343' };
-      // ReportProtocol.inBounds -> VENUE_BOUNDS (ReportProtocol.kt:195) — DIVERGES from core/iOS.
-      if (!androidInBounds(i32(payload, 4), i32(payload, 8)))
-        return { ok: false, reason: 'payload_len', where: 'kt:351' };
-      if (ttlSec !== ANDROID_CATEGORY_TTL[payload[3]])
-        return { ok: false, reason: 'ttl', where: 'kt:354' };
-    } else if (kind === BC_KINDS.VOTE) {
-      // :357-369
-      if (keyId !== 0) return { ok: false, reason: 'broadcast_kind', where: 'kt:358' };
-      if (payloadLen !== 44 || payload[2] !== 1) return { ok: false, reason: 'payload_len', where: 'kt:361' };
-      if (payload[3] > 1) return { ok: false, reason: 'payload_len', where: 'kt:366' };
-      if (ttlSec < SPEC.minTtl || ttlSec > 3600) return { ok: false, reason: 'ttl', where: 'kt:369' };
-    } else if (kind === BC_KINDS.RESOLVE) {
-      // :371-379
-      if (keyId === 0) return { ok: false, reason: 'unknown_key', where: 'kt:372' };
-      if (payloadLen !== 11 || payload[2] !== 1) return { ok: false, reason: 'payload_len', where: 'kt:375' };
+    } else if (kind === BC_KINDS.REPORT || kind === BC_KINDS.VOTE || kind === BC_KINDS.RESOLVE) {
+      // PARITY-FIX-1 D2/D3: FrameCodec.kt delegates LOW-6 payload semantics to ReportProtocol
+      // (signature first). The generic BCAST bounds + kind check above are all that runs here.
+    } else if (kind === BC_KINDS.HEATMAP) {
     } else if (kind === BC_KINDS.HEATMAP) {
       // :381-387
       if (!(keyId >= 1 && keyId <= 8)) return { ok: false, reason: 'broadcast_kind', where: 'kt:382' };
@@ -400,7 +383,7 @@ export function iosPipeline(raw, nowSec, { seen = new Set(), verify = () => ({ o
   // :359-365
   if (seen.has(f.msgId.toString('hex'))) return { verdict: 'drop:duplicate', layer: 'pipeline' };
   // :368-425 verify dispatch: report family -> IssueReportCodec, heatmap -> HeatmapCodec, else keyStore
-  const v = verify(f);
+  const v = verify(f, raw);
   if (!v.ok) return { verdict: 'drop:' + v.reason, layer: 'verify' };
   seen.add(f.msgId.toString('hex')); // :427 step 5
   const isForMe =
@@ -425,18 +408,22 @@ export function androidPipeline(raw, nowSec, { seen = new Set(), verify = () => 
   const grace = f.type === TYPES.LOC ? SPEC.clockSkewSec : 0;
   if (nowSec > f.expiresAt + grace) return { verdict: 'drop:expired', layer: 'pipeline' };
   // :335-338 — HEATMAP gets a 60 s grace, everything else 300 s. iOS has no such branch.
-  const allowedSkew = f.bcastKind === BC_KINDS.HEATMAP ? 60 : SPEC.clockSkewSec;
-  if (f.createdAt > nowSec + allowedSkew) return { verdict: 'drop:clock_skew', layer: 'pipeline' };
+  // PARITY-FIX-1 D4: one clock skew for every type; HEAT.md §5.5's 60 s future rule belongs to the
+  // store/apply layer, not the relay pipeline.
+  if (f.createdAt > nowSec + SPEC.clockSkewSec) return { verdict: 'drop:clock_skew', layer: 'pipeline' };
   // :340-352 direct-only: dst check, dedup LOOKUP only (no insert), deliver — never verified, never relayed
   if (DIRECT_ONLY.has(f.type)) {
     if (!eq(f.dstId, OWN_ID)) return { verdict: 'drop:hop_count', layer: 'pipeline' };
     if (seen.has(f.msgId.toString('hex'))) return { verdict: 'drop:duplicate', layer: 'pipeline' };
+    const d = verify(f, raw);
+    if (!d.ok) return { verdict: 'drop:' + d.reason, layer: 'verify' };
+    seen.add(f.msgId.toString('hex')); // PARITY-FIX-1 D6: insert after verification
     return { verdict: 'deliver', layer: 'pipeline' };
   }
   // :354-359
   if (seen.has(f.msgId.toString('hex'))) return { verdict: 'drop:duplicate', layer: 'pipeline' };
   // :361-374
-  const v = verify(f);
+  const v = verify(f, raw);
   if (!v.ok) return { verdict: 'drop:' + v.reason, layer: 'verify' };
   seen.add(f.msgId.toString('hex')); // :377 step 5
   const isForMe =
