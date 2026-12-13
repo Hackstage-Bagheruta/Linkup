@@ -16,6 +16,7 @@ import {
   formatDistance,
   roundBearingDeg,
   isArrived,
+  isBleClose,
 } from './pin_link.mjs';
 import { VENUE_BOUNDS } from '../reports/venue_bounds.mjs';
 
@@ -153,6 +154,9 @@ test('rounding group: exact ties round half away from zero, arrived is inclusive
       assert.equal(roundBearingDeg(v.input.b), v.expected.bearingDeg, v.id);
     } else if (v.fn === 'arrived') {
       assert.equal(isArrived(v.input.d), v.expected.arrived, v.id);
+    } else if (v.fn === 'ble_close') {
+      assert.equal(isArrived(v.input.d), v.expected.arrived, v.id);
+      assert.equal(isBleClose(v.input.d), v.expected.bleCloseRange, v.id);
     } else assert.fail(`unknown fn ${v.fn}`);
   }
   const byId = Object.fromEntries(vectors.rounding.map((v) => [v.id, v]));
@@ -161,6 +165,19 @@ test('rounding group: exact ties round half away from zero, arrived is inclusive
   assert.equal(byId.distance_145.expected.distanceM, 150);
   assert.equal(byId.arrived_3.expected.arrived, true);
   assert.equal(byId['arrived_3.000001'].expected.arrived, false);
+  // d == bleHandoffM exactly: arrow row (not arrived), BLE close range inclusive.
+  assert.equal(byId.ble_close_15.input.d, PIN_CONSTANTS.bleHandoffM);
+  assert.equal(byId.ble_close_15.expected.arrived, false);
+  assert.equal(byId.ble_close_15.expected.bleCloseRange, true);
+  assert.equal(vectors.rounding.length, 21);
+  assert.equal(vectors.guidance.length, 24);
+});
+
+test('constants carry the v1.1 arrived and BLE handoff radii', () => {
+  assert.equal(vectors.constants.arrived_m, PIN_CONSTANTS.arrivedM);
+  assert.equal(vectors.constants.ble_handoff_m, PIN_CONSTANTS.bleHandoffM);
+  assert.equal(vectors.constants.arrived_m, 3);
+  assert.equal(vectors.constants.ble_handoff_m, 15);
 });
 
 test('human-lead directive: accuracy never hides the arrow outside 3 m; BLE hint only inside 15 m', () => {

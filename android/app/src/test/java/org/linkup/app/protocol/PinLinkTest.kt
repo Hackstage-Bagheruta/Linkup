@@ -71,6 +71,8 @@ class PinLinkTest {
         assertEquals(c.getLong("max_t"), PinConstants.MAX_T)
         assertEquals(c.getLong("ttl_sec"), PinConstants.TTL_SEC)
         assertEquals(c.getLong("future_skew_sec"), PinConstants.FUTURE_SKEW_SEC)
+        assertEquals(c.getDouble("arrived_m"), PinConstants.ARRIVED_M, 0.0)
+        assertEquals(c.getDouble("ble_handoff_m"), PinConstants.BLE_HANDOFF_M, 0.0)
     }
 
     @Test
@@ -185,6 +187,18 @@ class PinLinkTest {
                     expected.getBoolean("arrived"),
                     PinLinkCodec.isArrived(input.getDouble("d")),
                 )
+                "ble_close" -> {
+                    assertEquals(
+                        "$id.arrived",
+                        expected.getBoolean("arrived"),
+                        PinLinkCodec.isArrived(input.getDouble("d")),
+                    )
+                    assertEquals(
+                        "$id.bleCloseRange",
+                        expected.getBoolean("bleCloseRange"),
+                        PinLinkCodec.isBleClose(input.getDouble("d")),
+                    )
+                }
                 else -> error("$id: unknown rounding fn")
             }
         }

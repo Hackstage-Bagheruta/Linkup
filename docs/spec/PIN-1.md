@@ -151,7 +151,9 @@ The whole MSG text stays within **280 UTF-8 bytes** (SPEC §5.3), with MEET-1's 
 
 ## 7. Vectors
 
-`pin_vectors.json` (`now` = 1786492800 for every case unless the case says otherwise):
+`pin_vectors.json` (`now` = 1786492800 for every case unless the case says otherwise). Its `constants` carry
+every wire and guidance constant ports must match, including the v1.1 radii `arrived_m` (3) and
+`ble_handoff_m` (15):
 - `format`: sentence + own fix (or request / decline) → exact message, byte count, truncated flag. Each venue,
   trimming, line only, 6 dp rounding both ways, `acc` ceil / sub-metre / 999, `t` floored, fix age exactly
   the TTL, long sentence truncated, emoji not split, exactly 280 and one byte over.
@@ -164,9 +166,11 @@ The whole MSG text stays within **280 UTF-8 bytes** (SPEC §5.3), with MEET-1's 
   or distance lies within 1e-6 of a rounding tie or of the arrived boundary, so the ports cannot differ by
   float noise.
 
-- `rounding` group: pure helper cases with **exact ties** (`roundDistanceM` + text, `roundBearingDeg`) and the
-  inclusive `arrived` boundary (`isArrived(d)`, `d == 3` → arrived). The `guidance` group
-  deliberately avoids ties (float haversine), so ports prove half-away-from-zero rounding and `<=` here.
+- `rounding` group: pure helper cases with **exact ties** (`roundDistanceM` + text, `roundBearingDeg`), the
+  inclusive `arrived` boundary (`isArrived(d)`, `d == 3` → arrived) and the inclusive BLE boundary
+  (`ble_close_15`: `d == 15.0` → not arrived, i.e. the arrow row, and `isBleClose(d)` true). The `guidance`
+  group deliberately avoids ties and boundaries (float haversine cannot land on exactly 15.0 m in every port),
+  so ports prove half-away-from-zero rounding and both `<=` rules here.
 - **Future pins on display**: parsing is clock-independent; at display time a pin whose `pinStatus` is
   `future` renders as plain text, `expired` renders the card in its "Pin expired" state (see `status` group).
   Layering: the chat bubble decides (future → plain text, no Find button). `pinGuidance` still returns
