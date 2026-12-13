@@ -22,7 +22,7 @@ Exit code: `0` = every rule PASS (a `SKIP` is not a failure unless `--strict`), 
 | Rule | Fails when |
 |---|---|
 | `A1 android-src-demo-material` | the RFC 8032 demo organizer seed/public key appears in `android/app/src/main` or `src/release` |
-| `A2 android-flavor-pairing` | a `src/debug` file has no `src/release` stub while `src/main` uses its symbols; or the release stub logs / carries demo material |
+| `A2 android-flavor-pairing` | a `src/debug` file has no `src/release` stub while `src/main` **really references** one of its types — package-qualified, imported, or unqualified and unresolvable in `src/main` — or the release stub logs / carries demo material. A bare simple name that `src/main` resolves to its own nested type (e.g. `HeatGrid.DecodeResult` vs a spike's `SpikeDecodeResult.DecodeResult`) is a name collision, not a reference, and does not fail |
 | `A3 android-logv1-gated` | `LogV1Logger` defaults to `enabled = true`, or a builder in `src/main` omits `enabled = BuildConfig.DEBUG` |
 | `A4 android-debug-defaults` | an `isDebug`/`enabled` parameter defaults to `true` in `src/main` |
 | `A5 android-assets-clean` | the bundled `android/app/src/main/assets/org_keys.json` carries organizer keys |
