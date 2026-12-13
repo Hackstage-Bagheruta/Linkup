@@ -82,7 +82,8 @@ final class VenueSelectionTests: XCTestCase {
         let catalog = try VenueCatalogDocument.load(from: venuesFixtureURL)
         XCTAssertEqual(catalog.venuesVersion, 1)
         XCTAssertEqual(catalog.defaultVenueId, "nibiru")
-        XCTAssertEqual(catalog.venues.count, 2)
+        XCTAssertGreaterThanOrEqual(catalog.venues.count, 3)
+        XCTAssertTrue(Set(["nibiru", "halo", "beach_please"]).isSubset(of: Set(catalog.venues.map(\.id))))
 
         let vectorsData = try Data(contentsOf: vectorsURL)
         let vectors = try JSONDecoder().decode(VectorFile.self, from: vectorsData)
@@ -181,5 +182,39 @@ final class VenueSelectionTests: XCTestCase {
         XCTAssertEqual(appState.activeVenue.id, "nibiru")
         XCTAssertEqual(appState.activeVenueSelection.mode, .autoGPS)
         XCTAssertTrue(appState.activeVenueHasHeatmap)
+    }
+
+    // MARK: - 4. REPORT-3VENUES Tightest selection_bbox Attribution
+
+    func testTightestSelectionBboxPicksBeachPleaseAndMatchesReportAttribution() throws {
+        let catalog = try VenueCatalogDocument.load(from: venuesFixtureURL)
+        let reversedCatalog = VenueCatalogDocument(
+            venuesVersion: catalog.venuesVersion,
+            defaultVenueId: catalog.defaultVenueId,
+            venues: Array(catalog.venues.reversed())
+        )
+
+        // Beach, Please! center & NW corner are nested inside Nibiru's wider Costinești selection_bbox.
+        let beachSamples: [(label: String, lat: Double, lon: Double)] = [
+            ("beach_center", 43.961921, 28.647915),
+            ("beach_nw_corner", 43.964259, 28.645742),
+        ]
+
+        for sample in beachSamples {
+            let forward = VenueSelector.selectVenue(catalog, gpsFix: (sample.lat, sample.lon))
+            XCTAssertEqual(forward.venueId, "beach_please", "\(sample.label) forward order")
+            XCTAssertEqual(forward.mode, .autoGPS, "\(sample.label) forward mode")
+
+            let backward = VenueSelector.selectVenue(reversedCatalog, gpsFix: (sample.lat, sample.lon))
+            XCTAssertEqual(backward.venueId, "beach_please", "\(sample.label) reversed order")
+            XCTAssertEqual(backward.mode, .autoGPS, "\(sample.label) reversed mode")
+
+            let resolved = VenueBounds.resolveVenueId(
+                lat: sample.lat,
+                lon: sample.lon,
+                in: VenueBounds.boxes(from: catalog)
+            )
+            XCTAssertEqual(resolved, "beach_please", "\(sample.label) VenueBounds.resolveVenueId")
+        }
     }
 }

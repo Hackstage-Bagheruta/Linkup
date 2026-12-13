@@ -634,10 +634,23 @@ public final class EventLogger {
         trimIfNeededLocked()
 
         if let onStatsChanged {
-            let current = computeStatsLocked()
-            onStatsChanged(current.byteCount, current.lineCount)
+            // BUGHUNT-1 F9: `computeStatsLocked` reads the whole ring file (up to 5 MB) and counts newlines, and
+            // the callback then hops to the main actor. Running that per log line turned every `peer_seen` /
+            // `tx_frame` into a full-file read plus a `@Published` update; the counters only need to be roughly
+            // current, so they are refreshed at most once per second (`refreshLogStats()` still forces a read).
+            let nowSec = Date().timeIntervalSince1970
+            if nowSec - lastStatsPublishAt >= Self.minStatsPublishIntervalSec {
+                lastStatsPublishAt = nowSec
+                let current = computeStatsLocked()
+                onStatsChanged(current.byteCount, current.lineCount)
+            }
         }
     }
+
+    /// Minimum interval between stats publications to `onStatsChanged` (BUGHUNT-1 F9).
+    public static let minStatsPublishIntervalSec: TimeInterval = 1.0
+    /// When `onStatsChanged` last fired (logger-queue only).
+    private var lastStatsPublishAt: TimeInterval = 0
 
     private func trimIfNeededLocked() {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),

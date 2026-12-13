@@ -102,23 +102,23 @@ jobs:
       # The sweep must fail when a leak is reintroduced, otherwise it is decoration.
       - run: python3 tools/release_leak_sweep.py --negative-control
       - run: python3 tools/map/build_map.py --check && python3 tools/map/test_build_map.py
+      # VENUE-HALO + REPORT-3VENUES: venues.json (incl. the derived beach_please box) is generated,
+      # so it needs the same --check drift gate as the other fixtures.
+      - run: python3 tools/map/build_venues.py --check && python3 tools/map/test_build_venues.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node core/signal/gen_windowed.mjs --check
-      - run: node core/signal/gen_cal2.mjs --check
-      - run: node core/meet/gen_meet.mjs --check
-      - run: node core/radar/gen_radar3.mjs --check
-      - run: node core/radar/gen_fuse.mjs --check
-      - run: node core/radar/gen_warmth.mjs --check
-      - run: node core/radar/gen_assist.mjs --check
-      - run: node core/netloc/gen_netloc.mjs --check
-      - run: node core/ranging/gen_ranging.mjs --check
-      - run: node core/heatmap/gen_heatmap.mjs --check
-      - run: node core/reports/gen_reports.mjs --check
-      - run: node core/map/gen_venues.mjs --check
-      - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/radar/warmth.test.mjs core/radar/assist.test.mjs core/netloc/netloc.test.mjs core/ranging/ranging.test.mjs
-      - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs
+      # WARMTH-VECTORS (a46e2254): ONE auto-discovering guard instead of a hand-written step per generator.
+      # The old list covered 11 of 13 generators and could only check the ones someone remembered, which is
+      # how gen_warmth.mjs --check went red on main (ede0a54 changed the distance maths and the vectors were
+      # never regenerated; the numbers were then fixed in d433384). tools/check_vectors.mjs discovers every
+      # core/<domain>/gen_*.mjs and fails on any drift, so a new generator is covered the moment it exists.
+      - run: node tools/check_vectors.mjs
+      # ...and the guard is itself tested: discovery covers every generator, a dirty vectors file fails,
+      # an empty tree cannot pass vacuously.
+      - run: node --test core/vectors.test.mjs
+      - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/radar/warmth.test.mjs core/radar/assist.test.mjs core/radar/indoor_fix.test.mjs core/netloc/netloc.test.mjs core/ranging/ranging.test.mjs
+      - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs core/reports/venue_bounds.test.mjs
       - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js
       # FIELD-HEATMAP (176ee670): the crowd chain end to end against the shipped server entry point
       # (crowd upload -> signed 126 B frame -> BLE relay -> offline client store). docs/ops/FIELD-HEATMAP-CHECKLIST.md §1.

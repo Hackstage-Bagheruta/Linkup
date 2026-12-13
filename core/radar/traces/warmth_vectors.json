@@ -729,83 +729,8 @@
         {
           "input": {
             "now": 1001.5,
-            "distanceM": 1.954072248,
+            "distanceM": 1.64252341,
             "rssi": -61.818812336
-          },
-          "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.715041866,
-            "trend": null,
-            "changed": false,
-            "startedAt": 1000
-          }
-        },
-        {
-          "input": {
-            "now": 1001.75,
-            "distanceM": 1.909571469,
-            "rssi": -61.618718346
-          },
-          "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.732281667,
-            "trend": null,
-            "changed": false,
-            "startedAt": 1000
-          }
-        },
-        {
-          "input": {
-            "now": 1002,
-            "distanceM": 1.822490409,
-            "rssi": -61.213305028
-          },
-          "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.749521468,
-            "trend": null,
-            "changed": false,
-            "startedAt": 1000
-          }
-        },
-        {
-          "input": {
-            "now": 1002.25,
-            "distanceM": 1.71543153,
-            "rssi": -60.687467763
-          },
-          "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.71543153,
-            "trend": null,
-            "changed": false,
-            "startedAt": 1000
-          }
-        },
-        {
-          "input": {
-            "now": 1002.5,
-            "distanceM": 1.631463933,
-            "rssi": -60.251549546
-          },
-          "expected": {
-            "level": 0,
-            "levelName": "very_hot",
-            "medianM": 1.715041866,
-            "trend": null,
-            "changed": false,
-            "startedAt": 1000
-          }
-        },
-        {
-          "input": {
-            "now": 1002.75,
-            "distanceM": 1.563828929,
-            "rssi": -59.883784858
           },
           "expected": {
             "level": 0,
@@ -818,9 +743,24 @@
         },
         {
           "input": {
-            "now": 1003,
-            "distanceM": 1.508187426,
-            "rssi": -59.569106313
+            "now": 1001.75,
+            "distanceM": 1.614732846,
+            "rssi": -61.618718346
+          },
+          "expected": {
+            "level": 0,
+            "levelName": "very_hot",
+            "medianM": 1.692789372,
+            "trend": null,
+            "changed": false,
+            "startedAt": 1000
+          }
+        },
+        {
+          "input": {
+            "now": 1002,
+            "distanceM": 1.559859102,
+            "rssi": -61.213305028
           },
           "expected": {
             "level": 0,
@@ -833,9 +773,9 @@
         },
         {
           "input": {
-            "now": 1003.25,
-            "distanceM": 1.461629018,
-            "rssi": -59.296743133
+            "now": 1002.25,
+            "distanceM": 1.491454185,
+            "rssi": -60.687467763
           },
           "expected": {
             "level": 0,
@@ -848,14 +788,74 @@
         },
         {
           "input": {
+            "now": 1002.5,
+            "distanceM": 1.43702657,
+            "rssi": -60.251549546
+          },
+          "expected": {
+            "level": 0,
+            "levelName": "very_hot",
+            "medianM": 1.64252341,
+            "trend": null,
+            "changed": false,
+            "startedAt": 1000
+          }
+        },
+        {
+          "input": {
+            "now": 1002.75,
+            "distanceM": 1.392656093,
+            "rssi": -59.883784858
+          },
+          "expected": {
+            "level": 0,
+            "levelName": "very_hot",
+            "medianM": 1.614732846,
+            "trend": null,
+            "changed": false,
+            "startedAt": 1000
+          }
+        },
+        {
+          "input": {
+            "now": 1003,
+            "distanceM": 1.355779687,
+            "rssi": -59.569106313
+          },
+          "expected": {
+            "level": 0,
+            "levelName": "very_hot",
+            "medianM": 1.559859102,
+            "trend": null,
+            "changed": false,
+            "startedAt": 1000
+          }
+        },
+        {
+          "input": {
+            "now": 1003.25,
+            "distanceM": 1.324651384,
+            "rssi": -59.296743133
+          },
+          "expected": {
+            "level": 0,
+            "levelName": "very_hot",
+            "medianM": 1.491454185,
+            "trend": null,
+            "changed": false,
+            "startedAt": 1000
+          }
+        },
+        {
+          "input": {
             "now": 1003.5,
-            "distanceM": 1.422129227,
+            "distanceM": 1.298040354,
             "rssi": -59.058781239
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.631463933,
+            "medianM": 1.43702657,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -864,13 +864,13 @@
         {
           "input": {
             "now": 1003.75,
-            "distanceM": 1.393613549,
+            "distanceM": 1.278710168,
             "rssi": -58.8828472
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.563828929,
+            "medianM": 1.392656093,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -879,13 +879,13 @@
         {
           "input": {
             "now": 1004,
-            "distanceM": 1.387929387,
+            "distanceM": 1.274844786,
             "rssi": -58.847347425
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.508187426,
+            "medianM": 1.355779687,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -894,13 +894,13 @@
         {
           "input": {
             "now": 1004.25,
-            "distanceM": 1.366340266,
+            "distanceM": 1.26012601,
             "rssi": -58.711177346
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.461629018,
+            "medianM": 1.324651384,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -909,13 +909,13 @@
         {
           "input": {
             "now": 1004.5,
-            "distanceM": 1.347309734,
+            "distanceM": 1.247101533,
             "rssi": -58.58934895
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.422129227,
+            "medianM": 1.298040354,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -924,13 +924,13 @@
         {
           "input": {
             "now": 1004.75,
-            "distanceM": 1.328374116,
+            "distanceM": 1.234094588,
             "rssi": -58.46640809
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.393613549,
+            "medianM": 1.278710168,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -939,13 +939,13 @@
         {
           "input": {
             "now": 1005,
-            "distanceM": 1.31154762,
+            "distanceM": 1.222496022,
             "rssi": -58.355681273
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.387929387,
+            "medianM": 1.274844786,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -954,13 +954,13 @@
         {
           "input": {
             "now": 1005.25,
-            "distanceM": 1.296537824,
+            "distanceM": 1.212117122,
             "rssi": -58.255703823
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.366340266,
+            "medianM": 1.26012601,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -969,13 +969,13 @@
         {
           "input": {
             "now": 1005.5,
-            "distanceM": 1.280663389,
+            "distanceM": 1.201106389,
             "rssi": -58.148699883
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.347309734,
+            "medianM": 1.247101533,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -984,13 +984,13 @@
         {
           "input": {
             "now": 1005.75,
-            "distanceM": 1.266442813,
+            "distanceM": 1.191212717,
             "rssi": -58.051711674
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.328374116,
+            "medianM": 1.234094588,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -999,13 +999,13 @@
         {
           "input": {
             "now": 1006,
-            "distanceM": 1.253671257,
+            "distanceM": 1.182302597,
             "rssi": -57.963673375
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.31154762,
+            "medianM": 1.222496022,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1014,13 +1014,13 @@
         {
           "input": {
             "now": 1006.25,
-            "distanceM": 1.242175866,
+            "distanceM": 1.174262656,
             "rssi": -57.883661741
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.296537824,
+            "medianM": 1.212117122,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1029,13 +1029,13 @@
         {
           "input": {
             "now": 1006.5,
-            "distanceM": 1.231809502,
+            "distanceM": 1.166995808,
             "rssi": -57.810870996
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.280663389,
+            "medianM": 1.201106389,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1044,13 +1044,13 @@
         {
           "input": {
             "now": 1006.75,
-            "distanceM": 1.245123386,
+            "distanceM": 1.176326,
             "rssi": -57.904247801
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.266442813,
+            "medianM": 1.191212717,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1059,13 +1059,13 @@
         {
           "input": {
             "now": 1007,
-            "distanceM": 1.263485599,
+            "distanceM": 1.189151687,
             "rssi": -58.031405925
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.263485599,
+            "medianM": 1.189151687,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1074,13 +1074,13 @@
         {
           "input": {
             "now": 1007.25,
-            "distanceM": 1.274286562,
+            "distanceM": 1.196673385,
             "rssi": -58.105342066
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.263485599,
+            "medianM": 1.189151687,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1089,13 +1089,13 @@
         {
           "input": {
             "now": 1007.5,
-            "distanceM": 1.268748288,
+            "distanceM": 1.192818652,
             "rssi": -58.067509384
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.263485599,
+            "medianM": 1.189151687,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1104,13 +1104,13 @@
         {
           "input": {
             "now": 1007.75,
-            "distanceM": 1.263715397,
+            "distanceM": 1.18931189,
             "rssi": -58.032985541
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.263485599,
+            "medianM": 1.189151687,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1119,13 +1119,13 @@
         {
           "input": {
             "now": 1008,
-            "distanceM": 1.259138526,
+            "distanceM": 1.186119723,
             "rssi": -58.001470245
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.259138526,
+            "medianM": 1.186119723,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1134,13 +1134,13 @@
         {
           "input": {
             "now": 1008.25,
-            "distanceM": 1.254973773,
+            "distanceM": 1.183212376,
             "rssi": -57.972692999
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.259138526,
+            "medianM": 1.186119723,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1149,13 +1149,13 @@
         {
           "input": {
             "now": 1008.5,
-            "distanceM": 1.241554477,
+            "distanceM": 1.173827505,
             "rssi": -57.879315605
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.259138526,
+            "medianM": 1.186119723,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1164,13 +1164,13 @@
         {
           "input": {
             "now": 1008.75,
-            "distanceM": 1.229421064,
+            "distanceM": 1.165319263,
             "rssi": -57.794012991
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.259138526,
+            "medianM": 1.186119723,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1179,13 +1179,13 @@
         {
           "input": {
             "now": 1009,
-            "distanceM": 1.218438705,
+            "distanceM": 1.157599382,
             "rssi": -57.716073726
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.259138526,
+            "medianM": 1.186119723,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1194,13 +1194,13 @@
         {
           "input": {
             "now": 1009.25,
-            "distanceM": 1.208488737,
+            "distanceM": 1.150589615,
             "rssi": -57.644852143
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.254973773,
+            "medianM": 1.183212376,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1209,13 +1209,13 @@
         {
           "input": {
             "now": 1009.5,
-            "distanceM": 1.199466374,
+            "distanceM": 1.144220402,
             "rssi": -57.579761549
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.241554477,
+            "medianM": 1.173827505,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1224,13 +1224,13 @@
         {
           "input": {
             "now": 1009.75,
-            "distanceM": 1.203357934,
+            "distanceM": 1.146969113,
             "rssi": -57.607896517
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.229421064,
+            "medianM": 1.165319263,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1239,13 +1239,13 @@
         {
           "input": {
             "now": 1010,
-            "distanceM": 1.214369714,
+            "distanceM": 1.154734572,
             "rssi": -57.687018554
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.218438705,
+            "medianM": 1.157599382,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1254,13 +1254,13 @@
         {
           "input": {
             "now": 1010.25,
-            "distanceM": 1.21702013,
+            "distanceM": 1.156600903,
             "rssi": -57.705955234
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.21702013,
+            "medianM": 1.156600903,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1269,13 +1269,13 @@
         {
           "input": {
             "now": 1010.5,
-            "distanceM": 1.207215835,
+            "distanceM": 1.149691776,
             "rssi": -57.635698468
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.214369714,
+            "medianM": 1.154734572,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1284,13 +1284,13 @@
         {
           "input": {
             "now": 1010.75,
-            "distanceM": 1.210461785,
+            "distanceM": 1.151980816,
             "rssi": -57.65902166
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.210461785,
+            "medianM": 1.151980816,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1299,13 +1299,13 @@
         {
           "input": {
             "now": 1011,
-            "distanceM": 1.213437127,
+            "distanceM": 1.154077625,
             "rssi": -57.680345573
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.210461785,
+            "medianM": 1.151980816,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1314,13 +1314,13 @@
         {
           "input": {
             "now": 1011.25,
-            "distanceM": 1.213853402,
+            "distanceM": 1.15437088,
             "rssi": -57.683324796
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.210461785,
+            "medianM": 1.151980816,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1329,13 +1329,13 @@
         {
           "input": {
             "now": 1011.5,
-            "distanceM": 1.214234142,
+            "distanceM": 1.154639079,
             "rssi": -57.686048807
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.213437127,
+            "medianM": 1.154077625,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1344,13 +1344,13 @@
         {
           "input": {
             "now": 1011.75,
-            "distanceM": 1.205020582,
+            "distanceM": 1.148142782,
             "rssi": -57.619889299
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.213437127,
+            "medianM": 1.154077625,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1359,13 +1359,13 @@
         {
           "input": {
             "now": 1012,
-            "distanceM": 1.196657129,
+            "distanceM": 1.142234721,
             "rssi": -57.559394652
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.213437127,
+            "medianM": 1.154077625,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1374,13 +1374,13 @@
         {
           "input": {
             "now": 1012.25,
-            "distanceM": 1.189060481,
+            "distanceM": 1.136859057,
             "rssi": -57.504078904
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.210461785,
+            "medianM": 1.151980816,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1389,13 +1389,13 @@
         {
           "input": {
             "now": 1012.5,
-            "distanceM": 1.182156296,
+            "distanceM": 1.131965678,
             "rssi": -57.453497995
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.207215835,
+            "medianM": 1.149691776,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1404,13 +1404,13 @@
         {
           "input": {
             "now": 1012.75,
-            "distanceM": 1.175878109,
+            "distanceM": 1.127509542,
             "rssi": -57.407246104
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.205020582,
+            "medianM": 1.148142782,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1419,13 +1419,13 @@
         {
           "input": {
             "now": 1013,
-            "distanceM": 1.170166379,
+            "distanceM": 1.123450106,
             "rssi": -57.364952321
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.196657129,
+            "medianM": 1.142234721,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1434,13 +1434,13 @@
         {
           "input": {
             "now": 1013.25,
-            "distanceM": 1.16496769,
+            "distanceM": 1.11975083,
             "rssi": -57.326277609
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.189060481,
+            "medianM": 1.136859057,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1449,13 +1449,13 @@
         {
           "input": {
             "now": 1013.5,
-            "distanceM": 1.160234038,
+            "distanceM": 1.11637874,
             "rssi": -57.290912046
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.182156296,
+            "medianM": 1.131965678,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1464,13 +1464,13 @@
         {
           "input": {
             "now": 1013.75,
-            "distanceM": 1.155922228,
+            "distanceM": 1.11330405,
             "rssi": -57.258572307
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.175878109,
+            "medianM": 1.127509542,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1479,13 +1479,13 @@
         {
           "input": {
             "now": 1014,
-            "distanceM": 1.151981009,
+            "distanceM": 1.110491021,
             "rssi": -57.228906388
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.170166379,
+            "medianM": 1.123450106,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1494,13 +1494,13 @@
         {
           "input": {
             "now": 1014.25,
-            "distanceM": 1.148388726,
+            "distanceM": 1.10792487,
             "rssi": -57.201778406
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.16496769,
+            "medianM": 1.11975083,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1509,13 +1509,13 @@
         {
           "input": {
             "now": 1014.5,
-            "distanceM": 1.145113561,
+            "distanceM": 1.105583438,
             "rssi": -57.176971155
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.160234038,
+            "medianM": 1.11637874,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1524,13 +1524,13 @@
         {
           "input": {
             "now": 1014.75,
-            "distanceM": 1.143109094,
+            "distanceM": 1.104149578,
             "rssi": -57.161753592
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.155922228,
+            "medianM": 1.11330405,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1539,13 +1539,13 @@
         {
           "input": {
             "now": 1015,
-            "distanceM": 1.141279166,
+            "distanceM": 1.102840002,
             "rssi": -57.147837784
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.151981009,
+            "medianM": 1.110491021,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1554,13 +1554,13 @@
         {
           "input": {
             "now": 1015.25,
-            "distanceM": 1.139608336,
+            "distanceM": 1.101643809,
             "rssi": -57.13511235
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.148388726,
+            "medianM": 1.10792487,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1569,13 +1569,13 @@
         {
           "input": {
             "now": 1015.5,
-            "distanceM": 1.13808257,
+            "distanceM": 1.100551073,
             "rssi": -57.123475445
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.145113561,
+            "medianM": 1.105583438,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1584,13 +1584,13 @@
         {
           "input": {
             "now": 1015.75,
-            "distanceM": 1.136689104,
+            "distanceM": 1.099552757,
             "rssi": -57.112833942
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.143109094,
+            "medianM": 1.104149578,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1599,13 +1599,13 @@
         {
           "input": {
             "now": 1016,
-            "distanceM": 1.135416325,
+            "distanceM": 1.098640627,
             "rssi": -57.103102686
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.141279166,
+            "medianM": 1.102840002,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1614,13 +1614,13 @@
         {
           "input": {
             "now": 1016.25,
-            "distanceM": 1.137953387,
+            "distanceM": 1.100458536,
             "rssi": -57.122489457
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.139608336,
+            "medianM": 1.101643809,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1629,13 +1629,13 @@
         {
           "input": {
             "now": 1016.5,
-            "distanceM": 1.141706065,
+            "distanceM": 1.103145559,
             "rssi": -57.151086162
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.139608336,
+            "medianM": 1.101643809,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1644,13 +1644,13 @@
         {
           "input": {
             "now": 1016.75,
-            "distanceM": 1.145148589,
+            "distanceM": 1.105608489,
             "rssi": -57.177236843
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.139608336,
+            "medianM": 1.101643809,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1659,13 +1659,13 @@
         {
           "input": {
             "now": 1017,
-            "distanceM": 1.148305742,
+            "distanceM": 1.107865566,
             "rssi": -57.201150733
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.139608336,
+            "medianM": 1.101643809,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1674,13 +1674,13 @@
         {
           "input": {
             "now": 1017.25,
-            "distanceM": 1.161343763,
+            "distanceM": 1.117169589,
             "rssi": -57.299215837
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.139608336,
+            "medianM": 1.101643809,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1689,13 +1689,13 @@
         {
           "input": {
             "now": 1017.5,
-            "distanceM": 1.163147586,
+            "distanceM": 1.118454672,
             "rssi": -57.312696473
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.141706065,
+            "medianM": 1.103145559,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1704,13 +1704,13 @@
         {
           "input": {
             "now": 1017.75,
-            "distanceM": 1.156045417,
+            "distanceM": 1.113391936,
             "rssi": -57.259497929
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.145148589,
+            "medianM": 1.105608489,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1719,13 +1719,13 @@
         {
           "input": {
             "now": 1018,
-            "distanceM": 1.149588688,
+            "distanceM": 1.108782296,
             "rssi": -57.210849636
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.148305742,
+            "medianM": 1.107865566,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1734,13 +1734,13 @@
         {
           "input": {
             "now": 1018.25,
-            "distanceM": 1.143715796,
+            "distanceM": 1.104583641,
             "rssi": -57.166362386
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.148305742,
+            "medianM": 1.107865566,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1749,13 +1749,13 @@
         {
           "input": {
             "now": 1018.5,
-            "distanceM": 1.138371497,
+            "distanceM": 1.100758028,
             "rssi": -57.125680264
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.148305742,
+            "medianM": 1.107865566,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1764,13 +1764,13 @@
         {
           "input": {
             "now": 1018.75,
-            "distanceM": 1.133506174,
+            "distanceM": 1.097271231,
             "rssi": -57.0884778
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.148305742,
+            "medianM": 1.107865566,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1779,13 +1779,13 @@
         {
           "input": {
             "now": 1019,
-            "distanceM": 1.1290752,
+            "distanceM": 1.094092338,
             "rssi": -57.054457364
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.148305742,
+            "medianM": 1.107865566,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1794,13 +1794,13 @@
         {
           "input": {
             "now": 1019.25,
-            "distanceM": 1.131127722,
+            "distanceM": 1.09556527,
             "rssi": -57.070232926
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.143715796,
+            "medianM": 1.104583641,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1809,13 +1809,13 @@
         {
           "input": {
             "now": 1019.5,
-            "distanceM": 1.133007953,
+            "distanceM": 1.096913955,
             "rssi": -57.084659164
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.138371497,
+            "medianM": 1.100758028,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1824,13 +1824,13 @@
         {
           "input": {
             "now": 1019.75,
-            "distanceM": 1.138539564,
+            "distanceM": 1.100878406,
             "rssi": -57.126962537
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.138371497,
+            "medianM": 1.100758028,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1839,13 +1839,13 @@
         {
           "input": {
             "now": 1020,
-            "distanceM": 1.155124284,
+            "distanceM": 1.112734722,
             "rssi": -57.252574285
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.138371497,
+            "medianM": 1.100758028,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1854,13 +1854,13 @@
         {
           "input": {
             "now": 1020.25,
-            "distanceM": 1.17050186,
+            "distanceM": 1.12368868,
             "rssi": -57.367442162
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.138371497,
+            "medianM": 1.100758028,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1869,13 +1869,13 @@
         {
           "input": {
             "now": 1020.5,
-            "distanceM": 1.185713693,
+            "distanceM": 1.134487925,
             "rssi": -57.479596705
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.138371497,
+            "medianM": 1.100758028,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1884,13 +1884,13 @@
         {
           "input": {
             "now": 1020.75,
-            "distanceM": 1.199797411,
+            "distanceM": 1.144454312,
             "rssi": -57.582158412
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.138539564,
+            "medianM": 1.100878406,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1899,13 +1899,13 @@
         {
           "input": {
             "now": 1021,
-            "distanceM": 1.212822902,
+            "distanceM": 1.153644873,
             "rssi": -57.675947784
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.155124284,
+            "medianM": 1.112734722,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1914,13 +1914,13 @@
         {
           "input": {
             "now": 1021.25,
-            "distanceM": 1.223855596,
+            "distanceM": 1.161409348,
             "rssi": -57.754603562
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.17050186,
+            "medianM": 1.12368868,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1929,13 +1929,13 @@
         {
           "input": {
             "now": 1021.5,
-            "distanceM": 1.230093729,
+            "distanceM": 1.165791521,
             "rssi": -57.798764092
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.185713693,
+            "medianM": 1.134487925,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1944,13 +1944,13 @@
         {
           "input": {
             "now": 1021.75,
-            "distanceM": 1.227437606,
+            "distanceM": 1.163926349,
             "rssi": -57.779988499
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.199797411,
+            "medianM": 1.144454312,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1959,13 +1959,13 @@
         {
           "input": {
             "now": 1022,
-            "distanceM": 1.233385646,
+            "distanceM": 1.168101708,
             "rssi": -57.821977796
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.212822902,
+            "medianM": 1.153644873,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1974,13 +1974,13 @@
         {
           "input": {
             "now": 1022.25,
-            "distanceM": 1.22927633,
+            "distanceM": 1.165217642,
             "rssi": -57.792990387
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.223855596,
+            "medianM": 1.161409348,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -1989,13 +1989,13 @@
         {
           "input": {
             "now": 1022.5,
-            "distanceM": 1.222546634,
+            "distanceM": 1.160489091,
             "rssi": -57.745308685
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.223855596,
+            "medianM": 1.161409348,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2004,13 +2004,13 @@
         {
           "input": {
             "now": 1022.75,
-            "distanceM": 1.216424798,
+            "distanceM": 1.156181783,
             "rssi": -57.701705301
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.223855596,
+            "medianM": 1.161409348,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2019,13 +2019,13 @@
         {
           "input": {
             "now": 1023,
-            "distanceM": 1.210853414,
+            "distanceM": 1.152256884,
             "rssi": -57.661831409
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.223855596,
+            "medianM": 1.161409348,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2034,13 +2034,13 @@
         {
           "input": {
             "now": 1023.25,
-            "distanceM": 1.205780902,
+            "distanceM": 1.148679354,
             "rssi": -57.625368017
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.223855596,
+            "medianM": 1.161409348,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2049,13 +2049,13 @@
         {
           "input": {
             "now": 1023.5,
-            "distanceM": 1.195089556,
+            "distanceM": 1.141126176,
             "rssi": -57.548009024
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.222546634,
+            "medianM": 1.160489091,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2064,13 +2064,13 @@
         {
           "input": {
             "now": 1023.75,
-            "distanceM": 1.185395667,
+            "distanceM": 1.13426252,
             "rssi": -57.477266711
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.216424798,
+            "medianM": 1.156181783,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2079,13 +2079,13 @@
         {
           "input": {
             "now": 1024,
-            "distanceM": 1.182577132,
+            "distanceM": 1.132264159,
             "rssi": -57.45658953
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.210853414,
+            "medianM": 1.152256884,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2094,13 +2094,13 @@
         {
           "input": {
             "now": 1024.25,
-            "distanceM": 1.174041169,
+            "distanceM": 1.126204553,
             "rssi": -57.393666522
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.205780902,
+            "medianM": 1.148679354,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2109,13 +2109,13 @@
         {
           "input": {
             "now": 1024.5,
-            "distanceM": 1.16628925,
+            "distanceM": 1.120691629,
             "rssi": -57.336125453
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.195089556,
+            "medianM": 1.141126176,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2124,13 +2124,13 @@
         {
           "input": {
             "now": 1024.75,
-            "distanceM": 1.16095803,
+            "distanceM": 1.116894717,
             "rssi": -57.296330396
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.185395667,
+            "medianM": 1.13426252,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2139,13 +2139,13 @@
         {
           "input": {
             "now": 1025,
-            "distanceM": 1.154398449,
+            "distanceM": 1.112216755,
             "rssi": -57.247114692
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.182577132,
+            "medianM": 1.132264159,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2154,13 +2154,13 @@
         {
           "input": {
             "now": 1025.25,
-            "distanceM": 1.148432371,
+            "distanceM": 1.107956061,
             "rssi": -57.202108513
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.174041169,
+            "medianM": 1.126204553,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2169,13 +2169,13 @@
         {
           "input": {
             "now": 1025.5,
-            "distanceM": 1.143003579,
+            "distanceM": 1.104074082,
             "rssi": -57.160951807
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.16628925,
+            "medianM": 1.120691629,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2184,13 +2184,13 @@
         {
           "input": {
             "now": 1025.75,
-            "distanceM": 1.139743138,
+            "distanceM": 1.101740334,
             "rssi": -57.136139723
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.16095803,
+            "medianM": 1.116894717,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2199,13 +2199,13 @@
         {
           "input": {
             "now": 1026,
-            "distanceM": 1.136769711,
+            "distanceM": 1.099610515,
             "rssi": -57.11344987
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.154398449,
+            "medianM": 1.112216755,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2214,13 +2214,13 @@
         {
           "input": {
             "now": 1026.25,
-            "distanceM": 1.134057399,
+            "distanceM": 1.097666468,
             "rssi": -57.092700727
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.148432371,
+            "medianM": 1.107956061,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2229,13 +2229,13 @@
         {
           "input": {
             "now": 1026.5,
-            "distanceM": 1.138862647,
+            "distanceM": 1.101109802,
             "rssi": -57.129426977
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.143003579,
+            "medianM": 1.104074082,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2244,13 +2244,13 @@
         {
           "input": {
             "now": 1026.75,
-            "distanceM": 1.14369162,
+            "distanceM": 1.104566345,
             "rssi": -57.166178777
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.143003579,
+            "medianM": 1.104074082,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2259,13 +2259,13 @@
         {
           "input": {
             "now": 1027,
-            "distanceM": 1.148125482,
+            "distanceM": 1.10773674,
             "rssi": -57.199787118
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.143003579,
+            "medianM": 1.104074082,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2274,13 +2274,13 @@
         {
           "input": {
             "now": 1027.25,
-            "distanceM": 1.175778799,
+            "distanceM": 1.127439005,
             "rssi": -57.406512501
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.143003579,
+            "medianM": 1.104074082,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2289,13 +2289,13 @@
         {
           "input": {
             "now": 1027.5,
-            "distanceM": 1.201649503,
+            "distanceM": 1.145762687,
             "rssi": -57.595556223
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.143003579,
+            "medianM": 1.104074082,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2304,13 +2304,13 @@
         {
           "input": {
             "now": 1027.75,
-            "distanceM": 1.225805404,
+            "distanceM": 1.162779673,
             "rssi": -57.768430636
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.14369162,
+            "medianM": 1.104566345,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2319,13 +2319,13 @@
         {
           "input": {
             "now": 1028,
-            "distanceM": 1.25280023,
+            "distanceM": 1.181694067,
             "rssi": -57.957636489
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.148125482,
+            "medianM": 1.10773674,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2334,13 +2334,13 @@
         {
           "input": {
             "now": 1028.25,
-            "distanceM": 1.278185463,
+            "distanceM": 1.199384481,
             "rssi": -58.131877482
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.175778799,
+            "medianM": 1.127439005,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2349,13 +2349,13 @@
         {
           "input": {
             "now": 1028.5,
-            "distanceM": 1.302557806,
+            "distanceM": 1.216283511,
             "rssi": -58.295940116
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.201649503,
+            "medianM": 1.145762687,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2364,13 +2364,13 @@
         {
           "input": {
             "now": 1028.75,
-            "distanceM": 1.325252116,
+            "distanceM": 1.231945473,
             "rssi": -58.445970126
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.225805404,
+            "medianM": 1.162779673,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2379,13 +2379,13 @@
         {
           "input": {
             "now": 1029,
-            "distanceM": 1.34635128,
+            "distanceM": 1.246444311,
             "rssi": -58.583167751
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.25280023,
+            "medianM": 1.181694067,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2394,13 +2394,13 @@
         {
           "input": {
             "now": 1029.25,
-            "distanceM": 1.365939703,
+            "distanceM": 1.259852351,
             "rssi": -58.708630573
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.278185463,
+            "medianM": 1.199384481,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2409,13 +2409,13 @@
         {
           "input": {
             "now": 1029.5,
-            "distanceM": 1.384102059,
+            "distanceM": 1.272239789,
             "rssi": -58.823362294
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.302557806,
+            "medianM": 1.216283511,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2424,13 +2424,13 @@
         {
           "input": {
             "now": 1029.75,
-            "distanceM": 1.385709608,
+            "distanceM": 1.273334163,
             "rssi": -58.833444563
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.325252116,
+            "medianM": 1.231945473,
             "trend": null,
             "changed": false,
             "startedAt": 1000
@@ -2439,13 +2439,13 @@
         {
           "input": {
             "now": 1030,
-            "distanceM": 1.387181294,
+            "distanceM": 1.274335757,
             "rssi": -58.842664475
           },
           "expected": {
             "level": 0,
             "levelName": "very_hot",
-            "medianM": 1.34635128,
+            "medianM": 1.246444311,
             "trend": null,
             "changed": false,
             "startedAt": 1000
