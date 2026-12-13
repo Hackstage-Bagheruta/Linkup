@@ -16,7 +16,7 @@ Judged against the app's two hard rules:
 | `kotlinc` type-check of `ble/`, `protocol/`, `uplink/`, `signal/` against `android-35/android.jar` + cached JUnit/org.json/bcprov | **clean — 0 errors in those packages** (the only errors in the whole `main/java` tree are in `MainActivity.kt`, `map/FestivalMapView.kt`, `ui/QrScanActivity.kt`, `map/MapStyleExpressions.kt`, `ui/QrCodeRenderer.kt`, `widget/LinkUpAppWidgetProvider.kt`, which need AndroidX/Mapbox and were not touched by this branch) |
 | New pure-logic tests, run under JUnit 4.13.2 on JDK 11 | **22 tests, all pass** (`BleOpGuardTest`, `ScanRestartPolicyTest`, `UiNotifyCoalescerTest`, `BoundedAppendListTest`, `PeerRequestTimestampsTest`) |
 | `SeenSetPersistCoalescingTest` + pre-existing `DedupPersistenceTest` | **7 tests, all pass** — the new coalescing does **not** break the durability contract the old tests pin |
-| `./gradlew :app:compileDebugUnitTestKotlin` | **NOT run — environment blocker.** AGP 8.7.3 needs JDK 17+, Gradle 8.9 rejects the installed JDK 25, and no JDK 17/21 with a `bin/java` exists on this host. Your scheduled Gradle run is the first real `compileDebugUnitTestKotlin`/Robolectric pass for these patches. |
+| `./gradlew :app:compileDebugUnitTestKotlin` | **NOT run — deliberately queued, not attempted.** This host has JDK 17 at `$HOME/.local/share/jvm/jdk-17` (Temurin 17.0.20.1) plus `ANDROID_HOME=$HOME/Android/Sdk`, so the command is runnable; it was left to the single Gradle slot owner (android2) instead of being started from here. The queued run narrows to the three risky call sites: `BoundedAppendList` (3 sites in `LinkUpBleService`), the `notifyUi()` posting, and the `BleOpGuard` closures. |
 
 No device was touched (the phone lock belongs to the QA worker), so **no patch here is verified
 against real BLE hardware**. Items that need hardware judgement are listed in
@@ -92,6 +92,8 @@ tests still pass unchanged (they run with the default interval `0`).
 ## Field checklist — reviewed but not shipped blind
 
 These need a phone (or a measured trace) before they are worth changing; each has a concrete plan.
+**BH2-08 … BH2-11 now have a runnable per-item procedure in `docs/ops/PHONE-QA-BUGHUNT-2.md`**
+(what to do, what to watch, what a FAIL implies) — run that, do not re-derive it from this section.
 
 1. **BH2-08 wall clock vs `elapsedRealtime`.** Unify in-process freshness (`PeerSnapshot.lastSeenMs`,
    RADAR-3 LOC/NET TTLs, RSSI sample `atSec`) on `elapsedRealtime`, keeping wall clock only for wire
