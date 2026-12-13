@@ -15,10 +15,11 @@ function fakeFetch(responder) {
     calls.push(call);
     const answer = await responder(call);
     if (answer instanceof Error) throw answer;
-    const { status = 200, json = null, text = null } = answer;
+    const { status = 200, json = null, text = null, headers = {} } = answer;
     return {
       ok: status >= 200 && status < 300,
       status,
+      headers: { get: (name) => headers[name] ?? headers[name.toLowerCase()] ?? null },
       async text() {
         if (text !== null) return text;
         return json === null ? "" : JSON.stringify(json);
@@ -266,6 +267,98 @@ test("one desk snapshot keeps the endpoints that answered and reports the ones t
   });
   await healthy.login({ user: "ops", password: "x" });
   assert.equal((await fetchDeskSnapshot(healthy)).ok, true);
+});
+
+test("the desk speaks only the frozen route set", async () => {
+  const FROZEN = [
+    "POST /org/v1/session",
+    "DELETE /org/v1/session",
+    "GET /org/v1/reports",
+    "PATCH /org/v1/reports/{id}",
+    "GET /org/v1/announcements",
+    "POST /org/v1/announcements",
+    "GET /org/v1/heat",
+    "GET /org/v1/venues",
+    "PATCH /org/v1/pois/{id}",
+  ];
+  const seen = new Set();
+  const { api } = apiWith((call) => {
+    const path = call.url.replace(/^.*\/org\/v1/, "/org/v1").split("?")[0].replace(/\/(reports|pois)\/[^/]+$/, "/$1/{id}");
+    seen.add(`${call.method} ${path}`);
+    if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
+    if (call.url.includes("/reports")) return okJson([]);
+    if (call.url.includes("/heat")) return okJson({ snapshot_at: NOW / 1000, ttl_sec: 90, zones: [] });
+    if (call.url.includes("/venues")) return okJson({ pois: [] });
+    if (call.url.includes("/announcements")) return call.method === "POST" ? okJson({ id: "ann_new", signed_frame_b64: "AAAA", sig: "ab".repeat(64) }) : okJson([]);
+    return okJson({ ok: true });
+  });
+  await api.login({ user: "ops", password: "x" });
+  await api.reports();
+  await api.heat();
+  await api.venues();
+  await api.announcements();
+  await api.setReportStatus([{ id: "R-1", status: "new" }], "R-1", "ack");
+  await api.setPoiStatus([{ id: "water-north", status: "open" }], "water-north", "busy");
+  await api.sendAnnouncement({ title: "t", body: "b", priority: 0, audience: { kind: "all" }, expires_ts: NOW / 1000 + 60 });
+  await api.logout();
+
+  assert.deepEqual([...seen].sort(), [...FROZEN].sort(), "every call maps to a frozen route and none is missing");
+
+  // Nothing the old, unfrozen backend used may appear anywhere in the browser modules.
+  for (const file of ["api.js", "domain.js", "poll.js", "app.js"]) {
+    const source = await readFile(new URL(`./${file}`, import.meta.url), "utf8");
+    for (const banned of ["/org/v1/login", "/org/v1/logout", "/org/v1/heatmap", "/org/v1/health", "/org/v1/users"]) {
+      assert.ok(!source.includes(banned), `${file} must not call the unfrozen route ${banned}`);
+    }
+    assert.ok(!/\baction:\s*["'](resolve|dismiss)/.test(source), `${file} must use {status}, not the old {action}`);
+  }
+});
+
+test("announcement history is fetched from the frozen GET and mapped to desk rows", async () => {
+  const { api, fetchImpl } = apiWith((call) => {
+    if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
+    return okJson({
+      announcements: [
+        { id: "ann_1", kind: "alert", key_id: 1, created_at: NOW / 1000 - 60, ttl_sec: 300, frame_hex: "0103", text: "Gate open" },
+      ],
+    });
+  });
+  await api.login({ user: "ops", password: "x" });
+  const history = await api.announcements({ since: NOW / 1000 - 3600 });
+  const call = fetchImpl.calls.at(-1);
+  assert.equal(call.method, "GET");
+  assert.equal(call.url, `/org/v1/announcements?since=${NOW / 1000 - 3600}`);
+  assert.equal(history.length, 1);
+  assert.equal(history[0].id, "ann_1");
+  assert.equal(history[0].title, "Gate open");
+  assert.equal(history[0].signatureState, "malformed", "a 4-hex-digit stub frame is not silently called signed");
+
+  const { api: list } = apiWith((call) => (call.url.endsWith("/session") ? okJson(session) : okJson([{ id: "ann_2", created_at: NOW / 1000, text: "bare array" }])));
+  await list.login({ user: "ops", password: "x" });
+  assert.equal((await list.announcements())[0].id, "ann_2");
+});
+
+test("a 405 keeps the Allow header so a route mismatch is visible", async () => {
+  const { api } = apiWith((call) => {
+    if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
+    return { status: 405, json: { error: "method_not_allowed" }, headers: { Allow: "GET, POST, OPTIONS" } };
+  });
+  await api.login({ user: "ops", password: "x" });
+  const error = await api.announcements().then(() => null, (err) => err);
+  assert.equal(error.status, 405);
+  assert.equal(error.allow, "GET, POST, OPTIONS");
+  assert.match(error.message, /It allows: GET, POST, OPTIONS/);
+});
+
+test("a rejected frame is reported as a frame fault, not a generic failure", async () => {
+  const { api } = apiWith((call) => {
+    if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
+    return { status: 400, json: { error: "frame_hex_invalid" } };
+  });
+  await api.login({ user: "ops", password: "x" });
+  const error = await api.sendAnnouncement({ title: "t", body: "b" }).then(() => null, (err) => err);
+  assert.equal(error.frameFault, true);
+  assert.match(error.message, /frame_hex_invalid/);
 });
 
 test("the desk ships no mock data layer", async () => {
