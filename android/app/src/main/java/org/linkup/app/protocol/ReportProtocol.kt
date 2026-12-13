@@ -488,6 +488,14 @@ object ReportProtocol {
         ) {
             return ReportDecodeResult.Error("unknown_kind")
         }
+        // PARITY-FIX-1 D2/D3: REPORT/VOTE key_id precedes payload_version, exactly like iOS
+        // (IssueReportCodec.swift:89). Core checks version first, but core's own reason vocabulary
+        // is not the cross-port one; the two phone ports must agree.
+        if (kind != ReportConstants.KIND_RESOLVE &&
+            (payload[0].toInt() and 0xFF) != ReportConstants.SELF_SIGNED_KEY_ID
+        ) {
+            return ReportDecodeResult.Error("key_id")
+        }
         if (payload[2] != ReportConstants.PAYLOAD_VERSION) {
             return ReportDecodeResult.Error("payload_version")
         }

@@ -1,0 +1,27 @@
+# PHONE-QA addendum — BUGHUNT-2 deferred items (BH2-08 … BH2-11)
+
+Companion to `docs/audit/BUGHUNT-2-android.md`. Those four findings were **deliberately not patched**
+on `bugfix/android-lifecycle-hunt` because they need a phone or a measured trace before the change can
+be judged. They are the half of the task that rots if nobody runs it: each row below is one test that
+either closes the finding or promotes it to a fix task.
+
+Everything here needs **two phones, real BLE, no laptop**. Record the result (PASS / FAIL + numbers)
+in the row's `Status` column and post it on the task thread; a FAIL is enough to open a fix task, no
+second opinion needed.
+
+| ID | Status | Do (procedure, ~10 min each) | Watch (the signal that decides it) | A FAIL implies |
+| --- | --- | --- | --- | --- |
+| **BH2-08**<br>wall-clock freshness | PENDING | Pair A↔B, turn "Share my position" **ON** on both, open **Radar** on A so B's point is visible. On A: Settings → Date & time → manual, set the clock **+30 min**, wait 60 s, then set it **−30 min**, wait 60 s, then back to automatic. | After +30 min: B's radar point and its age label collapse to "no fix"/gone while B keeps advertising (still paired, still connected). After −30 min: A stops sending LOC/NET answers to B, so B's radar for A freezes even though BLE links are healthy. Neither direction may crash or wedge the service; both must recover within the normal windows (LOC ≤45 s, NET ≤60 s) once the clock is sane again. | In-process freshness is wall-clock-bound: peer `lastSeenMs`, RADAR-3 LOC/NET TTLs and RSSI sample times must move to `SystemClock.elapsedRealtime()`, keeping wall clock only for wire `createdAt`/`expiresAt`. Any user report of "radar went empty / stopped updating" is this, **not** a BLE loss — check the phone clock before debugging the radio. |
+| **BH2-09**<br>main-thread `onCreate` | PENDING | Cold start with Bluetooth ON and one friend paired: `adb shell am force-stop org.linkup.app`, then launch, and separately cold-boot the phone with LinkUp's transport left running (`START_STICKY` restore). Capture `adb logcat -v time` and `adb shell dumpsys gfxinfo org.linkup.app`. | Time from `startForegroundService` to the FGS notification actually appearing (must stay **< 5 s** or Android kills the service); the gap from the first "Service initialized" line to the first BLE log line; `Skipped N frames` bursts during `onCreate`; any `ANR in org.linkup.app` on the reboot path. | `nibiru.geojson` parsing, the seen-set/history/key loads and key generation must move off the main thread behind an init barrier on the first frame. The captured cold-start numbers become the before-baseline, so record them even on PASS. |
+| **BH2-10**<br>log + history write amplification | PENDING | Note `adb shell cat /proc/$(adb shell pidof org.linkup.app)/io` (`write_bytes`, `wchar`) and the sizes of the LOG-v1 file (`dumpsys`/log export screen) and `messages/history_v1.dat`. Then run 10 min of steady traffic: one MSG each way every 10 s plus one friend sharing position. Re-read the same counters. | `write_bytes` growth vs. bytes actually sent/received (today each received frame costs several fd open+flush+close cycles in `JsonlRingLogStore.appendLine`, plus a whole-history rewrite per delivered/status change — expect a large multiple); file sizes after 10 min; and whether trimming kicks in often (`relayStats`/log-size screen). | Flash churn scales with crowd density: batch LOG-v1 lines through one buffered stream flushed on idle/stop, and debounce `ConversationHistoryStore.persistToDisk`. If the numbers come back small against realistic traffic, close BH2-10 as *not worth fixing* instead of shipping buffering that weakens on-crash diagnostics. |
+| **BH2-11**<br>listener callbacks under the engine monitor | PENDING | Same two phones, but with a relay backlog: keep one MSG queued for a peer that is out of range, then bring it in range so a delivery happens while the queue is draining. Send a MSG to yourself from B and watch the `TX …`/`RX MSG DELIVERED` timestamps around the delivery. Repeat 5×, then once with the second phone's screen locked. | Clusters of `TX GATT status=133`, `TX writeCharacteristic returned false`, `TX timeout on …` or `TX chunk write failed` **immediately after** a `RX MSG DELIVERED` (the listener persists the whole history file while the engine monitor — the lock the BLE client needs for `eligibleFramesFor` — is still held); a delivery that visibly stalls the drain of other peers. | Listener dispatch in `onReceiveRaw` must leave the monitor (collect events, dispatch after release). That is a structural change with receipt/prune ordering at stake: it needs the relay unit tests plus this measurement, not a blind patch. |
+
+## Reading the results
+
+- **All four PASS** → update the audit doc's status column and say so on the task thread; the deferred
+  section can then shrink to "measured, no change needed" instead of silently lingering.
+- **Any FAIL** → open a fix task named after the ID (BH2-08 … BH2-11) pointing at
+  `docs/audit/BUGHUNT-2-android.md` for the plan, and attach the numbers captured above. Do **not**
+  re-audit the code: the analysis is already there, only the decision is missing.
+- Never mark a row PASS from a simulator or from reading logs on a laptop: BH2-08 is a wall-clock
+  setting, BH2-09 is a device cold start, and BH2-10/BH2-11 are dominated by radio timing.

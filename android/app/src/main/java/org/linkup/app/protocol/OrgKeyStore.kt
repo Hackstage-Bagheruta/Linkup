@@ -97,6 +97,10 @@ class OrgKeyStore(initialKeys: Collection<OrganizerKey> = emptyList()) {
     @Synchronized
     fun all(): List<OrganizerKey> = keys.values.toList()
 
+    /** key_id -> public key, for [ReportProtocol.decodeFrame] (RESOLVE verifies against the organizer key). */
+    @Synchronized
+    fun publicKeysById(): Map<Int, ByteArray> = keys.mapValues { it.value.publicKey }
+
     /**
      * §7.1 Verification order:
      * 1. key_id exists in key table (else UNKNOWN_KEY)

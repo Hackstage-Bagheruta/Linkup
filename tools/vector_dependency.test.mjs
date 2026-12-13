@@ -77,6 +77,13 @@ const PROBES = {
   'core/heatmap/gen_heatmap.mjs': [
     { file: 'core/heatmap/heatmap.mjs', from: 'minReporters: 3,', to: 'minReporters: 4,' },
   ],
+  'core/heatmap/gen_heatgrid.mjs': [
+    // The privacy floor is this generator's premise: raise it from 3 to 4 and the sub-floor cells that publish
+    // nothing become a different set, so the committed vectors must move. (Moving microDegPerCell instead would
+    // also move them, but it pushes the corner-cell fixtures out of their own domain and the probe would prove
+    // a crash rather than a dependency.)
+    { file: 'core/heatmap/grid.mjs', from: 'minReporters: HEAT_CONSTANTS.minReporters,', to: 'minReporters: 4,' },
+  ],
   'core/map/gen_venues.mjs': [
     // The fixture IS this generator's input; its case inputs are derived from the venues it parses.
     { json: 'fixtures/map/venues.json', apply: (doc) => {

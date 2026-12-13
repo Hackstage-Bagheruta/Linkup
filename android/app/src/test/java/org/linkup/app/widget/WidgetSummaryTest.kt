@@ -1,6 +1,7 @@
 package org.linkup.app.widget
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -187,10 +188,10 @@ class WidgetSummaryTest {
         )
         val text = WidgetContentMapper.contentDescription(filled)
         assertTrue(text.contains("LinkUp Stages"))
-        assertTrue(text.contains("About 120 people around"))
+        assertFalse(text.contains("About 120 people around"))
         assertTrue(text.contains("Main Stage: Signal Coast"))
         assertTrue(text.contains("~12 min wait"))
-        assertTrue(text.contains("Crowded"))
+        assertFalse(text.contains("Crowded"))
 
         val empty = WidgetContentMapper.medium(emptyList(), null)
         assertEquals("LinkUp Stages. ${WidgetContentMapper.NO_UPDATES}", WidgetContentMapper.contentDescription(empty))

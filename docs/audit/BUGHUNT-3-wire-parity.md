@@ -85,7 +85,7 @@ report desk counts, the vote thresholds and the LOG-v1 `payload_len` counters di
 removes the ambiguity, not the window: the fixture file gains the 3rd venue and core/iOS bounds become the union
 in the same change.
 
-### D2/D3 — Android has two report decoders, and only the non-shipped one matches core — **tracked in `PARITY-FIX-1` (a900532b)**
+### D2/D3 — Android has two report decoders, and only the non-shipped one matched core — **CLOSED by `PARITY-FIX-1` (a900532b)**
 
 `FrameCodec.decode` (BLE path) validates report payloads inline; `ReportProtocol.decodeFrame` (vector path,
 `ReportProtocolTest.decodeErrorVectorsMatchExactReasons`) re-implements core's order. 12 of 16 negative vectors
@@ -119,7 +119,14 @@ Two consequences, both real:
 `ReportProtocolTest` at the shipped path as well. When it lands, the 13 `report/vector-path/*` +
 `report/negative/report_payload_byte_flipped` rows leave `KNOWN_DIVERGENCES` in the same commit.
 
-### D4 — HEATMAP future-dated frames: Android drops, iOS relays — **tracked in `PARITY-FIX-1` (a900532b)**
+
+**Closed (PARITY-FIX-1, a900532b):** `FrameCodec.decode` no longer validates LOW-6 payload semantics at all;
+`RelayEngine.onReceiveRaw` routes REPORT/VOTE/RESOLVE through `ReportProtocol.decodeFrame` (shape → version →
+`src_id` → Ed25519 → category/bounds/ttl/vote), maps its reason to the same `DropReason` vocabulary iOS uses,
+and only then inserts the dedup entry. `report/vector-path` and the shipped-pipeline negative vectors now agree
+with iOS on every row; the 13 `KNOWN_DIVERGENCES` entries were removed with the fix.
+
+### D4 — HEATMAP future-dated frames: Android drops, iOS relays — **CLOSED by `PARITY-FIX-1` (a900532b)**
 
 ```
 heat/future / future_61s, future_200s
@@ -133,6 +140,13 @@ on Android, so `LOG-v1` reload counters and the "future frame cannot block later
 (`docs/spec/HEAT.md` §5.5) exercise different code per platform. → **Tracked in `PARITY-FIX-1` (a900532b)** (was
 `HEAT-FUTURE-SKEW-1`): pick one layer (pipeline 60 s or store 60 s) and delete the other. iOS's single constant
 is simpler; Android's is stricter but spec-documented — the fix decides, this audit does not.
+
+
+**Closed (PARITY-FIX-1, a900532b):** the relay pipeline uses the generic 300 s clock skew for every type (as
+iOS does); HEAT.md §5.5's 60 s future rule is enforced where the snapshot is applied
+(`HeatmapProtocol.isApplicable`, `LinkUpBleService` HEATMAP delivery). Future-dated frames are therefore
+relayed/deduped and then rejected by the store (`future_timestamp`), so the LOG counters and the "a future frame
+cannot block later snapshots" invariant exercise the same code on both phones. Both `heat/future` rows are gone.
 
 ### D5 — iOS `rho64` diverged (and would trap) for values with bits above `width` — **CLOSED by `PARITY-FIX-1` D5 (`674eb29`, merged `main @ 610153f`)**
 
@@ -154,7 +168,8 @@ pins the high-bit, all-ones and zero cases. Executed evidence, not a source read
 core 13 / ios 13 / android 13 for `hll/rho64 / high_bit_above_width` (`agree: true`), which is why the vector
 is gone from `KNOWN_DIVERGENCES`.
 
-### D6 (suspected, not yet executed) — direct-only frames are never dedup-inserted on Android — **still ours**
+
+### D6 — direct-only frames were never dedup-inserted on Android — **CLOSED by `PARITY-FIX-1` (a900532b)**
 
 `RelayEngine.swift:368-425` verifies a `FRIEND_REQ` signature and inserts `msg_id` into the seen set
 (step 5, `:427`). `RelayEngine.kt:340-352` checks `dstId`, looks the `msg_id` up in the seen set, delivers and
@@ -162,6 +177,13 @@ returns — **without an insert** and without a signature check in the engine. A
 `FRIEND_ACK` / `FRIEND_CONFIRM` / `LOC` therefore re-delivers on every copy unless a listener inserts it.
 → Task `DIRECT-DEDUP-INSERT-1` (Android): add the insert, and transcribe `PairingEngine`'s verify path into
 this harness so the row becomes executed evidence instead of a source reading.
+
+
+**Closed (PARITY-FIX-1, a900532b):** `RelayEventListener.onDirectControlFrameDelivered` returns a
+`DropReason?`; the service returns null only after `PairingEngine`/LOC AEAD accepts the frame, and
+`RelayEngine` inserts the `msg_id` into the seen set on null (never on rejection). A replayed
+`FRIEND_REQ`/`FRIEND_ACK`/`FRIEND_CONFIRM`/`LOC` now drops as `duplicate`; a rejected frame is not remembered,
+so a later valid copy still delivers. `RelayEngineDirectTest` pins both directions.
 
 ## 4. Checked and clean
 
@@ -212,8 +234,8 @@ second assertion requires this document to name every `ref`, so the mirror canno
 | Finding | Status | Where it closes |
 |---|---|---|
 | D1 REPORT/VOTE bounds | **decided** — venue-aware union is the target | `REPORT-3VENUES` (`feat/report-3venues-core`): core + iOS adopt the union; Android already behaves this way. Nothing to change in this branch |
-| D2/D3 report decode order + dual decoders | **tracked** | `PARITY-FIX-1` (`a900532b`) |
-| D4 HEATMAP future skew | **tracked** | `PARITY-FIX-1` (`a900532b`) |
+| D2/D3 report decode order + dual decoders | **closed** — one decoder (`ReportProtocol`), signature first, port reason vocabulary | `PARITY-FIX-1` (`a900532b`) |
+| D4 HEATMAP future skew | **closed** — 300 s pipeline skew, 60 s rule at apply time (`HeatmapProtocol.isApplicable`) | `PARITY-FIX-1` (`a900532b`) |
 | D5 iOS `rho64` clamp | **closed** — `rho64` masks to the lower `width` bits first; harness prints 13/13/13 | `PARITY-FIX-1` D5 (`674eb29`, merged `main @ 610153f`) |
-| D6 direct-only dedup insert | **open, ours** | `DIRECT-DEDUP-INSERT-1`: insert `msg_id` after verifying a direct frame; extend the harness with `PairingEngine` so the row becomes executed evidence |
+| D6 direct-only dedup insert | **closed** — listener returns a `DropReason?`; insert only after verification (`RelayEngineDirectTest`) | `PARITY-FIX-1` (`a900532b`) |
 | §5 uncovered areas | **open** | `LOC-AEAD-PARITY-1`, `CHUNK-PARITY-1`, `IDENTITY-QR-PARITY-1`, `REPORT-STORE-PARITY-1`, `HLL-WINDOW-PARITY-1`, `FRAME-FUZZ-1` |
