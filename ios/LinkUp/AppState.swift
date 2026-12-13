@@ -3321,6 +3321,22 @@ final class AppState: ObservableObject {
         return removed
     }
 
+    /// STUCK-UNKNOWN-SENDER (b7636b55): dismiss the conversation of a sender who is not a paired friend (an
+    /// F-02 inbound row). Deletes that sender's stored messages from this phone and persists immediately, so the
+    /// row is still gone after a relaunch. Same primitive as `deleteConversation(with:)`, which was never
+    /// friend-only — what was missing was any affordance that reached it for an unpaired id.
+    ///
+    /// POLICY: deletion, never a silent block. A plain MSG carries no verified signature (`RelayEngine` verifies
+    /// BCAST / FRIEND_REQ / ACK / CONFIRM only), so `src_id` is an unauthenticated claim; remembering the id as
+    /// blocked would let anyone nearby censor a third party's later messages with one junk frame. A later
+    /// message from the same id therefore re-appears as an unknown-sender row, dismissible again, and each
+    /// re-appearance needs a fresh `msg_id` (§6.1 dedup refuses replays) plus radio presence — no amplification.
+    /// Friendships, the relay queue and the persisted dedup seen set are untouched.
+    @discardableResult
+    func dismissUnknownSender(_ senderId: Data) -> Int {
+        deleteConversation(with: senderId)
+    }
+
     /// Deletes every local message history. Paired friends and the §6.1 dedup set are kept.
     @discardableResult
     func deleteAllConversations() -> Int {

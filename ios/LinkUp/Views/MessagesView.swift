@@ -8,6 +8,8 @@ struct MessagesView: View {
     @State private var showingScannerSheet = false
     @State private var friendPendingDeletion: PairedFriend?
     @State private var friendPendingRemoval: PairedFriend?
+    /// STUCK-UNKNOWN-SENDER (b7636b55): the unpaired-conversation row awaiting delete confirmation.
+    @State private var unknownSenderPendingDismissal: ConversationDismissTarget?
     @State private var openFriendIds: [Data] = []
 
     var body: some View {
@@ -104,6 +106,31 @@ struct MessagesView: View {
                                     }
                                     .padding(.vertical, 2)
                                     .listRowBackground(LUColor.surface1)
+                                    // STUCK-UNKNOWN-SENDER (b7636b55): the same delete affordance a friend's
+                                    // conversation has. Without it this row could only be cleared by wiping
+                                    // every conversation from Settings.
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                        // Not `role: .destructive`: the row only goes away after confirmation.
+                                        Button {
+                                            unknownSenderPendingDismissal = .unknownSender(
+                                                id: sender.id,
+                                                displayName: appState.resolveDisplayName(for: sender.id)
+                                            )
+                                        } label: {
+                                            Label("Delete conversation", systemImage: "trash")
+                                        }
+                                        .tint(LUColor.alert)
+                                    }
+                                    .contextMenu {
+                                        Button(role: .destructive) {
+                                            unknownSenderPendingDismissal = .unknownSender(
+                                                id: sender.id,
+                                                displayName: appState.resolveDisplayName(for: sender.id)
+                                            )
+                                        } label: {
+                                            Label("Delete conversation", systemImage: "trash")
+                                        }
+                                    }
                                 }
                             } header: {
                                 LUHeading(lead: "Unknown", highlight: "senders")
@@ -202,6 +229,10 @@ struct MessagesView: View {
                     .scrollContentBackground(.hidden)
                     .deleteConversationConfirmation(friend: $friendPendingDeletion) { friend in
                         appState.deleteConversation(with: friend.id)
+                    }
+                    // STUCK-UNKNOWN-SENDER (b7636b55): identical confirm-and-delete for an unpaired sender.
+                    .dismissUnknownSenderConfirmation(target: $unknownSenderPendingDismissal) { target in
+                        appState.dismissUnknownSender(target.id)
                     }
                     .removeFriendConfirmation(friend: $friendPendingRemoval) { friend, deleteMessages in
                         appState.removeFriend(friend.id, deleteMessages: deleteMessages)
@@ -698,6 +729,45 @@ private struct DeleteConversationConfirmation: ViewModifier {
         } message: { target in
             Text("This deletes all messages with \(target.displayName) from this phone only.")
         }
+    }
+}
+
+// MARK: - Dismiss Unknown Sender Confirmation (STUCK-UNKNOWN-SENDER b7636b55)
+
+/// Same flow and the same wording as a friend's conversation, built from the same `ConversationDismissTarget`
+/// so the two can never drift apart.
+private struct DismissUnknownSenderConfirmation: ViewModifier {
+    @Binding var target: ConversationDismissTarget?
+    let onConfirm: (ConversationDismissTarget) -> Void
+
+    func body(content: Content) -> some View {
+        content.alert(
+            target?.confirmationTitle ?? "",
+            isPresented: Binding(
+                get: { target != nil },
+                set: { if !$0 { target = nil } }
+            ),
+            presenting: target
+        ) { pending in
+            Button("Delete", role: .destructive) {
+                onConfirm(pending)
+                target = nil
+            }
+            Button("Cancel", role: .cancel) {
+                target = nil
+            }
+        } message: { pending in
+            Text(pending.confirmationMessage)
+        }
+    }
+}
+
+private extension View {
+    func dismissUnknownSenderConfirmation(
+        target: Binding<ConversationDismissTarget?>,
+        onConfirm: @escaping (ConversationDismissTarget) -> Void
+    ) -> some View {
+        modifier(DismissUnknownSenderConfirmation(target: target, onConfirm: onConfirm))
     }
 }
 

@@ -53,6 +53,8 @@ import android.widget.Toast
 import org.linkup.app.ble.BlePermissions
 import org.linkup.app.ble.BluetoothEnableRoute
 import org.linkup.app.ble.BluetoothStatePolicy
+import org.linkup.app.ble.ConversationDismissTarget
+import org.linkup.app.ble.ConversationDismissal
 import org.linkup.app.ble.ConversationSorter
 import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpUiListener
@@ -2997,6 +2999,26 @@ class MainActivity : Activity(), LinkUpUiListener {
                     textSize = 11f
                     setPadding(0, dp(3), 0, 0)
                 })
+                // STUCK-UNKNOWN-SENDER (b7636b55): the same delete a friend's conversation offers. Without
+                // this the row could only be cleared by wiping every conversation.
+                val dismiss = ConversationDismissal.targetForUnknownSender(
+                    sender,
+                    svc.peerRegistry.resolveDisplayName(sender.peerUserId) ?: sender.peerUserId.shortHex(),
+                )
+                row.addView(TextView(this).apply {
+                    text = dismiss.confirmLabel
+                    setTextColor(red)
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(0, dp(6), 0, 0)
+                    isClickable = true
+                    setOnClickListener { confirmDeleteConversation(dismiss.peerUserId, dismiss.displayName) }
+                })
+                row.isLongClickable = true
+                row.setOnLongClickListener {
+                    showUnknownSenderRowActions(dismiss)
+                    true
+                }
                 unknownSendersCard.addView(row)
                 if (idx < unknown.lastIndex) {
                     unknownSendersCard.addView(View(this).apply {
@@ -4563,6 +4585,18 @@ class MainActivity : Activity(), LinkUpUiListener {
         )
     }
 
+    /** STUCK-UNKNOWN-SENDER (b7636b55): the only row action an unpaired sender can have. */
+    private fun showUnknownSenderRowActions(target: ConversationDismissTarget) {
+        DestructiveConfirmDialog.showRowActions(
+            context = this,
+            themeResId = dialogTheme(),
+            title = target.displayName,
+            actions = listOf(
+                target.confirmLabel to { confirmDeleteConversation(target.peerUserId, target.displayName) },
+            ),
+        )
+    }
+
     private fun showFriendOnlyRowActions(peerId: Bytes8, friendName: String) {
         DestructiveConfirmDialog.showRowActions(
             context = this,
@@ -4603,12 +4637,14 @@ class MainActivity : Activity(), LinkUpUiListener {
         friendName: String,
         onDeleted: (() -> Unit)? = null,
     ) {
+        // STUCK-UNKNOWN-SENDER (b7636b55): identical semantics for a friend and for an unpaired sender.
+        val target = ConversationDismissal.targetForFriend(peerId, friendName)
         DestructiveConfirmDialog.showConfirm(
             context = this,
             themeResId = dialogTheme(),
-            title = "Delete conversation",
-            message = "This deletes all messages with $friendName from this phone only.",
-            confirmLabel = "Delete conversation",
+            title = target.title,
+            message = target.message,
+            confirmLabel = target.confirmLabel,
         ) { _ ->
             bleService?.deleteConversation(peerId)
             if (conversationNav.openPeerId() == peerId) {
