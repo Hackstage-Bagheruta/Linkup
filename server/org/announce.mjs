@@ -39,6 +39,31 @@ export const ANNOUNCE_LIMITS = Object.freeze({
 });
 
 /**
+ * Desk history columns for the spec v2 shapes (ANNOUNCE-DESK-TEXT). An ALERT carries ONE signed
+ * string and a STAGE_UPDATE a JSON payload, so the columns the desk renders are derived from exactly
+ * what the frame carries instead of a second copy that can drift. The frame bytes are never touched.
+ */
+export function alertTitleFromText(text) {
+  const firstLine = String(text ?? '').split('\n')[0].trim();
+  return firstLine.length > ANNOUNCE_LIMITS.titleChars
+    ? firstLine.slice(0, ANNOUNCE_LIMITS.titleChars).trimEnd()
+    : firstLine;
+}
+
+/** Everything after the first line, or null for a single-line alert. */
+export function alertBodyFromText(text) {
+  const rest = String(text ?? '').split('\n').slice(1).join('\n').trim();
+  return rest === '' ? null : rest;
+}
+
+/** `Main - Signal Coast`, or just the stage when the act is not known yet. */
+export function stageTitleFromPayload(payload) {
+  const stage = String(payload?.stage ?? '').trim();
+  const act = String(payload?.act ?? '').trim();
+  return act === '' ? stage : `${stage} - ${act}`;
+}
+
+/**
  * `priority` [RULED, spec v2 §6.1]: integer 0..2, default 0. Desk ordering only — it never enters the
  * frame, so a phone cannot see it and the signature does not cover it.
  */

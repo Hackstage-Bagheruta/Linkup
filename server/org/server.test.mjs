@@ -1037,6 +1037,78 @@ test('DEVICE SURFACE: install-owned frames, alert priority, server_time cursor',
     assert.equal(superseded.json.error, 'unknown_field:title', 'the superseded v0 names are still rejected by name');
   });
 
+  await t.test('ANNOUNCE-DESK-TEXT: a composed announcement carries its real text, title and a verified frame', async () => {
+    const device = await bearerFor(ctx, seed(0xd6));
+    const alert = await ctx.call('POST', '/org/v1/announcements', {
+      token: ctx.leadToken,
+      body: { kind: 'alert', text: 'Water point moved\nZone 7, behind the bar', audience: { kind: 'all', zone_ids: [] } },
+    });
+    assert.equal(alert.status, 201, JSON.stringify(alert.json));
+    assert.equal(alert.json.title, 'Water point moved');
+    assert.equal(alert.json.body, 'Zone 7, behind the bar');
+    assert.equal(alert.json.text, 'Water point moved\nZone 7, behind the bar');
+    assert.deepEqual(alert.json.verify, { ok: true, key_id: 1 });
+
+    const desk = await ctx.call('GET', '/org/v1/announcements?since=0', { token: ctx.leadToken });
+    assert.equal(desk.status, 200);
+    const deskRow = desk.json.announcements.find((a) => a.id === alert.json.id);
+    assert.equal(deskRow.title, 'Water point moved', 'the history row must not render "alert announcement"');
+    assert.equal(deskRow.body, 'Zone 7, behind the bar');
+    assert.equal(deskRow.frame_hex, alert.json.frame_hex, 'the signed frame bytes are unchanged');
+    const signed = verifyStageUpdateFrame(deskRow.frame_hex, { 1: DEMO_PK });
+    assert.equal(signed.ok, true, signed.reason);
+    assert.equal(deskRow.text, signed.text, 'the DTO text is the signed text, not a second copy');
+    assert.deepEqual(deskRow.verify, { ok: true, key_id: 1 });
+
+    // the device feed carries the same text and the same verdict, from the same bytes
+    const feed = await ctx.call('GET', '/device/v1/announcements?since=0', { token: device });
+    const deviceRow = feed.json.announcements.find((a) => a.msg_id === alert.json.id);
+    assert.equal(deviceRow.frame_hex, alert.json.frame_hex);
+    assert.equal(deviceRow.text, 'Water point moved\nZone 7, behind the bar');
+    assert.deepEqual(deviceRow.verify, { ok: true, key_id: 1 });
+
+    // a single-line alert has no body, and a stage update derives its title from what it signed
+    const oneLine = await ctx.call('POST', '/org/v1/announcements', { token: ctx.leadToken, body: { kind: 'alert', text: 'Gates open' } });
+    assert.equal(oneLine.json.title, 'Gates open');
+    assert.equal(oneLine.json.body, null);
+    const stage = await ctx.call('POST', '/org/v1/announcements', {
+      token: ctx.leadToken,
+      body: { type: 'stage_update', stage: 'Main', act: 'Signal Coast', crowd: 2, audience: { kind: 'all', zone_ids: [] } },
+    });
+    assert.equal(stage.status, 201, JSON.stringify(stage.json));
+    assert.equal(stage.json.title, 'Main - Signal Coast');
+    const stageRow = (await ctx.call('GET', '/org/v1/announcements?since=0', { token: ctx.leadToken }))
+      .json.announcements.find((a) => a.id === stage.json.id);
+    assert.equal(stageRow.title, 'Main - Signal Coast');
+    assert.equal(stageRow.stage.stage, 'Main');
+    assert.deepEqual(stageRow.verify, { ok: true, key_id: 1 });
+
+    // a v0 row keeps the desk's own title/body instead of the derived ones
+    const v0 = await ctx.call('POST', '/org/v1/announcements', {
+      token: ctx.leadToken,
+      body: { title: 'Water point', body: 'moved to zone 7', priority: 1, audience: { kind: 'all', zone_ids: [] }, expires_ts: ctx.nowSec() + 60 },
+    });
+    const v0Row = (await ctx.call('GET', '/org/v1/announcements?since=0', { token: ctx.leadToken }))
+      .json.announcements.find((a) => a.id === v0.json.id);
+    assert.equal(v0Row.title, 'Water point');
+    assert.equal(v0Row.body, 'moved to zone 7');
+
+    // a stored frame that no longer verifies (rotated key, corrupt blob) degrades to its stored
+    // columns and reports verify.ok=false instead of failing the whole history feed
+    const tamperedHex = `${deskRow.frame_hex.slice(0, -1)}${deskRow.frame_hex.endsWith('0') ? '1' : '0'}`;
+    ctx.app.db.prepare(`INSERT INTO announcements (id, kind, frame_hex, title, body, priority, audience, created_at, expires_ts, created_by)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run('ffffffffffffffff', 'alert', tamperedHex, 'Legacy row', null, 0,
+        JSON.stringify({ kind: 'all', zone_ids: [] }), ctx.nowSec(), ctx.nowSec() + 60, 'bootstrap-lead');
+    const history = await ctx.call('GET', '/org/v1/announcements?since=0', { token: ctx.leadToken });
+    assert.equal(history.status, 200, 'one unverifiable row must not break the feed');
+    const legacy = history.json.announcements.find((a) => a.id === 'ffffffffffffffff');
+    assert.equal(legacy.title, 'Legacy row');
+    assert.equal(legacy.text, null);
+    assert.equal(legacy.verify.ok, false);
+    assert.equal(legacy.verify.reason, 'signature');
+  });
+
   await t.test('GET /device/v1/announcements carries server_time (the phone cursor is not its clock)', async () => {
     const device = await bearerFor(ctx, seed(0xd4));
     await ctx.call('POST', '/org/v1/announcements', { token: ctx.leadToken, body: { kind: 'alert', text: 'cursor probe' } });
