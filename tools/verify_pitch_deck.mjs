@@ -19,9 +19,10 @@
  * Exit:  0 = all checks pass, 1 = a check failed, 2 = could not run (no Chromium).
  */
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -103,6 +104,105 @@ async function checkSelfContained() {
   const slideCount = (html.match(/<section class="slide\b/g) ?? []).length;
   check('10-12 slides', slideCount >= 10 && slideCount <= 12, `${slideCount} slides`);
   return { html, css, slideCount, imgs };
+}
+
+// -------------------------------------------------------------------------------------------
+// 1b. hostname scrub — the desk's public hostname must not appear anywhere in this deck (it is
+//     not safe to print). Deck *text* is checked byte-for-byte here: every .html/.css/.md/.txt
+//     under docs/pitch/ (img/ excepted), which covers slide copy, captions, alt text and the
+//     presenter notes. Capture *pixels* cannot be read by this script: when tesseract is on PATH
+//     it OCRs every capture as a tripwire, and whatever this run could not verify is printed —
+//     every run — so the pixel case stays visible instead of forgotten. A run never fails merely
+//     because pixels went unverified (a machine without tesseract still gets the text checks);
+//     it fails on any hit the tripwire does read, and on any text-file hit. The audited
+//     multi-pass OCR verdicts per capture (full-image + upscaled strip passes) live in
+//     docs/pitch/SOURCES.md — this tripwire is a reminder, not the audit.
+
+function checkHostnameScrub(referencedImgs) {
+  const offenders = [];
+  const textFiles = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name.startsWith('.')) continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { if (e.name !== 'img') walk(p); }
+      else if (/\.(html?|css|md|txt)$/i.test(e.name)) textFiles.push(p);
+    }
+  };
+  walk(DECK);
+  for (const p of textFiles) {
+    const body = fs.readFileSync(p, 'utf8');
+    const rel = path.relative(DECK, p);
+    if (/zuik/i.test(body)) offenders.push(`${rel}: "zuik"`);
+    for (const m of body.matchAll(/\bus\.to\b/gi)) offenders.push(`${rel}: "us.to"`);
+  }
+  check(`no zuik / us.to hostname in any deck text file (${textFiles.length} files)`,
+    offenders.length === 0, offenders.slice(0, 4).join(' | '));
+
+  const imgSet = new Set(referencedImgs.filter((s) => !/^[a-z]+:|^\/\//i.test(s)));
+  const imgDir = path.join(DECK, 'img');
+  if (fs.existsSync(imgDir)) {
+    for (const f of fs.readdirSync(imgDir)) if (/\.(png|jpe?g)$/i.test(f)) imgSet.add(path.join('img', f));
+  }
+  const captures = [...imgSet].sort();
+  let probe = null;
+  try { probe = spawnSync('tesseract', ['--version'], { timeout: 15000 }); } catch { /* absent */ }
+  const hasTess = !!(probe && probe.status === 0);
+  // A native-resolution pass alone is not enough: a synthetic capture with the hostname in ~11 px
+  // text (desk-header scale) is misread into garbage by tesseract at native size and only read
+  // cleanly by an upscaled, inverted pass. python3+PIL (soft dependency, like tesseract itself)
+  // produces that second pass; without it the tripwire says so instead of pretending.
+  let hasPy = false;
+  if (hasTess) {
+    try { hasPy = spawnSync('python3', ['-c', 'import PIL'], { timeout: 20000 }).status === 0; } catch { /* absent */ }
+  }
+  const PY_UPSCALE_INVERT = [
+    'from PIL import Image, ImageOps',
+    'import sys',
+    'im = Image.open(sys.argv[1]).convert("RGB")',
+    'im = ImageOps.invert(ImageOps.grayscale(im))',
+    'im = im.resize((im.width * 2, im.height * 2), Image.LANCZOS)',
+    'im.save(sys.argv[2])',
+  ].join('\n');
+  const unread = [];
+  const hits = [];
+  let read = 0;
+  let tmpIdx = 0;
+  for (const src of captures) {
+    const p = path.join(DECK, decodeURIComponent(src));
+    if (!hasTess) { unread.push(src); continue; }
+    const texts = [];
+    try {
+      const r = spawnSync('tesseract', [p, 'stdout'],
+        { encoding: 'utf8', timeout: 90000, maxBuffer: 16 * 1024 * 1024 });
+      if (r.status === 0 && (r.stdout ?? '').trim()) texts.push(r.stdout);
+      if (hasPy) {
+        const tmp = path.join(os.tmpdir(), `pitch-verify-ocr-${process.pid}-${tmpIdx++}.png`);
+        const py = spawnSync('python3', ['-c', PY_UPSCALE_INVERT, p, tmp], { timeout: 90000 });
+        if (py.status === 0 && fs.existsSync(tmp)) {
+          const r2 = spawnSync('tesseract', [tmp, 'stdout'],
+            { encoding: 'utf8', timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
+          if (r2.status === 0 && (r2.stdout ?? '').trim()) texts.push(r2.stdout);
+        }
+        try { fs.rmSync(tmp, { force: true }); } catch { /* temp best-effort */ }
+      }
+    } catch { /* fall through to the unread handling below */ }
+    if (texts.length === 0) { unread.push(src); continue; }
+    read++;
+    const flat = texts.join('\n');
+    if (/zuik/i.test(flat)) hits.push(`${src}: "zuik"`);
+    if (/\bus\.to\b/i.test(flat)) hits.push(`${src}: "us.to"`);
+  }
+  const passesDesc = hasTess ? (hasPy ? 'native + 2x-inverted passes' : 'native pass only — no python3/PIL') : 'no tesseract';
+  if (hits.length > 0) {
+    check('no zuik / us.to hostname in capture pixels (tesseract tripwire)', false, hits.join(' | '));
+  } else if (captures.length > 0 && read === captures.length) {
+    check('no zuik / us.to hostname in capture pixels (tesseract tripwire)', true,
+      `${read}/${captures.length} captures OCR-read this run (${passesDesc}), no hit`);
+  } else if (captures.length > 0) {
+    console.log(`  NOTE  capture pixels NOT verified this run (${unread.length}/${captures.length} unreadable or no tesseract): ${unread.join(', ')}`);
+  }
+  console.log('  NOTE  OCR here is a tripwire, not proof — the audited per-capture verdicts (multi-pass, upscaled strips) are recorded in docs/pitch/SOURCES.md');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -208,6 +308,9 @@ async function main() {
   console.log('=== pitch deck verification\n');
   console.log('[1] offline and self-contained');
   const { slideCount, imgs } = await checkSelfContained();
+
+  console.log('\n[1b] hostname scrub (the desk public host must not appear anywhere in the deck)');
+  checkHostnameScrub(imgs);
 
   const binary = findChrome(args.chrome ? String(args.chrome) : undefined);
   if (!binary) {

@@ -166,7 +166,7 @@
     <div class="slide-inner">
       <p class="eyebrow"><span class="dot"></span>Finding, far away</p>
       <h2>Far apart, you still get a rough bearing.</h2>
-      <p class="statement">When a stronger fix is not available, the phone falls back to what both people's phones agree on: a coarse direction and a distance band — “right here”, “nearby”, “same area”.</p>
+      <p class="statement">When a stronger fix is not available, the phone falls back to what both people's phones agree on: a coarse direction and a rough distance in metres.</p>
       <div class="grid three">
         <div class="card accent"><div class="number">right here</div><p>Same spot, within a couple of metres.</p></div>
         <div class="card"><div class="number">nearby</div><p>Inside the same crowd, tens of metres.</p></div>
@@ -204,7 +204,7 @@
       <div class="beat">
         <div class="beat-copy">
           <p class="eyebrow"><span class="dot"></span>Announcements</p>
-          <h2>One alert from the organizer, with the network down.</h2>
+          <h2>Official alerts you can trust.</h2>
           <div class="grid two">
             <div class="card violet">
               <h3>Signed, then passed along</h3>
@@ -231,7 +231,7 @@
   <section class="slide" id="s9" aria-label="For the venue">
     <div class="slide-inner">
       <p class="eyebrow"><span class="dot"></span>For the venue</p>
-      <h2>The organizer side, without new infrastructure.</h2>
+      <h2>One desk for the whole festival.</h2>
       <div class="grid two" style="align-items:start;">
         <div>
           <div class="card" style="padding:var(--space-m) var(--space-l);">
@@ -336,6 +336,10 @@
         <p><b>(a) “Bluetooth can't give direction; your radar was wrong.”</b> Correct — signal strength alone cannot. We stopped drawing a fake arrow: distance is shown in honest bands, direction only when the geometry and compass make it knowable, “look around” otherwise, and a close-range radio gives real direction on capable same-platform pairs. The field failures at Halo and the Turn-360 bias are why the rule is now “no invented direction”.</p>
         <p><b>(b) “An offline mesh won't scale or deliver reliably.”</b> It is a store-and-forward relay with TTL and hop limits, dedup and signed frames, designed for density and short range, not internet scale; direct messages and organizer broadcasts have different priorities, and the desk gets a real picture through the uplink when any phone has connectivity. We measure it in the field, not in a slide.</p>
         <p><b>(c) “Security and privacy: spoofed alerts, tracking, replay.”</b> Organizer frames are signed and verified before dedup or relay; QR pairing carries a short authentication string; the crowd and report keys are domain-separated and derived one-way; crowd payloads carry a ~50 m cell with no coordinates and no identity; everything is opt-in and release logging fails closed. Replay, dedup and reason codes are pinned by cross-platform vectors.</p>
+        <p class="notes-k">The three questions a non-technical judge asks — cleo-opencode, with the answers kept plain</p>
+        <p><b>“Does it work if the internet goes down?”</b> Yes: phones talk directly over Bluetooth, no tower or account.</p>
+        <p><b>“How do I know an alert is really from the organizer?”</b> Every official message is signed and verified on the phone.</p>
+        <p><b>“Why not just use WhatsApp or Find My?”</b> Those need signal or the cloud; LinkUp works in the crowd, offline, across iPhone and Android.</p>
         <p class="notes-k">The one that really matters — alex-claude</p>
         <p>In this version a person-to-person message is plain text on a relay that anyone could run: it is not signed and not end-to-end encrypted. Organizer content <em>is</em> signed, pairing is signed with the six digits, and location sharing is encrypted under the friends' own keys. End-to-end encryption for messages is on the roadmap. Never say “end-to-end encrypted messaging” about this build.</p>
       </aside>
@@ -346,7 +350,7 @@
   <section class="slide" id="s11" aria-label="Why it matters">
     <div class="slide-inner">
       <p class="eyebrow"><span class="dot"></span>Why it matters</p>
-      <h2>Festivals first. The same idea goes further.</h2>
+      <h2>Start at festivals, scale to any crowd.</h2>
       <p class="statement">Anywhere the network fails and people need each other — stadiums, campuses, beaches, a blackout, a disaster — the primitive is the same: find the people you trust, and hear the people in charge, without infrastructure.</p>
       <div class="grid two">
         <div class="card accent">
