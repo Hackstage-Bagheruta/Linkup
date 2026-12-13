@@ -281,6 +281,117 @@ class LinkUpGattClient(
     private val frameSeqCounter = AtomicInteger(0)
 
     private var rankedPassScheduled: Boolean = false
+
+    // BUGHUNT-2 (BH2-04): scan start bookkeeping. `lastScanStartMs` is an elapsed-realtime stamp so a
+    // wall-clock jump cannot fake a restart interval; `scanFailureStreak` drives the recovery backoff.
+    private var lastScanStartMs: Long? = null
+    private var scanRecoveryScheduled: Boolean = false
+    // BH2-04 (re-review 8490): the streak and the "this scan proved it works" flag live in one tested object,
+    // because the bug was a one-line wiring mistake here that no harness could see. A successful startScan()
+    // call is NOT evidence — the failure arrives asynchronously — so only a result (or a scan that ran long
+    // enough) resets the streak.
+    private val scanFailures = ScanFailureStreak()
+
+    // BUGHUNT-2 (BH2-04 review): generation + desired-state guard, so a late `onScanFailed` from a scan we
+    // already stopped cannot resurrect the scan after an explicit stop or service shutdown.
+    private val scanDesired = ScanDesiredStateGuard()
+    private var scanRecoveryGeneration: Long = 0L
+
+    private val scanRecoveryRunnable = Runnable {
+        scanRecoveryScheduled = false
+        // One predicate, shared with the unit test: desired state + generation + not already scanning +
+        // permissions. A callback alone can never make this true.
+        if (!scanDesired.mayRunRecovery(
+                scheduledGeneration = scanRecoveryGeneration,
+                isScanning = isScanning,
+                hasPermissions = BlePermissions.hasScan(context) && BlePermissions.hasConnect(context),
+            )
+        ) {
+            onLog(
+                "BLE scan recovery skipped (desired=${scanDesired.isDesiredRunning()} " +
+                    "generation=$scanRecoveryGeneration/${scanDesired.currentGeneration()} scanning=$isScanning)"
+            )
+            return@Runnable
+        }
+        // A failed attempt re-enters onScanFailed, which re-arms the (longer) backoff. Deliberately the
+        // recovery entry point: a recovery start is not an explicit start, so it must not reset the streak.
+        onLog("BLE scan recovery attempt (streak=${scanFailures.current})")
+        startScanningInternal(isRecovery = true)
+    }
+
+    /**
+     * BH2-04: after `onScanFailed` nothing ever restarted the scan (silent dead relay).
+     *
+     * Re-review 8490: the streak is derived from what the failed scan proved
+     * ([ScanRestartPolicy.nextFailureStreak]) instead of being incremented blindly, because a start that
+     * "succeeds" and then fails asynchronously must still count towards the cap.
+     */
+    private fun scheduleScanRecovery(errorCode: Int, ranForMs: Long? = null) {
+        if (scanRecoveryScheduled) return
+        val streak = scanFailures.noteFailure(ranForMs)
+        if (!scanFailures.shouldKeepRetrying()) {
+            onLog(
+                "BLE scan recovery giving up after $streak consecutive failures " +
+                    "(errorCode=$errorCode); the next explicit start re-arms it"
+            )
+            return
+        }
+        scanRecoveryScheduled = true
+        // Capture the generation this recovery belongs to: any later start/stop makes it stale.
+        scanRecoveryGeneration = scanDesired.currentGeneration()
+        val delayMs = ScanRestartPolicy.failureBackoffMs(streak)
+        onLog("BLE scan recovery in ${delayMs}ms (errorCode=$errorCode, streak=$streak)")
+        handler.postDelayed(scanRecoveryRunnable, delayMs)
+    }
+    /**
+     * ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): the radio came back.
+     *
+     * A radio that is off is a state, not a failure, so this is driven by `ACTION_STATE_CHANGED` rather than by
+     * inventing a scan failure. Bounded by the ruling: never on missing permissions, and never past the
+     * [ScanRestartPolicy.MAX_RECOVERY_ATTEMPTS] cap, so a flapping adapter cannot spin.
+     *
+     * @return true when a recovery attempt was armed.
+     */
+    fun onAdapterTurnedOn(): Boolean {
+        val hasPermissions = BlePermissions.hasScan(context) && BlePermissions.hasConnect(context)
+        if (!scanDesired.mayRunAdapterRecovery(isScanning, hasPermissions, scanFailures.current)) {
+            onLog(
+                "BLE adapter-on recovery skipped (desired=${scanDesired.isDesiredRunning()} " +
+                    "permissions=$hasPermissions scanning=$isScanning streak=${scanFailures.current})"
+            )
+            return false
+        }
+        return armImmediateRecovery("adapter_on")
+    }
+
+    /**
+     * ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): the radio went away.
+     *
+     * Arms exactly one attempt (the runnable will find the adapter off and do nothing, which is why this costs
+     * nothing) so the client is in a coherent "waiting for the radio" state instead of believing a scan is
+     * running that Android has already killed. Not counted against the streak: this is not a failure.
+     *
+     * @return true when a recovery attempt was armed.
+     */
+    fun onAdapterTurnedOff(): Boolean {
+        if (!scanDesired.isDesiredRunning()) return false
+        isScanning = false
+        return armImmediateRecovery("adapter_off")
+    }
+
+    /**
+     * Arms the existing recovery runnable with no delay, so an external trigger gets the same generation and
+     * desired-state checks a delayed attempt gets (a stop that lands in between still cancels it).
+     */
+    private fun armImmediateRecovery(source: String): Boolean {
+        if (scanRecoveryScheduled) return false // one armed attempt at a time: a flapping adapter cannot spin
+        scanRecoveryScheduled = true
+        scanRecoveryGeneration = scanDesired.currentGeneration()
+        onLog("BLE scan recovery armed immediately ($source)")
+        handler.post(scanRecoveryRunnable)
+        return true
+    }
+
     private val rankedPassRunnable = Runnable {
         rankedPassScheduled = false
         runRankedPass()
@@ -310,7 +421,12 @@ class LinkUpGattClient(
 
         override fun onScanFailed(errorCode: Int) {
             isScanning = false
+            val ranForMs = lastScanStartMs?.let { SystemClock.elapsedRealtime() - it }
             onLog("BLE scan FAILED errorCode=$errorCode")
+            // BUGHUNT-2 (BH2-04): without this the transport stayed silently dead for the rest of the
+            // service lifetime (UI still showed "connected") after any scan failure, including the
+            // SCAN_FAILED_SCANNING_TOO_FREQUENTLY that our own restart storm provoked.
+            scheduleScanRecovery(errorCode, ranForMs = ranForMs)
         }
     }
 
@@ -351,8 +467,22 @@ class LinkUpGattClient(
     @Volatile
     private var isAmbientScanning: Boolean = false
 
+    /**
+     * Explicit start (user Start, service start, adapter returned). Deliberately resets the failure streak: a
+     * deliberate start is a fresh chance, which is the honest escape hatch once the recovery cap is reached.
+     * The internal recovery path does not get that reset — see [startScanningInternal].
+     */
     @SuppressLint("MissingPermission")
-    fun startScanning(): Boolean {
+    fun startScanning(): Boolean = startScanningInternal(isRecovery = false)
+
+    @SuppressLint("MissingPermission")
+    private fun startScanningInternal(isRecovery: Boolean): Boolean {
+        // BH2-04: an explicit start is a new desired generation; every recovery runnable armed before this
+        // point is stale and must not act (it belongs to a scan the caller has already replaced).
+        scanDesired.noteStartRequested()
+        // BH2-04 (re-review 8490): only an explicit start clears the streak; a recovery start must keep it,
+        // otherwise a radio that fails asynchronously retries at the base delay forever (ScanFailureStreak).
+        scanFailures.noteStartRequested(isRecovery = isRecovery)
         val adapter = bluetoothManager.adapter ?: run {
             onLog("BLE scan failed: no BluetoothAdapter")
             return false
@@ -366,7 +496,7 @@ class LinkUpGattClient(
             return false
         }
 
-        stopScanning()
+        stopScanningInternal()
 
         val leScanner = adapter.bluetoothLeScanner ?: run {
             onLog("BLE scanner unavailable")
@@ -389,8 +519,22 @@ class LinkUpGattClient(
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
 
-        leScanner.startScan(listOf(filter, overflowFilter), settings, scanCallback)
+        // BUGHUNT-2 (BH2-02): BLUETOOTH_SCAN can be revoked or the adapter switched off between the
+        // checks above and this call; the throw would land on the BLE handler thread with no catch.
+        val startFailure = BleOpGuard.guard {
+            leScanner.startScan(listOf(filter, overflowFilter), settings, scanCallback)
+        }
+        if (startFailure != null) {
+            isScanning = false
+            onLog("BLE scanning start failed ($startFailure)")
+            if (startFailure == BleOpGuard.REASON_ADAPTER_OFF) {
+                // The adapter came back later: give the service a chance to recreate the scan.
+                scheduleScanRecovery(SCAN_ERROR_START_FAILED, ranForMs = null)
+            }
+            return false
+        }
         isScanning = true
+        lastScanStartMs = SystemClock.elapsedRealtime()
         logV1?.scanStart()
         onLog("BLE scanning started (ScanFilter SERVICE_LINKUP + iOS overflow)")
 
@@ -411,7 +555,24 @@ class LinkUpGattClient(
 
     @SuppressLint("MissingPermission")
     fun stopScanning() {
+        // BH2-04: an explicit stop bumps the desired generation, so a late `onScanFailed` (or a recovery
+        // runnable already queued) can no longer tell us to scan again.
+        scanDesired.noteStopRequested()
+        stopScanningInternal()
+    }
+
+    /**
+     * BH2-04: the actual teardown, shared by [startScanning] (which re-arms a fresh scan right after) and
+     * [stopScanning]. Deliberately does NOT touch [scanDesired]: `startScanning` calls it *after* bumping the
+     * start generation, and the desired state there is "running", not "stopped".
+     */
+    @SuppressLint("MissingPermission")
+    private fun stopScanningInternal() {
         isScanning = false
+        // BH2-04: a queued recovery must never outlive an explicit stop (user tapped Stop, or the
+        // service is being destroyed).
+        scanRecoveryScheduled = false
+        handler.removeCallbacks(scanRecoveryRunnable)
         val wasAmbient = isAmbientScanning
         isAmbientScanning = false
         try {
@@ -508,11 +669,24 @@ class LinkUpGattClient(
         activeSessions.values.any { it.peerUserId == peerUserId } ||
             peerRegistry.snapshots().any { it.userId == peerUserId }
 
-    /** Stop + restart the filtered scan so the peer's advert is reported again right away. */
+    /**
+     * Stop + restart the filtered scan so the peer's advert is reported again right away.
+     *
+     * BUGHUNT-2 (BH2-04): this path runs once per accepted `FRIEND_REQ`, and any stranger can send
+     * `FRIEND_REQ`. A stop+start pair per frame is a restart storm (radio churn, battery, and the OS
+     * scan-frequency quota that then kills the scan we were trying to refresh), so restarts are
+     * coalesced with [ScanRestartPolicy]: at most one per [ScanRestartPolicy.MIN_RESTART_INTERVAL_MS].
+     * A suppressed restart only delays the ACK by that interval — the advert stream is continuous.
+     */
     @SuppressLint("MissingPermission")
     private fun restartScanForUrgentDelivery() {
         if (!isScanning) return
         if (!BlePermissions.hasScan(context)) return
+        val nowMs = SystemClock.elapsedRealtime()
+        if (!ScanRestartPolicy.mayRestartNow(nowMs, lastScanStartMs)) {
+            onLog("Urgent scan restart coalesced (min interval ${ScanRestartPolicy.MIN_RESTART_INTERVAL_MS}ms)")
+            return
+        }
         startScanning()
     }
 
@@ -631,6 +805,9 @@ class LinkUpGattClient(
     }
 
     private fun handleScanResult(result: ScanResult) {
+        // BH2-04 (re-review 8490): a result is the only unambiguous proof that this scan works, so it is what
+        // resets the consecutive-failure streak — not the start call that preceded it.
+        scanFailures.noteResult()
         val device = result.device ?: return
         val addr = device.address ?: return
         val rssi = result.rssi
@@ -922,7 +1099,18 @@ class LinkUpGattClient(
         fun connect() {
             handler.postDelayed(sessionTimeoutRunnable, 15_000L)
             // §3.3: Android MUST pass BluetoothDevice.TRANSPORT_LE (prevents GATT 133 vs iOS).
-            gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            // BUGHUNT-2 (BH2-02): connectGatt throws SecurityException when BLUETOOTH_CONNECT was
+            // revoked after startOutboundSession() checked it, and IllegalStateException when the
+            // adapter went off in between. Both used to escape into the BLE handler thread.
+            val failure = BleOpGuard.guard {
+                gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            }
+            if (failure != null) {
+                onLog("TX connectGatt failed ($failure) on ${device.address}")
+                recordConnectFailure()
+                closeNow(failure)
+                return
+            }
             if (gatt == null) {
                 recordConnectFailure()
                 closeNow("connect_null")
@@ -932,7 +1120,14 @@ class LinkUpGattClient(
         @SuppressLint("MissingPermission")
         private fun requestMtu(g: BluetoothGatt) {
             handler.postDelayed(mtuFallbackRunnable, 2_500L)
-            val ok = g.requestMtu(BleSpec.REQUESTED_MTU)
+            var ok = false
+            val failure = BleOpGuard.guard { ok = g.requestMtu(BleSpec.REQUESTED_MTU) }
+            if (failure != null) {
+                onLog("TX requestMtu failed ($failure) on ${device.address}")
+                recordConnectFailure()
+                closeNow(failure)
+                return
+            }
             if (!ok) {
                 mtuDone = true
                 handler.removeCallbacks(mtuFallbackRunnable)
@@ -943,7 +1138,14 @@ class LinkUpGattClient(
 
         @SuppressLint("MissingPermission")
         private fun discoverServices() {
-            val ok = gatt?.discoverServices() ?: false
+            var ok = false
+            val failure = BleOpGuard.guard { ok = gatt?.discoverServices() ?: false }
+            if (failure != null) {
+                onLog("TX discoverServices failed ($failure) on ${device.address}")
+                recordConnectFailure()
+                closeNow(failure)
+                return
+            }
             if (!ok) {
                 recordConnectFailure()
                 closeNow("discover_start_failed")
@@ -953,7 +1155,14 @@ class LinkUpGattClient(
         @SuppressLint("MissingPermission")
         private fun readIdentity() {
             val ch = identityChar ?: return closeNow("no_identity_char")
-            val ok = gatt?.readCharacteristic(ch) ?: false
+            var ok = false
+            val failure = BleOpGuard.guard { ok = gatt?.readCharacteristic(ch) ?: false }
+            if (failure != null) {
+                onLog("TX readCharacteristic failed ($failure) on ${device.address}")
+                recordConnectFailure()
+                closeNow(failure)
+                return
+            }
             if (!ok) {
                 closeNow("identity_read_start_failed")
             }
@@ -1043,13 +1252,25 @@ class LinkUpGattClient(
             val g = gatt ?: return closeNow("no_gatt")
             val ch = inboxChar ?: return closeNow("no_inbox_char")
             val payload = currentChunks[currentChunkIdx]
-            val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                g.writeCharacteristic(ch, payload, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) ==
-                    android.bluetooth.BluetoothStatusCodes.SUCCESS
-            } else {
-                ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                ch.value = payload
-                g.writeCharacteristic(ch)
+            // BUGHUNT-2 (BH2-02): the write is the hottest BLE call in the app and the one most likely
+            // to land after BLUETOOTH_CONNECT was revoked (the user is in Settings, the phone is in a
+            // pocket overnight and the permission is auto-revoked). Uncaught, it killed the process.
+            var started = false
+            val failure = BleOpGuard.guard {
+                started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    g.writeCharacteristic(ch, payload, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) ==
+                        android.bluetooth.BluetoothStatusCodes.SUCCESS
+                } else {
+                    ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                    ch.value = payload
+                    g.writeCharacteristic(ch)
+                }
+            }
+            if (failure != null) {
+                onLog("TX writeCharacteristic failed ($failure) at chunk $currentChunkIdx")
+                recordConnectFailure()
+                closeNow(failure)
+                return
             }
             if (!started) {
                 onLog("TX writeCharacteristic returned false at chunk $currentChunkIdx")
@@ -1130,6 +1351,9 @@ class LinkUpGattClient(
     }
 
     companion object {
+        /** BH2-04: synthetic error code for a scan start that threw instead of calling onScanFailed. */
+        private const val SCAN_ERROR_START_FAILED = -1
+
         internal fun classifyDisconnectOutcome(reason: String, hasPartialFrame: Boolean): String = when {
             reason == "timeout" -> "timeout"
             reason == "drain_complete" || reason == "disconnected" || reason == "client_stopped" || reason == "self_seen" ->

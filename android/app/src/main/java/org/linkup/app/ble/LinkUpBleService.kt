@@ -8,9 +8,12 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.app.ForegroundServiceStartNotAllowedException
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
@@ -22,6 +25,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
@@ -83,6 +87,7 @@ import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStore
 import org.linkup.app.protocol.ReportSyncService
+import org.linkup.app.protocol.SeenPersistDeadline
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.hexToBytes
 import org.linkup.app.signal.CrowdLevelConstants
@@ -163,9 +168,49 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
     private val binder = LocalBinder()
     private val mainHandler = Handler(Looper.getMainLooper())
+    /**
+     * ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): the radio's own state broadcast. A radio that is off is a
+     * state, not a failure, so turning Bluetooth back on is what restarts the scan — not a poll, and not an
+     * invented scan failure. The decision of what a broadcast means lives in [BleAdapterEvents] (unit-tested);
+     * this only registers and dispatches.
+     */
+    private val adapterStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(receiverContext: Context?, intent: Intent?) {
+            val action = intent?.action
+            val state = intent?.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                ?: BluetoothAdapter.ERROR
+            if (BleAdapterEvents.isAdapterOff(action, state)) {
+                gattClient?.onAdapterTurnedOff()
+            } else if (BleAdapterEvents.isAdapterOn(action, state)) {
+                gattClient?.onAdapterTurnedOn()
+            }
+        }
+    }
+    private var adapterStateReceiverRegistered = false
+
+    /**
+     * BUGHUNT-2 (BH2-07): dedicated thread for the deferred seen-set write. It is deliberately not
+     * [mainHandler] (file I/O) and not the BLE handler thread (the engine monitor is shared with it, and a
+     * write queued behind it would still stall delivery).
+     */
+    private val seenPersistThread = HandlerThread("LinkUpSeenPersist").apply { start() }
+    private val seenPersistHandler = Handler(seenPersistThread.looper)
+
+    /** Idempotent: called from onCreate, and safe if the service is re-created after a process restart. */
+    private fun registerAdapterStateReceiver() {
+        if (adapterStateReceiverRegistered) return
+        try {
+            registerReceiver(adapterStateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+            adapterStateReceiverRegistered = true
+        } catch (e: Exception) {
+            appendLog("Bluetooth state receiver not registered: ${e.message}")
+        }
+    }
     private val workerExecutor = Executors.newSingleThreadExecutor()
     private val listeners = CopyOnWriteArrayList<LinkUpUiListener>()
     private val alertNotificationId = AtomicInteger(2000)
+    /** BUGHUNT-2 (BH2-05): one pending render at a time, however many threads call [notifyUi]. */
+    private val uiNotify = UiNotifyCoalescer()
 
     lateinit var identityStore: LocalIdentityStore
         private set
@@ -300,8 +345,15 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
     /** RADAR-3 §4 rule 5: per-friend last LOC transmission (and last coordinate frame). */
     private val locLastTxAtSec = HashMap<Bytes8, Long>()
-    // RADAR-6 §Find: local receive time of each friend's last FLAG_REQ (2 s answer floor).
-    private val lastReqAtByPeer = HashMap<Bytes8, Long>()
+    /**
+     * RADAR-6 §Find: local receive time of each friend's last FLAG_REQ (2 s answer floor).
+     *
+     * BUGHUNT-2 (BH2-01): written from the BLE worker thread (`handleIncomingLoc`) and pruned on the
+     * main thread by the 1 s tick. As a plain `HashMap` that interleaving was a
+     * `ConcurrentModificationException` **on the main thread** — a process kill while a friend's LOC
+     * happened to arrive during a tick.
+     */
+    private val lastReqAt = PeerRequestTimestamps()
     private val locLastCoordsTxAtSec = HashMap<Bytes8, Long>()
     private val netLastPutAtSec = java.util.concurrent.ConcurrentHashMap<Bytes8, Long>()
     private val netLastCoordsPutAtSec = java.util.concurrent.ConcurrentHashMap<Bytes8, Long>()
@@ -375,7 +427,13 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     private val messagesLock = Any()
     private var pendingPairingNotice: Pair<String, Boolean>? = null
     private var conversationStore: ConversationHistoryStore = ConversationHistoryStore(null)
-    private val deliveredBroadcasts = ArrayList<DeliveredBroadcastItem>()
+    /**
+     * BUGHUNT-2 (BH2-06): bounded (was an unbounded `ArrayList`). Every verified ALERT — including
+     * relayed ones from strangers — appends the full body text and nothing was ever dropped.
+     */
+    private val deliveredBroadcasts = BoundedAppendList<DeliveredBroadcastItem>(MAX_DELIVERED_BROADCASTS) { evicted ->
+        readBroadcastIds.remove(evicted.msgId)
+    }
     private var latestHeatmap: Pair<org.linkup.app.protocol.HeatmapSnapshot, Long>? = null
 
     private fun scheduleHeatmapSync() {
@@ -452,6 +510,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
+        // ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): registered as early as possible, because a radio that is
+        // already off when the service starts is exactly the case this trigger exists for.
+        registerAdapterStateReceiver()
 
         identityStore = LocalIdentityStore(this)
         reportKeyStore = AnonymousReportKeyStore(this)
@@ -527,6 +588,15 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             ownUserId = ownUserId,
             orgKeyStore = orgKeyStore,
             seenPersistence = seenStore,
+            // BUGHUNT-2 (BH2-07): a full seen-set rewrite per received frame, produced under the engine
+            // monitor the BLE client also needs, is the one piece of disk I/O that can stall delivery.
+            // Coalescing keeps it at most one rewrite per window; stop/destroy flushes the remainder.
+            seenPersistMinIntervalSec = SEEN_PERSIST_MIN_INTERVAL_SEC,
+            // BH2-07: the deferred write fires on the deadline itself, so a process kill that skips
+            // onDestroy still costs at most one coalescing window.
+            seenPersistDeadline = SeenPersistDeadline { delayMs, action ->
+                seenPersistHandler.postDelayed(action, delayMs)
+            },
             policy = relayPolicy,
             listener = object : RelayEventListener {
                 override fun onMessageDelivered(frame: LinkUpFrame) {
@@ -711,6 +781,12 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     }
 
     override fun onDestroy() {
+        // BH2-07: hand over the dedup state that the coalescing window may still be holding.
+        if (::relayEngine.isInitialized) relayEngine.flushSeenPersistence()
+        // BH2-07: the flush above is synchronous, so nothing is left to write; drop the armed deadline and
+        // stop the thread it would have run on.
+        seenPersistHandler.removeCallbacksAndMessages(null)
+        seenPersistThread.quitSafely()
         mainHandler.removeCallbacks(autoStartPollRunnable)
         mainHandler.removeCallbacks(expirySweepRunnable)
         mainHandler.removeCallbacks(pairingTickRunnable)
@@ -719,6 +795,15 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         stopLocationUpdatesIfRegistered()
         stopBleTransport()
         gattClient?.shutdown()
+        // ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): no receiver may outlive the service.
+        if (adapterStateReceiverRegistered) {
+            try {
+                unregisterReceiver(adapterStateReceiver)
+            } catch (_: IllegalArgumentException) {
+            } finally {
+                adapterStateReceiverRegistered = false
+            }
+        }
         workerExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -807,7 +892,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         findWarmerColder = Radar6FindController.WarmerColder.NONE
         setFindGpsMode(false)
         radar6History.clearAll()
-        lastReqAtByPeer.clear()
+        lastReqAt.clear()
         synchronized(rssiEstLock) {
             rssiEstLog.clear()
             rssiEstWalkCache.clear()
@@ -819,6 +904,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             sharedLocation.setSharingEnabled(false)
         }
         syncForegroundScanAccounting()
+        // BH2-07: a user stop is a natural durability boundary for the dedup set.
+        if (::relayEngine.isInitialized) relayEngine.flushSeenPersistence()
         appendLog("BLE transport stopped")
         notifyUi()
     }
@@ -1011,7 +1098,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 if (pt.isRequest) {
                     // RADAR-6 §Find: remember when this friend last asked so the answer uses the
                     // 2 s floor (senderDecision lastReqAt); this is NOT a coordinate TX.
-                    lastReqAtByPeer[frame.srcId] = nowSec
+                    lastReqAt.note(frame.srcId, nowSec)
                 }
                 if (!pt.isNoFix && !pt.isStopRevoke && pt.accuracyDm > 0) {
                     radar6History.add(
@@ -1585,7 +1672,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         val nowMs = System.currentTimeMillis()
         locSharing.pruneExpired(nowSec)
         // RADAR-6 §Find: stale REQ timestamps no longer affect the 2 s answer floor.
-        lastReqAtByPeer.entries.removeAll { nowSec - it.value > Radar6.FIND_REQ_MAX_AGE_SEC }
+        lastReqAt.pruneOlderThan(nowSec, Radar6.FIND_REQ_MAX_AGE_SEC)
         var sentAny = false
         for (snap in snapshots) {
             val xpk = peerRegistry.friendKeysFor(snap.userId)?.x25519Pub ?: continue
@@ -1600,7 +1687,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 lastTxAt = locLastTxAtSec[snap.userId],
                 reqUntil = locSharing.entry(snap.userId)?.reqUntil,
                 ownFix = ownFix?.fix,
-                lastReqAt = lastReqAtByPeer[snap.userId],
+                lastReqAt = lastReqAt.at(snap.userId),
             )
             if (!decision.send) continue
             val frame = locSharing.makeFrame(
@@ -2412,7 +2499,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
     /** Verified organizer announcements (`BcastKind.ALERT`), newest first (LOW-5). */
     fun getAnnouncementsSnapshot(): List<DeliveredBroadcastItem> = synchronized(messagesLock) {
-        deliveredBroadcasts.filter { it.kind == BcastKind.ALERT }.asReversed()
+        deliveredBroadcasts.toList().filter { it.kind == BcastKind.ALERT }.asReversed()
     }
 
     fun unreadAnnouncementsCount(): Int = synchronized(messagesLock) {
@@ -2678,9 +2765,22 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         notifyUi()
     }
 
+    /**
+     * BUGHUNT-2 (BH2-05): collapsed to at most one queued render.
+     *
+     * This used to call every listener inline, on whatever thread produced the change — the GATT
+     * worker on every received frame, the BLE handler on every advert, and `appendLog()` on every log
+     * line. `MainActivity.onStateChanged()` then does `runOnUiThread { renderState() }`, so a busy
+     * relay turned remote traffic into an unbounded stream of full re-renders on the main thread.
+     */
     internal fun notifyUi() {
-        for (l in listeners) {
-            l.onStateChanged()
+        if (listeners.isEmpty()) return
+        if (!uiNotify.tryBegin()) return
+        mainHandler.post {
+            uiNotify.end()
+            for (l in listeners) {
+                l.onStateChanged()
+            }
         }
     }
 
@@ -2692,6 +2792,10 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         private const val CROWD_REFRESH_MS = 2_000L
         private const val RELAY_STATS_INTERVAL_MS = 60_000L
         private const val WIDGET_RELOAD_MIN_MS = 60_000L
+        /** BH2-06: cap on the RAM-only verified-announcement history (was unbounded). */
+        private const val MAX_DELIVERED_BROADCASTS = 128
+        /** BH2-07: at most one dedup rewrite per this window while frames are arriving. */
+        private const val SEEN_PERSIST_MIN_INTERVAL_SEC = 2L
         private const val NEARBY_SCOPE = "nearby"
         private const val PREFS_NAME = "linkup_notification_prefs"
         private const val RELAY_POLICY_PREFS_NAME = "linkup_relay_policy"

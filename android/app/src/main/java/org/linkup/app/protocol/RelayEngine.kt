@@ -84,6 +84,19 @@ interface RelayEventListener {
     fun onFrameQueued(frame: LinkUpFrame, isOriginated: Boolean) {}
 }
 
+/**
+ * BUGHUNT-2 (BH2-07): a one-shot delayed-execution seam for the deferred seen-set write.
+ *
+ * The engine must not own a Handler (it is pure Kotlin and unit-tested on the JVM), and the deferral has to
+ * fire on the deadline itself rather than "on the next mutation" — otherwise a process kill skips both the
+ * window and `onDestroy`, and the last frames' dedup state is lost. `null` keeps the historical behaviour:
+ * the write stays deferred until some later mutation or an explicit [RelayEngine.flushSeenPersistence].
+ */
+fun interface SeenPersistDeadline {
+    /** Run [action] once, approximately [delayMs] from now, off the engine monitor. */
+    fun schedule(delayMs: Long, action: () -> Unit)
+}
+
 class RelayEngine(
     val ownUserId: Bytes8,
     val orgKeyStore: OrgKeyStore,
@@ -91,6 +104,23 @@ class RelayEngine(
     private val random: SecureRandom = SecureRandom(),
     private val listener: RelayEventListener? = null,
     private val seenPersistence: SeenSetPersistence? = null,
+    /**
+     * BUGHUNT-2 (BH2-07): minimum spacing between persisted dedup writes, in seconds.
+     *
+     * `0` keeps the historical behaviour (rewrite the whole seen set on every inserted msg_id), which
+     * is what the durability unit tests assert. The Android service passes a non-zero value because
+     * `FileSeenSetStore.save` rewrites up to 4096 lines through a temp file **while `onReceiveRaw`
+     * holds the engine monitor** — the monitor the BLE client also needs on its handler thread to ask
+     * `eligibleFramesFor`. Under crowd traffic that is hundreds of kilobytes of I/O per second in the
+     * one place the app cannot afford to stall.
+     */
+    private val seenPersistMinIntervalSec: Long = 0L,
+    /**
+     * BUGHUNT-2 (BH2-07): fires the deferred seen-set write at the deadline, so the worst-case staleness is
+     * one coalescing interval even when the process is killed without reaching `onDestroy`. `null` keeps
+     * the historical "deferred until the next mutation" behaviour, which the durability tests rely on.
+     */
+    private val seenPersistDeadline: SeenPersistDeadline? = null,
     policy: RelayPolicy = RelayPolicy.BASELINE,
     private val densityProvider: (() -> Int)? = null,
 ) {
@@ -117,6 +147,14 @@ class RelayEngine(
     private val dupReceptionsByMsgId = HashMap<Bytes8, Int>()
     // Origination time (unix sec) of own MSGs awaiting a RECEIPT (LOG-v1 `rtt_ms`), bounded
     private val ownMsgOriginatedAtSec = HashMap<Bytes8, Long>()
+    // BH2-07: deferred seen-set persistence state (guarded by the engine monitor like seenSet).
+    private var seenPersistDirty: Boolean = false
+    private var lastSeenPersistSec: Long = Long.MIN_VALUE
+    private var seenPersistDeadlinePending: Boolean = false
+    // BH2-07 (re-review 8490): snapshot age, assigned under the monitor when the snapshot is taken, and one
+    // ordered writer so a snapshot taken earlier can never land on disk after a newer one.
+    private var seenPersistGeneration: Long = 0L
+    private val seenPersistWrites = SeenPersistWriteGuard()
 
     init {
         require(ownUserId.isValidUserId()) { "Invalid ownUserId: $ownUserId" }
@@ -133,7 +171,7 @@ class RelayEngine(
         for (id in msgIds) {
             insertSeenLocked(id, expiresAtSec, persist = false)
         }
-        persistSeenLocked()
+        requestPersistSeenLocked()
     }
 
     /**
@@ -757,7 +795,7 @@ class RelayEngine(
         }
         seenSet[msgId] = expiresAtSec
         if (persist) {
-            persistSeenLocked()
+            requestPersistSeenLocked()
         }
     }
 
@@ -771,12 +809,125 @@ class RelayEngine(
             }
         }
         if (removed) {
-            persistSeenLocked()
+            requestPersistSeenLocked()
         }
     }
 
-    private fun persistSeenLocked() {
-        seenPersistence?.save(LinkedHashMap(seenSet))
+    /**
+     * Persists the seen set, honouring [seenPersistMinIntervalSec]: with a non-zero interval a burst of
+     * frames costs one file rewrite instead of one per frame. The first write after start is always
+     * immediate, and [flushSeenPersistence] forces the deferred one out.
+     */
+    private fun requestPersistSeenLocked() {
+        val store = seenPersistence ?: return
+        if (seenPersistMinIntervalSec <= 0L) {
+            persistSeenLocked(store)
+            return
+        }
+        val now = clockSec()
+        val last = lastSeenPersistSec
+        if (last == Long.MIN_VALUE || now - last >= seenPersistMinIntervalSec || now < last) {
+            persistSeenLocked(store, now)
+        } else {
+            seenPersistDirty = true
+            armSeenPersistDeadlineLocked(now)
+        }
+    }
+
+    /**
+     * BH2-07: arms the flush **on the deadline itself**, not on the next mutation.
+     *
+     * Rares' finding: "deferred" used to mean "whenever some later frame happens to arrive", so a quiet
+     * period plus a process kill lost the last window of dedup state, and a busy period could starve the
+     * write indefinitely. A single outstanding deadline is deliberately **not** re-armed by new mutations —
+     * re-arming on every frame would push the deadline out forever and reintroduce the unbounded case. The
+     * runnable always flushes the *latest* state, so one deadline is enough.
+     *
+     * DO NOT "fix" this by re-arming the deadline on each mutation. The guarantee we are buying is
+     * "the seen-state hits disk within ~2 s of the FIRST dirty write", not "within 2 s of the LAST one".
+     * Re-arming per mutation turns a steady stream of frames into a flush that is deferred forever — a
+     * starvation bug, and exactly the failure mode this whole change exists to prevent. (Ruled by the
+     * human lead on review of cf75005; the same wording is pinned by
+     * RelayEngineSeenPersistDeadlineTest.continuousTrafficKeepsExactlyOneOutstandingDeadline.)
+     */
+    private fun armSeenPersistDeadlineLocked(nowSec: Long) {
+        val deadline = seenPersistDeadline ?: return
+        if (seenPersistDeadlinePending) return
+        // requestPersistSeenLocked only reaches here when nowSec < last + interval, so this is positive.
+        val dueInSec = (lastSeenPersistSec + seenPersistMinIntervalSec) - nowSec
+        val delayMs = dueInSec.coerceAtLeast(1L) * 1000L
+        seenPersistDeadlinePending = true
+        deadline.schedule(delayMs) { onSeenPersistDeadline() }
+    }
+
+    /**
+     * BH2-07: deadline fired — snapshot under the monitor, write outside it, **ordered by snapshot age**.
+     *
+     * Re-review 8490: releasing the monitor before the write (which is the point of BH2-07) means the write can
+     * no longer be ordered by the monitor. The generation, taken with the snapshot, is what orders it: if a
+     * newer snapshot has already reached the store, this one is stale and is dropped rather than overwriting it.
+     */
+    private fun onSeenPersistDeadline() {
+        val store = seenPersistence ?: return
+        var snapshot: LinkedHashMap<Bytes8, Long>? = null
+        var generation = 0L
+        synchronized(this) {
+            seenPersistDeadlinePending = false
+            if (seenPersistDirty) {
+                snapshot = LinkedHashMap(seenSet)
+                generation = nextSeenPersistGenerationLocked()
+                lastSeenPersistSec = clockSec()
+                seenPersistDirty = false
+            }
+        }
+        val toWrite = snapshot ?: return
+        seenPersistWrites.write(generation) { store.save(toWrite) }
+    }
+
+    private fun nextSeenPersistGenerationLocked(): Long {
+        seenPersistGeneration += 1
+        return seenPersistGeneration
+    }
+
+    private fun persistSeenLocked(store: SeenSetPersistence, nowSec: Long = clockSec()) {
+        val snapshot = LinkedHashMap(seenSet)
+        val generation = nextSeenPersistGenerationLocked()
+        lastSeenPersistSec = nowSec
+        seenPersistDirty = false
+        // Same ordered writer as the deferred path: this one runs while the monitor is held (historical
+        // behaviour, left alone), so a deferred snapshot older than this one is rejected rather than winning.
+        seenPersistWrites.write(generation) { store.save(snapshot) }
+    }
+
+    /**
+     * BH2-07: forces a deferred seen-set write out. Call from the service's stop/destroy path so
+     * dedup state survives an app kill even when the last frames landed inside the coalescing window.
+     *
+     * The snapshot is taken under the engine monitor (two callers cannot both see `dirty`), but the file
+     * write happens **outside** it: `FileSeenSetStore.save` is up to 4096 lines through a temp file, and
+     * holding the monitor for that is exactly the stall BH2-07 is about.
+     *
+     * Re-review 8490: writing outside the monitor is exactly why the write order is no longer the monitor
+     * order, so the write goes through the shared [SeenPersistWriteGuard] and a snapshot older than one
+     * already on disk is skipped instead of overwriting it.
+     *
+     * @return true when a write happened (false when there was nothing dirty, or when this snapshot turned out
+     *         to be stale because a newer one had already been written).
+     */
+    fun flushSeenPersistence(): Boolean {
+        val store = seenPersistence ?: return false
+        var snapshot: LinkedHashMap<Bytes8, Long>? = null
+        var generation = 0L
+        synchronized(this) {
+            if (seenPersistDirty) {
+                snapshot = LinkedHashMap(seenSet)
+                generation = nextSeenPersistGenerationLocked()
+                lastSeenPersistSec = clockSec()
+                seenPersistDirty = false
+            }
+        }
+        val toWrite = snapshot ?: return false
+        return seenPersistWrites.write(generation) { store.save(toWrite) }
     }
 
     private fun pruneOutboundLocked(nowSec: Long) {
