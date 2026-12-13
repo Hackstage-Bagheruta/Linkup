@@ -17,7 +17,13 @@ struct RadarView: View {
                 VStack(spacing: 16) {
                     // COMPASS tab (human lead 2026-12-13): the dial sits where the radar circle used to be.
                     CompassDialView {
+                        // FIND-COMPASS-TAB-STARTFIND (bus 10124, task b38e79f6): opening the Compass tab's Find
+                        // surface re-enters the SAME consent + gate path the friend card's Find button uses. Revealing
+                        // the Find screen used to be the only thing this did, so a session whose NI start was refused
+                        // at open time (or died since) was never re-attempted from here — the Compass tab could sit
+                        // on an open Find with no ranging behind it, and the peer's token requests went unanswered.
                         findMinimized = false
+                        appState.ensureFindRanging()
                     }
                     limitedModeCard
                     // FIELD-AUDIT (feat/field-permission-audit): one compact, non-blocking row naming the
