@@ -303,14 +303,20 @@ reported by the device surface. The four historical failures closed as follows:
 | 19 | `server_time` in the device announcement envelope | envelope is `{server_time, announcements[…]}` |
 | 22 | the install-key binding on frame posts | device A's bearer posting a frame signed by device B is refused |
 
-One tolerance worth naming rather than asserting: `ba73a3d` accepts **both** enroll preimages — the
-ruled 56-byte timed form *and* the pre-ruling 55-byte `"linkup-device-enroll-v1" ‖ pubkey` form — on
-purpose, "so a client that sends an informational `ts` next to a 55-byte preimage is not locked out
-mid-rollout". The pinned doc (§5.0, `f33cfe4`) says a 55-byte preimage "is a different preimage, not a
-variant of this one". It is not a security hole (both still prove possession of the key), and this
-suite therefore proves the two are distinct messages and that the documented client works; the
-end-to-end assertion for the RULED form alone lives in `tools/e2e/platform_rehearsal.mjs`
-(`SEED-1`/`SEED-2`, which compare the server's own `enrollSignedBytes` against the pinned doc).
+**The two enroll shapes are a dated bridge, decided — not drift.** `ba73a3d` accepts both preimages:
+the RULED 56-byte timed form *and* the pre-ruling 55-byte `"linkup-device-enroll-v1" ‖ pubkey` form,
+"so a client that sends an informational `ts` next to a 55-byte preimage is not locked out
+mid-rollout". The ruling (lead, task `6ce0c5d6`) is to keep both **through the rollout** because both
+forms still prove possession of the install key — refusing a shipped client mid-event to tidy a
+preimage is the wrong trade — and to tighten to **RULED-form-only after the event**. That decision is
+supposed to carry an end date in §5.0 of the spec and in a `server/org/server.mjs` comment; as of doc
+`011b7f4` it reads as a bridge but is **not yet dated**, which is the open follow-up.
+
+This suite's stance, which must not soften: `D1` proves the two forms are *distinct messages* (domain
+separation — a signature over one never verifies the other), the enroll item proves the **documented**
+client works end to end, and `tools/e2e/platform_rehearsal.mjs` `SEED-1`/`SEED-2` compare the server's
+own `enrollTimedSignedBytes`/`enrollContractSignedBytes` bytes against the pinned doc. Nothing here
+asserts the legacy form as the contract; when the bridge is retired, only the tolerance tests change.
 
 ### 8.2 The three defects, precisely
 
