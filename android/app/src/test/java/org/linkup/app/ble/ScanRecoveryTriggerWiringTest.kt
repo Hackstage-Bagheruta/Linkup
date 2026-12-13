@@ -37,9 +37,13 @@ class ScanRecoveryTriggerWiringTest {
     fun theServiceRegistersTheBluetoothStateReceiver() {
         val text = source("ble/LinkUpBleService.kt")
         assertTrue(
-            "LinkUpBleService must register a receiver for ACTION_STATE_CHANGED, or turning Bluetooth back on " +
-                "never restarts the scan",
-            text.contains("registerReceiver(adapterStateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))"),
+            "LinkUpBleService must register adapterStateReceiver via BluetoothStateReceiverCompat " +
+                "(passes Context.RECEIVER_NOT_EXPORTED on API 33+ so targetSdk 34+ does not throw)",
+            text.contains("BluetoothStateReceiverCompat.register(this, adapterStateReceiver)"),
+        )
+        assertTrue(
+            "LinkUpBleService must not use the unprotected 2-arg registerReceiver overload",
+            !text.contains("registerReceiver(adapterStateReceiver,"),
         )
         assertTrue("the receiver must be created", text.contains("object : BroadcastReceiver()"))
         assertTrue(
