@@ -22,6 +22,37 @@ implementation was edited, and no competing fix was opened.**
 
 ---
 
+## 0. Status against current main (added after `fix/qr-pairing` merged)
+
+This audit was written against **`b6531f2`**. While it was in flight, alex-claude's
+`fix/qr-pairing` (`e990254`) merged to main, and main is now **`1bcc4bf`**. I re-checked
+every finding against `origin/main` rather than leave a stale report:
+
+| Finding | Status on `origin/main` 1bcc4bf | Evidence |
+|---|---|---|
+| **F-01** pairing not persisted | **FIXED** | `PeerSessionRegistry` now takes `friendStore` and replays it in `init`; wired as `PairedFriendStore(File(filesDir, "friends/paired_v1.dat"))` at `LinkUpBleService.kt:590-591` |
+| **F-02** self-pair | **FIXED** | `importQrUri` now routes through `QrScanPolicy.decide(p, ownUserId)` with a `ReleaseWording.OWN_QR_CODE` refusal (`LinkUpBleService.kt:2079+`) |
+| **F-03** double `openCamera` on permission grant | **FIXED** | in-flight guard, `QrScanActivity.kt:60` ("QR-PAIR-FIX: true from `openCamera()` until the device is closed") |
+| **F-04** silent `onConfigureFailed` | **FIXED** | now sets `ReleaseWording.SCAN_QR_CAMERA_FAILED` (`QrScanActivity.kt:413-415`) |
+| **F-05** 480 px QR clipped | **FIXED** | `MainActivity` grew a `dp()` helper and clamps: `minOf(dp(280), widthPixels - dp(110)).coerceAtLeast(dp(210))` (`MainActivity.kt:195,199`) |
+| **F-07** whitespace-only name | **STILL LIVE** | `QrPayloadCodec.kt:144` still `name.isBlank()`; iOS still only `!isEmpty` |
+| **F-08** astral rune → `??` | **STILL LIVE** | `QrPayloadCodec.kt:255` still `ch.toString().toByteArray(Charsets.UTF_8)` — unchanged |
+| **F-10** `kid=+5` accepted | **STILL LIVE** | `QrPayloadCodec.kt:191` still `kidStr.toIntOrNull()` |
+| **F-12** QR never re-rendered | **STILL LIVE** | `MainActivity.kt:2428-2429` still assigns `lastQrUriRendered` before the render attempt |
+| F-06, F-09, F-11, F-13 | unchanged / refuted | — |
+
+So alex's fix independently landed the same mechanisms this audit ranked 1–5, plus the
+crossed-scan/SAS work; **four payload/UI defects survive on main** (F-07, F-08, F-10, F-12),
+and `fixtures/qr-v1.json` + the probe are the regression gate for three of them.
+
+One consequence for §1 below: **§8.1 is no longer v=1-only**. Main emits `v=2`
+(`QrPayloadCodec.kt:84-87`) carrying `&pk=` (X25519), `&ik=` (Ed25519) and `&t=` (16-byte
+token) as unpadded base64url, and still emits `v=1` from `encodeFriendPair`
+(`QrPayloadCodec.kt:66`). The `v=1` path quoted in §1 is intact and is what the payload
+findings still apply to.
+
+---
+
 ## 1. The path, traced with file:line
 
 ```
@@ -219,12 +250,15 @@ the demo path. **Device** = cannot be settled by reading code or running node.
 - **"ML Kit / no GMS device"** — no ML Kit. F-13.
 - **"Trailing slash / percent-escape mangling from the scanner library"** — the scanner is
   ZXing over our own bytes; nothing rewrites them. F-09.
-- **"A payload emitted by an older app version is unparseable"** — `v=1` is the only version
-  either app has ever *emitted*: both encoders hardcode it
-  (`QrPayloadCodec.kt:34`, `IdentityCodec.swift:187`), and the string `pair?v=2` appears
-  only in rejection tests (`ProtocolEdgeCasesTest.kt:221`, `BLEFixturesTests.swift:146`).
-  Both platforms reject an unknown `v` cleanly with a visible message (the F2-01
-  requirement) rather than crashing. No defect.
+- **"A payload emitted by an older app version is unparseable"** — at the audit base
+  (`b6531f2`) `v=1` was the only version emitted by either app, and the string `pair?v=2`
+  appeared only in rejection tests (`ProtocolEdgeCasesTest.kt:221`,
+  `BLEFixturesTests.swift:146`). **As of main `1bcc4bf` this is no longer true:** Android
+  emits `v=2` (`QrPayloadCodec.kt:84-87`) and accepts `v=1` for compatibility
+  (`:150-152`), so a v=1 payload from an older build is still readable — no
+  unparseable-old-payload defect, but the `v=2` field set is a new surface this audit does
+  not cover. Both platforms reject an unknown `v` cleanly with a visible message rather
+  than crashing.
 - **"Two simultaneous scans corrupt the record"** — `PeerSessionRegistry` is `@Synchronized`
   throughout, `pairFriend` is last-writer-wins on a `Map` keyed by `user_id`, and only one
   `QrScanActivity` can be foreground at a time. Cleaning rows for different ids both

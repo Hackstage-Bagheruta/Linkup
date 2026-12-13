@@ -17,6 +17,20 @@ import org.linkup.app.protocol.Bytes8
  * Status legend as in QrPairingPayloadAuditTest: ACTIVE / DOCUMENT / RED.
  * PeerSessionRegistry is pure Kotlin (no android.* imports), so these run on the JVM.
  * NOT COMPILED — the Gradle lane is held by another agent.
+ *
+ * ⚠ RE-BASE BEFORE USE. This file was written against b6531f2. On `origin/main` 1bcc4bf
+ * alex-claude's `fix/qr-pairing` (e990254) landed, and:
+ *  - F-01 is FIXED: `PeerSessionRegistry` takes a `friendStore` and replays it in `init`,
+ *    wired as `PairedFriendStore(File(filesDir, "friends/paired_v1.dat"))`
+ *    (LinkUpBleService.kt:590-591). `pairingIsLostWhenTheServiceRegistryIsRecreated` now
+ *    reflects only a *bare test-constructed* registry, not product behaviour, so it should
+ *    be rewritten to inject a temp-file `PairedFriendStore` and assert survival across
+ *    two `PeerSessionRegistry` instances.
+ *  - F-02 is FIXED: `QrScanPolicy.decide(p, ownUserId)` refuses with
+ *    `ReleaseWording.OWN_QR_CODE`, so the guard lives ABOVE `pairFriend` — the correct
+ *    test target is now `QrScanPolicy`, not this registry.
+ *  - The two RED tests below are the acceptance criteria those fixes should already meet;
+ *    flip them to ACTIVE once this suite runs green against main.
  */
 class PairedFriendsAuditTest {
 
