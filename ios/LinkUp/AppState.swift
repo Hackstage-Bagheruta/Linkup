@@ -1,6 +1,7 @@
 import Combine
 import CoreBluetooth
 import CoreLocation
+import CryptoKit
 import Foundation
 import Security
 import SwiftUI
@@ -530,14 +531,20 @@ final class AppState: ObservableObject {
     private lazy var anonymousReportSourceId: Data = IssueReportCodec.sourceId(
         for: anonymousReportKeyStore.loadOrCreate().publicKey.rawRepresentation
     )
+    /// PRIV-KEYLINK (HEAT.md §3.1): signs the crowd uplinks (POST /crowd). Derived one-way from the report key,
+    /// so the server cannot link this install's crowd uplinks to its REPORTs by key. REPORT/VOTE keep the report key.
+    private lazy var crowdSigningKey: Curve25519.Signing.PrivateKey =
+        CrowdKey.signingKey(fromReportKey: anonymousReportKeyStore.loadOrCreate())
     /// created_at of the REPORTs this phone sent (sender-side rate limit), persisted.
     private var ownIssueReportTimes: [UInt32] = []
     /// report_id → report expires_at, persisted until expiry.
     private var votedIssueReportIds: [Data: UInt32] = [:]
     private var promptedIssueReportIds: [Data: UInt32] = [:]
-    /// Verified REPORT/VOTE/RESOLVE frames in arrival order (hex, expires_at), replayed on launch.
-    private var storedIssueReportFrames: [(hex: String, expiresAt: UInt32)] = []
-    private static let maxStoredIssueReportFrames = 1_024
+    /// PRIV-IOS-REPORTSTORE (8a56d26a): msg_id → expires_at of the REPORT/VOTE/RESOLVE events applied in THIS
+    /// process. RAM only, like Android: report frames (with exact lat/lon) are never written to disk. After a
+    /// relaunch the store is empty and is refilled from peers (BLE) or the server (LOW-6 §6); this set tells a
+    /// dedup-dropped re-delivery of a frame the persisted §6.1 dedup set already knows apart from one already applied.
+    private var appliedIssueReportMsgIds: [Data: UInt64] = [:]
     // HEAT-2 crowd heatmap (docs/spec/HEAT.md)
     /// Fixed Nibiru zones (fixtures/map/heat_zones.json), nil if the resource is missing.
     let heatZones: HeatZonesDocument?
@@ -588,7 +595,8 @@ final class AppState: ObservableObject {
         static let bluetoothUserEnabled = "linkup.permOnboarding.bluetoothEnabled.v1"
         static let hideMessagePreviews = "linkup.hideMessagePreviews.v1"
         static let muteAlerts = "linkup.muteAlerts.v1"
-        static let issueReportFrames = "linkup.issueReportFrames.v1"
+        /// Legacy (pre PRIV-IOS-REPORTSTORE): raw REPORT/VOTE/RESOLVE frames. No longer written; removed at launch.
+        static let legacyIssueReportFrames = "linkup.issueReportFrames.v1"
         static let ownIssueReportTimes = "linkup.ownIssueReportTimes.v1"
         static let votedIssueReportIds = "linkup.votedIssueReportIds.v1"
         static let promptedIssueReportIds = "linkup.promptedIssueReportIds.v1"
@@ -2099,6 +2107,8 @@ final class AppState: ObservableObject {
 
         if let delivered = outcome.deliveredFrame {
             processDeliveredFrame(delivered, now: UInt64(resolvedNow))
+        } else if outcome == .drop(.duplicate) {
+            rehydrateIssueReportIfNeeded(rawFrame, now: resolvedNow)
         }
 
         if outcome.relayed || outcome.receiptToSend != nil {
@@ -2340,6 +2350,11 @@ final class AppState: ObservableObject {
         )
     }
 
+    /// PRIV-KEYLINK: every crowd uplink is signed with the crowd key, never with the anonymous report key.
+    func signCrowdUplink(_ plan: HeatmapUplinkRules.Plan) throws -> CrowdUplink {
+        try CrowdUplink.signed(plan, key: crowdSigningKey)
+    }
+
     /// One sync round: POST /crowd when the plan allows, GET /heatmap every re-emit period (90 s). A newer
     /// verified GET frame is also queued for BLE unchanged (hop 0, same signature), HEAT.md §6.
     /// Both requests sit behind the opt-in gate: opted out (the default) → no network call at all.
@@ -2347,7 +2362,7 @@ final class AppState: ObservableObject {
         guard let heatmapSync, heatmapSyncAllowed else { return }
         let t = UInt64(now.timeIntervalSince1970)
         if case let .success(plan) = crowdUplinkPlan(now: now),
-           let uplink = try? CrowdUplink.signed(plan, key: anonymousReportKeyStore.loadOrCreate()) {
+           let uplink = try? signCrowdUplink(plan) {
             // Counted as an attempt either way, so a failing server is not hit every tick.
             lastCrowdUplinkAt = t
             _ = try? await heatmapSync.postCrowd(uplink)
@@ -2572,36 +2587,42 @@ final class AppState: ObservableObject {
         refreshIssueReports(now: now)
     }
 
-    /// Applies a verified event and keeps its frame so reports survive a relaunch.
+    /// Applies a verified event. RAM only (PRIV-IOS-REPORTSTORE): nothing about the frame is persisted.
     private func applyIssueReportEvent(_ event: IssueReportEvent, frame: LinkUpFrame) {
         issueReportStore.apply(event)
-        guard let raw = try? frame.encode() else { return }
-        storedIssueReportFrames.append((raw.hexString, UInt32(clamping: frame.expiresAt)))
-        if storedIssueReportFrames.count > Self.maxStoredIssueReportFrames {
-            storedIssueReportFrames.removeFirst(storedIssueReportFrames.count - Self.maxStoredIssueReportFrames)
+        if appliedIssueReportMsgIds.count >= Self.appliedIssueReportPruneThreshold {
+            let t = UInt64(Date().timeIntervalSince1970)
+            appliedIssueReportMsgIds = appliedIssueReportMsgIds.filter { $0.value + BLEConstants.clockSkewSec >= t }
         }
-        saveIssueReportFrames()
+        appliedIssueReportMsgIds[event.msgId] = frame.expiresAt
+    }
+
+    private static let appliedIssueReportPruneThreshold = 1_024
+
+    /// LOW-6 §6 after a relaunch: a peer (BLE) or the server (`GET /v1/reports/active` frames, fed through
+    /// `handleIncomingRawFrame` exactly like BLE) re-delivers a REPORT/VOTE/RESOLVE whose msg_id is still in the
+    /// persisted §6.1 dedup set. The relay layer drops it as a duplicate (no second relay, same dedup by msg_id);
+    /// if this process has not applied it yet, it is verified and applied to the in-memory store here.
+    /// The relay engine already checked validity and expiry before its dedup step.
+    private func rehydrateIssueReportIfNeeded(_ rawFrame: Data, now: UInt32) {
+        guard let frame = try? LinkUpFrame.decode(rawFrame), frame.type == .bcast,
+              let kind = frame.broadcastPayload?.kind, kind.isIssueReportKind,
+              appliedIssueReportMsgIds[frame.msgId] == nil,
+              UInt64(now) <= frame.expiresAt,
+              case let .success(event) = IssueReportCodec.decode(frame: frame, keyStore: keyStore) else { return }
+        applyIssueReportEvent(event, frame: frame)
+        refreshIssueReports(now: Date(timeIntervalSince1970: TimeInterval(now)))
     }
 
     private func restoreIssueReports(now: UInt32) {
+        // PRIV-IOS-REPORTSTORE: one-time cleanup of the frame trail older builds wrote (exact lat/lon at 1e-6,
+        // up to 1024 own + received frames). Reports are RAM-only now; this runs on every launch and is a no-op
+        // once the key is gone.
+        userDefaults.removeObject(forKey: DefaultsKey.legacyIssueReportFrames)
         ownIssueReportTimes = (userDefaults.array(forKey: DefaultsKey.ownIssueReportTimes) as? [Int] ?? [])
             .compactMap { UInt32(exactly: $0) }
         votedIssueReportIds = loadIssueReportIdMap(key: DefaultsKey.votedIssueReportIds, now: now)
         promptedIssueReportIds = loadIssueReportIdMap(key: DefaultsKey.promptedIssueReportIds, now: now)
-        let saved = userDefaults.array(forKey: DefaultsKey.issueReportFrames) as? [[String: Any]] ?? []
-        for entry in saved {
-            guard let hex = entry["frame"] as? String, let expiresAt = entry["expires_at"] as? Int,
-                  expiresAt + Int(IssueReportRules.rateLimitWindowSec) > Int(now),
-                  let raw = Data(hexString: hex),
-                  case let .success(event) = IssueReportCodec.decode(rawFrame: raw, keyStore: keyStore) else { continue }
-            issueReportStore.apply(event)
-            storedIssueReportFrames.append((hex, UInt32(clamping: expiresAt)))
-        }
-    }
-
-    private func saveIssueReportFrames() {
-        let encoded = storedIssueReportFrames.map { ["frame": $0.hex, "expires_at": Int($0.expiresAt)] as [String: Any] }
-        userDefaults.set(encoded, forKey: DefaultsKey.issueReportFrames)
     }
 
     private func loadIssueReportIdMap(key: String, now: UInt32) -> [Data: UInt32] {

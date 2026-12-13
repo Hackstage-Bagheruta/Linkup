@@ -20,7 +20,7 @@ public struct CrowdUplink: Codable, Equatable, Sendable {
     public let level: Int
     public let peopleRangeBucket: Int
     public let windowEnd: UInt32
-    /// 64 lowercase hex chars: the LOW-6 anonymous per-install key.
+    /// 64 lowercase hex chars: the per-install crowd key (PRIV-KEYLINK, HEAT.md §3.1), not the LOW-6 report key.
     public let installPubkey: String
     /// 128 lowercase hex chars: Ed25519 over the 56-byte preimage (§3.2).
     public let sig: String
@@ -43,7 +43,7 @@ public struct CrowdUplink: Codable, Equatable, Sendable {
         self.sig = sig
     }
 
-    /// Signs `plan` with the anonymous install key.
+    /// Signs `plan` with `key`. In the app this is always the crowd key (`CrowdKey`), never the report key.
     public static func signed(_ plan: HeatmapUplinkRules.Plan, key: Curve25519.Signing.PrivateKey) throws -> CrowdUplink {
         let pk = key.publicKey.rawRepresentation
         let preimage = HeatmapCodec.uplinkSignedBytes(
