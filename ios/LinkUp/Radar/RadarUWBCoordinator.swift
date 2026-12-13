@@ -419,13 +419,13 @@ final class RadarUWBCoordinator {
         // the 45-degree assumption (NearbyInteractionPeerRanging), so keeping it here would draw a 10-degree-assumption
         // wedge around a measured-pitch bearing - wide in the wrong places, narrow in the wrong places, and dishonest
         // in both directions.
-        let sigma = UWBBearingSigma.degrees(from: direction, attitude: attitude)
+        let measuredSigma = UWBBearingSigma.degrees(from: direction, attitude: attitude)
             ?? observation.bearingSigmaDeg
             ?? UWBBearingSigma.maximumDegrees
         return UWBFindFix(
             bearingDeg: RadarDirectionMath.normalizeDegrees(headingDegrees + relativeAzimuth),
             distanceM: meters,
-            bearingSigmaDeg: sigma,
+            bearingSigmaDeg: measuredSigma,
             ageSeconds: sample.ageSeconds
         )
     }
