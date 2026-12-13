@@ -105,19 +105,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node core/signal/gen_windowed.mjs --check
-      - run: node core/signal/gen_cal2.mjs --check
-      - run: node core/meet/gen_meet.mjs --check
-      - run: node core/radar/gen_radar3.mjs --check
-      - run: node core/radar/gen_fuse.mjs --check
-      - run: node core/radar/gen_warmth.mjs --check
-      - run: node core/radar/gen_assist.mjs --check
-      - run: node core/netloc/gen_netloc.mjs --check
-      - run: node core/heatmap/gen_heatmap.mjs --check
-      - run: node core/reports/gen_reports.mjs --check
-      - run: node core/map/gen_venues.mjs --check
+      # WARMTH-VECTORS (a46e2254): ONE auto-discovering guard instead of a hand-written line per generator.
+      # This used to be 11 hand-written generator steps for 13 generators on disk, so `gen_rssi_est.mjs` and
+      # `gen_parity.mjs` were never checked and a brand-new generator would have been invisible. A maths change
+      # that moves a vectors file (the warmth regression) is exactly what this catches: tools/check_vectors.mjs
+      # discovers every `core/<domain>/gen_*.mjs` and fails on any drift.
+      - run: node tools/check_vectors.mjs
       - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/radar/warmth.test.mjs core/radar/assist.test.mjs core/netloc/netloc.test.mjs
       - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs
+      # the vector-drift guard tests itself: discovery covers every generator, and a dirty vectors file fails
+      - run: node --test core/vectors.test.mjs
       - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js
       # FIELD-HEATMAP (176ee670): the crowd chain end to end against the shipped server entry point
       # (crowd upload -> signed 126 B frame -> BLE relay -> offline client store). docs/ops/FIELD-HEATMAP-CHECKLIST.md §1.
