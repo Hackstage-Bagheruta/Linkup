@@ -87,6 +87,156 @@ test('the guard reports failure for a dirty generator and success for a clean on
   }
 });
 
+// ---------------------------------------------------------------------------------------------
+// CI-TEST-LISTS (a792f54): the same hole as above, in the *file enumeration* direction.
+//
+// heatfix's mutation experiment on d66306e proved it: the workflow named 19 of the 22 test files on
+// disk, so three whole suites had never run in CI —
+//   core/radar/rssi_est.test.mjs, organizer-web/seed.test.mjs, tools/parity/parity.test.mjs —
+// and injecting a failing assertion into rssi_est.test.mjs gave "208/208 pass" on the old list
+// (invisible red) versus "224/225, 1 fail" once the lists named them. a792f54 added the three steps.
+//
+// That fix was a manual list edit, which is exactly the mechanism that rots: the next test file
+// somebody adds is silently excluded again. So the rule is a discovery assertion, not a pinned list —
+// every *.test.mjs / *.test.js on disk must be named by a `run:` step of .github/workflows/ci.yml,
+// and the failure message lists the offenders by name.
+// ---------------------------------------------------------------------------------------------
+
+const CI_WORKFLOW = path.join(REPO, '.github', 'workflows', 'ci.yml');
+
+/** Directories that hold copies of test files which CI must not be asked to run. */
+const NOT_SOURCE_DIRS = new Set([
+  '.git',
+  'node_modules',
+  'build',
+  'dist',
+  '.gradle',
+  '.cache',
+  'Pods',
+  'DerivedData',
+  '__pycache__',
+  'venv',
+  '.venv',
+]);
+
+/** Every committed test file, as a repo-relative posix path. */
+function testFilesOnDisk(root) {
+  const out = [];
+  const walk = (dir, prefix) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (NOT_SOURCE_DIRS.has(entry.name) || entry.name.startsWith('.')) continue;
+        walk(path.join(dir, entry.name), prefix ? `${prefix}/${entry.name}` : entry.name);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      if (!/\.test\.(mjs|js)$/.test(entry.name)) continue;
+      out.push(prefix ? `${prefix}/${entry.name}` : entry.name);
+    }
+  };
+  walk(root, '');
+  return out.sort();
+}
+
+/**
+ * The literal text of every `run:` step of a workflow, YAML comments and whole-line shell comments
+ * excluded — so naming a file in prose (as the comments above do) cannot satisfy the assertion.
+ */
+function runStepText(workflow) {
+  const lines = workflow.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = /^\s*(?:-\s+)?run:\s*(.*)$/.exec(lines[i]);
+    if (!match) continue;
+    const inline = match[1].trim();
+    if (inline && !/^[|>][-+0-9]*$/.test(inline)) {
+      out.push(inline);
+      continue;
+    }
+    // Block scalar (`run: |`): take every following line indented deeper than the key.
+    const keyIndent = lines[i].length - lines[i].trimStart().length;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const line = lines[j];
+      if (line.trim() === '') continue;
+      if (line.length - line.trimStart().length <= keyIndent) {
+        i = j - 1;
+        break;
+      }
+      if (line.trim().startsWith('#')) continue; // shell comment: never executed
+      out.push(line);
+    }
+  }
+  return out.join('\n');
+}
+
+/**
+ * The file-naming tokens of every `run:` step: literal paths and simple globs. A step may name its suites
+ * one by one (`node --test a.test.mjs b.test.mjs`) or with a glob (`node --test 'core/*\/*.test.mjs'`), and
+ * either way the file runs — what must not happen is a file nobody names at all.
+ */
+function namedTestPaths(steps) {
+  return steps
+    .split(/[\s'"`()\\]+/)
+    .filter((token) => token && /\.test\.(mjs|js)$/.test(token));
+}
+
+/** `*` = one path segment, `**` = any depth, `?` = one character — enough for any realistic CI glob. */
+function globToRegExp(pattern) {
+  let out = '';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '*' && pattern[i + 1] === '*') {
+      out += '.*';
+      i += 1;
+    } else if (ch === '*') {
+      out += '[^/]*';
+    } else if (ch === '?') {
+      out += '[^/]';
+    } else {
+      out += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(`^${out}$`);
+}
+
+function isNamed(file, patterns) {
+  return patterns.some((pattern) =>
+    pattern.includes('*') || pattern.includes('?') ? globToRegExp(pattern).test(file) : pattern === file,
+  );
+}
+
+test('every test file on disk is named by a CI step', () => {
+  const onDisk = testFilesOnDisk(REPO);
+  // Anti-vacuity: a discovery assertion that finds nothing would always pass.
+  assert.ok(onDisk.length >= 22, `expected the 22 known test files, found ${onDisk.length}`);
+  const steps = runStepText(fs.readFileSync(CI_WORKFLOW, 'utf8'));
+  assert.ok(steps.length > 0, 'the workflow parser found no run: steps at all');
+  const patterns = namedTestPaths(steps);
+  const unnamed = onDisk.filter((file) => !isNamed(file, patterns));
+  assert.deepEqual(
+    unnamed,
+    [],
+    'these test files exist but no .github/workflows/ci.yml step runs them, so a red suite in them ' +
+      'cannot fail the build (invisible red):\n' +
+      unnamed.map((file) => `  ${file}`).join('\n'),
+  );
+});
+
+test('every test path a CI step names really exists', () => {
+  // The other direction: a stale path makes `node --test` fail for the wrong reason, or (with a
+  // `|| true` added later) not at all. The discovery test above is this pair's extractor safety net:
+  // if runStepText() stopped seeing steps, that test goes red immediately.
+  const steps = runStepText(fs.readFileSync(CI_WORKFLOW, 'utf8'));
+  const named = namedTestPaths(steps).filter((token) => !token.includes('*') && !token.includes('?'));
+  assert.ok(named.length >= 1, 'the workflow names no test file at all');
+  const missing = [...new Set(named)].sort().filter((file) => !fs.existsSync(path.join(REPO, file)));
+  assert.deepEqual(
+    missing,
+    [],
+    `ci.yml names test files that are not in the tree:\n${missing.map((f) => `  ${f}`).join('\n')}`,
+  );
+});
+
 test('an empty core/ tree fails instead of silently passing', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vectors-empty-'));
   try {
