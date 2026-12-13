@@ -12,10 +12,11 @@ import {
   buildVoteFrame,
   buildResolveFrame,
   decodeFrame,
+  signedBytes,
   voteTtlSec,
 } from '../../core/reports/report.mjs';
 import { keyFromSeed } from '../../core/reports/report.mjs';
-import { verifyFrame, verifyStageUpdateFrame } from '../org/announce.mjs';
+import { buildAlertFrame, verifyAnnouncementFrame, verifyFrame, verifyStageUpdateFrame } from '../org/announce.mjs';
 import {
   ORG_CONSTANTS,
   createOrgServer,
@@ -732,6 +733,56 @@ test('ORG-BACKEND: category table is the LOW-6 one (no duplicated thresholds)', 
   assert.deepEqual(CATEGORIES.map((c) => c.threshold), [10, 3, 3, 3, 3, 10, 25, 25, 25, 25]);
   assert.equal(REPORT_CONSTANTS.rateLimitReports, 3);
   assert.equal(REPORT_CONSTANTS.rateLimitWindowSec, 600);
+});
+
+test('ORG-BACKEND frames: an announcement whose dst_id is not BROADCAST_ID is dropped by name (SPEC §5.1)', () => {
+  // SPEC §5.1 header byte 28..36: `dst_id` MUST be BROADCAST_ID if and only if `type` is BCAST, else
+  // drop (all-00 included). The rule used to hold only because dst_id sits inside the signed header,
+  // so a frame signed by a trusted org key with a unicast dst_id verified ok. This pins the explicit
+  // check, which is the one the Kotlin/Swift ports must copy.
+  const orgKeys = { 1: DEMO_PK };
+  const built = buildAlertFrame({
+    signingSeedHex: DEMO_SEED,
+    keyId: 1,
+    text: 'Gate 3 is closed, use Gate 4',
+    createdAt: 0x6b1d91e0,
+    ttlSec: 1800,
+    msgIdHex: 'a1b2c3d4e5f60718',
+  });
+  const frame = Buffer.from(built.frameHex, 'hex');
+  assert.equal(frame.subarray(28, 36).toString('hex'), REPORT_CONSTANTS.broadcastId, 'the builder writes BROADCAST_ID');
+
+  // A valid BROADCAST announcement must still verify — the check must not eat the good frame.
+  const good = verifyAnnouncementFrame(built.frameHex, orgKeys);
+  assert.ok(good.ok, `a valid BROADCAST frame must verify (rejected at "${good.reason}")`);
+  assert.equal(good.kind, 'alert');
+  assert.equal(verifyStageUpdateFrame(built.frameHex, orgKeys).ok, true, 'the back-compat alias agrees');
+
+  // (a) a flipped dst_id, signature untouched: caught, and by the dst_id rule (not by `signature`).
+  const flipped = Buffer.from(frame);
+  flipped[28] ^= 0xff;
+  assert.equal(verifyAnnouncementFrame(flipped.toString('hex'), orgKeys).reason, 'dst_id');
+
+  // (b) the real hole: dst_id = a unicast-looking user_id on a BCAST frame, header RE-SIGNED by the
+  //     trusted org key. Before the fix this verified ok:true, and SPEC §5.1 says drop.
+  /** Copy `frame`, overwrite dst_id, re-sign so the ONLY defect left is the dst_id rule. */
+  const withDst = (dstHex) => {
+    const buf = Buffer.from(frame);
+    Buffer.from(dstHex, 'hex').copy(buf, 28);
+    const sig = crypto.sign(null, signedBytes(buf.subarray(0, 38), buf.subarray(38, buf.length - 64)),
+      keyFromSeed(DEMO_SEED).privateKey);
+    sig.copy(buf, buf.length - 64);
+    return buf.toString('hex');
+  };
+  const unicast = withDst('0123456789abcdef');
+  assert.equal(verifyAnnouncementFrame(unicast, orgKeys).reason, 'dst_id',
+    'a correctly signed frame with a non-broadcast dst_id must be dropped by the dst_id rule');
+
+  // (c) all-00 dst_id is the same rule (SPEC §5.1 "All-00 → drop"), never a padding accident.
+  assert.equal(verifyAnnouncementFrame(withDst('0000000000000000'), orgKeys).reason, 'dst_id');
+
+  // (d) the reason reaches the desk untranslated.
+  assert.equal(frameRejectionCode('dst_id'), 'dst_id');
 });
 
 // ---------------------------------------------------------------------------------------------
