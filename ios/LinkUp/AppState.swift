@@ -1,6 +1,7 @@
 import Combine
 import CoreBluetooth
 import CoreLocation
+import CryptoKit
 import Foundation
 import Security
 import SwiftUI
@@ -527,6 +528,10 @@ final class AppState: ObservableObject {
     private lazy var anonymousReportSourceId: Data = IssueReportCodec.sourceId(
         for: anonymousReportKeyStore.loadOrCreate().publicKey.rawRepresentation
     )
+    /// PRIV-KEYLINK (HEAT.md §3.1): signs the crowd uplinks (POST /crowd). Derived one-way from the report key,
+    /// so the server cannot link this install's crowd uplinks to its REPORTs by key. REPORT/VOTE keep the report key.
+    private lazy var crowdSigningKey: Curve25519.Signing.PrivateKey =
+        CrowdKey.signingKey(fromReportKey: anonymousReportKeyStore.loadOrCreate())
     /// created_at of the REPORTs this phone sent (sender-side rate limit), persisted.
     private var ownIssueReportTimes: [UInt32] = []
     /// report_id → report expires_at, persisted until expiry.
@@ -2337,6 +2342,11 @@ final class AppState: ObservableObject {
         )
     }
 
+    /// PRIV-KEYLINK: every crowd uplink is signed with the crowd key, never with the anonymous report key.
+    func signCrowdUplink(_ plan: HeatmapUplinkRules.Plan) throws -> CrowdUplink {
+        try CrowdUplink.signed(plan, key: crowdSigningKey)
+    }
+
     /// One sync round: POST /crowd when the plan allows, GET /heatmap every re-emit period (90 s). A newer
     /// verified GET frame is also queued for BLE unchanged (hop 0, same signature), HEAT.md §6.
     /// Both requests sit behind the opt-in gate: opted out (the default) → no network call at all.
@@ -2344,7 +2354,7 @@ final class AppState: ObservableObject {
         guard let heatmapSync, heatmapSyncAllowed else { return }
         let t = UInt64(now.timeIntervalSince1970)
         if case let .success(plan) = crowdUplinkPlan(now: now),
-           let uplink = try? CrowdUplink.signed(plan, key: anonymousReportKeyStore.loadOrCreate()) {
+           let uplink = try? signCrowdUplink(plan) {
             // Counted as an attempt either way, so a failing server is not hit every tick.
             lastCrowdUplinkAt = t
             _ = try? await heatmapSync.postCrowd(uplink)
