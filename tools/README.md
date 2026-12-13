@@ -77,7 +77,7 @@ then being read back from the real desk surface with a real desk session. Zero d
 
 ```bash
 node tools/e2e/org_device_roundtrip.mjs --local                  # boots server/org here, provisions its own desk user
-node tools/e2e/org_device_roundtrip.mjs --device-only            # live device half only (enroll needs no credential)
+node tools/e2e/org_device_roundtrip.mjs --base=<url> --device-only   # live device half only (enroll needs no credential)
 node tools/e2e/org_device_roundtrip.mjs --base=https://linkup.zuik.us.to --desk-secret=<desk password>
 node tools/e2e/org_device_roundtrip.mjs --base=https://linkup.zuik.us.to --desk-token=<org/v1 bearer>
 ```
@@ -94,3 +94,8 @@ finish (no desk credential, origin unreachable).
 (scrypt `org_users` row or the `ORG_DESK_TOKEN` bootstrap bearer), which is why the desk leg exits `2`
 rather than pretending. `--resolve=<report_id>` closes a report an earlier credential-less run left
 active.
+
+There is no default target: a run names its origin (`--base=`, or `$ORG_E2E_BASE`) or boots one
+(`--local`). It writes a real report — default `--category=4`, fire_smoke — wherever it points, and a
+report whose desk leg did not run stays ACTIVE, so a default origin is a fabricated fire on that desk.
+`tools/org_device_roundtrip_guard.test.mjs` keeps it that way.

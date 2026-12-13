@@ -43,17 +43,19 @@
  * desk credential, which lives on the origin (scrypt hash in org_users / the ORG_DESK_TOKEN bearer):
  * pass it in the environment, or run --local, which boots server/org here and provisions its own.
  *
+ * It has NO default target: it writes a real report wherever it points, so the origin is named
+ * (`--base=` / `$ORG_E2E_BASE`) or booted (`--local`), never guessed.
+ *
  * ZERO dependencies (node:crypto, fetch). Node >= 22.
  *
  * Usage
- *   node tools/e2e/org_device_roundtrip.mjs                        # the live stack, desk leg needs a credential
- *   node tools/e2e/org_device_roundtrip.mjs --device-only           # only the device half (no credential needed)
- *   node tools/e2e/org_device_roundtrip.mjs --local                 # self-contained: boots server/org here
- *   node tools/e2e/org_device_roundtrip.mjs --base=https://host --desk-secret=<password>
- *   node tools/e2e/org_device_roundtrip.mjs --base=https://host --desk-token=<lead bearer>
+ *   node tools/e2e/org_device_roundtrip.mjs --local                  # self-contained: boots server/org here
+ *   node tools/e2e/org_device_roundtrip.mjs --base=<url> --device-only   # only the device half (no credential needed)
+ *   node tools/e2e/org_device_roundtrip.mjs --base=<url> --desk-secret=<password>
+ *   node tools/e2e/org_device_roundtrip.mjs --base=<url> --desk-token=<lead bearer>
  *
  * Options
- *   --base=<url>          origin to test (default $ORG_E2E_BASE or https://linkup.zuik.us.to)
+ *   --base=<url>          origin to test (REQUIRED for a live run; $ORG_E2E_BASE also works)
  *   --desk-secret=<s>     desk password for POST /org/v1/session (default $ORG_E2E_DESK_SECRET)
  *   --desk-token=<t>      an existing org/v1 bearer, e.g. the bootstrap lead token ($ORG_E2E_DESK_TOKEN)
  *   --org-pubkey=<hex>    the organizer signing public key, so the RESOLVE frame is verified, not just
@@ -110,7 +112,21 @@ const MAX_FUTURE_SKEW_SEC = 120;
 const VENUE = Object.freeze({ lat: 43.964269, lon: 28.642998, minLat: 43.945, maxLat: 43.985, minLon: 28.61, maxLon: 28.665 });
 /** A field the frozen LOW-6 wire does not carry: seeing one would mean the halves invented a shape. */
 const FORBIDDEN_REPORT_FIELDS = Object.freeze(['severity', 'note', 'photo', 'description']);
-const DEFAULT_BASE = 'https://linkup.zuik.us.to';
+/**
+ * There is NO default target, on purpose.
+ *
+ * This script WRITES a real LOW-6 report (default `--category=4`, fire_smoke: 3 confirmations,
+ * 1800 s) into whatever it targets, and a report it could not close is left ACTIVE on that origin's
+ * desk (see the `--resolve` note). A default target therefore means one careless run puts a
+ * fabricated fire on the desk it happens to point at. The default used to be the production origin,
+ * and loopback would be no safer: 127.0.0.1:8788 IS that same service inside its own container. So
+ * the origin has to be named — `--base=<url>` (or `$ORG_E2E_BASE`) for a live run, `--local` to boot
+ * one here.
+ */
+const ORIGIN_REQUIRED =
+  'no origin to test: pass --base=<url> (or set $ORG_E2E_BASE) for a live run, or --local to boot '
+  + 'server/org in this worktree. This script writes a real report to whatever it targets, so it has '
+  + 'no default origin.';
 
 const hex = (buf) => Buffer.from(buf).toString('hex');
 const nowSec = () => Math.floor(Date.now() / 1000);
@@ -121,7 +137,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function parseArgs(argv) {
   const opts = {
-    base: process.env.ORG_E2E_BASE || DEFAULT_BASE,
+    base: process.env.ORG_E2E_BASE || null,
     deskSecret: process.env.ORG_E2E_DESK_SECRET || null,
     deskToken: process.env.ORG_E2E_DESK_TOKEN || null,
     orgPubkey: process.env.ORG_E2E_ORG_PUBKEY || null,
@@ -153,6 +169,9 @@ function parseArgs(argv) {
     else throw new Error(`unknown option: ${arg} (try --help)`);
   }
   if (!LOW6_CODES.includes(opts.category)) throw new Error(`--category must be an integer 0..9, got ${opts.category}`);
+  // A run either names its origin or boots one; it never picks one for itself. --help is exempt so
+  // that the usage text stays reachable without a target.
+  if (!opts.help && !opts.local && !opts.base) throw new Error(ORIGIN_REQUIRED);
   return opts;
 }
 
