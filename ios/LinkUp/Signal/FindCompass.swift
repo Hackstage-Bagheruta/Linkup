@@ -135,11 +135,34 @@ public enum FindCompass {
 
     /// Screen angle between ticks: the tick decides the MODE (hysteresis runs on radar ticks), the needle follows
     /// the live heading by re-projecting the absolute bearing the tick held (`state.lastBearingDeg`) — the same
-    /// REQ-4 projection the tick itself uses. Nil unless the tick reported `arrow` and the live heading is usable.
+    /// REQ-4 projection the tick itself uses. Nil unless the tick reported `arrow` AND the live heading is usable
+    /// right now: a missing or bad compass is never covered by a held angle (REQ-1), so there is no fallback.
     public static func liveArrowDeg(_ out: Output, headingDeg: Double?, headingAccuracyDeg: Double?) -> Double? {
         guard out.mode == .arrow else { return nil }
         guard let bearing = out.state.lastBearingDeg, let h = headingDeg,
-              headingUsable(headingDeg, headingAccuracyDeg) else { return out.arrowDeg }
+              headingUsable(h, headingAccuracyDeg) else { return nil }
         return RadarDirectionMath.normalizeDegrees(bearing - h)
+    }
+
+    /// What the Find screen draws. `arrow` carries the live angle and exists only when the tick said `arrow` and
+    /// `liveArrowDeg` is non-nil; an arrow tick whose compass went bad since is drawn as `lookAround` (REQ-1).
+    public enum Screen: Equatable, Sendable {
+        case arrow(deg: Double)
+        case lookAround
+        case noData
+    }
+
+    /// `out` nil = no tick yet for this Find session: `lookAround` while a friend is known, else `noData`.
+    public static func screen(_ out: Output?, hasFriend: Bool, headingDeg: Double?, headingAccuracyDeg: Double?) -> Screen {
+        guard let out else { return hasFriend ? .lookAround : .noData }
+        switch out.mode {
+        case .arrow:
+            if let deg = liveArrowDeg(out, headingDeg: headingDeg, headingAccuracyDeg: headingAccuracyDeg) {
+                return .arrow(deg: deg)
+            }
+            return .lookAround
+        case .lookAround: return .lookAround
+        case .noData: return .noData
+        }
     }
 }

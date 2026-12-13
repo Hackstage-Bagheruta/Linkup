@@ -113,12 +113,10 @@ struct FindFriendView: View {
             // FIND-COMPASS (a72003be, docs/spec/FIND-COMPASS.md): the mode comes from `FindCompass.step`, stepped
             // once per radar tick. Arrow only when the bearing is known; otherwise "Look around" + FIND-WARMTH.
             let compass = appState.findCompass
-            switch compass?.mode ?? (friend == nil ? .noData : .lookAround) {
-            case .arrow:
-                let angle = compass.flatMap {
-                    FindCompass.liveArrowDeg($0, headingDeg: appState.headingDegrees,
-                                             headingAccuracyDeg: appState.findCompassHeadingAccuracyDeg)
-                } ?? 0
+            // The arrow needs mode == .arrow AND a usable live heading; otherwise the look_around branch (REQ-1).
+            switch FindCompass.screen(compass, hasFriend: friend != nil, headingDeg: appState.headingDegrees,
+                                      headingAccuracyDeg: appState.findCompassHeadingAccuracyDeg) {
+            case .arrow(let angle):
                 // Clockwise from the top = the phone's facing direction (0 = the friend is straight ahead).
                 Image(systemName: "location.north.fill")
                     .font(.system(size: 160, weight: .bold))

@@ -158,4 +158,54 @@ final class FindCompassVectorTests: XCTestCase {
         look.mode = .lookAround
         XCTAssertNil(FindCompass.liveArrowDeg(look, headingDeg: 0, headingAccuracyDeg: 10))
     }
+
+    // MARK: Review fix (REQ-1): a lost compass is never covered by the held / last tick angle
+
+    private var arrowTick: FindCompass.Output {
+        FindCompass.Output(mode: .arrow, arrowDeg: 90, label: "40 m", precisionM: 8,
+                           state: FindCompass.State(mode: .arrow, knownStreak: 2, lastKnownAt: 1, lastBearingDeg: 90))
+    }
+
+    func testLiveArrowIsNilWhenHeadingMissing() {
+        XCTAssertNil(FindCompass.liveArrowDeg(arrowTick, headingDeg: nil, headingAccuracyDeg: 10))
+        XCTAssertNil(FindCompass.liveArrowDeg(arrowTick, headingDeg: .nan, headingAccuracyDeg: 10))
+    }
+
+    func testLiveArrowIsNilWhenCompassInaccurate() {
+        XCTAssertNil(FindCompass.liveArrowDeg(arrowTick, headingDeg: 0, headingAccuracyDeg: 46))
+        XCTAssertNil(FindCompass.liveArrowDeg(arrowTick, headingDeg: 0, headingAccuracyDeg: -1), "invalid CLHeading")
+        XCTAssertEqual(FindCompass.liveArrowDeg(arrowTick, headingDeg: 0, headingAccuracyDeg: 45), 90, "45 is usable")
+    }
+
+    /// View-level state: an arrow tick with no heading (or a 46° compass) renders look_around — no find.arrow.
+    func testScreenStateWithoutUsableHeadingIsLookAround() {
+        XCTAssertEqual(FindCompass.screen(arrowTick, hasFriend: true, headingDeg: nil, headingAccuracyDeg: 10), .lookAround)
+        XCTAssertEqual(FindCompass.screen(arrowTick, hasFriend: true, headingDeg: 0, headingAccuracyDeg: 46), .lookAround)
+        XCTAssertEqual(FindCompass.screen(arrowTick, hasFriend: true, headingDeg: 30, headingAccuracyDeg: 10), .arrow(deg: 60))
+        XCTAssertEqual(FindCompass.screen(nil, hasFriend: true, headingDeg: 0, headingAccuracyDeg: 10), .lookAround)
+        XCTAssertEqual(FindCompass.screen(nil, hasFriend: false, headingDeg: 0, headingAccuracyDeg: 10), .noData)
+        var none = arrowTick
+        none.mode = .noData
+        none.arrowDeg = nil
+        XCTAssertEqual(FindCompass.screen(none, hasFriend: true, headingDeg: 0, headingAccuracyDeg: 10), .noData)
+    }
+
+    /// End to end through `step` + `screen`: arrow entered, then the heading disappears → look_around at once
+    /// (no hold), and the screen never draws an arrow for that tick.
+    func testHeadingLossAfterArrowIsLookAroundOnScreen() {
+        let p = FindCompass.PlotInput(kind: .point, bearingDeg: 90, bearingKnown: true, distanceM: 40, haloM: 8, label: "40 m")
+        var st = FindCompass.State()
+        var out = FindCompass.step(plot: p, headingDeg: 0, headingAccuracyDeg: 10, prev: st, now: 1000)
+        st = out.state
+        out = FindCompass.step(plot: p, headingDeg: 0, headingAccuracyDeg: 10, prev: st, now: 1001)
+        XCTAssertEqual(out.mode, .arrow)
+        XCTAssertEqual(FindCompass.screen(out, hasFriend: true, headingDeg: 0, headingAccuracyDeg: 10), .arrow(deg: 90))
+        // Between ticks the heading goes away: the screen drops the arrow before the next tick.
+        XCTAssertEqual(FindCompass.screen(out, hasFriend: true, headingDeg: nil, headingAccuracyDeg: nil), .lookAround)
+        // Next tick with no heading: look_around immediately, no held angle.
+        out = FindCompass.step(plot: p, headingDeg: nil, headingAccuracyDeg: 10, prev: out.state, now: 1002)
+        XCTAssertEqual(out.mode, .lookAround)
+        XCTAssertNil(out.arrowDeg)
+        XCTAssertEqual(FindCompass.screen(out, hasFriend: true, headingDeg: 0, headingAccuracyDeg: 10), .lookAround)
+    }
 }
