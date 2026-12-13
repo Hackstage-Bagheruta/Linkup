@@ -33,6 +33,8 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.NotFoundException
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import org.linkup.app.ble.FieldPermissionModel
+import org.linkup.app.ble.FieldReadinessReader
 import org.linkup.app.ble.OnboardingDecision
 import org.linkup.app.ui.theme.LinkUpTheme
 import org.linkup.app.ble.OnboardingFeature
@@ -239,6 +241,9 @@ class QrScanActivity : Activity() {
 
     private fun markCameraAskedOnce() {
         prefsHolder.edit().putBoolean(KEY_CAMERA_ASKED_ONCE, true).apply()
+        // FIELD-PERMISSION-AUDIT: the Field readiness panel must be able to tell "the user refused the
+        // camera" from "we never asked" — the whole point of the three-state model.
+        FieldReadinessReader.markAsked(this, FieldPermissionModel.Capability.CAMERA)
     }
 
     private fun openAppSettings() {
