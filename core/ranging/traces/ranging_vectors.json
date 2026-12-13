@@ -1,0 +1,2957 @@
+{
+  "task": "29064dc5",
+  "title": "RANGING-FUSION — a crowd of phones ranging every pair",
+  "constants": {
+    "uwb_sigma_m": 0.3,
+    "ble_cs_sigma_m": 0.15,
+    "nan_rtt_sigma_m": 2,
+    "staleness_v_max_mps": 1.4,
+    "walk_min_leg_m": 4,
+    "walk_min_turn_deg": 60,
+    "arrow_max_bearing_sigma_deg": 10,
+    "compass_max_accuracy_deg": 45,
+    "contradiction_sigmas": 3,
+    "min_altitude_sigmas": 3,
+    "max_edges": 4096
+  },
+  "enums": {
+    "reasons": [
+      "ok",
+      "no_edge",
+      "disconnected_island",
+      "ranges_contradict",
+      "degenerate_geometry",
+      "bearing_datum_missing",
+      "handedness_missing",
+      "pair_contradicts_unresolved",
+      "insufficient_motion",
+      "ambiguous_geometry",
+      "rssi_bound_only",
+      "stale"
+    ],
+    "edge_sources": [
+      "uwb",
+      "ble_cs",
+      "nan_rtt"
+    ],
+    "node_kinds": [
+      "android_nan",
+      "android_cs",
+      "android_uwb",
+      "iphone_uwb",
+      "iphone_ble"
+    ],
+    "rotation_datums": [
+      "none",
+      "bearing",
+      "motion"
+    ],
+    "handedness_datums": [
+      "none",
+      "signed_motion",
+      "second_bearing",
+      "absolute_anchors"
+    ]
+  },
+  "geometry": [
+    {
+      "id": "equilateral_10_sigma_2_is_a_triangle",
+      "sides": {
+        "ab": 10,
+        "ac": 10,
+        "bc": 10
+      },
+      "sigmaM": 2,
+      "actual": {
+        "admissible": true,
+        "reason": "ok",
+        "slackMinM": 10,
+        "slackSigmas": 2.886751,
+        "altitudeM": 8.660254,
+        "altitudeSigmas": 4.330127,
+        "areaM2": 43.30127,
+        "sides": {
+          "ab": 10,
+          "ac": 10,
+          "bc": 10
+        }
+      }
+    },
+    {
+      "id": "equilateral_3_sigma_2_is_too_thin_to_have_a_shape",
+      "sides": {
+        "ab": 3,
+        "ac": 3,
+        "bc": 3
+      },
+      "sigmaM": 2,
+      "actual": {
+        "admissible": false,
+        "reason": "degenerate_geometry",
+        "slackMinM": 3,
+        "slackSigmas": 0.866025,
+        "altitudeM": 2.598076,
+        "altitudeSigmas": 1.299038,
+        "areaM2": 3.897114,
+        "sides": {
+          "ab": 3,
+          "ac": 3,
+          "bc": 3
+        }
+      }
+    },
+    {
+      "id": "equilateral_3_sigma_0_15_is_a_triangle",
+      "sides": {
+        "ab": 3,
+        "ac": 3,
+        "bc": 3
+      },
+      "sigmaM": 0.15,
+      "actual": {
+        "admissible": true,
+        "reason": "ok",
+        "slackMinM": 3,
+        "slackSigmas": 11.547005,
+        "altitudeM": 2.598076,
+        "altitudeSigmas": 17.320508,
+        "areaM2": 3.897114,
+        "sides": {
+          "ab": 3,
+          "ac": 3,
+          "bc": 3
+        }
+      }
+    },
+    {
+      "id": "paper_triangle_3_4_5_exact",
+      "sides": {
+        "ab": 3,
+        "ac": 4,
+        "bc": 5
+      },
+      "sigmaM": 0.15,
+      "actual": {
+        "admissible": true,
+        "reason": "ok",
+        "slackMinM": 2,
+        "slackSigmas": 7.698004,
+        "altitudeM": 4,
+        "altitudeSigmas": 26.666667,
+        "areaM2": 6,
+        "sides": {
+          "ab": 3,
+          "ac": 4,
+          "bc": 5
+        }
+      }
+    },
+    {
+      "id": "impossible_1_1_5",
+      "sides": {
+        "ab": 1,
+        "ac": 1,
+        "bc": 5
+      },
+      "sigmaM": 2,
+      "actual": {
+        "admissible": false,
+        "reason": "ranges_contradict",
+        "slackMinM": -3,
+        "slackSigmas": -0.866025,
+        "altitudeM": null,
+        "altitudeSigmas": null,
+        "areaM2": null,
+        "sides": {
+          "ab": 1,
+          "ac": 1,
+          "bc": 5
+        }
+      }
+    },
+    {
+      "id": "impossible_1_1_5_zero_sigma_still_refuses",
+      "sides": {
+        "ab": 1,
+        "ac": 1,
+        "bc": 5
+      },
+      "sigmaM": 0,
+      "actual": {
+        "admissible": false,
+        "reason": "ranges_contradict",
+        "slackMinM": -3,
+        "slackSigmas": null,
+        "altitudeM": null,
+        "altitudeSigmas": null,
+        "areaM2": null,
+        "sides": {
+          "ab": 1,
+          "ac": 1,
+          "bc": 5
+        }
+      }
+    },
+    {
+      "id": "collinear_3_4_7_is_not_a_triangle",
+      "sides": {
+        "ab": 3,
+        "ac": 4,
+        "bc": 7
+      },
+      "sigmaM": 0.15,
+      "actual": {
+        "admissible": false,
+        "reason": "ranges_contradict",
+        "slackMinM": 0,
+        "slackSigmas": 0,
+        "altitudeM": null,
+        "altitudeSigmas": null,
+        "areaM2": null,
+        "sides": {
+          "ab": 3,
+          "ac": 4,
+          "bc": 7
+        }
+      }
+    },
+    {
+      "id": "sliver_20_20_0_5",
+      "sides": {
+        "ab": 20,
+        "ac": 20,
+        "bc": 0.5
+      },
+      "sigmaM": 0.15,
+      "actual": {
+        "admissible": true,
+        "reason": "ok",
+        "slackMinM": 0.5,
+        "slackSigmas": 1.924501,
+        "altitudeM": 0.499961,
+        "altitudeSigmas": 3.333073,
+        "areaM2": 4.999609,
+        "sides": {
+          "ab": 20,
+          "ac": 20,
+          "bc": 0.5
+        }
+      }
+    },
+    {
+      "id": "zero_length_side_refuses",
+      "sides": {
+        "ab": 0,
+        "ac": 4,
+        "bc": 4
+      },
+      "sigmaM": 0.15,
+      "actual": {
+        "admissible": false,
+        "reason": "ranges_contradict",
+        "slackMinM": 0,
+        "slackSigmas": null,
+        "altitudeM": null,
+        "altitudeSigmas": null,
+        "areaM2": null,
+        "sides": {
+          "ab": 0,
+          "ac": 4,
+          "bc": 4
+        }
+      }
+    }
+  ],
+  "branches": [
+    {
+      "id": "equilateral_10_both_branches_120_apart",
+      "sides": {
+        "ab": 10,
+        "ac": 10,
+        "bc": 10
+      },
+      "bearingDeg": 0,
+      "actual": {
+        "branches": [
+          {
+            "x": 5,
+            "y": 8.660254
+          },
+          {
+            "x": 5,
+            "y": -8.660254
+          }
+        ],
+        "bearingPlusDeg": 60,
+        "bearingMinusDeg": 300,
+        "mirrorSeparationDeg": 120,
+        "handedness": "unknown"
+      }
+    },
+    {
+      "id": "peer_on_the_datum_line_separation_is_zero",
+      "sides": {
+        "ab": 10,
+        "ac": 10,
+        "bc": 1e-7
+      },
+      "bearingDeg": 0,
+      "actual": null
+    },
+    {
+      "id": "bearing_45_rotates_both_branches",
+      "sides": {
+        "ab": 10,
+        "ac": 10,
+        "bc": 10
+      },
+      "bearingDeg": 45,
+      "actual": {
+        "branches": [
+          {
+            "x": 5,
+            "y": 8.660254
+          },
+          {
+            "x": 5,
+            "y": -8.660254
+          }
+        ],
+        "bearingPlusDeg": 105,
+        "bearingMinusDeg": 345,
+        "mirrorSeparationDeg": 120,
+        "handedness": "unknown"
+      }
+    }
+  ],
+  "peers": [
+    {
+      "id": "no_datum_no_arrow",
+      "sides": {
+        "ab": 10,
+        "ac": 10,
+        "bc": 10
+      },
+      "sigmaM": 2,
+      "datum": {},
+      "actual": {
+        "distanceM": 10,
+        "bearingDeg": null,
+        "directionKnown": false,
+        "mirrorSeparated": false,
+        "bearingSigmaDeg": 16.206,
+        "mirrorSeparationDeg": 120,
+        "reason": "bearing_datum_missing",
+        "admissibility": {
+          "admissible": true,
+          "altitudeSigmas": 4.330127,
+          "slackSigmas": 2.886751,
+          "areaM2": 43.30127
+        }
+      }
+    },
+    {
+      "id": "bearing_without_handedness_refuses_equilateral",
+      "sides": {
+        "ab": 10,
+        "ac": 10,
+        "bc": 10
+      },
+      "sigmaM": 2,
+      "datum": {
+        "rotation": "bearing"
+      },
+      "actual": {
+        "distanceM": 10,
+        "bearingDeg": null,
+        "directionKnown": false,
+        "mirrorSeparated": true,
+        "bearingSigmaDeg": 60,
+        "mirrorSeparationDeg": 120,
+        "reason": "handedness_missing",
+        "admissibility": {
+          "admissible": true,
+          "altitudeSigmas": 4.330127,
+          "slackSigmas": 2.886751,
+          "areaM2": 43.30127
+        }
+      }
+    },
+    {
+      "id": "both_datums_but_sigma_above_gate_refuses",
+      "sides": {
+        "ab": 10,
+        "ac": 10,
+        "bc": 10
+      },
+      "sigmaM": 2,
+      "datum": {
+        "rotation": "bearing",
+        "handedness": "signed_motion",
+        "handBranch": 1
+      },
+      "actual": {
+        "distanceM": 10,
+        "bearingDeg": null,
+        "directionKnown": false,
+        "mirrorSeparated": false,
+        "bearingSigmaDeg": 16.206,
+        "mirrorSeparationDeg": 120,
+        "reason": "ambiguous_geometry",
+        "admissibility": {
+          "admissible": true,
+          "altitudeSigmas": 4.330127,
+          "slackSigmas": 2.886751,
+          "areaM2": 43.30127
+        }
+      }
+    },
+    {
+      "id": "both_datums_and_good_sigma_draws_the_arrow",
+      "sides": {
+        "ab": 10,
+        "ac": 10,
+        "bc": 10
+      },
+      "sigmaM": 1,
+      "datum": {
+        "rotation": "bearing",
+        "handedness": "signed_motion",
+        "handBranch": 1
+      },
+      "actual": {
+        "distanceM": 10,
+        "bearingDeg": 60,
+        "directionKnown": true,
+        "mirrorSeparated": false,
+        "bearingSigmaDeg": 8.103,
+        "mirrorSeparationDeg": 120,
+        "reason": "ok",
+        "admissibility": {
+          "admissible": true,
+          "altitudeSigmas": 8.660254,
+          "slackSigmas": 5.773503,
+          "areaM2": 43.30127
+        }
+      }
+    },
+    {
+      "id": "ble_cs_sigma_makes_the_crowd_arrow_grade",
+      "sides": {
+        "ab": 5,
+        "ac": 5,
+        "bc": 5
+      },
+      "sigmaM": 0.15,
+      "datum": {
+        "rotation": "bearing",
+        "handedness": "signed_motion",
+        "handBranch": 1
+      },
+      "actual": {
+        "distanceM": 5,
+        "bearingDeg": 60,
+        "directionKnown": true,
+        "mirrorSeparated": false,
+        "bearingSigmaDeg": 2.431,
+        "mirrorSeparationDeg": 120,
+        "reason": "ok",
+        "admissibility": {
+          "admissible": true,
+          "altitudeSigmas": 28.867513,
+          "slackSigmas": 19.245009,
+          "areaM2": 10.825318
+        }
+      }
+    },
+    {
+      "id": "negative_branch_is_a_different_bearing",
+      "sides": {
+        "ab": 10,
+        "ac": 10,
+        "bc": 10
+      },
+      "sigmaM": 1,
+      "datum": {
+        "rotation": "bearing",
+        "handedness": "signed_motion",
+        "handBranch": -1
+      },
+      "actual": {
+        "distanceM": 10,
+        "bearingDeg": 300,
+        "directionKnown": true,
+        "mirrorSeparated": false,
+        "bearingSigmaDeg": 8.103,
+        "mirrorSeparationDeg": 120,
+        "reason": "ok",
+        "admissibility": {
+          "admissible": true,
+          "altitudeSigmas": 8.660254,
+          "slackSigmas": 5.773503,
+          "areaM2": 43.30127
+        }
+      }
+    },
+    {
+      "id": "absolute_anchors_pin_both_gauges",
+      "sides": {
+        "ab": 10,
+        "ac": 10,
+        "bc": 10
+      },
+      "sigmaM": 1,
+      "datum": {
+        "handedness": "absolute_anchors"
+      },
+      "actual": {
+        "distanceM": 10,
+        "bearingDeg": 60,
+        "directionKnown": true,
+        "mirrorSeparated": false,
+        "bearingSigmaDeg": 8.103,
+        "mirrorSeparationDeg": 120,
+        "reason": "ok",
+        "admissibility": {
+          "admissible": true,
+          "altitudeSigmas": 8.660254,
+          "slackSigmas": 5.773503,
+          "areaM2": 43.30127
+        }
+      }
+    },
+    {
+      "id": "impossible_triangle_has_no_arrow_whatever_the_datum",
+      "sides": {
+        "ab": 1,
+        "ac": 1,
+        "bc": 5
+      },
+      "sigmaM": 0.15,
+      "datum": {
+        "rotation": "bearing",
+        "handedness": "signed_motion",
+        "handBranch": 1
+      },
+      "actual": {
+        "distanceM": 1,
+        "bearingDeg": null,
+        "directionKnown": false,
+        "mirrorSeparated": false,
+        "bearingSigmaDeg": null,
+        "mirrorSeparationDeg": null,
+        "reason": "ranges_contradict",
+        "admissibility": {
+          "admissible": false,
+          "altitudeSigmas": null,
+          "slackSigmas": -11.547005,
+          "areaM2": null
+        }
+      }
+    },
+    {
+      "id": "stale_range_20s_inflates_sigma_past_the_gate",
+      "sides": {
+        "ab": 10,
+        "ac": 10,
+        "bc": 10
+      },
+      "sigmaM": 1,
+      "ageSec": 20,
+      "datum": {
+        "rotation": "bearing",
+        "handedness": "signed_motion",
+        "handBranch": 1
+      },
+      "actual": {
+        "distanceM": 10,
+        "bearingDeg": null,
+        "directionKnown": false,
+        "mirrorSeparated": false,
+        "bearingSigmaDeg": null,
+        "mirrorSeparationDeg": null,
+        "reason": "degenerate_geometry",
+        "admissibility": {
+          "admissible": false,
+          "altitudeSigmas": 0.309098,
+          "slackSigmas": 0.206065,
+          "areaM2": 43.30127
+        }
+      }
+    }
+  ],
+  "contradictions": [
+    {
+      "id": "three_phones_one_bad_pair_is_detected_and_nobody_is_blamed",
+      "nodes": [
+        "F",
+        "P",
+        "Q"
+      ],
+      "edges": [
+        {
+          "a": "F",
+          "b": "P",
+          "rangeM": 10,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "F",
+          "b": "Q",
+          "rangeM": 10,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "P",
+          "b": "Q",
+          "rangeM": 25,
+          "source": "nan_rtt"
+        }
+      ],
+      "sigmaM": 2,
+      "actual": {
+        "consistent": false,
+        "resolved": false,
+        "culprits": [
+          [
+            "F",
+            "P"
+          ],
+          [
+            "F",
+            "Q"
+          ],
+          [
+            "P",
+            "Q"
+          ]
+        ],
+        "reason": "pair_contradicts_unresolved",
+        "testable": true,
+        "triplesTested": 1,
+        "violatingTriples": 1,
+        "worstSlackM": -5,
+        "planarity": {
+          "testable": true,
+          "consistent": false,
+          "outOfPlaneM": 0,
+          "negativeEigenM": 6.123724,
+          "residualM": 6.123724,
+          "sigmas": 3.061862,
+          "eigenvalues": [
+            312.5,
+            0,
+            -37.5
+          ],
+          "thresholdM": 6,
+          "reason": "pair_contradicts_unresolved"
+        },
+        "note": "a contradiction is detected exactly; no pair is named, at any number of phones"
+      }
+    },
+    {
+      "id": "three_phones_good_triangle_is_fine",
+      "nodes": [
+        "F",
+        "P",
+        "Q"
+      ],
+      "edges": [
+        {
+          "a": "F",
+          "b": "P",
+          "rangeM": 10,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "F",
+          "b": "Q",
+          "rangeM": 10,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "P",
+          "b": "Q",
+          "rangeM": 10,
+          "source": "nan_rtt"
+        }
+      ],
+      "sigmaM": 2,
+      "actual": {
+        "consistent": true,
+        "resolved": false,
+        "culprits": [],
+        "reason": "ok",
+        "testable": true,
+        "triplesTested": 1,
+        "degenerateTriples": 0,
+        "planarity": {
+          "testable": true,
+          "consistent": true,
+          "outOfPlaneM": 0,
+          "negativeEigenM": 0,
+          "residualM": 0,
+          "sigmas": 0,
+          "eigenvalues": [
+            50,
+            50,
+            0
+          ],
+          "thresholdM": 6,
+          "reason": "ok"
+        }
+      }
+    },
+    {
+      "id": "three_phones_sliver_is_degenerate_not_contradictory",
+      "nodes": [
+        "F",
+        "P",
+        "Q"
+      ],
+      "edges": [
+        {
+          "a": "F",
+          "b": "P",
+          "rangeM": 10,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "F",
+          "b": "Q",
+          "rangeM": 10,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "P",
+          "b": "Q",
+          "rangeM": 0.5,
+          "source": "nan_rtt"
+        }
+      ],
+      "sigmaM": 1,
+      "actual": {
+        "consistent": true,
+        "resolved": false,
+        "culprits": [],
+        "reason": "ok",
+        "testable": true,
+        "triplesTested": 1,
+        "degenerateTriples": 1,
+        "planarity": {
+          "testable": true,
+          "consistent": true,
+          "outOfPlaneM": 0,
+          "negativeEigenM": 0,
+          "residualM": 0,
+          "sigmas": 0,
+          "eigenvalues": [
+            66.625,
+            0.125,
+            0
+          ],
+          "thresholdM": 3,
+          "reason": "ok"
+        }
+      }
+    },
+    {
+      "id": "five_phones_clean_is_consistent_and_unnamed",
+      "nodes": [
+        "p0",
+        "p1",
+        "p2",
+        "p3",
+        "p4"
+      ],
+      "edges": [
+        {
+          "a": "p0",
+          "b": "p1",
+          "rangeM": 10.000000000000002,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p0",
+          "b": "p2",
+          "rangeM": 16.18033988749895,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p0",
+          "b": "p3",
+          "rangeM": 16.18033988749895,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p0",
+          "b": "p4",
+          "rangeM": 10.000000000000002,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p1",
+          "b": "p2",
+          "rangeM": 10,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p1",
+          "b": "p3",
+          "rangeM": 16.18033988749895,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p1",
+          "b": "p4",
+          "rangeM": 16.18033988749895,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p2",
+          "b": "p3",
+          "rangeM": 10,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p2",
+          "b": "p4",
+          "rangeM": 16.18033988749895,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p3",
+          "b": "p4",
+          "rangeM": 9.999999999999998,
+          "source": "nan_rtt"
+        }
+      ],
+      "sigmaM": 2,
+      "actual": {
+        "consistent": true,
+        "resolved": false,
+        "culprits": [],
+        "reason": "ok",
+        "testable": true,
+        "triplesTested": 10,
+        "degenerateTriples": 1,
+        "planarity": {
+          "testable": true,
+          "consistent": true,
+          "outOfPlaneM": 0,
+          "negativeEigenM": 0,
+          "residualM": 0,
+          "sigmas": 0,
+          "eigenvalues": [
+            180.902,
+            180.902,
+            0,
+            0,
+            0
+          ],
+          "thresholdM": 6,
+          "reason": "ok"
+        }
+      }
+    },
+    {
+      "id": "five_phones_one_pair_off_by_20m_is_detected_and_unnamed",
+      "nodes": [
+        "p0",
+        "p1",
+        "p2",
+        "p3",
+        "p4"
+      ],
+      "edges": [
+        {
+          "a": "p0",
+          "b": "p1",
+          "rangeM": 30,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p0",
+          "b": "p2",
+          "rangeM": 16.18033988749895,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p0",
+          "b": "p3",
+          "rangeM": 16.18033988749895,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p0",
+          "b": "p4",
+          "rangeM": 10.000000000000002,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p1",
+          "b": "p2",
+          "rangeM": 10,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p1",
+          "b": "p3",
+          "rangeM": 16.18033988749895,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p1",
+          "b": "p4",
+          "rangeM": 16.18033988749895,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p2",
+          "b": "p3",
+          "rangeM": 10,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p2",
+          "b": "p4",
+          "rangeM": 16.18033988749895,
+          "source": "nan_rtt"
+        },
+        {
+          "a": "p3",
+          "b": "p4",
+          "rangeM": 9.999999999999998,
+          "source": "nan_rtt"
+        }
+      ],
+      "sigmaM": 2,
+      "actual": {
+        "consistent": false,
+        "resolved": false,
+        "culprits": [
+          [
+            "p0",
+            "p1"
+          ],
+          [
+            "p0",
+            "p2"
+          ],
+          [
+            "p1",
+            "p2"
+          ],
+          [
+            "p0",
+            "p4"
+          ],
+          [
+            "p1",
+            "p4"
+          ]
+        ],
+        "reason": "pair_contradicts_unresolved",
+        "testable": true,
+        "triplesTested": 10,
+        "violatingTriples": 2,
+        "worstSlackM": -3.81966,
+        "planarity": {
+          "testable": true,
+          "consistent": false,
+          "outOfPlaneM": 7.103323,
+          "negativeEigenM": 10.466876,
+          "residualM": 10.466876,
+          "sigmas": 5.233438,
+          "eigenvalues": [
+            469.339,
+            111.563,
+            50.457,
+            0,
+            -109.556
+          ],
+          "thresholdM": 6,
+          "reason": "pair_contradicts_unresolved"
+        },
+        "note": "a contradiction is detected exactly; no pair is named, at any number of phones"
+      }
+    }
+  ],
+  "connectivity": {
+    "families": {
+      "android_nan": [
+        "android_nan"
+      ],
+      "android_cs": [
+        "android_cs",
+        "android_nan"
+      ],
+      "android_uwb": [
+        "android_uwb",
+        "android_nan",
+        "android_cs"
+      ],
+      "iphone_uwb": [
+        "iphone_uwb"
+      ],
+      "iphone_ble": []
+    },
+    "canRange": [
+      {
+        "a": "android_nan",
+        "b": "android_nan",
+        "expected": true,
+        "actual": true
+      },
+      {
+        "a": "iphone_uwb",
+        "b": "iphone_uwb",
+        "expected": true,
+        "actual": true
+      },
+      {
+        "a": "iphone_uwb",
+        "b": "android_nan",
+        "expected": false,
+        "actual": false
+      },
+      {
+        "a": "iphone_ble",
+        "b": "android_nan",
+        "expected": false,
+        "actual": false
+      },
+      {
+        "a": "iphone_ble",
+        "b": "iphone_ble",
+        "expected": false,
+        "actual": false
+      },
+      {
+        "a": "android_cs",
+        "b": "android_nan",
+        "expected": true,
+        "actual": true
+      }
+    ],
+    "components": {
+      "components": [
+        [
+          "F",
+          "P",
+          "Q"
+        ],
+        [
+          "I"
+        ]
+      ],
+      "connected": false
+    },
+    "iphoneCrowdNoDatum": {
+      "finder": "F",
+      "datum": {
+        "rotation": "none",
+        "handedness": "none"
+      },
+      "redundancy": {
+        "phones": 4,
+        "edges": 6,
+        "shapeDof": 4,
+        "redundancy": 2
+      },
+      "connectivity": {
+        "components": [
+          [
+            "F",
+            "P",
+            "Q"
+          ],
+          [
+            "I"
+          ]
+        ],
+        "connected": false
+      },
+      "contradiction": {
+        "consistent": true,
+        "resolved": false,
+        "culprits": [],
+        "reason": "ok",
+        "testable": true,
+        "triplesTested": 1,
+        "degenerateTriples": 0,
+        "planarity": {
+          "testable": false,
+          "consistent": null,
+          "reason": "no_edge",
+          "missingPairs": 3,
+          "outOfPlaneM": null,
+          "negativeEigenM": null
+        }
+      },
+      "nodes": [
+        {
+          "id": "P",
+          "kind": "android_nan",
+          "sigmaM": 2,
+          "distanceM": 10,
+          "bearingDeg": null,
+          "directionKnown": false,
+          "mirrorSeparated": false,
+          "bearingSigmaDeg": 16.206,
+          "mirrorSeparationDeg": 120,
+          "reason": "bearing_datum_missing",
+          "admissibility": {
+            "admissible": true,
+            "altitudeSigmas": 4.330127,
+            "slackSigmas": 2.886751,
+            "areaM2": 43.30127
+          }
+        },
+        {
+          "id": "Q",
+          "kind": "android_nan",
+          "sigmaM": 2,
+          "distanceM": 10,
+          "bearingDeg": null,
+          "directionKnown": false,
+          "mirrorSeparated": false,
+          "bearingSigmaDeg": 16.206,
+          "mirrorSeparationDeg": 120,
+          "reason": "bearing_datum_missing",
+          "admissibility": {
+            "admissible": true,
+            "altitudeSigmas": 4.330127,
+            "slackSigmas": 2.886751,
+            "areaM2": 43.30127
+          }
+        },
+        {
+          "id": "I",
+          "kind": "iphone_ble",
+          "distanceM": null,
+          "bearingDeg": null,
+          "directionKnown": false,
+          "reason": "no_edge"
+        }
+      ],
+      "drawableArrows": 0
+    },
+    "iphoneCrowdWithFullDatum": {
+      "finder": "F",
+      "datum": {
+        "rotation": "bearing",
+        "handedness": "signed_motion"
+      },
+      "redundancy": {
+        "phones": 4,
+        "edges": 6,
+        "shapeDof": 4,
+        "redundancy": 2
+      },
+      "connectivity": {
+        "components": [
+          [
+            "F",
+            "P",
+            "Q"
+          ],
+          [
+            "I"
+          ]
+        ],
+        "connected": false
+      },
+      "contradiction": {
+        "consistent": true,
+        "resolved": false,
+        "culprits": [],
+        "reason": "ok",
+        "testable": true,
+        "triplesTested": 1,
+        "degenerateTriples": 0,
+        "planarity": {
+          "testable": false,
+          "consistent": null,
+          "reason": "no_edge",
+          "missingPairs": 3,
+          "outOfPlaneM": null,
+          "negativeEigenM": null
+        }
+      },
+      "nodes": [
+        {
+          "id": "P",
+          "kind": "android_nan",
+          "sigmaM": 2,
+          "distanceM": 10,
+          "bearingDeg": null,
+          "directionKnown": false,
+          "mirrorSeparated": false,
+          "bearingSigmaDeg": 16.206,
+          "mirrorSeparationDeg": 120,
+          "reason": "ambiguous_geometry",
+          "admissibility": {
+            "admissible": true,
+            "altitudeSigmas": 4.330127,
+            "slackSigmas": 2.886751,
+            "areaM2": 43.30127
+          }
+        },
+        {
+          "id": "Q",
+          "kind": "android_nan",
+          "sigmaM": 2,
+          "distanceM": 10,
+          "bearingDeg": null,
+          "directionKnown": false,
+          "mirrorSeparated": false,
+          "bearingSigmaDeg": 16.206,
+          "mirrorSeparationDeg": 120,
+          "reason": "ambiguous_geometry",
+          "admissibility": {
+            "admissible": true,
+            "altitudeSigmas": 4.330127,
+            "slackSigmas": 2.886751,
+            "areaM2": 43.30127
+          }
+        },
+        {
+          "id": "I",
+          "kind": "iphone_ble",
+          "distanceM": null,
+          "bearingDeg": null,
+          "directionKnown": false,
+          "reason": "no_edge"
+        }
+      ],
+      "drawableArrows": 0
+    }
+  },
+  "mirrors": [
+    {
+      "phones": 3,
+      "actual": {
+        "phones": 3,
+        "edges": 3,
+        "redundancy": 1,
+        "mirrorWorstResidualDeltaM": 0,
+        "worstResidualM": 0,
+        "handednessResolvedByRanges": false
+      }
+    },
+    {
+      "phones": 4,
+      "actual": {
+        "phones": 4,
+        "edges": 6,
+        "redundancy": 2,
+        "mirrorWorstResidualDeltaM": 0,
+        "worstResidualM": 0,
+        "handednessResolvedByRanges": false
+      }
+    },
+    {
+      "phones": 20,
+      "actual": {
+        "phones": 20,
+        "edges": 190,
+        "redundancy": 154,
+        "mirrorWorstResidualDeltaM": 0,
+        "worstResidualM": 0.000001,
+        "handednessResolvedByRanges": false
+      }
+    }
+  ],
+  "redundancy": [
+    {
+      "phones": 2,
+      "actual": {
+        "phones": 2,
+        "edges": 1,
+        "shapeDof": 0,
+        "redundancy": 1
+      }
+    },
+    {
+      "phones": 3,
+      "actual": {
+        "phones": 3,
+        "edges": 3,
+        "shapeDof": 2,
+        "redundancy": 1
+      }
+    },
+    {
+      "phones": 4,
+      "actual": {
+        "phones": 4,
+        "edges": 6,
+        "shapeDof": 4,
+        "redundancy": 2
+      }
+    },
+    {
+      "phones": 5,
+      "actual": {
+        "phones": 5,
+        "edges": 10,
+        "shapeDof": 6,
+        "redundancy": 4
+      }
+    },
+    {
+      "phones": 6,
+      "actual": {
+        "phones": 6,
+        "edges": 15,
+        "shapeDof": 8,
+        "redundancy": 7
+      }
+    },
+    {
+      "phones": 8,
+      "actual": {
+        "phones": 8,
+        "edges": 28,
+        "shapeDof": 12,
+        "redundancy": 16
+      }
+    },
+    {
+      "phones": 20,
+      "actual": {
+        "phones": 20,
+        "edges": 190,
+        "shapeDof": 36,
+        "redundancy": 154
+      }
+    }
+  ],
+  "gauges": [
+    {
+      "id": "nothing_declared",
+      "datum": {},
+      "expected": {
+        "rotation": "none",
+        "handedness": "none"
+      }
+    },
+    {
+      "id": "bearing_only",
+      "datum": {
+        "rotation": "bearing"
+      },
+      "expected": {
+        "rotation": "bearing",
+        "handedness": "none"
+      }
+    },
+    {
+      "id": "absolute_anchors_imply_rotation",
+      "datum": {
+        "handedness": "absolute_anchors"
+      },
+      "expected": {
+        "rotation": "bearing",
+        "handedness": "absolute_anchors"
+      }
+    }
+  ],
+  "ambiguity": [
+    {
+      "id": "nothing_known_both_gauges_free",
+      "knownPoints": [],
+      "knownDirectionsDeg": [],
+      "actual": {
+        "rotation": "free",
+        "handedness": "free",
+        "reason": "bearing_datum_missing",
+        "mirrorAxisDeg": null,
+        "note": "nothing is known: rotations about the finder AND every reflection through it survive"
+      }
+    },
+    {
+      "id": "one_measured_direction_pins_rotation_only",
+      "knownPoints": [],
+      "knownDirectionsDeg": [
+        63.4
+      ],
+      "actual": {
+        "rotation": "pinned",
+        "handedness": "free",
+        "reason": "handedness_missing",
+        "mirrorAxisDeg": 63.4,
+        "note": "exactly one reflection survives: the line that hosts every datum"
+      }
+    },
+    {
+      "id": "two_parallel_directions_still_one_line",
+      "knownPoints": [],
+      "knownDirectionsDeg": [
+        63.4,
+        63.4
+      ],
+      "actual": {
+        "rotation": "pinned",
+        "handedness": "free",
+        "reason": "handedness_missing",
+        "mirrorAxisDeg": 63.4,
+        "note": "exactly one reflection survives: the line that hosts every datum"
+      }
+    },
+    {
+      "id": "two_non_parallel_directions_pin_both",
+      "knownPoints": [],
+      "knownDirectionsDeg": [
+        63.4,
+        120
+      ],
+      "actual": {
+        "rotation": "pinned",
+        "handedness": "pinned",
+        "reason": "ok",
+        "mirrorAxisDeg": null,
+        "note": "no line through the finder hosts every datum, so only the identity fits"
+      }
+    },
+    {
+      "id": "one_known_position_leaves_the_mirror",
+      "knownPoints": [
+        {
+          "x": 10,
+          "y": 6
+        }
+      ],
+      "knownDirectionsDeg": [],
+      "actual": {
+        "rotation": "pinned",
+        "handedness": "free",
+        "reason": "handedness_missing",
+        "mirrorAxisDeg": 30.963757,
+        "note": "exactly one reflection survives: the line that hosts every datum"
+      }
+    },
+    {
+      "id": "collinear_positions_share_a_line",
+      "knownPoints": [
+        {
+          "x": 10,
+          "y": 6
+        },
+        {
+          "x": 20,
+          "y": 12
+        }
+      ],
+      "knownDirectionsDeg": [],
+      "actual": {
+        "rotation": "pinned",
+        "handedness": "free",
+        "reason": "handedness_missing",
+        "mirrorAxisDeg": 30.963757,
+        "note": "exactly one reflection survives: the line that hosts every datum"
+      }
+    },
+    {
+      "id": "non_collinear_positions_pin_both",
+      "knownPoints": [
+        {
+          "x": 10,
+          "y": 6
+        },
+        {
+          "x": 4,
+          "y": 9
+        }
+      ],
+      "knownDirectionsDeg": [],
+      "actual": {
+        "rotation": "pinned",
+        "handedness": "pinned",
+        "reason": "ok",
+        "mirrorAxisDeg": null,
+        "note": "no line through the finder hosts every datum, so only the identity fits"
+      }
+    }
+  ],
+  "stale": [
+    {
+      "sigmaM": 2,
+      "ageSec": 0,
+      "actual": 2
+    },
+    {
+      "sigmaM": 2,
+      "ageSec": 1,
+      "actual": 2.441311
+    },
+    {
+      "sigmaM": 2,
+      "ageSec": 5,
+      "actual": 7.28011
+    },
+    {
+      "sigmaM": 0.15,
+      "ageSec": 10,
+      "actual": 14.000804
+    }
+  ],
+  "sigma": [
+    {
+      "sigmaM": 0.15,
+      "sideM": 3,
+      "actual": 4.052
+    },
+    {
+      "sigmaM": 0.15,
+      "sideM": 4,
+      "actual": 3.039
+    },
+    {
+      "sigmaM": 0.15,
+      "sideM": 10,
+      "actual": 1.216
+    },
+    {
+      "sigmaM": 0.15,
+      "sideM": 20,
+      "actual": 0.608
+    },
+    {
+      "sigmaM": 0.3,
+      "sideM": 3,
+      "actual": 8.102
+    },
+    {
+      "sigmaM": 0.3,
+      "sideM": 4,
+      "actual": 6.078
+    },
+    {
+      "sigmaM": 0.3,
+      "sideM": 10,
+      "actual": 2.431
+    },
+    {
+      "sigmaM": 0.3,
+      "sideM": 20,
+      "actual": 1.216
+    },
+    {
+      "sigmaM": 1,
+      "sideM": 3,
+      "actual": 27.009
+    },
+    {
+      "sigmaM": 1,
+      "sideM": 4,
+      "actual": 20.257
+    },
+    {
+      "sigmaM": 1,
+      "sideM": 10,
+      "actual": 8.103
+    },
+    {
+      "sigmaM": 1,
+      "sideM": 20,
+      "actual": 4.051
+    },
+    {
+      "sigmaM": 2,
+      "sideM": 3,
+      "actual": 54.017
+    },
+    {
+      "sigmaM": 2,
+      "sideM": 4,
+      "actual": 40.508
+    },
+    {
+      "sigmaM": 2,
+      "sideM": 10,
+      "actual": 16.206
+    },
+    {
+      "sigmaM": 2,
+      "sideM": 20,
+      "actual": 8.103
+    }
+  ],
+  "simulation": {
+    "seed": 20260818,
+    "triangles": [
+      {
+        "sideM": 3,
+        "sigmaM": 0.15,
+        "datum": "none",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 4.087,
+        "reasons": {
+          "bearing_datum_missing": 400
+        }
+      },
+      {
+        "sideM": 3,
+        "sigmaM": 0.15,
+        "datum": "bearing_only",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 60.008,
+        "reasons": {
+          "handedness_missing": 400
+        }
+      },
+      {
+        "sideM": 3,
+        "sigmaM": 0.15,
+        "datum": "full",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 1,
+        "refusedRate": 0,
+        "medianErrDeg": 2.85,
+        "p90ErrDeg": 6.359,
+        "within20Rate": 1,
+        "wrongArrowRate": 0,
+        "meanDeclaredSigmaDeg": 4.087,
+        "reasons": {
+          "ok": 400
+        }
+      },
+      {
+        "sideM": 4,
+        "sigmaM": 0.15,
+        "datum": "none",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 3.054,
+        "reasons": {
+          "bearing_datum_missing": 400
+        }
+      },
+      {
+        "sideM": 4,
+        "sigmaM": 0.15,
+        "datum": "bearing_only",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 60.01,
+        "reasons": {
+          "handedness_missing": 400
+        }
+      },
+      {
+        "sideM": 4,
+        "sigmaM": 0.15,
+        "datum": "full",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 1,
+        "refusedRate": 0,
+        "medianErrDeg": 2.139,
+        "p90ErrDeg": 4.77,
+        "within20Rate": 1,
+        "wrongArrowRate": 0,
+        "meanDeclaredSigmaDeg": 3.054,
+        "reasons": {
+          "ok": 400
+        }
+      },
+      {
+        "sideM": 10,
+        "sigmaM": 0.15,
+        "datum": "none",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 1.217,
+        "reasons": {
+          "bearing_datum_missing": 400
+        }
+      },
+      {
+        "sideM": 10,
+        "sigmaM": 0.15,
+        "datum": "bearing_only",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 60.007,
+        "reasons": {
+          "handedness_missing": 400
+        }
+      },
+      {
+        "sideM": 10,
+        "sigmaM": 0.15,
+        "datum": "full",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 1,
+        "refusedRate": 0,
+        "medianErrDeg": 0.842,
+        "p90ErrDeg": 1.917,
+        "within20Rate": 1,
+        "wrongArrowRate": 0,
+        "meanDeclaredSigmaDeg": 1.217,
+        "reasons": {
+          "ok": 400
+        }
+      },
+      {
+        "sideM": 3,
+        "sigmaM": 0.3,
+        "datum": "none",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 8.4,
+        "reasons": {
+          "bearing_datum_missing": 400
+        }
+      },
+      {
+        "sideM": 3,
+        "sigmaM": 0.3,
+        "datum": "bearing_only",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 59.964,
+        "reasons": {
+          "handedness_missing": 400
+        }
+      },
+      {
+        "sideM": 3,
+        "sigmaM": 0.3,
+        "datum": "full",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0.92,
+        "refusedRate": 0.08,
+        "medianErrDeg": 5.362,
+        "p90ErrDeg": 11.144,
+        "within20Rate": 0.9918,
+        "wrongArrowRate": 0.0082,
+        "meanDeclaredSigmaDeg": 8.4,
+        "reasons": {
+          "ok": 368,
+          "ambiguous_geometry": 32
+        }
+      },
+      {
+        "sideM": 4,
+        "sigmaM": 0.3,
+        "datum": "none",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 6.199,
+        "reasons": {
+          "bearing_datum_missing": 400
+        }
+      },
+      {
+        "sideM": 4,
+        "sigmaM": 0.3,
+        "datum": "bearing_only",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 59.997,
+        "reasons": {
+          "handedness_missing": 400
+        }
+      },
+      {
+        "sideM": 4,
+        "sigmaM": 0.3,
+        "datum": "full",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 1,
+        "refusedRate": 0,
+        "medianErrDeg": 4.311,
+        "p90ErrDeg": 9.524,
+        "within20Rate": 0.9975,
+        "wrongArrowRate": 0.0025,
+        "meanDeclaredSigmaDeg": 6.199,
+        "reasons": {
+          "ok": 400
+        }
+      },
+      {
+        "sideM": 10,
+        "sigmaM": 0.3,
+        "datum": "none",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 2.439,
+        "reasons": {
+          "bearing_datum_missing": 400
+        }
+      },
+      {
+        "sideM": 10,
+        "sigmaM": 0.3,
+        "datum": "bearing_only",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 60.01,
+        "reasons": {
+          "handedness_missing": 400
+        }
+      },
+      {
+        "sideM": 10,
+        "sigmaM": 0.3,
+        "datum": "full",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 1,
+        "refusedRate": 0,
+        "medianErrDeg": 1.695,
+        "p90ErrDeg": 3.854,
+        "within20Rate": 1,
+        "wrongArrowRate": 0,
+        "meanDeclaredSigmaDeg": 2.439,
+        "reasons": {
+          "ok": 400
+        }
+      },
+      {
+        "sideM": 3,
+        "sigmaM": 1,
+        "datum": "none",
+        "trials": 400,
+        "admissibleRate": 0.1775,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 34.942,
+        "reasons": {
+          "degenerate_geometry": 284,
+          "bearing_datum_missing": 71,
+          "ranges_contradict": 45
+        }
+      },
+      {
+        "sideM": 3,
+        "sigmaM": 1,
+        "datum": "bearing_only",
+        "trials": 400,
+        "admissibleRate": 0.1775,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 68.317,
+        "reasons": {
+          "degenerate_geometry": 284,
+          "handedness_missing": 71,
+          "ranges_contradict": 45
+        }
+      },
+      {
+        "sideM": 3,
+        "sigmaM": 1,
+        "datum": "full",
+        "trials": 400,
+        "admissibleRate": 0.1775,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 34.942,
+        "reasons": {
+          "degenerate_geometry": 284,
+          "ambiguous_geometry": 71,
+          "ranges_contradict": 45
+        }
+      },
+      {
+        "sideM": 4,
+        "sigmaM": 1,
+        "datum": "none",
+        "trials": 400,
+        "admissibleRate": 0.5775,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 23.722,
+        "reasons": {
+          "bearing_datum_missing": 231,
+          "degenerate_geometry": 157,
+          "ranges_contradict": 12
+        }
+      },
+      {
+        "sideM": 4,
+        "sigmaM": 1,
+        "datum": "bearing_only",
+        "trials": 400,
+        "admissibleRate": 0.5775,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 63.352,
+        "reasons": {
+          "handedness_missing": 231,
+          "degenerate_geometry": 157,
+          "ranges_contradict": 12
+        }
+      },
+      {
+        "sideM": 4,
+        "sigmaM": 1,
+        "datum": "full",
+        "trials": 400,
+        "admissibleRate": 0.5775,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 23.722,
+        "reasons": {
+          "ambiguous_geometry": 231,
+          "degenerate_geometry": 157,
+          "ranges_contradict": 12
+        }
+      },
+      {
+        "sideM": 10,
+        "sigmaM": 1,
+        "datum": "none",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 8.4,
+        "reasons": {
+          "bearing_datum_missing": 400
+        }
+      },
+      {
+        "sideM": 10,
+        "sigmaM": 1,
+        "datum": "bearing_only",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 59.964,
+        "reasons": {
+          "handedness_missing": 400
+        }
+      },
+      {
+        "sideM": 10,
+        "sigmaM": 1,
+        "datum": "full",
+        "trials": 400,
+        "admissibleRate": 1,
+        "arrowRate": 0.92,
+        "refusedRate": 0.08,
+        "medianErrDeg": 5.362,
+        "p90ErrDeg": 11.144,
+        "within20Rate": 0.9918,
+        "wrongArrowRate": 0.0082,
+        "meanDeclaredSigmaDeg": 8.4,
+        "reasons": {
+          "ok": 368,
+          "ambiguous_geometry": 32
+        }
+      },
+      {
+        "sideM": 3,
+        "sigmaM": 2,
+        "datum": "none",
+        "trials": 400,
+        "admissibleRate": 0.01,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 46.524,
+        "reasons": {
+          "ranges_contradict": 216,
+          "degenerate_geometry": 180,
+          "bearing_datum_missing": 4
+        }
+      },
+      {
+        "sideM": 3,
+        "sigmaM": 2,
+        "datum": "bearing_only",
+        "trials": 400,
+        "admissibleRate": 0.01,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 74.289,
+        "reasons": {
+          "ranges_contradict": 216,
+          "degenerate_geometry": 180,
+          "handedness_missing": 4
+        }
+      },
+      {
+        "sideM": 3,
+        "sigmaM": 2,
+        "datum": "full",
+        "trials": 400,
+        "admissibleRate": 0.01,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 46.524,
+        "reasons": {
+          "ranges_contradict": 216,
+          "degenerate_geometry": 180,
+          "ambiguous_geometry": 4
+        }
+      },
+      {
+        "sideM": 4,
+        "sigmaM": 2,
+        "datum": "none",
+        "trials": 400,
+        "admissibleRate": 0.03,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 48.238,
+        "reasons": {
+          "degenerate_geometry": 251,
+          "ranges_contradict": 137,
+          "bearing_datum_missing": 12
+        }
+      },
+      {
+        "sideM": 4,
+        "sigmaM": 2,
+        "datum": "bearing_only",
+        "trials": 400,
+        "admissibleRate": 0.03,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 76.819,
+        "reasons": {
+          "degenerate_geometry": 251,
+          "ranges_contradict": 137,
+          "handedness_missing": 12
+        }
+      },
+      {
+        "sideM": 4,
+        "sigmaM": 2,
+        "datum": "full",
+        "trials": 400,
+        "admissibleRate": 0.03,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 48.238,
+        "reasons": {
+          "degenerate_geometry": 251,
+          "ranges_contradict": 137,
+          "ambiguous_geometry": 12
+        }
+      },
+      {
+        "sideM": 10,
+        "sigmaM": 2,
+        "datum": "none",
+        "trials": 400,
+        "admissibleRate": 0.8725,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 18.615,
+        "reasons": {
+          "bearing_datum_missing": 349,
+          "degenerate_geometry": 45,
+          "ranges_contradict": 6
+        }
+      },
+      {
+        "sideM": 10,
+        "sigmaM": 2,
+        "datum": "bearing_only",
+        "trials": 400,
+        "admissibleRate": 0.8725,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 60.887,
+        "reasons": {
+          "handedness_missing": 349,
+          "degenerate_geometry": 45,
+          "ranges_contradict": 6
+        }
+      },
+      {
+        "sideM": 10,
+        "sigmaM": 2,
+        "datum": "full",
+        "trials": 400,
+        "admissibleRate": 0.8725,
+        "arrowRate": 0,
+        "refusedRate": 1,
+        "medianErrDeg": null,
+        "p90ErrDeg": null,
+        "within20Rate": null,
+        "wrongArrowRate": null,
+        "meanDeclaredSigmaDeg": 18.615,
+        "reasons": {
+          "ambiguous_geometry": 349,
+          "degenerate_geometry": 45,
+          "ranges_contradict": 6
+        }
+      }
+    ],
+    "contradiction": [
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 0,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 0,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 2,
+        "trials": 300,
+        "inequalityCaughtRate": 0.0167,
+        "gramCaughtRate": 0,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 4,
+        "trials": 300,
+        "inequalityCaughtRate": 0.0467,
+        "gramCaughtRate": 0,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 6,
+        "trials": 300,
+        "inequalityCaughtRate": 0.1167,
+        "gramCaughtRate": 0,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 8,
+        "trials": 300,
+        "inequalityCaughtRate": 0.2967,
+        "gramCaughtRate": 0.0167,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 12,
+        "trials": 300,
+        "inequalityCaughtRate": 0.6633,
+        "gramCaughtRate": 0.1867,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 20,
+        "trials": 300,
+        "inequalityCaughtRate": 1,
+        "gramCaughtRate": 0.93,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 0,
+        "trials": 300,
+        "inequalityCaughtRate": 0.1667,
+        "gramCaughtRate": 0.1533,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 2,
+        "trials": 300,
+        "inequalityCaughtRate": 0.0933,
+        "gramCaughtRate": 0.1433,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 4,
+        "trials": 300,
+        "inequalityCaughtRate": 0.08,
+        "gramCaughtRate": 0.12,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 6,
+        "trials": 300,
+        "inequalityCaughtRate": 0.0933,
+        "gramCaughtRate": 0.0967,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 8,
+        "trials": 300,
+        "inequalityCaughtRate": 0.1467,
+        "gramCaughtRate": 0.07,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 12,
+        "trials": 300,
+        "inequalityCaughtRate": 0.4967,
+        "gramCaughtRate": 0.1733,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 20,
+        "trials": 300,
+        "inequalityCaughtRate": 0.99,
+        "gramCaughtRate": 0.96,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 0,
+        "trials": 300,
+        "inequalityCaughtRate": 0.5233,
+        "gramCaughtRate": 0.6033,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 2,
+        "trials": 300,
+        "inequalityCaughtRate": 0.41,
+        "gramCaughtRate": 0.5967,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 4,
+        "trials": 300,
+        "inequalityCaughtRate": 0.3633,
+        "gramCaughtRate": 0.68,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 6,
+        "trials": 300,
+        "inequalityCaughtRate": 0.3533,
+        "gramCaughtRate": 0.7667,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 8,
+        "trials": 300,
+        "inequalityCaughtRate": 0.3567,
+        "gramCaughtRate": 0.84,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 12,
+        "trials": 300,
+        "inequalityCaughtRate": 0.43,
+        "gramCaughtRate": 0.9333,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "sigmaM": 2,
+        "deltaM": 20,
+        "trials": 300,
+        "inequalityCaughtRate": 0.95,
+        "gramCaughtRate": 0.9967,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 0,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 0,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 2,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 0,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 4,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 0,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 6,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 0,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 8,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 0,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 12,
+        "trials": 300,
+        "inequalityCaughtRate": 1,
+        "gramCaughtRate": 1,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 20,
+        "trials": 300,
+        "inequalityCaughtRate": 1,
+        "gramCaughtRate": 1,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 0,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 0.9267,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 2,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 1,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 4,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 1,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 6,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 1,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 8,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 1,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 12,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 0.98,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 20,
+        "trials": 300,
+        "inequalityCaughtRate": 1,
+        "gramCaughtRate": 1,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 0,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 1,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 2,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 1,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 4,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 1,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 6,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 1,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 8,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 1,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 12,
+        "trials": 300,
+        "inequalityCaughtRate": 0,
+        "gramCaughtRate": 1,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "sigmaM": 0.15,
+        "deltaM": 20,
+        "trials": 300,
+        "inequalityCaughtRate": 1,
+        "gramCaughtRate": 1,
+        "namedRate": null,
+        "note": "naming a culprit is not implemented: measured at 6 % named / 6 % wrong at N=5, +8 m (see the doc)"
+      }
+    ],
+    "mirrors": [
+      {
+        "phones": 3,
+        "edges": 3,
+        "redundancy": 1,
+        "mirrorWorstResidualDeltaM": 0,
+        "worstResidualM": 0,
+        "handednessResolvedByRanges": false
+      },
+      {
+        "phones": 4,
+        "edges": 6,
+        "redundancy": 2,
+        "mirrorWorstResidualDeltaM": 0,
+        "worstResidualM": 0,
+        "handednessResolvedByRanges": false
+      },
+      {
+        "phones": 5,
+        "edges": 10,
+        "redundancy": 4,
+        "mirrorWorstResidualDeltaM": 0,
+        "worstResidualM": 0,
+        "handednessResolvedByRanges": false
+      },
+      {
+        "phones": 8,
+        "edges": 28,
+        "redundancy": 16,
+        "mirrorWorstResidualDeltaM": 0,
+        "worstResidualM": 0,
+        "handednessResolvedByRanges": false
+      },
+      {
+        "phones": 12,
+        "edges": 66,
+        "redundancy": 46,
+        "mirrorWorstResidualDeltaM": 0,
+        "worstResidualM": 0,
+        "handednessResolvedByRanges": false
+      },
+      {
+        "phones": 20,
+        "edges": 190,
+        "redundancy": 154,
+        "mirrorWorstResidualDeltaM": 0,
+        "worstResidualM": 0.000001,
+        "handednessResolvedByRanges": false
+      }
+    ],
+    "sensitivity": [
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "deltaM": 0,
+        "planarityResidualM": 0,
+        "redundancy": 1
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "deltaM": 1,
+        "planarityResidualM": 0,
+        "redundancy": 1
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "deltaM": 2,
+        "planarityResidualM": 0,
+        "redundancy": 1
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "deltaM": 4,
+        "planarityResidualM": 0,
+        "redundancy": 1
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "deltaM": 8,
+        "planarityResidualM": 0,
+        "redundancy": 1
+      },
+      {
+        "phones": 3,
+        "spacingM": 10,
+        "deltaM": 16,
+        "planarityResidualM": 6.78233,
+        "redundancy": 1
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "deltaM": 0,
+        "planarityResidualM": 0,
+        "redundancy": 2
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "deltaM": 1,
+        "planarityResidualM": 2.2305,
+        "redundancy": 2
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "deltaM": 2,
+        "planarityResidualM": 3.131181,
+        "redundancy": 2
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "deltaM": 4,
+        "planarityResidualM": 4.305613,
+        "redundancy": 2
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "deltaM": 8,
+        "planarityResidualM": 5.561178,
+        "redundancy": 2
+      },
+      {
+        "phones": 4,
+        "spacingM": 10,
+        "deltaM": 16,
+        "planarityResidualM": 6.63325,
+        "redundancy": 2
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "deltaM": 0,
+        "planarityResidualM": 0,
+        "redundancy": 4
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "deltaM": 1,
+        "planarityResidualM": 2.733646,
+        "redundancy": 4
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "deltaM": 2,
+        "planarityResidualM": 3.918588,
+        "redundancy": 4
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "deltaM": 4,
+        "planarityResidualM": 5.647433,
+        "redundancy": 4
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "deltaM": 8,
+        "planarityResidualM": 8.004277,
+        "redundancy": 4
+      },
+      {
+        "phones": 5,
+        "spacingM": 10,
+        "deltaM": 16,
+        "planarityResidualM": 8.201738,
+        "redundancy": 4
+      },
+      {
+        "phones": 6,
+        "spacingM": 10,
+        "deltaM": 0,
+        "planarityResidualM": 0,
+        "redundancy": 7
+      },
+      {
+        "phones": 6,
+        "spacingM": 10,
+        "deltaM": 1,
+        "planarityResidualM": 2.949195,
+        "redundancy": 7
+      },
+      {
+        "phones": 6,
+        "spacingM": 10,
+        "deltaM": 2,
+        "planarityResidualM": 4.254167,
+        "redundancy": 7
+      },
+      {
+        "phones": 6,
+        "spacingM": 10,
+        "deltaM": 4,
+        "planarityResidualM": 6.229867,
+        "redundancy": 7
+      },
+      {
+        "phones": 6,
+        "spacingM": 10,
+        "deltaM": 8,
+        "planarityResidualM": 9.265533,
+        "redundancy": 7
+      },
+      {
+        "phones": 6,
+        "spacingM": 10,
+        "deltaM": 16,
+        "planarityResidualM": 13.185223,
+        "redundancy": 7
+      },
+      {
+        "phones": 8,
+        "spacingM": 10,
+        "deltaM": 0,
+        "planarityResidualM": 0.000001,
+        "redundancy": 16
+      },
+      {
+        "phones": 8,
+        "spacingM": 10,
+        "deltaM": 1,
+        "planarityResidualM": 3.1177,
+        "redundancy": 16
+      },
+      {
+        "phones": 8,
+        "spacingM": 10,
+        "deltaM": 2,
+        "planarityResidualM": 4.509948,
+        "redundancy": 16
+      },
+      {
+        "phones": 8,
+        "spacingM": 10,
+        "deltaM": 4,
+        "planarityResidualM": 6.65145,
+        "redundancy": 16
+      },
+      {
+        "phones": 8,
+        "spacingM": 10,
+        "deltaM": 8,
+        "planarityResidualM": 10.116965,
+        "redundancy": 16
+      },
+      {
+        "phones": 8,
+        "spacingM": 10,
+        "deltaM": 16,
+        "planarityResidualM": 15.949628,
+        "redundancy": 16
+      }
+    ]
+  }
+}
