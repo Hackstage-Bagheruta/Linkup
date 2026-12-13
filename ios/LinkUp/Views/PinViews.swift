@@ -71,8 +71,8 @@ enum PinFindScreen: Equatable {
 /// `(pin.latitude, pin.longitude)` without hiding the arrow on indoor GPS accuracy or F2 gates.
 /// Close-range Bluetooth proximity (`bleCloseRange`) activates ONLY once within `closeBleRadiusM` (15 m).
 struct DirectPinNav: Equatable {
-    static let closeBleRadiusM: Double = 15.0
-    static let arrivedRadiusM: Double = 3.0
+    static let closeBleRadiusM: Double = PinLink.bleHandoffM
+    static let arrivedRadiusM: Double = PinLink.arrivedM
 
     let screen: PinFindScreen
     let distanceM: Double?

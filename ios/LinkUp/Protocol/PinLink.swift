@@ -27,6 +27,10 @@ public enum PinLink {
     public static let ttlSec: Double = 1800
     /// A pin whose `t` is at most this far ahead of the receiver's clock is still accepted (inclusive).
     public static let futureSkewSec: Double = 300
+    /// PIN-1 v1.1 (human lead): the arrow is always shown outside this radius (raw metres, inclusive).
+    public static let arrivedM: Double = 3
+    /// PIN-1 v1.1: inside this radius BLE proximity is shown next to the arrow (`bleCloseRange`).
+    public static let bleHandoffM: Double = 15
 
     /// Suggested default sentences (editable, English), PIN-1 §2.4.
     public static let defaultPinSentence = "Here I am"
@@ -109,7 +113,18 @@ public enum PinLink {
         public let bearingDeg: Double?
         /// Display-rounded metres; non-nil for `.arrow` and `.arrived`.
         public let distanceM: Double?
+        /// `d <= bleHandoffM` for `.arrow` / `.arrived`, false otherwise (PIN-1 v1.1).
+        public let bleCloseRange: Bool
         public let label: String
+
+        public init(state: GuidanceState, bearingDeg: Double?, distanceM: Double?, bleCloseRange: Bool = false,
+                    label: String) {
+            self.state = state
+            self.bearingDeg = bearingDeg
+            self.distanceM = distanceM
+            self.bleCloseRange = bleCloseRange
+            self.label = label
+        }
     }
 
     // MARK: - Send
@@ -264,9 +279,9 @@ public enum PinLink {
         return r >= 360 ? 0 : r
     }
 
-    /// The `arrived` rule on raw values: inclusive, `d <= ownAccM + pinAcc` (§5 row 3, core `isArrived`).
-    public static func isArrived(d: Double, ownAccM: Double, pinAcc: Int) -> Bool {
-        d <= ownAccM + Double(pinAcc)
+    /// The `arrived` rule on the raw distance: inclusive, `d <= arrivedM` (§5 row 3, core `isArrived`).
+    public static func isArrived(d: Double) -> Bool {
+        d <= arrivedM
     }
 
     /// Compass guidance from the receiver's LIVE position toward a static pin. Takes no heading: the screen arrow
@@ -285,13 +300,14 @@ public enum PinLink {
         let pinLon = pin.longitude
         let d = RadarDirectionMath.haversineDistanceMeters(lat1: lat, lon1: lon, lat2: pinLat, lon2: pinLon)
         let distanceM = roundDistanceM(d)
-        if isArrived(d: d, ownAccM: acc, pinAcc: pin.acc) {
-            return Guidance(state: .arrived, bearingDeg: nil, distanceM: distanceM,
-                            label: "You're there (~\(formatDistance(distanceM)))")
+        let close = d <= bleHandoffM
+        if isArrived(d: d) {
+            return Guidance(state: .arrived, bearingDeg: nil, distanceM: distanceM, bleCloseRange: close,
+                            label: "You're right here (~\(formatDistance(distanceM)))")
         }
         let bearing = RadarDirectionMath.initialBearingDegrees(lat1: lat, lon1: lon, lat2: pinLat, lon2: pinLon)
         return Guidance(state: .arrow, bearingDeg: roundBearingDeg(bearing), distanceM: distanceM,
-                        label: "\(formatDistance(distanceM)) away")
+                        bleCloseRange: close, label: "~\(formatDistance(distanceM)) away")
     }
 
     // MARK: - Display helpers

@@ -136,7 +136,7 @@ final class PinLinkTests: XCTestCase {
     /// pinGuidance: state, rounded bearing (true north), rounded distance and label, exactly.
     func testGuidanceVectors() throws {
         let cases = try XCTUnwrap(try loadVectors()["guidance"] as? [[String: Any]])
-        XCTAssertEqual(cases.count, 22)
+        XCTAssertEqual(cases.count, 24)
         for v in cases {
             let id = v["id"] as? String ?? "?"
             let input = try XCTUnwrap(v["input"] as? [String: Any])
@@ -152,6 +152,7 @@ final class PinLinkTests: XCTestCase {
             XCTAssertEqual(g.state.rawValue, expected["state"] as? String, id)
             XCTAssertEqual(g.bearingDeg, optionalNumber(expected["bearingDeg"]), id)
             XCTAssertEqual(g.distanceM, optionalNumber(expected["distanceM"]), id)
+            XCTAssertEqual(g.bleCloseRange, expected["bleCloseRange"] as? Bool, id)
             XCTAssertEqual(g.label, expected["label"] as? String, id)
         }
     }
@@ -159,7 +160,7 @@ final class PinLinkTests: XCTestCase {
     /// Pure helpers at EXACT ties (the guidance group avoids ties): half away from zero, inclusive arrived.
     func testRoundingVectors() throws {
         let cases = try XCTUnwrap(try loadVectors()["rounding"] as? [[String: Any]])
-        XCTAssertEqual(cases.count, 19)
+        XCTAssertEqual(cases.count, 20)
         for v in cases {
             let id = v["id"] as? String ?? "?"
             let input = try XCTUnwrap(v["input"] as? [String: Any])
@@ -172,9 +173,7 @@ final class PinLinkTests: XCTestCase {
             case "bearing":
                 XCTAssertEqual(PinLink.roundBearingDeg(number(input["b"])), optionalNumber(expected["bearingDeg"]), id)
             case "arrived":
-                XCTAssertEqual(PinLink.isArrived(d: number(input["d"]), ownAccM: number(input["ownAccM"]),
-                                                 pinAcc: try XCTUnwrap(input["pinAcc"] as? Int, id)),
-                               expected["arrived"] as? Bool, id)
+                XCTAssertEqual(PinLink.isArrived(d: number(input["d"])), expected["arrived"] as? Bool, id)
             default:
                 XCTFail("\(id): unknown fn")
             }
