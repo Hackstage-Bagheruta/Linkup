@@ -32,9 +32,12 @@ HALO_GEOJSON_PATH = REPO_ROOT / "fixtures" / "map" / "halo.geojson"
 VENUES_JSON_PATH = REPO_ROOT / "fixtures" / "map" / "venues.json"
 HEAT_ZONES_PATH = REPO_ROOT / "fixtures" / "map" / "heat_zones.json"
 
-# Approximate coordinates on Bd. Expozitiei between Romexpo (OSM way/88172265) and Piata Presei
-# per human lead; 500 m selection margin also covers the Romexpo complex until exact phone GPS arrives.
-HALO_DEFAULT_CENTER: tuple[float, float] = (26.069000, 44.475200)  # (lon, lat)
+# HALO Events Center inside the ROMEXPO grounds (Bd. Marasti 65-67, car access Entrance C, Bd. Expozitiei).
+# Coordinates from the venue's public listings (bcc.dnsc.ro/venue map link and the mindtrip.ai venue page,
+# both 44.4767981, 26.0628432). The earlier placeholder (26.069, 44.4752) sat ~0.5 km ESE of the hall, so a
+# phone standing inside Sala Halo was drawn far from the layout (field report 2026-12-13). The indoor layout
+# stays schematic (is_placeholder_location stays true); the 500 m selection margin absorbs indoor GPS error.
+HALO_DEFAULT_CENTER: tuple[float, float] = (26.062843, 44.476798)  # (lon, lat)
 HALO_DEFAULT_ZOOM = 19.0
 HALO_SELECTION_MARGIN_M = 500.0
 NIBIRU_SELECTION_BBOX = [28.610000, 43.945000, 28.665000, 43.985000]  # [W, S, E, N] (MEET-1/LOW-6 bounds)

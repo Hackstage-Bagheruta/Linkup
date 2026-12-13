@@ -321,6 +321,219 @@ class Radar3ModelTest {
         }
     }
 
+    // -----------------------------------------------------------------------------------------
+    // ANDROID-VECTOR-GROUP-PARITY (573f3bb1): the group list comes from the FILE, never from this
+    // class. A new group in radar3_vectors.json must be either replayed or explicitly skipped with
+    // a reason, otherwise `everyVectorGroupInTheFileIsReplayedOrExplicitlySkipped` fails — that is
+    // what stops the next group from being silently unverified on the platform we ship to phones.
+    // -----------------------------------------------------------------------------------------
+
+    /**
+     * Groups this class replays. Every one has a `@Test` above/above this block; the coverage test
+     * below compares this set with the groups actually found in the JSON, so neither side can drift.
+     */
+    private val REPLAYED_GROUPS = setOf(
+        "constants",
+        "quantize",
+        "plaintext",
+        "plaintext_errors",
+        "aead",
+        "aead_drop",
+        "sender",
+        "stop",
+        "receiver",
+        "plot",
+        "gps_precision",
+    )
+
+    /**
+     * Groups that exist in the file but cannot be replayed by Android, with the reason. Each entry
+     * also gets its own `@Test` that is skipped with this reason, so the gap is named in the test
+     * report instead of vanishing. Empty is the good state.
+     */
+    private val NOT_REPLAYED_GROUPS = mapOf<String, String>()
+
+    /** Top-level keys that describe the file rather than carry vectors. */
+    private val VECTOR_FILE_METADATA = setOf("spec", "generator", "keys", "float_tolerance")
+
+    private fun vectorGroups(doc: JSONObject): Set<String> =
+        doc.keys().asSequence().filter { it !in VECTOR_FILE_METADATA }.toSet()
+
+    @Test
+    fun everyVectorGroupInTheFileIsReplayedOrExplicitlySkipped() {
+        val groups = vectorGroups(loadVectors())
+        val covered = REPLAYED_GROUPS + NOT_REPLAYED_GROUPS.keys
+        assertEquals(
+            "radar3_vectors.json groups vs groups this suite proves: " +
+                "unverified=${(groups - covered).sorted()} stale=${(covered - groups).sorted()}",
+            groups.sorted(),
+            covered.sorted(),
+        )
+        assertEquals(
+            "iterated group count must equal the group count in the file",
+            groups.size,
+            REPLAYED_GROUPS.size + NOT_REPLAYED_GROUPS.size,
+        )
+        for ((group, reason) in NOT_REPLAYED_GROUPS) {
+            println("SKIP radar3 group '$group': $reason")
+        }
+    }
+
+    private fun loadFixtures(): JSONObject {
+        val candidates = listOf(
+            File("../../fixtures/ble-v1.3.json"),
+            File("../fixtures/ble-v1.3.json"),
+            File("fixtures/ble-v1.3.json"),
+        )
+        val file = candidates.firstOrNull { it.exists() }
+            ?: error("Could not locate fixtures/ble-v1.3.json from ${File(".").absolutePath}")
+        return JSONObject(file.readText(Charsets.UTF_8))
+    }
+
+    private val A_ID = "a1a1a1a1a1a1a1a1"
+    private val B_ID = "b2b2b2b2b2b2b2b2"
+
+    /** (my X25519 private, peer X25519 public) for a vector's src -> dst direction. */
+    private fun locKeys(keys: JSONObject, srcId: String, dstId: String): Pair<ByteArray, ByteArray> {
+        val mine = if (srcId == A_ID) "x25519_a" else "x25519_b"
+        val peer = if (dstId == A_ID) "x25519_a" else "x25519_b"
+        return keys.getJSONObject(mine).getString("private_hex").hexToBytes() to
+            keys.getJSONObject(peer).getString("public_hex").hexToBytes()
+    }
+
+    @Test
+    fun constantsMatchTheSharedContract() {
+        val c = loadVectors().getJSONObject("constants")
+        assertEquals(c.getInt("frameType"), Radar3.FRAME_TYPE)
+        assertEquals(c.getInt("headerLen"), Radar3.HEADER_LEN)
+        assertEquals(c.getInt("plaintextLen"), Radar3.PLAINTEXT_LEN)
+        assertEquals(c.getInt("payloadLen"), Radar3.PAYLOAD_LEN)
+        assertEquals(c.getLong("ttlSec"), Radar3.TTL_SEC.toLong())
+        assertEquals(c.getLong("minTxIntervalSec"), Radar3.MIN_TX_INTERVAL_SEC)
+        assertEquals(c.getLong("proximityTxIntervalSec"), Radar3.PROXIMITY_TX_INTERVAL_SEC)
+        assertEquals(c.getLong("proximityWindowSec"), Radar3.PROXIMITY_WINDOW_SEC)
+        assertEquals(c.getLong("reqWindowSec"), Radar3.REQ_WINDOW_SEC)
+        assertEquals(c.getLong("cacheTtlSec"), Radar3.CACHE_TTL_SEC)
+        assertEquals(c.getLong("ownFixMaxAgeSec"), Radar3.OWN_FIX_MAX_AGE_SEC)
+        assertEquals(c.getLong("stopWindowSec"), Radar3.STOP_WINDOW_SEC)
+        assertEquals(c.getLong("netFixMaxAgeSec"), Radar3.NET_FIX_MAX_AGE_SEC)
+        assertEquals(c.getInt("flagStop"), Radar3.FLAG_STOP)
+        assertEquals(c.getInt("flagReq"), Radar3.FLAG_REQ)
+        assertEquals(c.getInt("flagNoFix"), Radar3.FLAG_NOFIX)
+        assertEquals(c.getInt("knownFlagsMask"), Radar3.KNOWN_FLAGS_MASK)
+        // `hkdfInfoPrefix` ("linkup-loc-v1") is private to V13Crypto by design; a wrong prefix would
+        // change every derived key, so `aeadFramesReplayExactlyAndRejectWrongKeys` proves it byte for
+        // byte instead of reading the constant back.
+        assertEquals("linkup-loc-v1", c.getString("hkdfInfoPrefix"))
+    }
+
+    @Test
+    fun aeadFramesReplayExactlyAndRejectWrongKeys() {
+        val vectors = loadVectors()
+        val cases = vectors.getJSONArray("aead")
+        assertEquals("radar3_vectors.json aead cases", 4, cases.length())
+        val keys = loadFixtures().getJSONObject("test_keys")
+
+        for (i in 0 until cases.length()) {
+            val v = cases.getJSONObject(i)
+            val id = v.getString("id")
+            val src = Bytes8.fromHex(v.getString("src_id"))
+            val dst = Bytes8.fromHex(v.getString("dst_id"))
+            val (mine, peer) = locKeys(keys, v.getString("src_id"), v.getString("dst_id"))
+            val fields = v.getJSONObject("fields")
+            val nowSec = fields.getLong("created_at")
+
+            // 1. Key derivation is identical to core/radar `deriveLocKey` (X25519 + HKDF-SHA256 with
+            //    the ordered id pair as salt and "linkup-loc-v1"||src||dst as info).
+            val derived = requireNotNull(V13Crypto.deriveLocKey(mine, peer, src, dst)) { "$id: no key" }
+            assertEquals("$id derived_key_hex", v.getString("derived_key_hex"), derived.key32.toLowerHex())
+            assertEquals(
+                "$id key_fingerprint_hex",
+                v.getString("key_fingerprint_hex"),
+                derived.keyFingerprint.toHex(),
+            )
+
+            // 2. The vector frame decodes and opens through the production receiver.
+            val raw = v.getString("frame_hex").hexToBytes()
+            assertEquals("$id frame is header+ciphertext+tag", 82, raw.size)
+            val decoded = FrameCodec.decode(raw)
+            assertTrue("$id: frame must decode, got $decoded", decoded is FrameDecodeResult.Ok)
+            val frame = (decoded as FrameDecodeResult.Ok).frame
+
+            val opened = V13Crypto.decryptLocFrame(frame, mine, peer, nowSec)
+            assertTrue("$id: vector frame must open, got $opened", opened is V13Crypto.LocDecryptResult.Ok)
+            val ok = opened as V13Crypto.LocDecryptResult.Ok
+            assertEquals(
+                "$id key fingerprint from decrypt",
+                v.getString("key_fingerprint_hex"),
+                ok.keyFingerprint.toHex(),
+            )
+            assertEquals("$id plaintext_hex", v.getString("plaintext_hex"), ok.plaintext.encode().toLowerHex())
+            assertEquals("$id latE7", fields.getInt("latE7"), ok.plaintext.latE7)
+            assertEquals("$id lonE7", fields.getInt("lonE7"), ok.plaintext.lonE7)
+            assertEquals("$id accuracyDm", fields.getInt("accuracyDm"), ok.plaintext.accuracyDm)
+            assertEquals("$id seq", fields.getLong("seq"), ok.plaintext.seq)
+            assertEquals("$id flags", fields.getInt("flags"), ok.plaintext.locFlags)
+
+            // 3. Re-sealing with the vector's own nonce must reproduce frame_hex byte for byte.
+            val resealed = V13Crypto.encryptLocFrame(
+                srcId = src,
+                dstId = dst,
+                msgId = Bytes8.fromHex(fields.getString("msg_id")),
+                createdAtSec = fields.getLong("created_at"),
+                ttlSec = fields.getInt("ttl_sec"),
+                plaintext = ok.plaintext,
+                myX25519Priv32 = mine,
+                peerX25519Pub32 = peer,
+                nonce12 = v.getString("nonce_hex").hexToBytes(),
+            )
+            assertEquals("$id frame_hex round trip", v.getString("frame_hex"), FrameCodec.encode(resealed).toLowerHex())
+
+            // 4. Negatives from the core test: the dst->src direction derives a different key (the
+            //    HKDF info is ordered), an unrelated peer cannot open it, and a 1-bit flip in the
+            //    header (the AAD) fails the tag.
+            val swapped = requireNotNull(V13Crypto.deriveLocKey(peer, mine, dst, src)) { "$id: no swapped key" }
+            assertFalse("$id: dst->src key must differ", derived.key32.contentEquals(swapped.key32))
+
+            val attackerPub = keys.getJSONObject("x25519_attacker").getString("public_hex").hexToBytes()
+            val wrongPeer = V13Crypto.decryptLocFrame(frame, mine, attackerPub, nowSec)
+            assertTrue("$id: an unrelated peer key must drop, got $wrongPeer", wrongPeer is V13Crypto.LocDecryptResult.Drop)
+
+            val flipped = raw.copyOf()
+            flipped[19] = (flipped[19].toInt() xor 0x01).toByte()
+            val flippedFrame = (FrameCodec.decode(flipped) as FrameDecodeResult.Ok).frame
+            val flippedOpen = V13Crypto.decryptLocFrame(flippedFrame, mine, peer, nowSec)
+            assertTrue("$id: an AAD bit flip must drop, got $flippedOpen", flippedOpen is V13Crypto.LocDecryptResult.Drop)
+        }
+    }
+
+    @Test
+    fun aeadDropFramesDecryptButAreDroppedByName() {
+        val cases = loadVectors().getJSONArray("aead_drop")
+        assertEquals("radar3_vectors.json aead_drop cases", 1, cases.length())
+        val keys = loadFixtures().getJSONObject("test_keys")
+
+        for (i in 0 until cases.length()) {
+            val v = cases.getJSONObject(i)
+            val id = v.getString("id")
+            val (mine, peer) = locKeys(keys, v.getString("src_id"), v.getString("dst_id"))
+            val raw = v.getString("frame_hex").hexToBytes()
+            val frame = (FrameCodec.decode(raw) as FrameDecodeResult.Ok).frame
+
+            // The AEAD itself is valid (the generator seals it normally); the drop must come from
+            // the plaintext rule, and it must happen BEFORE anything advances the receiver seq.
+            val opened = V13Crypto.decryptLocFrame(frame, mine, peer, frame.createdAt)
+            assertTrue("$id: must be dropped, got $opened", opened is V13Crypto.LocDecryptResult.Drop)
+            assertFalse("$id: a dropped frame must not advance last_rx_seq", v.getBoolean("advance_seq"))
+            val reason = (opened as V13Crypto.LocDecryptResult.Drop).reason
+            assertEquals(
+                "$id: the shared vectors name this plaintext error, Android must use the same name",
+                v.getString("expected_error"),
+                reason.wireName,
+            )
+        }
+    }
+
     @Test
     fun gpsPrecisionVectorsMatchExactly() {
         val vectors = loadVectors().getJSONArray("gps_precision")

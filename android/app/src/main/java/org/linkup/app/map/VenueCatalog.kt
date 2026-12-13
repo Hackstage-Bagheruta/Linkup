@@ -139,16 +139,38 @@ data class VenueCatalogDocument(
                     name = "Sala Halo",
                     displayName = "Sala Halo",
                     geojson = "halo.geojson",
-                    centerLon = 26.069,
-                    centerLat = 44.4752,
+                    centerLon = 26.062843,
+                    centerLat = 44.476798,
                     defaultZoom = 19.0,
                     bearingDeg = 0.0,
-                    bbox = listOf(26.068623, 44.47502, 26.069377, 44.47538),
-                    selectionBbox = listOf(26.062339, 44.47052, 26.075661, 44.47988),
+                    bbox = listOf(26.062466, 44.476618, 26.06322, 44.476978),
+                    selectionBbox = listOf(26.056182, 44.472118, 26.069504, 44.481478),
                     stages = listOf("Main Stage"),
                     hasHeatmap = false,
                     heatZones = null,
                     isPlaceholderLocation = true,
+                ),
+                // 79c8c709: every venue in fixtures/map/venues.json must be here. This list is what the
+                // app runs on when map/venues.json is missing or unreadable, and a venue missing from it
+                // cannot be selected and has no box to admit a report in — at Beach Please the report
+                // was therefore rejected in the field with nothing an organizer could do from the app.
+                // Values are the fixture's (center, bbox and its derived selection_bbox), identical to
+                // iOS `VenueCatalog.fallbackDefault`, so the two ports cannot drift.
+                VenueEntry(
+                    id = "beach_please",
+                    name = "Beach Please",
+                    displayName = "BEACH PLEASE (Costinesti, Constanta)",
+                    geojson = "nibiru.geojson",
+                    centerLon = 28.647915,
+                    centerLat = 43.961921,
+                    defaultZoom = 17.5,
+                    bearingDeg = 0.0,
+                    bbox = listOf(28.646355, 43.960626, 28.649761, 43.963819),
+                    selectionBbox = listOf(28.645732, 43.960176, 28.650384, 43.964269),
+                    stages = listOf("Garden Stage", "Main Stage"),
+                    hasHeatmap = false,
+                    heatZones = null,
+                    isPlaceholderLocation = false,
                 ),
             ),
         )
