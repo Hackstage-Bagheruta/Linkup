@@ -141,6 +141,11 @@ jobs:
       # FIELD-HEATMAP (176ee670): the crowd chain end to end against the shipped server entry point
       # (crowd upload -> signed 126 B frame -> BLE relay -> offline client store). docs/ops/FIELD-HEATMAP-CHECKLIST.md §1.
       - run: node server/heatmap/verify_local_e2e.mjs
+      # ORG-E2E-DEVICE fake-fire gate (review of c621606): tools/e2e/org_device_roundtrip.mjs writes a
+      # real LOW-6 report (default category 4, fire_smoke) wherever it points, so it must never have a
+      # default origin — a zero-argument run used to post a fabricated report at the production organizer.
+      - name: ORG device roundtrip has no default target
+        run: node --test tools/org_device_roundtrip_guard.test.mjs
       # ORGANIZER-PLATFORM (task d2fa3447) backend suite: server/org/server.test.mjs. The desk half of the
       # organizer stack is the organizer-web step above; this is the /org/v1 desk API + /device/v1 device API.
       # It has to be named here explicitly: core/vectors.test.mjs fails the build on any test file on disk
