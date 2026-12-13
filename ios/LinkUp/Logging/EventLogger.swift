@@ -81,6 +81,15 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     /// (`docs/spec/LOG-v1-relay-counters.md`): an existing name keeps its meaning, and Gate 2 tooling ignores an `ev`
     /// it does not grade. Detail is a single token-free `line` (never a token, never a peer id).
     case findGate = "find_gate"
+    /// FIND-DIRECTION-TELEMETRY (task b38e79f6): one record **per obtained Find arrow**, with the two candidate
+    /// bearings the own-velocity solver could pick between, which one it drew, the margin between them, the walked
+    /// path's curvature over the solve window, the signed range rate, and both heading references.
+    ///
+    /// Additive LOG-v1 event under the `uwb_exchange` addendum rules (`docs/spec/LOG-v1-relay-counters.md`): an
+    /// existing name keeps its meaning, and Gate 2 tooling ignores an `ev` it does not grade. A new name rather than
+    /// more keys on `arrow_obtained` because that event's three keys are pinned by `GuidedTurnLogTests`.
+    /// `docs/ops/FIND-DIRECTION-TELEMETRY.md` is the reading guide. No peer id, no coordinates, no token.
+    case findBearing = "find_bearing"
     #endif
     /// FIND-DISTANCE-TRUTH (task 727cf0a4): the Nearby Interaction configuration a session actually ran with —
     /// `camera_assistance` (bool) and `path` (`find`). Additive LOG-v1 event under the `relay_stats` addendum rules
@@ -654,6 +663,22 @@ public final class EventLogger {
             ev: .arrowInvalidated,
             peer: nil,
             detail: [GuidedTurnLogEvent.reasonKey: .string(reason)]
+        ))
+    }
+
+    /// `find_bearing` (FIND-DIRECTION-TELEMETRY, task b38e79f6): one obtained Find arrow, with the number the field
+    /// report is actually about — the SECOND candidate bearing the solver passed over, and the cost margin it passed
+    /// it over by. `detail` is built by `FindBearingEvent.detail(_:)`, which owns the key set and every sentinel.
+    ///
+    /// `peer` stays `nil` like every other record in this file: the detail carries `peer_open` (is the arrow's peer
+    /// the friend Find is open for) instead, which is the identity the tester already has and nobody else does.
+    public func logFindBearing(detail: [String: LogDetailValue], nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .findBearing,
+            peer: nil,
+            detail: detail
         ))
     }
 

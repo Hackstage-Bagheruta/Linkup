@@ -75,10 +75,13 @@ product_sources=(
     "ios/LinkUp/Signal/BearingLatch.swift"
     "ios/LinkUp/Signal/FindPathStatus.swift"
     "ios/LinkUp/Signal/OwnVelocityEstimator.swift"
-    # DIRFRAME (task b38e79f6): the bearing solver the Find arrow actually comes from on a phone with no native
-    # nearby-interaction direction (`direction = nil` on iPhone 15 Pro / 15 Pro Max). Foundation only, so the
-    # geometry — frame, handedness, the straight-walk reflection twin — is exercised here instead of on a device.
+    # DIRFRAME + DIRFIELD (task b38e79f6): the bearing solver the Find arrow actually comes from on a
+    # phone with no native nearby-interaction direction (`direction = nil` on iPhone 15 Pro / 15 Pro Max),
+    # plus the `find_bearing` record shape so the mirror-candidate pair the new event logs is asserted
+    # against the REAL search. Both Foundation-only: `RangeRateBearingTracker` (the CoreMotion half) is
+    # NOT here and is only `swiftc -parse`d.
     "ios/LinkUp/Signal/RangeRateBearing.swift"
+    "ios/LinkUp/Signal/FindBearingEvent.swift"
 )
 for source in "${product_sources[@]}"; do
     cp "$repo_root/$source" "$work/Sources/LinkUp/"
@@ -116,6 +119,9 @@ test_sources=(
     # `find_gate` record, and the gate/caps segments of the DEBUG Find-path line. `PrecisionRanging` and
     # `FindPathStatus` are already copied above; this suite needs nothing Linux cannot compile.
     "ios/LinkUpTests/UWBFindGateTests.swift"
+    # FIND-DIRECTION-TELEMETRY (task b38e79f6): the `find_bearing` key set and sentinels, the two-candidate pair
+    # against the real solver, and the release-path guard that every symbol of this event sits inside `#if DEBUG`.
+    "ios/LinkUpTests/FindBearingEventTests.swift"
 )
 for source in "${test_sources[@]}"; do
     cp "$repo_root/$source" "$work/Tests/LinkUpTests/"

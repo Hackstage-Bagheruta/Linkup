@@ -49,6 +49,18 @@ final class RangeRateBearingTracker {
         let reason: String
         let nPairs: Int
         let takenAt: TimeInterval
+        /// FIND-DIRECTION-TELEMETRY (task b38e79f6): the two basins this window's solve found, and the margin between
+        /// them. `nil` when the solve refused before it had two candidates. Diagnostic only.
+        var candidates: RangeRateBearing.Candidates? = nil
+        /// Signed peer range rate at the middle of the window, m/s — negative is closing. `nil` when the window is too
+        /// short to difference (`RangeRateBearing.windowedRangeRate` returned NaN).
+        var rangeRateMps: Double? = nil
+        /// The heading change across the SAME window, signed degrees. This is the quantity that breaks the solver's
+        /// mirror: `0` means the walk was straight and the two candidates are genuinely undecidable, which is exactly
+        /// the case a wrong-direction report is usually describing.
+        var windowTurnDeg: Double? = nil
+        /// Distance the walker covered across the window, metres — the denominator of the path curvature.
+        var windowTravelM: Double? = nil
 
         var isUsable: Bool { bearingDeg != nil && sigmaDeg != nil }
     }
@@ -161,13 +173,52 @@ final class RangeRateBearingTracker {
             clock: RangeRateBearing.Clock(offsetMs: 0, boundMs: 10)
         )
         let result = RangeRateBearing.solve(input)
+        let shape = windowShape()
         lastOutcome = Outcome(
             bearingDeg: result.bearingDeg,
             sigmaDeg: result.sigmaDeg,
             reason: result.verdict == .ok ? "" : result.reason,
             nPairs: result.nPairs,
-            takenAt: now
+            takenAt: now,
+            candidates: result.candidates,
+            rangeRateMps: middleRangeRate(),
+            windowTurnDeg: shape.turnDeg,
+            windowTravelM: shape.travelM
         )
+    }
+
+    /// The peer's range rate at the middle of the retained window, m/s, signed. Uses the same `window = 3` centred
+    /// slope the solver itself differentiates with, so the logged number is the one the solve consumed rather than a
+    /// second estimate that could disagree with it.
+    private func middleRangeRate() -> Double? {
+        guard ranges.count >= 3 else { return nil }
+        let value = RangeRateBearing.windowedRangeRate(ranges, centre: (ranges.count - 1) >> 1, window: 3)
+        return value.isFinite ? value : nil
+    }
+
+    /// How far, and how much round, the walker went across the retained self-velocity window. `nil` when there are
+    /// fewer than two velocity samples. Travel is the path length (`|v| dt` summed), not the displacement, because
+    /// curvature is about the shape of the walk and a there-and-back has zero displacement and plenty of it.
+    private func windowShape() -> (turnDeg: Double?, travelM: Double?) {
+        guard let first = selfVel.first, let last = selfVel.last, selfVel.count >= 2,
+              last.t > first.t else { return (nil, nil) }
+        let firstBearing = RangeRateBearing.bearingOfVector(first.x, first.y)
+        let lastBearing = RangeRateBearing.bearingOfVector(last.x, last.y)
+        var travel = 0.0
+        for k in 1..<selfVel.count {
+            let a = selfVel[k - 1]
+            let b = selfVel[k]
+            let dt = b.t - a.t
+            guard dt > 0 else { continue }
+            let speed = {
+                let vx = (a.x + b.x) / 2
+                let vy = (a.y + b.y) / 2
+                return (vx * vx + vy * vy).squareRoot()
+            }()
+            if speed.isFinite { travel += speed * dt }
+        }
+        let turn = RangeRateBearing.wrap180(lastBearing - firstBearing)
+        return (turn.isFinite ? turn : nil, travel.isFinite ? travel : nil)
     }
 
     #if DEBUG

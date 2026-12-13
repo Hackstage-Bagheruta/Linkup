@@ -24,14 +24,20 @@ bundle_id="org.linkup.app"
 out_dir="$repo_root/uwb-logs"
 build_label=""
 udids=()
+truth_args=()
 
 usage() {
     cat >&2 <<USAGE
-usage: tools/ios/pull_and_triage.sh [--build <sha>] [--out <dir>] [--bundle <id>] <udid> [<udid> ...]
+usage: tools/ios/pull_and_triage.sh [--build <sha>] [--out <dir>] [--bundle <id>]
+                                    [--truth <deg>|<walk>:<deg>] <udid> [<udid> ...]
 
   --build <sha>    label the run with the build it came from (LOG-v1 has no build field)
   --out <dir>      where to keep the pulled files (default: \$repo/uwb-logs)
   --bundle <id>    app bundle id (default: org.linkup.app)
+  --truth <deg>    FIND-DIRECTION-TELEMETRY: the true bearing to the friend, read off a compass during the walk.
+                   Plain degrees apply to every walk; \`3:210\` applies to walk 3 only; repeat per walk. This is
+                   what turns the find_bearing table into an error distribution and can say the arrow pointed at
+                   the MIRROR of the friend instead of the friend.
   <udid>           device UDID or name, exactly as \`xcrun devicectl list devices\` prints it
 
 Get a UDID with:   xcrun devicectl list devices
@@ -63,6 +69,11 @@ parse_args() {
             --bundle)
                 need_value "$@"
                 bundle_id="$2"
+                shift 2
+                ;;
+            --truth)
+                need_value "$@"
+                truth_args+=(--truth "$2")
                 shift 2
                 ;;
             -h | --help)
@@ -177,6 +188,7 @@ main() {
     if [[ -n "$build_label" ]]; then
         triage_args+=(--build "$build_label")
     fi
+    triage_args+=("${truth_args[@]+"${truth_args[@]}"}")
     local status=0
     node "$triage" "${triage_args[@]+"${triage_args[@]}"}" "${pulled[@]}" || status=$?
 
