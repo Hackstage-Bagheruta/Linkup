@@ -263,7 +263,7 @@ Not a defect in the desk — the shipped client never calls it. `docs/ops/ORGANI
 | D6 | low | No GeoJSON in `/org/v1/venues`, so the map always draws the bundled fixture; attribution correctly says so. |
 | D7 | low (docs) | `ORGANIZER-QA.md` §2.3 expects `GET /org/v1/whoami` (404 live) and §3.1 a status filter of active/escalated/expired/resolved, but the shipped desk filters `new/escalated/expired/resolved/dismissed` client-side. Doc drift, not a code bug. |
 | D8 | low | The 503 body leaks an internal detail to the authenticated client: `"reason":"fetch failed"`. |
-| D9 | low (contract) | Server-side `/reports` query semantics are a footgun: `?status=all` returns **0** rows (not a sentinel), `?status=` accepts workflow words (`new`→16, `ack`→0, `resolved`→3), and `category`/`zone` are accepted but **ignored** (each returned all 19). **No user impact today** — the desk sends no query at all (see §5.1) and filters in the browser. |
+| D9 | low (contract) | Server-side `/reports` query semantics are a footgun: `?status=all` returns **0** rows (not a sentinel), `?status=` accepts workflow words (`new`→16, `ack`→0, `resolved`→3), and `category`/`zone` are accepted but **ignored** (each returned all 19). **No user impact today** — the desk sends no query at all (see §5.1) and filters in the browser. **FIXED** on branch `qa/reports-visibility`: `all` is "no filter", `?category=`/`?zone=`/`?since=` filter for real, impossible values are 400 — see `docs/ops/REPORTS-VISIBILITY-QA.md` §2 (Q1–Q3). |
 
 ### 5.1 Why D9 does not break panel 01
 

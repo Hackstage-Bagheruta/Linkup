@@ -25,7 +25,7 @@ import {
   enrollTimedSignedBytes,
 } from '../org/server.mjs';
 import { FRAME_DECODE_REASONS, e6ToDegString, frameRejectionCode } from '../org/reports.mjs';
-import { keyFromSeed as heatKeyFromSeed, buildHeatmapFrame } from '../../core/heatmap/heatmap.mjs';
+import { keyFromSeed as heatKeyFromSeed, buildHeatmapFrame, pointInPolygon } from '../../core/heatmap/heatmap.mjs';
 
 const DEMO_SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
 const DEMO_PK = 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a';
@@ -1262,5 +1262,152 @@ test('HEAT honesty: a dead uplink is reported as NOT DEPLOYED, not as a plain ou
       app.server.close();
       app.close();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// REPORTS-VISIBILITY (branch qa/reports-visibility): an organizer must be able to SEE reports and
+// trust the panel. Each case below is one defect that was reproduced against a running server
+// before it was fixed.
+// ---------------------------------------------------------------------------------------------
+test('REPORTS-VISIBILITY: desk filters, zone attribution and honest counts', async (t) => {
+  const ctx = await boot(t);
+  const zones = HEAT_ZONES_DOC.zones;
+  const [zone0Lon, zone0Lat] = zones[0].center; // [lon, lat] in the fixture
+  const [zone1Lon, zone1Lat] = zones[1].center;
+
+  // A fix inside the festival bbox but outside EVERY zone polygon: the honest answer for it is
+  // "no zone", never "zone 0".
+  const outside = { lat: 43.945, lon: 28.61 };
+  assert.equal(
+    zones.some((z) => pointInPolygon(outside.lon, outside.lat, z.polygon)),
+    false,
+    'the out-of-zone probe must really be outside every polygon, or this suite proves nothing',
+  );
+
+  let seedCounter = 0xd0;
+  const nextSeed = () => (seedCounter++).toString(16).padStart(2, '0').repeat(32);
+  const newMsgId = () => crypto.randomBytes(8).toString('hex');
+
+  /** Post a REAL signed LOW-6 REPORT through the device path; returns its msg_id. */
+  const postReport = async ({ category, lat, lon }) => {
+    const seed = nextSeed();
+    const id = newMsgId();
+    const res = await ctx.call('POST', '/device/v1/frames', {
+      token: await bearerFor(ctx, seed),
+      body: { frame: reportFrame(seed, { category, lat, lon, createdAt: ctx.nowSec(), msgIdHex: id }) },
+    });
+    assert.equal(res.status, 200, `report ${id} must be accepted: ${JSON.stringify(res.json)}`);
+    return id;
+  };
+
+  const inZone0 = await postReport({ category: 1, lat: zone0Lat, lon: zone0Lon });
+  const inZone1 = await postReport({ category: 7, lat: zone1Lat, lon: zone1Lon });
+  const noZone = await postReport({ category: 4, lat: outside.lat, lon: outside.lon });
+
+  await t.test('zone_id: the zone the stored fix falls in, and null outside every polygon', async () => {
+    const res = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
+    assert.equal(res.status, 200);
+    const row = (id) => res.json.reports.find((r) => r.report_id === id);
+    assert.equal(row(inZone0).zone_id, 0, 'a fix in zone 0 must carry zone_id 0 (the desk zone column + filter read it)');
+    assert.equal(row(inZone1).zone_id, 1, 'a fix in zone 1 must carry zone_id 1');
+    assert.equal(row(noZone).zone_id, null, 'a fix outside every zone must be null, not invented into zone 0');
+    // the wire field must be the stored 1e-6 fix, not a category default
+    assert.equal(row(inZone0).lat, Number(zone0Lat).toFixed(6), 'zone attribution never rewrites the reported fix');
+  });
+
+  await t.test('?status=all / ?state=all mean "no filter", not "nothing"', async () => {
+    const bare = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
+    for (const query of ['?status=all', '?state=all', '?status=', '?state=']) {
+      const res = await ctx.call('GET', `/org/v1/reports${query}`, { token: ctx.leadToken });
+      assert.equal(res.status, 200, `${query} must be 200`);
+      assert.equal(
+        res.json.reports.length,
+        bare.json.reports.length,
+        `${query} is the desk client's own "no filter" sentinel; it must not blank the desk`,
+      );
+      assert.equal(res.json.counts.total, bare.json.counts.total, `${query} counts must agree with the rows`);
+    }
+  });
+
+  await t.test('?category= filters the LOW-6 code (it used to be accepted and ignored)', async () => {
+    const none = await ctx.call('GET', '/org/v1/reports?category=all', { token: ctx.leadToken });
+    const bare = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
+    assert.equal(none.json.reports.length, bare.json.reports.length, 'category=all is "no filter"');
+
+    const medical = await ctx.call('GET', '/org/v1/reports?category=1', { token: ctx.leadToken });
+    assert.equal(medical.status, 200);
+    assert.ok(medical.json.reports.length > 0, 'category=1 must still show the medical report');
+    assert.ok(medical.json.reports.every((r) => r.category === 1), 'an ignored filter shows rows the operator asked to hide');
+    assert.ok(medical.json.reports.some((r) => r.report_id === inZone0));
+
+    const noneThere = await ctx.call('GET', '/org/v1/reports?category=9', { token: ctx.leadToken });
+    assert.equal(noneThere.json.reports.length, 0, 'a category nobody reported must be empty, not everything');
+
+    const bad = await ctx.call('GET', '/org/v1/reports?category=42', { token: ctx.leadToken });
+    assert.equal(bad.status, 400, 'a code outside 0..9 is a client error, not a silent full list');
+    assert.equal(bad.json.error, 'invalid_category');
+  });
+
+  await t.test('?zone= filters by the zone the fix is in, and agrees with the desk-side filter', async () => {
+    const zero = await ctx.call('GET', '/org/v1/reports?zone=0', { token: ctx.leadToken });
+    assert.equal(zero.status, 200);
+    assert.ok(zero.json.reports.some((r) => r.report_id === inZone0), 'the zone-0 report must be listed under zone=0');
+    assert.ok(zero.json.reports.every((r) => r.zone_id === 0), 'zone=0 must not carry other zones');
+    assert.ok(!zero.json.reports.some((r) => r.report_id === noZone), 'an out-of-zone report is not in zone 0');
+    assert.ok(!zero.json.reports.some((r) => r.report_id === inZone1), 'zone 1 must not leak into zone 0');
+
+    const one = await ctx.call('GET', '/org/v1/reports?zone=1', { token: ctx.leadToken });
+    assert.ok(one.json.reports.some((r) => r.report_id === inZone1));
+
+    const all = await ctx.call('GET', '/org/v1/reports?zone=all', { token: ctx.leadToken });
+    const bare = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
+    assert.equal(all.json.reports.length, bare.json.reports.length, 'zone=all is "no filter"');
+
+    const bad = await ctx.call('GET', '/org/v1/reports?zone=99', { token: ctx.leadToken });
+    assert.equal(bad.status, 400, 'a zone that does not exist on this deployment is a client error');
+    assert.equal(bad.json.error, 'invalid_zone');
+  });
+
+  await t.test('?since= filters on created_at (frozen contract row 3)', async () => {
+    const nowTs = ctx.nowSec();
+    const fresh = await ctx.call('GET', `/org/v1/reports?since=${nowTs}`, { token: ctx.leadToken });
+    assert.equal(fresh.status, 200);
+    assert.ok(fresh.json.reports.length >= 1, 'the reports posted at this instant are in the window');
+
+    ctx.advance(1);
+    const after = await ctx.call('GET', `/org/v1/reports?since=${ctx.nowSec()}`, { token: ctx.leadToken });
+    assert.equal(after.json.reports.length, 0, 'a since in the future must be empty — it used to return everything');
+
+    const everything = await ctx.call('GET', `/org/v1/reports?since=${nowTs - 3600}`, { token: ctx.leadToken });
+    const bare = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
+    assert.equal(everything.json.reports.length, bare.json.reports.length);
+
+    const bad = await ctx.call('GET', '/org/v1/reports?since=yesterday', { token: ctx.leadToken });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.json.error, 'invalid_since');
+  });
+
+  await t.test('counts: a dismissed report is counted, so the lifecycle buckets sum to total', async () => {
+    const seed = nextSeed();
+    const id = newMsgId();
+    await ctx.call('POST', '/device/v1/frames', {
+      token: await bearerFor(ctx, seed),
+      body: { frame: reportFrame(seed, { category: 2, lat: zone0Lat, lon: zone0Lon, createdAt: ctx.nowSec(), msgIdHex: id }) },
+    });
+    const dismissed = await ctx.call('PATCH', `/org/v1/reports/${id}`, { token: ctx.leadToken, body: { status: 'dismissed' } });
+    assert.equal(dismissed.status, 200);
+
+    const res = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
+    const c = res.json.counts;
+    const row = res.json.reports.find((r) => r.report_id === id);
+    assert.equal(row.state, 'dismissed', 'the lifecycle word for a desk-only closure is dismissed');
+    assert.equal(c.dismissed, 1, 'counts must carry the dismissed bucket');
+    assert.equal(
+      c.active + c.escalated + c.resolved + c.dismissed + c.expired,
+      c.total,
+      `the lifecycle buckets must sum to total, got ${JSON.stringify(c)}`,
+    );
+    assert.equal(c.workflow.dismissed, 1, 'the workflow breakdown still counts it too');
   });
 });

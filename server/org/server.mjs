@@ -66,6 +66,7 @@ import {
   isReportId,
   reportRateExceeded,
   reportState,
+  zoneForFix,
 } from './reports.mjs';
 import { keyFromSeed, srcIdFor } from '../../core/reports/report.mjs';
 // HEATMAP frames (GET /heatmap) are a different BCAST kind than LOW-6 report/vote/resolve frames:
@@ -327,6 +328,9 @@ export function createOrgServer({
     return { id: `zone-${z.id}`, zone_id: z.id, name: z.name ?? `zone ${z.id}`, lat, lon };
   });
   const zoneCount = zonesDoc.zone_count ?? zones.length;
+  // The polygon rings stay in the closure: a desk row's zone_id is the zone its STORED fix falls in
+  // (REPORTS-VISIBILITY Z1), computed with the same point-in-polygon the heat path uses.
+  const zoneRings = (zonesDoc.zones ?? []).map((z) => ({ id: z.id, polygon: z.polygon ?? z.ring ?? [] }));
 
   // --- org signing key -----------------------------------------------------
   if (!signingSeedHex) {
@@ -591,23 +595,85 @@ export function createOrgServer({
       // it is the one a desk filters by). The lifecycle filter is `?state=` (additive, same query
       // family) — the frozen list has no `?state=`, but leaving the desk no way to ask for "only
       // escalated" is what produced the escalated->new confusion in the rehearsal (UI-2b).
-      const statusFilter = url.searchParams.get('status');
-      const stateFilter = url.searchParams.get('state');
-      const rows = all(db, 'SELECT * FROM reports ORDER BY created_at DESC LIMIT 200');
+      //
+      // REPORTS-VISIBILITY (Q1/QA-D9): the desk client's own sentinel for "no filter" is `all`
+      // (`api.reports({status:"all",category:"all",zone:"all"})`), and `all` used to be compared as a
+      // literal value — `?status=all` answered 0 rows, `?state=all` answered 0 rows, i.e. any caller
+      // that spelled the default out got a blank desk and no error. `all`/``/absent now all mean
+      // "no filter" on every desk filter, and `category`/`zone`/`since` are actually applied instead
+      // of being accepted and silently ignored (an ignored filter shows data the operator asked to
+      // hide — the worst of the two failures).
+      const setFilter = (key) => {
+        const raw = url.searchParams.get(key);
+        if (raw === null) return null;
+        const value = raw.trim();
+        return value === '' || value === 'all' ? null : value;
+      };
+      const statusFilter = setFilter('status');
+      const stateFilter = setFilter('state');
+      const categoryFilter = setFilter('category');
+      const zoneFilter = setFilter('zone');
+      const sinceFilter = setFilter('since');
+
+      const asIndex = (value, max) => {
+        if (!/^\d{1,3}$/.test(value)) return null;
+        const n = Number(value);
+        return Number.isInteger(n) && n >= 0 && n <= max ? n : null;
+      };
+      let categoryCode = null;
+      if (categoryFilter !== null) {
+        categoryCode = asIndex(categoryFilter, 63);
+        if (categoryCode === null || !CATEGORIES.some((c) => c.code === categoryCode)) {
+          sendJson(res, 400, { error: 'invalid_category', allowed: CATEGORIES.map((c) => c.code) });
+          return;
+        }
+      }
+      let zoneIdFilter = null;
+      if (zoneFilter !== null) {
+        zoneIdFilter = asIndex(zoneFilter, Math.max(0, zoneCount - 1));
+        if (zoneIdFilter === null) {
+          sendJson(res, 400, { error: 'invalid_zone', max: Math.max(0, zoneCount - 1) });
+          return;
+        }
+      }
+      let sinceTs = null;
+      if (sinceFilter !== null) {
+        if (!/^\d{1,12}$/.test(sinceFilter)) {
+          sendJson(res, 400, { error: 'invalid_since' });
+          return;
+        }
+        sinceTs = Number(sinceFilter);
+      }
+
+      const rows = sinceTs === null
+        ? all(db, 'SELECT * FROM reports ORDER BY created_at DESC LIMIT 200')
+        : all(db, 'SELECT * FROM reports WHERE created_at >= ? ORDER BY created_at DESC LIMIT 200', sinceTs);
       const allReports = rows
-        .map((row) => deskReportDto(row, all(db, 'SELECT yes FROM votes WHERE report_id = ? AND pending = 0', row.id), at));
+        .map((row) => deskReportDto(
+          row,
+          all(db, 'SELECT yes FROM votes WHERE report_id = ? AND pending = 0', row.id),
+          at,
+          // the row's OWN stored fix (LOW-6 §2), never the category's default zone
+          { zoneId: zoneForFix(zoneRings, row.lat_e6, row.lon_e6) },
+        ));
       const reports = allReports
         .filter((r) => !statusFilter || r.status === statusFilter)
-        .filter((r) => !stateFilter || r.state === stateFilter);
+        .filter((r) => !stateFilter || r.state === stateFilter)
+        .filter((r) => categoryCode === null || r.category === categoryCode)
+        .filter((r) => zoneIdFilter === null || r.zone_id === zoneIdFilter);
       sendJson(res, 200, {
         generated_at: at,
         categories: CATEGORIES.map((c) => ({ code: c.code, id: c.id, threshold: c.threshold, ttl_sec: c.ttlSec })),
-        // counts are of the LIFECYCLE by the names desks already chart, plus a workflow breakdown
+        // counts are of the LIFECYCLE by the names desks already chart, plus a workflow breakdown.
+        // `dismissed` is its own lifecycle bucket because `reportState` returns exactly that word for
+        // a desk-only closure: without it the four buckets silently stop summing to `total` the first
+        // time an organizer dismisses anything (REPORTS-VISIBILITY Q3).
         counts: {
           total: reports.length,
           active: reports.filter((r) => r.state === 'active').length,
           escalated: reports.filter((r) => r.state === 'escalated').length,
           resolved: reports.filter((r) => r.state === 'resolved').length,
+          dismissed: reports.filter((r) => r.state === 'dismissed').length,
           expired: reports.filter((r) => r.state === 'expired').length,
           workflow: WORKFLOW_STATUSES.reduce((acc, key) => {
             acc[key] = reports.filter((r) => r.status === key).length;
