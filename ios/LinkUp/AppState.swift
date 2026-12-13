@@ -384,7 +384,23 @@ final class AppState: ObservableObject {
     @Published var muteAlerts: Bool {
         didSet { userDefaults.set(muteAlerts, forKey: DefaultsKey.muteAlerts) }
     }
-    @Published var selectedTab: AppTab = .radar
+    /// FIELD-MAP (`4e3dc1fd`): the selected tab is part of `MainTabState` and is written to `userDefaults` on every
+    /// change, so a rotation, a scene discard or a cold relaunch lands back on the tab the user left. Property
+    /// observers are not called during `init`, so this cannot write the default over a restored value.
+    @Published var selectedTab: AppTab = .radar {
+        didSet { persistMainTabState() }
+    }
+    /// FIELD-MAP (`4e3dc1fd`): Stages List|Map sub-mode. Lives here instead of `BroadcastsView`'s `@State` so it
+    /// survives the app being torn down — and so switching List -> Map -> List no longer rebuilds the list at the
+    /// top (Android `MainTabState.stagesMapMode`).
+    @Published var stagesMapMode: Bool = false {
+        didSet { persistMainTabState() }
+    }
+    /// FIELD-MAP (`4e3dc1fd`): id of the top visible Stages row, restored with `ScrollViewReader.scrollTo`.
+    /// (Android stores a `scrollY` instead; see `MainTabState` for why the iOS restore mechanism is a row id.)
+    @Published var stagesScrollAnchorStageId: String? {
+        didSet { persistMainTabState() }
+    }
     /// Set by a message-notification tap; MessagesView opens that chat and clears it.
     @Published var pendingOpenChatFriendId: Data?
     /// Chat currently on screen (no notification for it while the app is active).
@@ -545,6 +561,9 @@ final class AppState: ObservableObject {
     private static let maxLocationAgeSec: TimeInterval = 120
 
     private let userDefaults: UserDefaults
+    /// FIELD-MAP (4e3dc1fd): true while `restoreMainTabState` applies the saved values, so the `didSet` observers do
+    /// not write the half-restored state back to disk.
+    private var isRestoringMainTabState = false
     private let announcementNotificationClient: AnnouncementNotificationClient
     private let messageNotificationPoster: MessageNotificationPosting
     private let forceQuitNotifications: ForceQuitNotificationCoordinator
@@ -812,9 +831,73 @@ final class AppState: ObservableObject {
             isPairedFriend: { [weak self] id in self?.isPaired(id) ?? false }
         )
 
+        restoreMainTabState()
         configureCallbacks()
         refreshAnnouncementNotificationStatus()
         startTransportIfFirstRunDone()
+    }
+
+    // MARK: - FIELD-MAP tab state (4e3dc1fd)
+
+    /// The restorable tab state as one value; the key names and the invariants live in `MainTabState`
+    /// (Android `MainTabStateCodec`, d01b03c). `stagesScrollY` is carried for parity and stays 0 on iOS: SwiftUI
+    /// on this deployment target restores the top row id, not a pixel offset.
+    var mainTabState: MainTabState {
+        MainTabState(
+            activeTab: selectedTab.mainTabIndex,
+            stagesMapMode: stagesMapMode,
+            stagesScrollY: 0,
+            stagesScrollAnchorId: stagesScrollAnchorStageId
+        )
+    }
+
+    /// Writes all four keys. Cheap enough to run on every change (a handful of `UserDefaults` string writes), and
+    /// it also runs when the scene goes to the background through `setAppActive`.
+    func persistMainTabState() {
+        guard !isRestoringMainTabState else { return }
+        let encoded = MainTabStateCodec.toMap(mainTabState)
+        // Every persisted key is written, and a key the codec left out (a cleared scroll anchor) is removed, so a
+        // stale row id can never come back on the next launch.
+        for key in MainTabState.persistedKeys {
+            if let value = encoded[key] {
+                userDefaults.set(value, forKey: key)
+            } else {
+                userDefaults.removeObject(forKey: key)
+            }
+        }
+    }
+
+    /// Reads the keys back, never over an unreadable value: `MainTabStateCodec.fromMap` clamps an out-of-range tab,
+    /// drops a sub-mode recorded on the wrong tab, and refuses a negative scroll.
+    private func restoreMainTabState() {
+        var stored: [String: String] = [:]
+        for key in MainTabState.persistedKeys {
+            if let value = userDefaults.string(forKey: key) {
+                stored[key] = value
+            }
+        }
+        let state = MainTabStateCodec.fromMap(stored)
+        // The three assignments below fire their own didSet observers, so persistence is muted until they are done:
+        // otherwise the first write would store the not-yet-restored defaults over the saved sub-mode and anchor.
+        isRestoringMainTabState = true
+        selectedTab = AppTab(mainTabIndex: state.activeTab)
+        stagesMapMode = state.stagesMapMode
+        stagesScrollAnchorStageId = state.stagesScrollAnchorId
+        isRestoringMainTabState = false
+    }
+
+    /// Stages List|Map sub-mode. A method rather than a settable property so the picker cannot fight the restore.
+    func setStagesMapMode(_ on: Bool) {
+        guard stagesMapMode != on else { return }
+        stagesMapMode = on
+    }
+
+    /// Remembers which Stages row the user is looking at; ignores repeats so scrolling does not republish state on
+    /// every frame.
+    func setStagesScrollAnchor(_ stageId: String?) {
+        let normalized = (stageId?.isEmpty ?? true) ? nil : stageId
+        guard stagesScrollAnchorStageId != normalized else { return }
+        stagesScrollAnchorStageId = normalized
     }
 
     /// LOW-9: once onboarding is finished, BLE starts at launch without waiting for the UI, so a background
@@ -906,6 +989,8 @@ final class AppState: ObservableObject {
 
     func setAppActive(_ active: Bool) {
         appIsActive = active
+        // FIELD-MAP (4e3dc1fd): the last tab/sub-mode/scroll position is on disk before the scene can be discarded.
+        persistMainTabState()
         // iOS only delivers scan results for service-UUID scans in the background (LOW-9).
         bleManager.setBackgroundScanMode(!active)
         if active {

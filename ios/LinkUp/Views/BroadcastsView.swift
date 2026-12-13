@@ -1,17 +1,32 @@
 import SwiftUI
 
 struct BroadcastsView: View {
-    private enum StagesViewMode: String, CaseIterable, Identifiable {
-        case list = "List"
-        case map = "Map"
-
-        var id: String { rawValue }
-    }
-
     @EnvironmentObject private var appState: AppState
-    @State private var viewMode: StagesViewMode = .list
+    /// FIELD-MAP (4e3dc1fd): landscape is `verticalSizeClass == .compact`, which is what picks the bottom padding
+    /// from the pure policy (`StagesListInsets`, Android `map/StagesListInsets.kt`).
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var showingKeySheet = false
     @State private var showingScannerSheet = false
+
+    /// FIELD-MAP (4e3dc1fd): the List|Map sub-mode is owned by `AppState.stagesMapMode` (persisted as part of
+    /// `MainTabState`) instead of a view-local `@State`, so it survives rotation, a scene discard and a cold
+    /// relaunch — and List -> Map -> List no longer rebuilds the list at the top. This is its read-only view.
+    private var viewMode: StagesViewMode {
+        appState.stagesMapMode ? .map : .list
+    }
+
+    private var viewModeSelection: Binding<StagesViewMode> {
+        Binding(
+            get: { viewMode },
+            set: { appState.setStagesMapMode($0.isMapMode) }
+        )
+    }
+
+    private var isLandscape: Bool { verticalSizeClass == .compact }
+
+    /// FIELD-MAP (4e3dc1fd): the Stages row to scroll back to, applied once the rows have been laid out (see
+    /// `onPreferenceChange`) — a `scrollTo` fired straight from `onAppear` can run before the list has any rows.
+    @State private var pendingScrollRestore: String?
 
     var body: some View {
         NavigationStack(path: $appState.stagesNavigationPath) {
@@ -21,7 +36,7 @@ struct BroadcastsView: View {
                     .padding(.top, LUSpacing.xs)
                     .padding(.bottom, LUSpacing.s)
 
-                Picker("View", selection: $viewMode) {
+                Picker("View", selection: viewModeSelection) {
                     ForEach(StagesViewMode.allCases) { mode in
                         Text(mode.rawValue).tag(mode)
                     }
@@ -73,10 +88,10 @@ struct BroadcastsView: View {
             }
             // MEET-1 "Open on map": show the map; FestivalMapView focuses the camera and clears the request.
             .onAppear {
-                if appState.mapFocusRequest != nil { viewMode = .map }
+                if appState.mapFocusRequest != nil { appState.setStagesMapMode(true) }
             }
             .onChange(of: appState.mapFocusRequest) { request in
-                if request != nil { viewMode = .map }
+                if request != nil { appState.setStagesMapMode(true) }
             }
             .navigationDestination(for: StagesDestination.self) { destination in
                 switch destination {
@@ -103,29 +118,63 @@ struct BroadcastsView: View {
     }
 
     private var listContent: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: LUSpacing.l) {
-                if let banner = appState.statusBanner {
-                    Label(banner, systemImage: "checkmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(LUColor.accent)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .glassCard(padding: 12)
-                }
-                if let error = appState.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(LUColor.alert)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .glassCard(padding: 12)
-                }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: LUSpacing.l) {
+                    if let banner = appState.statusBanner {
+                        Label(banner, systemImage: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(LUColor.accent)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .glassCard(padding: 12)
+                    }
+                    if let error = appState.errorMessage {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(LUColor.alert)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .glassCard(padding: 12)
+                    }
 
-                announcementsEntryCard
-                stagesSection
+                    announcementsEntryCard
+                    stagesSection
+                }
+                .padding(.horizontal)
+                .padding(.top, LUSpacing.s)
+                // FIELD-MAP (4e3dc1fd): was a flat `.padding(.vertical, LUSpacing.s)`. The bottom is now the pure
+                // orientation policy (portrait 20 pt, landscape 20 + 76 pt) so the last Stages card can be scrolled
+                // clear of the bottom bar on a short landscape viewport — Android `StagesListInsets` (d01b03c).
+                .padding(.bottom, StagesListInsets.scrollBottomPadding(landscape: isLandscape))
+                .onPreferenceChange(StagesRowFramePreferenceKey.self) { frames in
+                    // Restore first: while a restore is pending the recorded top row is the *pre-scroll* one, so
+                    // persisting it would overwrite the anchor before we have scrolled to it. Rows are laid out by
+                    // the time a frame arrives, so this is the first moment `scrollTo` can work.
+                    if let target = pendingScrollRestore {
+                        guard !frames.isEmpty else { return }
+                        pendingScrollRestore = nil
+                        if frames[target] != nil {
+                            DispatchQueue.main.async {
+                                proxy.scrollTo(target, anchor: .top)
+                            }
+                        }
+                        return
+                    }
+                    appState.setStagesScrollAnchor(MainTabState.topVisibleRowId(frames))
+                }
             }
-            .padding(.horizontal)
-            .padding(.vertical, LUSpacing.s)
+            .coordinateSpace(name: StagesListInsets.scrollSpace)
+            .onAppear { queueStagesScrollRestore() }
+            // Coming back from the Stages map rebuilds the list, so put it back where it was.
+            .onChange(of: appState.stagesMapMode) { isMap in
+                if !isMap { queueStagesScrollRestore() }
+            }
         }
+    }
+
+    /// FIELD-MAP (4e3dc1fd): ask for the Stages scroll position in `MainTabState` to be restored. The scroll itself
+    /// happens in the `onPreferenceChange` handler above, as soon as the rows report their frames.
+    private func queueStagesScrollRestore() {
+        pendingScrollRestore = appState.mainTabState.scrollAnchorToRestore
     }
 
     // MARK: - Dedicated Announcements Entry Card (LOW-5)
@@ -230,18 +279,7 @@ struct BroadcastsView: View {
                     .glassCard()
             } else {
                 ForEach(Array(appState.stages.enumerated()), id: \.element.id) { index, stage in
-                    let card = StageCardView(
-                        stage: stage,
-                        fallbackPeopleRange: appState.crowdDisplay.rangeText,
-                        showVerifiedBadge: stage.updatedAt != nil
-                    )
-                    .glassCard()
-                    // REDESIGN-3: the one featured card on Stages (first stage) gets the 7% pink tint.
-                    if index == 0 {
-                        card.luFeatured()
-                    } else {
-                        card
-                    }
+                    stageRow(stage: stage, index: index)
                 }
             }
 
@@ -252,6 +290,45 @@ struct BroadcastsView: View {
             .font(.caption)
             .foregroundStyle(LUColor.textTertiary)
         }
+    }
+
+    /// FIELD-MAP (4e3dc1fd): one Stages row. `.id(stage.id)` makes it addressable by `ScrollViewReader.scrollTo`;
+    /// the `GeometryReader` background reports its rectangle in the scroll view's space so the top visible row can be
+    /// persisted (`MainTabState.topVisibleRowId`).
+    private func stageRow(stage: StageUpdateRecord, index: Int) -> some View {
+        let card = StageCardView(
+            stage: stage,
+            fallbackPeopleRange: appState.crowdDisplay.rangeText,
+            showVerifiedBadge: stage.updatedAt != nil
+        )
+        .glassCard()
+
+        return Group {
+            // REDESIGN-3: the one featured card on Stages (first stage) gets the 7% pink tint.
+            if index == 0 {
+                card.luFeatured()
+            } else {
+                card
+            }
+        }
+        .id(stage.id)
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: StagesRowFramePreferenceKey.self,
+                    value: [stage.id: geo.frame(in: .named(StagesListInsets.scrollSpace))]
+                )
+            }
+        )
+    }
+}
+
+/// FIELD-MAP (4e3dc1fd): Stages row rectangles in the scroll view's coordinate space (0 = top edge of the viewport).
+private struct StagesRowFramePreferenceKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 
