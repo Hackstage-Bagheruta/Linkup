@@ -40,6 +40,19 @@ import { createPoller } from "./poll.js";
 
 const SESSION_KEY = "linkup-org-desk-session";
 
+/**
+ * Origins a deployment may hand this desk through `?api=` (BUGHUNT-4). Empty by default: the desk
+ * then only accepts a same-origin override, so a crafted link cannot make staff type their
+ * password into somebody else's server.
+ */
+function apiOriginAllowList() {
+  const meta = document.querySelector('meta[name="linkup-api-origins"]');
+  return String(meta?.content ?? "")
+    .split(/[\s,]+/)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
 const $ = (selector) => document.querySelector(selector);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({
   "&": "&amp;",
@@ -69,7 +82,11 @@ const state = {
   zoom: 1,
 };
 
-const apiBase = resolveApiBase({ search: globalThis.location?.search ?? "", origin: globalThis.location?.origin ?? "" });
+const apiBase = resolveApiBase({
+  search: globalThis.location?.search ?? "",
+  origin: globalThis.location?.origin ?? "",
+  allowOrigins: apiOriginAllowList(),
+});
 
 const api = createOrgApi({
   baseUrl: apiBase.baseUrl,
@@ -177,7 +194,11 @@ function showSessionEnded(message) {
 
 $("#api-base").textContent = `${apiBase.baseUrl || globalThis.location?.origin || "this origin"}/org/v1`;
 if (apiBase.rejected) {
-  setStatus($("#login-status"), `Ignored an invalid api override (${apiBase.rejected}); using this origin.`, "error");
+  // Say WHY: "origin_not_allowlisted" is the phishing-link case, not a typo.
+  const why = apiBase.reason === "origin_not_allowlisted"
+    ? "that origin is not listed in this page's linkup-api-origins meta tag"
+    : apiBase.reason ?? "not an http(s) URL";
+  setStatus($("#login-status"), `Ignored the api override (${apiBase.rejected}: ${why}); using this origin.`, "error");
 }
 
 $("#login-form").addEventListener("submit", async (event) => {
@@ -543,8 +564,7 @@ function renderDetail() {
       <div><b>${esc(report.votesToThreshold ?? "-")}</b><span>To threshold</span></div>
     </div>
     <p class="detail-coarse">${esc(report.createdLabel)} · ${esc(report.source)} · ${esc(report.locationLabel)}. Report ids carry no reporter identity.</p>
-    ${report.photoUrl ? `<p><a class="detail-photo" href="${esc(report.photoUrl)}" rel="noreferrer noopener" target="_blank">Open the attached photo</a></p>` : ""}
-    <div class="detail-actions">
+    ${report.photoUrl ? `<p><a class="detail-photo" href="${esc(report.photoUrl)}" rel="noreferrer noopener" target="_blank">Open the attached photo</a></p>` : ""}    <div class="detail-actions">
       ${actions.map((action) => `<button type="button" class="${action.status === "ack" ? "secondary-button" : "primary-button"}" data-action="${esc(action.status)}">${esc(action.label)}</button>`).join("")}
       <button type="button" class="secondary-button" id="close-detail" aria-keyshortcuts="Escape">Close</button>
     </div>

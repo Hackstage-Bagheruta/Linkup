@@ -574,6 +574,7 @@ main { max-width: 1600px; margin: auto; padding: 26px 4.2vw 36px; }
 .sent-row .report-meta { gap: 10px; }
 .sig-pill { font-size: 9px; font-weight: 800; letter-spacing: .1em; padding: 3px 8px; border-radius: 50px; border: 1px solid var(--stroke); color: var(--muted); }
 .sig-pill[data-state="signed"] { color: var(--green); border-color: #00ff0035; background: #00ff0011; }
+.sig-pill[data-state="structure_only"] { color: var(--yellow); border-color: #ffe14d3d; background: #ffe14d12; }
 .sig-pill[data-state="unverified"] { color: var(--yellow); border-color: #ffe14d3d; background: #ffe14d12; }
 .sig-pill[data-state="malformed"] { color: var(--coral); border-color: #ff6a604d; background: #ff6a6012; }
 .sent-detail { font-size: 10px; color: var(--faint); overflow-wrap: anywhere; }

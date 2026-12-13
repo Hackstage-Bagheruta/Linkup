@@ -278,16 +278,27 @@ test("signed frame inspection checks the broadcast structure, not the signature"
 
 test("sent list rows report the honest signature state", () => {
   const payload = { title: "Gate update", body: "Use the north gate", priority: 2, audience: { kind: "all" }, expires_ts: NOW / 1000 + 600 };
-  const signed = describeSendResult({ id: "A-1", signed_frame_b64: signedFrameBase64(), sig: "ab".repeat(64) }, { now: NOW, request: { payload } });
-  assert.equal(signed.signatureState, "signed");
-  assert.equal(signed.signatureLabel, "Signed");
-  assert.equal(signed.priorityLabel, "Emergency");
-  assert.match(signed.sigPreview, /^sig abababababababab\.\.\. \(128 hex chars\)$/);
+  // BUGHUNT-4: the browser cannot verify Ed25519 (no org public key client-side), so a frame that
+  // only has the right shape is "structure_only" - it used to be labelled "Signed".
+  const shaped = describeSendResult({ id: "A-1", signed_frame_b64: signedFrameBase64(), sig: "ab".repeat(64) }, { now: NOW, request: { payload } });
+  assert.equal(shaped.signatureState, "structure_only");
+  assert.equal(shaped.signatureLabel, "Structure OK, signature not verified");
+  assert.equal(shaped.priorityLabel, "Emergency");
+  assert.match(shaped.sigPreview, /^sig abababababababab\.\.\. \(128 hex chars\)$/);
+
+  // Only the server's own verification claim earns "Signed".
+  const serverSaysVerified = describeSendResult(
+    { id: "A-1b", signed_frame_b64: signedFrameBase64(), verify: { ok: true } },
+    { now: NOW, request: { payload } },
+  );
+  assert.equal(serverSaysVerified.signatureState, "signed");
+  assert.equal(serverSaysVerified.signatureLabel, "Signed");
+  assert.match(serverSaysVerified.signatureDetail, /server verified the frame against org_keys.json/);
 
   // The signature is the last 64 bytes of the frame, so a well-formed frame with no separate
-  // `sig` field is still signed - and the detail says the browser did not re-verify it.
+  // `sig` field is still only structurally checked - and the detail says so.
   const inFrame = describeSendResult({ id: "A-2", signed_frame_b64: signedFrameBase64() }, { now: NOW, request: { payload } });
-  assert.equal(inFrame.signatureState, "signed");
+  assert.equal(inFrame.signatureState, "structure_only");
   assert.match(inFrame.signatureDetail, /signature not re-verified in the browser/);
 
   const noFrame = describeSendResult({ id: "A-4" }, { now: NOW, request: { payload } });
@@ -315,7 +326,7 @@ test("a POST response in the frozen frame_hex form is reported as signed", () =>
   assert.ok(hexOnly.frameBytes > 100);
 
   const unverifiedHex = describeSendResult({ id: "ann_10", frame_hex: signedFrameHex() }, { now: NOW, request: { payload } });
-  assert.equal(unverifiedHex.signatureState, "signed", "the signature lives inside the frame");
+  assert.equal(unverifiedHex.signatureState, "structure_only", "the bytes are shaped right; nothing verified the signature");
   assert.match(unverifiedHex.signatureDetail, /signature not re-verified in the browser/);
 
   const malformedHex = describeSendResult({ id: "ann_11", frame_hex: "00ff" }, { now: NOW, request: { payload } });
@@ -415,7 +426,7 @@ test("announcement history rows show the signed artifact, never an invented stat
   assert.equal(row.id, "ann_0001");
   assert.equal(row.origin, "server");
   assert.equal(row.title, "Water point closed at Main Stage");
-  assert.equal(row.signatureState, "signed");
+  assert.equal(row.signatureState, "structure_only");
   assert.equal(row.keyId, 1);
   assert.equal(row.sentLabel, formatClock(NOW - 120000));
   assert.equal(row.expiresTs, (NOW / 1000 - 120 + 300) * 1000);
@@ -559,15 +570,31 @@ test("map projection fits every feature point inside the view box", () => {
 test("query strings skip disabled filters and the API base honours only http(s) overrides", () => {
   assert.equal(buildQuery({ status: "new", category: "all", zone: "", since: null }), "?status=new");
   assert.equal(buildQuery({}), "");
+  // BUGHUNT-4: a foreign origin needs an explicit allowlist entry, otherwise the desk would send
+  // a staff password to whoever wrote the link.
+  assert.deepEqual(
+    resolveApiBase({ search: "?api=https://desk.example.test/", origin: "https://linkup.zuik.us.to", allowOrigins: ["https://desk.example.test"] }),
+    { baseUrl: "https://desk.example.test", source: "query-allowlisted", rejected: null, reason: null },
+  );
   assert.deepEqual(resolveApiBase({ search: "?api=https://desk.example.test/", origin: "https://linkup.zuik.us.to" }), {
-    baseUrl: "https://desk.example.test",
-    source: "query",
+    baseUrl: "https://linkup.zuik.us.to",
+    source: "origin",
+    rejected: "https://desk.example.test",
+    reason: "origin_not_allowlisted",
+  });
+  // same-origin absolute override and same-origin path prefix stay allowed (dev + nginx proxy)
+  assert.equal(resolveApiBase({ search: "?api=https://desk.example.test", origin: "https://desk.example.test" }).baseUrl, "https://desk.example.test");
+  assert.deepEqual(resolveApiBase({ search: "?api=/proxy", origin: "https://linkup.zuik.us.to" }), {
+    baseUrl: "https://linkup.zuik.us.to",
+    source: "query-path",
     rejected: null,
+    reason: null,
   });
   assert.deepEqual(resolveApiBase({ search: "?api=javascript:alert(1)", origin: "https://linkup.zuik.us.to/" }), {
     baseUrl: "https://linkup.zuik.us.to",
     source: "origin",
     rejected: "javascript:alert(1)",
+    reason: "not_http",
   });
   assert.equal(resolveApiBase({ search: "", origin: "https://linkup.zuik.us.to" }).baseUrl, "https://linkup.zuik.us.to");
 });

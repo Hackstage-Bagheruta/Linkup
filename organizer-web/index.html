@@ -4,6 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#080908">
+  <!--
+    BUGHUNT-4 defence in depth: no inline script, no remote origin, no plugin/object surface.
+    The desk talks only to its own origin (a deployment that needs a separate API origin lists it
+    in linkup-api-origins below AND must add that origin to connect-src).
+    style-src keeps 'unsafe-inline' because the heat bars and counters set style attributes.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <!-- Origins this page may be pointed at with ?api= (empty = same origin only). -->
+  <meta name="linkup-api-origins" content="">
   <title>LinkUp - organizer desk</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">

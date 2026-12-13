@@ -125,6 +125,9 @@ export const LIMITS = Object.freeze({ titleBytes: 80, bodyBytes: 500, noteBytes:
 /** zone_id range per CONTRACT v0 and fixtures/map/heat_zones.json (zone_count 32). */
 export const MAX_ZONE_ID = 31;
 
+/** Upper bound on coordinates the map will project, so one huge feature cannot freeze the tab. */
+export const MAX_PROJECTION_POINTS = 200_000;
+
 /** Announcement frame constants, docs/SPEC.md §5.1/§5.3. */
 export const FRAME = Object.freeze({
   headerBytes: 38,
@@ -306,7 +309,7 @@ export function mapReport(dto, now = Date.now()) {
     locationLabel: location.locationLabel,
     note,
     noteTruncated: utf8Length(note) > LIMITS.noteBytes,
-    photoUrl: typeof dto?.photo_url === "string" && dto.photo_url ? dto.photo_url : null,
+    photoUrl: safeExternalUrl(dto?.photo_url),
     status,
     statusLabel: STATUS_LABELS[status],
     wireStatus,
@@ -581,22 +584,49 @@ export function inspectSignedFrame(signedFrame) {
 }
 
 /**
- * One rule for both the POST response and the history rows: a structurally valid frame is
- * "signed" (the 64-byte signature is part of the frame; the browser does not re-verify it),
- * a malformed frame is "malformed", and anything else says it could not be confirmed.
+ * One rule for both the POST response and the history rows. BUGHUNT-4: a frame is only ever
+ * called "signed" when something actually verified a signature (the server said so). A frame
+ * whose bytes merely have the right shape is `structure_only` - the label used to read "Signed"
+ * for a frame with 64 bytes of zeros in the signature slot, which is the desk trusting the
+ * server's own claim instead of reporting what it checked.
  */
 export function signatureStateOf(frame, sig = null, serverVerified = false) {
   if (frame?.state === "malformed") return "malformed";
   if (serverVerified) return "signed";
-  if (frame?.state === "structure_ok" && (!sig || /^[0-9a-fA-F]{128}$/.test(String(sig)))) return "signed";
+  if (frame?.state === "structure_ok") return "structure_only";
   return "unverified";
 }
 
 export const SIGNATURE_STATE_LABELS = Object.freeze({
   signed: "Signed",
+  structure_only: "Structure OK, signature not verified",
   unverified: "Signature unverified",
   malformed: "Signature invalid",
 });
+
+/**
+ * A URL the desk is allowed to put in an href. `esc()` escapes HTML metacharacters and leaves the
+ * scheme alone, so `javascript:` / `data:` / `vbscript:` would survive it. Only http(s) and
+ * same-origin relative paths pass; everything else becomes null and the link is not rendered.
+ */
+const SAFE_URL_SCHEMES = new Set(["http:", "https:"]);
+
+export function safeExternalUrl(value) {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!text) return null;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(text)) {
+    try {
+      const parsed = new URL(text);
+      return parsed.protocol && SAFE_URL_SCHEMES.has(parsed.protocol.toLowerCase()) ? text : null;
+    } catch {
+      return null;
+    }
+  }
+  if (text.startsWith("//")) return null; // protocol-relative: unknown origin, no scheme to check
+  if (text.startsWith("/") || text.startsWith("./") || text.startsWith("../")) return text;
+  return null;
+}
 
 /** POST /org/v1/announcements response -> a row for the "sent" list. */
 export function describeSendResult(response, { now = Date.now(), request = null } = {}) {
@@ -852,16 +882,23 @@ export function featurePoints(geometry) {
 
 /** Fit all feature coordinates into a width x height box; returns a lon/lat -> [x, y] projector. */
 export function mapProjection(features, { width = 900, height = 600, padding = 36 } = {}) {
+  // BUGHUNT-4: server-supplied geometry is unbounded. `Math.min(...lons)` on a 200k-point polygon
+  // throws "Maximum call stack size exceeded" and takes the whole desk down, so the extent is
+  // computed with a loop and the work is capped.
   const points = features.flatMap((feature) => featurePoints(feature?.geometry));
   if (!points.length) return { hasBounds: false, project: () => [width / 2, height / 2], bbox: null };
-  const lons = points.map((point) => point[0]);
-  const lats = points.map((point) => point[1]);
-  const bbox = {
-    minLon: Math.min(...lons),
-    maxLon: Math.max(...lons),
-    minLat: Math.min(...lats),
-    maxLat: Math.max(...lats),
-  };
+  if (points.length > MAX_PROJECTION_POINTS) points.length = MAX_PROJECTION_POINTS;
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  for (const point of points) {
+    if (point[0] < minLon) minLon = point[0];
+    if (point[0] > maxLon) maxLon = point[0];
+    if (point[1] < minLat) minLat = point[1];
+    if (point[1] > maxLat) maxLat = point[1];
+  }
+  const bbox = { minLon, maxLon, minLat, maxLat };
   const spanLon = bbox.maxLon - bbox.minLon || 1e-6;
   const spanLat = bbox.maxLat - bbox.minLat || 1e-6;
   const scale = Math.min((width - padding * 2) / spanLon, (height - padding * 2) / spanLat);
@@ -1002,18 +1039,44 @@ export function buildQuery(params = {}) {
 }
 
 /**
- * API base resolution: an explicit `?api=` override wins (dev/staging), otherwise the desk
- * talks to its own origin, which nginx proxies to /org/v1 in production.
+ * API base resolution. An explicit `?api=` override wins for dev/staging, but BUGHUNT-4 limits
+ * who may receive a staff password: a same-origin path ("/proxy") is always allowed, a same-origin
+ * absolute URL is allowed, and a DIFFERENT origin is only allowed when the deployment lists it in
+ * `allowOrigins` (app.js reads it from `<meta name="linkup-api-origins">`). Before this, a link
+ * like `.../organizer-web/?api=https://evil.example` made the desk POST the operator's user name
+ * and password to that host, which is exactly what a phishing link wants.
  */
-export function resolveApiBase({ search = "", origin = "" } = {}) {
+export function resolveApiBase({ search = "", origin = "", allowOrigins = [] } = {}) {
   const fallback = String(origin ?? "").replace(/\/+$/, "");
   const raw = new URLSearchParams(String(search).replace(/^\?/, "")).get("api");
-  if (!raw) return { baseUrl: fallback, source: "origin", rejected: null };
+  if (!raw) return { baseUrl: fallback, source: "origin", rejected: null, reason: null };
   const candidate = raw.replace(/\/+$/, "");
-  if (!/^https?:\/\/[^\s]+$/.test(candidate)) {
-    return { baseUrl: fallback, source: "origin", rejected: candidate };
+  // Same-origin path prefix: the desk keeps talking to its own origin, so credentials stay home.
+  if (candidate.startsWith("/")) return { baseUrl: fallback, source: "query-path", rejected: null, reason: null };
+  if (/^https?:\/\/[^\s]+$/.test(candidate)) {
+    const normalize = (value) => {
+      try {
+        return new URL(value).origin;
+      } catch {
+        return null;
+      }
+    };
+    const wanted = normalize(candidate);
+    if (wanted === null) {
+      return { baseUrl: fallback, source: "origin", rejected: candidate, reason: "unparseable_origin" };
+    }
+    if (fallback && wanted === normalize(fallback)) {
+      return { baseUrl: candidate, source: "query", rejected: null, reason: null };
+    }
+    const allowed = (Array.isArray(allowOrigins) ? allowOrigins : [])
+      .map((entry) => normalize(String(entry ?? "").trim()))
+      .filter(Boolean);
+    if (allowed.includes(wanted)) {
+      return { baseUrl: candidate, source: "query-allowlisted", rejected: null, reason: null };
+    }
+    return { baseUrl: fallback, source: "origin", rejected: candidate, reason: "origin_not_allowlisted" };
   }
-  return { baseUrl: candidate, source: "query", rejected: null };
+  return { baseUrl: fallback, source: "origin", rejected: candidate, reason: "not_http" };
 }
 
 /** Zone catalogue from fixtures/map/heat_zones.json -> Map<id, name>. */
