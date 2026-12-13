@@ -271,6 +271,13 @@ with `--to`). What changes: one symlink, and a service restart.
 Ports: `443` nginx · `8788` organizer service (loopback only, `ORG_PORT`) · `8787` uplink heatmap
 (loopback, unchanged). Nothing else listens.
 
+If the desk chip says **Offline** while `curl /org/v1/health` reports `ok:true` and a non-zero
+`reports`, check whether `8787` is actually listening (`ss -ltnp | grep 8787`) and what `health.heat`
+says. A dead heat uplink is a **panel** fault, not a desk outage: `GET /org/v1/heat` answers
+`503 {"error":"heatmap_unavailable"}` and only the crowd-heat panel goes blank (`ORG-DESK-OFFLINE`,
+fixed on `fix/org-desk-offline` — the desk used to fold that 503 into "never synced"). Install the
+sidecar with `deploy/uplink/install.sh`; until then, reports, venues and announcements are unaffected.
+
 Permissions: `/etc/linkup-org/org.env` `root:root 0600` · `/var/lib/linkup-org` `linkup-org:linkup-org
 0750` · `/opt/linkup-org` owned by root, read-only to the service · unit runs as `linkup-org` with
 `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`,

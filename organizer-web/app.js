@@ -69,6 +69,8 @@ const state = {
   detailConfirm: null,
   pendingPayload: null,
   lastSyncTs: null,
+  /** Panels whose endpoint did not answer this cycle, as [{endpoint, error}]. */
+  degraded: [],
   zoom: 1,
 };
 
@@ -267,6 +269,7 @@ async function pollOnce() {
   if (snapshot.venues) state.venues = snapshot.venues;
   state.announcementsOk = snapshot.announcements !== null;
   if (snapshot.announcements) state.announcementsRemote = snapshot.announcements;
+  state.degraded = snapshot.degraded ?? [];
   if (snapshot.ok) state.lastSyncTs = Date.now();
   renderAll();
   if (feed) feed.setAttribute("aria-busy", "false");
@@ -735,6 +738,11 @@ $("#zoom-out").addEventListener("click", () => {
 
 // MARK: - heat
 
+/** True when this cycle's poll could not read `endpoint` at all (as opposed to "no rows yet"). */
+function isDegraded(endpoint) {
+  return (state.degraded ?? []).some((entry) => entry.endpoint === endpoint);
+}
+
 /** Badge, sentence and frame note: re-run on every poll-state change so they never disagree. */
 function renderHeatMeta() {
   const { rows, freshness } = heatRows(state.heat, state.zoneNames);
@@ -742,9 +750,14 @@ function renderHeatMeta() {
   const badge = $("#heat-stale");
   badge.dataset.state = badgeState.tone;
   badge.textContent = badgeState.label;
+  // A failing heat sidecar is its own panel fault: say so instead of implying the crowd is
+  // simply quiet, and never let it read as "the whole desk is offline" (that is the report feed).
+  const heatDown = isDegraded("heat");
   $("#heat-summary").textContent = rows.length
     ? `${freshness.label}.${badgeState.note} Levels are exactly what the organizer service published; nothing here is estimated by the desk.`
-    : "No heat snapshot received yet. Levels appear here exactly as the organizer service publishes them.";
+    : heatDown
+      ? "The organizer service could not read the heatmap uplink for this poll, so there is no crowd heat to show. Reports, venues and announcements above are unaffected."
+      : "No heat snapshot received yet. Levels appear here exactly as the organizer service publishes them.";
   $("#heat-frame").textContent = state.heat?.frameHex
     ? `Signed heat frame: ${state.heat.frameBytes} B (${state.heat.frameHex.slice(0, 24)}...). Phones verify it as a broadcast.`
     : "No signed heat frame yet.";

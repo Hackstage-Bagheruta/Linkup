@@ -234,9 +234,16 @@ export async function fetchDeskSnapshot(api) {
     api.venues(),
     api.announcements(),
   ]);
-  const errors = [reports, heat, venues, announcements]
-    .filter((result) => result.status === "rejected")
-    .map((result) => result.reason);
+  const endpoints = [
+    { name: "reports", settled: reports },
+    { name: "heat", settled: heat },
+    { name: "venues", settled: venues },
+    { name: "announcements", settled: announcements },
+  ];
+  const failures = endpoints
+    .filter(({ settled }) => settled.status === "rejected")
+    .map(({ name, settled }) => ({ endpoint: name, error: settled.reason }));
+  const errors = failures.map((failure) => failure.error);
   const authExpired = errors.some((error) => error?.authExpired);
   if (authExpired) throw errors.find((error) => error?.authExpired);
   return {
@@ -246,6 +253,12 @@ export async function fetchDeskSnapshot(api) {
     venues: venues.status === "fulfilled" ? venues.value : null,
     announcements: announcements.status === "fulfilled" ? announcements.value : null,
     errors,
-    ok: errors.length === 0,
+    // The report feed is the desk's primary data: only losing IT means the desk did not sync.
+    // Heat, venues and announcements are separate panels that carry their own "No data"/"Stale"
+    // badges, so one of them failing degrades that panel instead of declaring the whole desk
+    // offline with "No data received yet" while the report list is fully populated.
+    ok: reports.status === "fulfilled",
+    // Every endpoint that did not answer this cycle, so a panel can name its own gap.
+    degraded: failures,
   };
 }

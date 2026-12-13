@@ -282,11 +282,11 @@ test("one desk snapshot keeps the endpoints that answered and reports the ones t
   });
   await api.login({ user: "ops", password: "x" });
   const snapshot = await fetchDeskSnapshot(api);
-  assert.equal(snapshot.ok, false);
   assert.equal(snapshot.reports.length, 1, "a partial failure keeps what did arrive");
   assert.equal(snapshot.heat, null);
   assert.equal(snapshot.errors.length, 1);
   assert.equal(snapshot.errors[0].status, 500);
+  assert.deepEqual(snapshot.degraded.map((entry) => entry.endpoint), ["heat"]);
 
   const { api: healthy } = apiWith((call) => {
     if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
@@ -295,7 +295,47 @@ test("one desk snapshot keeps the endpoints that answered and reports the ones t
     return okJson({ pois: [] });
   });
   await healthy.login({ user: "ops", password: "x" });
-  assert.equal((await fetchDeskSnapshot(healthy)).ok, true);
+  const healthySnapshot = await fetchDeskSnapshot(healthy);
+  assert.equal(healthySnapshot.ok, true);
+  assert.deepEqual(healthySnapshot.degraded, []);
+});
+
+// ORG-DESK-OFFLINE regression: a dead heat sidecar (503 heatmap_unavailable) used to set
+// snapshot.ok=false, so app.js never recorded lastSyncTs and the desk showed
+// "Offline - no successful sync yet. No data received yet." while 19 reports were on screen.
+test("a failing heat sidecar does not report the desk as having never synced", async () => {
+  const { api } = apiWith((call) => {
+    if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
+    if (call.url.includes("/reports")) return okJson([{ id: "R-1", created_ts: NOW / 1000, category: "crowd", status: "new" }]);
+    if (call.url.includes("/heat")) return { status: 503, json: { error: "heatmap_unavailable", reason: "fetch failed" } };
+    if (call.url.includes("/announcements")) return okJson({ announcements: [] });
+    return okJson({ pois: [] });
+  });
+  await api.login({ user: "ops", password: "x" });
+  const snapshot = await fetchDeskSnapshot(api);
+
+  assert.equal(snapshot.ok, true, "the report feed answered, so the desk did sync");
+  assert.equal(snapshot.reports.length, 1, "the reports the desk received are kept");
+  assert.equal(snapshot.heat, null, "the heat panel still has no snapshot to show");
+  assert.deepEqual(
+    snapshot.degraded.map((entry) => ({ endpoint: entry.endpoint, status: entry.error?.status })),
+    [{ endpoint: "heat", status: 503 }],
+    "the failing panel is named so the UI can explain the gap",
+  );
+  assert.deepEqual(snapshot.errors.map((error) => error.status), [503], "the error is still surfaced");
+});
+
+test("losing the report feed still counts as a failed sync", async () => {
+  const { api } = apiWith((call) => {
+    if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
+    if (call.url.includes("/reports")) return { status: 500, json: { error: "internal" } };
+    if (call.url.includes("/heat")) return okJson({ snapshot_at: NOW / 1000, ttl_sec: 90, zones: [] });
+    return okJson({ pois: [] });
+  });
+  await api.login({ user: "ops", password: "x" });
+  const snapshot = await fetchDeskSnapshot(api);
+  assert.equal(snapshot.ok, false, "no reports means the desk genuinely has nothing to show");
+  assert.deepEqual(snapshot.degraded.map((entry) => entry.endpoint), ["reports"]);
 });
 
 test("the desk speaks only the frozen route set", async () => {
