@@ -11,6 +11,7 @@ import {
   buildReportFrame,
   buildVoteFrame,
   buildResolveFrame,
+  decodeFrame,
   voteTtlSec,
 } from '../../core/reports/report.mjs';
 import { keyFromSeed } from '../../core/reports/report.mjs';
@@ -22,7 +23,7 @@ import {
   enrollSignedBytes,
   enrollTimedSignedBytes,
 } from '../org/server.mjs';
-import { e6ToDegString } from '../org/reports.mjs';
+import { FRAME_DECODE_REASONS, e6ToDegString, frameRejectionCode } from '../org/reports.mjs';
 import { keyFromSeed as heatKeyFromSeed, buildHeatmapFrame } from '../../core/heatmap/heatmap.mjs';
 
 const DEMO_SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
@@ -336,7 +337,10 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     const tampered = frame.slice(0, -2) + (frame.endsWith('00') ? '01' : '00');
     const bad = await ctx.call('POST', '/device/v1/frames', { token, body: { frame: tampered } });
     assert.equal(bad.status, 400);
-    assert.equal(bad.json.error, 'frame_hex_invalid', 'contract §4 error spelling');
+    // §4 (ruling D3): the 400 carries the LOW-6 validator's OWN word, not a server-side `bad_*`
+    // spelling and not a blanket `frame_hex_invalid`. The oracle is core/reports decodeFrame itself.
+    assert.equal(bad.json.error, 'signature', 'a tampered signature answers 400 signature');
+    assert.equal(bad.json.error, decodeFrame(tampered, ctx.app.orgKeys).reason, 'verbatim from the decoder');
 
     // a phone can never inject an organizer RESOLVE frame
     const resolveFrame = buildResolveFrame({ orgSeedHex: DEMO_SEED, keyId: 1, msgIdHex: crypto.randomBytes(8).toString('hex'), createdAt: ctx.nowSec(), reportIdHex: msgId });
@@ -345,6 +349,49 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     });
     assert.equal(forged.status, 403);
     assert.equal(forged.json.error, 'resolve_not_allowed');
+  });
+
+  /**
+   * D3 [RULED]: one shared vocabulary end to end. The server may not translate the LOW-6 decoder's
+   * words (`signature`, `src_id`, `out_of_bounds`, `category`, `payload_len`, `ttl`,
+   * `payload_version`, `unknown_kind`, …) into `bad_*` spellings, and `frame_hex_invalid` is only
+   * for a string that is not lowercase hex of the right length. The constant that lists the words
+   * must stay identical to the decoder's own, or a client sees a code nobody documented.
+   */
+  await t.test('frame errors (D3): core decode names verbatim, frame_hex_invalid only for hex/length', async () => {
+    const seed = '44'.repeat(32);
+    const token = await bearerFor(ctx, seed);
+    const msgId = crypto.randomBytes(8).toString('hex');
+    const good = reportFrame(seed, { category: 1, lat: 43.96586, lon: 28.64225, createdAt: ctx.nowSec(), msgIdHex: msgId });
+
+    // not lowercase hex, uppercase hex, odd length -> frame_hex_invalid (a string problem, not a frame)
+    for (const frame of ['zzzz', good.toUpperCase(), good.slice(0, 3)]) {
+      const res = await ctx.call('POST', '/device/v1/frames', { token, body: { frame } });
+      assert.equal(res.status, 400, frame.slice(0, 8));
+      assert.equal(res.json.error, 'frame_hex_invalid', `"${frame.slice(0, 8)}…" is not hex of the right length`);
+    }
+
+    // a well-formed hex frame that the decoder rejects -> the decoder's word, verbatim
+    const tampered = good.slice(0, -2) + (good.endsWith('00') ? '01' : '00');
+    const res = await ctx.call('POST', '/device/v1/frames', { token, body: { frame: tampered } });
+    assert.equal(res.json.error, 'signature');
+    assert.equal('reason' in res.json, false, 'no second spelling when error already IS the reason');
+
+    // the shared constant is the decoder's set, not a parallel one: compare against core's source
+    const coreSrc = fs.readFileSync(new URL('../../core/reports/report.mjs', import.meta.url), 'utf8');
+    const coreReasons = new Set([...coreSrc.matchAll(/reason: '([a-z_]+)'/g)].map((m) => m[1]));
+    const mine = new Set(FRAME_DECODE_REASONS);
+    for (const reason of coreReasons) {
+      assert.ok(mine.has(reason), `core reason "${reason}" is missing from FRAME_DECODE_REASONS`);
+    }
+    for (const reason of mine) {
+      assert.ok(coreReasons.has(reason), `FRAME_DECODE_REASONS carries "${reason}", which core never emits`);
+    }
+    assert.equal(frameRejectionCode('signature'), 'signature');
+    assert.equal(frameRejectionCode('out_of_bounds'), 'out_of_bounds');
+    assert.equal(frameRejectionCode('length'), 'frame_hex_invalid');
+    assert.equal(frameRejectionCode('frame_hex'), 'frame_hex_invalid');
+    assert.equal(frameRejectionCode('bad_signature'), 'frame_hex_invalid', 'an unknown word never leaks out: §4 is a closed set');
   });
 
   await t.test('frames: 1e-6 GPS from the frame, no free text anywhere in the desk DTO', async () => {

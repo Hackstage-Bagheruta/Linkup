@@ -57,6 +57,7 @@ import {
   WORKFLOW_STATUSES,
   deskReportDto,
   frameHopTrace,
+  frameRejectionCode,
   frameTimeError,
   isReportId,
   reportRateExceeded,
@@ -410,6 +411,19 @@ export function createOrgServer({
   }
 
   const requireRole = (auth, roles) => auth.ok && roles.includes(auth.role);
+
+  /**
+   * §4 [RULED, D3]: a rejected frame answers 400 with the LOW-6 validator's own word as `error` —
+   * signature, src_id, out_of_bounds, category, payload_len, ttl, payload_version, unknown_kind, … —
+   * taken verbatim from core/reports `decodeFrame` through `frameRejectionCode`. `frame_hex_invalid`
+   * is reserved for a string that is not lowercase hex of the right length. `reason` carries the
+   * validator's word only when the two differ (a hex/length rejection), so there is exactly one
+   * vocabulary on the wire and no `bad_*` translation table anywhere.
+   */
+  function sendFrameRejection(res, reason) {
+    const code = frameRejectionCode(reason);
+    sendJson(res, 400, code === reason ? { error: code } : { error: code, reason });
+  }
 
   // --- route handlers -----------------------------------------------------
   async function handle(req, res, url, method) {
@@ -965,17 +979,18 @@ export function createOrgServer({
         sendJson(res, 400, { error: 'invalid_frame' });
         return;
       }
-      // ONE decoder for the whole project: core/reports decodeFrame (LOW-6 §4, SPEC §7.1).
+      // ONE decoder for the whole project: core/reports decodeFrame (LOW-6 §4, SPEC §7.1), and its
+      // own reason strings go out verbatim (§4, ruling D3) — see sendFrameRejection().
       const decoded = decodeReportFrame(body.frame, orgKeys);
       if (!decoded.ok) {
-        // Contract §4 spelling: a frame that cannot be decoded is `frame_hex_invalid`.
-        sendJson(res, 400, { error: 'frame_hex_invalid', reason: decoded.reason });
+        sendFrameRejection(res, decoded.reason);
         return;
       }
       const frame = decoded.frame;
       const timeError = frameTimeError(frame, now());
       if (timeError) {
-        sendJson(res, 400, { error: 'frame_hex_invalid', reason: timeError });
+        // Not a decoder verdict: the frame is well formed but outside the LOW-6 §6.1 time window.
+        sendJson(res, 400, { error: timeError });
         return;
       }
       if (frame.kind === 'resolve') {

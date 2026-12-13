@@ -38,6 +38,51 @@ export const isReportId = (v) => typeof v === 'string' && HEX16.test(v);
 export const e6ToDegString = (e6) => (e6 / 1e6).toFixed(6);
 
 /**
+ * The LOW-6 decode vocabulary, ONE shared constant [RULED, msg 31c6f284 D3].
+ *
+ * These strings are core/reports `decodeFrame`'s own words. They are NOT ours to rename: they are
+ * pinned in fixtures/reports/report_vectors.json and replayed by five suites, so this list only
+ * restates the closed set. server.mjs answers a rejected frame with one of them verbatim and is
+ * forbidden to keep a translation table (`bad_signature` -> `signature`, `bad_src_id` -> `src_id`,
+ * `outside_bounds` -> `out_of_bounds`, `bad_payload_len` -> `payload_len`, `bad_ttl` -> `ttl`,
+ * `bad_version` -> `payload_version`, `bad_kind` -> `unknown_kind` were all doc-only spellings).
+ *
+ * `frame_hex` is the one addition: the string is not lowercase hex at all, and §4 documents that as
+ * `frame_hex_invalid` — together with `length`, which is "not a frame of the right length".
+ */
+export const FRAME_DECODE_REASONS = Object.freeze([
+  'category',
+  'dst_id',
+  'key_id',
+  'length',
+  'not_bcast',
+  'out_of_bounds',
+  'payload_len',
+  'payload_version',
+  'signature',
+  'src_id',
+  'src_id_reserved',
+  'ttl',
+  'unknown_key',
+  'unknown_kind',
+  'vote_value',
+]);
+
+/** §4: `frame_hex_invalid` is exactly "not lowercase hex of the right length". */
+export const isFrameHexInvalidReason = (reason) => reason === 'frame_hex' || reason === 'length';
+
+/**
+ * The 400 code for a rejected frame: the validator's own word, or `frame_hex_invalid` for a string
+ * that is not hex of the right length. Anything unrecognised also lands on `frame_hex_invalid`,
+ * because §4's error set is closed — a server may not invent a new public code at runtime.
+ */
+export function frameRejectionCode(reason) {
+  const word = typeof reason === 'string' ? reason : '';
+  if (isFrameHexInvalidReason(word)) return 'frame_hex_invalid';
+  return FRAME_DECODE_REASONS.includes(word) ? word : 'frame_hex_invalid';
+}
+
+/**
  * Decode a frame the phone built. Thin wrapper that keeps ONE decoder in the project.
  * @returns {{ok:true, frame:object}|{ok:false, reason:string}}
  */
