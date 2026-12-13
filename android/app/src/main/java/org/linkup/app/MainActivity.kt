@@ -1131,11 +1131,15 @@ class MainActivity : Activity(), LinkUpUiListener {
         } else if (requestCode == REQ_NOTIF_PERM) {
             // Notifications are optional and just-in-time: refresh the in-app state, prompt nothing else.
             renderState()
-        } else if (requestCode == FestivalMapView.REQ_CODE_MAP_LOCATION &&
-            grantResults.any { it == PackageManager.PERMISSION_GRANTED }
-        ) {
-            festivalMapView?.onLocationPermissionGranted()
-            bleService?.refreshLocationUpdates()
+        } else if (requestCode == FestivalMapView.REQ_CODE_MAP_LOCATION) {
+            // MAP-LOC-PROMPT (49679ac1): a grant centres the map; a denial gets the one-time dismissible notice
+            // that the offline map, stages and crowd levels still work (there was no in-app notice at all).
+            if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+                festivalMapView?.onLocationPermissionGranted()
+                bleService?.refreshLocationUpdates()
+            } else {
+                festivalMapView?.onLocationPermissionDenied()
+            }
         } else if (requestCode == REQ_RADAR_LOCATION) {
             val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
             if (pendingShareAfterLocationPermission) {
@@ -2105,11 +2109,28 @@ class MainActivity : Activity(), LinkUpUiListener {
             return
         }
         radarLimitedModeMessage.text = ReleaseWording.LIMITED_MODE_BANNER
-        // "Allow again" only where retrying can actually work; a permanent denial gets Settings instead.
-        radarLimitedModeAction.visibility =
-            if (OnboardingPermissionPolicy.allowsRetry(decision)) View.VISIBLE else View.GONE
-        radarLimitedModeSettings.visibility =
-            if (OnboardingPermissionPolicy.needsSettingsShortcut(decision)) View.VISIBLE else View.GONE
+        // MAP-LOC-PROMPT (49679ac1): ONE action per state. Retry only while the OS can still ask; a permanent
+        // denial offers Settings only (never both, never "Allow again" wired to Settings).
+        when (OnboardingPermissionPolicy.primaryAction(decision)) {
+            OnboardingPermissionPolicy.PermissionAction.RETRY -> {
+                radarLimitedModeAction.text = ReleaseWording.LIMITED_MODE_ALLOW_AGAIN
+                radarLimitedModeAction.contentDescription = ReleaseWording.LIMITED_MODE_ALLOW_AGAIN
+                radarLimitedModeAction.setOnClickListener { requestBlePermissionsFromUserAction() }
+                radarLimitedModeAction.visibility = View.VISIBLE
+                radarLimitedModeSettings.visibility = View.GONE
+            }
+            OnboardingPermissionPolicy.PermissionAction.SETTINGS -> {
+                radarLimitedModeAction.text = ReleaseWording.LIMITED_MODE_OPEN_SETTINGS
+                radarLimitedModeAction.contentDescription = ReleaseWording.LIMITED_MODE_OPEN_SETTINGS
+                radarLimitedModeAction.setOnClickListener { openAppDetailsSettings() }
+                radarLimitedModeAction.visibility = View.VISIBLE
+                radarLimitedModeSettings.visibility = View.GONE
+            }
+            OnboardingPermissionPolicy.PermissionAction.NONE -> {
+                radarLimitedModeAction.visibility = View.GONE
+                radarLimitedModeSettings.visibility = View.GONE
+            }
+        }
     }
 
     private fun renderState() {
@@ -2122,8 +2143,17 @@ class MainActivity : Activity(), LinkUpUiListener {
         // Radar top status pills (single row matching iOS radar.png) + 8c81b5d5 BT-off warning
         val hasBlePerms = BlePermissions.hasAllBlePermissions(this)
         val btEnabled = isBluetoothAdapterEnabled()
+        val blePermissionDecision = bluetoothPermissionDecision()
         val pillState = ReleaseWording.radarStatusState(running, hasBlePerms, btEnabled)
-        bleStatusPill.text = ReleaseWording.radarStatusText(running, hasBlePerms, btEnabled)
+        // MAP-LOC-PROMPT (49679ac1): when only App Settings can help, the pill must not say "Tap to allow".
+        bleStatusPill.text = ReleaseWording.radarStatusText(
+            isTransportRunning = running,
+            hasBlePermissions = hasBlePerms,
+            isBluetoothEnabled = btEnabled,
+            permissionSettingsRequired =
+                OnboardingPermissionPolicy.primaryAction(blePermissionDecision) ==
+                    OnboardingPermissionPolicy.PermissionAction.SETTINGS,
+        )
         when (pillState) {
             ReleaseWording.RadarPillState.ACTIVE -> {
                 bleStatusPill.setTextColor(green)

@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -29,6 +30,7 @@ import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStatus
 import org.linkup.app.protocol.HeatmapSnapshot
+import org.linkup.app.ui.ReleaseWording
 import org.linkup.app.ui.theme.CrowdScale
 import org.linkup.app.ui.theme.LinkUpTheme
 import org.maplibre.android.MapLibre
@@ -315,7 +317,10 @@ class FestivalMapView @JvmOverloads constructor(
         mapView?.onStart()
         removeCallbacks(heatRefresh)
         post(heatRefresh)
-        requestLocationPermissionOnceOnOpen()
+        // MAP-LOC-PROMPT (49679ac1): opening the Map must never ask for Location. PERMISSION-PARITY §1.4 makes
+        // the ask just-in-time from "Show my location" only; onMapOpened() is Action.NONE by contract and the
+        // Robolectric test (MapLocationPromptTest) proves no request is issued from here.
+        mapLocationPrompt()?.onMapOpened()
         if (sharedLocation == null) {
             gpsTracker.start()
         }
@@ -592,6 +597,102 @@ class FestivalMapView @JvmOverloads constructor(
         } else {
             gpsTracker.start()
         }
+        hideLocationNotice()
+        centerOnOwnLocationIfGranted()
+    }
+
+    /**
+     * MAP-LOC-PROMPT (49679ac1): the request was denied. Show the one-time, dismissible notice that the offline
+     * map, stages and crowd levels still work — the device FAIL was "no in-app notice at all" after a denial.
+     * The notice is persisted-once, non-modal and never loops the OS dialog.
+     */
+    fun onLocationPermissionDenied() {
+        val prompt = mapLocationPrompt() ?: return
+        val alreadyShown = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_LOCATION_NOTICE_SHOWN, false)
+        if (!prompt.shouldShowDeniedNotice(alreadyShown)) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LOCATION_NOTICE_SHOWN, true)
+            .apply()
+        showLocationNotice()
+    }
+
+    private fun showLocationNotice() {
+        val notice = locationNoticeView ?: buildLocationNotice().also {
+            locationNoticeView = it
+            addView(
+                it,
+                LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    gravity = Gravity.BOTTOM
+                    bottomMargin = dp(56)
+                    marginStart = dp(12)
+                    marginEnd = dp(12)
+                },
+            )
+        }
+        notice.visibility = View.VISIBLE
+        notice.announceForAccessibility(ReleaseWording.MAP_LOCATION_NOTICE_TITLE)
+    }
+
+    private fun hideLocationNotice() {
+        locationNoticeView?.visibility = View.GONE
+    }
+
+    /**
+     * Dismissible notice: title + body + a "Dismiss" control (and, when the OS will not ask again, the single
+     * "Open settings" action). One action per state, never both (device FAIL: "Allow again" AND "Open settings").
+     */
+    private fun buildLocationNotice(): LinearLayout {
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            // Colours come from the design tokens (DesignTokenSourceGuardTest forbids literals outside them).
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(if (darkMode) LinkUpTheme.surface1 else MapPalette.colorOf(MapPalette.INK_ON_LIGHT_HEX))
+                setStroke(dp(1), LinkUpTheme.glassBorder)
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        box.addView(TextView(context).apply {
+            text = ReleaseWording.MAP_LOCATION_NOTICE_TITLE
+            setTextColor(if (darkMode) LinkUpTheme.textPrimary else MapPalette.colorOf(MapPalette.INK_ON_LIGHT_HEX))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        box.addView(TextView(context).apply {
+            text = ReleaseWording.MAP_LOCATION_NOTICE_BODY
+            setTextColor(
+                LinkUpTheme.withAlpha(
+                    if (darkMode) LinkUpTheme.textSecondary else MapPalette.colorOf(MapPalette.INK_ON_LIGHT_HEX),
+                    0.85f,
+                )
+            )
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, dp(4), 0, dp(6))
+        })
+        val actions = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val settingsOnly = mapLocationPrompt()?.requiresSettingsOnly() == true
+        if (settingsOnly) {
+            actions.addView(buildControlPill(ReleaseWording.LIMITED_MODE_OPEN_SETTINGS).apply {
+                contentDescription = ReleaseWording.LIMITED_MODE_OPEN_SETTINGS
+                setOnClickListener {
+                    val act = context as? Activity
+                    if (act != null) MapLocationPrompt.forActivity(act).onShowMyLocationTapped()
+                    hideLocationNotice()
+                }
+            })
+        }
+        actions.addView(buildControlPill(ReleaseWording.MAP_LOCATION_DISMISS).apply {
+            contentDescription = ReleaseWording.MAP_LOCATION_DISMISS
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener { hideLocationNotice() }
+        })
+        box.addView(actions)
+        return box
     }
 
     /** Toggles between 3D tilt (55°) and top-down 2D (0°). */
@@ -1009,24 +1110,62 @@ class FestivalMapView @JvmOverloads constructor(
         ownLocationSource?.setGeoJson(MapStyleBuilder.buildOwnLocationGeoJson(lon, lat))
     }
 
-    private fun requestLocationPermissionOnceOnOpen() {
-        if (locationPermissionPrompted || LocationPermissionCompat.hasAnyLocationPermission(context)) return
-        locationPermissionPrompted = true
+    /**
+     * MAP-LOC-PROMPT (49679ac1): the map's permission surface, created on first use from the host Activity.
+     * The legacy [onLocationPermissionRequest] override still wins when a host wants to ask itself.
+     */
+    private var mapLocationPromptInstance: MapLocationPrompt? = null
+
+    /** MAP-LOC-PROMPT: the one-time dismissible notice after a location denial (null until first needed). */
+    private var locationNoticeView: LinearLayout? = null
+
+    private fun mapLocationPrompt(): MapLocationPrompt? {
+        val existing = mapLocationPromptInstance
+        if (existing != null) return existing
+        val act = context as? Activity ?: return null
         val customHandler = onLocationPermissionRequest
-        if (customHandler != null) {
-            customHandler.invoke()
-            return
+        val created = if (customHandler != null) {
+            MapLocationPrompt(
+                hasPermission = { LocationPermissionCompat.hasAnyLocationPermission(context) },
+                canAskAgain = {
+                    act.shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                },
+                request = { customHandler.invoke() },
+                openSettings = { /* custom handler owns the whole flow */ },
+            )
+        } else {
+            MapLocationPrompt.forActivity(act)
         }
-        val act = context as? Activity ?: return
-        LocationPermissionCompat.requestMapLocationPermissions(act, REQ_CODE_MAP_LOCATION)
+        mapLocationPromptInstance = created
+        return created
+    }
+
+    /**
+     * The only place the OS Location dialog may appear (device FAIL 49679ac1): the "Show my location" pill.
+     * One action per state — ask while the OS can still ask, Settings once it cannot.
+     */
+    private fun requestLocationFromUserAction() {
+        val prompt = mapLocationPrompt() ?: return
+        when (prompt.onShowMyLocationTapped()) {
+            MapLocationPrompt.Action.REQUEST -> Unit // wait for onRequestPermissionsResult
+            MapLocationPrompt.Action.OPEN_SETTINGS -> Unit
+            MapLocationPrompt.Action.NONE -> centerOnOwnLocationIfGranted()
+        }
     }
 
     private fun centerOnOwnLocationOrRequestPermission() {
         if (!LocationPermissionCompat.hasAnyLocationPermission(context)) {
-            locationPermissionPrompted = false
-            requestLocationPermissionOnceOnOpen()
+            // Only a tap reaches this: the ask never happens from onStart/onResume any more.
+            locationPermissionPrompted = true
+            requestLocationFromUserAction()
             return
         }
+        centerOnOwnLocationIfGranted()
+    }
+
+    /** Camera move applied once the permission is actually granted (tap-now or after the OS answer). */
+    private fun centerOnOwnLocationIfGranted() {
+        if (!LocationPermissionCompat.hasAnyLocationPermission(context)) return
         val shared = sharedLocation
         if (shared != null) {
             shared.refresh()
@@ -1120,6 +1259,9 @@ class FestivalMapView @JvmOverloads constructor(
 
     companion object {
         const val REQ_CODE_MAP_LOCATION = 4041
+        /** MAP-LOC-PROMPT: persisted-once flag for the dismissible location notice. */
+        private const val PREFS_NAME = "linkup_map_prefs"
+        private const val KEY_LOCATION_NOTICE_SHOWN = "location_notice_shown"
         private const val MENU_ID_AUTO = 1
         private const val MENU_ID_VENUE_BASE = 100
         private const val SOURCE_MEET_PIN = "linkup_meet_pin_src"

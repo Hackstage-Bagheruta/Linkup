@@ -40,6 +40,17 @@ object ReleaseWording {
     const val LIMITED_MODE_ALLOW_AGAIN = "Allow again"
     const val LIMITED_MODE_OPEN_SETTINGS = "Open settings"
 
+    // MAP-LOC-PROMPT (49679ac1): the one-time, dismissible notice after the map's location request is denied.
+    // Title matches the iOS deniedHint title (PermissionCopy.deniedHint(.location)); the body states what still
+    // works, and it never promises Settings can fix a device restriction.
+    const val MAP_LOCATION_NOTICE_TITLE = "Location is off for LinkUp"
+    const val MAP_LOCATION_NOTICE_BODY =
+        "The offline map, stages and crowd levels still work without your dot."
+    const val MAP_LOCATION_SHOW_MY_LOCATION = "Show my location"
+    const val MAP_LOCATION_DISMISS = "Dismiss"
+    /** Pill copy when the OS will not ask again: the tap opens Settings, so the label must say so. */
+    const val PERMISSIONS_SETTINGS_NEEDED = "\u26A0 Allow nearby devices \u00B7 Open settings"
+
     // Restricted (Screen Time / school-or-work profile / no hardware): copy verified on iOS at edb63fa
     // (`ios/LinkUp/Models/PermissionCopy.swift` -> restrictedHint). Settings cannot lift a device restriction,
     // so this state shows NO action at all.
@@ -80,9 +91,15 @@ object ReleaseWording {
         isTransportRunning: Boolean,
         hasBlePermissions: Boolean,
         isBluetoothEnabled: Boolean = true,
+        /**
+         * MAP-LOC-PROMPT (`49679ac1`): the OS will not show the permission dialog any more, so the tap opens App
+         * Settings - the pill must say that instead of promising "Tap to allow".
+         */
+        permissionSettingsRequired: Boolean = false,
     ): String = when (radarStatusState(isTransportRunning, hasBlePermissions, isBluetoothEnabled)) {
         RadarPillState.ACTIVE -> BLE_ACTIVE
-        RadarPillState.PERMISSIONS_NEEDED -> PERMISSIONS_NEEDED
+        RadarPillState.PERMISSIONS_NEEDED ->
+            if (permissionSettingsRequired) PERMISSIONS_SETTINGS_NEEDED else PERMISSIONS_NEEDED
         RadarPillState.BLUETOOTH_OFF -> BLUETOOTH_OFF_PILL
         RadarPillState.BLUETOOTH_PAUSED -> BLE_PAUSED
     }
