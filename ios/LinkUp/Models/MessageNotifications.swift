@@ -6,32 +6,28 @@ import UserNotifications
 
 // MARK: - First-run order
 
-/// First-launch steps, same order as Android `FirstRunSequencer`: username → notifications → Bluetooth.
-/// Bluetooth has no step of its own here: the system prompt appears when the BLE manager starts, which
-/// happens only once the sequencer reaches `.done`.
+/// First-launch steps (task 11a6cd45, audit be1b09e0 §5): **username → Bluetooth**. Two steps, and the only
+/// OS prompt the first run can produce is Bluetooth, from an explicit button on step 2.
+///
+/// Notifications, camera and location are NOT part of the first run: they are asked just-in-time by the screen
+/// that needs them (announcements, QR scanner, map), so no optional permission can stack on top of onboarding.
 enum FirstRunStep: Equatable, Sendable {
     case username
-    case notifications
-    /// The notification permission status is still being read; show nothing yet (no BLE prompt either).
-    case waiting
+    /// The single Bluetooth explainer ("Enable Bluetooth" / "Not now" → Limited Read-Only Mode).
+    case bluetooth
     case done
 }
 
 enum FirstRunSequencer {
     /// - Parameters:
     ///   - needsUsername: username onboarding (LOW-8) is still pending.
-    ///   - notificationStepDone: the explainer card was answered once ("Allow" or "Not now").
-    ///   - authStatus: system notification status, `nil` while unknown.
-    static func step(
-        needsUsername: Bool,
-        notificationStepDone: Bool,
-        authStatus: AnnouncementNotificationAuthStatus?
-    ) -> FirstRunStep {
+    ///   - bluetoothStepAnswered: the Bluetooth explainer was answered once ("Enable" or "Not now").
+    /// - Returns: the step to show. Nothing here reads a permission status, so step 1 can never be preceded or
+    ///   interrupted by an OS prompt, and returning from Settings never re-opens a step.
+    static func step(needsUsername: Bool, bluetoothStepAnswered: Bool) -> FirstRunStep {
         if needsUsername { return .username }
-        if notificationStepDone { return .done }
-        guard let authStatus else { return .waiting }
-        // Asked once: only when the system has never asked. Already allowed or denied → straight on.
-        return authStatus == .notDetermined ? .notifications : .done
+        if bluetoothStepAnswered { return .done }
+        return .bluetooth
     }
 
     /// "Notifications are off · Turn on" banner (Settings and Conversations).

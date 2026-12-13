@@ -32,14 +32,22 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     func start() {
         guard !running else { return }
         running = true
-        if manager.authorizationStatus == .notDetermined {
-            manager.requestWhenInUseAuthorization()
-        }
+        // P1 (11a6cd45 / audit be1b09e0 §4.1): a magnetic compass needs NO Location permission, so the launch
+        // path never asks for one. `startUpdatingHeading()` works with zero grants; `startUpdatingLocation()`
+        // simply delivers nothing until the user opts in from the offline map or RADAR-3 sharing.
         startHeading()
         // CAL-3: with When-In-Use permission, fixes place the phone inside a stage polygon. No permission →
         // no fixes → crowd shown as "Near you" without a stage. LOW-6: the Report button and the 50 m prompt
         // need fixes too, also on devices without a compass (so location no longer waits for heading).
         startLocation()
+    }
+
+    /// The only place this class can ask for Location: an explicit in-app choice that needs own GPS
+    /// (RADAR-3 "Share my position with friends nearby"). Never called from launch, onboarding or the radar
+    /// appearing on screen.
+    func requestLocationAuthorization() {
+        guard manager.authorizationStatus == .notDetermined else { return }
+        manager.requestWhenInUseAuthorization()
     }
 
     func stop() {
@@ -320,7 +328,12 @@ final class AppState: ObservableObject {
             // UPLINK-IOS: this switch is also the NET-LOC opt-in (§NET), applied after the one last FLAG_STOP
             // PUT so that opting out leaves no mailbox with our coordinates. OFF = no PUT and no GET at all.
             netLocClient.setOptedIn(shareLocationNearby)
-            if !oldValue && shareLocationNearby { radar3Tick() }
+            if !oldValue && shareLocationNearby {
+                // P1 (11a6cd45): Location is asked ONLY here — an explicit in-app choice that needs own GPS.
+                // Launch, onboarding and opening the radar never ask.
+                headingMonitor.requestLocationAuthorization()
+                radar3Tick()
+            }
             refreshRadar3BackgroundLocation()
         }
     }
@@ -352,10 +365,16 @@ final class AppState: ObservableObject {
     /// HEAT-2: newest `updated_at` / `snapshot_at` behind the levels shown, nil with nothing to show.
     @Published private(set) var heatmapUpdatedAt: Date?
     @Published private(set) var announcementNotificationStatus: AnnouncementNotificationAuthStatus = .notDetermined
-    /// False until the system notification status was read once (the first-run step waits for it).
+    /// False until the system notification status was read once.
     @Published private(set) var notificationStatusKnown = false
-    /// NOTIF-1: the first-launch notifications card was answered ("Allow" or "Not now"); asked once.
-    @Published private(set) var notificationStepDone: Bool
+    /// P1 (11a6cd45): step 2 of the first run was answered once ("Enable Bluetooth" or "Not now"); asked once.
+    @Published private(set) var bluetoothStepAnswered: Bool
+    /// P1: the user turned the transport on (at the step, or later from the radar banner). Persisted, so a
+    /// "Not now" is never silently undone by a later launch.
+    @Published private(set) var bluetoothUserEnabled: Bool
+    /// Limited Read-Only Mode: no BLE transport because the user has not enabled Bluetooth (yet).
+    /// Cached stages, saved conversations, the offline map and "My QR" keep working (`LimitedMode.capabilities`).
+    var limitedMode: Bool { !bluetoothUserEnabled }
     /// "Hide previews": message notifications say "New message" instead of the text.
     @Published var hideMessagePreviews: Bool {
         didSet { userDefaults.set(hideMessagePreviews, forKey: DefaultsKey.hideMessagePreviews) }
@@ -525,7 +544,10 @@ final class AppState: ObservableObject {
         static let pairedFriends = "linkup.pairedFriends.v1"
         static let scannedOrgKeys = "linkup.scannedOrgKeys.v1"
         static let readAnnouncementIds = "linkup.readAnnouncementIds.v1"
-        static let notificationStepDone = "linkup.notificationStepDone.v1"
+        // P1 (11a6cd45): step 2 of the first run. `answered` keeps "Not now" honest across launches;
+        // `enabled` is what actually gates the CoreBluetooth managers.
+        static let bluetoothStepAnswered = "linkup.permOnboarding.bluetoothAnswered.v1"
+        static let bluetoothUserEnabled = "linkup.permOnboarding.bluetoothEnabled.v1"
         static let hideMessagePreviews = "linkup.hideMessagePreviews.v1"
         static let issueReportFrames = "linkup.issueReportFrames.v1"
         static let ownIssueReportTimes = "linkup.ownIssueReportTimes.v1"
@@ -583,7 +605,20 @@ final class AppState: ObservableObject {
             forceQuitScheduler = UserNotificationForceQuitScheduler()
         }
         self.forceQuitNotifications = ForceQuitNotificationCoordinator(scheduler: forceQuitScheduler)
-        self.notificationStepDone = userDefaults.bool(forKey: DefaultsKey.notificationStepDone)
+        let storedBluetoothAnswered = userDefaults.object(forKey: DefaultsKey.bluetoothStepAnswered) as? Bool
+        let storedBluetoothEnabled = userDefaults.object(forKey: DefaultsKey.bluetoothUserEnabled) as? Bool
+        let bluetoothOnboarding = BluetoothOnboardingDefaults.initialState(
+            usernameChosen: userDefaults.bool(forKey: DefaultsKey.usernameChosen),
+            storedAnswered: storedBluetoothAnswered,
+            storedEnabled: storedBluetoothEnabled
+        )
+        self.bluetoothStepAnswered = bluetoothOnboarding.answered
+        self.bluetoothUserEnabled = bluetoothOnboarding.enabled
+        if bluetoothOnboarding.answered, storedBluetoothAnswered == nil {
+            // Upgrade from a build without step 2: record the answer so the step never appears later.
+            userDefaults.set(true, forKey: DefaultsKey.bluetoothStepAnswered)
+            userDefaults.set(bluetoothOnboarding.enabled, forKey: DefaultsKey.bluetoothUserEnabled)
+        }
         self.hideMessagePreviews = userDefaults.bool(forKey: DefaultsKey.hideMessagePreviews)
         self.shareCrowdData = userDefaults.bool(forKey: DefaultsKey.shareCrowdData)
         let storedShareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
@@ -758,17 +793,17 @@ final class AppState: ObservableObject {
         start()
     }
 
-    // MARK: - First run (NOTIF-1)
+    // MARK: - First run (P1 permission onboarding, task 11a6cd45)
 
-    /// username → notifications → Bluetooth (BLE starts, and asks for Bluetooth, only at `.done`).
+    /// username → Bluetooth. Two steps; the only OS prompt the first run can produce is Bluetooth, and only
+    /// from an explicit button on step 2 (audit be1b09e0 §5.1).
     var firstRunStep: FirstRunStep {
         #if DEBUG
         if radar6UITestFixture { return .done }
         #endif
         return FirstRunSequencer.step(
             needsUsername: needsUsernameOnboarding,
-            notificationStepDone: notificationStepDone,
-            authStatus: notificationStatusKnown ? announcementNotificationStatus : nil
+            bluetoothStepAnswered: bluetoothStepAnswered
         )
     }
 
@@ -778,27 +813,49 @@ final class AppState: ObservableObject {
         )
     }
 
-    /// Answers the first-launch notifications card. "Allow" shows the system prompt first and moves on
-    /// only after it, so the Bluetooth prompt never stacks on top of it.
-    func completeNotificationStep(allow: Bool) {
-        guard allow else {
-            finishNotificationStep()
-            return
-        }
-        didRequestNotificationPermission = true
-        announcementNotificationClient.requestAuthorization { [weak self] granted in
-            Task { @MainActor in
-                guard let self else { return }
-                self.announcementNotificationStatus = granted ? .authorized : .denied
-                self.notificationStatusKnown = true
-                self.finishNotificationStep()
-            }
+    /// Answers step 2. "Enable Bluetooth" is the ONLY caller that starts the transport before the tab bar
+    /// appears, so it is the only thing that can make iOS show the Bluetooth prompt. "Not now" persists a
+    /// Limited Read-Only Mode and asks nothing.
+    func completeBluetoothStep(enable: Bool) {
+        answerBluetoothStep(enabled: enable)
+        if enable {
+            startBluetoothTransport()
         }
     }
 
-    private func finishNotificationStep() {
-        notificationStepDone = true
-        userDefaults.set(true, forKey: DefaultsKey.notificationStepDone)
+    /// "Enable Bluetooth" from the radar banner (or Settings) once Limited Read-Only Mode is on. Same effect as
+    /// answering the step with "Enable": the system prompt appears now, not earlier.
+    func enableBluetoothFromLimitedMode() {
+        guard !bluetoothUserEnabled else {
+            refreshBluetoothState()
+            return
+        }
+        answerBluetoothStep(enabled: true)
+        startBluetoothTransport()
+    }
+
+    private func answerBluetoothStep(enabled: Bool) {
+        bluetoothStepAnswered = true
+        bluetoothUserEnabled = enabled
+        userDefaults.set(true, forKey: DefaultsKey.bluetoothStepAnswered)
+        userDefaults.set(enabled, forKey: DefaultsKey.bluetoothUserEnabled)
+    }
+
+    /// Starts the transport if the user has enabled it; the CoreBluetooth managers are created inside
+    /// `LinkUpBLEManager.start()`, which is what makes iOS ask for Bluetooth.
+    private func startBluetoothTransport() {
+        guard autoStartsTransport else { return }
+        bleManager.start()
+        refreshBluetoothState()
+    }
+
+    /// Public outcome of the Bluetooth permission for the shared permission card.
+    var bluetoothPermissionOutcome: PermissionOutcome {
+        if bluetoothAvailability == .permissionDenied { return .denied }
+        if bluetoothAvailability == .unsupported { return .restricted }
+        if bluetoothAvailability == .available { return .granted }
+        // Never started (Limited Mode) or still initializing: the OS has not answered yet.
+        return .notDetermined
     }
 
     // MARK: - Message notifications (NOTIF-1 / LOW-9)
@@ -807,7 +864,12 @@ final class AppState: ObservableObject {
         appIsActive = active
         // iOS only delivers scan results for service-UUID scans in the background (LOW-9).
         bleManager.setBackgroundScanMode(!active)
-        if active { refreshAnnouncementNotificationStatus() }
+        if active {
+            refreshAnnouncementNotificationStatus()
+            // P1 (audit be1b09e0 §5.4): returning from iOS Settings re-reads the Bluetooth answer, so a
+            // permission granted there activates the feature immediately instead of on the next launch.
+            refreshBluetoothState()
+        }
         refreshRadar3BackgroundLocation()
     }
 
@@ -908,7 +970,11 @@ final class AppState: ObservableObject {
         }
         #endif
         forceQuitNotifications.enable()
-        bleManager.start()
+        // P1 (11a6cd45): Limited Read-Only Mode never creates the CoreBluetooth managers, so the OS Bluetooth
+        // prompt can only appear after the user answered step 2 with "Enable Bluetooth" (or the radar banner).
+        if bluetoothUserEnabled {
+            bleManager.start()
+        }
         headingMonitor.start()
         refreshAnnouncementNotificationStatus()
         startCrowdRefresh()
