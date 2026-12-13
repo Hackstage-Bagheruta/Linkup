@@ -114,6 +114,7 @@ import org.linkup.app.ui.Radar6FindOverlay
 import org.linkup.app.ui.ReleaseWording
 import org.linkup.app.ui.theme.CrowdScale
 import org.linkup.app.ui.theme.LinkUpTheme
+import org.linkup.app.uplink.UplinkConfig
 import org.linkup.app.uplink.UplinkOptIn
 import kotlin.math.roundToInt
 
@@ -4430,6 +4431,29 @@ class MainActivity : Activity(), LinkUpUiListener {
                 text = "Off by default. Lets friends outside Bluetooth range appear on the radar as " +
                     "encrypted blobs the server cannot read. Only while the app is open, and only " +
                     "when you share your position."
+                setTextColor(secondary)
+                textSize = 12f
+            })
+        }
+        // ORG-ANDROID (4971d189, review F1): the organizer sync is its own consent, OFF by default.
+        // Until this switch is on, nothing under /device/v1 is called and no report frame is queued.
+        if (UplinkConfig.isConfigured) {
+            panel.addView(sectionLabel("Issue reports"))
+            panel.addView(android.widget.Switch(this).apply {
+                text = "Share issue reports online"
+                setTextColor(textColor)
+                isChecked = svc?.isIssueReportsOnlineEnabled()
+                    ?: UplinkOptIn.isIssueReportsOnlineEnabled(this@MainActivity)
+                setOnCheckedChangeListener { _, checked ->
+                    val bound = svc
+                    if (bound != null) bound.setIssueReportsOnlineEnabled(checked)
+                    else UplinkOptIn.setIssueReportsOnlineEnabled(this@MainActivity, checked)
+                }
+            })
+            panel.addView(TextView(this).apply {
+                text = "Off by default. Sends the issue reports you make or relay (category and your " +
+                    "own GPS fix, signed on this phone) and fetches organizer announcements while " +
+                    "LinkUp is open. Never your name, your messages or your device IDs."
                 setTextColor(secondary)
                 textSize = 12f
             })

@@ -77,12 +77,20 @@ BCAST a phone already trusts off the air.
 | `GET /device/v1/reports/active?since=` | in | `{server_time, reports[], frames[]}`; `lat`/`lon` are 6-dp strings |
 | `GET /device/v1/announcements?since=` | in | `frame_hex` verified with `org_keys.json` through the BLE decode path |
 
+- **Consent (review F1)**: `shareIssueReportsOnline` is **OFF on a fresh install** and lives in
+  Settings → *Issue reports*. Until it is on, `OrgSyncScheduler` makes **zero** cloud calls — no
+  enroll, no frame upload, no `reports/active`, no announcements — and no frame is even queued;
+  turning it off again clears the queue and drops the server's exact counts. `OrgSyncOptInTest`
+  asserts those counters stay at zero. BLE never depends on it.
 - **Bearer** is the install's anonymous Ed25519 public key in hex (LOW-6 §5) — no account, no token.
 - **Report surface**: exactly the ten LOW-6 categories (codes `0..9`), no severity, no note, no
   photo, no map picking; disabled with a stated reason without a fresh in-bbox GPS fix.
 - **Offline outbox** (`OrgOutbox`): bounded at 50 frames, keyed by `msg_id`, backoff
   `min(900, 30·2^(n−1))`, persisted to `filesDir/org/outbox_v1.json` so process death loses nothing.
   It drains on the worker executor only: the BLE transport never waits for the network.
+- **Resolution is signed-only (review F2)**: the HTTPS `status` string is never rendered. It can at
+  most make the client re-read the feed (cursor reset) so the signed `RESOLVE` frame arrives through
+  `frames[]`; until that frame verifies, the pin stays visible. Same rule as iOS.
 - **Announcements** land in Messages/Announcements (and relay onward) because the verified frame is
   injected into the normal receive path; `priority = 2` raises the urgent banner; an unverifiable
   frame is dropped and logged as one LOG-v1 `bcast_verify` event with `detail.kind = "announcement"`.

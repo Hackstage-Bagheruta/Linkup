@@ -129,6 +129,49 @@ class OrgOutboxTest {
         assertEquals(listOf("keep2", "keep3"), outbox.snapshot().map { it.id })
     }
 
+    /**
+     * Review N5: the document write is handed to the injected dispatcher, so the thread that
+     * enqueues a frame (relay listener / UI tap) never performs disk I/O. Ordering is preserved
+     * because the service gives the outbox a single-threaded executor.
+     */
+    @Test
+    fun documentWritesAreDispatchedOffTheCallerThread() {
+        val persistence = FakePersistence()
+        val queued = ArrayList<() -> Unit>()
+        val outbox = OrgOutbox(
+            persistence = persistence,
+            saveDispatcher = { write -> queued.add(write) },
+        )
+
+        outbox.enqueue("0011223344556677", "aa", nowSec = 100L)
+        assertEquals("nothing written on the caller thread", 0, persistence.saves)
+        assertEquals(1, queued.size)
+        // The in-memory queue is already updated (the lock is released before the I/O).
+        assertEquals(1, outbox.size)
+
+        outbox.onFailure(listOf("0011223344556677"), nowSec = 100L)
+        assertEquals(0, persistence.saves)
+        assertEquals(2, queued.size)
+
+        // Drain like the worker thread would.
+        queued.forEach { it() }
+        assertEquals(2, persistence.saves)
+        assertEquals(1, persistence.stored.size)
+        assertEquals(1, persistence.stored.single().attempts)
+        assertEquals(130L, persistence.stored.single().nextAttemptAtSec)
+    }
+
+    /** A dispatcher that refuses the task must not lose the in-memory queue or throw. */
+    @Test
+    fun refusingDispatcherKeepsTheQueueUsable() {
+        val outbox = OrgOutbox(
+            persistence = FakePersistence(),
+            saveDispatcher = { throw java.util.concurrent.RejectedExecutionException("shutdown") },
+        )
+        assertTrue(outbox.enqueue("0011223344556677", "aa", nowSec = 1L))
+        assertEquals(1, outbox.size)
+    }
+
     /** A corrupt document degrades to an empty queue instead of crashing the service. */
     @Test
     fun corruptPersistenceDegradesToEmptyQueue() {

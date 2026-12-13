@@ -218,10 +218,15 @@ class OrgAnnouncementTest {
         assertTrue(urgent.wantsBanner)
         assertFalse(page(listOf(item(frame, priority = 1))).announcements[0].wantsBanner)
 
-        assertEquals(0, page(listOf(item(frame, priority = 9))).announcements[0].priority)
+        // Review N1: out-of-range values are clamped into 0..2 (coerceIn), never passed through.
+        assertEquals(2, page(listOf(item(frame, priority = 9))).announcements[0].priority)
         assertEquals(0, page(listOf(item(frame, priority = -1))).announcements[0].priority)
-        assertEquals(0, OrgAnnouncementFeed.sanitizePriority(255))
+        assertEquals(2, OrgAnnouncementFeed.sanitizePriority(255))
+        assertEquals(2, OrgAnnouncementFeed.sanitizePriority(3))
         assertEquals(2, OrgAnnouncementFeed.sanitizePriority(2))
+        assertEquals(1, OrgAnnouncementFeed.sanitizePriority(1))
+        assertEquals(0, OrgAnnouncementFeed.sanitizePriority(0))
+        assertEquals(0, OrgAnnouncementFeed.sanitizePriority(-7))
         assertEquals(OrgAnnouncementFeed.MAX_PRIORITY, 2)
     }
 

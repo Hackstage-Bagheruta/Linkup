@@ -103,20 +103,75 @@ class OrgReportsFeedTest {
         assertTrue(store.snapshot("0123456789abcdef", now)!!.countLabel().startsWith("~"))
     }
 
-    /** resolve/dismiss: `resolved` and `expired` leave the map on the next refresh. */
+    /**
+     * Review **F2**: an HTTPS `status` string must never latch a resolution.
+     *
+     * The server claiming `resolved` may only make us re-fetch (so the signed RESOLVE frame can
+     * arrive through `frames[]`); the pin stays on the map until that frame verifies. Same rule as
+     * iOS: an unsigned JSON field cannot hide a report.
+     */
     @Test
-    fun resolvedAndExpiredReportsLeaveTheMap() {
+    fun serverResolvedClaimNeverLatchesAndOnlyAsksForARefetch() {
         val store = ReportStore()
-        store.applyServerReports(view(row(status = "active"), row(reportId = "1111111111111111", status = "escalated")).reports)
-        assertEquals(2, store.visibleReports(now).size)
+        store.applyServerReports(view(row(status = "active", yes = 1)).reports)
+        assertEquals(ReportStatus.ACTIVE, store.snapshot("0123456789abcdef", now)!!.status)
+        assertTrue(store.visibleReports(now).isNotEmpty())
+        assertTrue(store.drainResolutionClaims().isEmpty())
 
-        store.applyServerReports(view(row(status = "resolved")).reports)
-        store.applyServerReports(view(row(reportId = "1111111111111111", status = "expired")).reports)
-        assertTrue(store.visibleReports(now).isEmpty())
+        // The unsigned claim: counts are taken, status is NOT.
+        store.applyServerReports(view(row(status = "resolved", yes = 1)).reports)
+        val stillVisible = store.snapshot("0123456789abcdef", now)!!
+        assertEquals("an unsigned status must not resolve", ReportStatus.ACTIVE, stillVisible.status)
+        assertEquals(1, store.visibleReports(now).size)
+        assertTrue(store.isServerExact("0123456789abcdef"))
+
+        // …it is reported as a hint exactly once, so the caller can reset its ?since= cursor.
+        assertEquals(listOf("0123456789abcdef"), store.drainResolutionClaims())
+        assertTrue("each claim is asked for once", store.drainResolutionClaims().isEmpty())
+        store.applyServerReports(view(row(status = "resolved", yes = 1)).reports)
+        assertTrue("a persistent unbacked claim cannot loop", store.drainResolutionClaims().isEmpty())
+        assertEquals(ReportStatus.ACTIVE, store.snapshot("0123456789abcdef", now)!!.status)
+    }
+
+    /** …and the one thing that *does* resolve is a signed RESOLVE frame that verified. */
+    @Test
+    fun onlyAVerifiedResolveFrameResolvesTheReport() {
+        val store = ReportStore()
+        store.applyServerReports(view(row(status = "resolved", yes = 1)).reports)
+        assertEquals(ReportStatus.ACTIVE, store.snapshot("0123456789abcdef", now)!!.status)
+
+        val orgSeed = ByteArray(32) { (0x33 + it).toByte() }
+        val resolve = ReportProtocol.buildResolveFrame(
+            orgSeed32 = orgSeed,
+            keyId = 1,
+            msgId = Bytes8.fromHex("fedcba9876543210"),
+            createdAt = now,
+            reportId = Bytes8.fromHex("0123456789abcdef"),
+        )
+        val event = ReportProtocol.extractVerifiedEvent(resolve)!!
+        assertEquals("resolved", store.apply(event))
+
         assertEquals(ReportStatus.RESOLVED, store.snapshot("0123456789abcdef", now)!!.status)
-        assertEquals(ReportStatus.EXPIRED, store.snapshot("1111111111111111", now)!!.status)
         assertEquals("Resolved", store.snapshot("0123456789abcdef", now)!!.statusBadgeText())
-        assertEquals("Expired", store.snapshot("1111111111111111", now)!!.statusBadgeText())
+        assertTrue("resolved leaves the map", store.visibleReports(now).isEmpty())
+    }
+
+    /** Expiry is derived from signed data (TTL / no > yes + 1), never from the JSON status. */
+    @Test
+    fun expiryComesFromSignedDataNotFromTheServerStatus() {
+        val store = ReportStore()
+        // Server says expired, but the signed TTL is still in the future and there are no No votes.
+        store.applyServerReports(view(row(status = "expired", yes = 1)).reports)
+        assertEquals(ReportStatus.ACTIVE, store.snapshot("0123456789abcdef", now)!!.status)
+        assertEquals(1, store.visibleReports(now).size)
+
+        // Past the frame's own created_at + category TTL it expires without any help from the server.
+        assertEquals(ReportStatus.EXPIRED, store.snapshot("0123456789abcdef", now + 2_000L)!!.status)
+        assertTrue(store.visibleReports(now + 2_000L).isEmpty())
+
+        // And `no > yes + 1` over the exact counts expires it too.
+        store.applyServerReports(view(row(status = "active", yes = 0, no = 3)).reports)
+        assertEquals(ReportStatus.EXPIRED, store.snapshot("0123456789abcdef", now)!!.status)
     }
 
     /** A report this phone never heard over BLE still appears (server-only row, no reporter id). */
@@ -146,12 +201,16 @@ class OrgReportsFeedTest {
         assertNull(store.snapshot("0123456789abcdef", now))
     }
 
-    /** Unknown status strings fall back to this phone's own §4.4 rules instead of inventing a state. */
+    /** Whatever the status string is — known, unknown or future — the local §4.4 rules decide. */
     @Test
-    fun unknownStatusFallsBackToTheLocalRules() {
-        val store = ReportStore()
-        store.applyServerReports(view(row(status = "confirmed")).reports)
-        assertEquals(ReportStatus.ESCALATED, store.snapshot("0123456789abcdef", now)!!.status)
+    fun noServerStatusStringIsEverRendered() {
+        for (wire in listOf("confirmed", "active", "escalated", "resolved", "expired", "whatever-next" )) {
+            val store = ReportStore()
+            store.applyServerReports(view(row(status = wire)).reports)
+            // yes=4 >= MEDICAL threshold 3, TTL not reached, no signed RESOLVE -> Escalated.
+            assertEquals("status '$wire' must not be rendered", ReportStatus.ESCALATED, store.snapshot("0123456789abcdef", now)!!.status)
+            assertEquals(1, store.visibleReports(now).size)
+        }
     }
 
     /** Frames returned by the feed are the convergence mechanism and keep their bytes. */

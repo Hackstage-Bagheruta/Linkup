@@ -22,6 +22,14 @@ object UplinkOptIn {
     const val PREFS_NAME = "linkup_uplink"
     const val KEY_NET_LOCATION = "net_location_enabled"
 
+    /**
+     * ORG-ANDROID (`4971d189`, review F1): "Share issue reports online". The organizer sync
+     * (`/device/v1/enroll`, `/device/v1/frames`, `reports/active`, `announcements`) posts frames this
+     * phone signed or relayed, so it is **OFF until the user says otherwise** — a fresh install
+     * makes zero cloud calls of this kind, and the BLE path is unaffected either way.
+     */
+    const val KEY_ISSUE_REPORTS_ONLINE = "issue_reports_online"
+
     /** HEAT-3 prefs file/keys, unchanged from before this change (no migration needed). */
     private const val HEAT_PREFS_NAME = "heatmap"
     private const val KEY_CROWD_SHARING = "share_crowd"
@@ -45,5 +53,18 @@ object UplinkOptIn {
 
     fun setNetLocationEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_NET_LOCATION, enabled).apply()
+    }
+
+    /**
+     * The organizer-sync consent flag (`shareIssueReportsOnline`), **false on a fresh install**.
+     * When false nothing under `OrgSyncScheduler` runs and no frame is queued: not even the
+     * enroll signature leaves the phone. The build gate ([UplinkConfig.isConfigured]) is applied by
+     * the caller, so a build without a host cannot turn the switch into traffic either.
+     */
+    fun isIssueReportsOnlineEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_ISSUE_REPORTS_ONLINE, false)
+
+    fun setIssueReportsOnlineEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_ISSUE_REPORTS_ONLINE, enabled).apply()
     }
 }

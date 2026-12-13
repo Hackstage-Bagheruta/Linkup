@@ -29,6 +29,27 @@ class UplinkOptInTest {
         assertFalse(NetLocClient.forBuild(UplinkOptIn.isNetLocationEnabled(context)).isEnabled())
     }
 
+    /**
+     * ORG-ANDROID (`4971d189`, review F1): the organizer sync is a third, independent consent and it
+     * too is OFF on a fresh install — nothing under `/device/v1` may be called until the user flips
+     * this switch, and no other switch can turn it on by proxy.
+     */
+    @Test
+    fun shareIssueReportsOnlineIsOffByDefaultAndIndependent() {
+        assertFalse(UplinkOptIn.isIssueReportsOnlineEnabled(context))
+
+        // Turning the other two on does not grant the organizer-sync consent.
+        UplinkOptIn.setCrowdSharingEnabled(context, true)
+        UplinkOptIn.setNetLocationEnabled(context, true)
+        assertFalse(UplinkOptIn.isIssueReportsOnlineEnabled(context))
+
+        UplinkOptIn.setIssueReportsOnlineEnabled(context, true)
+        assertTrue(UplinkOptIn.isIssueReportsOnlineEnabled(context))
+
+        UplinkOptIn.setIssueReportsOnlineEnabled(context, false)
+        assertFalse(UplinkOptIn.isIssueReportsOnlineEnabled(context))
+    }
+
     @Test
     fun switchingOnPersistsAndSwitchingOffReverts() {
         UplinkOptIn.setCrowdSharingEnabled(context, true)

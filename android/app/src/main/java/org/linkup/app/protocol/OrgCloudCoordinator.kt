@@ -226,6 +226,18 @@ class OrgCloudCoordinator(
 
     fun seenAnnouncementSnapshot(): List<String> = seenAnnouncementIds.toList()
 
+    /**
+     * Review F2: the server *claimed* a resolution we have no signed RESOLVE frame for. Rather than
+     * render that unsigned claim, the caller drops the `?since=` cursor so the next feed read hands
+     * back the full window — `frames[]` then carries the signed frame, or the report stays visible
+     * because no signed resolution exists. State is not latched anywhere.
+     */
+    fun requestFullRefetch() {
+        reportSinceSec = 0L
+        lastReportSyncAtSec = null
+        persistState()
+    }
+
     /** Marks the install as enrolled without a round trip (after a manual/earlier enroll). */
     fun markEnrolled() {
         if (isEnrolled) return

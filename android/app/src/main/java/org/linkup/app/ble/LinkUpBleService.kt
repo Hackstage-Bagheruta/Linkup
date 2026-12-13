@@ -90,6 +90,7 @@ import org.linkup.app.protocol.OrgAnnouncement
 import org.linkup.app.protocol.OrgAnnouncementFeed
 import org.linkup.app.protocol.OrgCloudCoordinator
 import org.linkup.app.protocol.OrgOutbox
+import org.linkup.app.protocol.OrgSyncScheduler
 import org.linkup.app.uplink.OrgDeviceSync
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.hexToBytes
@@ -196,7 +197,14 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     /** ORG-ANDROID: enroll + frame upload + reports/active + announcements (device side). */
     @Volatile
     private var orgCloud: OrgCloudCoordinator? = null
-    private val orgCloudRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * ORG-ANDROID (review F1): the **only** path that can reach the organizer backend. It is a hard
+     * no-op until the user turns "Share issue reports online" on in Settings — no enroll, no upload,
+     * no poll — and it also refuses to queue frames while opted out.
+     */
+    @Volatile
+    private var orgSync: OrgSyncScheduler? = null
 
     /**
      * Announcement `msg_id` -> desk `priority` (0..2). The priority is not in the signed frame, so
@@ -1187,8 +1195,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         reportSyncService = sync
         orgOutbox = OrgOutbox(
             persistence = FileOrgOutboxPersistence(File(filesDir, "org/outbox_v1.json")),
+            // Review N5: the JSON document write runs on the single worker thread, never on the BLE
+            // or UI thread that enqueues a frame.
+            saveDispatcher = { write -> workerExecutor.executeSafe(Runnable { write() }); Unit },
         )
-        orgCloud = OrgCloudCoordinator(
+        val coordinator = OrgCloudCoordinator(
             service = sync,
             announcements = sync,
             enroll = sync,
@@ -1200,8 +1211,30 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             onVerifiedAnnouncements = { list -> acceptOrgAnnouncements(list) },
             onAnnouncementRejected = { reason, msgId -> logV1.announcementVerify(ok = false, reason = reason, msgIdHex = msgId) },
         )
-        appendLog("ORG sync bound: bearer=${token.take(8)}… pending=${orgOutbox.size}")
+        orgCloud = coordinator
+        orgSync = OrgSyncScheduler(
+            coordinator = coordinator,
+            optedIn = { UplinkOptIn.isIssueReportsOnlineEnabled(this) },
+            foreground = { appInForeground },
+            online = { isNetworkOnline() },
+            transportRunning = { isTransportRunning },
+            dispatch = { job -> workerExecutor.executeSafe(Runnable { job() }) },
+            onSkip = { reason ->
+                if (orgCloudSkipReason != reason) {
+                    orgCloudSkipReason = reason
+                    appendLog("ORG sync idle: ${reason.name.lowercase()}")
+                }
+            },
+        )
+        appendLog(
+            "ORG sync bound: bearer=${token.take(8)}… pending=${orgOutbox.size} " +
+                "optedIn=${UplinkOptIn.isIssueReportsOnlineEnabled(this)}"
+        )
     }
+
+    /** Last reason the organizer sync did not run (debug line only; never user-facing). */
+    @Volatile
+    private var orgCloudSkipReason: OrgSyncScheduler.Skip? = null
 
     /**
      * Foreground-only NET policy, identical to the HEAT and NET-LOC paths: no background cloud
@@ -1209,19 +1242,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
      * stall the BLE transport.
      */
     private fun runOrgCloudTick(nowSec: Long) {
-        val cloud = orgCloud ?: return
-        if (!isTransportRunning || !appInForeground || !isNetworkOnline()) return
-        if (!orgCloudRunning.compareAndSet(false, true)) return
-        val accepted = workerExecutor.executeSafe {
-            try {
-                cloud.tick()
-            } catch (_: Exception) {
-                // Best effort: a dead network must never disturb the BLE path.
-            } finally {
-                orgCloudRunning.set(false)
-            }
-        }
-        if (!accepted) orgCloudRunning.set(false)
+        // One gate for the whole surface (opt-in, foreground, online, transport, busy) and the work
+        // itself is dispatched to the worker executor by the scheduler. Nothing here blocks BLE.
+        orgSync?.tick()
     }
 
     /**
@@ -1229,10 +1252,12 @@ class LinkUpBleService : Service(), Radar6FindBridge {
      * offline reporter still reaches the organizers. Queued — never sent inline, never awaited.
      */
     private fun offerOrgUpload(frame: LinkUpFrame) {
-        val cloud = orgCloud ?: return
+        // Review F1: the scheduler refuses to enqueue while the user has not opted in, so switching
+        // the feature off can neither upload now nor leave a backlog to upload later.
+        val sync = orgSync ?: return
         if (serverSourcedFrameIds.remove(frame.msgId)) return
         val raw = runCatching { FrameCodec.encode(frame) }.getOrNull() ?: return
-        cloud.offerFrame(raw)
+        sync.offer(raw)
     }
 
     /**
@@ -1242,6 +1267,13 @@ class LinkUpBleService : Service(), Radar6FindBridge {
      */
     private fun applyOrgServerView(view: ActiveReportsResponse) {
         val applied = if (view.reports.isEmpty()) 0 else reportStore.applyServerReports(view.reports)
+        // Review F2: an HTTPS `resolved` is a hint, never a latch. Ask for the full window again so
+        // the signed RESOLVE frame travels through frames[]; the pin only hides once that verifies.
+        val claims = reportStore.drainResolutionClaims()
+        if (claims.isNotEmpty()) {
+            orgCloud?.requestFullRefetch()
+            appendLog("ORG resolve claim(s) without signed frame: ${claims.size} -> refetch")
+        }
         val frames = orgCloud?.unpackFrames(view).orEmpty()
         for (raw in frames) {
             // Server-sourced: already applied upstream, so do not post it back.
@@ -1345,6 +1377,27 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     }
 
     fun isNetLocationEnabled(): Boolean = UplinkOptIn.isNetLocationEnabled(this)
+
+    /**
+     * ORG-ANDROID (`4971d189`, review F1): "Share issue reports online", **OFF on a fresh install**.
+     * OFF means the organizer sync makes no cloud call at all and queues no frame; the BLE path and
+     * every local feature keep working. Turning it off also drops what the server told us (exact
+     * counts) and any queued frame, so revoking consent is immediate and complete.
+     */
+    fun isIssueReportsOnlineEnabled(): Boolean = UplinkOptIn.isIssueReportsOnlineEnabled(this)
+
+    fun setIssueReportsOnlineEnabled(enabled: Boolean) {
+        UplinkOptIn.setIssueReportsOnlineEnabled(this, enabled)
+        if (enabled) {
+            ensureTickScheduled()
+        } else {
+            if (::orgOutbox.isInitialized) orgOutbox.clear()
+            reportStore.forgetServerViews()
+            orgCloudSkipReason = OrgSyncScheduler.Skip.OPTED_OUT
+            appendLog("ORG sync opt-in OFF: no cloud calls, queue cleared")
+        }
+        notifyUi()
+    }
 
     /** Latest own fix for the radar plot: (lat, lon, accuracyM, ageSec). */
     fun ownRadarFix(nowSec: Long = System.currentTimeMillis() / 1000L): Radar3.OwnFixWithCoords? {

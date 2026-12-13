@@ -195,8 +195,15 @@ object OrgAnnouncementFeed {
         )
     }
 
-    /** 0..2 in the contract; anything else (absent, negative, 9) is treated as 0, never a banner. */
-    fun sanitizePriority(raw: Int): Int = if (raw in MIN_PRIORITY..MAX_PRIORITY) raw else MIN_PRIORITY
+    /**
+     * Clamps the desk priority into the contract's `0..2`.
+     *
+     * Review N1: an out-of-range value is coerced to the nearest legal value (`coerceIn`) instead of
+     * being passed through or collapsed to 0. Priority only decides UI emphasis — a clamped 2 can
+     * raise the banner, but nothing about *what* is shown is taken from this field, so clamping
+     * cannot widen what the app trusts.
+     */
+    fun sanitizePriority(raw: Int): Int = raw.coerceIn(MIN_PRIORITY, MAX_PRIORITY)
 
     private fun isHex16(value: String): Boolean =
         value.length == 16 && value.all { it.isDigit() || it in 'a'..'f' }

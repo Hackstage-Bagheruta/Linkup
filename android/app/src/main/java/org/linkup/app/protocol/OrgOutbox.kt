@@ -22,6 +22,10 @@ import java.io.File
  * 3. **Restart-safe** — every mutation is written through [persistence], so process death (which
  *    Android does to a background service at will) loses nothing. The clock is **injected**, so the
  *    backoff schedule is exactly testable and a wall-clock jump cannot silently flush the queue.
+ * 4. **Never on the caller's thread** — when [saveDispatcher] is set, the document write is handed to
+ *    that executor, so enqueueing a frame from the relay listener or a UI tap never performs disk
+ *    I/O on the BLE/UI thread (review N5). Writes stay ordered because the service gives it a
+ *    single-threaded executor.
  *
  * It never touches BLE, never blocks, and never throws: the transport runs on a worker thread and
  * a broken persistence file degrades to an empty queue instead of crashing the service.
@@ -31,6 +35,13 @@ class OrgOutbox(
     private val maxDelaySec: Long = DEFAULT_MAX_DELAY_SEC,
     private val maxItems: Int = DEFAULT_MAX_ITEMS,
     private val persistence: OrgOutboxPersistence? = null,
+    /**
+     * Review N5: where a mutation is written to [persistence]. `null` (tests, and any caller already
+     * off the UI thread) writes inline; the service passes its single worker executor so a JSON
+     * write **never** happens on the BLE or UI thread. The snapshot is taken under the queue lock,
+     * so a later mutation cannot be lost by an out-of-order write.
+     */
+    private val saveDispatcher: (((() -> Unit) -> Unit))? = null,
 ) {
     data class Item(
         /** LOW-6 frame `msg_id` (16 lowercase hex): the idempotency key of this upload. */
@@ -136,9 +147,20 @@ class OrgOutbox(
         persistLocked()
     }
 
+    /**
+     * Writes the current queue. Called with the queue lock held, so the snapshot is consistent; the
+     * actual I/O goes wherever [saveDispatcher] sends it (the worker thread in production).
+     */
     private fun persistLocked() {
         val target = persistence ?: return
-        runCatching { target.save(items.toList()) }
+        val snapshot = items.toList()
+        val write = { runCatching { target.save(snapshot) }; Unit }
+        val dispatch = saveDispatcher
+        if (dispatch == null) {
+            write()
+        } else {
+            runCatching { dispatch(write) }
+        }
     }
 
     companion object {
