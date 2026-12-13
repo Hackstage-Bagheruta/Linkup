@@ -441,6 +441,10 @@ final class AppState: ObservableObject {
     private var findWarmthTracker = FindWarmth.Tracker()
     @Published private(set) var findWarmth: FindWarmth.Output?
     private var findWarmthLastStepAt: Double?
+    /// FIND-COMPASS (a72003be): one compass state for the friend open in Find, stepped once per radar tick
+    /// (never per redraw, or the enter counter would outrun the data). RAM only; reset when the selection changes.
+    private var findCompassState = FindCompass.State()
+    @Published private(set) var findCompass: FindCompass.Output?
     private var findUsedUWB = false
     private var findUWBTask: Task<Void, Never>?
     private(set) var radar6FindSessions = 0
@@ -3819,6 +3823,7 @@ extension AppState {
         radar6AdvanceFindTurn(now: now)
         // FIND-WARMTH: a GPS-only friend sends no adverts, so the 1 s tick also samples the distance.
         if findFriendId != nil { radar6StepFindWarmth(now: now) }
+        if findFriendId != nil { radar6StepFindCompass(now: now) }
     }
 
     // MARK: LOC-RSSI-EST C2: Find body turn ("Turn 360° to find the direction")
@@ -3844,6 +3849,7 @@ extension AppState {
         if findFriendId != nil { stopFind() }
         findFriendId = friendId
         resetFindWarmth()
+        resetFindCompass()
         findUsedUWB = false
         findWalkEstimate = nil
         findWalkEstimateAt = nil
@@ -3865,6 +3871,7 @@ extension AppState {
         guard let id = findFriendId else { return }
         findFriendId = nil
         resetFindWarmth()
+        resetFindCompass()
         findWalkEstimate = nil
         findWalkEstimateAt = nil
         findWalkEstimateKey = nil
@@ -3876,6 +3883,34 @@ extension AppState {
         uwbCoordinator.stopFind(for: id)
         headingMonitor.setFindMode(false)
         refreshRadar3BackgroundLocation()
+    }
+
+    // MARK: FIND-COMPASS (a72003be, core/radar/compass.mjs)
+
+    private func resetFindCompass() {
+        findCompassState = FindCompass.State()
+        if findCompass != nil { findCompass = nil }
+    }
+
+    /// FIND-COMPASS input for one friend: its r6 point, its Bluetooth-only list row, or nil (not nearby).
+    func findCompassPlot(for friend: Radar6Friend?) -> FindCompass.PlotInput? {
+        guard let friend else { return nil }
+        if let plot = friend.plot { return FindCompass.PlotInput(point: plot) }
+        return .list(rssiDistanceM: friend.rssiDistanceM)
+    }
+
+    /// Heading accuracy the compass gate reads: the same value the r6 bearing gate uses (F2).
+    var findCompassHeadingAccuracyDeg: Double? { radar6HeadingAccuracyDeg }
+
+    /// One compass tick for the friend open in Find, with the true heading the radar uses.
+    func radar6StepFindCompass(now: Date = Date()) {
+        guard let id = findFriendId else { return }
+        let friend = radar6Friends(now: now).first { $0.id == id }
+        let out = FindCompass.step(plot: findCompassPlot(for: friend), headingDeg: headingDegrees,
+                                   headingAccuracyDeg: radar6HeadingAccuracyDeg, prev: findCompassState,
+                                   now: now.timeIntervalSince1970)
+        findCompassState = out.state
+        if out != findCompass { findCompass = out }
     }
 
     // MARK: FIND-WARMTH (d4b9c76f, core/radar/warmth.mjs)
@@ -4012,8 +4047,12 @@ extension AppState {
             ]
         }
         seed()
-        radar6FixtureTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-            Task { @MainActor in seed() }
+        radar6FixtureTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                seed()
+                // The fixture runs no radar3 timer: step the FIND-COMPASS once per fixture tick instead.
+                if self?.findFriendId != nil { self?.radar6StepFindCompass() }
+            }
         }
     }
     #endif
