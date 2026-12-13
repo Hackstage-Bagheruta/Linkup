@@ -2124,6 +2124,11 @@ final class AppState: ObservableObject {
 
     // MARK: - Frame Handling
 
+    /// ANNOUNCE-PEER-RELAY: signed organizer frames this phone cannot judge yet because it has not fetched the
+    /// matching organizer key. Held, never displayed; re-verified through `handleIncomingRawFrame` the moment the
+    /// key arrives (`confirmPendingOrganizerKeyImport`). Reference behaviour: `core/announce/ingest.mjs` (`pending`).
+    let organizerKeyWaitlist = OrganizerFrameKeyWaitlist()
+
     @discardableResult
     func handleIncomingRawFrame(
         _ rawFrame: Data,
@@ -2147,6 +2152,15 @@ final class AppState: ObservableObject {
         #endif
         let outcome = relayEngine.receive(rawFrame: rawFrame, now: resolvedNow, peerId: fromPeerId)
 
+        // ANNOUNCE-PEER-RELAY: "this phone does not have that organizer key yet" is a WAIT, not a verdict. The
+        // frame is held (invisible: no alert, no notification, nothing counted as delivered) and re-verified when
+        // the key arrives. Every other drop — bad signature, wrong src_id, expired, bad destination — is final and
+        // is never held, so no peer can park a frame here hoping it is shown later.
+        if OrganizerFrameKeyWaitlist.shouldHold(outcome: outcome) {
+            organizerKeyWaitlist.hold(rawFrame)
+            return outcome
+        }
+
         if let delivered = outcome.deliveredFrame {
             processDeliveredFrame(delivered, now: UInt64(resolvedNow))
         } else if outcome == .drop(.duplicate) {
@@ -2157,6 +2171,20 @@ final class AppState: ObservableObject {
             bleManager.notifyNewEligibleFrame()
         }
         return outcome
+    }
+
+    /// ANNOUNCE-PEER-RELAY: re-runs every held frame through `handleIncomingRawFrame` once an organizer key has
+    /// been added. Deliberately NOT a second verifier: the bytes go back to the one receive path, so the codec, the
+    /// key table and the dedup set are the same ones a radio copy meets.
+    ///
+    /// - Returns: how many frames left the waitlist (delivered, or finally refused).
+    @discardableResult
+    func reverifyHeldOrganizerFrames() -> Int {
+        organizerKeyWaitlist.drain { [weak self] rawFrame in
+            guard let self else { return true }
+            let outcome = self.handleIncomingRawFrame(rawFrame)
+            return !OrganizerFrameKeyWaitlist.shouldHold(outcome: outcome)
+        }
     }
 
     private func processDeliveredFrame(_ frame: LinkUpFrame, now: UInt64? = nil) {
@@ -2541,9 +2569,17 @@ final class AppState: ObservableObject {
     func applyAnnouncementRows(_ rows: [AnnouncementDTO], nowSec: UInt64) -> Int {
         var delivered = 0
         for row in rows {
-            guard let verified = row.verifiedAnnouncement(keyStore: keyStore, nowSec: nowSec) else { continue }
-            let outcome = handleIncomingRawFrame(verified.rawFrame, now: UInt32(clamping: nowSec))
-            if outcome.deliveredFrame != nil { delivered += 1 }
+            switch row.announcementGate(keyStore: keyStore, nowSec: nowSec) {
+            case let .verified(verified):
+                let outcome = handleIncomingRawFrame(verified.rawFrame, now: UInt32(clamping: nowSec))
+                if outcome.deliveredFrame != nil { delivered += 1 }
+            case let .awaitingKey(rawFrame, _):
+                // ANNOUNCE-PEER-RELAY: the desk's row is fine, this phone just lacks the key. Hold the frame; it is
+                // NOT delivered, NOT counted, NOT shown. `confirmPendingOrganizerKeyImport` re-verifies it.
+                organizerKeyWaitlist.hold(rawFrame)
+            case .refused:
+                continue
+            }
         }
         return delivered
     }
@@ -3554,6 +3590,9 @@ final class AppState: ObservableObject {
         do {
             let orgKey = try pending.makeKey()
             try keyStore.addKey(orgKey)
+            // ANNOUNCE-PEER-RELAY: announcements held for this key are verified NOW, through the ordinary receive
+            // path — a wait can only end in verification, never in trust.
+            reverifyHeldOrganizerFrames()
             persistScannedOrganizerKey(orgKey)
             let message = "Added organizer: \(orgKey.label)."
             statusBanner = message

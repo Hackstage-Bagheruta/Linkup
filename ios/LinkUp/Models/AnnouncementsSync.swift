@@ -173,41 +173,70 @@ public struct AnnouncementDTO: Codable, Equatable, Sendable {
 
     /// The exact bytes the receive path will see, or nil when the row is not a well-formed, correctly signed,
     /// unexpired organizer announcement. This is the gate that keeps an unverified frame off the screen.
+    ///
+    /// ANNOUNCE-PEER-RELAY: a row that fails only because this phone has not fetched its organizer key yet is
+    /// *not* a refusal — see `announcementGate`, which returns `.awaitingKey` for exactly that case. The
+    /// convenience wrapper below stays nil for it, so "shown" can never mean "unverified".
     public func verifiedAnnouncement(keyStore: OrganizerKeyStore, nowSec: UInt64) -> VerifiedAnnouncement? {
+        guard case let .verified(verified) = announcementGate(keyStore: keyStore, nowSec: nowSec) else { return nil }
+        return verified
+    }
+
+    /// ANNOUNCE-PEER-RELAY: the same §5.3 gate as `verifiedAnnouncement`, but it tells the caller *why* a row did
+    /// not produce an announcement. The caller needs the distinction for one reason only:
+    ///
+    /// - `.verified`    → the frame is signed by an organizer key in the table; hand its bytes to the ONE receive
+    ///                    path (`AppState.handleIncomingRawFrame`), which dedupes and relays it like a radio copy.
+    /// - `.awaitingKey` → the frame is well formed and its own copies agree, but `keyStore` has no key for
+    ///                    `payload.keyId`. Hold the bytes (`OrganizerFrameKeyWaitlist`) and re-verify when the
+    ///                    key arrives. Never render: an unverifiable frame is not a warning, it is nothing.
+    /// - `.refused`     → a real refusal (bad signature, wrong `src_id`, expired, mirrors disagreeing with the
+    ///                    signed bytes). Nothing is displayed and nothing is remembered.
+    ///
+    /// The verification itself is unchanged: `keyStore.verify(frame:)` (key_id table → `src_id` binding →
+    /// Ed25519) is the only trust decision here, exactly as on the BLE path.
+    public func announcementGate(keyStore: OrganizerKeyStore, nowSec: UInt64) -> AnnouncementGate {
         guard let raw = frameData, !raw.isEmpty, raw.count <= BLEConstants.maxFrameSize,
-              let frame = try? LinkUpFrame.decode(raw),
-              frame.type == .bcast,
-              let payload = frame.broadcastPayload else { return nil }
+              let frame = try? LinkUpFrame.decode(raw) else { return .refused(.notAFrame) }
+        guard frame.type == .bcast else { return .refused(.notBroadcast) }
+        guard let payload = frame.broadcastPayload else { return .refused(.notAFrame) }
 
         // §5.3 announcements are the two text kinds; a REPORT/VOTE/RESOLVE/HEATMAP is not an announcement.
         let kind = payload.kind
-        guard kind == .alert || kind == .stageUpdate else { return nil }
+        guard kind == .alert || kind == .stageUpdate else { return .refused(.notAnnouncement) }
 
         // The body may not claim a statement its frame does not carry (same rule as `HeatGridResponse`).
-        if let msgId, msgId.lowercased() != frame.msgId.hexString { return nil }
-        if let createdAt, createdAt != UInt64(frame.createdAt) { return nil }
-        if let ttlSec, ttlSec != Int(frame.ttlSec) { return nil }
-        if let expiresTs, expiresTs != frame.expiresAt { return nil }
+        if let msgId, msgId.lowercased() != frame.msgId.hexString { return .refused(.mirrorMismatch) }
+        if let createdAt, createdAt != UInt64(frame.createdAt) { return .refused(.mirrorMismatch) }
+        if let ttlSec, ttlSec != Int(frame.ttlSec) { return .refused(.mirrorMismatch) }
+        if let expiresTs, expiresTs != frame.expiresAt { return .refused(.mirrorMismatch) }
         if let keyId {
             guard (1...Int(BLEConstants.maxOrganizerKeys)).contains(keyId), keyId == Int(payload.keyId) else {
-                return nil
+                return .refused(.mirrorMismatch)
             }
         }
-        if let kindName = self.kind, let mirrored = Self.broadcastKind(mirror: kindName), mirrored != kind { return nil }
+        if let kindName = self.kind, let mirrored = Self.broadcastKind(mirror: kindName), mirrored != kind {
+            return .refused(.mirrorMismatch)
+        }
         // `title`/`body` are descriptive only (the live desk sends them null); the text lives in the frame.
         if kind == .alert, let alertBody = payload.alertText,
            alertBody.utf8.count > AnnouncementsSyncSettings.maxAlertBodyBytes {
-            return nil
+            return .refused(.notAnnouncement)
         }
 
         // Expiry, same rule as `RelayEngine` step 2: a fetched frame past its TTL is never shown (§5.3 "applies
-        // expiry, then renders"), and the relay engine would drop it anyway.
-        guard nowSec <= frame.expiresAt else { return nil }
+        // expiry, then renders"). Checked before the key question, so a stale row is never held either.
+        guard nowSec <= frame.expiresAt else { return .refused(.expired) }
 
         // §7.1 verification against `org_keys.json`: key_id 1..8, `src_id` binding and the Ed25519 signature.
-        guard case .valid = keyStore.verify(frame: frame) else { return nil }
-
-        return VerifiedAnnouncement(rawFrame: raw, frame: frame, kind: kind)
+        switch keyStore.verify(frame: frame) {
+        case .valid:
+            return .verified(VerifiedAnnouncement(rawFrame: raw, frame: frame, kind: kind))
+        case let .unknownKey(unknownKeyId):
+            return .awaitingKey(rawFrame: raw, keyId: unknownKeyId)
+        case .organizerSourceMismatch, .badSignature, .notBroadcast:
+            return .refused(.unverifiable)
+        }
     }
 
     /// `kind` is only a convenience mirror (§5.3). Unknown spellings are not checked — the frame decides.
@@ -218,6 +247,37 @@ public struct AnnouncementDTO: Codable, Equatable, Sendable {
         default: return nil
         }
     }
+}
+
+/// ANNOUNCE-PEER-RELAY: what the §5.3 announcement gate decided about one row.
+///
+/// `.awaitingKey` exists so the caller can tell "this phone cannot judge these bytes yet" apart from "these bytes
+/// are refused": the first is a wait (hold, re-verify when the organizer key arrives), the second is final. The
+/// two must never be conflated, because conflating them in the other direction — showing a frame while its key is
+/// unknown — would let any peer or proxy put unsigned text on the screen.
+public enum AnnouncementGate: Equatable {
+    /// Correctly signed by an organizer key this phone trusts, unexpired, mirrors agree.
+    case verified(VerifiedAnnouncement)
+    /// Well formed, but `keyId` is not in the organizer key table yet. HOLD the bytes; never render them.
+    case awaitingKey(rawFrame: Data, keyId: UInt8)
+    /// Refused. Nothing displayed, nothing remembered.
+    case refused(AnnouncementRefusal)
+}
+
+/// Why a fetched row did not become an announcement. Local vocabulary only — never sent, never on the wire.
+public enum AnnouncementRefusal: String, Equatable, Sendable {
+    /// `frame_hex`/`signed_frame_b64` missing, unusable hex, or not a decodable frame.
+    case notAFrame
+    /// Not a BCAST frame (type 0x03), so not an announcement at all.
+    case notBroadcast
+    /// A BCAST kind that is not ALERT (0x01) or STAGE_UPDATE (0x02).
+    case notAnnouncement
+    /// The row's own copy of the announcement disagrees with the signed frame it ships.
+    case mirrorMismatch
+    /// Past `created_at + ttl_sec`.
+    case expired
+    /// `keyStore.verify` refused it: bad Ed25519 signature, or a `src_id` that is not the key's.
+    case unverifiable
 }
 
 /// A row that passed `verifiedAnnouncement`, together with the bytes that were verified.
