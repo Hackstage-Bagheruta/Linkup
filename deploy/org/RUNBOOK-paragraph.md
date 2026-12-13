@@ -8,7 +8,7 @@ Adds `server/org/server.mjs` (desk API `/org/v1` + LOW-6 frame sync `/device/v1`
 phone ──HTTPS──▶ Cloudflare ──▶ nginx :443 ─┬─ /health /crowd /heatmap /loc/*   → 127.0.0.1:8787 (uplink)
                                             ├─ /org/v1/health, /org/v1/session → 127.0.0.1:8788 (org)
                                             ├─ /device/v1/enroll|frames|reports/active|announcements → 127.0.0.1:8788
-                                            ├─ /org/v1/reports|announcements|heatmap|users → 404 (SSH tunnel only)
+                                            ├─ /org/v1/reports|announcements|heat|venues|pois → 404 (SSH tunnel only)
                                             └─ /                          → static organizer desk
 ```
 
@@ -49,10 +49,67 @@ text column at all**.
 the first login can be provisioned. The desk **data** endpoints are not public: use the tunnel —
 `ssh -N -L 8788:127.0.0.1:8788 root@<origin>` and talk to `http://127.0.0.1:8788` with the bearer token.
 
+## Desk credentials: the scrypt pin (D5) [RULED]
+
+The desk password never leaves the origin, and the hash is only useful if the parameters that minted
+it are the parameters that verify it. **There is no `ORG_DESK_SECRET_SCRYPT` environment variable.**
+The parameters are code constants (`ORG_CONSTANTS.scrypt` in `server/org/server.mjs`) and this
+section is their pin; a host that mints a hash with anything else locks every desk user out with a
+`401 unauthorized` that looks like a wrong password.
+
+```
+KDF            scrypt, RFC 7914
+N              16384            (cost; 2^14)
+r              8                (block size)
+p              1                (parallelisation)
+keylen         32               (dkLen, bytes)
+maxmem         default          (128*N*r = 16 MiB, under node's 32 MiB default)
+salt           16 random bytes from the CSPRNG, stored as LOWERCASE HEX (32 chars) in org_users.pw_salt
+password       the UTF-8 bytes of the desk secret exactly as typed (no trimming, no normalisation)
+output         scrypt(password, hexdecode(salt), 32, {N,r,p}) as LOWERCASE HEX (64 chars) in org_users.pw_scrypt
+compare        constant-time over SHA-256-free raw bytes; the {secret} sign-in tries every user row
+               (one scrypt per row, so the loop leaks nothing about which user matched)
+```
+
+Mint a hash on a new host with the same constants (verify it against the server, do not trust it):
+
+```bash
+node -e '
+const crypto = require("node:crypto");
+const password = process.argv[1];
+const salt = crypto.randomBytes(16).toString("hex");
+const hash = crypto.scryptSync(password, Buffer.from(salt, "hex"), 32, { N: 16384, r: 8, p: 1 }).toString("hex");
+console.log("pw_salt   " + salt);
+console.log("pw_scrypt " + hash);
+' "$DESK_PASSWORD"
+```
+
+Prefer not to write the row by hand: with the bootstrap lead token,
+`POST /org/v1/users {"username","password","role"}` mints the hash **with the server's own
+constants** (and enforces a 12-character minimum), so it can never drift from the pin. A manual row
+is the same shape:
+
+```sql
+INSERT INTO org_users (username, role, pw_salt, pw_scrypt, created_at, disabled)
+VALUES ('lead', 'lead', '<32 hex chars>', '<64 hex chars>', strftime('%s','now'), 0);
+```
+
+The password hash is only half of the desk credential: `ORG_DESK_TOKEN` (32+ chars) is the
+`bootstrap-lead` bearer the operator uses once to provision the first real user, and it is a bearer,
+not a password — it is never passed through scrypt and never accepted by `POST /org/v1/session`.
+
 ## Contract notes
 
 - `POST /device/v1/frames {"frame":"<hex>"}` accepts only LOW-6 REPORT (0x03) and VOTE (0x04) frames,
   decoded by `core/reports/report.mjs` (single decoder). A phone can never submit a RESOLVE: 403.
+  A rejected frame answers `400 {"error":"<LOW-6 decode reason>"}` with the validator's own word
+  (`signature`, `src_id`, `out_of_bounds`, `category`, `payload_len`, `ttl`, `payload_version`,
+  `unknown_kind`, …); `frame_hex_invalid` is reserved for a string that is not lowercase hex of the
+  right length (ruling D3 — there is no `bad_*` spelling anywhere).
+- The desk surface is the frozen nine routes and nothing else: `POST|DELETE /org/v1/session`,
+  `GET /org/v1/reports`, `PATCH /org/v1/reports/{id}`, `GET|POST /org/v1/announcements`,
+  `GET /org/v1/heat`, `GET /org/v1/venues`, `PATCH /org/v1/pois/{id}`. The v0 aliases `/login`,
+  `/logout`, `/whoami` and `/heatmap` were removed (ruling D4) and answer `404 not_found`.
   Idempotency is by frame `msg_id`; a duplicate returns `accepted:true, duplicate:true`.
 - `GET /device/v1/reports/active?since=` returns `{server_time, reports[], frames[]}` with exact
   `yes`/`no`, `status`, and lat/lon as 6-decimal **strings**.
