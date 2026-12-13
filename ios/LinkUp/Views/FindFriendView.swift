@@ -430,8 +430,6 @@ struct FindFriendView: View {
         }
     }
 
-    /// FIND-COMPASS `precisionM` (the halo u the label refuses to print as a distance, F3); nothing for a list row.
-    @ViewBuilder
     /// FIND-DISTANCE-TRUTH (task 727cf0a4): the **measured** UWB distance as the lead ruled it — metres, one
     /// decimal, no sigma (`UWBFindDistance.copy`): `~2.3 m`, or `~2.3 m · 6 s old` when the last NI sample is stale.
     ///
