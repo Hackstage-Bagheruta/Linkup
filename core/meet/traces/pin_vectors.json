@@ -11,6 +11,8 @@
     "max_t": 9999999999,
     "ttl_sec": 1800,
     "future_skew_sec": 300,
+    "arrived_m": 3,
+    "ble_handoff_m": 15,
     "labels": {
       "expired": "Pin expired",
       "future": "Pin not valid yet",
@@ -1125,6 +1127,17 @@
       },
       "expected": {
         "arrived": false
+      }
+    },
+    {
+      "id": "ble_close_15",
+      "fn": "ble_close",
+      "input": {
+        "d": 15
+      },
+      "expected": {
+        "arrived": false,
+        "bleCloseRange": true
       }
     }
   ],

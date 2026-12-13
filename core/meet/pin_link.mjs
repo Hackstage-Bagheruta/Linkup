@@ -180,6 +180,11 @@ export function isArrived(d) {
   return d <= PIN_CONSTANTS.arrivedM;
 }
 
+/** The `bleCloseRange` rule on the raw distance: inclusive, `d <= PIN_CONSTANTS.bleHandoffM` (PIN-1 §5 rows 3-4). */
+export function isBleClose(d) {
+  return d <= PIN_CONSTANTS.bleHandoffM;
+}
+
 /**
  * Compass guidance from the receiver's LIVE position toward a static pin.
  *
@@ -211,7 +216,7 @@ export function pinGuidance({ ownLat = null, ownLon = null, ownAccM = null, pin,
   const pinLon = Number(pin.lon);
   const d = haversineMeters(ownLat, ownLon, pinLat, pinLon);
   const distanceM = roundDistanceM(d);
-  const bleCloseRange = d <= PIN_CONSTANTS.bleHandoffM;
+  const bleCloseRange = isBleClose(d);
   if (isArrived(d)) {
     return {
       state: GUIDANCE_STATE.arrived,

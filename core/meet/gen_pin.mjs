@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PIN_CONSTANTS, GUIDANCE_LABELS, formatPinLine, formatPinMessage, formatRequestMessage, formatDeclineMessage, parsePinMessage, pinStatus, pinGuidance, roundDistanceM, formatDistance, roundBearingDeg, isArrived } from './pin_link.mjs';
+import { PIN_CONSTANTS, GUIDANCE_LABELS, formatPinLine, formatPinMessage, formatRequestMessage, formatDeclineMessage, parsePinMessage, pinStatus, pinGuidance, roundDistanceM, formatDistance, roundBearingDeg, isArrived, isBleClose } from './pin_link.mjs';
 import { haversineMeters, initialBearingDegrees } from '../radar/radar.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -122,6 +122,8 @@ const vectors = {
     max_t: PIN_CONSTANTS.maxT,
     ttl_sec: PIN_CONSTANTS.ttlSec,
     future_skew_sec: PIN_CONSTANTS.futureSkewSec,
+    arrived_m: PIN_CONSTANTS.arrivedM,
+    ble_handoff_m: PIN_CONSTANTS.bleHandoffM,
     labels: GUIDANCE_LABELS,
     now: NOW,
   },
@@ -207,8 +209,9 @@ const vectors = {
     statusCase('fresh_future_skew_inclusive', NOW + PIN_CONSTANTS.futureSkewSec, NOW),
     statusCase('future_skew_plus_1', NOW + PIN_CONSTANTS.futureSkewSec + 1, NOW),
   ],
-  // Pure helpers with exact ties and the inclusive arrived boundary (review follow-up): the guidance group
-  // avoids ties on purpose (float haversine), so ports prove their rounding and `<=` here instead.
+  // Pure helpers with exact ties and the inclusive arrived / BLE boundaries (review follow-ups): the guidance group
+  // avoids ties on purpose (float haversine cannot land on exactly 15.0 m portably), so ports prove their
+  // rounding and `<=` here instead.
   rounding: [
     ...[0.5, 2.5, 99.4, 99.5, 145, 155, 995, 1050, 1250, 12345].map((d) => ({
       id: `distance_${d}`, fn: 'distance', input: { d },
@@ -220,6 +223,11 @@ const vectors = {
     ...[3, 3.000001, 2.999999, 0, 16].map((d) => ({
       id: `arrived_${d}`, fn: 'arrived', input: { d },
       expected: { arrived: isArrived(d) },
+    })),
+    // d == bleHandoffM exactly: still the arrow row (not arrived) and BLE close range is inclusive.
+    ...[PIN_CONSTANTS.bleHandoffM].map((d) => ({
+      id: `ble_close_${d}`, fn: 'ble_close', input: { d },
+      expected: { arrived: isArrived(d), bleCloseRange: isBleClose(d) },
     })),
   ],
   guidance: [
