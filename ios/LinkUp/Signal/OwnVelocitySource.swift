@@ -1,0 +1,111 @@
+import CoreLocation
+import CoreMotion
+import Foundation
+
+/// Live adapter for `OwnVelocityEstimator`: runs CMDeviceMotion (step detection) and CMPedometer (pace → step
+/// length) ONLY while Find is open and the app is in the foreground; AppState starts/stops it from `startFind` /
+/// `stopFind` and the background/foreground notifications. GPS fixes and compass headings are pushed in by
+/// AppState from its existing CLLocationManager (no second location manager here). RAM only, nothing persisted.
+@MainActor
+final class OwnVelocitySource {
+    /// Device-motion rate. 25 Hz is plenty for ≤ 3.5 steps/s and cheap on the main queue.
+    static let motionHz = 25.0
+    /// How often the estimate is republished.
+    static let publishIntervalSec = 0.5
+
+    /// Called on the main actor with the latest estimate (nil = no honest estimate right now).
+    var onEstimate: ((OwnVelocity?) -> Void)?
+
+    private let motion = CMMotionManager()
+    private let pedometer = CMPedometer()
+    private var estimator = OwnVelocityEstimator()
+    private var timer: Timer?
+    private(set) var isRunning = false
+
+    private static func ms(_ d: Date) -> Int64 { Int64((d.timeIntervalSince1970 * 1000).rounded()) }
+
+    func start() {
+        guard !isRunning else { return }
+        isRunning = true
+        estimator = OwnVelocityEstimator()
+        if motion.isDeviceMotionAvailable {
+            motion.deviceMotionUpdateInterval = 1 / Self.motionHz
+            motion.startDeviceMotionUpdates(to: .main) { [weak self] dm, _ in
+                guard let dm else { return }
+                // `dm.timestamp` is uptime; the other inputs use wall time, so stamp on arrival.
+                let at = Self.ms(Date())
+                MainActor.assumeIsolated { self?.ingestDeviceMotion(dm, atMs: at) }
+            }
+        }
+        if CMPedometer.isPaceAvailable() || CMPedometer.isCadenceAvailable() {
+            pedometer.startUpdates(from: Date()) { [weak self] data, _ in
+                guard let data else { return }
+                let sample = OwnVelocityEstimator.PedometerSample(
+                    tsMs: Self.ms(data.endDate),
+                    paceSecPerM: data.currentPace?.doubleValue,
+                    cadenceStepsPerSec: data.currentCadence?.doubleValue
+                )
+                Task { @MainActor in self?.ingestPedometer(sample) }
+            }
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: Self.publishIntervalSec, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.publish() }
+        }
+    }
+
+    func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        motion.stopDeviceMotionUpdates()
+        pedometer.stopUpdates()
+        timer?.invalidate()
+        timer = nil
+        estimator = OwnVelocityEstimator()
+        onEstimate?(nil)
+    }
+
+    /// AppState forwards every own CoreLocation fix while Find is open.
+    func ingest(location: CLLocation) {
+        guard isRunning else { return }
+        estimator.ingest(gps: .init(
+            tsMs: Self.ms(location.timestamp),
+            speedMps: location.speed,
+            courseDeg: location.course,
+            speedAccuracyMps: location.speedAccuracy,
+            courseAccuracyDeg: location.courseAccuracy
+        ))
+    }
+
+    /// AppState forwards every raw compass sample (true north when available, else magnetic).
+    func ingest(headingDeg: Double, isTrueNorth: Bool, accuracyDeg: Double, at: Date) {
+        guard isRunning else { return }
+        estimator.ingest(heading: .init(tsMs: Self.ms(at), headingDeg: headingDeg, isTrueNorth: isTrueNorth,
+                                        accuracyDeg: accuracyDeg))
+    }
+
+    func currentEstimate(now: Date = Date()) -> OwnVelocity? {
+        guard isRunning else { return nil }
+        return estimator.estimate(nowMs: Self.ms(now))
+    }
+
+    private func ingestDeviceMotion(_ dm: CMDeviceMotion, atMs t: Int64) {
+        guard isRunning else { return }
+        // User acceleration projected on gravity; gravity points down, so negate for "up positive".
+        let g = dm.gravity
+        let norm = (g.x * g.x + g.y * g.y + g.z * g.z).squareRoot()
+        guard norm > 0.1 else { return }
+        let u = dm.userAcceleration
+        let vertical = -(u.x * g.x + u.y * g.y + u.z * g.z) / norm
+        estimator.ingest(verticalAccelG: vertical, atMs: t)
+    }
+
+    private func ingestPedometer(_ s: OwnVelocityEstimator.PedometerSample) {
+        guard isRunning else { return }
+        estimator.ingest(pedometer: s)
+    }
+
+    private func publish() {
+        guard isRunning else { return }
+        onEstimate?(currentEstimate())
+    }
+}

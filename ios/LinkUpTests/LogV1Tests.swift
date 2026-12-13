@@ -141,10 +141,13 @@ final class LogV1Tests: XCTestCase {
         )
         logger.logRadarPlot(peerId: peerId, detail: ["halo_b": .string("le100"), "rssi_override": .bool(true)],
                             nowMs: ts + 18)
+        logger.logUWBCaps(detail: ["precise_distance": .bool(true)], nowMs: ts + 19)
+        logger.logVelocitySample(buckets: ["speed_b": "1-1.5", "source": "pdr", "hdg_acc_b": "le20",
+                                           "sigma_b": "le0.5"], nowMs: ts + 20)
         logger.flush()
 
         let lines = try readJSONLines(from: url)
-        XCTAssertEqual(lines.count, 19)
+        XCTAssertEqual(lines.count, 21)
 
         let expectedEventNames = LogEventName.allCases.map(\.rawValue)
         XCTAssertEqual(lines.compactMap { $0["ev"] as? String }, expectedEventNames)
@@ -170,6 +173,10 @@ final class LogV1Tests: XCTestCase {
         XCTAssertTrue((adv["detail"] as? [String: Any])?.isEmpty == true)
 
         // Verify per-event detail schemas
+        // OWN-VELOCITY: velocity_sample carries the four buckets and nothing else (no coordinates, no course).
+        let velocityDetail = try XCTUnwrap(lines[20]["detail"] as? [String: Any])
+        XCTAssertEqual(Set(velocityDetail.keys), ["speed_b", "source", "hdg_acc_b", "sigma_b"])
+        XCTAssertTrue(lines[20]["peer"] is NSNull)
         XCTAssertEqual((lines[2]["detail"] as? [String: Any])?["rssi"] as? Int, -64)
         XCTAssertEqual(lines[2]["peer"] as? String, "b2b2b2b2b2b2b2b2")
 
