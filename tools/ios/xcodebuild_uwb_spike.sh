@@ -203,7 +203,7 @@ trap 'rm -rf "$work_dir"' EXIT
 
 # ---------------------------------------------------------------------------- the python3 helper
 # One helper, two subcommands, no jq:
-#   settings  < build-settings.json   -> BUNDLE_ID=/TARGET_BUILD_DIR=/WRAPPER_NAME=/PRODUCT_NAME= lines
+#   settings  <- -showBuildSettings -json  -> PRODUCT_BUNDLE_IDENTIFIER/TARGET_BUILD_DIR/WRAPPER_NAME lines
 #   devices   < devicectl.json>       -> the UDID+name table, or with --udids, one UDID per line
 
 write_helper() {
@@ -211,7 +211,7 @@ write_helper() {
     cat >"$helper_py" <<'PY'
 """IOS-UWB-SPIKE-MAC: JSON helpers the Mac build kit needs (no jq on macOS by default).
 
-  settings < build-settings.json   one KEY=value line per resolved build setting of the app target
+  settings                         -showBuildSettings -json on STDIN -> one KEY=value line per setting
   devices  < devicectl.json        UDID + name table; --udids prints one installable device id per line
 
 `devicectl`'s schema has moved fields between releases (Xcode 27 dropped hardwareProperties.reality and
@@ -372,13 +372,19 @@ def cmd_devices(path, udids_only):
 
 
 def main(argv):
-    if len(argv) < 3:
+    # `settings` reads the -showBuildSettings JSON on stdin and takes no path; `devices` needs the path
+    # devicectl wrote. Requiring both arguments unconditionally made `settings` print usage instead of
+    # resolving anything - caught by the local harness, fixed here.
+    if len(argv) < 2:
         sys.stderr.write("usage: uwb_spike_kit.py settings|devices <json> [--udids]\n")
         return 2
     command = argv[1]
     if command == "settings":
         return cmd_settings()
     if command == "devices":
+        if len(argv) < 3:
+            sys.stderr.write("usage: uwb_spike_kit.py devices <devicectl.json> [--udids]\n")
+            return 2
         return cmd_devices(argv[2], "--udids" in argv[3:])
     sys.stderr.write("unknown subcommand: %s\n" % command)
     return 2
