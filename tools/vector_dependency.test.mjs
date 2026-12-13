@@ -133,6 +133,14 @@ const PROBES = {
   'core/reports/gen_reports.mjs': [
     { file: 'core/reports/report.mjs', from: 'maxHops: 2,', to: 'maxHops: 3,' },
   ],
+  'core/session/gen_session.mjs': [
+    // The 15-minute epoch divides every advertisement token, so shortening it rewrites the epoch numbers the
+    // vectors carry (1996750 -> 2995125 at the fixture base time) plus the token chosen per epoch: epochFor()
+    // and the ring running, not the constant echoed into the `constants` block. Pre-registered ahead of
+    // feat/spec-te2-session (TE-2, which is 500+ commits behind main and owns core/session/), same as the
+    // gen_walk/gen_indoor_fix probes: skipped, and reported as skipped, until that branch lands.
+    { file: 'core/session/session.mjs', from: 'tokenEpochSec: 900,', to: 'tokenEpochSec: 600,' },
+  ],
   'core/signal/gen_cal2.mjs': [
     { file: 'core/signal/cal2_rssi.mjs', from: 'processNoiseQPerSec: 0.8,', to: 'processNoiseQPerSec: 0.9,' },
   ],
