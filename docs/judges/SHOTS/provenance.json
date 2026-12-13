@@ -1,5 +1,5 @@
 {
-  "commit": "cd06f5795126795c9578fb731000c31d797c071c",
+  "commit": "6a23b0bc789ee0c617e248869601966e987cfb55",
   "generator": "docs/judges/SHOTS/generate.py",
   "playwright": "1.66.0",
   "device_scale_factor": 1,
