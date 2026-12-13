@@ -113,3 +113,28 @@ test('--help still works without an origin, so the usage text stays reachable', 
   assert.equal(run.status, 0, `--help must exit 0, got ${run.status}: ${run.stderr}`);
   assert.match(run.stdout, /--base=<url>\s+origin to test \(REQUIRED for a live run/, 'the usage text must state that --base is required');
 });
+
+/**
+ * The same policy in the other direction: the run must not leak the credential it is given.
+ * `POST /org/v1/session` answers with the desk bearer, and that answer lands in run.exchanges, is
+ * printed by --verbose and is written to disk by --json — a JSON report attached to a task would
+ * otherwise ship a live desk token.
+ */
+test('a desk session token never reaches the run report', () => {
+  assert.match(SRC, /function redactResponse\(json\)/, 'there is no response-redaction helper');
+  assert.match(
+    SRC,
+    /response: redactResponse\(json\)/,
+    'run.exchanges keeps the raw session response, so --json writes the desk bearer to disk',
+  );
+  assert.match(
+    SRC,
+    /token: '<redacted>'/,
+    'the redaction helper must replace the token field, not just mention it',
+  );
+  assert.doesNotMatch(
+    SRC,
+    /console\.log\(`  <- \$\{response\.status\}.*JSON\.stringify\(json \?\?/,
+    'the --verbose response line prints the raw body',
+  );
+});

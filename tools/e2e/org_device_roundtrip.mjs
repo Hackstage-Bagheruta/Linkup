@@ -207,6 +207,17 @@ function redactBody(body) {
   return body;
 }
 
+/**
+ * The other half of the same rule: a RESPONSE can carry a secret too. `POST /org/v1/session` answers
+ * with the desk bearer, and that answer is kept in run.exchanges, printed by --verbose and written to
+ * disk by --json, so a report attached to a task would ship a live desk token. Redact it on the way in.
+ */
+function redactResponse(json) {
+  if (!json || typeof json !== 'object') return json;
+  if (Object.prototype.hasOwnProperty.call(json, 'token')) return { ...json, token: '<redacted>' };
+  return json;
+}
+
 function makeClient({ base, timeoutMs, verbose }) {
   return async function call(method, pathname, { body, bearer, raw } = {}) {
     const url = base + pathname;
@@ -242,13 +253,13 @@ function makeClient({ base, timeoutMs, verbose }) {
       status: response.status,
       ms,
       request: raw ?? { body: redactBody(body), bearer: bearer ? `<${bearer.length} chars>` : null },
-      response: json ?? (text ? text.slice(0, 200) : null),
+      response: redactResponse(json) ?? (text ? text.slice(0, 200) : null),
     };
     run.exchanges.push(exchange);
     if (verbose) {
       console.log(`  -> ${method} ${url}`);
       console.log(`     ${JSON.stringify(redactBody(body))}`);
-      console.log(`  <- ${response.status} (${ms} ms) ${JSON.stringify(json ?? text.slice(0, 200))}`);
+      console.log(`  <- ${response.status} (${ms} ms) ${JSON.stringify(redactResponse(json) ?? text.slice(0, 200))}`);
     }
     return { status: response.status, json, text, headers: response.headers, ms };
   };
