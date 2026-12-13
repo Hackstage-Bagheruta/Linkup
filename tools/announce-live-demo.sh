@@ -33,7 +33,7 @@
 #
 #   H=https://linkup.zuik.us.to; UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
 #   TOK=$(curl -sS -A "$UA" -X POST "$H/org/v1/session" -H 'content-type: application/json' \
-#         -d '{"user":"mara.desk","pass":"NibiruDesk2026!x"}' | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).token')
+#         -d '{"user":"mara.desk","pass":"<desk-password>"}' | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).token')
 #   ID=$(curl -sS -A "$UA" -X POST "$H/org/v1/announcements" -H "authorization: Bearer $TOK" \
 #         -H 'content-type: application/json' -d '{"kind":"alert","text":"ANNOUNCE-E2E demo: gate 4 is open"}' \
 #         | tee /dev/stderr | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).id')
@@ -60,7 +60,13 @@ fi
 BASE="${BASE%/}"
 
 DESK_USER="${DESK_USER:-mara.desk}"
-DESK_PASS="${DESK_PASS:-NibiruDesk2026!x}"
+DESK_PASS="${DESK_PASS:-}"
+if [ -z "$DESK_PASS" ]; then
+  printf 'DESK_PASS is required: this script signs in to the real desk and must not carry a password\n' >&2
+  printf 'in the repository. Export it for the run, e.g.\n' >&2
+  printf '  DESK_PASS=... bash %s <origin>\n' "$0" >&2
+  exit 2
+fi
 UA="${UA:-Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36}"
 TEXT="${TEXT:-ANNOUNCE-E2E demo: gate 4 is open, use gate 4}"
 

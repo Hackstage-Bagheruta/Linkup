@@ -51,7 +51,7 @@ const ORG_KEYS = Object.freeze({ 1: ORG_PK });
 const T0 = 1_797_100_000;
 
 const DESK_USER = 'mara.desk';
-const DESK_PASS = 'NibiruDesk2026!x';
+const DESK_PASS = 'local-e2e-desk-pass'; // fixture only: the org server under test is in-memory
 const BOOTSTRAP_TOKEN = 'announce-e2e-bootstrap-lead-0123456789';
 
 const hex = (buf) => Buffer.from(buf).toString('hex');
