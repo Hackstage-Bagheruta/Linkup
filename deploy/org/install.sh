@@ -21,6 +21,7 @@
 #        deploy/org/install.sh --preflight  # prerequisites only, print PASS/FAIL, change nothing
 #   sudo deploy/org/install.sh --release-id org-attempt-2 --source /tmp/org-backend
 #   sudo deploy/org/install.sh --seed-file /root/org-seed.hex --desk-secret-file /root/desk.txt
+#   sudo deploy/org/install.sh --provision-desk       # (re)provision the desk user only
 #   sudo deploy/org/install.sh --rotate-desk-secret   # new desk password (printed once)
 #   sudo deploy/org/install.sh --rotate-key          # new signing seed: re-key every phone
 #        deploy/org/install.sh --no-systemd          # payload + env only (staging, self-test)
@@ -28,6 +29,11 @@
 # Keys: an existing org.env is authoritative and is never rewritten, except with --rotate-key
 # / --rotate-desk-secret / an explicit --port. Without a seed source a fresh Ed25519 seed is
 # generated. Seeds and passwords are passed through the ENVIRONMENT only — never argv.
+#
+# The desk password is not an env var: the installer provisions the desk user through the
+# service itself (POST /org/v1/users with the ORG_DESK_TOKEN bootstrap bearer), so the scrypt
+# hash is minted with the server's pinned constants (RUNBOOK §D5) and lands where the service
+# reads it — an org_users row. The printed password is never stored.
 #
 # Exit: 0 installed/unchanged, 1 refused or failed, 2 bad usage.
 set -euo pipefail
@@ -69,6 +75,7 @@ while [ $# -gt 0 ]; do
     --seed-hex) SEED_HEX_ARG="${2:?--seed-hex needs a value}"; shift ;;
     --rotate-key) ROTATE_KEY=1 ;;
     --desk-secret-file) DESK_SECRET_FILE="${2:?--desk-secret-file needs a path}"; shift ;;
+    --provision-desk) MODE=provision-desk ;;
     --rotate-desk-secret) ROTATE_DESK_SECRET=1 ;;
     --desk-user) DESK_USER="${2:?--desk-user needs a value}"; shift ;;
     --key-id) KEY_ID="${2:?--key-id needs 1..8}"; shift ;;
@@ -116,6 +123,107 @@ require_root() {
   if [ "$(id -u)" -eq 0 ]; then return 0; fi
   die "must run as root for a real install: sudo deploy/org/install.sh   (or --dry-run / --preflight)"
 }
+
+# Provision the desk user through the service. Returns 0 when the credential is known to work
+# (either it already did, or it was just minted), 1 when it could not be proven.
+# $1 secret, $2 base url, $3 bootstrap bearer, $4 attempts (default 20)
+provision_desk() {
+  local secret="$1" base="$2" tok="$3" tries="${4:-20}" i code body_file ver
+  body_file="$(umask 077; mktemp)"
+  printf '{"secret":"%s"}' "$secret" > "$body_file"
+  # 1. Does the credential already work? Then this run changes nothing.
+  for i in $(seq 1 "$tries"); do
+    http_req POST "${base}/org/v1/session" -H 'content-type: application/json' --data-binary "@${body_file}"
+    case "$HTTP_CODE" in
+      201|200)
+        rm -f "$body_file"
+        ok "desk user ${DESK_USER} already signs in with that password (no change)"
+        return 0
+        ;;
+      000) sleep 0.5 ;;
+      *) break ;;
+    esac
+  done
+  # 2. Mint the row with the service's own scrypt constants (§9 row 25 / RUNBOOK §D5 pin).
+  body_file2="$(umask 077; mktemp)"
+  printf '{"username":"%s","password":"%s","role":"%s"}' "$DESK_USER" "$secret" "$DESK_USER" > "$body_file2"
+  for i in $(seq 1 "$tries"); do
+    http_req POST "${base}/org/v1/users" -H 'content-type: application/json' \
+      -H "authorization: Bearer ${tok}" --data-binary "@${body_file2}"
+    case "$HTTP_CODE" in
+      204|200|201) break ;;
+      000) sleep 0.5 ;;
+      *) break ;;
+    esac
+  done
+  case "$HTTP_CODE" in
+    204|200|201)
+      ok "desk user ${DESK_USER} provisioned (scrypt row in org.db, constants from the service)"
+      ;;
+    401)
+      rm -f "$body_file" "$body_file2"
+      warn "POST /org/v1/users -> 401: the ORG_DESK_TOKEN bootstrap bearer in ${ENV_FILE} is not valid for this database (it is seeded at service start; a rotated token only exists after a restart)"
+      return 1
+      ;;
+    400)
+      ver="$(json_error "$HTTP_BODY")"
+      rm -f "$body_file" "$body_file2"
+      warn "POST /org/v1/users -> 400 ${ver} (username 3..48 chars, password >= 12 chars, role organizer|lead)"
+      return 1
+      ;;
+    404)
+      rm -f "$body_file" "$body_file2"
+      warn "POST /org/v1/users -> 404: this build does not serve the provisioning route (older server/org); provision the row by hand, see RUNBOOK §D5"
+      return 1
+      ;;
+    *)
+      rm -f "$body_file" "$body_file2"
+      warn "POST /org/v1/users -> ${HTTP_CODE:-000} $(json_error "$HTTP_BODY"): could not provision the desk user on ${base}"
+      return 1
+      ;;
+  esac
+  # 3. Prove it: a login with the password we just set.
+  for i in $(seq 1 "$tries"); do
+    http_req POST "${base}/org/v1/session" -H 'content-type: application/json' --data-binary "@${body_file}"
+    case "$HTTP_CODE" in
+      201|200)
+        rm -f "$body_file" "$body_file2"
+        ok "proven: POST /org/v1/session accepts the new password"
+        return 0
+        ;;
+      000|429) sleep 0.5 ;;
+      *) break ;;
+    esac
+  done
+  rm -f "$body_file" "$body_file2"
+  warn "the desk user was written but the login proof answered ${HTTP_CODE:-000} $(json_error "$HTTP_BODY") — check the service log"
+  return 1
+}
+
+# ---------------------------------------------------------------- provision-only mode
+# POST /org/v1/users is the documented way to mint a desk credential (server-side scrypt, our
+# constants). It needs a running service, which is why this is also callable on its own:
+#  - after a non-systemd install (staging, the self-test): install.sh --provision-desk
+#  - to replace a lost password:                          install.sh --provision-desk --rotate-desk-secret
+if [ "$MODE" = provision-desk ]; then
+  PROV_PORT="${PORT_ARG:-$(env_value ORG_PORT || true)}"
+  PROV_PORT="${PROV_PORT:-$DEFAULT_PORT}"
+  PROV_TOKEN="$(env_value ORG_DESK_TOKEN || true)"
+  PROV_SECRET=""
+  if [ -n "$DESK_SECRET_FILE" ]; then
+    [ -r "$DESK_SECRET_FILE" ] || die "--desk-secret-file ${DESK_SECRET_FILE} is not readable"
+    PROV_SECRET="$(tr -d '\r\n' < "$DESK_SECRET_FILE")"
+    if [ "${#PROV_SECRET}" -lt 12 ]; then die "the desk secret must be at least 12 characters (the service enforces the same minimum)"; fi
+  else
+    die "install.sh --provision-desk needs --desk-secret-file: the plaintext cannot be recovered from org.env"
+  fi
+  [ -n "$PROV_TOKEN" ] || die "no ORG_DESK_TOKEN in ${ENV_FILE}: POST /org/v1/users needs the bootstrap lead bearer"
+  say "provisioning the desk user (POST /org/v1/users on http://127.0.0.1:${PROV_PORT})"
+  if provision_desk "$PROV_SECRET" "http://127.0.0.1:${PROV_PORT}" "$PROV_TOKEN"; then
+    exit 0
+  fi
+  exit 1
+fi
 
 # Ownership flags. install(1) takes -o/-g, so they are passed as arrays and only when meaningful.
 OWN=()
@@ -200,11 +308,9 @@ require_root
 # =========================================================================== existing env
 EXISTING_SEED=""
 EXISTING_PORT=""
-EXISTING_SCRYPT=""
 if [ -f "$ENV_FILE" ]; then
   EXISTING_SEED="$(env_value ORG_SIGNING_SEED_HEX || true)"
   EXISTING_PORT="$(env_value ORG_PORT || true)"
-  EXISTING_SCRYPT="$(env_value ORG_DESK_SECRET_SCRYPT || true)"
   ENV_MODE="$(stat -c '%a' "$ENV_FILE")"
   case "$ENV_MODE" in
     600|400) ok "existing ${ENV_FILE} mode ${ENV_MODE}" ;;
@@ -268,46 +374,39 @@ ok "key_id ${KEY_ID}: pk ${ORG_PK}"
 note "src_id ${ORG_SRC_ID}  (what phones see as the frame source)"
 
 # =========================================================================== desk credential
+# The desk password is NOT an environment variable. RUNBOOK §D5 rules that the scrypt hash
+# belongs in an org_users row with the server's own pinned constants (N=16384 r=8 p=1,
+# keylen 32, 16-byte CSPRNG salt as 32 lowercase hex, 64 hex output). The installer therefore
+# provisions the user through the service's own route — POST /org/v1/users with the
+# ORG_DESK_TOKEN bootstrap bearer — so the hash can never drift from the pin, and org.env
+# carries only the bootstrap bearer. An ORG_DESK_SECRET_SCRYPT line the service never reads is
+# exactly the trap this replaces: the operator would believe they configured something.
 DESK_SECRET=""
+DESK_SECRET_SOURCE=""
 if [ -n "$DESK_SECRET_FILE" ]; then
   [ -r "$DESK_SECRET_FILE" ] || die "--desk-secret-file ${DESK_SECRET_FILE} is not readable"
   DESK_SECRET="$(tr -d '\r\n' < "$DESK_SECRET_FILE")"
   if [ "${#DESK_SECRET}" -lt 12 ]; then
-    die "the desk secret must be at least 12 characters (contract §9 row 25 hashes it with scrypt; a short one is guessable)"
+    die "the desk secret must be at least 12 characters (the service enforces the same minimum, RUNBOOK §D5)"
   fi
-elif [ "$ROTATE_DESK_SECRET" = 1 ] || [ ! -f "$ENV_FILE" ] || [ "${EXISTING_SCRYPT#scrypt\$}" = "$EXISTING_SCRYPT" ]; then
+  DESK_SECRET_SOURCE="--desk-secret-file"
+elif [ "$ROTATE_DESK_SECRET" = 1 ]; then
   DESK_SECRET="$("$NODE_BIN" -e 'process.stdout.write(require("node:crypto").randomBytes(18).toString("hex"))')"
+  DESK_SECRET_SOURCE="--rotate-desk-secret"
+elif [ ! -f "$ENV_FILE" ]; then
+  DESK_SECRET="$("$NODE_BIN" -e 'process.stdout.write(require("node:crypto").randomBytes(18).toString("hex"))')"
+  DESK_SECRET_SOURCE="generated"
 else
-  note "keeping the desk credential already in ${ENV_FILE}"
+  DESK_SECRET_SOURCE=""
+  note "no desk secret supplied: the existing desk user is kept (pass --desk-secret-file to set one, --rotate-desk-secret to issue a new password)"
 fi
-
-DESK_SCRYPT="$EXISTING_SCRYPT"
-if [ -n "$DESK_SECRET" ] && [ -n "$EXISTING_SCRYPT" ]; then
-  # Same secret as the one already configured? Then this run changes nothing at all.
-  if [ "$(ORG_S="$DESK_SECRET" ORG_H="$EXISTING_SCRYPT" "$NODE_BIN" -e '
-const c = require("node:crypto");
-const fields = process.env.ORG_H.split("$");
-if (fields.length !== 6) { process.stdout.write("no"); process.exit(0); }
-const [, N, r, p, salt, hash] = fields;
-const out = c.scryptSync(process.env.ORG_S, Buffer.from(salt, "hex"), 32,
-  { N: Number(N), r: Number(r), p: Number(p) });
-process.stdout.write(out.toString("hex") === hash ? "yes" : "no");
-')" = "yes" ]; then
-    ok "the desk secret given is already the configured one: nothing to change"
-    DESK_SECRET=""
-  fi
+if [ -n "$DESK_SECRET_SOURCE" ]; then
+  ok "desk credential source: ${DESK_SECRET_SOURCE} (user ${DESK_USER}, ${#DESK_SECRET} chars)"
 fi
-if [ -n "$DESK_SECRET" ]; then
-  DESK_SCRYPT="$(ORG_DESK_SECRET_TMP="$DESK_SECRET" "$NODE_BIN" -e '
-const c = require("node:crypto");
-const salt = c.randomBytes(16);
-const hash = c.scryptSync(process.env.ORG_DESK_SECRET_TMP, salt, 32, { N: 16384, r: 8, p: 1 });
-process.stdout.write("scrypt$16384$8$1$" + salt.toString("hex") + "$" + hash.toString("hex"));
-')" || die "could not hash the desk secret with scrypt"
-  case "$DESK_SCRYPT" in
-    scrypt\$16384\$8\$1\$*) ok "desk credential hashed (scrypt N=16384 r=8 p=1, per-user salt — contract §9 row 25)" ;;
-    *) die "scrypt output is not the documented shape" ;;
-  esac
+# A stale inert key from an earlier kit run is reported, not silently rewritten: org.env is only
+# written when the operator asks for it.
+if [ -f "$ENV_FILE" ] && grep -qE '^ORG_DESK_SECRET_SCRYPT=' "$ENV_FILE"; then
+  warn "${ENV_FILE} still carries ORG_DESK_SECRET_SCRYPT from an earlier kit run — the service never reads it (RUNBOOK §D5). It is dropped the next time the file is rewritten (--rotate-desk-secret / --rotate-key)."
 fi
 
 # =========================================================================== layout
@@ -438,7 +537,7 @@ say "environment file (${ENV_FILE})"
 REWRITE_ENV=0
 if [ ! -f "$ENV_FILE" ]; then
   REWRITE_ENV=1
-elif [ "$ROTATE_KEY" = 1 ] || [ -n "$DESK_SECRET" ]; then
+elif [ "$ROTATE_KEY" = 1 ]; then
   REWRITE_ENV=1
 elif [ -n "$EXISTING_PORT" ] && [ "$PORT" != "$EXISTING_PORT" ]; then
   REWRITE_ENV=1
@@ -470,13 +569,13 @@ elif [ "$REWRITE_ENV" = 1 ]; then
     printf '\n# organizer signing key — contract §3/§7 (Ed25519 seed, key_id 1..8)\n'
     printf 'ORG_SIGNING_KEY_ID=%s\n' "$KEY_ID"
     printf "ORG_SIGNING_SEED_HEX='%s'\n" "$SEED"
-    printf '\n# desk credential — contract §3 + §9 row 25 (scrypt, per-user salt).\n'
-    printf '# The plaintext was printed once by install.sh and is not stored anywhere.\n'
+    printf '\n# desk access — contract §3: the password itself is NEVER here. The scrypt hash lives in\n'
+    printf '# an org_users row and is minted by the service (POST /org/v1/users) with its pinned\n'
+    printf '# constants, because RUNBOOK §D5 rules that no environment variable carries it.\n'
     printf 'ORG_DESK_USER=%s\n' "$DESK_USER"
     printf 'ORG_DESK_ROLE=%s\n' "$DESK_USER"
-    printf "ORG_DESK_SECRET_SCRYPT='%s'\n" "${DESK_SCRYPT:-}"
-    printf '\n# Bridge for server/org @ 049339c, which bootstraps a lead bearer from this value\n'
-    printf '# (docs/ops/ORG-DEPLOY.md §7 delta D5). Inert once the service reads the scrypt line.\n'
+    printf "# bootstrap lead bearer: the one-shot credential install.sh uses to provision the desk\n"
+    printf "# user. It is a bearer, never a password, and POST /org/v1/session will not accept it.\n"
     printf "ORG_DESK_TOKEN='%s'\n" "$DESK_TOKEN"
     printf '\n# heat — contract §6 desk route #7, §3 "Service -> heat"\n'
     printf 'ORG_HEAT_URL=http://127.0.0.1:8787\n'
@@ -533,6 +632,9 @@ say "service (systemd=${DO_SYSTEMD})"
 if [ "$MODE" = dry-run ]; then
   if [ "$DO_SYSTEMD" = yes ]; then
     printf '   would: systemctl daemon-reload && systemctl enable --now linkup-org.service\n'
+    if [ -n "$DESK_SECRET_SOURCE" ]; then
+      printf '   would: POST /org/v1/users with the bootstrap bearer to provision desk user %s\n' "$DESK_USER"
+    fi
   else
     printf '   would: not start anything (no systemd in this mode)\n'
   fi
@@ -544,11 +646,24 @@ elif [ "$DO_SYSTEMD" = yes ] && command -v systemctl >/dev/null 2>&1; then
   sleep 1
   if systemctl is-active --quiet linkup-org.service; then
     ok "linkup-org.service is active"
+    say "desk user (POST /org/v1/users — the service mints the scrypt hash, §9 row 25)"
+    if [ -n "$DESK_SECRET_SOURCE" ]; then
+      DESK_TOKEN_NOW="$(env_value ORG_DESK_TOKEN || true)"
+      if provision_desk "$DESK_SECRET" "http://${DEFAULT_HOST}:${PORT}" "$DESK_TOKEN_NOW"; then
+        CHANGED=$((CHANGED + 1))
+      else
+        warn "the service is up but the desk user was not provisioned: sudo deploy/org/install.sh --provision-desk --desk-secret-file <file>"
+      fi
+    else
+      note "no desk secret in this run: the existing desk user is untouched (POST /org/v1/users was not called)"
+    fi
   else
     warn "linkup-org.service is NOT active: journalctl -u linkup-org -n 50 --no-pager"
+    warn "the desk user was NOT provisioned (it needs a running service): install.sh --provision-desk --desk-secret-file <file> once the unit is up"
   fi
 else
-  note "not started here (this mode has no systemd); deploy/org/selftest.sh runs it as a process"
+  note "not started here (this mode has no systemd): before the desk can log in, run"
+  note "  deploy/org/install.sh --provision-desk --desk-secret-file <file>   once the service is listening"
 fi
 
 # =========================================================================== summary
@@ -578,8 +693,10 @@ if [ -n "$DESK_SECRET" ]; then
        user     : ${DESK_USER}
        password : ${DESK_SECRET}
 
-   Only its scrypt hash is stored, in ${ENV_FILE}. Lost it?
-     sudo deploy/org/install.sh --rotate-desk-secret
+   It was minted by the service as an scrypt row in org.db (POST /org/v1/users, constants from
+   the service: N=16384 r=8 p=1, 16-byte salt — RUNBOOK §D5). It is NOT in ${ENV_FILE}: that
+   file holds only the ORG_DESK_TOKEN bootstrap bearer, which is not a password and cannot sign
+   in. Lost it?   sudo deploy/org/install.sh --rotate-desk-secret
 EOF
 fi
 exit 0

@@ -14,6 +14,7 @@
  *   DELETE /org/v1/session          -> 204                                                      §6 row 2
  *   GET    /org/v1/reports          -> 200 {reports:[…]} (bearer) / 401 (no bearer)             §6 row 3
  *   GET    /org/v1/announcements    -> 200 {announcements:[…]} (bearer)                         §6 row 5
+ *   POST   /org/v1/users            -> 204, mints the desk address with scrypt (bootstrap bearer) RUNBOOK §D5
  *   POST   /device/v1/enroll        {"install_pubkey","sig"}, 55-byte preimage -> 201           §5.0
  *   POST   /device/v1/frames        {"frame"} -> 400 bad_signature / 400 frame_hex_invalid      §4, §5.1
  *   GET    /                        the desk site (static files)                                §10
@@ -21,6 +22,11 @@
  * Everything else is 404 not_found, a wrong method is 405 + Allow (§4). It deliberately does
  * NOT implement the seven desk routes that need a database, POIs, heat or announcements POST:
  * the point is the deploy contract, not the product behaviour.
+ *
+ * The desk credential follows RUNBOOK §D5 exactly like the product: there is NO password in the
+ * environment. POST /org/v1/users (lead bearer = ORG_DESK_TOKEN) mints the scrypt row, and
+ * POST /org/v1/session tries the secret against every row. That is what makes the installer's
+ * new provisioning step testable here.
  *
  * It refuses to start without ORG_SIGNING_SEED_HEX — the same "no key, no service" rule the
  * real backend applies, and the one selftest.sh leans on for its deliberate failure case.
@@ -42,8 +48,7 @@ const HERE = path.dirname(new URL(import.meta.url).pathname);
 const SITE_DIR = env.ORG_SITE_DIR || path.resolve(HERE, '../../..', 'site');
 const KEY_ID = Number(env.ORG_SIGNING_KEY_ID || 1);
 const DESK_USER = env.ORG_DESK_USER || 'lead';
-const DESK_ROLE = env.ORG_DESK_ROLE || 'lead';
-const SCRYPT = env.ORG_DESK_SECRET_SCRYPT || '';
+const DESK_TOKEN = env.ORG_DESK_TOKEN || '';
 const SEED = (env.ORG_SIGNING_SEED_HEX || '').trim();
 
 const log = (...a) => console.log('[fixture]', ...a);
@@ -53,11 +58,30 @@ if (!/^[0-9a-f]{64}$/.test(SEED)) {
   console.error('[fixture] ORG_SIGNING_SEED_HEX is missing or not 64 lowercase hex: refusing to start');
   process.exit(1);
 }
-if (!/^scrypt\$16384\$8\$1\$[0-9a-f]{32}\$[0-9a-f]{64}$/.test(SCRYPT)) {
-  console.error('[fixture] ORG_DESK_SECRET_SCRYPT is missing or malformed: refusing to start');
+if (!/^[0-9a-f]{32,}$/.test(DESK_TOKEN)) {
+  console.error('[fixture] ORG_DESK_TOKEN is missing or too short: refusing to start (it is the provisioning bearer)');
   process.exit(1);
 }
-const [, , , , SALT_HEX, HASH_HEX] = SCRYPT.split('$');
+// org_users equivalent: username -> { role, saltHex, hashHex }. RUNBOOK §D5: the hash is a row,
+// never an environment variable. Persisted next to ORG_DB_PATH so a restart behaves like the
+// product (the row survives), which is what lets the gate stay honest across restarts.
+const USERS_FILE = `${env.ORG_DB_PATH || path.join(HERE, 'org.db')}.fixture-users.json`;
+const USERS = new Map(
+  (() => {
+    try {
+      return Object.entries(JSON.parse(fs.readFileSync(USERS_FILE, 'utf8')));
+    } catch {
+      return [];
+    }
+  })(),
+);
+const persistUsers = () => {
+  try {
+    fs.writeFileSync(USERS_FILE, JSON.stringify(Object.fromEntries(USERS)), { mode: 0o600 });
+  } catch (err) {
+    console.error(`[fixture] could not persist ${USERS_FILE}: ${err?.message || err}`);
+  }
+};
 const SESSIONS = new Map();
 
 // --- helpers ---------------------------------------------------------------------
@@ -111,11 +135,18 @@ const parseJson = (text) => {
   }
 };
 
-const deskSecretMatches = (secret) => {
-  if (typeof secret !== 'string' || secret.length === 0) return false;
-  const hash = crypto.scryptSync(secret, Buffer.from(SALT_HEX, 'hex'), 32, { N: 16384, r: 8, p: 1 });
-  const want = Buffer.from(HASH_HEX, 'hex');
-  return hash.length === want.length && crypto.timingSafeEqual(hash, want);
+// Same parameters the product pins (RUNBOOK §D5): scrypt N=16384 r=8 p=1, keylen 32,
+// 16-byte salt as lowercase hex, 64-hex output.
+const scryptHex = (secret, saltHex) =>
+  crypto.scryptSync(secret, Buffer.from(saltHex, 'hex'), 32, { N: 16384, r: 8, p: 1 }).toString('hex');
+const deskUserFor = (secret) => {
+  if (typeof secret !== 'string' || secret.length === 0) return null;
+  for (const [username, row] of USERS) {
+    const hash = Buffer.from(scryptHex(secret, row.saltHex), 'hex');
+    const want = Buffer.from(row.hashHex, 'hex');
+    if (hash.length === want.length && crypto.timingSafeEqual(hash, want)) return { username, ...row };
+  }
+  return null;
 };
 
 // --- a LOW-6 frame check that is honest about what it verifies -------------------
@@ -197,6 +228,7 @@ const ALLOW = {
   '/org/v1/session': 'POST, DELETE, OPTIONS',
   '/org/v1/reports': 'GET, OPTIONS',
   '/org/v1/announcements': 'GET, OPTIONS',
+  '/org/v1/users': 'POST, OPTIONS',
   '/device/v1/enroll': 'POST, OPTIONS',
   '/device/v1/frames': 'POST, OPTIONS',
   '/device/v1/reports/active': 'GET, OPTIONS',
@@ -209,15 +241,16 @@ async function route(req, res, url, method) {
     const parsed = parseJson(await readBody(req));
     if (!parsed.ok) return fail(res, 400, parsed.why);
     const body = parsed.value || {};
-    if (!deskSecretMatches(body.secret)) return fail(res, 401, 'unauthorized');
+    const user = deskUserFor(body.secret);
+    if (!user) return fail(res, 401, 'unauthorized');
     const token = crypto.randomBytes(32).toString('hex');
     const expiresAt = Math.floor(Date.now() / 1000) + 12 * 3600;
     SESSIONS.set(sha256(Buffer.from(token, 'hex')).toString('hex'), expiresAt);
     return sendJson(res, 201, {
       token,
       expires_at: expiresAt,
-      username: DESK_USER,
-      role: DESK_ROLE,
+      username: user.username,
+      role: user.role,
       key_id: KEY_ID,
     });
   }
@@ -225,6 +258,24 @@ async function route(req, res, url, method) {
     const token = bearer(req);
     if (!token) return fail(res, 401, 'unauthorized');
     SESSIONS.delete(sha256(Buffer.from(token, 'hex')).toString('hex'));
+    return sendEmpty(res, 204);
+  }
+
+  // POST /org/v1/users — RUNBOOK §D5: the ONE documented way to mint a desk credential.
+  // Auth is the bootstrap lead bearer (ORG_DESK_TOKEN), never a desk session.
+  if (method === 'POST' && url.pathname === '/org/v1/users') {
+    if (bearer(req) !== DESK_TOKEN) return fail(res, 401, 'unauthorized');
+    const parsed = parseJson(await readBody(req));
+    if (!parsed.ok) return fail(res, 400, parsed.why);
+    const body = parsed.value || {};
+    if (typeof body.username !== 'string' || body.username.length < 3 || body.username.length > 48) {
+      return fail(res, 400, 'invalid_username');
+    }
+    if (typeof body.password !== 'string' || body.password.length < 12) return fail(res, 400, 'weak_password');
+    if (body.role !== 'organizer' && body.role !== 'lead') return fail(res, 400, 'invalid_role');
+    const saltHex = crypto.randomBytes(16).toString('hex');
+    USERS.set(body.username, { role: body.role, saltHex, hashHex: scryptHex(body.password, saltHex) });
+    persistUsers();
     return sendEmpty(res, 204);
   }
 
@@ -312,7 +363,7 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  log(`listening on http://${HOST}:${PORT} (key_id ${KEY_ID}, site ${SITE_DIR || '(none)'})`);
+  log(`listening on http://${HOST}:${PORT} (key_id ${KEY_ID}, site ${SITE_DIR || '(none)'}, desk users ${USERS.size})`);
   log('TEST FIXTURE for deploy/org/selftest.sh — not the product backend (server/org)');
 });
 

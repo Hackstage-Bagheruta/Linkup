@@ -11,7 +11,8 @@
 #   2  install.sh creates the release + current symlink, state dir, 0600 env, unit, snippet
 #   3  re-running install.sh changes nothing and never touches the state dir
 #   4  the service runs (as a plain process) and verify.sh passes every gate
-#   5  the desk login roundtrip works with the generated desk secret
+#   5  install.sh provisions the desk user (POST /org/v1/users) and the login roundtrip works;
+#      a second provisioning run reports "already signs in" and changes nothing
 #   6  DELIBERATE FAILURE: a signing seed removed from org.env   -> verify.sh exits 1
 #   7  DELIBERATE FAILURE: org.env readable by others            -> verify.sh exits 1
 #   8  DELIBERATE FAILURE: the service stopped                   -> verify.sh exits 1
@@ -185,11 +186,15 @@ if [ -f "$ENV_FILE" ]; then
   mode="$(stat -c '%a' "$ENV_FILE")"
   if [ "$mode" = "600" ]; then OK "org.env is 0600"; else BAD "org.env mode ${mode}, expected 600"; fi
   if grep -qE "^ORG_SIGNING_SEED_HEX='?[0-9a-f]{64}'?$" "$ENV_FILE"; then OK "org.env carries a 64-hex Ed25519 seed"; else BAD "no usable seed in org.env"; fi
-  SCRYPT_LINE="$(sed -n 's/^ORG_DESK_SECRET_SCRYPT=//p' "$ENV_FILE" | tr -d "'\"")"
-  if printf '%s' "$SCRYPT_LINE" | grep -qE '^scrypt[$]16384[$]8[$]1[$][0-9a-f]{32}[$][0-9a-f]{64}$'; then
-    OK "org.env carries the scrypt desk credential (N=16384 r=8 p=1)"
+  if grep -qE '^ORG_DESK_SECRET_SCRYPT=' "$ENV_FILE"; then
+    BAD "org.env carries ORG_DESK_SECRET_SCRYPT — the service never reads it (RUNBOOK §D5); the desk hash belongs in an org_users row"
   else
-    BAD "desk credential line is malformed: ${SCRYPT_LINE:0:40}"
+    OK "org.env carries no desk password/hash (RUNBOOK §D5: it is an org_users row, not a variable)"
+  fi
+  if printf '%s' "$(sed -n 's/^ORG_DESK_TOKEN=//p' "$ENV_FILE" | tr -d "'\"")" | grep -qE '^[0-9a-f]{32,}$'; then
+    OK "org.env carries the ORG_DESK_TOKEN bootstrap bearer (the provisioning credential)"
+  else
+    BAD "ORG_DESK_TOKEN is missing or too short: the desk user cannot be provisioned"
   fi
   if grep -qE '^ORG_DB_PATH=.*/var/lib/linkup-org/org\.db$' "$ENV_FILE"; then OK "ORG_DB_PATH points into the state dir"; else BAD "ORG_DB_PATH is not in the state dir"; fi
 else
@@ -227,7 +232,8 @@ SEED_BEFORE="$(sed -n 's/^ORG_SIGNING_SEED_HEX=//p' "$ENV_FILE")"
 expect "second install exits 0" 0 "$?"
 expect_line "state dir reported as left alone" 'exists — left exactly as it is' "$WORK/install2.out"
 expect_line "env file reported as kept" 'kept as it is \(never regenerated\)' "$WORK/install2.out"
-expect_line "desk credential is not rotated" 'the desk secret given is already the configured one|keeping the desk credential' "$WORK/install2.out"
+expect_line "the re-run makes no desk credential change in env" 'desk credential source: --desk-secret-file' "$WORK/install2.out"
+expect_line "the re-run cannot provision without a service" 'provision-desk --desk-secret-file' "$WORK/install2.out"
 if [ -f "${STATE_DIR}/selftest-marker" ]; then OK "a file in the state dir survived the reinstall"; else BAD "the reinstall touched the state dir"; fi
 SEED_AFTER="$(sed -n 's/^ORG_SIGNING_SEED_HEX=//p' "$ENV_FILE")"
 if [ "$SEED_BEFORE" = "$SEED_AFTER" ]; then OK "the signing key was not rotated by the reinstall"; else BAD "the signing key changed on reinstall"; fi
@@ -240,6 +246,16 @@ if start_service; then
 else
   BAD "the service did not start: $(tail -n 5 "$LOG_FILE" 2>/dev/null | tr '\n' ' ')"
 fi
+# The install order on a real host is: unit up -> provision -> gate. Same here.
+"$INSTALL" --provision-desk --desk-secret-file "$DESK_SECRET_FILE" > "$WORK/provision.out" 2>&1
+PROV_RC=$?
+printf '   ---- install.sh --provision-desk ----\n'
+sed 's/^/   /' "$WORK/provision.out"
+printf '   ------------------------------------\n'
+expect "install.sh --provision-desk exits 0" 0 "$PROV_RC"
+expect_line "it minted the row through the service route" 'POST /org/v1/users|provisioned' "$WORK/provision.out"
+expect_line "it proved the login" 'proven: POST /org/v1/session accepts the new password' "$WORK/provision.out"
+
 run_verify --desk-secret-file "$DESK_SECRET_FILE"
 VERIFY_RC=$?
 printf '   ---- verify.sh output ----\n'
@@ -257,7 +273,10 @@ expect_line "gate: no-secret-logs"  'PASS no-secret-logs'  "$WORK/verify.out"
 expect_line "gate: vhost-static"    'PASS vhost-static'    "$WORK/verify.out"
 expect_line "no gate failed"        '^   [0-9]+ passed, 0 failed' "$WORK/verify.out"
 
-NOTE "5. desk login roundtrip with the generated secret"
+NOTE "5. provisioning is idempotent, and the desk roundtrip really works"
+"$INSTALL" --provision-desk --desk-secret-file "$DESK_SECRET_FILE" > "$WORK/provision2.out" 2>&1
+expect "a second --provision-desk exits 0" 0 "$?"
+expect_line "the second run changes nothing" 'already signs in with that password \(no change\)' "$WORK/provision2.out"
 expect_line "login -> 201 with a role and key_id" 'PASS desk-roundtrip' "$WORK/verify.out"
 expect_line "read the desk feed with the session" 'PASS desk-read' "$WORK/verify.out"
 expect_line "logout answers 204"                  'PASS desk-logout' "$WORK/verify.out"
