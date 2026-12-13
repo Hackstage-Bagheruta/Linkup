@@ -17,7 +17,7 @@
     "rxOffsetIosDbm": 0,
     "pathLossShortN": 2,
     "pathLossCrowdN": 2.7,
-    "breakpointDistanceM": 2,
+    "breakpointDistanceM": 1,
     "minValidRssiDbm": -127,
     "maxValidRssiDbm": 20,
     "uncalibrated": [
@@ -145,49 +145,49 @@
       "peer_platform": "android",
       "tx_power_dbm": -56,
       "filtered_rssi": -60,
-      "expected_distance_m": 1.584893
+      "expected_distance_m": 1.406527
     },
     {
       "peer_platform": "android",
       "tx_power_dbm": -56,
       "filtered_rssi": -62,
-      "expected_distance_m": 1.995262
+      "expected_distance_m": 1.668101
     },
     {
       "peer_platform": "android",
       "tx_power_dbm": -56,
       "filtered_rssi": -65,
-      "expected_distance_m": 2.578565
+      "expected_distance_m": 2.154435
     },
     {
       "peer_platform": "android",
       "tx_power_dbm": -56,
       "filtered_rssi": -65.1,
-      "expected_distance_m": 2.60065
+      "expected_distance_m": 2.172886
     },
     {
       "peer_platform": "android",
       "tx_power_dbm": -56,
       "filtered_rssi": -73,
-      "expected_distance_m": 5.101225
+      "expected_distance_m": 4.262159
     },
     {
       "peer_platform": "android",
       "tx_power_dbm": -56,
       "filtered_rssi": -75,
-      "expected_distance_m": 6.049904
+      "expected_distance_m": 5.054797
     },
     {
       "peer_platform": "android",
       "tx_power_dbm": -56,
       "filtered_rssi": -85,
-      "expected_distance_m": 14.19446
+      "expected_distance_m": 11.85971
     },
     {
       "peer_platform": "android",
       "tx_power_dbm": -56,
       "filtered_rssi": -90,
-      "expected_distance_m": 21.742229
+      "expected_distance_m": 18.165998
     },
     {
       "peer_platform": "ios",
@@ -211,43 +211,43 @@
       "peer_platform": "ios",
       "tx_power_dbm": -60,
       "filtered_rssi": -62,
-      "expected_distance_m": 1.258925
+      "expected_distance_m": 1.185971
     },
     {
       "peer_platform": "ios",
       "tx_power_dbm": -60,
       "filtered_rssi": -65,
-      "expected_distance_m": 1.778279
+      "expected_distance_m": 1.53174
     },
     {
       "peer_platform": "ios",
       "tx_power_dbm": -60,
       "filtered_rssi": -65.1,
-      "expected_distance_m": 1.798871
+      "expected_distance_m": 1.544859
     },
     {
       "peer_platform": "ios",
       "tx_power_dbm": -60,
       "filtered_rssi": -73,
-      "expected_distance_m": 3.626822
+      "expected_distance_m": 3.030271
     },
     {
       "peer_platform": "ios",
       "tx_power_dbm": -60,
       "filtered_rssi": -75,
-      "expected_distance_m": 4.301306
+      "expected_distance_m": 3.593814
     },
     {
       "peer_platform": "ios",
       "tx_power_dbm": -60,
       "filtered_rssi": -85,
-      "expected_distance_m": 10.091849
+      "expected_distance_m": 8.431909
     },
     {
       "peer_platform": "ios",
       "tx_power_dbm": -60,
       "filtered_rssi": -90,
-      "expected_distance_m": 15.458093
+      "expected_distance_m": 12.915497
     }
   ],
   "scenarios": [
@@ -479,8 +479,8 @@
             "prefiltered_rssi": -84,
             "filtered_rssi": -58.377629,
             "band": "IMMEDIATE",
-            "display_text": "Very close · About 1.5 m",
-            "distance_m": 1.314866
+            "display_text": "Very close · About 1 m",
+            "distance_m": 1.224786
           }
         },
         {
@@ -492,7 +492,7 @@
             "filtered_rssi": -60.52157,
             "band": "IMMEDIATE",
             "display_text": "Very close · About 1.5 m",
-            "distance_m": 1.682978
+            "distance_m": 1.470502
           }
         },
         {
@@ -503,8 +503,8 @@
             "prefiltered_rssi": -84,
             "filtered_rssi": -62.461629,
             "band": "IMMEDIATE",
-            "display_text": "Very close · About 2 m",
-            "distance_m": 2.076655
+            "display_text": "Very close · About 1.5 m",
+            "distance_m": 1.73508
           }
         },
         {
@@ -515,8 +515,8 @@
             "prefiltered_rssi": -84,
             "filtered_rssi": -64.222455,
             "band": "IMMEDIATE",
-            "display_text": "Very close · About 2.5 m",
-            "distance_m": 2.413127
+            "display_text": "Very close · About 2 m",
+            "distance_m": 2.016208
           }
         },
         {
@@ -528,7 +528,7 @@
             "filtered_rssi": -65.824665,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 2.76644
+            "distance_m": 2.311407
           }
         },
         {
@@ -540,7 +540,7 @@
             "filtered_rssi": -67.285689,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.133526
+            "distance_m": 2.618113
           }
         },
         {
@@ -552,7 +552,7 @@
             "filtered_rssi": -68.620406,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.511295
+            "distance_m": 2.933746
           }
         },
         {
@@ -564,7 +564,7 @@
             "filtered_rssi": -69.841633,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.896708
+            "distance_m": 3.255765
           }
         },
         {
@@ -576,7 +576,7 @@
             "filtered_rssi": -70.960497,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 4.28684
+            "distance_m": 3.581727
           }
         },
         {
@@ -588,7 +588,7 @@
             "filtered_rssi": -71.986729,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 4.678923
+            "distance_m": 3.909319
           }
         },
         {
@@ -600,7 +600,7 @@
             "filtered_rssi": -72.928899,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 5.070387
+            "distance_m": 4.236393
           }
         },
         {
@@ -612,7 +612,7 @@
             "filtered_rssi": -73.794598,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 5.458886
+            "distance_m": 4.560991
           }
         },
         {
@@ -624,7 +624,7 @@
             "filtered_rssi": -74.590582,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 5.842314
+            "distance_m": 4.881352
           }
         },
         {
@@ -636,7 +636,7 @@
             "filtered_rssi": -75.322898,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 6.218816
+            "distance_m": 5.195925
           }
         },
         {
@@ -648,7 +648,7 @@
             "filtered_rssi": -75.996977,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 6.586786
+            "distance_m": 5.503371
           }
         },
         {
@@ -660,7 +660,7 @@
             "filtered_rssi": -76.617714,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 6.944866
+            "distance_m": 5.802552
           }
         },
         {
@@ -672,7 +672,7 @@
             "filtered_rssi": -77.18954,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 7.291932
+            "distance_m": 6.092532
           }
         },
         {
@@ -684,7 +684,7 @@
             "filtered_rssi": -77.716472,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 7.627085
+            "distance_m": 6.372558
           }
         },
         {
@@ -696,7 +696,7 @@
             "filtered_rssi": -78.202162,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 7.949634
+            "distance_m": 6.642052
           }
         },
         {
@@ -708,7 +708,7 @@
             "filtered_rssi": -78.64994,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 8.259076
+            "distance_m": 6.900597
           }
         },
         {
@@ -720,7 +720,7 @@
             "filtered_rssi": -79.062843,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 8.555082
+            "distance_m": 7.147915
           }
         },
         {
@@ -732,7 +732,7 @@
             "filtered_rssi": -79.443651,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 8.837474
+            "distance_m": 7.383858
           }
         }
       ]
@@ -822,7 +822,7 @@
             "filtered_rssi": -61.479144,
             "band": "IMMEDIATE",
             "display_text": "Very close · About 1 m",
-            "distance_m": 1.185652
+            "distance_m": 1.134444
           }
         },
         {
@@ -834,7 +834,7 @@
             "filtered_rssi": -65.655817,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 1.917745
+            "distance_m": 1.61985
           }
         },
         {
@@ -846,7 +846,7 @@
             "filtered_rssi": -68.932389,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 2.56374
+            "distance_m": 2.142048
           }
         },
         {
@@ -858,7 +858,7 @@
             "filtered_rssi": -71.553769,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.20599
+            "distance_m": 2.678659
           }
         },
         {
@@ -870,7 +870,7 @@
             "filtered_rssi": -73.679524,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.843208
+            "distance_m": 3.211065
           }
         },
         {
@@ -882,7 +882,7 @@
             "filtered_rssi": -75.419589,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 4.458007
+            "distance_m": 3.724739
           }
         },
         {
@@ -894,7 +894,7 @@
             "filtered_rssi": -76.85325,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 5.037781
+            "distance_m": 4.20915
           }
         },
         {
@@ -906,7 +906,7 @@
             "filtered_rssi": -78.039832,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 5.574254
+            "distance_m": 4.657383
           }
         }
       ]
@@ -924,7 +924,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -936,7 +936,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -948,7 +948,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -960,7 +960,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -972,7 +972,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -984,7 +984,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -996,7 +996,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -1008,7 +1008,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -1020,7 +1020,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -1032,7 +1032,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -1044,7 +1044,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -1056,7 +1056,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -1068,7 +1068,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -1080,7 +1080,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -1092,7 +1092,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -1104,7 +1104,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -1116,7 +1116,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -1128,7 +1128,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -1140,7 +1140,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         },
         {
@@ -1152,7 +1152,7 @@
             "filtered_rssi": -70,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 3.949693
+            "distance_m": 3.300035
           }
         }
       ]
@@ -1169,8 +1169,8 @@
             "prefiltered_rssi": -58,
             "filtered_rssi": -58,
             "band": "IMMEDIATE",
-            "display_text": "Very close · About 1.5 m",
-            "distance_m": 1.258925
+            "display_text": "Very close · About 1 m",
+            "distance_m": 1.185971
           }
         },
         {
@@ -1196,7 +1196,7 @@
             "filtered_rssi": -72,
             "band": "NEAR",
             "display_text": "Nearby",
-            "distance_m": 4.684221
+            "distance_m": 3.913746
           }
         }
       ]
