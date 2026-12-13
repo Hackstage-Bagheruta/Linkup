@@ -840,6 +840,7 @@ final class AppState: ObservableObject {
         configureCallbacks()
         refreshAnnouncementNotificationStatus()
         startTransportIfFirstRunDone()
+        eventLogger.logUWBCaps(detail: NearbyInteractionPeerRanging.capabilitySnapshot().mapValues { .bool($0) })
     }
 
     /// LOW-9: once onboarding is finished, BLE starts at launch without waiting for the UI, so a background
