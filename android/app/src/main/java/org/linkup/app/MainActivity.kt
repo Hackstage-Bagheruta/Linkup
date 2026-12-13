@@ -4212,13 +4212,15 @@ class MainActivity : Activity(), LinkUpUiListener {
         // A full-page destination wins over the tab: it was restored above and owns the screen.
         if (announcementsNav.isOpen() || conversationNav.isConversationOpen()) return
         if (usernameOnboardingShowing) return
-        val state = MainTabStateCodec.fromMap(
-            mapOf(
-                MainTabState.KEY_ACTIVE_TAB to savedInstanceState.getString(MainTabState.KEY_ACTIVE_TAB),
-                MainTabState.KEY_STAGES_MAP_MODE to savedInstanceState.getString(MainTabState.KEY_STAGES_MAP_MODE),
-                MainTabState.KEY_STAGES_SCROLL_Y to savedInstanceState.getString(MainTabState.KEY_STAGES_SCROLL_Y),
-            ),
+        val saved = mapOf(
+            MainTabState.KEY_ACTIVE_TAB to savedInstanceState.getString(MainTabState.KEY_ACTIVE_TAB),
+            MainTabState.KEY_STAGES_MAP_MODE to savedInstanceState.getString(MainTabState.KEY_STAGES_MAP_MODE),
+            MainTabState.KEY_STAGES_SCROLL_Y to savedInstanceState.getString(MainTabState.KEY_STAGES_SCROLL_Y),
         )
+        // Upgrade path (review 8314): a bundle saved by a build without the FIELD-MAP keys has no tab
+        // of its own, so the tab restored from ConversationNavController above is authoritative. Passing
+        // it as the fallback keeps a pre-update Stages/Conversations tab instead of resetting to Radar.
+        val state = MainTabStateCodec.fromMap(saved, fallbackTab = activeTab)
         val scrollY = if (state.activeTab == MainTabState.TAB_CONVERSATIONS) {
             conversationNav.snapshot().listScrollY
         } else {

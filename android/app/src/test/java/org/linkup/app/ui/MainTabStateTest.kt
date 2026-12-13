@@ -10,6 +10,11 @@ import org.junit.Test
  * tab's List | Map sub-mode and its scroll offset. Before this, the tab survived only through the
  * Conversations controller's incidental `KEY_ACTIVE_TAB`, and the sub-mode/scroll were not saved at all
  * (rotate on Stages→Map and you landed on the Stages list with the map view destroyed).
+ *
+ * The last four tests are the upgrade path from review `8314`: a bundle written by a build that predates
+ * these keys has no `linkup.main.active_tab`, and the tab that `ConversationNavController` already
+ * restored has to win. Defaulting to Radar sent a user who was on Stages (or on a conversation) back to
+ * the Radar tab on the first launch after the update.
  */
 class MainTabStateTest {
 
@@ -86,6 +91,75 @@ class MainTabStateTest {
             )
             assertFalse("map mode on tab $tab", restored.stagesMapMode)
         }
+    }
+
+    @Test
+    fun legacyBundleWithoutTheNewKeysKeepsTheRestoredTab() {
+        val legacy = emptyMap<String, String?>()
+        assertFalse("an empty bundle is a pre-FIELD-MAP bundle", MainTabStateCodec.hasSavedTab(legacy))
+        for (tab in listOf(MainTabState.TAB_RADAR, MainTabState.TAB_CONVERSATIONS, MainTabState.TAB_STAGES)) {
+            val restored = MainTabStateCodec.fromMap(legacy, fallbackTab = tab)
+            assertEquals("legacy bundle, tab restored elsewhere was $tab", tab, restored.activeTab)
+            assertFalse("the map sub-mode did not exist in that build", restored.stagesMapMode)
+            assertEquals(0, restored.scrollToRestore())
+        }
+    }
+
+    @Test
+    fun aSavedTabAlwaysBeatsTheFallback() {
+        val saved = MainTabStateCodec.toMap(MainTabState(activeTab = MainTabState.TAB_RADAR))
+        assertTrue(MainTabStateCodec.hasSavedTab(saved))
+        assertEquals(
+            "the bundle's own tab must win over the tab restored elsewhere",
+            MainTabState.TAB_RADAR,
+            MainTabStateCodec.fromMap(saved, fallbackTab = MainTabState.TAB_STAGES).activeTab,
+        )
+    }
+
+    @Test
+    fun unreadableTabValueIsTreatedAsALegacyBundleNotAsRadar() {
+        val corrupt = mapOf(MainTabState.KEY_ACTIVE_TAB to "not-a-tab")
+        assertFalse(MainTabStateCodec.hasSavedTab(corrupt))
+        assertEquals(
+            MainTabState.TAB_STAGES,
+            MainTabStateCodec.fromMap(corrupt, fallbackTab = MainTabState.TAB_STAGES).activeTab,
+        )
+        // An out-of-range NUMBER is still a saved tab: it clamps exactly as before, never falls back.
+        val outOfRange = mapOf(MainTabState.KEY_ACTIVE_TAB to "7")
+        assertTrue(MainTabStateCodec.hasSavedTab(outOfRange))
+        assertEquals(
+            MainTabState.TAB_STAGES,
+            MainTabStateCodec.fromMap(outOfRange, fallbackTab = MainTabState.TAB_RADAR).activeTab,
+        )
+    }
+
+    @Test
+    fun bundleFromThisBuildRestoresTheSubModeAndScroll() {
+        // Recreation after the update installed: the map sub-mode and the Stages scroll are present and
+        // must win, with the fallback only ever a tie-breaker for a missing key.
+        val saved = MainTabStateCodec.toMap(
+            MainTabState(
+                activeTab = MainTabState.TAB_STAGES,
+                stagesMapMode = true,
+                stagesScrollY = 88,
+            ),
+        )
+        val restored = MainTabStateCodec.fromMap(saved, fallbackTab = MainTabState.TAB_RADAR)
+        assertEquals(MainTabState.TAB_STAGES, restored.activeTab)
+        assertTrue(restored.stagesMapMode)
+        assertEquals(88, restored.stagesScrollY)
+        assertEquals(88, restored.scrollToRestore())
+    }
+
+    @Test
+    fun defaultFallbackIsStillRadar() {
+        // The no-argument call is what a caller without a second source of truth gets, and it is
+        // unchanged: first launch and a bundle with no tab stay on Radar.
+        assertEquals(MainTabState.TAB_RADAR, MainTabStateCodec.fromMap(emptyMap()).activeTab)
+        assertEquals(
+            MainTabState.TAB_RADAR,
+            MainTabStateCodec.fromMap(mapOf(MainTabState.KEY_ACTIVE_TAB to "not-a-tab")).activeTab,
+        )
     }
 
     @Test

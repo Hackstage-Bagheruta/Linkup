@@ -46,18 +46,41 @@ internal object MainTabStateCodec {
     )
 
     /**
+     * The tab this bundle saved, clamped to a real tab, or `null` when the bundle predates FIELD-MAP
+     * (no key at all) or carries a value that is not a number.
+     */
+    fun savedTab(values: Map<String, String?>): Int? = values[MainTabState.KEY_ACTIVE_TAB]
+        ?.trim()
+        ?.toIntOrNull()
+        ?.coerceIn(MainTabState.TAB_RADAR, MainTabState.TAB_STAGES)
+
+    /**
+     * `true` when the bundle was written by a build that knows the FIELD-MAP keys.
+     *
+     * A `false` here is the upgrade path: the instance state came from a build before this change, so
+     * the only tab information in it is `ConversationNavController.KEY_ACTIVE_TAB`. Restore must keep
+     * that tab (review `8314`) instead of overriding it with [MainTabState.DEFAULT].
+     */
+    fun hasSavedTab(values: Map<String, String?>): Boolean =
+        values[MainTabState.KEY_ACTIVE_TAB]?.trim()?.toIntOrNull() != null
+
+    /**
      * Rebuilds the state from saved values, tolerating a missing bundle, an out-of-range tab from an
      * older build, and a "map mode" flag left behind by a version where the tab was not clamped.
+     *
+     * [fallbackTab] is the tab the caller has ALREADY restored from another source — on an upgrade
+     * from a pre-FIELD-MAP build that is `ConversationNavController`'s tab, and it must win over
+     * [MainTabState.DEFAULT]: a saved `Stages` tab must not come back as `Radar` (review `8314`).
      *
      * Invariants: the tab is always one of the three real tabs, the map sub-mode can only be on while
      * the Stages tab is selected, and a scroll offset is never negative.
      */
-    fun fromMap(values: Map<String, String?>): MainTabState {
-        val tab = values[MainTabState.KEY_ACTIVE_TAB]
-            ?.trim()
-            ?.toIntOrNull()
-            ?.coerceIn(MainTabState.TAB_RADAR, MainTabState.TAB_STAGES)
-            ?: MainTabState.DEFAULT.activeTab
+    fun fromMap(
+        values: Map<String, String?>,
+        fallbackTab: Int = MainTabState.DEFAULT.activeTab,
+    ): MainTabState {
+        val tab = savedTab(values)
+            ?: fallbackTab.coerceIn(MainTabState.TAB_RADAR, MainTabState.TAB_STAGES)
         val mapMode = values[MainTabState.KEY_STAGES_MAP_MODE]?.trim()?.equals("true", ignoreCase = true) == true
         val scrollY = values[MainTabState.KEY_STAGES_SCROLL_Y]
             ?.trim()
