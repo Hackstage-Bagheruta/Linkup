@@ -97,6 +97,10 @@ import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStatus
 import org.linkup.app.protocol.UsernameValidationResult
 import org.linkup.app.protocol.UsernameValidator
+import org.linkup.app.radar.RadarSurface
+import org.linkup.app.radar.RadarSurfacePolicy
+import org.linkup.app.radar.RangingCapability
+import org.linkup.app.radar.androidRangingCapability
 import org.linkup.app.signal.CompassAccuracy
 import org.linkup.app.signal.RadarHeading
 import org.linkup.app.ui.AnnouncementsNavController
@@ -240,6 +244,15 @@ class MainActivity : Activity(), LinkUpUiListener {
     /** FIND-COMPASS state for the selected friend; reset on every Find start/exit. */
     private var radar6CompassState = FindCompass.newState()
 
+    /**
+     * RADAR-CAPABILITY-GATE (`7043b388`): what this phone can actually range with, probed once per
+     * process (`radar/RangingCapability.kt`, vocabulary from `docs/spec/UWB-CAPABILITY.md` +
+     * `core/uwb`). It only gates RENDERING: no code path is removed, and a phone that gains a source
+     * gets the radar and Find back without any other change.
+     */
+    private var rangingCapability: RangingCapability = RangingCapability.NONE
+    private val radarSurface: RadarSurface get() = RadarSurfacePolicy.evaluate(rangingCapability)
+
     // Tab 1: Conversations
     private lateinit var notificationsOffBanner: LinearLayout
     private lateinit var messagesBluetoothOffBanner: LinearLayout
@@ -350,6 +363,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         actionBar?.hide()
         window.statusBarColor = canvasColor
         window.navigationBarColor = canvasColor
+
+        // RADAR-CAPABILITY-GATE (7043b388): probe before the radar tab is built, so the first paint
+        // already knows whether this phone may offer the radar/Find surface at all.
+        rangingCapability = androidRangingCapability(this)
 
         val root = buildRootUi()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1245,6 +1262,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         compassChipView.visibility = if (idx == 0) View.VISIBLE else View.GONE
         radarToolPill.visibility = if (idx == 0) View.VISIBLE else View.GONE
+        // RADAR-CAPABILITY-GATE (7043b388): the radar chrome follows the probe answer, not just the tab.
+        if (idx == 0) applyRangingGateToRadarChrome()
         syncLocationUiState()
         messagesToolPill.visibility = if (idx == 1) View.VISIBLE else View.GONE
         stagesToolPill.visibility = if (idx == 2) View.VISIBLE else View.GONE
@@ -1783,6 +1802,12 @@ class MainActivity : Activity(), LinkUpUiListener {
     /** One row per friend: name, the r6 label verbatim (F3) and a Find button. */
     private fun renderRadar6FriendList(points: List<Radar6Point>, listEntries: List<Radar6ListEntry>) {
         radarPeersContainer.removeAllViews()
+        // RADAR-CAPABILITY-GATE (7043b388): no ranging source ⇒ the radar surface is not offered, and
+        // the plain-language reason takes its place (the friend rows below it are the BLE fallback and
+        // stay reachable, per UWB-CAPABILITY.md §1/§4: "the current BLE radar stays the universal fallback").
+        if (!radarSurface.showRadarSurface) {
+            radarPeersContainer.addView(radarRangingUnavailableCard())
+        }
         val total = points.size + listEntries.size
         if (total == 0) {
             val emptyCard = LinearLayout(this).apply {
@@ -1854,23 +1879,73 @@ class MainActivity : Activity(), LinkUpUiListener {
             setPadding(0, dp(3), 0, 0)
         })
         row.addView(leftCol)
-        val findButton = TextView(this).apply {
-            text = "Find"
-            setTextColor(LinkUpTheme.onAccent)
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            background = LinkUpTheme.accentPill(this@MainActivity)
-            setPadding(dp(14), dp(6), dp(14), dp(6))
-            isClickable = true
-            isFocusable = true
-            contentDescription = "Find ${name.ifBlank { "friend" }}"
-            setOnClickListener { startRadar6Find(peerIdHex, name.ifBlank { "Friend" }) }
+        // RADAR-CAPABILITY-GATE (7043b388): the Find entry is HIDDEN, not disabled, when this phone has
+        // no ranging source — an arrow there would be a claim the radio cannot keep. The row itself
+        // stays tappable so distance/last-seen still work (no code removed: `radar6FriendRow` keeps the
+        // whole Find path for phones that do report a source).
+        if (radarSurface.showRadarSurface) {
+            val findButton = TextView(this).apply {
+                text = "Find"
+                setTextColor(LinkUpTheme.onAccent)
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                background = LinkUpTheme.accentPill(this@MainActivity)
+                setPadding(dp(14), dp(6), dp(14), dp(6))
+                isClickable = true
+                isFocusable = true
+                contentDescription = "Find ${name.ifBlank { "friend" }}"
+                setOnClickListener { startRadar6Find(peerIdHex, name.ifBlank { "Friend" }) }
+            }
+            row.addView(findButton)
         }
-        row.addView(findButton)
         row.isClickable = true
         row.isFocusable = true
-        row.setOnClickListener { startRadar6Find(peerIdHex, name.ifBlank { "Friend" }) }
+        row.setOnClickListener {
+            if (radarSurface.showRadarSurface) {
+                startRadar6Find(peerIdHex, name.ifBlank { "Friend" })
+            } else {
+                showRadar6Card(peerIdHex)
+            }
+        }
         return row
+    }
+
+    /**
+     * RADAR-CAPABILITY-GATE (`7043b388`): what the radar tab shows instead of the Find entry when this
+     * phone has no UWB, Wi-Fi NAN-RTT or BLE channel-sounding ranging. The sentence comes from
+     * [ReleaseWording.radarRangingDetail] — the same text as the Settings row, one source of truth —
+     * and the card opens Settings so the user can read it again later.
+     */
+    private fun radarRangingUnavailableCard(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(surface, 14, withAlpha(secondary, 0.30f))
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(8) }
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { openSettingsSheet() }
+        addView(TextView(this@MainActivity).apply {
+            text = ReleaseWording.RADAR_RANGING_ROW
+            setTextColor(textColor)
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+        })
+        addView(TextView(this@MainActivity).apply {
+            text = ReleaseWording.radarRangingDetail(rangingCapability)
+            setTextColor(secondary)
+            textSize = 12f
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setPadding(0, dp(4), 0, 0)
+        })
+        addView(TextView(this@MainActivity).apply {
+            text = ReleaseWording.RADAR_RANGING_NONE_HINT
+            setTextColor(withAlpha(secondary, 0.75f))
+            textSize = 11.5f
+            setPadding(0, dp(4), 0, 0)
+        })
     }
 
     /** Compact "Nearby, no direction" list under the r6 radar; rows open the same friend card. */
@@ -1944,12 +2019,24 @@ class MainActivity : Activity(), LinkUpUiListener {
         AlertDialog.Builder(this, dialogTheme())
             .setTitle(name)
             .setMessage(message)
-            .setPositiveButton("Find") { _, _ -> startRadar6Find(peerIdHex, name) }
+            .setPositiveButton(
+                // RADAR-CAPABILITY-GATE (7043b388): no ranging source ⇒ no Find entry on the card either.
+                if (radarSurface.showRadarSurface) "Find" else "Settings",
+            ) { _, _ ->
+                if (radarSurface.showRadarSurface) {
+                    startRadar6Find(peerIdHex, name)
+                } else {
+                    openSettingsSheet()
+                }
+            }
             .setNegativeButton("Close", null)
             .show()
     }
 
     private fun startRadar6Find(peerIdHex: String, name: String) {
+        // RADAR-CAPABILITY-GATE (7043b388): the Find arrow needs a source that measures a direction.
+        // The whole path below is untouched and stays reachable the moment the probe reports one.
+        if (!radarSurface.showRadarSurface) return
         val bridge = bleService as? Radar6FindBridge ?: return
         val peerId = runCatching { Bytes8.fromHex(peerIdHex) }.getOrNull() ?: return
         bridge.startRadar6Find(peerId)
@@ -2013,18 +2100,29 @@ class MainActivity : Activity(), LinkUpUiListener {
         radar6TurnRssiDbm = snapshot?.rssiDbm?.roundToInt()
         // FIND-COMPASS: one arrow, and only when the bearing and the current heading are both
         // usable. `point` is the r6 point; a snapshot without a point is a list row.
-        val compassPlot: CompassPlot? = point?.let {
-            CompassPlot.Point(
-                bearingDeg = it.bearingDeg,
-                bearingKnown = it.bearingKnown,
-                haloM = it.haloM,
-                label = it.label,
-            )
-        } ?: snapshot?.let {
+        val compassPlot: CompassPlot? = if (!radarSurface.showDirectionArrow) {
+            // RADAR-CAPABILITY-GATE (7043b388): the arrow belongs to a source that actually measures an
+            // angle (UWB). A phone with only distance sources renders the honest ListRow instead —
+            // "look around, follow the warmth" — never a bearing it cannot measure
+            // (UWB-CAPABILITY.md §3: "a device that can range but not find direction shows distance only").
             CompassPlot.ListRow(
-                distanceM = it.distanceM,
-                label = it.label ?: "Nearby, no direction",
+                distanceM = point?.haloM ?: snapshot?.distanceM,
+                label = point?.label ?: snapshot?.label ?: "Nearby, no direction",
             )
+        } else {
+            point?.let {
+                CompassPlot.Point(
+                    bearingDeg = it.bearingDeg,
+                    bearingKnown = it.bearingKnown,
+                    haloM = it.haloM,
+                    label = it.label,
+                )
+            } ?: snapshot?.let {
+                CompassPlot.ListRow(
+                    distanceM = it.distanceM,
+                    label = it.label ?: "Nearby, no direction",
+                )
+            }
         }
         // F2 ruling (Radar6HeadingAccuracyTest): Android's SensorManager accuracy is a 0..3
         // LEVEL, not degrees, so it must not be fed to the degree gate. Unknown counts as usable;
@@ -3092,6 +3190,19 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         radarPeersContainer = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
         addView(radarPeersContainer)
+        applyRangingGateToRadarChrome()
+    }
+
+    /**
+     * RADAR-CAPABILITY-GATE (`7043b388`): the radar direction chrome that only means something when a
+     * ranging source exists — the heading-up toggle (it drives a canvas that is already GONE under
+     * RADAR-6) and the degrees label next to "Friends nearby". The views stay in the tree; a phone
+     * that reports UWB or Wi-Fi NAN-RTT gets them back untouched.
+     */
+    private fun applyRangingGateToRadarChrome() {
+        val visibility = if (radarSurface.showRadarSurface) View.VISIBLE else View.GONE
+        if (this::radarHeadingToggle.isInitialized) radarHeadingToggle.visibility = visibility
+        if (this::nearbyHeadingLabel.isInitialized) nearbyHeadingLabel.visibility = visibility
     }
 
     private fun buildMessagesTab(): LinearLayout = LinearLayout(this).apply {
@@ -4395,6 +4506,38 @@ class MainActivity : Activity(), LinkUpUiListener {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
+        // RADAR-CAPABILITY-GATE (7043b388): "Radar & Find" states what THIS phone can actually do, so a
+        // missing radar/Find entry is explained here instead of silently degrading. The sentence is the
+        // same one the radar tab shows (ReleaseWording.radarRangingDetail, one source of truth); no
+        // model, serial, MAC or other device identifier is rendered or logged.
+        panel.addView(sectionLabel(ReleaseWording.RADAR_RANGING_SECTION))
+        val rangingCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surface, 14)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        rangingCard.addView(TextView(this).apply {
+            text = ReleaseWording.RADAR_RANGING_ROW
+            setTextColor(textColor)
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+        })
+        rangingCard.addView(TextView(this).apply {
+            text = ReleaseWording.radarRangingDetail(rangingCapability)
+            setTextColor(secondary)
+            textSize = 12f
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setPadding(0, dp(4), 0, 0)
+        })
+        if (!radarSurface.showRadarSurface) {
+            rangingCard.addView(TextView(this).apply {
+                text = ReleaseWording.RADAR_RANGING_NONE_HINT
+                setTextColor(withAlpha(secondary, 0.75f))
+                textSize = 11.5f
+                setPadding(0, dp(4), 0, 0)
+            })
+        }
+        panel.addView(rangingCard)
         // UPLINK-ANDROID (was AUDIT-7): the switch is shown only when this build carries a usable
         // HTTPS cloud origin (BuildConfig.UPLINK_BASE_URL -> UplinkConfig), and toggling it now really
         // turns HEAT `POST /crowd` + `GET /heatmap` on or off. No origin => no switch, because there

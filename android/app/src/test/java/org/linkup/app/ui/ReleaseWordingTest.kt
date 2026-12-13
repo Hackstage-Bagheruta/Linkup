@@ -95,6 +95,14 @@ class ReleaseWordingTest {
             ReleaseWording.peopleAround(0),
             ReleaseWording.peopleAround(605),
             ReleaseWording.crowdLabel(2),
+            // RADAR-CAPABILITY-GATE (7043b388): the Settings "Radar & Find" row must obey the same
+            // terminology rules as every other release string (no engineering terms, no IDs).
+            ReleaseWording.RADAR_RANGING_SECTION,
+            ReleaseWording.RADAR_RANGING_ROW,
+            ReleaseWording.RADAR_RANGING_NONE,
+            ReleaseWording.RADAR_RANGING_DISTANCE_ONLY,
+            ReleaseWording.RADAR_RANGING_DIRECTION,
+            ReleaseWording.RADAR_RANGING_NONE_HINT,
             ReleaseWording.proximitySummary(ProximityBucket.IMMEDIATE, 1.2),
             ReleaseWording.proximitySummary(ProximityBucket.NEAR, 5.0),
             ReleaseWording.proximitySummary(ProximityBucket.FAR, 20.0),

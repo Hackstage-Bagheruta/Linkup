@@ -55,6 +55,21 @@ enum ReleaseWording {
 
     static let directionUnknownHint = "Direction unknown — move apart or go outdoors"
 
+    /// RADAR-CAPABILITY-GATE (`7043b388`): the Settings row under "Radar & Find". Parity with Android
+    /// `ReleaseWording.kt` (`RADAR_RANGING_*`), pinned by `RadarRangingCopyParityTest`. Plain language
+    /// only: no model names, ids, or device-identifying text.
+    enum RadarRangingCopy {
+        static let section = "Radar & Find"
+        static let row = "Friend direction"
+        static let none =
+            "This phone has no UWB or Wi-Fi ranging: friend direction is unavailable. Distances are estimates."
+        static let distanceOnly =
+            "This phone can measure distance to a friend over Wi-Fi, but not direction: the radar shows who is nearby and never draws an arrow. Distances are estimates."
+        static let direction =
+            "This phone supports UWB ranging: the radar can show distance and direction for a friend whose phone supports it too. Distances are estimates."
+        static let noneHint = "The list below still shows which friends are nearby."
+    }
+
     // MARK: Status
 
     static let worksOffline = "Works offline · Bluetooth on"

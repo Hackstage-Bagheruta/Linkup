@@ -1,6 +1,7 @@
 package org.linkup.app.ui
 
 import org.linkup.app.ble.OnboardingFeature
+import org.linkup.app.radar.RangingCapability
 import org.linkup.app.signal.ProximityBucket
 import java.text.NumberFormat
 import java.util.Locale
@@ -120,6 +121,31 @@ object ReleaseWording {
 
     fun directionLabel(reliable: Boolean): String =
         if (reliable) CONNECTED_DIRECTLY else DIRECTION_UNKNOWN_SHORT
+
+    // RADAR-CAPABILITY-GATE (`7043b388`): the Settings row under "Radar & Find" that says what THIS
+    // phone can actually do, so a missing radar is explained instead of silently degrading. Plain
+    // language only: no model names, no ids, no units beyond "distances are estimates" — the same
+    // sentences ship on every phone of a capability class. Parity with iOS
+    // `ios/LinkUp/Models/ReleaseWording.swift` (`RadarRangingCopy`, same four strings).
+    const val RADAR_RANGING_SECTION = "Radar & Find"
+    const val RADAR_RANGING_ROW = "Friend direction"
+    const val RADAR_RANGING_NONE =
+        "This phone has no UWB or Wi-Fi ranging: friend direction is unavailable. Distances are estimates."
+    const val RADAR_RANGING_DISTANCE_ONLY =
+        "This phone can measure distance to a friend over Wi-Fi, but not direction: the radar shows who " +
+            "is nearby and never draws an arrow. Distances are estimates."
+    const val RADAR_RANGING_DIRECTION =
+        "This phone supports UWB ranging: the radar can show distance and direction for a friend whose " +
+            "phone supports it too. Distances are estimates."
+    /** Shown where the Find entry would be when the radar cannot run at all. */
+    const val RADAR_RANGING_NONE_HINT = "The list below still shows which friends are nearby."
+
+    /** One sentence per capability class; the reason the radar/Find entry is missing is in the sentence. */
+    internal fun radarRangingDetail(capability: RangingCapability): String = when {
+        !capability.hasAnySource -> RADAR_RANGING_NONE
+        capability.directionAvailable -> RADAR_RANGING_DIRECTION
+        else -> RADAR_RANGING_DISTANCE_ONLY
+    }
 
     // Conversations & Messaging
     const val EMPTY_FRIENDS_TITLE = "No friends added yet"

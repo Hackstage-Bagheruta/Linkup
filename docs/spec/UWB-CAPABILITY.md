@@ -105,6 +105,12 @@ from one mode to another: a mismatch falls back to BLE rather than guessing a cr
   consumes `radarDirectionSources .uwb` (RADAR-3), never overwriting `.gps` or the map.
 - Android: a future `RadarUwbCoordinator` (Jetpack UWB / Ranging) implements the same tuple and
   calls the same precedence; until then the reference is `core/uwb/uwb.mjs` only.
+- Android capability gate (`7043b388`): `radar/RangingCapability.kt` probes this phone once
+  (`Uwb` = `android.hardware.uwb` + API 31, `WifiNanRtt` = `wifi.aware` + a live RTT service + API 29,
+  `BleChannelSounding` = API 36) and emits the §2 tuple unchanged; `RadarSurfacePolicy` hides the
+  radar/Find surface when the set is empty and the arrow when no source measures an angle, and the
+  `Radar & Find` Settings row says which of the three cases this phone is in. No code was removed:
+  the gate is rendering only.
 - Existing BLE radar, RSSI rings, GPS sharing and NET-LOC are unchanged. No app imports this module
   in Phase 0.
 
