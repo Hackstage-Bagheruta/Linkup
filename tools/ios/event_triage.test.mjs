@@ -336,3 +336,75 @@ test('pull_and_triage says what to do when xcrun itself is missing', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// FIND-DIRECTION-TELEMETRY (task b38f79f6): `find_bearing` — one record per OBTAINED Find arrow, the two candidate
+// bearings the own-velocity solver chose between, and — with `--truth` — the error distribution that names the
+// failure mode. The fixture reproduces the report this task exists to explain: a walk whose four arrows all drew the
+// MIRROR of the friend (truth 210 deg, drawn 32/35/30/33, rival 167/170/165/168, margins 9-15 %), and a second walk
+// after a real turn whose arrows are centred and had no rival basin at all.
+// ---------------------------------------------------------------------------------------------------------------
+
+const MIRROR_WALK = fx('find-bearing-mirror-walk.jsonl');
+
+test('the find_bearing fixture exists and holds seven arrows across two walks', () => {
+  assert.ok(fs.existsSync(MIRROR_WALK), `${MIRROR_WALK} is missing`);
+  const records = fs.readFileSync(MIRROR_WALK, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(records.length, 7);
+  assert.ok(records.every((r) => r.ev === 'find_bearing'));
+  assert.ok(records.every((r) => r.peer === null), 'a find_bearing record never names the peer');
+  assert.deepEqual([...new Set(records.map((r) => r.detail.walk))].sort(), [1, 2]);
+});
+
+test('a file with no find_bearing records says so instead of an empty section', () => {
+  const { stdout } = runTriage([INITIATOR]);
+  assert.match(stdout, /FIND BEARINGS — ania-1015-initiator\.jsonl/);
+  assert.match(stdout, /find_bearing 0: no Find arrow was obtained in this run\./);
+});
+
+test('the per-walk table prints the candidate pair, the separation and the margin', () => {
+  const { stdout } = runTriage([MIRROR_WALK]);
+  assert.match(stdout, /find_bearing 7 record\(s\) across 2 walk\(s\)/);
+  assert.match(stdout, /source\s+velocity 7/);
+  assert.match(stdout, /candidates\s+4\/7 carried a rival basin · 0 marked mirror_ambiguous/);
+  assert.match(stdout, /pair: a 32\/35\/30\/33 \| b 167\/170\/165\/168 \| sep 135\/135\/135\/135 \| margin_pct 12\/9\/15\/11/);
+  // The second walk had no rival basin, so the record's -1 sentinel prints as a dash rather than a made-up zero.
+  assert.match(stdout, /pair: a - \| b - \| sep - \| margin_pct -/);
+  assert.match(stdout, /fresh 4\/4/);
+});
+
+test('without --truth the report describes the pairs and says what is missing', () => {
+  const { stdout } = runTriage([MIRROR_WALK]);
+  assert.match(stdout, /no --truth given: the table above describes every arrow and BOTH candidates/);
+  assert.doesNotMatch(stdout, /vs truth/);
+  assert.doesNotMatch(stdout, /mirror\s+\d\/\d/);
+});
+
+test('--truth turns the table into an error distribution and names a mirror failure', () => {
+  const { stdout } = runTriage(['--truth', '1:210', '--truth', '2:130', MIRROR_WALK]);
+  assert.match(stdout, /vs truth\s+-178\/-175\/180\/-177 deg signed/);
+  assert.match(stdout, /wedge\s+0\/4 inside ±25°/);
+  // The sentence the whole section exists to produce: the pick was the wrong basin.
+  assert.match(stdout, /mirror\s+4\/4 drawn arrows were FURTHER from the truth than the candidate they beat/);
+  assert.match(
+    stdout,
+    /note: walk 1: 4\/4 arrows drew the wrong side of the walk.*MIRROR BASIN \(median margin 12%\), not noise and not a constant offset/s,
+  );
+  // The honest walk after a real turn is not dragged into the verdict of the bad one.
+  assert.match(stdout, /vs truth\s+-2\/2\/1 deg signed/);
+  assert.match(stdout, /wedge\s+3\/3 inside ±25°/);
+  assert.match(stdout, /note: walk 2: errors are centred \(mean 0\.3°, median 1\.0°\)/);
+});
+
+test('--truth with plain degrees applies to every walk, so a one-walk file needs no ordinal', () => {
+  const { stdout } = runTriage(['--truth', '210', MIRROR_WALK]);
+  assert.match(stdout, /truth\s+210 deg/);
+  // Walk 2 (truth is really 130) is then judged against 210 too — the report says so by the numbers it prints.
+  assert.match(stdout, /vs truth\s+-82\/-78\/-79 deg signed/);
+});
+
+test('--truth rejects a non-number and an unknown flag stays an error', () => {
+  assert.equal(runTriage(['--truth', 'west', MIRROR_WALK]).status, 1);
+  assert.equal(runTriage(['--truth', MIRROR_WALK]).status, 1);
+  assert.equal(runTriage(['--true-bearing', '210', MIRROR_WALK]).status, 1);
+});

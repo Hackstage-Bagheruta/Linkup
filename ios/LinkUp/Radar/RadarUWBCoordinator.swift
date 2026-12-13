@@ -182,6 +182,17 @@ final class RadarUWBCoordinator {
     /// DEBUG instrumentation: an arrow was obtained / dropped, so the next field run is numbers, not impressions.
     var onArrowObtained: ((BearingLatch.Held) -> Void)?
     var onArrowInvalidated: ((BearingLatch.Invalidation) -> Void)?
+    #if DEBUG
+    /// FIND-DIRECTION-TELEMETRY (task b38e79f6): the OBTAINED-arrow record, filled as far as this call site can fill
+    /// it — bearing, sigma, the two candidate bearings and their margin, the signed range rate, the window's shape,
+    /// the peer distance, the source and the live heading. `AppState` completes it with what only it knows (both
+    /// heading references and the declination, the guidance turn, the session ordinal) and writes `find_bearing`.
+    ///
+    /// A separate callback rather than more arguments on `onArrowObtained`, so the four UWB-GUIDED-TURN events keep
+    /// their pinned shapes and a caller that only wants `arrow_obtained` does not have to know this exists.
+    var onArrowBearing: ((FindBearingEvent.Inputs) -> Void)?
+    #endif
+
 
     /// The clock the latch measures its TTL on: monotonic uptime in milliseconds, never wall time, so a system clock
     /// change can neither resurrect nor expire a held arrow. AppState's timer tick passes the same clock.
@@ -579,8 +590,47 @@ final class RadarUWBCoordinator {
         )
         if let invalidation { onArrowInvalidated?(invalidation) }
         if let obtained = latch?.held, obtained != before { onArrowObtained?(obtained) }
+        #if DEBUG
+        // FIND-DIRECTION-TELEMETRY: ONE record per OBTAINED arrow — i.e. exactly when the latch's held bearing changed,
+        // which is the same condition `arrow_obtained` fires on — but carrying the candidate pair the solver passed
+        // over. `rangeRateOutcome` is the last window's own numbers, so this describes the solve the arrow came from
+        // rather than a fresh guess about it.
+        if let obtained = latch?.held, obtained != before, let emit = onArrowBearing {
+            let outcome = rangeRate?.outcome
+            let age = max(0, Self.latchNowMsSeconds() - (outcome?.takenAt ?? Self.latchNowMsSeconds()))
+            emit(FindBearingEvent.Inputs(
+                bearingDeg: obtained.bearingDeg,
+                headingDeg: headingDegrees.isFinite ? headingDegrees : nil,
+                sigmaDeg: obtained.sigmaDeg,
+                candidates: outcome?.candidates,
+                rangeRateMps: outcome?.rangeRateMps,
+                travelM: travel,
+                windowTurnDeg: outcome?.windowTurnDeg,
+                windowTravelM: outcome?.windowTravelM,
+                arrowAgeSeconds: age,
+                fresh: age < RangeRateBearingTracker.freshness,
+                distanceM: Double(distance),
+                source: Self.sourceName(outcome),
+                pairs: outcome?.nPairs ?? 0,
+                pitch: attitude.debugValue
+            ))
+        }
+        #endif
         return latchedOr(native)
     }
+
+    #if DEBUG
+    /// The wall the arrow leans on, in seconds on the same monotonic clock the latch uses.
+    static func latchNowMsSeconds() -> Double { Double(latchNowMs()) / 1000 }
+
+    /// `native` | `velocity` | `none`. This is the answer to "did the OS measure this, or did our own-velocity solver
+    /// recover it?" — the first question a wrong-direction report has to settle, because on an iPhone 15 Pro the
+    /// answer for every arrow so far is `velocity` and a native-shaped answer would mean the hardware changed.
+    static func sourceName(_ outcome: RangeRateBearingTracker.Outcome?) -> String {
+        guard let outcome, outcome.isUsable else { return RangeRateBearing.Source.none.rawValue }
+        return RangeRateBearing.Source.velocity.rawValue
+    }
+    #endif
 
     /// The latched bearing as a direction source, or `native` (a distance-only UWB ring) when nothing is held.
     private func latchedOr(_ native: RadarDirectionSource) -> RadarDirectionSource {

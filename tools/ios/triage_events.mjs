@@ -48,17 +48,33 @@ const ATTEMPT_LOOKBACK_MS = 90_000;
 function usage(problem) {
   if (problem) process.stderr.write(`triage_events: ${problem}\n\n`);
   process.stderr.write(
-    'usage: node tools/ios/triage_events.mjs [--build <sha>] [--now <epoch-ms>] [--quiet] <file.jsonl> [...]\n',
+    'usage: node tools/ios/triage_events.mjs [--build <sha>] [--now <epoch-ms>] [--quiet]\n' +
+    '                  [--truth <deg>|<walk>:<deg> ...] <file.jsonl> [...]\n' +
+    '\n' +
+    '  --truth   the true bearing to the friend, read off a compass during the walk. Plain degrees apply to every\n' +
+    '            walk in the file; `3:210` applies to walk 3 only. Repeat the flag once per walk. This is what turns\n' +
+    '            the find_bearing table into an error distribution, and it is the only flag that can say the arrow\n' +
+    '            was pointing at the MIRROR of the friend rather than at the friend.\n',
   );
   process.exit(1);
 }
 
 function parseArgs(argv) {
-  const out = { files: [], build: null, nowMs: null, quiet: false };
+  const out = { files: [], build: null, nowMs: null, quiet: false, truth: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--build') {
       out.build = argv[++i] ?? usage('--build needs a value');
+    } else if (arg === '--truth') {
+      // FIND-DIRECTION-TELEMETRY: the true bearing the tester wrote down, per walk. `--truth 210` applies to every
+      // walk (a single-bearing walk); `--truth 2:210` applies to walk 2 only; repeat the flag per walk.
+      const raw = argv[++i] ?? usage('--truth needs <deg> or <walk>:<deg>');
+      const at = raw.lastIndexOf(':');
+      const walk = at > 0 ? Number(raw.slice(0, at)) : null;
+      const deg = Number(at > 0 ? raw.slice(at + 1) : raw);
+      if (!Number.isFinite(deg)) usage(`--truth is not a number: ${raw}`);
+      if (at > 0 && (!Number.isInteger(walk) || walk < 1)) usage(`--truth walk is not a positive integer: ${raw}`);
+      out.truth.push({ walk, deg });
     } else if (arg === '--now') {
       const raw = argv[++i] ?? usage('--now needs an epoch-ms value');
       const value = Number(raw);
@@ -774,6 +790,206 @@ function uwbSection(input) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// FIND BEARINGS (FIND-DIRECTION-TELEMETRY, task b38e79f6): one row per OBTAINED arrow, the pair it beat, and,
+// with --truth, the error distribution that names the failure mode.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Shortest signed difference b-a in (-180, 180]. Mirrors `FindBearingEvent.shortestSignedDeg`. */
+function signedDeg(b, a) {
+  let v = (b - a) % 360;
+  if (v > 180) v -= 360;
+  if (v <= -180) v += 360;
+  return v;
+}
+
+/** Whole degrees, `null` for a missing/non-finite value; LOG-v1's sentinel for "absent" is -1, never 0. */
+function degOf(detail, key) {
+  const v = detail[key];
+  if (!isNum(v)) return null;
+  if (v === -1) return null;
+  return v;
+}
+
+function truthFor(walk, truth) {
+  if (!truth || truth.length === 0) return null;
+  const specific = truth.find((t) => t.walk === walk);
+  if (specific) return specific.deg;
+  if (truth.some((t) => t.walk === null)) {
+    return truth.find((t) => t.walk === null).deg;
+  }
+  return null;
+}
+
+function findBearingSection(input, options) {
+  const lines = [];
+  const records = input.records.filter((record) => record.ev === 'find_bearing');
+  if (records.length === 0) {
+    return {
+      lines: [
+        'find_bearing 0: no Find arrow was obtained in this run.',
+        '  Either Find never ranged (read FIND/UWB above), the latch never filled (no window reached 6 usable',
+        '  delta-v pairs), or this log predates the DEBUG instrumentation. Nothing here can be concluded.',
+      ],
+      count: 0,
+      walks: 0,
+      notes: [],
+    };
+  }
+
+  const rows = records.map((record) => ({ tsMs: record.ts_ms, d: detailOf(record) }));
+  const byWalk = new Map();
+  for (const row of rows) {
+    const walk = isNum(row.d.walk) ? row.d.walk : 1;
+    if (!byWalk.has(walk)) byWalk.set(walk, []);
+    byWalk.get(walk).push(row);
+  }
+  const walks = [...byWalk.keys()].sort((a, b) => a - b);
+  // The verdict sentences, one per walk that had a marked truth. Filled by the per-walk loop below.
+  const notes = [];
+
+  lines.push(
+    `find_bearing ${records.length} record(s) across ${walks.length} walk(s) — one per OBTAINED arrow, so this is`,
+    '  the exact population a "the arrow pointed the wrong way" report is about (not per NI sample).',
+  );
+
+  const sources = {};
+  for (const row of rows) sources[row.d.source ?? '?'] = (sources[row.d.source ?? '?'] ?? 0) + 1;
+  lines.push(
+    `source      ${Object.entries(sources).map(([k, v]) => `${k} ${v}`).join(' · ')}`,
+    '  velocity = our own-velocity solver (iPhone 15 Pro: NINearbyObject.direction is nil, so this is expected);',
+    '  native = the OS measured a direction. Any `native` in this log is news — tell the lead.',
+  );
+
+  const ambiguous = rows.filter((row) => row.d.ambiguous === true).length;
+  const noRival = rows.filter((row) => degOf(row.d, 'cand_b_deg') === null).length;
+  lines.push(
+    `candidates  ${rows.length - noRival}/${rows.length} carried a rival basin · ${ambiguous} marked mirror_ambiguous`,
+    `  ${noRival} had NO rival (a real turn destroyed the twin, the arrow is unique); ${ambiguous} refused to draw.`,
+  );
+
+  lines.push('', 'per walk:');
+  for (const walk of walks) {
+    const rowsW = byWalk.get(walk);
+    const sep = rowsW.map((r) => r.d.sep_deg).filter(isNum).filter((v) => v >= 0);
+    const margin = rowsW.map((r) => r.d.margin_pct).filter(isNum).filter((v) => v >= 0);
+    const truth = truthFor(walk, options.truth);
+    lines.push(
+      `  walk ${walk}   ${rowsW.length} arrow(s)  distance ${
+        fmtList(rowsW.map((r) => r.d.distance_cm).filter(isNum).filter((v) => v >= 0))
+      } cm`,
+      `    turn ${fmtList(rowsW.map((r) => r.d.turn_deg).filter(isNum))} deg · curve ${
+        fmtList(rowsW.map((r) => r.d.curve_deg_m).filter(isNum))
+      } deg/m · range_rate ${fmtList(rowsW.map((r) => r.d.range_rate_cms).filter(isNum))} cm/s`,
+      `    pair: a ${fmtList(rowsW.map((r) => degOf(r.d, 'cand_a_deg')).filter((v) => v !== null))}` +
+        ` | b ${fmtList(rowsW.map((r) => degOf(r.d, 'cand_b_deg')).filter((v) => v !== null))}` +
+        ` | sep ${fmtList(sep)} | margin_pct ${fmtList(margin)}`,
+      `    heading true ${fmtList(rowsW.map((r) => degOf(r.d, 'hdg_true')).filter((v) => v !== null))}` +
+        ` | mag ${fmtList(rowsW.map((r) => degOf(r.d, 'hdg_mag')).filter((v) => v !== null))}` +
+        ` | decl ${fmtList(rowsW.map((r) => degOf(r.d, 'decl_deg')).filter((v) => v !== null))}` +
+        ` | acc ${fmtList(rowsW.map((r) => degOf(r.d, 'hdg_acc_deg')).filter((v) => v !== null))}`,
+      `    arrow ${fmtList(rowsW.map((r) => r.d.arrow_deg).filter(isNum))} deg` +
+        ` (bearing ${fmtList(rowsW.map((r) => r.d.bearing_deg).filter(isNum))})` +
+        ` · age ${fmtList(rowsW.map((r) => r.d.arrow_age_ms).filter(isNum))} ms · fresh ${
+          rowsW.filter((r) => r.d.fresh === true).length
+        }/${rowsW.length}`,
+    );
+    if (truth !== null) {
+      lines.push(`    truth     ${truth} deg`);
+      const stats = errorStats(rowsW, truth);
+      if (stats) {
+        lines.push(...stats.lines);
+        notes.push(...stats.notes.map((note) => `walk ${walk}: ${note}`));
+      }
+    }
+  }
+
+  if (!options.truth || options.truth.length === 0) {
+    notes.push(
+      'no --truth given: the table above describes every arrow and BOTH candidates, but only a true bearing read off',
+      'a compass can say which of the two was the friend. Pass --truth <walk>:<deg> and the error lines appear.',
+    );
+  }
+
+  return { lines, count: records.length, walks: walks.length, notes };
+}
+
+/**
+ * The error block for ONE walk against ONE truth: the drawn arrow's signed error, the mirror's, and the sentence
+ * that names the failure mode. `null` when nothing in the walk can be compared.
+ *
+ * The order of the verdict is deliberate and is the whole point of the section:
+ *   1. MIRROR — the drawn bearing was further from the truth than the rival candidate it beat. That is not noise and
+ *      not a constant offset; it is the solver picking the wrong basin, and `margin_pct` shows how barely.
+ *   2. CONSTANT OFFSET — mean and median agree and are large, so a fixed term (heading reference, frame, role) is
+ *      the suspect. `decl_deg`/`hdg_true`/`hdg_mag` in the table are the columns that name it.
+ *   3. CENTRED — errors small and symmetric: the arrows were fine and the complaint is about something else.
+ */
+function errorStats(rows, truth) {
+  const errors = [];
+  let mirrorWins = 0;
+  let comparable = 0;
+  let noRival = 0;
+  for (const row of rows) {
+    const drawn = degOf(row.d, 'bearing_deg');
+    if (drawn === null) continue;
+    const error = signedDeg(drawn, truth);
+    errors.push(error);
+    const mirror = degOf(row.d, 'cand_b_deg');
+    if (mirror === null) {
+      noRival += 1;
+      continue;
+    }
+    comparable += 1;
+    if (Math.abs(signedDeg(mirror, truth)) < Math.abs(error)) mirrorWins += 1;
+  }
+  if (errors.length === 0) return null;
+  const abs = errors.map(Math.abs).sort((a, b) => a - b);
+  const mean = errors.reduce((a, b) => a + b, 0) / errors.length;
+  const med = median(errors);
+  const p90 = quantile(abs, 0.9);
+  const lines = [
+    `    vs truth  ${errors.map((v) => v.toFixed(0)).join('/')} deg signed` +
+      ` (mean ${mean.toFixed(1)} · median ${med.toFixed(1)} · |err| p90 ${p90.toFixed(1)} · max ${Math.max(...abs).toFixed(1)})`,
+    `    wedge     ${abs.filter((v) => v <= 25).length}/${abs.length} inside ±25° (FindCompass draws wider than this as "Look around")` +
+      ` · ${abs.filter((v) => v <= 30).length}/${abs.length} inside ±30° (the field kit's FC-4/FC-5 tolerance)`,
+    `    mirror    ${mirrorWins}/${comparable} drawn arrows were FURTHER from the truth than the candidate they beat` +
+      (noRival ? ` · ${noRival} had no rival to compare` : ''),
+  ];
+  const notes = [];
+  if (mirrorWins > 0) {
+    notes.push(
+      `${mirrorWins}/${comparable} arrows drew the wrong side of the walk: the rival candidate was closer to the` +
+        ` true bearing, so this is the solver picking the wrong MIRROR BASIN (median margin ` +
+        `${median(rows.map((r) => r.d.margin_pct).filter(isNum).filter((v) => v >= 0)).toFixed(0)}%), not noise` +
+        ' and not a constant offset',
+    );
+  } else if (Math.abs(mean) >= 10 && Math.abs(med) >= 10) {
+    notes.push(
+      `constant offset: mean ${mean.toFixed(1)}° and median ${med.toFixed(1)}° agree and are large, so a fixed term` +
+        ' (heading reference, frame or role) is the suspect — read `hdg_true`/`hdg_mag`/`decl_deg` above',
+    );
+  } else {
+    notes.push(
+      `errors are centred (mean ${mean.toFixed(1)}°, median ${med.toFixed(1)}°) and mostly inside the wedge, so this` +
+        " walk's arrows were honest; look at another walk before blaming the direction math",
+    );
+  }
+  return { lines, notes, errors, mirrorWins, comparable };
+}
+
+/** `12/…/34` compact list, `1/1/…` style; kept short so a walk still fits one line. */
+function fmtList(values) {
+  if (!values.length) return '-';
+  if (values.length <= 6) return values.map((v) => (Number.isInteger(v) ? String(v) : v.toFixed(0))).join('/');
+  return `${values.slice(0, 6).map((v) => (Number.isInteger(v) ? String(v) : v.toFixed(0))).join('/')}/…(${values.length})`;
+}
+
+function median(values) {
+  if (!values.length) return 0;
+  return quantile([...values].sort((a, b) => a - b), 0.5);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // PERMISSIONS (derived: LOG-v1 has no permission event)
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -931,6 +1147,15 @@ function main() {
     rule(`UWB — ${input.name}`);
     input.uwbSummary = uwbSection(input);
     out.push(...input.uwbSummary.lines);
+  }
+
+  // FIND-DIRECTION-TELEMETRY: one section per file, because a walk belongs to one phone (the two phones in a pair
+  // walk different paths and their arrows are not comparable row by row).
+  for (const input of inputs) {
+    rule(`FIND BEARINGS — ${input.name}`);
+    input.findBearingSummary = findBearingSection(input, options);
+    out.push(...input.findBearingSummary.lines);
+    for (const note of input.findBearingSummary.notes) out.push(`  note: ${note}`);
   }
 
   for (const input of inputs) {

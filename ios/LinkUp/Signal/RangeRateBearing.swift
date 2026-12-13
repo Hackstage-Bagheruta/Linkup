@@ -202,6 +202,54 @@ public enum RangeRateBearing {
         public let unknown: Bool
     }
 
+    /// The two basins the near-field search actually found, whether or not it drew an arrow.
+    ///
+    /// FIND-DIRECTION-TELEMETRY (b38e79f6). A range-rate bearing is a line-of-sight direction recovered from a
+    /// range DERIVATIVE, and that construction is **mirror-symmetric about the walk direction**: two bearings, one
+    /// on each side of the path, fit the same `rho_dot` sequence up to noise. `solveNearField` already computes both
+    /// of them on every solve — it refines the runner-up in order to refuse (`mirror_ambiguous`) when the two costs
+    /// are within `ambiguousCostRatio` — but until now it threw the runner-up away, so a field log could say "an
+    /// arrow was drawn" and never "and here is the other arrow it could have been". That is the single fact a
+    /// wrong-direction-with-good-distance report needs, so it is carried out here.
+    ///
+    /// This is a DIAGNOSTIC, not a decision: `verdict`, `reason`, `bearingDeg` and `sigmaDeg` are computed exactly
+    /// as before, and every gate above still runs first. `nil` when no solve reached the point of having two
+    /// candidates (a refusal before the search, e.g. `too_few_pairs` or `velocity_uncertainty_unknown`).
+    ///
+    /// `margin` is `(mirrorCost - chosenCost) / chosenCost`. The refusal band is **`margin <= ambiguousCostRatio`**
+    /// (1.1), which — because the shipped comparison is
+    /// `rivalCost - cost1 <= ambiguousCostRatio * cost1` (`:576`, and `core/ranging/velocity_bearing.mjs:576` word for
+    /// word) — means `rivalCost <= 2.1 x chosenCost`. The constant's name reads like a cost RATIO but the code uses it
+    /// as a DIFFERENCE ratio, so the band really spans up to a twin that costs 2.1x as much. That is pre-existing
+    /// behaviour, unchanged here and deliberately not "fixed" by a telemetry task; what this field adds is the number
+    /// that lets the next field run decide whether it should be. `margin == 0` is an exact tie (a straight walk: the
+    /// pick genuinely is a coin flip), and a margin just above `1.1` is an arrow drawn over a rival costing more than
+    /// twice as much.
+    public struct Candidates: Equatable, Sendable {
+        /// The bearing the search chose, degrees clockwise from north.
+        public let chosenDeg: Double
+        /// The refined runner-up measure, at least `mirrorSeparationDeg` away from `chosenDeg`.
+        public let mirrorDeg: Double
+        /// Shortest absolute separation between the two, degrees, in `(mirrorSeparationDeg, 180]`.
+        public let separationDeg: Double
+        /// `(mirrorCost - chosenCost) / chosenCost`; `<= ambiguousCostRatio` (1.1) is the refusal band. `nil` when the
+        /// chosen cost is not a positive finite number (a noiseless fit costs ~1e-9, and dividing by that would print
+        /// noise as a margin).
+        public let margin: Double?
+        /// Whether the solver refused this window as `mirror_ambiguous` — set by the SAME comparison the solver uses
+        /// (`mirrorCost - chosenCost <= ambiguousCostRatio * chosenCost`), so the diagnostic and the decision can never
+        /// disagree about what "ambiguous" meant on a given window.
+        public let ambiguous: Bool
+
+        public init(chosenDeg: Double, mirrorDeg: Double, margin: Double?, ambiguous: Bool) {
+            self.chosenDeg = wrap360(chosenDeg)
+            self.mirrorDeg = wrap360(mirrorDeg)
+            self.separationDeg = abs(wrap180(mirrorDeg - chosenDeg))
+            self.margin = margin
+            self.ambiguous = ambiguous
+        }
+    }
+
     /// `bearingDeg` and `sigmaDeg` are non-nil exactly when `verdict == .ok`. There is no third state.
     public struct Result: Equatable, Sendable {
         public let verdict: Verdict
@@ -212,6 +260,30 @@ public enum RangeRateBearing {
         public let nPairs: Int
         public let refusals: Refusals
         public let stats: Stats
+        /// FIND-DIRECTION-TELEMETRY: see `Candidates`. Diagnostic only; never read by a gate.
+        public let candidates: Candidates?
+
+        public init(
+            verdict: Verdict,
+            reason: String,
+            bearingDeg: Double?,
+            sigmaDeg: Double?,
+            source: Source,
+            nPairs: Int,
+            refusals: Refusals,
+            stats: Stats,
+            candidates: Candidates? = nil
+        ) {
+            self.verdict = verdict
+            self.reason = reason
+            self.bearingDeg = bearingDeg
+            self.sigmaDeg = sigmaDeg
+            self.source = source
+            self.nPairs = nPairs
+            self.refusals = refusals
+            self.stats = stats
+            self.candidates = candidates
+        }
     }
 
     // MARK: - Small maths (identical to the JS module)
@@ -427,6 +499,8 @@ public enum RangeRateBearing {
         let bearingDeg: Double?
         let sigmaDeg: Double?
         let n: Int
+        /// FIND-DIRECTION-TELEMETRY: the two basins, when the search got far enough to have two.
+        var candidates: Candidates? = nil
     }
 
     /// Near-field bearing for one window, with the sigma gates and the mirror check.
@@ -471,12 +545,20 @@ public enum RangeRateBearing {
             }
             a += step
         }
+        // FIND-DIRECTION-TELEMETRY: what the search found in the OTHER basin, kept for the log instead of dropped.
+        // `margin` is the cost excess of the runner-up as a fraction of the winner's cost; the refusal below fires
+        // exactly when `margin <= ambiguousCostRatio - 1`, so the two can never disagree about what "ambiguous" means.
+        var candidates: Candidates?
         if let runnerSeed {
             let rival = wrap360(refineCell(pairs, seedDeg: runnerSeed, step: step, iterations: nearFieldRefineIters))
             let rivalCost = nearFieldCost(pairs, rival)
             if abs(wrap180(rival - theta)) > mirrorSeparationDeg {
-                if rivalCost - cost1 <= ambiguousCostRatio * cost1 + 1e-12 {
-                    return BearingEstimate(verdict: .refuse, reason: "mirror_ambiguous", bearingDeg: nil, sigmaDeg: nil, n: n)
+                let margin = (cost1.isFinite && cost1 > 0) ? (rivalCost - cost1) / cost1 : nil
+                let ambiguous = rivalCost - cost1 <= ambiguousCostRatio * cost1 + 1e-12
+                candidates = Candidates(chosenDeg: theta, mirrorDeg: rival, margin: margin, ambiguous: ambiguous)
+                if ambiguous {
+                    return BearingEstimate(verdict: .refuse, reason: "mirror_ambiguous", bearingDeg: nil,
+                                           sigmaDeg: nil, n: n, candidates: candidates)
                 }
             }
         }
@@ -497,13 +579,16 @@ public enum RangeRateBearing {
         let curvature = 2 * q * degPerRad * degPerRad
         let sigma2 = cost1 / Double(max(n - 1, 1))
         if !(curvature > 1e-12) {
-            return BearingEstimate(verdict: .refuse, reason: "uncertain", bearingDeg: nil, sigmaDeg: nil, n: n)
+            return BearingEstimate(verdict: .refuse, reason: "uncertain", bearingDeg: nil, sigmaDeg: nil, n: n,
+                                   candidates: candidates)
         }
         let sigmaDeg = (2 * sigma2 / curvature).squareRoot() * degPerRad
         if !(sigmaDeg <= maxSigmaDeg) {
-            return BearingEstimate(verdict: .refuse, reason: "uncertain", bearingDeg: nil, sigmaDeg: nil, n: n)
+            return BearingEstimate(verdict: .refuse, reason: "uncertain", bearingDeg: nil, sigmaDeg: nil, n: n,
+                                   candidates: candidates)
         }
-        return BearingEstimate(verdict: .ok, reason: "", bearingDeg: theta, sigmaDeg: sigmaDeg, n: n)
+        return BearingEstimate(verdict: .ok, reason: "", bearingDeg: theta, sigmaDeg: sigmaDeg, n: n,
+                               candidates: candidates)
     }
 
     // MARK: - Velocity interpolation
@@ -689,6 +774,10 @@ public enum RangeRateBearing {
 
         let nativeReason = nativeUsable ? "" : (input.native == nil ? "native_absent" : "native_uncertain")
         let refusals = Refusals(native: nativeReason, velocity: velocityReason)
+        // FIND-DIRECTION-TELEMETRY: the velocity branch's two basins travel with the Result even when the NATIVE
+        // direction won the arbitration, because "the native arrow was drawn, and the range-rate solve would have
+        // put it N degrees away" is the cross-check that separates a modelling error from a sensor error.
+        let candidates = estimate?.candidates
         let base = Result(
             verdict: .refuse,
             reason: "",
@@ -697,19 +786,22 @@ public enum RangeRateBearing {
             source: .none,
             nPairs: pairs.count,
             refusals: refusals,
-            stats: motionStats(pairs)
+            stats: motionStats(pairs),
+            candidates: candidates
         )
 
         if nativeUsable, let native = input.native {
             return Result(
                 verdict: .ok, reason: "", bearingDeg: wrap360(native.bearingDeg), sigmaDeg: native.sigmaDeg,
-                source: .native, nPairs: pairs.count, refusals: refusals, stats: base.stats
+                source: .native, nPairs: pairs.count, refusals: refusals, stats: base.stats,
+                candidates: candidates
             )
         }
         if let estimate, estimate.verdict == .ok {
             return Result(
                 verdict: .ok, reason: "", bearingDeg: estimate.bearingDeg, sigmaDeg: estimate.sigmaDeg,
-                source: .velocity, nPairs: pairs.count, refusals: refusals, stats: base.stats
+                source: .velocity, nPairs: pairs.count, refusals: refusals, stats: base.stats,
+                candidates: candidates
             )
         }
         return withReason(base, velocityReason.isEmpty ? "too_few_pairs" : velocityReason)
@@ -718,7 +810,8 @@ public enum RangeRateBearing {
     private static func withReason(_ result: Result, _ reason: String) -> Result {
         Result(
             verdict: .refuse, reason: reason, bearingDeg: nil, sigmaDeg: nil, source: .none,
-            nPairs: result.nPairs, refusals: result.refusals, stats: result.stats
+            nPairs: result.nPairs, refusals: result.refusals, stats: result.stats,
+            candidates: result.candidates
         )
     }
 
@@ -726,7 +819,7 @@ public enum RangeRateBearing {
         Result(
             verdict: result.verdict, reason: result.reason, bearingDeg: result.bearingDeg,
             sigmaDeg: result.sigmaDeg, source: result.source, nPairs: nPairs,
-            refusals: result.refusals, stats: result.stats
+            refusals: result.refusals, stats: result.stats, candidates: result.candidates
         )
     }
 }

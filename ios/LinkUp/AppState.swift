@@ -14,7 +14,14 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     var onHeadingUpdate: ((Double, Double) -> Void)?
     /// OWN-VELOCITY: raw heading (deg), whether it is true north (else magnetic), accuracy (deg), sample time.
-    var onRawHeading: ((Double, Bool, Double, Date) -> Void)?
+    ///
+    /// FIND-DIRECTION-TELEMETRY (b38e79f6): `magnetic` and `trueHeading` are passed SEPARATELY as well, because the
+    /// declination between them is the one systematic skew a PDR-built velocity — and therefore a range-rate arrow —
+    /// inherits, and a field log that only carries the already-resolved heading cannot show it. `CLHeading` reports
+    /// `trueHeading == -1` until it can resolve one (needs a location fix), which is why the resolved value falls back
+    /// to magnetic and the pair is logged with its own two sentinels.
+    var onRawHeading: ((_ heading: Double, _ isTrueNorth: Bool, _ accuracy: Double, _ at: Date,
+                        _ magnetic: Double, _ trueHeading: Double) -> Void)?
     /// CAL-3: location fixes for the offline stage geofence (stays on the device).
     var onLocationUpdate: ((CLLocation) -> Void)?
 
@@ -138,7 +145,8 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
         let heading = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
         onHeadingUpdate?(heading, newHeading.headingAccuracy)
-        onRawHeading?(heading, newHeading.trueHeading >= 0, newHeading.headingAccuracy, newHeading.timestamp)
+        onRawHeading?(heading, newHeading.trueHeading >= 0, newHeading.headingAccuracy, newHeading.timestamp,
+                      newHeading.magneticHeading, newHeading.trueHeading)
     }
 }
 
@@ -551,11 +559,31 @@ final class AppState: ObservableObject {
     /// `prompt_state_changed` / `turn_accumulated_deg` rate limit (≤ 1/s) and the last state written.
     private var lastTurnLogMs: Int64?
     private var lastPromptState: TurnGuidance.Phase?
+
+    // MARK: FIND-DIRECTION-TELEMETRY (task b38e79f6)
+
+    /// The magnetic and true headings as `CLHeading` reported them, -1 when it could not. Distinct from
+    /// `headingDegrees`, which is already resolved to one of the two (true when available) and smoothed: the
+    /// difference between these two IS the declination a PDR-built bearing inherits, and it cannot be recovered from
+    /// the resolved value after the fact.
+    private var lastMagneticHeadingDeg: Double = -1
+    private var lastTrueHeadingDeg: Double = -1
+    /// Ordinal of the Find session the arrows belong to: 1 for the first Find of the launch, +1 on every `startFind`.
+    /// It is what groups "one walk" in `tools/ios/triage_events.mjs` without naming a peer — the record has no user id
+    /// and no token, only this counter and `peer_open`.
+    private(set) var findWalkOrdinal = 0
+    /// `OwnVelocitySource.travelM` at the moment the guidance prompt last changed, metres. `find_bearing` logs the
+    /// difference, because "how far did you walk AFTER the phone told you to turn" is the number that says whether the
+    /// prompt worked, and the absolute total does not.
+    private var travelAtPromptChangeM: Double = 0
     /// How many `velocity_sample` records have been written: the number a field run is read for, because zero of them
     /// is exactly what "Find never started, so `startFind` never started the motion source" looks like.
     private(set) var velocitySamplesLogged = 0
     /// `arrow_obtained` / `arrow_invalidated` rate limit (≤ 1/s).
     private var lastArrowLogMs: Int64?
+    /// `find_bearing` rate limit (≤ 5/s). FIND-DIRECTION-TELEMETRY: far looser than `arrow_obtained`'s 1/s because the
+    /// record exists to be counted per arrow, and the existing 1/s gate silently drops arrows a walk actually produced.
+    private var lastFindBearingLogMs: Int64?
 
     // MARK: LOC-RSSI-EST / LOC-FUSE state (finder-side only, RAM only, never logged or persisted)
 
@@ -1808,9 +1836,13 @@ final class AppState: ObservableObject {
                 self?.applyHeadingUpdate(rawDegrees: rawHeading, accuracyDegrees: accuracy)
             }
         }
-        headingMonitor.onRawHeading = { [weak self] heading, isTrueNorth, accuracy, at in
+        headingMonitor.onRawHeading = { [weak self] heading, isTrueNorth, accuracy, at, magnetic, trueHeading in
             Task { @MainActor in
                 guard let self else { return }
+                // FIND-DIRECTION-TELEMETRY: keep BOTH references so `find_bearing` can print the declination it is
+                // actually flying on, instead of the tester deducing it from two different readings.
+                self.lastMagneticHeadingDeg = magnetic
+                self.lastTrueHeadingDeg = trueHeading
                 self.ownVelocitySource.ingest(headingDeg: heading, isTrueNorth: isTrueNorth, accuracyDeg: accuracy, at: at)
                 // UWB-GUIDED-TURN (defect 2): the SAME sample also drives the observed turn, so the guidance and the
                 // estimator can never disagree about the rotation.
@@ -1862,6 +1894,13 @@ final class AppState: ObservableObject {
         uwbCoordinator.onArrowInvalidated = { [weak self] reason in
             guard let self else { return }
             self.logFindArrow(obtained: nil, invalidated: reason)
+        }
+        // FIND-DIRECTION-TELEMETRY (task b38e79f6): ONE `find_bearing` record per OBTAINED arrow, completed here with
+        // the facts only this class holds — both heading references and the declination between them, the guidance
+        // turn, the travel since the prompt, and which Find session (walk) the arrow belongs to.
+        uwbCoordinator.onArrowBearing = { [weak self] inputs in
+            guard let self else { return }
+            self.logFindBearingEvent(inputs)
         }
         #endif
 
@@ -4591,6 +4630,8 @@ extension AppState {
         guard findFriendId != nil else { return }
         if findTurn.phase != lastPromptState {
             lastPromptState = findTurn.phase
+            // FIND-DIRECTION-TELEMETRY: a prompt change is the start of a new "since the prompt" baseline.
+            travelAtPromptChangeM = ownVelocitySource.travelM
             eventLogger.logPromptStateChanged(findTurn.phase.rawValue, nowMs: nowMs)
         }
         if let last = lastTurnLogMs, nowMs - last < 1_000 { return }
@@ -4618,6 +4659,32 @@ extension AppState {
     }
 
     #if DEBUG
+    /// FIND-DIRECTION-TELEMETRY (task b38e79f6): complete and write one `find_bearing` record for an obtained arrow.
+    ///
+    /// The coordinator fills what it can see (bearing, sigma, both candidate bearings and their margin, the signed
+    /// range rate, the window's shape, the distance, the source, the live heading, the pitch); this adds the four
+    /// things it cannot — the magnetic heading, the true heading and the declination derived from them, the observed
+    /// turn, the travel since the prompt, and the walk ordinal — and writes it.
+    ///
+    /// Bounded, and honestly so: the underlying callback fires only when the latch's held bearing CHANGES, and a
+    /// flapping latch is capped at one record per 200 ms here, so a pathological peer cannot turn a single walk into
+    /// a megabyte of log while a real walk is still recorded in full. Nothing that the report groups by is dropped by
+    /// that cap: the report counts records, not time.
+    private func logFindBearingEvent(_ coordinatorInputs: FindBearingEvent.Inputs) {
+        let nowMs = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+        if let last = lastFindBearingLogMs, nowMs - last < 200 { return }
+        lastFindBearingLogMs = nowMs
+        var inputs = coordinatorInputs
+        inputs.headingMagneticDeg = lastMagneticHeadingDeg >= 0 ? lastMagneticHeadingDeg : nil
+        inputs.headingTrueDeg = lastTrueHeadingDeg >= 0 ? lastTrueHeadingDeg : nil
+        inputs.headingAccuracyDeg = headingAccuracyDegrees >= 0 ? headingAccuracyDegrees : nil
+        inputs.turnDeg = findTurn.turnDeg
+        inputs.travelSincePromptM = max(0, coordinatorInputs.travelM - travelAtPromptChangeM)
+        inputs.walk = max(1, findWalkOrdinal)
+        inputs.peerOpen = true
+        eventLogger.logFindBearing(detail: FindBearingEvent.detail(inputs), nowMs: nowMs)
+    }
+
     /// The DEBUG Find-path line's inputs (`FindPathStatus`). Counters only: no coordinates, no peer id — the live
     /// Nearby Interaction peer appears as "open friend" / "not the open friend", which is the identity the tester
     /// already knows. Read once a second by `DeveloperView`, which is also how "we tested the wrong screen" is caught
@@ -4771,6 +4838,11 @@ extension AppState {
         lastPromptState = nil
         lastTurnLogMs = nil
         lastArrowLogMs = nil
+        // FIND-DIRECTION-TELEMETRY: one Find = one walk. The ordinal is what `find_bearing` records are grouped by, so
+        // it must advance here and nowhere else.
+        findWalkOrdinal += 1
+        lastFindBearingLogMs = nil
+        travelAtPromptChangeM = 0
         if UIApplication.shared.applicationState != .background { ownVelocitySource.start() }
         findUWBTask?.cancel()
         findUWBTask = Task { @MainActor [weak self] in
