@@ -79,6 +79,7 @@ import org.linkup.app.protocol.PairingPromptState
 import org.linkup.app.protocol.Radar3
 import org.linkup.app.protocol.Radar6FindController
 import org.linkup.app.protocol.ReportCategory
+import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStatus
 import org.linkup.app.protocol.UsernameValidationResult
@@ -1078,11 +1079,34 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun showReportCategoryPicker(freshFix: Pair<Double, Double>?) {
         val svc = bleService ?: return
         if (freshFix == null) {
-            Toast.makeText(
-                this,
-                "Need a recent GPS location inside the festival to report an issue.",
-                Toast.LENGTH_SHORT,
-            ).show()
+            when (festivalMapView?.currentReportFixState()) {
+                ReportProtocol.ReportFixState.NO_PERMISSION -> {
+                    requestPermissions(
+                        arrayOf(
+                            android.Manifest.permission.ACCESS_FINE_LOCATION,
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                        ),
+                        FestivalMapView.REQ_CODE_MAP_LOCATION,
+                    )
+                }
+                ReportProtocol.ReportFixState.OUTSIDE_VENUE -> {
+                    Toast.makeText(
+                        this,
+                        "Outside the event area",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+                ReportProtocol.ReportFixState.WAITING_FOR_GPS,
+                ReportProtocol.ReportFixState.OK,
+                null,
+                -> {
+                    Toast.makeText(
+                        this,
+                        "Waiting for GPS",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
             return
         }
         if (!svc.canSendMapReportNow()) {
