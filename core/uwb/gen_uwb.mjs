@@ -133,4 +133,6 @@ function main() {
   console.log(`wrote ${VECTORS_PATH}`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+// fileURLToPath, not a `file://` string compare: a checkout path with spaces is %20-encoded in import.meta.url,
+// and the string compare silently skipped main() (no write, no --check) on such paths.
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) main();
