@@ -32,7 +32,15 @@ class Audit5ReleaseVariantLogPrivacyTest {
 
         assertFalse("full user_id must not appear in release: $line", line.contains(ownId.toHex()))
         assertFalse("display name must not appear in release: $line", line.contains("AliceSecretName"))
-        assertTrue(line.contains(ownId.shortHex()))
+        // BUGHUNT-5 P5: the 8-hex short id is still an install-linked value; release carries none.
+        assertFalse("short user_id must not appear in release: $line", line.contains(ownId.shortHex()))
+        assertEquals("Service initialized", line)
+    }
+
+    @Test
+    fun transportRingIsOffWithProductionDefaults() {
+        // BUGHUNT-5 P5: appendLog() must not populate the in-app ring in release.
+        assertFalse("the release transport ring must stay empty", ReleaseLogPolicy.shouldRecordUiLog())
     }
 
     @Test

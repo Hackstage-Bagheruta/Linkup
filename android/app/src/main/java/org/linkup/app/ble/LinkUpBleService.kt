@@ -2839,6 +2839,10 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
     internal fun appendLog(line: String) {
         ReleaseLogPolicy.emitLogcat(LOG_TAG, line)
+        // BUGHUNT-5 P5 (PRIV-ANDROID-UILOG): the in-app ring is a debug aid and is the one sink
+        // that still held peer display names and the pairing SAS in release. Logcat is already
+        // gated; gate the ring too, so a release build records neither.
+        if (!ReleaseLogPolicy.shouldRecordUiLog()) return
         val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         synchronized(messagesLock) {
             if (transportLogs.size >= 120) transportLogs.removeFirst()
@@ -2932,6 +2936,12 @@ internal object ReleaseLogPolicy {
         if (isDebug) sink(tag, line)
     }
 
+    /**
+     * BUGHUNT-5 P5: the in-app 120-line transport ring is a debug aid. It must stay empty in
+     * release, where the lines contain friends' display names and the pairing SAS.
+     */
+    fun shouldRecordUiLog(isDebug: Boolean = BuildConfig.DEBUG): Boolean = isDebug
+
     fun formatServiceInitLog(
         ownUserId: Bytes8,
         displayName: String,
@@ -2940,6 +2950,7 @@ internal object ReleaseLogPolicy {
         if (isDebug) {
             "Service initialized: user_id=${ownUserId.toHex()} ($displayName)"
         } else {
-            "Service initialized: user=${ownUserId.shortHex()}"
+            // No id of any width in release: even the 8-hex short id is an install-linked value.
+            "Service initialized"
         }
 }

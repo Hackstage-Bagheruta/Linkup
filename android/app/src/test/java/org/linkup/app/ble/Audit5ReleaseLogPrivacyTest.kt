@@ -19,7 +19,8 @@ class Audit5ReleaseLogPrivacyTest {
         )
         assertFalse(line.contains(ownId.toHex()))
         assertFalse(line.contains("AliceSecretName"))
-        assertTrue(line.contains(ownId.shortHex()))
+        // BUGHUNT-5 P5: the release line must not carry any id, not even the 8-hex short form.
+        assertFalse(line.contains(ownId.shortHex()))
 
         val emitted = mutableListOf<String>()
         ReleaseLogPolicy.emitLogcat("LinkUpBle", line, isDebug = false) { _, msg -> emitted.add(msg) }
@@ -27,6 +28,14 @@ class Audit5ReleaseLogPrivacyTest {
 
         ReleaseLogPolicy.emitLogcat("LinkUpBle", line, isDebug = true) { _, msg -> emitted.add(msg) }
         assertTrue(emitted.size == 1)
+    }
+
+    @Test
+    fun releaseModeDoesNotRecordTheInAppTransportRing() {
+        // BUGHUNT-5 P5: appendLog() gates the transportLogs ring on this. Debug records; release
+        // records nothing, so display names and the pairing SAS never reach the in-app log.
+        assertTrue(ReleaseLogPolicy.shouldRecordUiLog(isDebug = true))
+        assertFalse(ReleaseLogPolicy.shouldRecordUiLog(isDebug = false))
     }
 
     @Test
