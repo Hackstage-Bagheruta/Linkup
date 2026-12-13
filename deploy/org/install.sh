@@ -25,10 +25,33 @@
 #   sudo deploy/org/install.sh --rotate-desk-secret   # new desk password (printed once)
 #   sudo deploy/org/install.sh --rotate-key          # new signing seed: re-key every phone
 #        deploy/org/install.sh --no-systemd          # payload + env only (staging, self-test)
+#   sudo nft -f deploy/org/nftables/linkup-org.nft  # the guard, FIRST
+#   sudo deploy/org/install.sh --bind 0.0.0.0 --upstream 192.168.100.38
+#                                                    # split containers: bind every address,
+#                                                    #   proxy to the org host's IP
+#   sudo deploy/org/install.sh --bind 0.0.0.0 --allow-unguarded-bind
+#                                                    # the same, accepting the open window
+#
+# Bind: ORG_HOST is a parameter (--bind ADDR, default 127.0.0.1 = loopback only). Use a
+# non-loopback address only when something in another container has to reach the port. Such a
+# bind is REFUSED while the shipped guard, deploy/org/nftables/linkup-org.nft, is not already
+# loaded: with the guard the port answers loopback plus the proxy sources and nothing else,
+# without it the port answers the world — so the installer will not open that window by
+# accident. Load the guard first and re-run; --allow-unguarded-bind accepts the window by name
+# and warns instead. deploy/org/firewall-test.sh proves the guard (allowed source connects,
+# everything else rejected).
+# --upstream is the address the rendered nginx snippet proxies to; it defaults to the bind
+# address when that is a loopback address, otherwise to 127.0.0.1 plus a note (a wildcard
+# bind is not something nginx can connect to). An IPv6 literal is rendered bracketed —
+# --upstream ::1 becomes proxy_pass http://[::1]:8788 — because http://::1:8788 is not a URL.
+#
+# Account: the service runs as a dedicated system user (default linkup-org, --user to change
+# it). install.sh creates that user and group when they are missing and leaves an existing
+# account exactly as it is; the self-test proves it on a host that never had the account.
 #
 # Keys: an existing org.env is authoritative and is never rewritten, except with --rotate-key
-# / --rotate-desk-secret / an explicit --port. Without a seed source a fresh Ed25519 seed is
-# generated. Seeds and passwords are passed through the ENVIRONMENT only — never argv.
+# / --rotate-desk-secret / an explicit --port or --bind. Without a seed source a fresh Ed25519
+# seed is generated. Seeds and passwords are passed through the ENVIRONMENT only — never argv.
 #
 # The desk password is not an env var: the installer provisions the desk user through the
 # service itself (POST /org/v1/users with the ORG_DESK_TOKEN bootstrap bearer), so the scrypt
@@ -56,11 +79,15 @@ ROTATE_DESK_SECRET=0
 DESK_USER="lead"
 KEY_ID="1"
 PORT_ARG=""
+BIND_ARG=""
+UPSTREAM_ARG=""
+BIND_ARG_GIVEN=0
+ALLOW_UNGUARDED_BIND=0
 SERVICE_USER="linkup-org"
 SERVICE_GROUP="linkup-org"
 DO_SYSTEMD=auto
 
-usage() { sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,61p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -80,6 +107,9 @@ while [ $# -gt 0 ]; do
     --desk-user) DESK_USER="${2:?--desk-user needs a value}"; shift ;;
     --key-id) KEY_ID="${2:?--key-id needs 1..8}"; shift ;;
     --port) PORT_ARG="${2:?--port needs a value}"; shift ;;
+    --bind|--host) BIND_ARG="${2:?--bind needs an address, e.g. 0.0.0.0}"; BIND_ARG_GIVEN=1; shift ;;
+    --upstream) UPSTREAM_ARG="${2:?--upstream needs an address, e.g. the org host IP}"; shift ;;
+    --allow-unguarded-bind) ALLOW_UNGUARDED_BIND=1 ;;
     --user) SERVICE_USER="${2:?--user needs a value}"; shift ;;
     --group) SERVICE_GROUP="${2:?--group needs a value}"; shift ;;
     --systemd) DO_SYSTEMD=yes ;;
@@ -121,7 +151,69 @@ CHANGED=0
 require_root() {
   if [ "$ROOT" != "/" ]; then return 0; fi
   if [ "$(id -u)" -eq 0 ]; then return 0; fi
+  # --dry-run only prints: every mutating step goes through run()/do_*(), which print "would:"
+  # instead of executing. It reads ${ENV_FILE} and the service account, which needs no root.
+  # Without this, the documented `deploy/org/install.sh --dry-run` died on the real / with
+  # "must run as root" — the one command an operator reaches for before sudo.
+  if [ "$MODE" = dry-run ]; then return 0; fi
   die "must run as root for a real install: sudo deploy/org/install.sh   (or --dry-run / --preflight)"
+}
+
+# ---------------------------------------------------------------- service account
+# install(1) below is called with -o/-g ${SERVICE_USER} and the unit runs as that user, but
+# nothing used to create it: on a container that had never run this kit the first real install
+# died at the first `install -d -o linkup-org` with `install: invalid user 'linkup-org'`
+# (task 847baae3 G1). Creation is idempotent and additive — an account that already exists is
+# reported and never modified, so re-running on a host that has it changes nothing.
+nologin_path() { command -v nologin 2>/dev/null || printf '/usr/sbin/nologin'; }
+
+service_account_hint() {
+  printf 'groupadd --system %s && useradd --system --gid %s --home-dir %s --no-create-home --shell %s %s' \
+    "$SERVICE_GROUP" "$SERVICE_GROUP" "$STATE_DIR" "$(nologin_path)" "$SERVICE_USER"
+}
+
+ensure_service_account() {
+  if [ "$ROOT" != "/" ]; then
+    note "throwaway install root ${ROOT}: no service account is created (this run owns the tree as $(id -un))"
+    return 0
+  fi
+  if [ "$SERVICE_USER" = "$(id -un)" ]; then
+    note "service user ${SERVICE_USER} is the current user: nothing to create"
+    return 0
+  fi
+  if [ "$MODE" = dry-run ]; then
+    if getent group "$SERVICE_GROUP" >/dev/null 2>&1; then
+      printf '   would: leave the existing group %s as it is\n' "$SERVICE_GROUP"
+    else
+      printf '   would: groupadd --system %s\n' "$SERVICE_GROUP"
+    fi
+    if getent passwd "$SERVICE_USER" >/dev/null 2>&1; then
+      printf '   would: leave the existing user %s as it is\n' "$SERVICE_USER"
+    else
+      printf '   would: useradd --system --gid %s --home-dir %s --no-create-home --shell %s %s\n' \
+        "$SERVICE_GROUP" "$STATE_DIR" "$(nologin_path)" "$SERVICE_USER"
+    fi
+    return 0
+  fi
+  if getent group "$SERVICE_GROUP" >/dev/null 2>&1; then
+    ok "group ${SERVICE_GROUP} exists (gid $(getent group "$SERVICE_GROUP" | cut -d: -f3)), left as it is"
+  else
+    command -v groupadd >/dev/null 2>&1 || die "groupadd not found: create the service account by hand, then re-run:
+   $(service_account_hint)"
+    groupadd --system "$SERVICE_GROUP"
+    CHANGED=$((CHANGED + 1))
+    ok "created the system group ${SERVICE_GROUP}"
+  fi
+  if getent passwd "$SERVICE_USER" >/dev/null 2>&1; then
+    ok "user ${SERVICE_USER} exists (uid $(id -u "$SERVICE_USER"), shell $(getent passwd "$SERVICE_USER" | cut -d: -f7)), left as it is"
+  else
+    command -v useradd >/dev/null 2>&1 || die "useradd not found: create the service account by hand, then re-run:
+   $(service_account_hint)"
+    useradd --system --gid "$SERVICE_GROUP" --home-dir "$STATE_DIR" --no-create-home \
+      --shell "$(nologin_path)" "$SERVICE_USER"
+    CHANGED=$((CHANGED + 1))
+    ok "created the system user ${SERVICE_USER} (uid $(id -u "$SERVICE_USER"), no login shell, no home directory created)"
+  fi
 }
 
 # Provision the desk user through the service. Returns 0 when the credential is known to work
@@ -294,6 +386,13 @@ fi
 if ! command -v nginx >/dev/null 2>&1; then
   note "nginx not on this host: the vhost snippet is shipped, not test-loaded (paste it on the origin)"
 fi
+if [ "$ROOT" = "/" ]; then
+  if getent passwd "$SERVICE_USER" >/dev/null 2>&1; then
+    note "service account: ${SERVICE_USER} exists (uid $(id -u "$SERVICE_USER")) — left as it is"
+  else
+    note "service account: ${SERVICE_USER} is absent — install.sh creates the system user and group"
+  fi
+fi
 
 case "$KEY_ID" in 1|2|3|4|5|6|7|8) ;; *) die "--key-id must be 1..8 (key_id 0 is self-signed and never signs desk artifacts, contract §3)" ;; esac
 case "$DESK_USER" in ""|*" "*) die "--desk-user must be a non-empty name without spaces" ;; esac
@@ -305,12 +404,18 @@ fi
 
 require_root
 
+# =========================================================================== service account
+say "service account (${SERVICE_USER}:${SERVICE_GROUP})"
+ensure_service_account
+
 # =========================================================================== existing env
 EXISTING_SEED=""
 EXISTING_PORT=""
+EXISTING_HOST=""
 if [ -f "$ENV_FILE" ]; then
   EXISTING_SEED="$(env_value ORG_SIGNING_SEED_HEX || true)"
   EXISTING_PORT="$(env_value ORG_PORT || true)"
+  EXISTING_HOST="$(env_value ORG_HOST || true)"
   ENV_MODE="$(stat -c '%a' "$ENV_FILE")"
   case "$ENV_MODE" in
     600|400) ok "existing ${ENV_FILE} mode ${ENV_MODE}" ;;
@@ -326,7 +431,107 @@ fi
 PORT="${PORT_ARG:-${EXISTING_PORT:-$DEFAULT_PORT}}"
 case "$PORT" in ''|*[!0-9]*) die "ORG_PORT must be numeric (got '${PORT}')" ;; esac
 if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then die "ORG_PORT ${PORT} out of range"; fi
-note "service listens on ${DEFAULT_HOST}:${PORT} (loopback only, nginx terminates TLS)"
+
+# --- bind address: a parameter, not a constant (task 847baae3 G2) -------------------
+# A proxy in another container cannot reach 127.0.0.1, so the deploy had to hand-edit org.env
+# and then verify.sh flagged the result by name. The default is still loopback (contract §4),
+# so an all-in-one install is unchanged; a split deploy passes --bind and applies the guard
+# that ships with the kit.
+HOST="${BIND_ARG:-${EXISTING_HOST:-$DEFAULT_HOST}}"
+if [ "$HOST" = "localhost" ]; then HOST="127.0.0.1"; fi
+if ! printf '%s' "$HOST" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9a-fA-F:]+$'; then
+  die "--bind/--host must be an IPv4 or IPv6 literal (got '${HOST}')"
+fi
+HOST_IS_LOOPBACK=0
+case "$HOST" in 127.*|::1) HOST_IS_LOOPBACK=1 ;; esac
+
+if [ -n "$UPSTREAM_ARG" ]; then
+  UPSTREAM="$UPSTREAM_ARG"
+  if ! printf '%s' "$UPSTREAM" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9a-fA-F:]+$|^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])$'; then
+    die "--upstream must be an address or hostname (got '${UPSTREAM}')"
+  fi
+elif [ "$HOST_IS_LOOPBACK" = 1 ]; then
+  UPSTREAM="127.0.0.1"
+else
+  UPSTREAM="127.0.0.1"
+fi
+
+# --- the vhost target is an authority, so an IPv6 literal must be bracketed (task 7e363987) ----
+# `proxy_pass http://${UPSTREAM}:${PORT}` rendered `http://::1:8788` for `--upstream ::1`: not a
+# URL at all (RFC 3986 §3.2.2 wants the brackets), so nginx rejects the snippet — and a bare
+# `::1` reads just as well as host `:` port `:1`. Bracket it. IPv4 and hostnames are already
+# unambiguous, come out byte-identical, and the self-test pins both directions.
+case "$UPSTREAM" in
+  *:*) UPSTREAM_HOST="[${UPSTREAM}]" ;;   # an IPv6 literal (::1, 2001:db8::5, fe80::1)
+  *)   UPSTREAM_HOST="$UPSTREAM" ;;
+esac
+
+if [ "$HOST_IS_LOOPBACK" = 1 ]; then
+  note "service listens on ${HOST}:${PORT} (loopback only, nginx terminates TLS)"
+else
+  # --- the guard comes BEFORE the bind -----------------------------------------------------
+  # This block used to be three `note` lines saying "nothing is exposed yet: apply the shipped
+  # guard" and then the unit was started anyway, so from the moment `systemctl restart` returned
+  # the desk answered anything that could route to the port — a login page for a protest's
+  # medical data — until somebody remembered `nft -f`. A note is not a gate. A non-loopback bind
+  # is now REFUSED unless the table that guards the port is already loaded, or the operator
+  # accepts the window by name with --allow-unguarded-bind. Silence was the bug.
+  GUARD_TABLE="$(org_guard_table || true)"
+  if org_guard_covers_port "$PORT" "$GUARD_TABLE"; then
+    ok "service listens on ${HOST}:${PORT} — and the guard for port ${PORT} is already loaded"
+    note "inet linkup_org_guard accepts loopback plus its proxy sources and rejects the rest;"
+    note "prove that from another host while the desk is up: deploy/org/firewall-test.sh --target ${HOST}:${PORT}"
+  elif [ "$ALLOW_UNGUARDED_BIND" = 1 ]; then
+    ok "service listens on ${HOST}:${PORT} — reachable from another container (the split-deploy case)"
+    warn "--allow-unguarded-bind: port ${PORT} answers anything that can route to it until the guard"
+    warn "is loaded. Load it now, not later:"
+    warn "   sudo nft -f deploy/org/nftables/linkup-org.nft        # set ORG_PORT + ORG_PROXIES first"
+    warn "   sudo deploy/org/firewall-test.sh --target ${HOST}:${PORT}   # prove it"
+  else
+    {
+      printf '\n   FAIL refusing to bind %s:%s: the guard for that port is not loaded\n' "$HOST" "$PORT"
+      printf '        A non-loopback bind answers every network that can route to this host, and the\n'
+      printf '        nftables table that keeps it to loopback-plus-proxy is NOT in the kernel now, so\n'
+      printf '        the port would answer the world from the first second the unit runs. That window\n'
+      printf '        is what this refuses to open: the install stops here — no release staged, %s\n' "$(basename "$ENV_FILE")"
+      printf '        untouched, nothing enabled, started or listening.\n'
+      printf '\n'
+      printf '        Do one of these instead:\n'
+      printf '          1. keep the front door on this host (the §4 default, nothing else to do):\n'
+      printf '               sudo deploy/org/install.sh            # binds 127.0.0.1:%s\n' "$DEFAULT_PORT"
+      printf '          2. load the guard FIRST, then re-run this exact command:\n'
+      printf '               sudo nft -f deploy/org/nftables/linkup-org.nft\n'
+      printf '               sudo deploy/org/firewall-test.sh --target %s:%s\n' "$HOST" "$PORT"
+      printf '             (set define ORG_PORT to %s and define ORG_PROXIES to your proxy sources)\n' "$PORT"
+      printf '          3. accept the window by name — add this flag to the command:\n'
+      printf '               --allow-unguarded-bind\n'
+      printf '             That flag is what overrides this refusal. The install then warns instead of\n'
+      printf '             stopping, and port %s stays open until you load the guard.\n' "$PORT"
+      printf '\n'
+      if [ -n "$GUARD_TABLE" ]; then
+        printf '        Why: inet linkup_org_guard IS loaded, but it does not cover port %s (or carries\n' "$PORT"
+        printf '        no reject/drop). A guard for another port guards nothing: fix define ORG_PORT\n'
+        printf '        and re-apply the file.\n'
+      else
+        printf '        Why: this run cannot see the table at all — reading it needs root + nft\n'
+        printf '        (id -u = %s). A guard that cannot be checked is a guard that is not proven.\n' "$(id -u)"
+      fi
+      if [ "$BIND_ARG_GIVEN" = 0 ]; then
+        printf '\n        Note: --bind was not passed; ORG_HOST=%s comes from %s.\n' "$HOST" "$ENV_FILE"
+        printf '        Pass --bind 127.0.0.1 to go back to loopback-only.\n'
+      fi
+      if [ "$MODE" = dry-run ]; then
+        printf '\n        (--dry-run: nothing was changed — the real run refuses here too)\n'
+      fi
+      printf '\n'
+    } >&2
+    exit 1
+  fi
+  if [ "$UPSTREAM" = "127.0.0.1" ] && [ -z "$UPSTREAM_ARG" ]; then
+    note "the rendered vhost proxies to 127.0.0.1:${PORT}; if the proxy is in another container,"
+    note "re-render with the org host address:  --upstream <org-host-ip>"
+  fi
+fi
 
 # =========================================================================== signing key
 say "organizer signing key"
@@ -474,12 +679,13 @@ else
     ok "desk staged at ${REL_DIR}/site (flat + organizer-web/)"
 
     # The kit that produced this release travels with it: audit trail, not a dependency.
-    mkdir -p "${REL_DIR}/kit/nginx" "${REL_DIR}/docs"
-    for f in install.sh verify.sh rollback.sh lib.sh selftest.sh org.env.example \
-             linkup-org.service.in nginx/linkup-org.locations.conf; do
+    mkdir -p "${REL_DIR}/kit/nginx" "${REL_DIR}/kit/nftables" "${REL_DIR}/docs"
+    for f in install.sh verify.sh rollback.sh lib.sh selftest.sh firewall-test.sh \
+             org.env.example linkup-org.service.in nginx/linkup-org.locations.conf \
+             nftables/linkup-org.nft; do
       if [ -f "${KIT_DIR}/${f}" ]; then install -m 644 "${KIT_DIR}/${f}" "${REL_DIR}/kit/${f}"; fi
     done
-    for f in install.sh verify.sh rollback.sh; do
+    for f in install.sh verify.sh rollback.sh firewall-test.sh; do
       if [ -f "${REL_DIR}/kit/${f}" ]; then chmod 755 "${REL_DIR}/kit/${f}"; fi
     done
     if [ -f "${SRC}/docs/ops/ORG-DEPLOY.md" ]; then
@@ -499,6 +705,8 @@ created=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 service_entry=${SERVICE_ENTRY}
 node=$("$NODE_BIN" -v)
 port=${PORT}
+bind=${HOST}
+vhost_upstream=${UPSTREAM_HOST}
 site_root=${SITE_ROOT}
 state_dir=${STATE_DIR}
 state_owner=${SERVICE_USER}:${SERVICE_GROUP}
@@ -542,6 +750,9 @@ elif [ "$ROTATE_KEY" = 1 ]; then
 elif [ -n "$EXISTING_PORT" ] && [ "$PORT" != "$EXISTING_PORT" ]; then
   REWRITE_ENV=1
   note "--port ${PORT} differs from the configured ${EXISTING_PORT}: rewriting (org.db is untouched)"
+elif [ "$BIND_ARG_GIVEN" = 1 ] && [ "$HOST" != "${EXISTING_HOST:-$DEFAULT_HOST}" ]; then
+  REWRITE_ENV=1
+  note "--bind ${HOST} differs from the configured ${EXISTING_HOST:-$DEFAULT_HOST}: rewriting (org.db is untouched)"
 fi
 
 if [ "$MODE" = dry-run ]; then
@@ -553,7 +764,13 @@ if [ "$MODE" = dry-run ]; then
 elif [ "$REWRITE_ENV" = 1 ]; then
   do_env_dir 750 "$ETC_DIR"
   TMP_ENV="$(umask 077; mktemp)"
-  DESK_TOKEN="$("$NODE_BIN" -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+  # Keep an existing bootstrap bearer: rewriting the file (--rotate-key, --port, --bind) used to
+  # mint a new one, and a new token only becomes valid after the service restarts, which made a
+  # bind change look like a broken desk.
+  DESK_TOKEN="$(env_value ORG_DESK_TOKEN || true)"
+  if ! printf '%s' "$DESK_TOKEN" | grep -qE '^[0-9a-f]{32,}$'; then
+    DESK_TOKEN="$("$NODE_BIN" -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+  fi
   HEAT_TOKEN="$(env_value ORG_HEAT_TOKEN || true)"
   {
     printf '# %s — written by deploy/org/install.sh at %s\n' "$ENV_FILE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -561,7 +778,10 @@ elif [ "$REWRITE_ENV" = 1 ]; then
     printf '# and quoting keeps the file safe if a human ever sources it in a shell.\n'
     printf '# Secrets stay out of the repository and out of every command line: systemd\n'
     printf '# hands this file to the process through EnvironmentFile= and nothing else.\n\n'
-    printf 'ORG_HOST=%s\n' "$DEFAULT_HOST"
+    printf '# bind address: 127.0.0.1 = loopback only (contract §4 default), 0.0.0.0 or this\n'
+    printf "# host's own address = reachable from the proxy container (then apply the shipped\n"
+    printf '# nftables guard, deploy/org/nftables/linkup-org.nft, and run firewall-test.sh).\n'
+    printf 'ORG_HOST=%s\n' "$HOST"
     printf 'ORG_PORT=%s\n' "$PORT"
     printf 'ORG_DB_PATH=%s/org.db\n' "$STATE_DIR"
     printf '# the desk root the vhost serves for / (also what the self-test fixture reads)\n'
@@ -618,9 +838,11 @@ rm -f "$RENDERED_UNIT"
 say "nginx locations snippet (rendered for this deployment)"
 RENDERED_CONF="${REL_DIR}/kit/nginx/linkup-org.locations.rendered.conf"
 if [ "$MODE" = dry-run ]; then
-  printf '   would: render %s with __ORG_PORT__=%s and __SITE_ROOT__=%s\n' "$RENDERED_CONF" "$PORT" "$SITE_ROOT"
+  printf '   would: render %s with __ORG_UPSTREAM__=%s, __ORG_PORT__=%s and __SITE_ROOT__=%s\n' \
+    "$RENDERED_CONF" "$UPSTREAM_HOST" "$PORT" "$SITE_ROOT"
 elif [ -d "$REL_DIR" ]; then
-  sed -e "s#__ORG_PORT__#${PORT}#g" -e "s#__SITE_ROOT__#${SITE_ROOT}#g" \
+  sed -e "s#__ORG_UPSTREAM__#${UPSTREAM_HOST}#g" -e "s#__ORG_PORT__#${PORT}#g" \
+      -e "s#__SITE_ROOT__#${SITE_ROOT}#g" \
       "${KIT_DIR}/nginx/linkup-org.locations.conf" > "$RENDERED_CONF"
   chmod 644 "$RENDERED_CONF"
   ok "rendered: (release)/kit/nginx/linkup-org.locations.rendered.conf"
@@ -649,7 +871,8 @@ elif [ "$DO_SYSTEMD" = yes ] && command -v systemctl >/dev/null 2>&1; then
     say "desk user (POST /org/v1/users — the service mints the scrypt hash, §9 row 25)"
     if [ -n "$DESK_SECRET_SOURCE" ]; then
       DESK_TOKEN_NOW="$(env_value ORG_DESK_TOKEN || true)"
-      if provision_desk "$DESK_SECRET" "http://${DEFAULT_HOST}:${PORT}" "$DESK_TOKEN_NOW"; then
+      # probe loopback on purpose: 0.0.0.0 is a bind, not a connect address
+      if provision_desk "$DESK_SECRET" "http://127.0.0.1:${PORT}" "$DESK_TOKEN_NOW"; then
         CHANGED=$((CHANGED + 1))
       else
         warn "the service is up but the desk user was not provisioned: sudo deploy/org/install.sh --provision-desk --desk-secret-file <file>"
@@ -681,7 +904,8 @@ cat <<EOF
    unit     : ${UNIT_FILE}
    signer   : key_id ${KEY_ID}  pk ${ORG_PK}
               src_id ${ORG_SRC_ID}  -> this key goes into org_keys.json (SPEC §7.2)
-   listen   : ${DEFAULT_HOST}:${PORT} (loopback; nginx terminates TLS)
+   listen   : ${HOST}:${PORT} $(if [ "$HOST_IS_LOOPBACK" = 1 ]; then printf '(loopback only; nginx terminates TLS)'; else printf '(reachable from the proxy container — apply deploy/org/nftables/linkup-org.nft)'; fi)
+   upstream : http://${UPSTREAM_HOST}:${PORT} (what the rendered nginx snippet proxies to)
    verify   : sudo deploy/org/verify.sh
    rollback : sudo deploy/org/rollback.sh      (one command, previous release)
    docs     : docs/ops/ORG-DEPLOY.md

@@ -321,6 +321,13 @@ final class AppState: ObservableObject {
     @Published var shareCrowdData: Bool {
         didSet { userDefaults.set(shareCrowdData, forKey: DefaultsKey.shareCrowdData) }
     }
+    /// ANNOUNCE-IOS (§5.3): "Organizer announcements online". ON by default so a phone that already has the
+    /// organizer host actually receives the desk's signed announcements (it never did before this task: nothing
+    /// under `ios/` called `/device/v1`). Turning it OFF makes no request at all, and it is inert on a build with
+    /// no host. Only the anonymous install key (§3 bearer) and `?since=`/`?zone=` leave the phone.
+    @Published var fetchAnnouncementsOnline: Bool {
+        didSet { userDefaults.set(fetchAnnouncementsOnline, forKey: DefaultsKey.fetchAnnouncementsOnline) }
+    }
     /// RADAR-3 (docs/spec/RADAR-3.md §3): "Share my position with friends nearby". Default OFF until accepted.
     /// Turning it OFF sends one encrypted FLAG_STOP to nearby friends that recently got our position.
     @Published var shareLocationNearby: Bool {
@@ -369,6 +376,8 @@ final class AppState: ObservableObject {
     @Published private(set) var heatmapZoneLevels: [HeatmapZoneLevel] = []
     /// HEAT-2: newest `updated_at` / `snapshot_at` behind the levels shown, nil with nothing to show.
     @Published private(set) var heatmapUpdatedAt: Date?
+    /// HEAT-GRID v2: the newest verified, unexpired ~50 m cell snapshot (BLE v2 BCAST or `GET /grid`), any venue.
+    @Published private(set) var heatGridSnapshot: HeatGridSnapshot?
     @Published private(set) var announcementNotificationStatus: AnnouncementNotificationAuthStatus = .notDetermined
     /// False until the system notification status was read once.
     @Published private(set) var notificationStatusKnown = false
@@ -559,6 +568,18 @@ final class AppState: ObservableObject {
     private var lastCrowdUplinkAt: UInt64?
     private var lastHeatmapFetchAt: UInt64?
     private var heatmapSyncInFlight = false
+    /// HEAT-GRID v2 (docs/spec/HEAT-GRID.md): verified grid snapshots (RAM only) and the v2 sync cadence.
+    private var heatGridStore = HeatGridClientStore()
+    private var lastGridUplinkAt: UInt64?
+    private var lastGridFetchAt: UInt64?
+    // ANNOUNCE-IOS (4a890f62): `GET /device/v1/announcements?since=` (ORGANIZER-PLATFORM §5.3).
+    /// The device announcement transport when the build has an organizer host; nil otherwise. Whether it may
+    /// actually be used is a separate, runtime consent gate (`announcementsSyncAllowed`).
+    private let announcementsSync: AnnouncementsSyncService?
+    /// The `?since=` cursor: always the SERVER's `server_time`, never this phone's clock (§5.3), and monotonic.
+    private var announcementsSince: UInt64?
+    private var lastAnnouncementFetchAt: UInt64?
+    private var announcementsSyncInFlight = false
     /// A location fix older than this no longer places the phone at a stage.
     private static let maxLocationAgeSec: TimeInterval = 120
 
@@ -605,6 +626,7 @@ final class AppState: ObservableObject {
         static let votedIssueReportIds = "linkup.votedIssueReportIds.v1"
         static let promptedIssueReportIds = "linkup.promptedIssueReportIds.v1"
         static let shareCrowdData = "linkup.shareCrowdData.v1"
+        static let fetchAnnouncementsOnline = "linkup.fetchAnnouncementsOnline.v1"
         static let showsHeatmapLayer = "linkup.showsHeatmapLayer.v1"
         static let shareLocationNearby = "linkup.radar3.shareNearby.v1"
         static let netLocationOptIn = "linkup.netLocationOptIn.v1"
@@ -623,6 +645,7 @@ final class AppState: ObservableObject {
         anonymousReportKeyStore: AnonymousReportKeyStoring? = nil,
         venueCatalog: VenueCatalogDocument = VenueCatalogDocument.loadBundled(),
         heatmapSyncService: HeatmapSyncService? = nil,
+        announcementsSyncService: AnnouncementsSyncService? = nil,
         heatZones: HeatZonesDocument? = nil,
         uwbCoordinator: RadarUWBCoordinator? = nil
     ) {
@@ -631,8 +654,9 @@ final class AppState: ObservableObject {
         self.userDefaults = userDefaults
         let underTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         self.autoStartsTransport = !underTests
-        self.anonymousReportKeyStore = anonymousReportKeyStore
+        let reportKeyStore: AnonymousReportKeyStoring = anonymousReportKeyStore
             ?? (underTests ? InMemoryAnonymousReportKeyStore() : KeychainAnonymousReportKeyStore())
+        self.anonymousReportKeyStore = reportKeyStore
         if let announcementNotificationClient {
             self.announcementNotificationClient = announcementNotificationClient
         } else if underTests {
@@ -673,6 +697,8 @@ final class AppState: ObservableObject {
         self.hideMessagePreviews = userDefaults.bool(forKey: DefaultsKey.hideMessagePreviews)
         self.muteAlerts = userDefaults.bool(forKey: DefaultsKey.muteAlerts)
         self.shareCrowdData = userDefaults.bool(forKey: DefaultsKey.shareCrowdData)
+        // ANNOUNCE-IOS: ON unless the user turned the organizer announcements fetch off (§5.3 consent gate).
+        self.fetchAnnouncementsOnline = userDefaults.object(forKey: DefaultsKey.fetchAnnouncementsOnline) as? Bool ?? true
         let storedShareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
         self.shareLocationNearby = storedShareLocationNearby
         let storedNetLocationOptIn = userDefaults.bool(forKey: DefaultsKey.netLocationOptIn)
@@ -692,6 +718,15 @@ final class AppState: ObservableObject {
         let cloudBaseURL: URL? = underTests ? nil : CloudBackend.baseURL()
         self.heatmapSync = heatmapSyncService
             ?? cloudBaseURL.map { HeatmapSyncClient(baseURL: $0) as HeatmapSyncService }
+        // ANNOUNCE-IOS (§5.3): the device announcements transport, same host and same "having it is not
+        // permission" rule as the crowd transport (`announcementsSyncAllowed`). The bearer IS this install's
+        // anonymous Ed25519 public key (§3/§5.0), read per request through the key store — never a new secret.
+        self.announcementsSync = announcementsSyncService
+            ?? cloudBaseURL.map { baseURL in
+                AnnouncementsSyncClient(baseURL: baseURL, bearer: {
+                    reportKeyStore.loadOrCreate().publicKey.rawRepresentation.hexString
+                }) as AnnouncementsSyncService
+            }
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
         let showOnboarding = UsernameOnboardingPolicy.shouldShowOnboarding(
@@ -834,6 +869,7 @@ final class AppState: ObservableObject {
         configureCallbacks()
         refreshAnnouncementNotificationStatus()
         startTransportIfFirstRunDone()
+        eventLogger.logUWBCaps(detail: NearbyInteractionPeerRanging.capabilitySnapshot().mapValues { .bool($0) })
     }
 
     /// LOW-9: once onboarding is finished, BLE starts at launch without waiting for the UI, so a background
@@ -1930,6 +1966,8 @@ final class AppState: ObservableObject {
                 self?.refreshCrowdDisplay()
                 self?.refreshIssueReports()
                 self?.refreshHeatmap()
+                // ANNOUNCE-IOS: the desk's signed announcements, on the same tick (§5.3, 60 s cadence inside).
+                self?.refreshAnnouncements()
             }
         }
     }
@@ -2214,10 +2252,14 @@ final class AppState: ObservableObject {
 
             case .heatmap:
                 // Verified at the §6.1 verify step (and relayed by the engine); the store adds the HEAT §5.5
-                // future_timestamp / expired / newer-than-latest rules.
+                // future_timestamp / expired / newer-than-latest rules. Payload version 2 is a HEAT-GRID cell grid.
                 guard let raw = try? frame.encode() else { return }
                 let t = now ?? UInt64(Date().timeIntervalSince1970)
-                applyHeatmapFrame(raw, nowSec: t)
+                if HeatGridCodec.isGridPayload(frame.payload) {
+                    applyHeatGridFrame(raw, nowSec: t)
+                } else {
+                    applyHeatmapFrame(raw, nowSec: t)
+                }
             }
 
         case .loc:
@@ -2342,9 +2384,17 @@ final class AppState: ObservableObject {
         return result
     }
 
-    /// Whether this phone may send a crowd report now (HEAT.md §2 rules 1–4 + the 60 s throttle).
-    func crowdUplinkPlan(now: Date) -> Result<HeatmapUplinkRules.Plan, HeatmapUplinkRules.Blocked> {
-        let fix = lastLocation.map {
+    /// HEAT-GRID v2: applies a BLE or `GET /grid` frame (same verify path) and refreshes the map snapshot.
+    @discardableResult
+    func applyHeatGridFrame(_ raw: Data, nowSec: UInt64) -> HeatGridClientStore.ApplyResult {
+        let result = heatGridStore.apply(rawFrame: raw, keyStore: keyStore, nowSec: nowSec)
+        updateHeatGridLayer(nowSec: nowSec)
+        return result
+    }
+
+    /// The phone's own fix as `HeatmapUplinkRules.Fix` (shared by the v1 and v2 uplink plans).
+    private var crowdUplinkFix: HeatmapUplinkRules.Fix? {
+        lastLocation.map {
             HeatmapUplinkRules.Fix(
                 lat: $0.coordinate.latitude,
                 lon: $0.coordinate.longitude,
@@ -2352,11 +2402,33 @@ final class AppState: ObservableObject {
                 timestampSec: $0.timestamp.timeIntervalSince1970
             )
         }
-        return HeatmapUplinkRules.plan(
+    }
+
+    /// HEAT-GRID v2: whether this phone may send a `POST /grid` now — the `/crowd` gates with its own cell instead
+    /// of a Nibiru zone, and its own 60 s floor (the server keeps a separate v2 rate table).
+    func gridUplinkPlan(now: Date) -> Result<HeatGridUplinkRules.Plan, HeatGridUplinkRules.Blocked> {
+        HeatGridUplinkRules.plan(
             sharingEnabled: shareCrowdData,
             crowd: crowdDisplay,
             crowdLevel: localCrowdLevel,
-            fix: fix,
+            fix: crowdUplinkFix,
+            lastUploadAt: lastGridUplinkAt,
+            nowSec: UInt64(now.timeIntervalSince1970)
+        )
+    }
+
+    /// PRIV-KEYLINK: `POST /grid` is signed with the crowd key, never with the anonymous report key.
+    func signGridUplink(_ plan: HeatGridUplinkRules.Plan) throws -> GridUplink {
+        try GridUplink.signed(plan, key: crowdSigningKey)
+    }
+
+    /// Whether this phone may send a crowd report now (HEAT.md §2 rules 1–4 + the 60 s throttle).
+    func crowdUplinkPlan(now: Date) -> Result<HeatmapUplinkRules.Plan, HeatmapUplinkRules.Blocked> {
+        HeatmapUplinkRules.plan(
+            sharingEnabled: shareCrowdData,
+            crowd: crowdDisplay,
+            crowdLevel: localCrowdLevel,
+            fix: crowdUplinkFix,
             zones: heatZones?.zones ?? [],
             lastUploadAt: lastCrowdUplinkAt,
             nowSec: UInt64(now.timeIntervalSince1970)
@@ -2370,7 +2442,8 @@ final class AppState: ObservableObject {
 
     /// One sync round: POST /crowd when the plan allows, GET /heatmap every re-emit period (90 s). A newer
     /// verified GET frame is also queued for BLE unchanged (hop 0, same signature), HEAT.md §6.
-    /// Both requests sit behind the opt-in gate: opted out (the default) → no network call at all.
+    /// Then the HEAT-GRID v2 round (`runHeatGridSync`). All requests sit behind the opt-in gate: opted out (the
+    /// default) → no network call at all.
     func runHeatmapSync(now: Date) async {
         guard let heatmapSync, heatmapSyncAllowed else { return }
         let t = UInt64(now.timeIntervalSince1970)
@@ -2381,17 +2454,119 @@ final class AppState: ObservableObject {
             _ = try? await heatmapSync.postCrowd(uplink)
         }
         // Symmetric window: a clock set back by more than the re-emit period must not block GET until it catches up.
-        if let last = lastHeatmapFetchAt, (t > last ? t - last : last - t) < UInt64(HeatConstants.reemitSec) { return }
-        lastHeatmapFetchAt = t
-        guard let response = try? await heatmapSync.fetchHeatmap(), let raw = response.frameData else { return }
-        if case .applied = applyHeatmapFrame(raw, nowSec: t), let frame = try? LinkUpFrame.decode(raw) {
-            relayEngine.originate(frame, now: t)
-            bleManager.notifyNewEligibleFrame(for: nil)
+        if Self.reemitDue(last: lastHeatmapFetchAt, now: t) {
+            lastHeatmapFetchAt = t
+            if let response = try? await heatmapSync.fetchHeatmap(), let raw = response.frameData,
+               case .applied = applyHeatmapFrame(raw, nowSec: t), let frame = try? LinkUpFrame.decode(raw) {
+                relayEngine.originate(frame, now: t)
+                bleManager.notifyNewEligibleFrame(for: nil)
+            }
         }
+        await runHeatGridSync(heatmapSync, now: now)
+    }
+
+    /// HEAT-GRID v2 round (Android `runGrid` + `runGridUplink`, same order): `GET /grid?cell=<own cell>` once per
+    /// re-emit period (90 s), then `POST /grid` when the plan allows (60 s floor). Runs only inside
+    /// `runHeatmapSync`, i.e. behind the same opt-in and foreground gates as `/crowd`. A verified, newer region
+    /// frame is also queued for BLE unchanged (hop 0, same signature), HEAT §6.
+    private func runHeatGridSync(_ heatmapSync: HeatmapSyncService, now: Date) async {
+        let t = UInt64(now.timeIntervalSince1970)
+        // Own cell from any last fix (no accuracy gate for a read, as on Android); no fix → no request.
+        if let location = lastLocation,
+           let ownCell = HeatGrid.cellIdOf(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude),
+           Self.reemitDue(last: lastGridFetchAt, now: t) {
+            lastGridFetchAt = t
+            if let response = try? await heatmapSync.fetchGrid(cellId: ownCell),
+               response.verifiedSnapshot(keyStore: keyStore, nowSec: t) != nil,
+               let raw = response.frameData,
+               case .applied = applyHeatGridFrame(raw, nowSec: t), let frame = try? LinkUpFrame.decode(raw) {
+                relayEngine.originate(frame, now: t)
+                bleManager.notifyNewEligibleFrame(for: nil)
+            }
+        }
+        if case let .success(plan) = gridUplinkPlan(now: now), let uplink = try? signGridUplink(plan) {
+            // Counted as an attempt either way, like /crowd.
+            lastGridUplinkAt = t
+            _ = try? await heatmapSync.postGrid(uplink)
+        }
+    }
+
+    // MARK: - ANNOUNCE-IOS: device announcement fetch (ORGANIZER-PLATFORM §5.3)
+
+    /// Consent gate for `GET /device/v1/announcements`: the user's "Organizer announcements online" switch and a
+    /// build with an organizer host. Either missing → no request at all.
+    private var announcementsSyncAllowed: Bool {
+        AnnouncementsSyncSettings.isEnabled(fetchOnline: fetchAnnouncementsOnline, isConfigured: announcementsSync != nil)
+    }
+
+    /// The app's existing 2 s tick asks for a fetch; the 60 s cadence and the consent gate decide below. Like the
+    /// crowd transport, no announcement traffic while the app is in the background.
+    func refreshAnnouncements(now: Date = Date()) {
+        guard announcementsSyncAllowed, appIsActive, !announcementsSyncInFlight else { return }
+        let t = UInt64(now.timeIntervalSince1970)
+        guard AnnouncementsCursor.isDue(last: lastAnnouncementFetchAt, now: t) else { return }
+        announcementsSyncInFlight = true
+        Task { @MainActor [weak self] in
+            await self?.runAnnouncementsSync(now: now)
+            self?.announcementsSyncInFlight = false
+        }
+    }
+
+    /// One fetch round: `GET /device/v1/announcements?since=<server clock>&zone=<my zone>`, then verify every row
+    /// and feed the survivors to the BLE receive path. Any failure (offline, 401 before enrollment, 5xx, an
+    /// unusable body) is a skipped minute — no retry storm, nothing displayed.
+    func runAnnouncementsSync(now: Date) async {
+        guard announcementsSyncAllowed, let service = announcementsSync else { return }
+        let t = UInt64(now.timeIntervalSince1970)
+        lastAnnouncementFetchAt = t
+        let zones = AnnouncementsQuery.zoneIds(
+            lat: lastLocation?.coordinate.latitude,
+            lon: lastLocation?.coordinate.longitude,
+            zones: heatZones?.zones ?? []
+        )
+        guard let response = try? await service.fetchAnnouncements(since: announcementsSince, zones: zones) else {
+            return
+        }
+        // §5.3: the cursor is the server's clock, and it only moves forward.
+        announcementsSince = AnnouncementsCursor.next(current: announcementsSince, serverTime: response.serverTime)
+        applyAnnouncementRows(response.announcements, nowSec: t)
+    }
+
+    /// Verifies every fetched row with the same codec + organizer key table as BLE (§5.3) and then hands it to the
+    /// ONE receive path, so an unsigned, mis-signed, mislabelled or expired frame can never reach
+    /// `organizerAlerts`. A verified frame also enters the relay queue exactly as if it had arrived over BLE
+    /// (`RelayEngine.receive` relays a hop-0 BCAST), which is how offline phones around this one get it (§7).
+    /// - Returns: how many rows ended up delivered to this phone.
+    @discardableResult
+    func applyAnnouncementRows(_ rows: [AnnouncementDTO], nowSec: UInt64) -> Int {
+        var delivered = 0
+        for row in rows {
+            guard let verified = row.verifiedAnnouncement(keyStore: keyStore, nowSec: nowSec) else { continue }
+            let outcome = handleIncomingRawFrame(verified.rawFrame, now: UInt32(clamping: nowSec))
+            if outcome.deliveredFrame != nil { delivered += 1 }
+        }
+        return delivered
+    }
+
+    /// ANNOUNCE-IOS test seam: the current `?since=` cursor (nil until the first usable answer).
+    var announcementsSinceForTesting: UInt64? { announcementsSince }
+
+    /// GET cadence shared by `/heatmap` and `/grid`: once per re-emit period, symmetric so a clock set back does
+    /// not block fetching until it catches up.
+    private static func reemitDue(last: UInt64?, now t: UInt64) -> Bool {
+        guard let last else { return true }
+        return (t > last ? t - last : last - t) >= UInt64(HeatConstants.reemitSec)
+    }
+
+    /// HEAT-GRID v2: publishes the unexpired grid snapshot (nil once it expired, so nothing stale is drawn).
+    private func updateHeatGridLayer(nowSec: UInt64) {
+        let current = heatGridStore.current(nowSec: nowSec)
+        if current != heatGridSnapshot { heatGridSnapshot = current }
     }
 
     /// Fresh organizer STAGE_UPDATE crowd levels win on stage zones (HEAT.md §5.5); then one row per zone.
     private func updateHeatmapLayer(nowSec: UInt64) {
+        updateHeatGridLayer(nowSec: nowSec)
         guard let zones = heatZones?.zones else { return }
         for zone in zones {
             guard let stage = zone.stage,

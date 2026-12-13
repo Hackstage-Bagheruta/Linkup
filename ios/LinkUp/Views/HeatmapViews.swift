@@ -61,6 +61,26 @@ enum HeatmapStyle {
         }
     }
 
+    /// HEAT-GRID v2: one square per cell (its half-open box), carrying its level (−1 for the reader's 0x0F).
+    static func gridFeatures(cells: [HeatGrid.PayloadCell]) -> [MLNPolygonFeature] {
+        cells.compactMap { cell in
+            guard let box = try? HeatGrid.cellBbox(cell.cellId) else { return nil }
+            let minLat = Double(box.minLatE6) / 1e6, maxLat = Double(box.maxLatE6) / 1e6
+            let minLon = Double(box.minLonE6) / 1e6, maxLon = Double(box.maxLonE6) / 1e6
+            var ring = [
+                CLLocationCoordinate2D(latitude: minLat, longitude: minLon),
+                CLLocationCoordinate2D(latitude: minLat, longitude: maxLon),
+                CLLocationCoordinate2D(latitude: maxLat, longitude: maxLon),
+                CLLocationCoordinate2D(latitude: maxLat, longitude: minLon),
+                CLLocationCoordinate2D(latitude: minLat, longitude: minLon),
+            ]
+            let feature = MLNPolygonFeature(coordinates: &ring, count: UInt(ring.count))
+            feature.identifier = NSNumber(value: cell.cellId)
+            feature.attributes = [levelAttribute: NSNumber(value: cell.level ?? -1)]
+            return feature
+        }
+    }
+
     /// "Updated just now" / "Updated 3 min ago".
     static func updatedText(_ updatedAt: Date?, now: Date) -> String {
         guard let updatedAt else { return "No crowd data yet" }

@@ -414,10 +414,10 @@ seen via `IDENTITY`, otherwise the first 4 bytes in hex. Example: `Alex → b2b2
 Both are URIs; parameters are case-sensitive; hex is lowercase. Percent-encoding per RFC 3986: space is
 `%20`, never `+`.
 
-### 8.1 Friend pairing (`v=1` legacy & `v=2` v1.3)
+### 8.1 Friend pairing (v=2 only; v=1 QR rejected)
 
 ```
-# v=1 (legacy v1.2 — manual mutual scan fallback, no 0x05/0x06/0x07)
+# v=1 (legacy v1.2 — documented for detection/rejection; current apps reject it)
 linkup://pair?v=1&id=<16 hex chars user_id>&n=<display name, percent-encoded UTF-8>
 
 # v=2 (v1.3 — signals FRIEND_REQ 0x05 / FRIEND_ACK 0x06 / FRIEND_CONFIRM 0x07 + LOC 0x04 capability)
@@ -427,13 +427,13 @@ linkup://pair?v=2&id=<16 hex chars user_id>&n=<display name, percent-encoded UTF
 - `pk` (`43` unpadded base64url chars → 32 B X25519), `ik` (`43` unpadded base64url chars → 32 B Ed25519),
   and `t` (`22` unpadded base64url chars → 16 B rotating 10-min single-use token) are **all required** when
   `v=2` (missing/malformed → reject URI).
-- Capability negotiation & legacy interop:
-  - v1.3 apps default to showing `v=2` QR AND offer an `"Older version (v1 QR)"` toggle so a v1.2 peer can
-    still scan and pair manually.
-  - A v1.2 peer scanning a `v=2` QR rejects the unknown `v` with a clear visible error (§8.2), prompting
-    the sender to toggle `"Older version (v1 QR)"`.
-  - A v1.3 peer scanning a `v=1` QR falls back to manual v1.2 pairing (adds locally without sending `0x05`).
-  - Unknown `v` (`!= 1` and `!= 2`) → reject with a visible error.
+- **Security: v=2 only (AUDIT-3, 2026-12-13).** Current apps generate and accept **only** `v=2`. There is no
+  `"Older version (v1 QR)"` toggle and no manual v1.2 fallback; the v1 URI above is documented only so the
+  parser can recognise and reject it.
+  - A peer on an older app that scans a `v=2` QR rejects the unknown `v` with a clear visible error (§8.2).
+    The sender cannot downgrade to v1; the peer must upgrade the app.
+  - A current app scanning a `v=1` QR rejects it with a visible error (§8.2); it never pairs via v1.
+  - Unknown `v` (`v != 2`, including `v = 1`) → reject with a visible error.
 - Re-scanning a friend's rotated `v=2` QR updates `pk`/`ik` and automatically resets `LOC` sequence
   counters via the new key fingerprint (§7.3).
 - MSG is only composed to paired friends; relaying does not require pairing.
@@ -583,6 +583,9 @@ The fixtures task derives one canonical vector per row from §9.
 
 ## 12. Changelog
 
+- **AUDIT-3 (2026-12-13)**: removed the `"Older version (v1 QR)"` toggle and the v1 QR fallback. Apps generate
+  and accept `v=2` only; `v=1`/own QR are rejected with a visible error (§8.1). The v1 URI stays documented for
+  detection/rejection only; no wire/frame change.
 - **v1.3.1** (`SPEC_CHANGE` for `RADAR-3` `932ebc1a`, approved by `alex-claude` #4087; additive, no `LOC` implementation was on main; §9 hex and every `fixtures/ble-v1.3.json` vector unchanged):
   `LOC` `loc_flags` bit 1 `FLAG_REQ` and bit 2 `FLAG_NOFIX`, `FLAG_STOP` must stand alone, invalid flags dropped after decryption (§5.3, §10).
   Radar-only application profile (when to send, 5 s rate, 30 s request window and receive TTL, default-OFF toggle) in `docs/spec/RADAR-3.md`;

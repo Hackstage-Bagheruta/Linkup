@@ -104,6 +104,29 @@ json_field() {
   printf '%s' "${1:-}" | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",}]*\)\"\{0,1\}.*/\1/p" | head -n1
 }
 
+# --------------------------------------------------------------------------- nft guard
+# ONE definition of "is the guard for this port actually in front of it", shared by install.sh
+# (which refuses to start a non-loopback service without it) and verify.sh's bind-guard gate.
+# Two things used to disagree about it — install.sh only *advised* the guard, verify.sh *gated*
+# it, and between them a split deploy could answer the world with nothing in front of the desk.
+#
+# Reading the kernel ruleset needs root + nft. A run that cannot inspect it has proven NOTHING,
+# so both answer "no": the gate fails closed, which is the safe direction. The `nft` call is the
+# authority on whether it could be read (as a plain user it exits non-zero with EPERM), which
+# also keeps one shape for `sudo` on the host and for the self-test's throwaway root.
+org_guard_table() { # -> the loaded inet linkup_org_guard text; exit 1 when it cannot be read
+  command -v nft >/dev/null 2>&1 || return 1
+  nft list table inet linkup_org_guard 2>/dev/null || return 1
+}
+org_guard_covers_port() { # port [table] -> 0 when the loaded table names that port and ends in reject/drop
+  local port="$1" table
+  if [ "$#" -ge 2 ]; then table="$2"; else table="$(org_guard_table)" || return 1; fi
+  [ -n "$table" ] || return 1
+  printf '%s' "$table" | grep -qE "dport ${port}[^0-9]" || return 1
+  printf '%s' "$table" | grep -qE 'reject|drop' || return 1
+  return 0
+}
+
 # --------------------------------------------------------------------------- misc
 hex64() { printf '%s' "$1" | grep -qE '^[0-9a-f]{64}$'; }
 port_free() { # port -> 0 when nothing listens

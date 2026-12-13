@@ -78,6 +78,17 @@ android {
                 test.systemProperty("robolectric.offline", "true")
                 test.systemProperty("robolectric.dependency.dir", depDir)
             }
+            // DEVICE-API live rehearsal (`DeviceApiLiveRoundTripTest`): opt-in only. Nothing is set for a
+            // normal run, so the suite stays hermetic and offline; passing
+            // `-PLINKUP_DEVICEAPI_LIVE=https://host` (or the env var of the same name) is what makes the
+            // one real round trip against a running `server/org` execute.
+            val deviceApiLive = (
+                (project.findProperty("LINKUP_DEVICEAPI_LIVE") as String?)
+                    ?: System.getenv("LINKUP_DEVICEAPI_LIVE")
+                )?.trim()?.takeIf { it.isNotEmpty() }
+            if (deviceApiLive != null) {
+                test.systemProperty("linkup.deviceapi.live", deviceApiLive)
+            }
         }
     }
 
