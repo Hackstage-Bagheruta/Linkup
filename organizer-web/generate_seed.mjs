@@ -11,7 +11,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { CATEGORIES, REPORT_CONSTANTS } from '../core/reports/report.mjs';
 
@@ -247,4 +247,7 @@ function main() {
   console.log(`wrote ${OUT}`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+// pathToFileURL, not `file://${argv[1]}`: the template form does not percent-encode, so any
+// checkout path containing a space (or #, %, ?) silently failed to run main() and the seed
+// test went red locally while CI, whose path has no spaces, stayed green.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
