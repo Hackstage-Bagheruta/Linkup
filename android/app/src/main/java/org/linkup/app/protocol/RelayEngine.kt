@@ -586,6 +586,9 @@ class RelayEngine(
         var relayedFrame: LinkUpFrame? = null
         var enqueueDetail: Map<String, Any> = emptyMap()
         if (canRelay) {
+            // Hop-0 invariant (iOS CentralPeerBinder relies on it): originators write hop 0 and only withRelayHop
+            // raises it. A locallyFetched frame is re-emitted at hop 0 with someone else's src_id; that is safe for
+            // the binder only because LOC is direct-only and never travels this path.
             relayedFrame = if (locallyFetched) frame else FrameCodec.withRelayHop(frame, ownUserId)
             enqueueDetail = enqueueLocked(relayedFrame, isOriginated = locallyFetched, nowSec = nowSec).toLogDetail()
         }

@@ -77,6 +77,48 @@ final class StaleBondBackoffTests: XCTestCase {
         XCTAssertTrue(loggedMessages.contains { $0.contains("Forget Device") && $0.contains("Settings > Bluetooth") })
     }
 
+    /// PAIR-ACK-STALE-BOND (632ae482): field trace 07:55 - a stale-bond failure on the initiator's peripheral
+    /// blocked every connect for 60 s while the FRIEND_ACK lived 30 s, so the ACK was never attempted.
+    func testUrgentDeliveryShrinksStaleBondBackoffToRetryInterval() throws {
+        let logURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("linkup-stale-bond-urgent-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: logURL) }
+
+        let (manager, _) = try makeManager(logURL: logURL)
+        let peripheralId = UUID()
+        let initiator = try XCTUnwrap(Data(hexString: "16fd95ca245620af"))
+        let failedAt = Date()
+        manager.handleDisconnectError(
+            for: peripheralId,
+            peerId: initiator,
+            error: staleBondNSError(),
+            defaultReason: "normal",
+            now: failedAt
+        )
+
+        // No urgent delivery: the historical 60 s backoff holds.
+        XCTAssertTrue(manager.isStaleBondBlockingConnect(peripheralId: peripheralId, now: failedAt.addingTimeInterval(5)))
+
+        // A FRIEND_ACK becomes urgent (AppState.requestUrgentDelivery after FRIEND_REQ).
+        manager.requestUrgentDelivery(for: initiator, windowSeconds: 30)
+        XCTAssertTrue(
+            manager.isStaleBondBlockingConnect(peripheralId: peripheralId, now: failedAt.addingTimeInterval(1)),
+            "right after a failure the retry still waits urgentStaleBondRetryInterval"
+        )
+        XCTAssertFalse(
+            manager.isStaleBondBlockingConnect(
+                peripheralId: peripheralId,
+                now: failedAt.addingTimeInterval(LinkUpBLEManager.urgentStaleBondRetryInterval + 0.5)
+            ),
+            "inside the ACK's 30 s window a stale-bond peripheral is retried, not skipped for 60 s"
+        )
+        XCTAssertTrue(
+            manager.isInStaleBondBackoff(peripheralId: peripheralId, now: failedAt.addingTimeInterval(10)),
+            "the 60 s window itself (and the Forget Device hint) is unchanged"
+        )
+        XCTAssertLessThan(LinkUpBLEManager.urgentStaleBondRetryInterval, 30)
+    }
+
     func testClearStaleBondBackoffOnConnectRemovesWindowImmediately() throws {
         let logURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("linkup-stale-bond-clear-\(UUID().uuidString).jsonl")

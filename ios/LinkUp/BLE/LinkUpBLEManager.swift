@@ -72,6 +72,14 @@ public final class LinkUpBLEManager: NSObject,
     /// reconnect *unless a new frame became eligible for that peer* — a fresh `FRIEND_ACK` is exactly that.
     public static let urgentDeliveryRetryInterval: TimeInterval = 1.0
 
+    /// PAIR-ACK-STALE-BOND (632ae482, field trace 2026-12-13 07:55, Ania <- Rares): a `CBError 14` on the
+    /// initiator's peripheral starts the 60 s stale-bond backoff, and a `FRIEND_ACK` lives 30 s, so one stale-bond
+    /// failure just before the REQ meant the ACK was never even attempted (`pairing_ack_queued`, then 46 s with zero
+    /// `gatt_connect`). While a delivery is urgent the backoff shrinks to this interval since the last failure; the
+    /// same peripheral did connect between failures in the field (identity ok x12 vs stale_bond x33), so a retry is
+    /// worth a radio slot. Outside an urgent window the 60 s backoff is unchanged.
+    public static let urgentStaleBondRetryInterval: TimeInterval = 3.0
+
     // MARK: - BUGHUNT-1 F2: per-peripheral state lifetime
 
     /// A peripheral handle not seen for this long is dropped from every per-peripheral dictionary.
@@ -1228,7 +1236,7 @@ public final class LinkUpBLEManager: NSObject,
             return false
         }
 
-        if isInStaleBondBackoff(peripheralId: peripheralId, now: now) {
+        if isStaleBondBlockingConnect(peripheralId: peripheralId, now: now) {
             return false
         }
 
@@ -1326,8 +1334,8 @@ public final class LinkUpBLEManager: NSObject,
             return nil
         }
 
-        // Respect 60 s stale-bond backoff even when new frames are eligible.
-        if isInStaleBondBackoff(peripheralId: peripheralId) {
+        // Respect 60 s stale-bond backoff even when new frames are eligible (shortened only while urgent).
+        if isStaleBondBlockingConnect(peripheralId: peripheralId, now: Date()) {
             return nil
         }
 
@@ -1571,7 +1579,7 @@ public final class LinkUpBLEManager: NSObject,
             return false
         }
         guard let peripheralId = latestPeripheralIdByUserId[userId],
-              !isInStaleBondBackoff(peripheralId: peripheralId)
+              !isStaleBondBlockingConnect(peripheralId: peripheralId, now: Date())
         else {
             return false
         }
@@ -1786,6 +1794,16 @@ public final class LinkUpBLEManager: NSObject,
             return false
         }
         return now < backoffUntil
+    }
+
+    /// The connect gate: the 60 s stale-bond backoff, except while a delivery is urgent (a pairing `FRIEND_ACK` /
+    /// `RECEIPT`), when a retry is allowed `urgentStaleBondRetryInterval` after the last stale-bond failure.
+    internal func isStaleBondBlockingConnect(peripheralId: UUID, now: Date = Date()) -> Bool {
+        guard isInStaleBondBackoff(peripheralId: peripheralId, now: now) else { return false }
+        guard hasUrgentDelivery(now: now),
+              let backoffUntil = pairingErrorBackoffUntilByPeripheralId[peripheralId] else { return true }
+        let failedAt = backoffUntil.addingTimeInterval(-Self.pairingErrorBackoffSeconds)
+        return now.timeIntervalSince(failedAt) < Self.urgentStaleBondRetryInterval
     }
 
     /// Clears any active stale-bond backoff for `peripheralId` (invoked on successful `didConnect`).
