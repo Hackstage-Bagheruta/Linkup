@@ -146,9 +146,13 @@ final class OrganizerFrameSyncTests: XCTestCase {
         for entry in frames + errors where entry["id"] as? String == id {
             return try XCTUnwrap(Data(hexString: try XCTUnwrap(entry["frame"] as? String)))
         }
-        // A renamed or missing vector must break the canonical assertion, never silently switch it off (review N7a).
+        // A renamed or missing vector must FAIL the test, never be skipped (review F2: `XCTFail` followed by
+        // `throw XCTSkip` reports the whole test as SKIPPED, so a renamed vector silently switches off every
+        // canonical assertion below it). Throwing a plain error keeps this helper `throws` and leaves the test red.
         XCTFail("vector frame \(id) is missing from core/reports/traces/report_vectors.json")
-        throw XCTSkip("missing vector \(id)")
+        throw NSError(domain: "OrganizerFrameSyncTests", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "vector frame \(id) is missing from core/reports/traces/report_vectors.json"
+        ])
     }
 
     /// A real organizer-signed RESOLVE frame (LOW-6 §2.3, `key_id` 1), optionally with a broken signature.
@@ -899,6 +903,47 @@ final class OrganizerFrameSyncTests: XCTestCase {
 
     }
 
+    /// Review F1 (blocking) regression: a frame fetched over HTTPS has its TTL and its `created_at` judged on the
+    /// **server's** clock. A phone 3 h ahead used to drop a live announcement as `.expired`, a phone 3 h behind as
+    /// `.clockSkew` — and because the `since` cursor then advanced past it, the announcement was lost for good.
+    /// Both directions must deliver now, and the two drop reasons are still what the skewed clock produces (control).
+    @MainActor
+    func testAnnouncementValidityIsJudgedOnTheServerClockInBothSkewDirections() async throws {
+        let transport = StubOrganizerTransport()
+        let app = makeApp(transport: transport)
+        let t: UInt32 = 1_797_100_000
+
+        // (a) device 3 h AHEAD of the server: by its own clock this 1 h alert expired 2 h ago.
+        let control = try makeSignedAlertBytes(text: "Control, ahead", createdAt: t, keyStore: app.keyStore)
+        XCTAssertEqual(app.handleIncomingRawFrame(try XCTUnwrap(Data(hexString: control)), now: t + 10_800),
+                       .drop(.expired), "the skewed device clock does drop it — that was the bug")
+
+        let ahead = try makeSignedAlertBytes(text: "Gate 3 closed", createdAt: t, keyStore: app.keyStore)
+        transport.announcementResponse = DeviceAnnouncementsResponse(
+            serverTime: t + 60,
+            announcements: [DeviceAnnouncementDTO(frameHex: ahead.hexString, msgId: "skew-ahead", kind: "alert",
+                                                  keyId: 1)]
+        )
+        await app.refreshOrganizerAnnouncements(transport: transport, now: t + 10_800)
+        XCTAssertEqual(app.organizerAlerts.map(\.text), ["Gate 3 closed"],
+                       "judged on server_time: still live, delivered to Messages")
+
+        // (b) device 3 h BEHIND: the same announcement looks like it arrived from the future.
+        let controlBehind = try makeSignedAlertBytes(text: "Control, behind", createdAt: t + 1, keyStore: app.keyStore)
+        XCTAssertEqual(app.handleIncomingRawFrame(try XCTUnwrap(Data(hexString: controlBehind)), now: t - 10_800),
+                       .drop(.clockSkew), "the other skew direction produces the other clock drop")
+
+        let behind = try makeSignedAlertBytes(text: "Water point open", createdAt: t + 1, keyStore: app.keyStore)
+        transport.announcementResponse = DeviceAnnouncementsResponse(
+            serverTime: t + 60,
+            announcements: [DeviceAnnouncementDTO(frameHex: behind.hexString, msgId: "skew-behind", kind: "alert",
+                                                  keyId: 1)]
+        )
+        await app.refreshOrganizerAnnouncements(transport: transport, now: t - 10_800)
+        XCTAssertEqual(app.organizerAlerts.count, 2, "both announcements delivered on the server's clock")
+        XCTAssertTrue(app.organizerAlerts.contains { $0.text == "Water point open" })
+    }
+
     @MainActor
     func testPriorityTwoAnnouncementRaisesTheBanner() throws {
         let transport = StubOrganizerTransport()
@@ -928,6 +973,18 @@ final class OrganizerFrameSyncTests: XCTestCase {
         ))
         XCTAssertNil(app.priorityAnnouncementBanner, "priority 7 is not 2")
         XCTAssertEqual(app.organizerAlerts.count, 3, "it is still in Messages")
+
+        // Review N4: the clamp is 0...2, so the negative control has to cover the whole rejected range, not just 7.
+        for (offset, code) in [UInt32(3), UInt32(255)].enumerated() {
+            let at = t + 3 + UInt32(offset)
+            let raw = try makeSignedAlertBytes(text: "Priority \(code)", createdAt: at, keyStore: app.keyStore)
+            XCTAssertTrue(app.ingestOrganizerAnnouncement(
+                DeviceAnnouncementDTO(frameHex: raw.hexString, msgId: "p\(code)", priority: Int(code)),
+                now: at
+            ))
+            XCTAssertNil(app.priorityAnnouncementBanner, "priority \(code) is not 2: no banner")
+        }
+        XCTAssertEqual(app.organizerAlerts.count, 5, "and both are still verified announcements in Messages")
     }
 
     func testAnnouncementCursorOnlyMovesForwardAndStaysBounded() {

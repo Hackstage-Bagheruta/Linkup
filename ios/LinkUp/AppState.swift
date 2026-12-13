@@ -2840,10 +2840,15 @@ final class AppState: ObservableObject {
 
         // frames[] first: this is the convergence mechanism, so a RESOLVE inside this response is applied (and seen
         // by the hint check below) before anything is rendered.
+        //
+        // Review F1 (blocking): these frames came from the server, so their `created_at`/`expires_at` are on the
+        // server's clock. Judging them on the device clock made a phone that is ahead drop a live RESOLVE as
+        // `.expired` (and one that is behind drop it as `.clock_skew`). `server_time` is the only clock both sides
+        // agree on, so that is what the relay engine sees here — the same rule the `since` cursors already follow.
         isApplyingServerFrames = true
         for hex in response.frames {
             guard let raw = Data(hexString: hex) else { continue }
-            handleIncomingRawFrame(raw, fromPeerId: nil, now: now)
+            handleIncomingRawFrame(raw, fromPeerId: nil, now: response.serverTime)
         }
         isApplyingServerFrames = false
 
@@ -2892,7 +2897,8 @@ final class AppState: ObservableObject {
             return
         }
         for item in response.announcements {
-            ingestOrganizerAnnouncement(item, now: now)
+            // Review F1 (blocking): the frame's TTL is judged on the server's clock, never the device's.
+            ingestOrganizerAnnouncement(item, now: now, serverClock: response.serverTime)
         }
         // The server's own clock, monotone: an in-flight publish is re-fetched next round and the seen-id set makes
         // that repeat a no-op, while a skewed device clock can no longer create a permanent gap.
@@ -2904,8 +2910,17 @@ final class AppState: ObservableObject {
     /// against `org_keys.json`, dedup, relay) → `processDeliveredFrame` (Messages / stage store / notification). A
     /// frame whose signature or key does not verify is dropped there and LOG-v1-logged with the radio's own drop
     /// reasons; an item whose `frame_hex` is not a usable frame is logged here as `organizer_announcement_rejected`.
+    ///
+    /// - Parameter now: the device clock, used for the local LOG-v1 timestamps.
+    /// - Parameter serverClock: `server_time` from the response that carried the item — the clock the frame's own
+    ///   TTL and `created_at` must be judged against (review F1). `nil` for a frame that did not come from the server
+    ///   (tests, replay), where the device clock is the only one available.
     @discardableResult
-    func ingestOrganizerAnnouncement(_ item: DeviceAnnouncementDTO, now: UInt32) -> Bool {
+    func ingestOrganizerAnnouncement(
+        _ item: DeviceAnnouncementDTO,
+        now: UInt32,
+        serverClock: UInt32? = nil
+    ) -> Bool {
         guard let raw = item.frameData else {
             // Bad hex / impossible length: nothing to verify, but it must be visible in the log.
             let id = item.msgId ?? String(item.frameHex.prefix(32))
@@ -2922,9 +2937,17 @@ final class AppState: ObservableObject {
         let frameIdHex = (try? LinkUpFrame.decode(raw)).map { EventLogger.hex16($0.msgId) }
         let id = item.msgId ?? frameIdHex ?? String(item.frameHex.prefix(32))
         guard announcementCursor.shouldIngest(id: id) else { return false }
-        let outcome = handleIncomingRawFrame(raw, fromPeerId: nil, now: now)
-        announcementCursor.markSeen(id: id)
-        saveAnnouncementCursor()
+        let outcome = handleIncomingRawFrame(raw, fromPeerId: nil, now: serverClock ?? now)
+        // Seen-ids exist to dedup, not to make a clock judgement permanent: a frame dropped only because of its TTL
+        // or its `created_at` (the two reasons a skewed phone produces) stays unseen, so a later round — same bytes,
+        // sane clock — can still deliver it. Everything else is deterministic and is marked seen once.
+        switch outcome {
+        case .drop(.expired), .drop(.clockSkew):
+            break
+        default:
+            announcementCursor.markSeen(id: id)
+            saveAnnouncementCursor()
+        }
         guard let delivered = outcome.deliveredFrame else { return false }
         if delivered.type == .bcast, item.isPriorityBanner,
            let alert = organizerAlerts.first(where: { $0.id == delivered.msgId }) {
