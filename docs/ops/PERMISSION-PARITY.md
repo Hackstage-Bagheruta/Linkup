@@ -197,7 +197,9 @@ Android's resting pill copy today: `⚠ Bluetooth paused · Tap to turn on` (`Re
 3. **No re-prompt after a denial/none after "Not now".** `Not now` on any card is permanent for that card
    (persisted flag), not per-launch.
 4. **No manifest / `Info.plist` drift beyond §4.** No new permission, no removed permission, no new usage
-   description, no `ACCESS_BACKGROUND_LOCATION`, no beacon/mesh additions, no `INTERNET` added by hand.
+   description, no `ACCESS_BACKGROUND_LOCATION`, no beacon/mesh additions. `INTERNET` is explicitly declared in
+   §4 (`817c5db3`) for the opt-in HTTPS uplink (`/crowd`, `/heatmap`, `/loc`, default OFF) rather than inherited
+   implicitly from MapLibre's AAR manifest merger.
 5. **No blocking permission wall.** Every card and every denied state is dismissible; the app is always usable
    read-only.
 6. **No `startForegroundService` before `hasAllBlePermissions()`** (Android 14+ throws otherwise).
@@ -226,7 +228,7 @@ must not change in this work:
 Notifications need **no** `Info.plist` key on iOS; there is no `UIBackgroundModes` change in this task
 (`bluetooth-central`, `bluetooth-peripheral`, `location` stay as they are).
 
-Android `android/app/src/main/AndroidManifest.xml` **@ `f0ca78a`** — exact declared set:
+Android `android/app/src/main/AndroidManifest.xml` — exact declared set (baseline `f0ca78a` + explicit `INTERNET` from `817c5db3`):
 
 ```
 BLUETOOTH (maxSdkVersion=30) · BLUETOOTH_ADMIN (maxSdkVersion=30)
@@ -234,6 +236,7 @@ BLUETOOTH_SCAN · BLUETOOTH_ADVERTISE · BLUETOOTH_CONNECT
 ACCESS_FINE_LOCATION · ACCESS_COARSE_LOCATION        ← COARSE already declared; keep both in the same request
 CAMERA · POST_NOTIFICATIONS · VIBRATE
 FOREGROUND_SERVICE · FOREGROUND_SERVICE_CONNECTED_DEVICE · FOREGROUND_SERVICE_LOCATION
+INTERNET                                             ← explicit (817c5db3) for opt-in HTTPS uplink (default OFF); previously merged implicitly from MapLibre AAR
 ```
 
 `usesPermissionFlags="neverForLocation"` on `BLUETOOTH_SCAN` is **not** in scope here (audit §6.1 open check).
