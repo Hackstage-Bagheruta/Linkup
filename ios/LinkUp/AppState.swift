@@ -898,7 +898,9 @@ final class AppState: ObservableObject {
         if let exchange = uwbRangeExchange {
             // A peer's RANGE request can arrive before this phone's own session minted a token; announcing it is
             // what lets the exchange answer with a token that belongs to the session that is really running.
-            uwbCoordinator.setLocalTokenHandler { friendID, token in
+            // `uwbCoordinator` is an IUO property, so it must be unwrapped explicitly here: inside this
+            // initialiser the implicit unwrap does not apply (found by alex-claude's first real Xcode build).
+            uwbCoordinator?.setLocalTokenHandler { friendID, token in
                 exchange.announce(localToken: token, for: friendID)
             }
         }
