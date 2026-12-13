@@ -263,17 +263,22 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
         turn: TurnUi? = null,
         compassMode: CompassMode = CompassMode.NO_DATA,
         compassHint: String? = null,
+        compassWedgeDeg: Double? = null,
     ) {
         // The arrow exists only in CompassMode.ARROW; look_around/no_data render the honest text.
+        val activeWedge = if (compassMode == CompassMode.ARROW) compassWedgeDeg?.takeIf { it.isFinite() && it > 0.0 } else null
         findView.setBearing(if (compassMode == CompassMode.ARROW) relativeBearingDeg else null)
+        findView.setCompassWedge(activeWedge)
         findView.setDistance(distanceM, ageSec, accuracyM, label)
         applyWarmth(warmth)
         sourcesView.text = sourceLabel.orEmpty()
         sourcesView.visibility = if (sourceLabel.isNullOrBlank()) View.GONE else View.VISIBLE
         impreciseView.text = impreciseHint.orEmpty()
         impreciseView.visibility = if (impreciseHint.isNullOrBlank()) View.GONE else View.VISIBLE
-        compassModeView.text = compassHint.orEmpty()
-        compassModeView.visibility = if (compassHint.isNullOrBlank()) View.GONE else View.VISIBLE
+        val modeNote = compassHint?.takeIf { it.isNotBlank() }
+            ?: activeWedge?.let { "arrow \u00B1${Math.round(it)}\u00B0" }
+        compassModeView.text = modeNote.orEmpty()
+        compassModeView.visibility = if (modeNote.isNullOrBlank()) View.GONE else View.VISIBLE
         applyTurn(turn)
     }
 

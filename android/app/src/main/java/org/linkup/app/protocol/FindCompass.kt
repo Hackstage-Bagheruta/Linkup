@@ -1,6 +1,12 @@
 package org.linkup.app.protocol
 
 import org.linkup.app.signal.CompassMath
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan
+import kotlin.math.floor
+import kotlin.math.roundToLong
+import kotlin.math.sign
 
 /**
  * FIND-COMPASS (task 877f0fd0, spec `docs/spec/FIND-COMPASS.md`): the Find screen for ONE friend.
@@ -36,6 +42,8 @@ sealed class CompassPlot {
         val label: String,
         /** F1: the RSSI contradicted the GPS, so the direction is junk rather than noisy. */
         val rssiOverride: Boolean = false,
+        /** #9044: un-clamped GPS-to-GPS distance in metres; drives honest distance bands and ±sigma wedge. */
+        val trueDistanceM: Double? = null,
     ) : CompassPlot()
 
     /** A friend with no usable geometry; [distanceM] null means "no distance to report". */
@@ -58,6 +66,8 @@ data class CompassResult(
     val arrowDeg: Double?,
     val label: String?,
     val precisionM: Double?,
+    val distanceText: String? = null,
+    val wedgeDeg: Double? = null,
     val state: CompassState,
 )
 
@@ -66,8 +76,49 @@ object FindCompass {
     const val ARROW_ENTER_TICKS = 2
     const val ARROW_EXIT_SEC = 5L
     const val MAX_HEADING_ACCURACY_DEG = Radar6.COMPASS_MAX_ACCURACY_DEG
+    /** #9044: arrow is drawn as a ±sigma wedge, sigma = atan(u / d); above this -> Look around. */
+    const val MAX_WEDGE_DEG = 25.0
+    const val BAND_RIGHT_HERE_M = 2.0
+    const val BAND_NEARBY_M = 10.0
+    const val BAND_SAME_AREA_M = 25.0
+    const val POOR_HALO_M = 25.0
+
+    object DistanceText {
+        const val RIGHT_HERE = "right here"
+        const val NEARBY = "nearby"
+        const val SAME_AREA = "same area"
+        const val UNCERTAIN = "distance uncertain"
+    }
 
     fun newState(): CompassState = CompassState()
+
+    /** #9044 honest distance copy (never "close by" for a 50 m error bar). */
+    fun distanceText(plot: CompassPlot?): String? {
+        if (plot == null) return null
+        if (plot !is CompassPlot.Point) return (plot as CompassPlot.ListRow).label
+        val d = plot.trueDistanceM
+        val u = plot.haloM
+        if (d == null || !d.isFinite() || !u.isFinite()) return DistanceText.UNCERTAIN
+        if (d > 2.0 * u) return "~${d.roundToLong()} m"
+        if (u > POOR_HALO_M) return DistanceText.UNCERTAIN
+        val upper = d + u
+        return when {
+            upper <= BAND_RIGHT_HERE_M -> DistanceText.RIGHT_HERE
+            upper <= BAND_NEARBY_M -> DistanceText.NEARBY
+            upper <= BAND_SAME_AREA_M -> DistanceText.SAME_AREA
+            else -> DistanceText.UNCERTAIN
+        }
+    }
+
+    /** #9044 wedge half-angle in degrees (0.1° half away from zero), sigma = atan(u / d); null without geometry. */
+    fun wedgeDeg(plot: CompassPlot?): Double? {
+        if (plot !is CompassPlot.Point) return null
+        val d = plot.trueDistanceM
+        val u = plot.haloM
+        if (d == null || !d.isFinite() || !u.isFinite() || d <= 0.0 || u < 0.0) return null
+        val s = atan(u / d) * 180.0 / PI
+        return sign(s) * floor(abs(s) * 10.0 + 0.5) / 10.0
+    }
 
     /** F2 compass rule: unknown accuracy (null) counts as usable; 45 deg is inclusive, 46 is not. */
     fun headingUsable(headingDeg: Double?, headingAccuracyDeg: Double?): Boolean {
@@ -102,14 +153,18 @@ object FindCompass {
                 arrowDeg = null,
                 label = label,
                 precisionM = null,
+                distanceText = label,
+                wedgeDeg = null,
                 state = CompassState(mode = CompassMode.NO_DATA),
             )
         }
 
         val point = plot as? CompassPlot.Point
-        val isPoint = point != null
         val headingOk = headingUsable(headingDeg, headingAccuracyDeg)
-        val bearingKnown = point != null && point.bearingKnown && headingOk
+        val wedge = wedgeDeg(plot)
+        val text = distanceText(plot)
+        val bearingKnown = point != null && point.bearingKnown && headingOk &&
+            wedge != null && wedge <= MAX_WEDGE_DEG
         val precisionM = point?.haloM?.takeIf { it.isFinite() }
 
         if (point != null && bearingKnown && headingDeg != null) {
@@ -123,6 +178,8 @@ object FindCompass {
                 arrowDeg = if (showArrow) arrowDeg else null,
                 label = label,
                 precisionM = precisionM,
+                distanceText = text,
+                wedgeDeg = if (showArrow) wedge else null,
                 state = CompassState(
                     mode = mode,
                     knownStreak = knownStreak,
@@ -146,6 +203,8 @@ object FindCompass {
                 arrowDeg = CompassMath.normalizeAngleDeg(prevState.lastBearingDeg!! - headingDeg),
                 label = label,
                 precisionM = precisionM,
+                distanceText = text,
+                wedgeDeg = wedge,
                 state = prevState.copy(mode = CompassMode.ARROW, knownStreak = 0),
             )
         }
@@ -155,6 +214,8 @@ object FindCompass {
             arrowDeg = null,
             label = label,
             precisionM = precisionM,
+            distanceText = text,
+            wedgeDeg = null,
             state = CompassState(mode = CompassMode.LOOK_AROUND),
         )
     }
@@ -168,6 +229,7 @@ fun Radar6Plot.toCompassPlot(): CompassPlot = when (this) {
         haloM = haloM,
         label = label,
         rssiOverride = rssiOverride,
+        trueDistanceM = trueDistanceM,
     )
     is Radar6Plot.ListEntry -> CompassPlot.ListRow(distanceM = distanceM, label = label)
 }

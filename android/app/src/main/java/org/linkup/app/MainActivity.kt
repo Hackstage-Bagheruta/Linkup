@@ -2038,6 +2038,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         var compassLabel: String? = null
         var compassHint: String? = null
         var compassAccuracyM: Double? = null
+        var compassWedgeDeg: Double? = null
         val pin = radar6FindPeerBytes?.let { latestPin(it, radar6FindPeerName ?: "") }
         if (pin != null) {
             val own = (bleService as? LinkUpBleService)?.ownRadarFix(nowSec)
@@ -2084,6 +2085,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                     bearingKnown = it.bearingKnown,
                     haloM = it.haloM,
                     label = it.label,
+                    trueDistanceM = it.trueDistanceM,
                 )
             } ?: snapshot?.let {
                 CompassPlot.ListRow(
@@ -2104,7 +2106,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             radar6CompassState = compass.state
             compassArrowDeg = compass.arrowDeg
             compassMode = compass.mode
-            compassLabel = compass.label
+            compassLabel = compass.distanceText ?: compass.label
+            compassWedgeDeg = compass.wedgeDeg
             compassHint = when (compass.mode) {
                 CompassMode.ARROW -> null
                 CompassMode.LOOK_AROUND -> "Look around \u2014 direction unknown, follow the warmth"
@@ -2138,6 +2141,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             impreciseHint = hints?.detail,
             compassMode = compassMode,
             compassHint = compassHint,
+            compassWedgeDeg = compassWedgeDeg,
             turn = Radar6FindOverlay.TurnUi(
                 active = radar6TurnActive,
                 relativeBearingDeg = turnRelativeBearingDeg,
