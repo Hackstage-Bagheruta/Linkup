@@ -2,23 +2,24 @@ import Foundation
 import XCTest
 @testable import LinkUp
 
-/// Pure §8 QR-payload tests for the iOS pairing path.
+/// Pure §8 QR-payload tests for the iOS pairing path — revision R2 (main@5f5b49a, v1.3).
 ///
-/// Added by task QR-PAIRING-AUDIT-IOS (branch `qr-audit-ios`).
-/// See `docs/ops/QR-PAIRING-AUDIT-IOS.md` for the failure-mode catalogue these pin.
+/// Added by task QR-PAIRING-AUDIT-IOS (branch `qr-audit-ios`); rewritten in R2 after
+/// fix/qr-pairing (e990254) introduced `linkup://pair?v=2` (X25519 pk, Ed25519 ik, 16-byte
+/// token t) and refused raw `+`/whitespace in `n`.
+/// See `docs/ops/QR-PAIRING-AUDIT-IOS.md` §8 for the finding status table.
 ///
 /// IMPORTANT: the audit host is Linux with no `swiftc`/`xcodebuild`, so this file was
-/// **not executed** by the auditor. It compiles and runs in CI job `ios`
-/// (`.github/workflows/ci.yml:39-58`, `xcodebuild … test`) and locally via
+/// **not executed** by the auditor — not in R1 and not in R2. It compiles and runs in CI job
+/// `ios` (`.github/workflows/ci.yml:39-58`) and locally via
 /// `xcodebuild -project LinkUp.xcodeproj -scheme LinkUp -destination 'platform=iOS Simulator,name=iPhone 15' test`.
 ///
-/// Test naming:
-///   * `testContract…` — SPEC §8 requirements. Must pass before and after the fix.
-///   * `testFixture…`  — replays `fixtures/qr-v1.json`, the shared cross-platform contract
-///                       file that this audit added. Android replays the same file.
-///   * `testPin…`      — documents TODAY's behaviour, including the parts the audit calls
-///                       bugs. A `testPin…` that starts failing means the matching finding
-///                       was fixed: update the expectation and the finding together.
+/// Naming:
+///   `testContract…` — SPEC §8 requirements; must pass before and after a fix.
+///   `testFixture…`  — replays `fixtures/qr-v1.json`, the shared cross-platform contract file
+///                     this audit added; Android replays the same file from node.
+///   `testPin…`      — documents TODAY's behaviour, including what the audit calls bugs. A
+///                     `testPin…` that starts failing means the finding was fixed: update both.
 final class QRPairingAuditTests: XCTestCase {
 
     // MARK: - Fixtures (fixtures/qr-v1.json)
@@ -26,12 +27,16 @@ final class QRPairingAuditTests: XCTestCase {
     private struct QRFixFile: Decodable {
         let decode: [DecodeVector]
         let encode: [EncodeVector]
+
+        enum CodingKeys: String, CodingKey { case decode, encode }
     }
 
     private struct DecodeVector: Decodable {
         let id: String
         let uri: String
         let expected: Expected
+
+        enum CodingKeys: String, CodingKey { case id, uri, expected }
 
         struct Expected: Decodable {
             let ok: Bool
@@ -41,12 +46,18 @@ final class QRPairingAuditTests: XCTestCase {
             let keyId: UInt8?
             let label: String?
             let reason: String?
+            let x25519PublicHex: String?
+            let ed25519PublicHex: String?
+            let tokenHex: String?
 
             enum CodingKeys: String, CodingKey {
                 case ok, kind, label, reason
                 case userIdHex = "user_id_hex"
                 case displayName = "display_name"
                 case keyId = "key_id"
+                case x25519PublicHex = "x25519_public_hex"
+                case ed25519PublicHex = "ed25519_public_hex"
+                case tokenHex = "token_hex"
             }
         }
     }
@@ -58,6 +69,9 @@ final class QRPairingAuditTests: XCTestCase {
         let keyId: UInt8?
         let publicKeyHex: String?
         let label: String?
+        let x25519PublicHex: String?
+        let ed25519PublicHex: String?
+        let qrTokenHex: String?
         let expectedUri: String
 
         enum CodingKeys: String, CodingKey {
@@ -66,6 +80,9 @@ final class QRPairingAuditTests: XCTestCase {
             case displayName = "display_name"
             case keyId = "key_id"
             case publicKeyHex = "public_key_hex"
+            case x25519PublicHex = "x25519_public_hex"
+            case ed25519PublicHex = "ed25519_public_hex"
+            case qrTokenHex = "qr_token_hex"
             case expectedUri = "expected_uri"
         }
     }
@@ -81,14 +98,13 @@ final class QRPairingAuditTests: XCTestCase {
         return try JSONDecoder().decode(QRFixFile.self, from: Data(contentsOf: url))
     }
 
-    /// Mirrors `AppState.handleURIString` (AppState.swift:428-452) without touching
-    /// UserDefaults or CoreBluetooth: the whole URI is trimmed, then decoded.
+    /// Both real call sites trim the surrounding whitespace/newlines before decoding
+    /// (`AppState.handleScannedQRURI`, then `QRPayload.decodeURI`), so the harness does too.
     private func appLevelDecode(_ raw: String) throws -> QRPayload {
         try QRPayload.decodeURI(raw.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// Maps `QRPayloadError` onto the platform-neutral `reason` tokens used by
-    /// `fixtures/qr-v1.json` (see that file's `note`).
+    /// Maps `QRPayloadError` onto the platform-neutral `reason` tokens of `fixtures/qr-v1.json`.
     private func reasonToken(_ error: Error) -> String {
         guard let qrError = error as? QRPayloadError else { return "non_qr_error(\(error))" }
         switch qrError {
@@ -103,6 +119,8 @@ final class QRPairingAuditTests: XCTestCase {
             case "n": return "invalid_name"
             case "kid": return "invalid_key_id"
             case "pk": return "invalid_public_key"
+            case "ik": return "invalid_ed25519_key"
+            case "t": return "invalid_token"
             case "l": return "invalid_label"
             default: return "invalid_parameter(\(name))"
             }
@@ -113,24 +131,31 @@ final class QRPairingAuditTests: XCTestCase {
 
     func testFixtureDecodeVectors() throws {
         let file = try loadQRFixFile()
-        XCTAssertGreaterThanOrEqual(file.decode.count, 25, "fixtures/qr-v1.json decode set shrank")
+        XCTAssertGreaterThanOrEqual(file.decode.count, 40, "fixtures/qr-v1.json decode set shrank")
 
         for vector in file.decode {
             do {
                 let payload = try appLevelDecode(vector.uri)
                 XCTAssertTrue(
                     vector.expected.ok,
-                    "\(vector.id): iOS ACCEPTED a payload the shared contract rejects (\(vector.uri)) -> \(payload)"
+                    "\(vector.id): iOS ACCEPTED a payload the shared contract rejects (\(vector.uri))"
                 )
                 switch payload {
                 case let .pair(userId, displayName):
                     XCTAssertEqual(vector.expected.kind, "pair", vector.id)
                     XCTAssertEqual(userId.hexString, vector.expected.userIdHex, vector.id)
                     XCTAssertEqual(displayName, vector.expected.displayName, vector.id)
+                case let .pairV2(userId, displayName, xpk, ik, token):
+                    XCTAssertEqual(vector.expected.kind, "pairV2", vector.id)
+                    XCTAssertEqual(userId.hexString, vector.expected.userIdHex, vector.id)
+                    XCTAssertEqual(displayName, vector.expected.displayName, vector.id)
+                    XCTAssertEqual(xpk.hexString, vector.expected.x25519PublicHex, vector.id)
+                    XCTAssertEqual(ik.hexString, vector.expected.ed25519PublicHex, vector.id)
+                    XCTAssertEqual(token.hexString, vector.expected.tokenHex, vector.id)
                 case let .organizer(keyId, publicKey, label):
                     XCTAssertEqual(vector.expected.kind, "org", vector.id)
                     XCTAssertEqual(keyId, vector.expected.keyId, vector.id)
-                    XCTAssertEqual(publicKey.count, 32, vector.id) // §7: Ed25519 pk is 32 bytes
+                    XCTAssertEqual(publicKey.count, 32, vector.id)
                     XCTAssertEqual(label, vector.expected.label, vector.id)
                 }
             } catch {
@@ -158,15 +183,32 @@ final class QRPairingAuditTests: XCTestCase {
             }
             let userId = try XCTUnwrap(Data(hexString: vector.userIdHex ?? ""), vector.id)
             let name = try XCTUnwrap(vector.displayName, vector.id)
-            XCTAssertEqual(
-                QRPayload.pair(userId: userId, displayName: name).encodeURI(),
-                vector.expectedUri,
-                vector.id
-            )
+            if let tokenHex = vector.qrTokenHex {
+                let xpk = try XCTUnwrap(Data(hexString: vector.x25519PublicHex ?? ""), vector.id)
+                let ik = try XCTUnwrap(Data(hexString: vector.ed25519PublicHex ?? ""), vector.id)
+                let token = try XCTUnwrap(Data(hexString: tokenHex), vector.id)
+                XCTAssertEqual(
+                    QRPayload.pairV2(
+                        userId: userId,
+                        displayName: name,
+                        x25519PublicKey: xpk,
+                        ed25519PublicKey: ik,
+                        token: token
+                    ).encodeURI(),
+                    vector.expectedUri,
+                    vector.id
+                )
+            } else {
+                XCTAssertEqual(
+                    QRPayload.pair(userId: userId, displayName: name).encodeURI(),
+                    vector.expectedUri,
+                    vector.id
+                )
+            }
         }
     }
 
-    // MARK: - Contract (SPEC §8, must hold before and after the fix)
+    // MARK: - Contract (SPEC §8, version-tolerant)
 
     func testContractPercentEncodingOfSpace() throws {
         let userId = try XCTUnwrap(Data(hexString: "a1a1a1a1a1a1a1a1"))
@@ -176,8 +218,14 @@ final class QRPairingAuditTests: XCTestCase {
         XCTAssertEqual(try QRPayload.decodeURI(uri), .pair(userId: userId, displayName: "Alex Doe!"))
     }
 
-    func testContractVersionGate() throws {
-        for version in ["2", "01", "1.0", "ONE"] {
+    func testContractVersionMatrix() throws {
+        // pair accepts v1 and v2; org accepts v1 only; v2 without key material is a missing parameter.
+        XCTAssertThrowsError(
+            try QRPayload.decodeURI("linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Alex")
+        ) { error in
+            XCTAssertEqual(error as? QRPayloadError, .missingParameter("pk"))
+        }
+        for version in ["3", "01", "1.0", "ONE"] {
             XCTAssertThrowsError(
                 try QRPayload.decodeURI("linkup://pair?v=\(version)&id=a1a1a1a1a1a1a1a1&n=Alex"),
                 "v=\(version) must be rejected"
@@ -185,48 +233,32 @@ final class QRPairingAuditTests: XCTestCase {
                 XCTAssertEqual(error as? QRPayloadError, .unsupportedVersion(version))
             }
         }
-    }
-
-    func testContractUserIdValidation() throws {
-        // lowercase 16 hex, never all-00 / all-FF (SPEC §2, §8.1)
-        let bad = [
-            "A1A1A1A1A1A1A1A1", // uppercase
-            "a1a1", // short
-            "zzzzzzzzzzzzzzzz", // not hex
-            "0000000000000000", // reserved zero
-            "ffffffffffffffff", // reserved broadcast
-        ]
-        for id in bad {
-            XCTAssertThrowsError(try QRPayload.decodeURI("linkup://pair?v=1&id=\(id)&n=Alex"), id) { error in
-                XCTAssertEqual(error as? QRPayloadError, .invalidParameter("id"), id)
-            }
-        }
-    }
-
-    func testContractDisplayNameBoundaries() throws {
-        let atCap = "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=" + String(repeating: "x", count: 32)
-        let payload = try QRPayload.decodeURI(atCap)
-        guard case let .pair(_, name) = payload else { return XCTFail("expected .pair") }
-        XCTAssertEqual(name, String(repeating: "x", count: 32))
-
+        let pk = try XCTUnwrap(Data(hexString: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"))
         XCTAssertThrowsError(
-            try QRPayload.decodeURI("linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=" + String(repeating: "x", count: 33))
-        )
-        // 9 x 4-byte scalars = 36 bytes -> 8 whole scalars on encode (no split scalar)
-        XCTAssertEqual(PeerIdentity.truncateDisplayName(String(repeating: "🎵", count: 9)),
-                       String(repeating: "🎵", count: 8))
+            try QRPayload.decodeURI("linkup://org?v=2&kid=1&pk=\(pk.hexString)&l=Ops")
+        ) { error in
+            XCTAssertEqual(error as? QRPayloadError, .unsupportedVersion("2"))
+        }
     }
 
-    func testContractPercentDecodeStrictness() throws {
-        // Trailing '%', truncated escape, non-hex escape, overlong UTF-8 -> all rejected.
-        for badName in ["Alex%2", "Alex%ZZ", "%C0%AF"] {
-            XCTAssertThrowsError(
-                try QRPayload.decodeURI("linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=\(badName)"),
-                badName
-            )
-        }
-        XCTAssertEqual(QRPayload.rfc3986PercentDecode("A%2BB"), "A+B") // '+' stays literal
-        XCTAssertEqual(QRPayload.rfc3986PercentDecode("A+B"), "A+B")
+    func testContractRawPlusAndSpaceInNameRefused() throws {
+        XCTAssertThrowsError(try QRPayload.decodeURI("linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=A+B"))
+        XCTAssertThrowsError(try QRPayload.decodeURI("linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex Doe"))
+        XCTAssertEqual(
+            try QRPayload.decodeURI("linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=A%2BB"),
+            .pair(userId: try XCTUnwrap(Data(hexString: "a1a1a1a1a1a1a1a1")), displayName: "A+B")
+        )
+    }
+
+    func testContractBase64URLIsStrictAndCanonical() throws {
+        let key = Data(repeating: 0x11, count: 32)
+        XCTAssertEqual(key.base64URLEncodedString(), "ERERERERERERERERERERERERERERERERERERERERERE")
+        XCTAssertEqual(Data(base64URLUnpadded: key.base64URLEncodedString()), key)
+        XCTAssertNil(Data(base64URLUnpadded: key.base64URLEncodedString() + "=="), "padding")
+        XCTAssertNil(
+            Data(base64URLUnpadded: String(key.base64URLEncodedString().dropLast()) + "F"),
+            "non-canonical trailing bits"
+        )
     }
 
     func testContractPaddedURIFromPaste() throws {
@@ -237,20 +269,43 @@ final class QRPairingAuditTests: XCTestCase {
         ))
     }
 
-    // MARK: - Pins of today's behaviour (finding IDs refer to docs/ops/QR-PAIRING-AUDIT-IOS.md)
+    // MARK: - Pins of today's behaviour (finding IDs refer to docs/ops/QR-PAIRING-AUDIT-IOS.md §8)
 
-    /// F-06: iOS accepts a whitespace-only display name; Android rejects it
-    /// (`QrPayloadCodec.kt:95` `name.isBlank()`). Fix: reject blank names in
-    /// IdentityCodec.swift:235-238, then delete this pin.
+    /// F-06 (open): iOS accepts an encoded whitespace-only name; Android refuses it
+    /// (`QrPayloadCodec.kt` `name.isBlank()`).
     func testPinWhitespaceOnlyDisplayNameIsAccepted() throws {
         let payload = try QRPayload.decodeURI("linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=%20%20")
         guard case let .pair(_, name) = payload else { return XCTFail("expected .pair") }
         XCTAssertEqual(name, "  ", "F-06 fixed? then update the finding and this pin")
     }
 
-    /// F-09: `encodeURI` (IdentityCodec.swift:182-194) does not trim, while Android
-    /// `encodeFriendPair` does (QrPayloadCodec.kt:36). UI-reachable only if the display
-    /// name bypasses `updateDisplayName`'s trim (AppState.swift:125).
+    /// N-01 (open, new in R2): a raw TAB inside `n` is accepted by iOS (which only refuses
+    /// U+0020) and refused by Android (`it.isWhitespace()`). Same for raw newline.
+    func testPinRawTabInsideNameIsAccepted() throws {
+        let payload = try QRPayload.decodeURI("linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex\tBob")
+        guard case let .pair(_, name) = payload else { return XCTFail("expected .pair") }
+        XCTAssertEqual(name, "Alex\tBob", "N-01 fixed? iOS now refuses all raw whitespace")
+    }
+
+    /// N-02 (open, new in R2): the raw-whitespace/`+` rule was added to the pair branch but not
+    /// to the organizer branch, so `l=Main Stage` and `l=A+B` still parse on iOS while Android
+    /// refuses them. A blank label (`l=%20`) is also accepted here.
+    func testPinOrganizerLabelRawWhitespaceIsAccepted() throws {
+        let pk = try XCTUnwrap(Data(hexString: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"))
+        XCTAssertEqual(
+            try QRPayload.decodeURI("linkup://org?v=1&kid=1&pk=\(pk.hexString)&l=Main Stage"),
+            .organizer(keyId: 1, publicKey: pk, label: "Main Stage"),
+            "N-02 fixed? the rule reached the org branch — update the finding"
+        )
+        XCTAssertEqual(
+            try QRPayload.decodeURI("linkup://org?v=1&kid=1&pk=\(pk.hexString)&l=%20"),
+            .organizer(keyId: 1, publicKey: pk, label: " "),
+            "blank label accepted"
+        )
+    }
+
+    /// F-09 (open): `encodeURI` does not trim the display name, while Android
+    /// `encodeFriendPair`/`encodeFriendPairV2` do (`displayName.trim()`).
     func testPinEncodeDoesNotTrimDisplayName() throws {
         let userId = try XCTUnwrap(Data(hexString: "a1a1a1a1a1a1a1a1"))
         XCTAssertEqual(
@@ -260,13 +315,14 @@ final class QRPairingAuditTests: XCTestCase {
         )
     }
 
-    /// F-10: the payload layer will happily accept your own `user_id`, and
-    /// `AppState.addOrUpdateFriend` (AppState.swift:474-482) has no self-pair guard,
-    /// so "pair with yourself" is a real, reachable state that can never deliver.
-    func testPinSelfPairPayloadIsAccepted() throws {
+    /// F-03 (fixed at e990254): the own-QR refusal lives in `AppState.handleScannedQRURI`, not in
+    /// the codec — so this pin documents that the *codec* alone still accepts your own id and only
+    /// the app layer protects you.
+    func testPinCodecAloneAcceptsYourOwnId() throws {
         let ownId = try XCTUnwrap(Data(hexString: "c3c3c3c3c3c3c3c3"))
-        let payload = try QRPayload.decodeURI("linkup://pair?v=1&id=c3c3c3c3c3c3c3c3&n=Me")
-        XCTAssertEqual(payload, .pair(userId: ownId, displayName: "Me"),
-                       "F-10 fixed? then update the finding and this pin")
+        XCTAssertEqual(
+            try QRPayload.decodeURI("linkup://pair?v=1&id=c3c3c3c3c3c3c3c3&n=Me"),
+            .pair(userId: ownId, displayName: "Me")
+        )
     }
 }

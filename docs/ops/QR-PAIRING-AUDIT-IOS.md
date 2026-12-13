@@ -4,9 +4,13 @@ Independent parallel check of the iOS QR pairing path. Read-only on the product 
 this branch contains **findings + tests**, no change to the pairing implementation
 (alex-claude owns that fix, on his own branch).
 
-* Base commit: `b6531f2` (main)
 * Branch: `qr-audit-ios`
-* Scope: iOS only. BLE wire format, Android product code and `core/` are inspected, not modified.
+* Revision **R1** measured at `b6531f2` (main at the time). Scope: iOS only. BLE wire format,
+  Android product code and `core/` are inspected, not modified.
+* Revision **R2** re-measured after `fix/qr-pairing` (`e990254`) landed on main and my branch
+  merged `origin/main@5f5b49a`. **Read §8 first: it carries the current status of every finding
+  below and supersedes the ranking in §2 wherever the two disagree.** §1–§7 are kept verbatim so
+  the record of what was true at `b6531f2` stays auditable.
 
 ---
 
@@ -180,6 +184,10 @@ anywhere in the UI — see F-05.
 ---
 
 ## 2. Failure modes, ranked by likelihood on real hardware
+
+> **STATUS AS OF R2:** of the fourteen modes below, F-01, F-03, F-10 and F-12 are **fixed** on
+> main, F-11 and F-13 **changed shape** (pair is now `v=1|v=2`), and F-02/F-06/F-07/F-08/F-09
+> remain **open**. §8 is the current table; this section keeps the original reasoning.
 
 Ranking = (probability a real iPhone user hits it) × (silentness). Each row states its own
 evidence class.
@@ -735,3 +743,156 @@ docs/SPEC.md:237: … Pairing is mutual: each phone scans the other's …
 ios/LinkUp/Models/AppModels.swift:3: /// A mutually paired friend stored locally
                                           # F-01/§1.3: "mutual" is prose, not protocol
 ```
+
+---
+
+## 8. Revision R2 — re-verification against main after `fix/qr-pairing`
+
+### 8.0 Why this section exists
+
+Revision R1 was measured at `b6531f2`. While R1 was being written, `fix/qr-pairing`
+(`e990254`, merged as `719da31`) landed on main and changed the audited surface
+fundamentally: it added a real iOS camera scanner, a LOW-2 pairing state machine, and a new
+`linkup://pair?v=2` payload carrying key material. Leaving R1 as-is would have produced a
+confidently wrong report, so every R1 claim was re-checked against
+`origin/main@5f5b49a` (my branch `qr-audit-ios` = `5f5b49a` + this audit's commits).
+
+Method is unchanged: read the code, replay the codec, run the tests. And the same hard
+limit applies — **no Swift or Kotlin was compiled or executed here** (§0.1). The R1
+artifacts were re-pointed at the new code rather than trusted:
+
+| Artifact | R1 (b6531f2) | R2 (5f5b49a) |
+|---|---|---|
+| `tools/qr-audit/ios_qr.mjs` | v1-only codec, no app-level refusal | v1+v2 codec, base64url, own-QR + keyless-v1 refusal (`handleScannedQRURI`) |
+| `tools/qr-audit/android_qr.mjs` | v1-only codec | v1+v2 codec, base64url, raw-whitespace rule, `importQrUri` decisions |
+| `fixtures/qr-v1.json` | 30 decode / 6 encode, **v1 only** — blind to the new format | 41 decode / 7 encode, v1 **and** v2, org v1-only |
+| `tools/qr-audit/qr-pairing.test.mjs` | 108 assertions | 132 assertions |
+| `ios/LinkUpTests/QRPairingAuditTests.swift` | v1 fixture replay | v1+v2 fixture replay + R2 pins |
+
+The fixture blindness is worth calling out as its own lesson: R1 shipped a shared QR contract
+file that could not see a payload-version bump. Any change to `v` must now touch
+`fixtures/qr-v1.json` in the same commit — that is what makes the file a gate instead of
+decoration.
+
+### 8.1 New contract (measured, current main)
+
+`linkup://pair?v=2&id=<16 lowercase hex>&n=<percent-encoded name>&pk=<43 b64url>&ik=<43 b64url>&t=<22 b64url>`
+
+* iOS encode/decode: `ios/LinkUp/Protocol/IdentityCodec.swift:243-249` (encode),
+  `:282-334` (decode); `pk` = X25519 public (32 B), `ik` = Ed25519 public (32 B),
+  `t` = 16 B single-use token; all unpadded base64url, **canonical** (a non-canonical
+  trailing pad bit is refused: `:56-80`).
+* Android: `android/…/protocol/QrPayloadCodec.kt` `encodeFriendPairV2` / `parsePair(version=2)`,
+  `decodeStrictBase64Url` (same canonical rule).
+* `org` stays `v=1` on both (`IdentityCodec.swift:341-343`, `QrPayloadCodec.kt:125-128`).
+* App layer refuses a **v1** `pair` QR outright — it carries no LOW-2 key material, so adding
+  that friend would create a keyless record: iOS `AppState.swift:3126-3136`, Android
+  `QrScanPolicy.kt` + `LinkUpBleService.kt:2089`, both wording it "Ask your friend to update LinkUp."
+  and "That's your own LinkUp QR code.".
+* **Consequence for R1's v1 findings:** because both apps now refuse *every* v1 QR, the R1
+  codec divergences in the v1 branch (blank name, raw astral char, `kid=+5`) no longer reach a
+  user through a scanned v1 code — they survive only on the v2 path, which is the path that
+  matters. §8.3 re-measures them there.
+
+### 8.2 Status of the R1 findings (re-measured, with evidence at main)
+
+| R1 | Finding | Status at main | Evidence |
+|---|---|---|---|
+| F-01 | No iOS QR scanner; paste-only | **FIXED** | `ios/LinkUp/Views/QRScannerView.swift:436` `AVCaptureSession`; parse delegated to `AppState.handleScannedQRURI` (`:356`); `Guard F-01` asserts it |
+| F-02 | Inbound MSG from an unpaired sender is stored but never listed | **OPEN** | inbound MSG appended at `AppState.swift:2126-2145`; rows come only from paired friends (`Models/ConversationList.swift:19-26`, `MessagesView.swift:107`); at most a system notification (`notifyIncomingMessage`), no thread to open |
+| F-03 | Self-pair accepted, undeliverable forever | **FIXED** | own-QR refusal `AppState.swift:3130-3136` (v1) and `:3139-3143` (v2); Android parity `LinkUpBleService.kt:2089`; wording pinned by `Guard F-03` |
+| F-04 | Green "Paired" with BT off | **CHANGED → weaker** | pairing now needs BLE (FRIEND_REQ/ACK/CONFIRM), so a BT-off phone fails the handshake instead of silently writing a friend; the remaining risk is timeout UX (`PairingEngine.outboundAckTimeoutSec = 30`). Untested on a device. |
+| F-05 | Deep-link import failure invisible | **PARTLY** | `QRScannerView` surfaces `QRScanError.message` in the scanner HUD; the `linkup://` deep-link path still only sets `errorMessage`. No associated-domains entitlement still (no universal links). |
+| F-06 | Encoded blank display name accepted on iOS, refused on Android | **OPEN** | `IdentityCodec.swift` still `!decodedName.isEmpty`; `QrPayloadCodec.kt` `isBlank()`. Measured at v2: `B-06v2`, `B-07v2` (§8.4), pin P1/P1b |
+| F-07 | Raw astral char in `n` corrupted to `??` on Android | **OPEN** | per-code-unit re-encode in `QrPayloadCodec.kt` `rfc3986Decode`; measured at v2: `B-11v2` (iOS `🎵` vs Android `??`), pin P2 |
+| F-08 | `kid=+5` / `-0` accepted on Android only | **OPEN** | iOS requires ASCII digits (`IdentityCodec.swift:344-350`), Android `toIntOrNull()`; pin P3 |
+| F-09 | iOS `encodeURI` does not trim, Android does | **OPEN** (now also on v2) | measured `G-02`, `G-03`, `G-10`; pin P4 |
+| F-10 | `+` in place of `%20` accepted as literal | **FIXED** | both refuse a raw `+` in `n` (`IdentityCodec.swift:296-302`; `QrPayloadCodec.kt:133-135`); asserted as shared behaviour, fixture `qr-06` |
+| F-11 | Version gate | **CHANGED** | `pair` accepts `v=1|v=2`, `org` only `v=1`; `v=2` without keys is `missingParameter("pk")`, not `unsupportedVersion` |
+| F-12 | No unpair path | **FIXED** | `AppState.removeFriend(_:deleteMessages:)`, swipe actions + confirmation `MessagesView.swift:112,184-185,450-451`; `Guard F-12` |
+| F-13 | No venue binding in the payload | **UNCHANGED** (by design) | `v=2` adds keys and a token, still no venue/event field |
+| F-14 | Camera modes N/A on iOS | **OBSOLETE** | with a real scanner, autofocus/low-light/mirroring/screenshot modes now apply to iOS too — and are **untested by me** (no device, no Xcode) |
+
+### 8.3 New findings in the v2 contract (all measured)
+
+**N-01 — the raw-whitespace rule is stricter on Android than iOS.** iOS refuses only a raw
+U+0020 and a raw `+` in `n` (`IdentityCodec.swift:296-302`: `!rawName.contains("+"), !rawName.contains(" ")`),
+while Android refuses a raw `+` **or any** raw whitespace (`QrPayloadCodec.kt:133-135`:
+`rawName.contains('+') || rawName.any { it.isWhitespace() }`). Measured: a raw TAB or newline
+inside `n` is accepted by iOS and refused by Android (`B-04v2`, `B-05v2`). Same class of QR
+produced on one platform behaves differently on the other. Pin P5.
+*Severity: medium-low.* The name still renders, but a friend's row can contain a newline.
+
+**N-02 — the rule was never ported to the organizer branch.** On iOS only the `pair` branch
+got the raw-whitespace/`+` check; the `org` branch (`:344-365`) still accepts `l=Main Stage`,
+`l=A+B` and a blank `l=%20`. Android applies the rule to `l` (`QrPayloadCodec.kt:189-191`) and
+refuses a blank label. Measured `B-08`, `B-09`, `B-10`. Pin P8, P6.
+*Severity: low* (organizer keys, not friend pairing), but it is the same contract.
+
+**N-03 — nothing pins the v2 field set across platforms.** Both encoders emit
+`pk, ik, t` in that order and both decoders are order-insensitive, but no fixture or test
+asserted the field names/lengths before R2; `fixtures/qr-v1.json` (R1) was v1-only, so a
+rename of `ik` would have passed CI on both platforms and only failed in the field. Now
+covered by `qr-34`, `qr-35`…`qr-39`, `qr-enc-07` and `Guard R2`. Pin P7 documents that
+parameter order remains unspecified.
+
+### 8.4 Real output at main (R2)
+
+```
+$ node --test tools/qr-audit/qr-pairing.test.mjs
+# tests 132
+# pass 132
+# fail 0        (54-row parity matrix, 41+7 fixture vectors, 8 pins, 9 guards)
+
+$ node tools/qr-audit/qr-audit.mjs | tail -3
+10 encode inputs, 3 divergent.
+TOTAL divergent inputs: 11
+```
+
+The 11 divergent inputs, i.e. the complete open divergence surface of §8:
+
+```
+DIVERGE B-04v2  raw TAB in n (v2)            iOS ACCEPT "Alex\tBob"   And REFUSE raw whitespace   (N-01)
+DIVERGE B-05v2  raw newline in n (v2)        iOS ACCEPT "Alex\nBob"   And REFUSE raw whitespace   (N-01)
+DIVERGE B-06v2  encoded blank name (v2)      iOS ACCEPT "  "          And REFUSE blank name       (F-06)
+DIVERGE B-07v2  encoded ideographic space    iOS ACCEPT "　"           And REFUSE blank name       (F-06)
+DIVERGE B-08    raw space in org label       iOS ACCEPT               And REFUSE raw whitespace   (N-02)
+DIVERGE B-09    raw plus in org label        iOS ACCEPT "A+B"         And REFUSE raw whitespace   (N-02)
+DIVERGE B-10    blank org label              iOS ACCEPT " "           And REFUSE blank label      (N-02)
+DIVERGE B-11v2  raw astral char in n (v2)    iOS ACCEPT "🎵"          And ACCEPT "??"             (F-07)
+DIVERGE G-02    v1 encode "Alex "            iOS n=Alex%20            And n=Alex                  (F-09)
+DIVERGE G-03    v1 encode " Alex"            iOS n=%20Alex            And n=Alex                  (F-09)
+DIVERGE G-10    v2 encode "Alex "            iOS n=Alex%20            And n=Alex                  (F-09)
+```
+
+Everything else agrees, including the paths a demo actually walks: `A-01` v2 friend QR
+(accept, token preserved), `A-02`/`A-04` own QR (both refuse, same words), `A-03` old-build
+v1 QR (both refuse, "Ask your friend to update LinkUp."), `A-05` organizer QR (both accept),
+and all 6 malformed-base64url shapes (`D-01`…`D-06`).
+
+### 8.5 Still not tested (unchanged caveats, now with a scanner in scope)
+
+* **No Swift/Kotlin compiled or executed here.** `ios/LinkUpTests/QRPairingAuditTests.swift`
+  (R2 rewrite) and the Android `QrPairingFixTest.kt` were not run by me; CI job `ios`
+  (`.github/workflows/ci.yml:39-58`) and the Android unit job are the first real executors.
+* **No device, no Xcode, no camera**: the scanner's autofocus/low-light/mirroring behaviour,
+  the camera-permission flow, QR print size/quiet zone, SAS prompt timing, and the BLE
+  FRIEND_REQ/ACK/CONFIRM transcript under real radio conditions are all outside what I could
+  measure. F-04/F-05 and the whole camera class remain device-only questions.
+* **Gradle not run** (Java lane held by another agent), so the Android R2 transcription is
+  validated against committed Kotlin expectations and shared fixtures, not against a build.
+
+### 8.6 What is still worth doing (for alex / whoever lands the next pairing change)
+
+1. Make the raw-whitespace rule identical on both sides — one predicate, applied to **both**
+   `n` and `l`, on both platforms (N-01, N-02). Rejecting raw whitespace anywhere is the
+   simpler contract; refusing only U+0020 invites exactly this class of drift.
+2. Give iOS the blank-name check Android already has (F-06) — `isBlank` after percent-decoding.
+3. Trim in `encodeURI` (F-09) so the same human name produces the same QR text on both phones.
+4. Fix the per-code-unit re-encode in `QrPayloadCodec.rfc3986Decode` (F-07) — iterate code
+   points, not UTF-16 units.
+5. Keep `fixtures/qr-v1.json` in the same commit as any `v` change (N-03), and consider wiring
+   `node --test tools/qr-audit/qr-pairing.test.mjs` into `.github/workflows/ci.yml` — one line,
+   and it is the only gate that compares the two platforms against one contract.
+6. F-02 is the one open user-facing hole left: an inbound message from an unpaired phone is
+   stored, may notify, and has nowhere to be read.

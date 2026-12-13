@@ -1,162 +1,183 @@
 #!/usr/bin/env node
-// Differential evidence generator for the LinkUp §8 QR pairing payload.
-//
-// Runs the iOS transcription (tools/qr-audit/ios_qr.mjs) and the Android
-// transcription (tools/qr-audit/android_qr.mjs) over the same input matrix and prints
-// where the two platforms disagree. Exit code is always 0: this is an evidence
-// report, not a gate. The gate is tools/qr-audit/qr-pairing.test.mjs.
+// Differential evidence generator for the LinkUp §8 QR pairing payload — revision R2
+// (main@5f5b49a, v1.3 contract: pair v=1|v=2, org v=1).
 //
 //   node tools/qr-audit/qr-audit.mjs
 //
-// See docs/ops/QR-PAIRING-AUDIT-IOS.md for the failure-mode catalogue this feeds.
+// Compares the iOS transcriptions (tools/qr-audit/ios_qr.mjs) with the Android ones
+// (android_qr.mjs) at the *app* entry points — handleScannedQRURI / importQrUri — because
+// that is what a user experiences: a payload can parse fine and still be refused, or parse
+// differently. Exit code is always 0; this is an evidence report. The gate is
+// tools/qr-audit/qr-pairing.test.mjs.
 
 import * as ios from './ios_qr.mjs';
 import * as android from './android_qr.mjs';
 
 const A = 'a1a1a1a1a1a1a1a1';
-const C = 'c3c3c3c3c3c3c3c3';
+const OWN = 'c3c3c3c3c3c3c3c3'; // the scanning phone's own id
 const PK = 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a';
-const EMOJI = '\u{1F3B5}'; // 🎵 4 UTF-8 bytes, astral (surrogate pair in UTF-16)
+const EMOJI = '\u{1F3B5}';
+const X = 'ERERERERERERERERERERERERERERERERERERERERERE';
+const IK = 'IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI';
+const T = 'MzMzMzMzMzMzMzMzMzMzMw';
+const V2 = `&pk=${X}&ik=${IK}&t=${T}`;
 
-/** App-level entry points, i.e. what each app really does with a scanned/pasted string. */
-function iosAppLevel(raw) {
-  const r = ios.handleURIString(raw);
-  if (!r.ok) return { accepted: false, value: ios.describeQRError(r.error) };
-  return { accepted: true, value: describePayload(r.payload) };
+function describe(payload) {
+  if (!payload) return '';
+  switch (payload.kind) {
+    case 'pair':
+      return `pair v1 n=${JSON.stringify(payload.displayName)}`;
+    case 'pairV2':
+      return `pair v2 n=${JSON.stringify(payload.displayName)} t=${ios.hexString(payload.token)}`;
+    default:
+      return `org kid=${payload.keyId} l=${JSON.stringify(payload.label)}`;
+  }
 }
 
-function androidAppLevel(raw) {
-  const r = android.parse(raw);
-  if (!r.ok) return { accepted: false, value: r.message };
-  return { accepted: true, value: describePayload(r.payload) };
+function iosView(raw) {
+  const r = ios.handleScannedQRURI(raw, OWN);
+  if (!r.ok) return { accepted: false, text: r.message };
+  const suffix = r.outcome === 'start' || r.outcome === 'organizerKey' ? '' : ` (${r.outcome})`;
+  return { accepted: true, text: describe(r.payload) + suffix };
 }
 
-function describePayload(p) {
-  if (p.kind === 'pair') return `pair id=${ios.hexString(p.userId)} n=${JSON.stringify(p.displayName)}`;
-  return `org kid=${p.keyId} l=${JSON.stringify(p.label)}`;
+function androidView(raw) {
+  const r = android.importQrUri(raw, OWN);
+  if (!r.ok) return { accepted: false, text: r.message };
+  const suffix = r.outcome === 'start' || r.outcome === 'organizerKey' ? '' : ` (${r.outcome})`;
+  return { accepted: true, text: describe(r.payload) + suffix };
 }
 
 const cases = [
-  // --- canonical / happy path ---------------------------------------------
-  ['M-01', 'SPEC §8.1 example', `linkup://pair?v=1&id=${A}&n=Alex%21`],
-  ['M-02', '%20 space in name', `linkup://pair?v=1&id=${A}&n=Alex%20Doe%21`],
-  ['M-03', 'multi-byte name (Ana Ștefan)', `linkup://pair?v=1&id=${A}&n=Ana%20%C8%98tefan`],
-  ['M-04', 'raw (unencoded) BMP non-ASCII', `linkup://pair?v=1&id=${A}&n=Ana Ștefan`],
-  ['M-05', 'raw (unencoded) astral emoji', `linkup://pair?v=1&id=${A}&n=${EMOJI}`],
-  ['M-06', 'literal %25 in name', `linkup://pair?v=1&id=${A}&n=100%25`],
-  ['M-07', 'name with encoded =', `linkup://pair?v=1&id=${A}&n=A%3DB`],
-  ['M-08', 'unknown extra parameter', `linkup://pair?v=1&id=${A}&n=Alex&extra=1`],
-  ['M-09', 'duplicate n (last wins)', `linkup://pair?v=1&id=${A}&n=First&n=Second`],
-  ['M-10', 'name exactly 32 bytes', `linkup://pair?v=1&id=${A}&n=${'x'.repeat(32)}`],
-  ['M-11', 'name 33 bytes', `linkup://pair?v=1&id=${A}&n=${'x'.repeat(33)}`],
-  ['M-12', '8 emoji = 32 bytes', `linkup://pair?v=1&id=${A}&n=${encodeURIComponent(EMOJI.repeat(8))}`],
+  // --- what a normal user actually scans --------------------------------
+  ['A-01', 'v2 QR from a friend (the shipped path)', `linkup://pair?v=2&id=${A}&n=Alex%21${V2}`],
+  ['A-02', 'own v2 QR', `linkup://pair?v=2&id=${OWN}&n=Me${V2}`],
+  ['A-03', 'old-build v1 QR', `linkup://pair?v=1&id=${A}&n=Alex%21`],
+  ['A-04', 'own v1 QR', `linkup://pair?v=1&id=${OWN}&n=Me`],
+  ['A-05', 'organizer QR', `linkup://org?v=1&kid=1&pk=${PK}&l=Main%20Stage`],
 
-  // --- whitespace / padding ----------------------------------------------
-  ['M-13', 'trailing newline + leading spaces around URI', `  \n linkup://pair?v=1&id=${A}&n=Alex%21 \n\n`],
-  ['M-14', 'name percent-encoded spaces only (n=%20%20)', `linkup://pair?v=1&id=${A}&n=%20%20`],
-  ['M-15', 'name raw spaces only (n=   )', `linkup://pair?v=1&id=${A}&n=   `],
-  ['M-16', 'name with trailing encoded space', `linkup://pair?v=1&id=${A}&n=Alex%20`],
-  ['M-17', 'name with encoded newline', `linkup://pair?v=1&id=${A}&n=Alex%0ABob`],
-  ['M-18', 'name with encoded ideographic space', `linkup://pair?v=1&id=${A}&n=%E3%80%80`],
+  // --- name / label whitespace and escaping -----------------------------
+  ['B-01', 'raw space in n', `linkup://pair?v=1&id=${A}&n=Alex Doe`],
+  ['B-02', 'raw plus in n', `linkup://pair?v=1&id=${A}&n=Alex+Doe`],
+  ['B-03', 'encoded plus in n', `linkup://pair?v=1&id=${A}&n=Alex%2BDoe`],
+  ['B-04', 'raw TAB in n', `linkup://pair?v=1&id=${A}&n=Alex\tBob`],
+  ['B-05', 'raw newline in n', `linkup://pair?v=1&id=${A}&n=Alex\nBob`],
+  ['B-06', 'encoded blank name', `linkup://pair?v=1&id=${A}&n=%20%20`],
+  ['B-07', 'encoded ideographic space', `linkup://pair?v=1&id=${A}&n=%E3%80%80`],
+  ['B-08', 'raw space in org label', `linkup://org?v=1&kid=1&pk=${PK}&l=Main Stage`],
+  ['B-09', 'raw plus in org label', `linkup://org?v=1&kid=1&pk=${PK}&l=A+B`],
+  ['B-10', 'blank org label', `linkup://org?v=1&kid=1&pk=${PK}&l=%20`],
+  ['B-11', 'raw astral char in n', `linkup://pair?v=1&id=${A}&n=${EMOJI}`],
+  // The same inputs on the live v2 path: since both apps refuse every v1 QR outright
+  // (keyless friend), a v1-branch codec difference no longer reaches the user. On v2 it does.
+  ['B-04v2', 'raw TAB in n (v2)', `linkup://pair?v=2&id=${A}&n=Alex\tBob${V2}`],
+  ['B-05v2', 'raw newline in n (v2)', `linkup://pair?v=2&id=${A}&n=Alex\nBob${V2}`],
+  ['B-06v2', 'encoded blank name (v2)', `linkup://pair?v=2&id=${A}&n=%20%20${V2}`],
+  ['B-07v2', 'encoded ideographic space (v2)', `linkup://pair?v=2&id=${A}&n=%E3%80%80${V2}`],
+  ['B-11v2', 'raw astral char in n (v2)', `linkup://pair?v=2&id=${A}&n=${EMOJI}${V2}`],
+  ['B-12v2', 'encoded astral char in n (v2)', `linkup://pair?v=2&id=${A}&n=${encodeURIComponent(EMOJI)}${V2}`],
+  ['B-12', 'encoded astral char in n', `linkup://pair?v=1&id=${A}&n=${encodeURIComponent(EMOJI)}`],
+  ['B-13', 'literal percent', `linkup://pair?v=1&id=${A}&n=100%25`],
+  ['B-14', 'bad percent escape', `linkup://pair?v=1&id=${A}&n=Alex%2`],
+  ['B-15', 'invalid UTF-8', `linkup://pair?v=1&id=${A}&n=%C0%AF`],
+  ['B-16', 'name 32 bytes', `linkup://pair?v=1&id=${A}&n=${'x'.repeat(32)}`],
+  ['B-17', 'name 33 bytes', `linkup://pair?v=1&id=${A}&n=${'x'.repeat(33)}`],
 
-  // --- URL shape ----------------------------------------------------------
-  ['M-19', 'trailing slash on host', `linkup://pair/?v=1&id=${A}&n=Alex`],
-  ['M-20', 'no query at all', 'linkup://pair'],
-  ['M-21', 'empty query', 'linkup://pair?'],
-  ['M-22', 'trailing & in query', `linkup://pair?v=1&id=${A}&n=Alex&`],
-  ['M-23', 'field without =', `linkup://pair?v=1&id=${A}&n=Alex&junk`],
-  ['M-24', 'uppercase scheme', `LINKUP://pair?v=1&id=${A}&n=Alex`],
-  ['M-25', 'single slash', `linkup:/pair?v=1&id=${A}&n=Alex`],
-  ['M-26', 'empty host', `linkup://?v=1&id=${A}&n=Alex`],
-  ['M-27', 'unknown host', `linkup://friend?v=1&id=${A}&n=Alex`],
-  ['M-28', 'nested :// inside name', `linkup://pair?v=1&id=${A}&n=http://x`],
+  // --- versions ---------------------------------------------------------
+  ['C-01', 'v=2 without keys', `linkup://pair?v=2&id=${A}&n=Alex`],
+  ['C-02', 'v=3', `linkup://pair?v=3&id=${A}&n=Alex`],
+  ['C-03', 'v=01', `linkup://pair?v=01&id=${A}&n=Alex`],
+  ['C-04', 'v missing', `linkup://pair?id=${A}&n=Alex`],
+  ['C-05', 'V=1 uppercase key', `linkup://pair?V=1&id=${A}&n=Alex`],
+  ['C-06', 'v=1 then v=2 (last wins)', `linkup://pair?v=1&v=2&id=${A}&n=Alex`],
+  ['C-07', 'org v=2', `linkup://org?v=2&kid=1&pk=${PK}&l=Ops`],
 
-  // --- version ------------------------------------------------------------
-  ['M-29', 'v=2', `linkup://pair?v=2&id=${A}&n=Alex`],
-  ['M-30', 'v=01', `linkup://pair?v=01&id=${A}&n=Alex`],
-  ['M-31', 'v missing', `linkup://pair?id=${A}&n=Alex`],
-  ['M-32', 'V=1 (uppercase key)', `linkup://pair?V=1&id=${A}&n=Alex`],
-  ['M-33', 'v=1 twice, last bad', `linkup://pair?v=1&v=2&id=${A}&n=Alex`],
+  // --- v2 key material --------------------------------------------------
+  ['D-01', 'v2 padded pk', `linkup://pair?v=2&id=${A}&n=Alex&pk=${X}%3D%3D&ik=${IK}&t=${T}`],
+  ['D-02', 'v2 non-canonical pk', `linkup://pair?v=2&id=${A}&n=Alex&pk=${X.slice(0, 42)}F&ik=${IK}&t=${T}`],
+  ['D-03', 'v2 missing ik', `linkup://pair?v=2&id=${A}&n=Alex&pk=${X}&t=${T}`],
+  ['D-04', 'v2 missing t', `linkup://pair?v=2&id=${A}&n=Alex&pk=${X}&ik=${IK}`],
+  ['D-05', 'v2 short t', `linkup://pair?v=2&id=${A}&n=Alex&pk=${X}&ik=${IK}&t=${T.slice(0, 21)}`],
+  ['D-06', 'v2 pk with +/', `linkup://pair?v=2&id=${A}&n=Alex&pk=${X.slice(0, 42)}%2B&ik=${IK}&t=${T}`],
 
-  // --- id validation ------------------------------------------------------
-  ['M-34', 'uppercase id', `linkup://pair?v=1&id=${A.toUpperCase()}&n=Alex`],
-  ['M-35', 'short id', 'linkup://pair?v=1&id=a1a1&n=Alex'],
-  ['M-36', 'reserved all-zero id', 'linkup://pair?v=1&id=0000000000000000&n=Alex'],
-  ['M-37', 'reserved all-ff id', 'linkup://pair?v=1&id=ffffffffffffffff&n=Alex'],
-  ['M-38', 'non-hex id', 'linkup://pair?v=1&id=zzzzzzzzzzzzzzzz&n=Alex'],
-  ['M-39', 'missing id', `linkup://pair?v=1&n=Alex`],
-  ['M-40', 'missing n', `linkup://pair?v=1&id=${A}`],
-  ['M-41', 'empty n', `linkup://pair?v=1&id=${A}&n=`],
-  ['M-42', 'truncated percent escape in n (=Alex%2)', `linkup://pair?v=1&id=${A}&n=Alex%2`],
-  ['M-43', 'bare percent in n (=100%)', `linkup://pair?v=1&id=${A}&n=100%`],
-  ['M-44', 'invalid UTF-8 in n (=%C0%AF)', `linkup://pair?v=1&id=${A}&n=%C0%AF`],
-  ['M-45', 'raw & in n', `linkup://pair?v=1&id=${A}&n=A&B`],
-  ['M-46', 'plus instead of %20 in n', `linkup://pair?v=1&id=${A}&n=Alex+Doe`],
+  // --- id validation ----------------------------------------------------
+  ['E-01', 'uppercase id', `linkup://pair?v=1&id=${A.toUpperCase()}&n=Alex`],
+  ['E-02', 'short id', 'linkup://pair?v=1&id=a1a1&n=Alex'],
+  ['E-03', 'reserved zero id', 'linkup://pair?v=1&id=0000000000000000&n=Alex'],
+  ['E-04', 'reserved broadcast id', 'linkup://pair?v=1&id=ffffffffffffffff&n=Alex'],
+  ['E-05', 'missing id', 'linkup://pair?v=1&n=Alex'],
+  ['E-06', 'missing n', `linkup://pair?v=1&id=${A}`],
 
-  // --- self pair & repeats ------------------------------------------------
-  ['M-47', 'own id (self pair)', `linkup://pair?v=1&id=${C}&n=Me`],
-
-  // --- organizer ----------------------------------------------------------
-  ['M-48', 'SPEC §8.2 example', `linkup://org?v=1&kid=1&pk=${PK}&l=Main%20Stage`],
-  ['M-49', 'kid with leading +', `linkup://org?v=1&kid=+5&pk=${PK}&l=Ops`],
-  ['M-50', 'kid=007', `linkup://org?v=1&kid=007&pk=${PK}&l=Ops`],
-  ['M-51', 'kid=256', `linkup://org?v=1&kid=256&pk=${PK}&l=Ops`],
-  ['M-52', 'kid=-0', `linkup://org?v=1&kid=-0&pk=${PK}&l=Ops`],
-  ['M-53', 'label blank (l=%20)', `linkup://org?v=1&kid=1&pk=${PK}&l=%20`],
-  ['M-54', 'pk uppercase', `linkup://org?v=1&kid=1&pk=${PK.toUpperCase()}&l=Ops`],
-  ['M-55', 'l missing', `linkup://org?v=1&kid=1&pk=${PK}`],
+  // --- URL shape --------------------------------------------------------
+  ['F-01', 'trailing slash on host', `linkup://pair/?v=1&id=${A}&n=Alex`],
+  ['F-02', 'no query at all', 'linkup://pair'],
+  ['F-03', 'empty query', 'linkup://pair?'],
+  ['F-04', 'trailing &', `linkup://pair?v=1&id=${A}&n=Alex&`],
+  ['F-05', 'field without =', `linkup://pair?v=1&id=${A}&n=Alex&junk`],
+  ['F-06', 'uppercase scheme', `LINKUP://pair?v=1&id=${A}&n=Alex`],
+  ['F-07', 'single slash', `linkup:/pair?v=1&id=${A}&n=Alex`],
+  ['F-08', 'unknown host', `linkup://friend?v=1&id=${A}&n=Alex`],
+  ['F-09', 'raw & in n', `linkup://pair?v=1&id=${A}&n=A&B`],
+  ['F-10', 'extra parameter ignored', `linkup://pair?v=1&id=${A}&n=Alex&extra=1`],
+  ['F-11', 'duplicate n (last wins)', `linkup://pair?v=1&id=${A}&n=First&n=Second`],
+  ['F-12', 'padded with newlines', `  \n\t linkup://pair?v=1&id=${A}&n=Alex%21 \n\n`],
 ];
-
-function pad(s, n) {
-  s = String(s);
-  return s.length >= n ? s.slice(0, n - 1) + '…' : s + ' '.repeat(n - s.length);
-}
 
 const rows = [];
 let divergences = 0;
 for (const [id, label, uri] of cases) {
-  const i = iosAppLevel(uri);
-  const a = androidAppLevel(uri);
-  const agree = i.accepted === a.accepted && (!i.accepted || i.value === a.value);
+  const i = iosView(uri);
+  const a = androidView(uri);
+  // A verdict difference is a divergence; a refusal with different wording is cosmetic.
+  const agree = i.accepted === a.accepted && (!i.accepted || i.text === a.text);
+  const wording = i.accepted === a.accepted && !i.accepted && i.text !== a.text;
   if (!agree) divergences++;
-  rows.push({ id, label, uri, i, a, agree });
+  rows.push({ id, label, uri, i, a, agree, wording });
 }
 
-console.log('LinkUp §8 QR payload — iOS vs Android differential replay');
-console.log('iOS  : ios_qr.mjs     (transcription of ios/LinkUp/Protocol/IdentityCodec.swift:196-271)');
-console.log('Andr : android_qr.mjs (transcription of android/…/protocol/QrPayloadCodec.kt:56-100)');
-console.log('input: the string a scanner/paste field hands to the app-level import function\n');
-console.log('NOTE: a transcription replays the *code paths*; it is not the compiled app.');
-console.log('      Camera, Vision/AVFoundation and UIKit behaviour are NOT covered here.\n');
+console.log('LinkUp §8 QR payload — iOS vs Android differential replay (revision R2, main@5f5b49a)');
+console.log('iOS  : tools/qr-audit/ios_qr.mjs     ← ios/LinkUp/Protocol/IdentityCodec.swift:236-380, AppState.swift:3118-…');
+console.log('Andr : tools/qr-audit/android_qr.mjs ← android/…/protocol/QrPayloadCodec.kt, QrScanPolicy.kt, LinkUpBleService.kt:2080-2100');
+console.log('Reported at the app entry point, i.e. what happens after the string reaches the app.\n');
+console.log('NOTE: transcription replay, not the compiled apps. Camera/Vision/UIKit/Bluetooth are out of scope.\n');
 
 for (const r of rows) {
-  const status = r.agree ? 'AGREE' : 'DIVERGE';
-  console.log(`${status}  ${r.id}  ${r.label}`);
+  console.log(`${r.agree ? 'AGREE  ' : 'DIVERGE'} ${r.id}  ${r.label}`);
   console.log(`        uri: ${JSON.stringify(r.uri)}`);
-  console.log(`        iOS: ${r.i.accepted ? 'ACCEPT ' : 'REJECT '} ${r.i.value}`);
-  console.log(`        And: ${r.a.accepted ? 'ACCEPT ' : 'REJECT '} ${r.a.value}`);
+  console.log(`        iOS: ${r.i.accepted ? 'ACCEPT ' : 'REFUSE '} ${r.i.text}`);
+  console.log(`        And: ${r.a.accepted ? 'ACCEPT ' : 'REFUSE '} ${r.a.text}${r.wording ? '   [wording differs - cosmetic]' : ''}`);
 }
 
 console.log(`\n${rows.length} inputs, ${divergences} divergent.`);
+
 console.log('\n-- encode direction (each platform generating its own QR) ---------------');
 const encodeCases = [
-  ['E-01', 'plain', 'Alex!'],
-  ['E-02', 'trailing space', 'Alex '],
-  ['E-03', 'leading space', ' Alex'],
-  ['E-04', 'internal double space', 'Alex  Doe'],
-  ['E-05', '40 ASCII bytes (over cap)', 'x'.repeat(40)],
-  ['E-06', '9 emoji = 36 bytes (over cap)', EMOJI.repeat(9)],
-  ['E-07', 'name with %', '100% Alex'],
-  ['E-08', 'name with & and =', 'A&B=C'],
+  ['G-01', 'v1 plain', 'Alex!', 'v1'],
+  ['G-02', 'v1 trailing space', 'Alex ', 'v1'],
+  ['G-03', 'v1 leading space', ' Alex', 'v1'],
+  ['G-04', 'v1 internal double space', 'Alex  Doe', 'v1'],
+  ['G-05', 'v1 40 ASCII bytes (over cap)', 'x'.repeat(40), 'v1'],
+  ['G-06', 'v1 9 emoji = 36 bytes (over cap)', EMOJI.repeat(9), 'v1'],
+  ['G-07', 'v1 name with %', '100% Alex', 'v1'],
+  ['G-08', 'v1 name with & and =', 'A&B=C', 'v1'],
+  ['G-09', 'v2 plain', 'Alex!', 'v2'],
+  ['G-10', 'v2 trailing space', 'Alex ', 'v2'],
 ];
 const idBytes = Uint8Array.from([0xa1, 0xa1, 0xa1, 0xa1, 0xa1, 0xa1, 0xa1, 0xa1]);
+const xpk = Uint8Array.from({ length: 32 }, () => 0x11);
+const ik = Uint8Array.from({ length: 32 }, () => 0x22);
+const token = Uint8Array.from({ length: 16 }, () => 0x33);
 let encDivergences = 0;
-for (const [id, label, name] of encodeCases) {
-  const iosUri = ios.encodeURI({ kind: 'pair', userId: idBytes, displayName: name });
-  const androidUri = android.encodeFriendPair(idBytes, name);
+for (const [id, label, name, version] of encodeCases) {
+  const iosUri = version === 'v1'
+    ? ios.encodeURI({ kind: 'pair', userId: idBytes, displayName: name })
+    : ios.encodeURI({ kind: 'pairV2', userId: idBytes, displayName: name, x25519PublicKey: xpk, ed25519PublicKey: ik, token });
+  const androidUri = version === 'v1'
+    ? android.encodeFriendPair(idBytes, name)
+    : android.encodeFriendPairV2(idBytes, name, xpk, ik, token);
   const same = iosUri === androidUri;
   if (!same) encDivergences++;
-  console.log(`${same ? 'AGREE' : 'DIVERGE'}  ${id}  ${label}`);
+  console.log(`${same ? 'AGREE  ' : 'DIVERGE'} ${id}  ${label}`);
   console.log(`        iOS: ${iosUri}`);
   console.log(`        And: ${androidUri}`);
 }

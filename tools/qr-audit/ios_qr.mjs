@@ -1,30 +1,31 @@
-// Line-by-line executable transcription of the iOS §8 QR codec.
+// Executable transcription of the iOS §8 QR codec **as of main@5f5b49a** (v1.3, `v=2` pairing).
 //
-// Source of truth (read-only, @ b6531f2):
-//   ios/LinkUp/Protocol/IdentityCodec.swift  — QRPayload (L168-L360), PeerIdentity.truncateDisplayName (L93-L110)
-//   ios/LinkUp/Protocol/BLEConstants.swift   — userIdLength=8 (L21), maxDisplayNameBytes=32 (L26)
-//   ios/LinkUp/AppState.swift                — handleURIString (L428-L452), addOrUpdateFriend (L474-L482)
+// Source of truth (read-only):
+//   ios/LinkUp/Protocol/IdentityCodec.swift — base64url (L47-80), QRPayload encodeURI (L236-255),
+//                                             decodeURI (L258-380)
+//   ios/LinkUp/AppState.swift               — handleScannedQRURI (L3118-…), own-QR refusal (L3130-3143),
+//                                             handleURIString, ownPairingV2URI (L2954)
+//   ios/LinkUp/Views/QRScannerView.swift    — AVCaptureSession-based scanner (L436), parse call (L356)
 //
-// THIS IS NOT THE SWIFT BINARY. It is a transcription used to obtain *executable*
-// evidence on a Linux box that has no swiftc/xcodebuild (see docs/ops/QR-PAIRING-AUDIT-IOS.md §0).
-// Every branch below cites the Swift line it mirrors; the test suite
-// (qr-pairing.test.mjs) proves the transcription reproduces the expectations of the
-// already-committed Swift test ios/LinkUpTests/BLEFixturesTests.swift:126-150.
+// History: revision R1 of this audit (tools/… @ b6531f2) transcribed a v=1-only codec with no
+// scanner. fix/qr-pairing (e990254) replaced both. The R1 conclusions are kept in
+// docs/ops/QR-PAIRING-AUDIT-IOS.md §8; this file tracks main.
+//
+// THIS IS NOT THE SWIFT BINARY (no swiftc/xcodebuild on this host). The test suite proves the
+// transcription reproduces the expectations committed in ios/LinkUpTests/*.swift and the shared
+// fixtures, so a divergence it reports is a real code divergence.
 
 const MAX_DISPLAY_NAME_BYTES = 32; // BLEConstants.swift:26
-
-// ---- Swift helpers -------------------------------------------------------
+const QR_TOKEN_BYTES = 16;
 
 const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
-/** Swift `String.count` is grapheme-based; for the ASCII hex/kid checks in play a
- *  code-point count is equivalent, and for astral input it is *closer* to Swift than
- *  JS .length. IdentityCodec.swift:224 uses `idHex.count`, :248 uses `pkHex.count`. */
 function swiftCharCount(s) {
   return [...s].length;
 }
 
-/** IdentityCodec.swift:37-44 hexNibble — ASCII hex only, both cases. */
+// IdentityCodec.swift:37-44 hexNibble
 function hexNibble(ascii) {
   if (ascii >= 48 && ascii <= 57) return ascii - 48;
   if (ascii >= 65 && ascii <= 70) return ascii - 65 + 10;
@@ -32,9 +33,8 @@ function hexNibble(ascii) {
   return null;
 }
 
-/** IdentityCodec.swift:7-23 `Data(hexString:)` — nil on odd length or non-ASCII-hex. */
 export function dataFromHexString(s) {
-  const bytes = utf8Encoder.encode(s); // Swift iterates .utf8
+  const bytes = utf8Encoder.encode(s);
   if (bytes.length % 2 !== 0) return null;
   const out = [];
   for (let i = 0; i < bytes.length; i += 2) {
@@ -46,12 +46,11 @@ export function dataFromHexString(s) {
   return Uint8Array.from(out);
 }
 
-/** IdentityCodec.swift:26-35 hexString — always lowercase. */
 export function hexString(bytes) {
   return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** IdentityCodec.swift:73-77 isValidUserId — 8 bytes, never all-00, never all-FF. */
+// IdentityCodec.swift:73-77
 export function isValidUserId(bytes) {
   if (bytes.length !== 8) return false;
   if (bytes.every((b) => b === 0x00)) return false;
@@ -59,8 +58,7 @@ export function isValidUserId(bytes) {
   return true;
 }
 
-/** IdentityCodec.swift:92-110 truncateDisplayName — cut at a Unicode-scalar boundary
- *  so the result is <= maxBytes UTF-8 bytes. */
+// IdentityCodec.swift:92-110
 export function truncateDisplayName(name, maxBytes = MAX_DISPLAY_NAME_BYTES) {
   if (maxBytes <= 0) return '';
   let out = '';
@@ -74,20 +72,42 @@ export function truncateDisplayName(name, maxBytes = MAX_DISPLAY_NAME_BYTES) {
   return out;
 }
 
-/** IdentityCodec.swift:337-350 isRFC3986Unreserved. */
+// ---- base64url (IdentityCodec.swift:47-80) -------------------------------
+
+/** IdentityCodec.swift:47-52 — unpadded RFC 4648 §5. */
+export function base64URLEncodedString(bytes) {
+  return Buffer.from(bytes).toString('base64url');
+}
+
+/** IdentityCodec.swift:56-80 — strict AND canonical: charset check (no `=`, `+`, `/`),
+ *  `count % 4 != 1`, decode, then `decoded.base64URLEncodedString() == string`. */
+export function dataFromBase64URLUnpadded(string) {
+  if (!string || string.length === 0 || string.length % 4 === 1) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(string)) return null;
+  let decoded;
+  try {
+    decoded = Buffer.from(string, 'base64url');
+  } catch {
+    return null;
+  }
+  if (Buffer.from(decoded).toString('base64url') !== string) return null; // non-canonical trailing bits
+  return Uint8Array.from(decoded);
+}
+
+// ---- RFC 3986 (IdentityCodec.swift:333-... ) -----------------------------
+
 function isUnreserved(byte) {
   return (
-    (byte >= 0x41 && byte <= 0x5a) || // A-Z
-    (byte >= 0x61 && byte <= 0x7a) || // a-z
-    (byte >= 0x30 && byte <= 0x39) || // 0-9
-    byte === 0x2d || // '-'
-    byte === 0x2e || // '.'
-    byte === 0x5f || // '_'
-    byte === 0x7e // '~'
+    (byte >= 0x41 && byte <= 0x5a) ||
+    (byte >= 0x61 && byte <= 0x7a) ||
+    (byte >= 0x30 && byte <= 0x39) ||
+    byte === 0x2d ||
+    byte === 0x2e ||
+    byte === 0x5f ||
+    byte === 0x7e
   );
 }
 
-/** IdentityCodec.swift:277-291 rfc3986PercentEncode — uppercase %XX, space is %20. */
 export function rfc3986PercentEncode(s) {
   const hex = '0123456789ABCDEF';
   let out = '';
@@ -98,8 +118,6 @@ export function rfc3986PercentEncode(s) {
   return out;
 }
 
-/** IdentityCodec.swift:294-316 rfc3986PercentDecode — strict `%XX`, '+' is literal
- *  '+' (never space), and the decoded bytes must be valid UTF-8 (L315 returns nil). */
 export function rfc3986PercentDecode(s) {
   const bytes = utf8Encoder.encode(s);
   const decoded = [];
@@ -118,31 +136,23 @@ export function rfc3986PercentDecode(s) {
       i += 1;
     }
   }
-  return strictUtf8Decode(Uint8Array.from(decoded));
-}
-
-/** Swift `String(bytes:encoding:.utf8)` -> nil for ill-formed sequences (IdentityCodec.swift:315). */
-function strictUtf8Decode(bytes) {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return utf8Decoder.decode(Uint8Array.from(decoded));
   } catch {
     return null;
   }
 }
 
-// ---- QRPayload (IdentityCodec.swift:168-360) -----------------------------
+// ---- QRPayload ------------------------------------------------------------
 
 export class QRPayloadError extends Error {
   constructor(kind, detail) {
     super(`${kind}${detail === undefined ? '' : `(${detail})`}`);
-    this.kind = kind; // invalidURI | unsupportedScheme | unsupportedHost | unsupportedVersion | missingParameter | invalidParameter
+    this.kind = kind;
     this.detail = detail;
   }
 }
 
-/** IdentityCodec.swift:318-335 parseQueryParameters — non-empty, every part needs a
- *  '=', key non-empty, later duplicates overwrite earlier ones, and the value may
- *  itself contain '=' / be empty. */
 function parseQueryParameters(rawQuery) {
   if (rawQuery.length === 0) throw new QRPayloadError('invalidURI');
   const params = new Map();
@@ -157,29 +167,53 @@ function parseQueryParameters(rawQuery) {
   return params;
 }
 
-/** IdentityCodec.swift:196-271 decodeURI — the whole inbound parser. */
+/** IdentityCodec.swift:236-255 encodeURI — v1 pair, v2 pair, v1 org. */
+export function encodeURI(payload) {
+  switch (payload.kind) {
+    case 'pair': {
+      const truncated = truncateDisplayName(payload.displayName);
+      return `linkup://pair?v=1&id=${hexString(payload.userId)}&n=${rfc3986PercentEncode(truncated)}`;
+    }
+    case 'pairV2': {
+      const truncated = truncateDisplayName(payload.displayName);
+      return (
+        `linkup://pair?v=2&id=${hexString(payload.userId)}&n=${rfc3986PercentEncode(truncated)}` +
+        `&pk=${base64URLEncodedString(payload.x25519PublicKey)}` +
+        `&ik=${base64URLEncodedString(payload.ed25519PublicKey)}` +
+        `&t=${base64URLEncodedString(payload.token)}`
+      );
+    }
+    case 'org':
+      return `linkup://org?v=1&kid=${payload.keyId}&pk=${hexString(payload.publicKey)}&l=${rfc3986PercentEncode(payload.label)}`;
+    default:
+      throw new Error('unknown payload');
+  }
+}
+
+/** IdentityCodec.swift:258-380 decodeURI — accepts pair v1|v2 and org v1. */
 export function decodeURI(uri) {
-  const sep = uri.indexOf('://'); // L197 `range(of: "://")` — first occurrence
+  const sep = uri.indexOf('://');
   if (sep < 0) throw new QRPayloadError('invalidURI');
   const scheme = uri.slice(0, sep);
-  if (scheme !== 'linkup') throw new QRPayloadError('unsupportedScheme', scheme); // L201
+  if (scheme !== 'linkup') throw new QRPayloadError('unsupportedScheme', scheme);
 
   const remainder = uri.slice(sep + 3);
-  const q = remainder.indexOf('?'); // L206 `firstIndex(of: "?")`
+  const q = remainder.indexOf('?');
   if (q < 0) throw new QRPayloadError('invalidURI');
   const host = remainder.slice(0, q);
   const rawQuery = remainder.slice(q + 1);
 
-  const params = parseQueryParameters(rawQuery); // L212
-
-  if (!params.has('v')) throw new QRPayloadError('missingParameter', 'v'); // L214
-  if (params.get('v') !== '1') throw new QRPayloadError('unsupportedVersion', params.get('v')); // L217
+  const params = parseQueryParameters(rawQuery);
+  if (!params.has('v')) throw new QRPayloadError('missingParameter', 'v');
+  const version = params.get('v');
 
   switch (host) {
     case 'pair': {
-      if (!params.has('id')) throw new QRPayloadError('missingParameter', 'id'); // L222
+      if (!(version === '1' || version === '2')) {
+        throw new QRPayloadError('unsupportedVersion', version); // L282-284
+      }
+      if (!params.has('id')) throw new QRPayloadError('missingParameter', 'id');
       const idHex = params.get('id');
-      // L224-228: exactly 16 chars, already lowercase, decodable, not reserved.
       if (!(swiftCharCount(idHex) === 16 && idHex === idHex.toLowerCase())) {
         throw new QRPayloadError('invalidParameter', 'id');
       }
@@ -187,24 +221,54 @@ export function decodeURI(uri) {
       if (userId === null || !isValidUserId(userId)) {
         throw new QRPayloadError('invalidParameter', 'id');
       }
-      if (!params.has('n')) throw new QRPayloadError('missingParameter', 'n'); // L232
+      if (!params.has('n')) throw new QRPayloadError('missingParameter', 'n');
       const rawName = params.get('n');
-      const name = rfc3986PercentDecode(rawName); // L234
-      // L235-238: non-nil, NOT empty, <= 32 UTF-8 bytes.  NOTE: no blank/whitespace
-      // check and no trimming here — that asymmetry vs android/…/QrPayloadCodec.kt:95.
-      if (name === null || name.length === 0 || utf8Encoder.encode(name).length > MAX_DISPLAY_NAME_BYTES) {
+      // L296-302: raw '+' and raw U+0020 are refused outright, and only U+0020 —
+      // unlike Android (QrPayloadCodec.kt:133-135) which refuses *any* raw whitespace.
+      const name = rfc3986PercentDecode(rawName);
+      if (
+        rawName.includes('+') ||
+        rawName.includes(' ')
+        || name === null
+        || name.length === 0
+        || utf8Encoder.encode(name).length > MAX_DISPLAY_NAME_BYTES
+      ) {
         throw new QRPayloadError('invalidParameter', 'n');
       }
-      return { kind: 'pair', userId, displayName: name };
+      if (version === '1') return { kind: 'pair', userId, displayName: name };
+
+      // v=2: pk 43 b64url -> 32 B, ik 43 -> 32 B, t 22 -> 16 B (L307-334)
+      const fields = [
+        ['pk', 43, 32],
+        ['ik', 43, 32],
+        ['t', 22, QR_TOKEN_BYTES],
+      ];
+      const decoded = {};
+      for (const [key, chars, bytes] of fields) {
+        if (!params.has(key)) throw new QRPayloadError('missingParameter', key);
+        const raw = params.get(key);
+        if (swiftCharCount(raw) !== chars) throw new QRPayloadError('invalidParameter', key);
+        const value = dataFromBase64URLUnpadded(raw);
+        if (value === null || value.length !== bytes) {
+          throw new QRPayloadError('invalidParameter', key);
+        }
+        decoded[key] = value;
+      }
+      return {
+        kind: 'pairV2',
+        userId,
+        displayName: name,
+        x25519PublicKey: decoded.pk,
+        ed25519PublicKey: decoded.ik,
+        token: decoded.t,
+      };
     }
     case 'org': {
+      if (version !== '1') throw new QRPayloadError('unsupportedVersion', version); // L341-343
       if (!params.has('kid')) throw new QRPayloadError('missingParameter', 'kid');
       const kidStr = params.get('kid');
-      // L241-243: non-empty, every byte is an ASCII digit, and fits in UInt8.
       const allDigits = kidStr.length > 0 && [...kidStr].every((c) => c >= '0' && c <= '9');
-      if (!(allDigits && Number(kidStr) <= 255)) {
-        throw new QRPayloadError('invalidParameter', 'kid');
-      }
+      if (!(allDigits && Number(kidStr) <= 255)) throw new QRPayloadError('invalidParameter', 'kid');
       if (!params.has('pk')) throw new QRPayloadError('missingParameter', 'pk');
       const pkHex = params.get('pk');
       if (!(swiftCharCount(pkHex) === 64 && pkHex === pkHex.toLowerCase())) {
@@ -216,40 +280,51 @@ export function decodeURI(uri) {
       }
       if (!params.has('l')) throw new QRPayloadError('missingParameter', 'l');
       const label = rfc3986PercentDecode(params.get('l'));
-      if (label === null || label.length === 0) {
-        throw new QRPayloadError('invalidParameter', 'l');
-      }
+      if (label === null || label.length === 0) throw new QRPayloadError('invalidParameter', 'l');
       return { kind: 'org', keyId: Number(kidStr), publicKey, label };
     }
     default:
-      throw new QRPayloadError('unsupportedHost', host); // L266
+      throw new QRPayloadError('unsupportedHost', host);
   }
 }
 
-/** IdentityCodec.swift:182-194 encodeURI. */
-export function encodeURI(payload) {
-  if (payload.kind === 'pair') {
-    const truncated = truncateDisplayName(payload.displayName);
-    return `linkup://pair?v=1&id=${hexString(payload.userId)}&n=${rfc3986PercentEncode(truncated)}`;
-  }
-  if (payload.kind === 'org') {
-    return `linkup://org?v=1&kid=${payload.keyId}&pk=${hexString(payload.publicKey)}&l=${rfc3986PercentEncode(payload.label)}`;
-  }
-  throw new Error('unknown payload');
-}
-
-/** AppState.swift:428-452 handleURIString minus the UserDefaults side effects:
- *  L432 trims whitespace+newlines around the *whole* URI, then decodes. */
-export function handleURIString(raw) {
+/** AppState.swift:3118-… handleScannedQRURI: the real inbound path used by the scanner and the
+ *  paste field. Own-QR is refused first; a keyless v1 QR is refused with "ask your friend to
+ *  update LinkUp" (AUDIT-3); a v2 QR starts the LOW-2 handshake. `pairingOutcome` models only
+ *  the local decision (PairingEngine.scanDecision), not the BLE transcript. */
+export function handleScannedQRURI(raw, ownUserIdHex, pairingState = {}) {
   const trimmed = raw.replace(/^[\s\u00a0]+|[\s\u00a0]+$/g, '');
+  let payload;
   try {
-    return { ok: true, payload: decodeURI(trimmed), error: null };
+    payload = decodeURI(trimmed);
   } catch (error) {
-    return { ok: false, payload: null, error };
+    return { ok: false, message: describeQRError(error), error };
   }
+
+  if (payload.kind === 'pair') {
+    // L3126-3136: never add a keyless friend.
+    const message =
+      hexString(payload.userId) === ownUserIdHex
+        ? "That's your own LinkUp QR code."
+        : 'Ask your friend to update LinkUp.';
+    return { ok: false, message, error: null };
+  }
+
+  if (payload.kind === 'pairV2') {
+    if (hexString(payload.userId) === ownUserIdHex) {
+      return { ok: false, message: "That's your own LinkUp QR code.", error: null }; // L3139-3143
+    }
+    const session = pairingState[hexString(payload.userId)];
+    if (session === 'responding') return { ok: true, outcome: 'alreadyResponding', payload };
+    if (session === 'waiting') return { ok: true, outcome: 'alreadyWaiting', payload };
+    return { ok: true, outcome: 'start', payload };
+  }
+
+  // org: local key import, no pairing
+  return { ok: true, outcome: 'organizerKey', payload };
 }
 
-/** AppState.swift:454-472 describeQRError — the exact string the sheet shows. */
+/** AppState.swift:454-472 describeQRError */
 export function describeQRError(error) {
   if (error instanceof QRPayloadError) {
     switch (error.kind) {
@@ -270,11 +345,18 @@ export function describeQRError(error) {
   return String(error);
 }
 
-/** AppState.swift:474-482 addOrUpdateFriend — no self-pair guard, no friend cap. */
-export function addOrUpdateFriend(friends, { userId, displayName }) {
+/** AppState.swift:3255-3288 addOrUpdateFriend — now stores the LOW-2 key material, still no
+ *  self-pair guard here (the guard moved up into handleScannedQRURI). */
+export function addOrUpdateFriend(friends, { userId, displayName, ed25519PublicKey, x25519PublicKey }) {
   const idHex = hexString(userId);
   const idx = friends.findIndex((f) => f.idHex === idHex);
-  if (idx >= 0) friends[idx].displayName = displayName; // L476 update in place
-  else friends.push({ idHex, displayName }); // L478
-  return friends;
+  if (idx >= 0) {
+    friends[idx].displayName = displayName;
+    if (ed25519PublicKey) friends[idx].ed25519PublicKey = ed25519PublicKey;
+    if (x25519PublicKey) friends[idx].x25519PublicKey = x25519PublicKey;
+    return friends[idx];
+  }
+  const created = { idHex, displayName, ed25519PublicKey, x25519PublicKey };
+  friends.push(created);
+  return created;
 }
