@@ -34,6 +34,7 @@ sudo deploy/org/install.sh --source /path/to/org-backend
 | `deploy/org/verify.sh` | the acceptance gate: every promise is a named check, and any failure exits non-zero |
 | `deploy/org/rollback.sh` | one command back to the previous release |
 | `deploy/org/selftest.sh` | proves the kit itself against a temp root, no root, no systemd |
+| `deploy/org/selftest/clean-host-install.sh` | the fresh-container case on its own: creates the service account in a user namespace with a clean `/etc` (§2.1) |
 | `deploy/org/nginx/linkup-org.locations.conf` | the vhost snippet (shipped, never installed behind your back) |
 | `deploy/org/nftables/linkup-org.nft` | the guard for a non-loopback bind: the org port answers loopback + the listed proxy sources and nothing else (§6.1) |
 | `deploy/org/firewall-test.sh` | the guard's negative test: loads the rule into a throwaway netns, proves the proxy connects and an outsider is rejected |
@@ -102,11 +103,22 @@ current user. Both halves are fixed:
   when they already exist. It never modifies an existing account, never creates a home directory,
   and `--user`/`--group` still override the names. `--dry-run` prints the same commands with
   `would:`, `--preflight` reports whether the account is present (and changes nothing).
-* `deploy/org/selftest.sh` scenario **11** runs the real installer as uid 0 against a clean `/etc`
-  in a user namespace (no `linkup-org` user, no group — the fresh-container case), asserts the
-  account is created, the state dir is owned by it, and that a second run reports it as existing
-  with the same uid. Where user namespaces are unavailable it `SKIP`s with the reason and the
-  container command to run instead — it never silently passes.
+* `deploy/org/selftest/clean-host-install.sh` is that proof, and it runs on its own too. It
+  re-executes itself under `unshare` with the subordinate id range `useradd` needs, then runs the
+  **real** installer as uid 0 against a clean `/etc` (the account stripped from copies of
+  `passwd`/`group`/`shadow`, `/opt`, `/var/lib` and `/var/log` on empty tmpfs — so it is a valid
+  test even on CT120, where the account exists). It asserts exit 0, the user and group created,
+  the state dir owned by them, a second run reporting `exists (uid N)` with the same uid, and no
+  `invalid user` anywhere:
+
+  ```bash
+  deploy/org/selftest/clean-host-install.sh              # any host with user namespaces
+  deploy/org/selftest/clean-host-install.sh --inside DIR # already root in a mount namespace
+  ```
+
+  `deploy/org/selftest.sh` scenario **11** runs exactly that script and counts its `RESULT` lines,
+  so the self-test and the one-command check cannot drift apart. Exit 77 (`SKIP-UNSUPPORTED` +
+  reason) means the host cannot run it — a `SKIP`, never a pass.
 
 ## 3. Prerequisites and preflight
 
@@ -335,11 +347,12 @@ each with `verify.sh` exiting 1 for the *right* reason; then a second release, a
 that changes nothing, a real rollback that keeps the state dir, `--list` honesty, and a refusal for an
 unknown release. Then the three checks that close the gaps found on the first real deploy:
 
-* **11 — the service account on a clean host.** The real installer, as uid 0, against a `/etc` with
-  no `linkup-org` user and no group (a user namespace with its own mount namespace stands in for a
-  fresh container). It must exit 0 — the old defect was `install: invalid user 'linkup-org'` — create
-  the user and group, own the state dir, and leave the account alone on a second run. No user
-  namespaces here → `SKIP` with the reason, never a pass (§2.1).
+* **11 — the service account on a clean host.** `deploy/org/selftest/clean-host-install.sh`: the
+  real installer, as uid 0, against a `/etc` with no `linkup-org` user and no group (a user
+  namespace with its own mount namespace stands in for a fresh container). It must exit 0 — the old
+  defect was `install: invalid user 'linkup-org'` — create the user and group, own the state dir,
+  and leave the account alone on a second run. No user namespaces here → `SKIP` with the reason,
+  never a pass (§2.1).
 * **12 — the firewall guard.** `deploy/org/firewall-test.sh` lints and syntax-checks
   `nftables/linkup-org.nft`, then loads it into a throwaway netns where loopback must reach the port,
   a non-allowlisted address must be **rejected**, and an allowlisted one must get through (§6.1).

@@ -374,110 +374,33 @@ expect_line "it says why" 'is not under' "$WORK/rollback-bad.out"
 NOTE "11. install.sh creates the service account on a host that has never had it"
 # The G1 defect this closes: the kit's first `install -d -o linkup-org` died with
 # `install: invalid user 'linkup-org'` on a fresh container, and the self-test could not see it
-# because it runs as the current user. So run the real installer as root (uid 0) against a
-# CLEAN /etc — no linkup-org user, no linkup-org group — in a user namespace with its own mount
-# namespace. ORG_USER_MAP/ORG_GROUP_MAP add a subordinate id range, because useradd has to be
-# able to chown the uid it picks.
-SUBUID_LINE="$(awk -F: -v u="$(id -un)" '$1 == u { print $2":"$3; exit }' /etc/subuid 2>/dev/null)"
-SUBGID_LINE="$(awk -F: -v g="$(id -gn)" '$1 == g { print $2":"$3; exit }' /etc/subgid 2>/dev/null)"
-ORG_MAPS=()
-[ -n "$SUBUID_LINE" ] && ORG_MAPS+=("--map-users=1:${SUBUID_LINE}")
-[ -n "$SUBGID_LINE" ] && ORG_MAPS+=("--map-groups=1:${SUBGID_LINE}")
-clean_host_script() {
-  cat > "$WORK/clean-host.sh" <<'INNER'
-set -uo pipefail
-SRC="$1"; PORT_ARG="$2"; SCRATCH="$3"
-# The outer self-test exported a throwaway root. This scenario must be the real thing: root
-# paths inside the namespace, with the account actually created.
-unset LINKUP_ORG_ROOT LINKUP_ORG_PREFIX LINKUP_ORG_STATE_DIR LINKUP_ORG_ETC_DIR \
-      LINKUP_ORG_ENV LINKUP_ORG_UNIT_DIR LINKUP_ORG_UNIT LINKUP_ORG_LOG_DIR
-bads=0
-r() { printf 'RESULT %s %s\n' "$1" "$2"; [ "$1" = bad ] && bads=$((bads + 1)); return 0; }
-
-mkdir -p "$SCRATCH/etc/systemd/system"
-for f in passwd group shadow gshadow nsswitch.conf hosts resolv.conf localtime login.defs; do
-  [ -r "/etc/$f" ] && cp -L "/etc/$f" "$SCRATCH/etc/$f"
-done
-mount --bind "$SCRATCH/etc" /etc || { r bad "could not bind a clean /etc"; exit 90; }
-mkdir -p "$SCRATCH/opt" "$SCRATCH/varlib" "$SCRATCH/varlog"
-mount -t tmpfs tmpfs /opt || { r bad "could not mount a scratch /opt"; exit 90; }
-mount -t tmpfs tmpfs /var/lib || { r bad "could not mount a scratch /var/lib"; exit 90; }
-mount -t tmpfs tmpfs /var/log || { r bad "could not mount a scratch /var/log"; exit 90; }
-
-[ "$(id -u)" = 0 ] || { r bad "not root inside the namespace (uid $(id -u))"; exit 90; }
-if getent passwd linkup-org >/dev/null 2>&1 || getent group linkup-org >/dev/null 2>&1; then
-  r bad "the clean host already carries linkup-org — this scenario proves nothing"
-else
-  r ok "the clean host has no linkup-org user and no linkup-org group"
-fi
-
-"${SRC}/deploy/org/install.sh" --source "$SRC" --no-systemd --payload organizer-web \
-  --with deploy/org/selftest --service-entry deploy/org/selftest/contract-fixture-server.mjs \
-  --port "$PORT_ARG" --release-id clean-1 \
-  --seed-hex 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff > "$SCRATCH/run1.out" 2>&1
-rc1=$?
-sed 's/^/INSTALL1 /' "$SCRATCH/run1.out"
-[ "$rc1" = 0 ] && r ok "install.sh finished on a host that had no service account (exit 0)" \
-  || r bad "install.sh exited ${rc1} on a clean host (the G1 failure shape)"
-getent passwd linkup-org >/dev/null 2>&1 \
-  && r ok "it created the service user: $(getent passwd linkup-org | cut -d: -f1,3,4,7)" \
-  || r bad "the service user was not created"
-getent group linkup-org >/dev/null 2>&1 && r ok "it created the service group linkup-org" \
-  || r bad "the service group was not created"
-owner="$(stat -c '%U:%G' /var/lib/linkup-org 2>/dev/null)"
-[ "$owner" = "linkup-org:linkup-org" ] \
-  && r ok "the state dir is owned by linkup-org:linkup-org (mode $(stat -c '%a' /var/lib/linkup-org))" \
-  || r bad "the state dir owner is ${owner:-missing}, expected linkup-org:linkup-org"
-uid1="$(id -u linkup-org)"
-
-"${SRC}/deploy/org/install.sh" --source "$SRC" --no-systemd --payload organizer-web \
-  --with deploy/org/selftest --service-entry deploy/org/selftest/contract-fixture-server.mjs \
-  --port "$PORT_ARG" --release-id clean-2 \
-  --seed-hex 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff > "$SCRATCH/run2.out" 2>&1
-rc2=$?
-sed 's/^/INSTALL2 /' "$SCRATCH/run2.out"
-[ "$rc2" = 0 ] && r ok "a second install.sh run exits 0 (idempotent)" \
-  || r bad "the second install.sh run exited ${rc2}"
-grep -q 'exists (uid ' "$SCRATCH/run2.out" \
-  && r ok "the second run reports the account as existing and leaves it as it is" \
-  || r bad "the second run did not recognise the existing account"
-[ "$(id -u linkup-org 2>/dev/null)" = "$uid1" ] \
-  && r ok "the account was not re-created with a different uid (${uid1})" \
-  || r bad "the account uid changed on the second run"
-grep -q 'invalid user' "$SCRATCH/run1.out" "$SCRATCH/run2.out" 2>/dev/null \
-  && r bad "an 'invalid user' error is still in the installer output" \
-  || r ok "no 'invalid user' in either run"
-exit $([ "$bads" -eq 0 ] && echo 0 || echo 1)
-INNER
-}
-if ! command -v unshare >/dev/null 2>&1; then
-  INFO "SKIP: unshare is not installed — run the clean-host check on any host with util-linux:"
-  INFO "      unshare -r -m bash deploy/org/selftest/clean-host-install.sh (or a fresh container)"
-elif ! unshare --map-users=0:"$(id -u)":1 "${ORG_MAPS[@]+"${ORG_MAPS[@]}"}" --map-groups=0:"$(id -g)":1 -m true 2>/dev/null; then
-  INFO "SKIP: user namespaces are restricted here (no /etc/subuid range or unshare -m denied)."
-  INFO "      The clean-host check needs one of: this scenario's unshare, or a fresh container:"
-  INFO "      docker run --rm -v \$PWD:/src node:22-bookworm /src/deploy/org/install.sh --source /src ..."
-else
-  clean_host_script
-  CLEAN_OUT="$(unshare --map-users=0:"$(id -u)":1 ${ORG_MAPS[@]+"${ORG_MAPS[@]}"} \
-      --map-groups=0:"$(id -g)":1 -m bash "$WORK/clean-host.sh" "$SOURCE" "$PORT" \
-      "$WORK/clean-etc" 2>&1)"
-  CLEAN_RC=$?
-  while IFS= read -r line; do
-    case "$line" in
-      "RESULT ok "*)  OK "${line#RESULT ok }" ;;
-      "RESULT bad "*) BAD "${line#RESULT bad }" ;;
-      INSTALL1*|INSTALL2*) : ;;   # installer output is only interesting when something failed
-      "") : ;;
-      *) INFO "$line" ;;
-    esac
-  done <<EOF_CLEAN
+# because it runs as the current user, on a host that already had the account.
+#
+# The check itself lives in deploy/org/selftest/clean-host-install.sh so it is one command for an
+# operator too: it re-executes itself under `unshare` with the subordinate id range useradd needs
+# and runs the REAL installer as uid 0 against a clean /etc (no linkup-org user, no group).
+# Exit 77 there means "cannot run here" and carries the reason — a SKIP, never a pass.
+CLEAN_OUT="$("${KIT_DIR}/selftest/clean-host-install.sh" "$SOURCE" "$PORT" 2>&1)"
+CLEAN_RC=$?
+while IFS= read -r line; do
+  case "$line" in
+    "RESULT ok "*)  OK "${line#RESULT ok }" ;;
+    "RESULT bad "*) BAD "${line#RESULT bad }" ;;
+    SKIP-UNSUPPORTED*|SKIP-*) INFO "${line#SKIP-UNSUPPORTED: }" ;;
+    INSTALL1*|INSTALL2*) : ;;   # installer output is only interesting when something failed
+    "") : ;;
+    *) INFO "$line" ;;
+  esac
+done <<EOF_CLEAN
 $CLEAN_OUT
 EOF_CLEAN
-  if [ "$CLEAN_RC" -ne 0 ]; then
-    BAD "the clean-host scenario exited ${CLEAN_RC}: installer output follows"
-    printf '%s\n' "$CLEAN_OUT" | sed -n 's/^INSTALL[12] /   /p' | sed -n '1,40p'
-  fi
+if [ "$CLEAN_RC" -eq 77 ]; then
+  INFO "SKIP: the clean-host check cannot run here (reason above); run it by hand on any host with"
+  INFO "      user namespaces, or as root on a fresh container:"
+  INFO "      deploy/org/selftest/clean-host-install.sh \$PWD 18790"
+elif [ "$CLEAN_RC" -ne 0 ]; then
+  BAD "the clean-host check exited ${CLEAN_RC}: installer output follows"
+  printf '%s\n' "$CLEAN_OUT" | sed -n 's/^INSTALL[12] /   /p' | sed -n '1,40p'
 fi
 
 # =========================================================================== 12. firewall
