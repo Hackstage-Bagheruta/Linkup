@@ -743,6 +743,35 @@ final class UWBFindTokenTests: XCTestCase {
                        "the user denied Nearby Interaction")
         XCTAssertFalse(C.shouldRetryFind(attempt: C.findMaxAttempts, consented: true, state: .bluetooth,
                                          lastRefusal: .peerTokenRefused), "capped")
+        XCTAssertTrue(C.shouldRetryFind(attempt: 1, consented: true, state: .bluetooth, lastRefusal: nil),
+                      "a session that ended with no refusal (NI lost) while Find is open is retried")
+    }
+
+    /// Review B (RB-1): a running session with no sample for `silenceRestartSec` is ended so Find retries it.
+    func testASilentRunningSessionIsEndedSoFindCanRetry() {
+        typealias P = PrecisionRanging
+        XCTAssertFalse(P.isSilent(state: .waiting, lastHeardAt: 100, now: 100 + P.silenceRestartSec - 0.1))
+        XCTAssertTrue(P.isSilent(state: .waiting, lastHeardAt: 100, now: 100 + P.silenceRestartSec))
+        XCTAssertFalse(P.isSilent(state: .precision, lastHeardAt: 100, now: 200), "ranging is never silent")
+        XCTAssertFalse(P.isSilent(state: .bluetooth, lastHeardAt: 100, now: 200))
+    }
+
+    /// Review B (RB-3): after a retract and a new session, an echo of our OWN previous token is never adopted.
+    @MainActor
+    func testAnEchoOfOurOwnRetractedTokenIsNeverAdopted() async throws {
+        let clock = FakeClock()
+        let exchange = makeTimedExchange(clock)
+        let oldToken = archivedToken(bytes: 120)
+        exchange.announce(localToken: oldToken, for: friendB)
+        exchange.retractLocalToken()
+        let request = RangingExchangeRequest(friendID: friendB, mode: PrecisionRanging.mode, nonce: nonce,
+                                             localToken: archivedToken(bytes: 130))
+        let task = Task { try await exchange.exchangeToken(request) }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        _ = exchange.accept(try requestCarrier(nonce: UUID(), token: oldToken), from: friendB)
+        XCTAssertEqual(exchange.requestsAdopted, 0, "our own old token is not the peer's")
+        task.cancel()
+        _ = try? await task.value
     }
 
     /// The carrier bytes for one request, so these tests read as "a peer asked" rather than as encoder plumbing.

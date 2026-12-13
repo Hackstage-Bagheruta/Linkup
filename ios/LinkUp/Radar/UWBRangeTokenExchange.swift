@@ -109,6 +109,10 @@ final class UWBRangeTokenExchange: AuthenticatedRangingExchange {
     private var localToken: Data?
     private var localTokenFriend: Data?
     private var localTokenAt: TimeInterval = 0
+    /// Review B (RB-3): the last few tokens this phone minted, retracted ones included. NI cannot range against
+    /// itself, so none of them may ever be taken as the peer's token.
+    private var ownTokens: [Data] = []
+    private static let ownTokensKept = 8
 
     /// Debug-log sink: strings only. A token byte never reaches it (byte counts do).
     var onEvent: ((String) -> Void)?
@@ -290,7 +294,7 @@ final class UWBRangeTokenExchange: AuthenticatedRangingExchange {
         guard clock() <= job.deadline else {
             return refused(.staleToken, nonce: nonce, peer: peerID)
         }
-        if let localToken, localToken == token {
+        if isOwnToken(token) {
             return refused(.selfToken, nonce: nonce, peer: peerID)
         }
         guard token.count <= UWBRangeCarrier.maxTokenBytes else {
@@ -311,7 +315,7 @@ final class UWBRangeTokenExchange: AuthenticatedRangingExchange {
     /// The `awaiting` job is for `peerID` and still inside its window: take the request's token as its reply.
     private func adoptRequestAsResponseIfAwaiting(token: Data, from peerID: Data, now: TimeInterval) {
         guard let job = awaiting, job.friendID == peerID, now <= job.deadline, readyReplies[job.nonce] == nil,
-              !token.isEmpty, token != localToken else { return }
+              !token.isEmpty, !isOwnToken(token) else { return }
         readyReplies[job.nonce] = AuthenticatedRangingReply(
             friendID: job.friendID,
             mode: job.mode,
@@ -321,6 +325,10 @@ final class UWBRangeTokenExchange: AuthenticatedRangingExchange {
         )
         requestsAdopted += 1
         onEvent?("range_token_request_adopted_as_response bytes=\(token.count)")
+    }
+
+    private func isOwnToken(_ token: Data) -> Bool {
+        token == localToken || ownTokens.contains(token)
     }
 
     /// UWB-TOKEN-RACE: the local `NISession` that minted the announced token is gone (Find closed, or the attempt
@@ -339,6 +347,10 @@ final class UWBRangeTokenExchange: AuthenticatedRangingExchange {
     /// can be answered. Called from `PrecisionRanging`'s `onLocalToken` seam right after `native.prepare`.
     func announce(localToken token: Data, for friendID: Data) {
         guard !token.isEmpty else { return }
+        if !ownTokens.contains(token) {
+            ownTokens.append(token)
+            if ownTokens.count > Self.ownTokensKept { ownTokens.removeFirst(ownTokens.count - Self.ownTokensKept) }
+        }
         localToken = token
         localTokenFriend = friendID
         localTokenAt = clock()

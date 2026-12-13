@@ -233,6 +233,7 @@ final class PrecisionRanging {
     var onConfiguration: ((_ cameraAssistance: Bool) -> Void)?
     private var generation = UUID()
     private var expiry: Task<Void, Never>?
+    private var silenceWatch: Task<Void, Never>?
     private var fix: (PrecisionObservation, TimeInterval)?
     private(set) var selectedFriend: Data?
     private var consentedFriends: Set<Data> = []
@@ -507,7 +508,38 @@ final class PrecisionRanging {
         } catch {
             record(.sessionSetupFailed, conditions: conditions, detail: "run:\(Self.errorName(error))")
             if generation == current { stop() }
+            return
         }
+        watchForSilence(generation: current, conditions: conditions, since: clock())
+    }
+
+    /// UWB-TOKEN-RACE review B (RB-1): a session that runs but never ranges — the peer's token came from a session
+    /// that died in transit, or the peer left Find — used to sit in `.waiting` for the rest of the demo with no
+    /// refusal, so nothing retried. After `silenceRestartSec` without a sample it is ended as `peerTokenRefused`
+    /// (`detail=silent`), which is exactly what the Find retry loop heals.
+    private func watchForSilence(generation current: UUID, conditions: StartConditions, since runAt: TimeInterval) {
+        silenceWatch?.cancel()
+        silenceWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled, let self, self.generation == current else { return }
+                let lastHeard = self.fix?.1 ?? runAt
+                if Self.isSilent(state: self.state, lastHeardAt: lastHeard, now: self.clock()) {
+                    self.record(.peerTokenRefused, conditions: conditions, detail: "silent")
+                    self.stop()
+                    return
+                }
+            }
+        }
+    }
+
+    /// Seconds a running session may go without any sample before it is restarted.
+    nonisolated static let silenceRestartSec: TimeInterval = 10
+
+    /// Pure rule for `watchForSilence`: only a `.waiting` session (running, no fresh sample) that has heard nothing
+    /// for `silenceRestartSec`. A ranging session (`.precision`) is never silent.
+    nonisolated static func isSilent(state: State, lastHeardAt: TimeInterval, now: TimeInterval) -> Bool {
+        state == .waiting && now - lastHeardAt >= silenceRestartSec
     }
 
     /// UWB-TOKEN-RACE: pause between two Find attempts. Short, because the friend is usually opening Find right now.
@@ -515,15 +547,17 @@ final class PrecisionRanging {
     /// UWB-TOKEN-RACE: at most this many attempts per opening of Find (~9 s each: 8 s wait + 1 s pause, ~5 min).
     nonisolated static let findMaxAttempts = 32
 
-    /// Pure retry rule: only a stopped session whose last attempt lost the peer's token, while Find still holds
-    /// consent for the friend, and under the attempt cap.
+    /// Pure retry rule: a stopped session whose last attempt lost the peer's token (or went silent), or that ended
+    /// with no refusal at all (NI `.lost`), while Find still holds consent for the friend, under the attempt cap.
+    /// A gate refusal (hardware, OS, flag, no exchange) does not heal by retrying.
     nonisolated static func shouldRetryFind(
         attempt: Int,
         consented: Bool,
         state: State,
         lastRefusal: StartRefusal?
     ) -> Bool {
-        attempt < findMaxAttempts && consented && state == .bluetooth && lastRefusal == .peerTokenRefused
+        attempt < findMaxAttempts && consented && state == .bluetooth
+            && (lastRefusal == .peerTokenRefused || lastRefusal == nil)
     }
 
     /// Call on Radar exit, app background, selected friend change, or consent withdrawal.
@@ -535,6 +569,8 @@ final class PrecisionRanging {
         generation = UUID()
         expiry?.cancel()
         expiry = nil
+        silenceWatch?.cancel()
+        silenceWatch = nil
         fix = nil
         selectedFriend = nil
         native.stop()
