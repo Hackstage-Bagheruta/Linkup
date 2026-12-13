@@ -37,6 +37,10 @@ import {
   meterBucket,
   rssiBucket,
   radarPlotLogDetail,
+  rssiUpperBoundM,
+  rssiContradictsGps,
+  newRssiContradictionState,
+  rssiContradictionStep,
 } from './radar.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -499,18 +503,16 @@ const r6Cases = [
   ['peer_future_rxat_outside_window_list', { now: 105, own: ownR6(), peer: peerR6(60, 45, 6.1, { rxAt: 200 }), rssiDistanceM: 12, rangeM: 100 }],
   ['peer_future_rxat_minor_skew_point', { now: 105, own: ownR6(), peer: peerR6(60, 45, 6.1, { rxAt: 106 }), rangeM: 100 }],
   // LOC-FAR (6db53ab1, field bug at Sala Halo): phones ~2 m apart, indoor GPS confidently 180 m off
-  // (acc 40 / 50 m, so d > halo 64 m and r6 alone says "~180 m"). Fresh Kalman RSSI > -65 dBm overrides.
+  // (acc 40 / 50 m, so d > halo 64 m and r6 alone says "~180 m"). RADAR-PRECISION F1 (5151407c): the RSSI is
+  // an upper bound on the distance (-52 dBm -> < 1 m), so the GPS is contradicted: "close by", no bearing.
   ['indoor_poor_gps_close_rssi', {
     now: 105, own: haloOwn({ accuracyM: 40 }), peer: haloPeer(180, 120, 50), rssiDbm: -52, rssiAgeSec: 1, rssiDistanceM: 1.8, rangeM: 250,
   }],
   ['indoor_poor_gps_rssi_unknown_distance', {
     now: 105, own: haloOwn({ accuracyM: 40 }), peer: haloPeer(180, 120, 50), rssiDbm: -52, rssiAgeSec: 1, rangeM: 250,
   }],
-  ['indoor_poor_gps_rssi_boundary_minus65_no_override', {
+  ['rssi_m65_gps_180_contradicted', {
     now: 105, own: haloOwn({ accuracyM: 40 }), peer: haloPeer(180, 120, 50), rssiDbm: -65, rssiAgeSec: 1, rssiDistanceM: 3, rangeM: 250,
-  }],
-  ['indoor_poor_gps_rssi_just_over_minus65_override', {
-    now: 105, own: haloOwn({ accuracyM: 40 }), peer: haloPeer(180, 120, 50), rssiDbm: -64.9, rssiAgeSec: 1, rssiDistanceM: 3, rangeM: 250,
   }],
   ['indoor_poor_gps_rssi_stale_11s_no_override', {
     now: 105, own: haloOwn({ accuracyM: 40 }), peer: haloPeer(180, 120, 50), rssiDbm: -52, rssiAgeSec: 11, rssiDistanceM: 1.8, rangeM: 250,
@@ -518,19 +520,51 @@ const r6Cases = [
   ['indoor_poor_gps_rssi_age_10s_override', {
     now: 105, own: haloOwn({ accuracyM: 40 }), peer: haloPeer(180, 120, 50), rssiDbm: -52, rssiAgeSec: 10, rssiDistanceM: 1.8, rangeM: 250,
   }],
-  ['near_gps_strong_rssi_keeps_gps', {
+  ['near_gps_8m_strong_rssi_contradicted', {
     now: 105, own: haloOwn({ accuracyM: 3 }), peer: haloPeer(8, 90, 3), rssiDbm: -50, rssiAgeSec: 1, rssiDistanceM: 1.5, rangeM: 25,
   }],
-  ['weak_rssi_far_gps_keeps_gps', {
+  ['rssi_m80_gps_120_contradicted', {
     now: 105, own: haloOwn({ accuracyM: 10 }), peer: haloPeer(120, 300, 10), rssiDbm: -80, rssiAgeSec: 1, rssiDistanceM: 20, rangeM: 250,
+  }],
+  // F1 bound: -75 dBm -> 23.7 m, -85 dBm -> 100 m.
+  ['rssi_bound_m75_gps_150_contradicted', {
+    now: 105, own: haloOwn({ accuracyM: 8 }), peer: haloPeer(150, 60, 8), rssiDbm: -75, rssiAgeSec: 2, rssiDistanceM: 5.05, rangeM: 250,
+  }],
+  ['rssi_bound_m75_gps_20_kept', {
+    now: 105, own: haloOwn({ accuracyM: 4 }), peer: haloPeer(20, 60, 4), rssiDbm: -75, rssiAgeSec: 2, rssiDistanceM: 5.05, rangeM: 25,
+  }],
+  ['rssi_m85_gps_80_kept', {
+    now: 105, own: haloOwn({ accuracyM: 5 }), peer: haloPeer(80, 200, 5), rssiDbm: -85, rssiAgeSec: 1, rssiDistanceM: 12, rangeM: 100,
+  }],
+  // F3: an RSSI distance >= 5 m is a number, below 5 m it is "close by".
+  ['contradicted_rssi_12m_number', {
+    now: 105, own: haloOwn({ accuracyM: 30 }), peer: haloPeer(200, 10, 30), rssiDbm: -70, rssiAgeSec: 1, rssiDistanceM: 12.4, rangeM: 250,
+  }],
+  ['contradicted_rssi_4_9m_close_by', {
+    now: 105, own: haloOwn({ accuracyM: 30 }), peer: haloPeer(200, 10, 30), rssiDbm: -70, rssiAgeSec: 1, rssiDistanceM: 4.9, rangeM: 250,
+  }],
+  // F1 hysteresis: the caller's held state wins over the instantaneous rule, both ways.
+  ['contradiction_held_rssi_m90', {
+    now: 105, own: haloOwn({ accuracyM: 10 }), peer: haloPeer(150, 45, 10), rssiDbm: -90, rssiAgeSec: 1, rssiDistanceM: 18, rssiContradicted: true, rangeM: 250,
+  }],
+  ['contradiction_not_yet_active', {
+    now: 105, own: haloOwn({ accuracyM: 10 }), peer: haloPeer(150, 45, 10), rssiDbm: -50, rssiAgeSec: 1, rssiDistanceM: 0.5, rssiContradicted: false, rangeM: 250,
   }],
   ['both_acc_bigger_than_distance_close_by', {
     now: 105, own: haloOwn({ accuracyM: 65 }), peer: haloPeer(40, 200, 80), rangeM: 50,
   }],
+  // F2: a bearing only when it can be known.
+  ['bearing_hidden_d_le_u', { now: 105, own: haloOwn({ accuracyM: 10 }), peer: haloPeer(10, 30, 10), rangeM: 25 }],
+  ['bearing_hidden_approx_u_lt_d_le_2u', { now: 105, own: haloOwn({ accuracyM: 10 }), peer: haloPeer(20, 30, 10), rangeM: 25 }],
+  ['bearing_hidden_acc_gt_20', { now: 105, own: haloOwn({ accuracyM: 25 }), peer: haloPeer(200, 30, 5), rangeM: 250 }],
+  ['bearing_hidden_compass_60', { now: 105, own: haloOwn({ accuracyM: 5 }), peer: haloPeer(40, 30, 5), headingAccuracyDeg: 60, rangeM: 50 }],
+  ['bearing_shown_precise_outdoor', { now: 105, own: haloOwn({ accuracyM: 5 }), peer: haloPeer(40, 30, 5), headingAccuracyDeg: 10, rssiDbm: -88, rssiAgeSec: 1, rssiDistanceM: 30, rangeM: 50 }],
+  ['bearing_shown_acc_20_compass_45', { now: 105, own: haloOwn({ accuracyM: 20 }), peer: haloPeer(100, 30, 5), headingAccuracyDeg: 45, rangeM: 100 }],
   // A far stale peer fix (60 s old) is never drawn: list with the RSSI distance instead.
   ['stale_fix_far', {
     now: 160, own: haloOwn({ age: 1 }), peer: haloPeer(300, 45, 10, { rxAt: 100 }), rssiDistanceM: 2, rssiDbm: -55, rssiAgeSec: 1, rangeM: 250,
   }],
+  ['list_rssi_7m_number', { now: 105, own: null, peer: null, rssiDistanceM: 7.4 }],
 ];
 const r6plot = r6Cases.map(([id, raw]) => {
   const input = roundInputs(raw);
@@ -555,6 +589,22 @@ const doc = {
   gps_precision,
 };
 
+// RADAR-PRECISION F1: RSSI upper bound table + hysteresis sequence (GPS distance 30 m, one tick per second).
+const rssi_bound = [-40, -50, -52, -59, -65, -70, -75, -80, -85, -90].map((rssiDbm) => ({ rssiDbm, boundM: rssiUpperBoundM(rssiDbm) }));
+const contradiction_seq = (() => {
+  const ticks = [
+    [0, -64, 1], [1, -64, 1], [2, -85, 1], [5, -85, 1], [11, -85, 1], [12, -85, 1],
+    [13, -60, 1], [14, -82, 1], [15, -60, 1], [16, -60, 1], [17, -60, 12], [27, -60, 20], [28, -60, 21],
+  ];
+  let st = newRssiContradictionState();
+  return ticks.map(([t, rssiDbm, rssiAgeSec]) => {
+    const now = 1000 + t;
+    const contradicted = rssiContradictsGps(30, rssiDbm, rssiAgeSec);
+    st = rssiContradictionStep(st, { now, contradicted });
+    return { input: { now, gpsDistanceM: 30, rssiDbm, rssiAgeSec }, expected: { contradicted, ...st } };
+  });
+})();
+
 // LOC-FAR LOG-v1 radar_plot buckets (inclusive upper bounds for metres, strict lower bounds for RSSI).
 const log_buckets = {
   meters: [-1, 0, 2, 2.01, 5, 9.99, 10, 20, 50, 64.03, 100, 180, 250, 250.5, 1000, null].map((m) => ({ m, bucket: meterBucket(m) })),
@@ -576,6 +626,8 @@ const doc6 = {
   find_cadence,
   log_constants: RADAR_PLOT_LOG,
   log_buckets,
+  rssi_bound,
+  contradiction_seq,
 };
 
 function emit(outPath, obj, label, round) {
@@ -650,6 +702,7 @@ function roundVectors(obj) {
       },
     })),
     plot: obj.plot.map((c) => ({ ...c, expected: roundPlotExp(c.expected) })),
+    ...(obj.rssi_bound ? { rssi_bound: obj.rssi_bound.map((c) => ({ ...c, boundM: roundNum(c.boundM) })) } : {}),
   };
 }
 

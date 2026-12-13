@@ -5,6 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   RADAR6,
+  rssiUpperBoundM,
+  rssiContradictsGps,
+  newRssiContradictionState,
+  rssiContradictionStep,
+  r6ListLabel,
   meterBucket,
   rssiBucket,
   radarPlotLogDetail,
@@ -173,29 +178,62 @@ test('clamped point distance equals the range and keeps the true distance', () =
   }
 });
 
-test('LOC-FAR: strong fresh RSSI overrides a far indoor GPS distance ("close by")', () => {
+test('LOC-FAR + RADAR-PRECISION F1: RSSI upper bound contradicts a far indoor GPS distance', () => {
   const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
   const run = (id) => plotR6(byId[id].input);
-  for (const id of ['indoor_poor_gps_close_rssi', 'indoor_poor_gps_rssi_just_over_minus65_override', 'indoor_poor_gps_rssi_age_10s_override']) {
+  for (const id of ['indoor_poor_gps_close_rssi', 'rssi_m65_gps_180_contradicted', 'indoor_poor_gps_rssi_age_10s_override',
+    'near_gps_8m_strong_rssi_contradicted', 'rssi_m80_gps_120_contradicted', 'rssi_bound_m75_gps_150_contradicted',
+    'contradiction_held_rssi_m90']) {
     const p = run(id);
     assert.equal(p.kind, 'point', id);
-    assert.equal(p.labelKind, 'close', id);
     assert.equal(p.rssiOverride, true, id);
-    assert.ok(p.distanceM < 10 && p.trueDistanceM > 100, id);
+    assert.equal(p.bearingKnown, false, `${id}: no bearing on a contradicted GPS`);
+    assert.equal(p.clamped, false, id);
     assert.equal(p.label, byId[id].expected.label, id);
   }
   assert.equal(run('indoor_poor_gps_rssi_unknown_distance').label, 'close by');
-  for (const id of ['indoor_poor_gps_rssi_boundary_minus65_no_override', 'indoor_poor_gps_rssi_stale_11s_no_override',
-    'near_gps_strong_rssi_keeps_gps', 'weak_rssi_far_gps_keeps_gps']) {
+  for (const id of ['indoor_poor_gps_rssi_stale_11s_no_override', 'rssi_bound_m75_gps_20_kept', 'rssi_m85_gps_80_kept',
+    'contradiction_not_yet_active']) {
     assert.equal(run(id).rssiOverride, false, id);
   }
-  // Both accuracies bigger than the distance: never a far distance.
-  assert.equal(run('both_acc_bigger_than_distance_close_by').labelKind, 'close');
-  // A stale far fix is not drawn at all.
+  // Both accuracies bigger than the distance: never a far distance, and no halo number (F3).
+  assert.equal(run('both_acc_bigger_than_distance_close_by').label, 'close by');
   assert.equal(run('stale_fix_far').kind, 'list');
   for (const c of V.plot) {
-    if (c.expected.kind === 'point') assert.equal(run(c.id).rssiOverride, c.expected.rssiOverride, c.id);
+    if (c.expected.kind !== 'point') continue;
+    const p = run(c.id);
+    assert.equal(p.rssiOverride, c.expected.rssiOverride, c.id);
+    assert.equal(p.bearingKnown, c.expected.bearingKnown, c.id);
+    // F3: no point label ever prints the halo as a distance, and no RSSI number below 5 m.
+    assert.ok(!/close by \(/.test(p.label), `${c.id}: ${p.label}`);
   }
+});
+
+test('RADAR-PRECISION F1: bound is monotonic, -75 dBm ~ 24 m; hysteresis sequence', () => {
+  for (const c of V.rssi_bound) assert.ok(Math.abs(rssiUpperBoundM(c.rssiDbm) - c.boundM) < 1e-6, String(c.rssiDbm));
+  for (let i = 1; i < V.rssi_bound.length; i++) assert.ok(V.rssi_bound[i].boundM > V.rssi_bound[i - 1].boundM);
+  assert.ok(Math.abs(rssiUpperBoundM(-75) - 23.7) < 0.1);
+  let st = newRssiContradictionState();
+  for (const c of V.contradiction_seq) {
+    const { now, gpsDistanceM, rssiDbm, rssiAgeSec } = c.input;
+    const contradicted = rssiContradictsGps(gpsDistanceM, rssiDbm, rssiAgeSec);
+    assert.equal(contradicted, c.expected.contradicted, String(now));
+    st = rssiContradictionStep(st, { now, contradicted });
+    assert.deepEqual(st, { active: c.expected.active, streak: c.expected.streak, lastAt: c.expected.lastAt }, String(now));
+  }
+});
+
+test('RADAR-PRECISION F2: bearing only when knowable', () => {
+  const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
+  for (const id of ['bearing_hidden_d_le_u', 'bearing_hidden_approx_u_lt_d_le_2u', 'bearing_hidden_acc_gt_20', 'bearing_hidden_compass_60']) {
+    assert.equal(plotR6(byId[id].input).bearingKnown, false, id);
+  }
+  for (const id of ['bearing_shown_precise_outdoor', 'bearing_shown_acc_20_compass_45']) {
+    assert.equal(plotR6(byId[id].input).bearingKnown, true, id);
+  }
+  assert.equal(r6ListLabel(3), 'Close by, no direction');
+  assert.equal(r6ListLabel(7.4), 'Nearby, no direction (~7 m)');
+  assert.equal(r6ListLabel(null), 'Nearby, no direction');
 });
 
 test('LOC-FAR: LOG-v1 radar_plot buckets (no coordinates)', () => {

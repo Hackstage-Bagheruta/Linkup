@@ -145,20 +145,9 @@ phone reports a **confident but wrong** fix (Wi-Fi / cell positioning, accuracy 
 so `distance > halo` and r6 printed a far `"~N m"`. The iPhone log of that session shows RSSI median
 −59 dBm, 70 % of 8424 `peer_seen` samples above −65 dBm, while LOC frames flowed both ways.
 
-Rule (`plotR6` / `plotR6Fused`, extra inputs `rssiDbm` = CAL-2 Kalman RSSI and `rssiAgeSec`):
-
-| Condition (all) | Value |
-|---|---|
-| GPS distance of the smoothed fixes | `> RADAR6.closeRssiMinGpsM` = 10 m |
-| Kalman RSSI | `> RADAR6.closeRssiDbm` = −65 dBm (strict: −65.0 does not override) |
-| RSSI age | `0 ≤ age ≤ RADAR6.closeRssiMaxAgeSec` = 10 s |
-
-→ the point is `labelKind: 'close'`, label `"close by (~N m)"` with `N` = the RSSI distance (`"close by"`
-when unknown), `distanceM` = RSSI distance (never on the rim), bearing and halo unchanged,
-`trueDistanceM` still the GPS one, `rssiOverride: true`. Every other point has `rssiOverride: false`.
-UWB keeps precedence over all of this. Already true before LOC-FAR and pinned by vectors: a fix older than
-its TTL is not used (`stale_fix_far` → list), and when both accuracies exceed the distance the label is
-`"close by (~halo m)"`, never far.
+Rule as first shipped (`d02b923`): Kalman RSSI `> −65 dBm` (strict), age ≤ 10 s and GPS distance
+`> 10 m` → `"close by (~N m)"`. **Superseded by §9** (RADAR-PRECISION F1): the single cut flapped 27–54
+times per hour on the Halo log, and handed control back to the wrong GPS between −65 and −80 dBm.
 
 Android also stops a coarser NETWORK / PASSIVE fix from replacing a fresher, better GPS fix in
 `SharedLocationController` (a fix replaces the current one only if it is at least as accurate, or the
@@ -178,3 +167,36 @@ once per friend per 30 s, or at once when the detail changes:
 Vectors: `radar6_vectors.json` `plot` ids `indoor_*`, `near_gps_strong_rssi_keeps_gps`,
 `weak_rssi_far_gps_keeps_gps`, `both_acc_bigger_than_distance_close_by`, `stale_fix_far`; `log_constants`
 and `log_buckets` for the LOG detail.
+
+## 9. RADAR-PRECISION (task `5151407c`, human lead approved)
+
+Field bug (Halo, standing together): wrong direction, and a "25 m" label next to a dot drawn inside the
+8 m ring. Research: `docs/radar-precision-research` (RC1–RC9). Inputs of `plotR6` / `plotR6Fused` gain
+`rssiContradicted` (hysteresis output) and `headingAccuracyDeg`.
+
+**F1 — RSSI is an upper bound on distance.** `rssiUpperBoundM(r) = 10^((tx − r + margin)/(10·nMin))`
+with `tx = −59`, `nMin = 1.6`, `margin = 6 dB` (−65 → 5.6 m, −75 → 23.7 m, −85 → 100 m). The GPS is
+contradicted when the RSSI is fresh (0…10 s) and the GPS distance is above the bound
+(`rssiContradictsGps`). Hysteresis per friend, one step per radar tick (`rssiContradictionStep`): enter
+after 2 consecutive contradicted ticks, stay while the last contradiction is ≤ 10 s old. The caller passes
+`rssiContradicted = state.active`; without it `plotR6` uses the instantaneous rule. Contradicted → the
+point has `rssiOverride: true`, `bearingKnown: false`, `distanceM` = RSSI distance (0 if unknown, never
+clamped), label from the RSSI distance (F3). Vectors: `rssi_bound`, `contradiction_seq`, plot ids
+`rssi_*`, `contradicted_*`, `contradiction_*`, `indoor_*`, `near_gps_8m_strong_rssi_contradicted`.
+
+**F2 — a direction only when it can be known** (amends r6 "a GPS friend is ALWAYS a point at the GPS
+bearing"). Every point has `bearingKnown`; it is true only when `d > 2u`, both smoothed accuracies
+`≤ 20 m`, not RSSI-contradicted, and the compass heading accuracy is within `0…45°` (unknown = usable).
+UWB with a direction is known; distance-only UWB is not. `bearingKnown: false` → the radar draws the friend
+on the centre "direction unknown" marker with the label, and Find shows warmth + "Turn 360°" instead of an
+arrow. Vectors: `bearing_hidden_*`, `bearing_shown_*`.
+
+**F3 — labels match the drawing.** `close by` carries no number (the halo is an uncertainty, not a
+distance; the card keeps "Precision ±u m"). An RSSI distance below 5 m is never a number: `"close by"`
+on a point, `"Close by, no direction"` in the list (`r6ListLabel`). iOS draws rings and points on one
+scale. iPhone ↔ iPhone CAL-2 uses the iOS tx power.
+
+**F4 — Turn 360° uses raw RSSI.** The turn capture pairs each advert's raw RSSI with the heading at that
+advert (CAL-2's Kalman lag biased the bearing by ~60° in the turn direction); see `LOC-RSSI-EST.md`.
+
+`radar_plot` (§8) gains `bearing` (bool).
