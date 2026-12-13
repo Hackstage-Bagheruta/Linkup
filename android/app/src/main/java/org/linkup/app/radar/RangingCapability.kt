@@ -186,6 +186,13 @@ internal class RangingCapabilityProbe(
  * - [showDirectionArrow] — "can this phone measure an angle?" No ⇒ the surface may show distance but
  *   never an arrow (`UWB-CAPABILITY.md` §3: "a device that can range but not find direction shows
  *   distance only").
+ *
+ * SCOPE OF [showDirectionArrow] — read this before reusing it: it gates the LIVE r6 radar/Find arrow
+ * only, the one fed by another phone's fixes. The fresh-PIN arrow (PIN-1 v1.1, task `#9028`) is this
+ * phone's own GPS position → the pin's published coordinates, which needs no ranging radio at all, so
+ * a pin surface must stay EXEMPT from this flag rather than inherit it. `DirectionGateScopeGuardTest`
+ * fails if anything other than the live r6 overlay consults it, and names that exemption in the
+ * failure message so a reviewer can see why the line is out of scope.
  */
 internal data class RadarSurface(
     val showRadarSurface: Boolean,
