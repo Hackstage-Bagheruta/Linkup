@@ -521,14 +521,10 @@ test('ANNOUNCE-E2E: a single flipped signed byte is refused, and the flip really
     ['key_id = 0', withByte(frame, PAYLOAD, 0x00), 'key_id'],
     ['key_id = 2 (no such key)', withByte(frame, PAYLOAD, 0x02), 'unknown_key'],
     ['kind = 0x05 (RESOLVE)', withByte(frame, PAYLOAD + 1, 0x05), 'unknown_kind'],
-    // DIVERGENCE, found by this test (reported, deliberately not "fixed" here — changing verifier
-    // semantics is a server change, not part of the proof): SPEC §5.1/§5.3 require "dst_id MUST be
-    // BROADCAST_ID if and only if type is BCAST, else drop", and the phone decoder below applies it
-    // before touching the payload. `announce.mjs` `verifyAnnouncementFrame()` has no dst_id check at
-    // all, so it only catches this flip because dst_id sits inside the signed header. Harmless today
-    // (only the org server signs, and it always sets the broadcast id), but the check is missing, so
-    // the reason is pinned here: if someone adds it, this line tells them to update the note.
-    ['dst_id (28..35)', withByte(frame, 28, 0x00), 'dst_id', 'signature'],
+    // dst_id: SPEC §5.1/§5.3 "dst_id MUST be BROADCAST_ID iff type is BCAST, else drop". This test
+    // found announce.mjs missing that check; fix/announce-dst-id (579a6c9) added it at the same position
+    // core/reports uses, so both decoders now agree on the reason.
+    ['dst_id (28..35)', withByte(frame, 28, 0x00), 'dst_id'],
     ['signature byte', flipByte(frame, -1), 'signature'],
   ];
 
