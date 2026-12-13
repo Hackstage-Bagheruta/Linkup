@@ -24,15 +24,51 @@ export const BACKOFF = Object.freeze({ baseMs: 5000, factor: 2, maxMs: 60000, ji
 /** A snapshot older than this many poll intervals is flagged stale even without an error. */
 export const STALE_AFTER_INTERVALS = 2.5;
 
-export const CATEGORIES = Object.freeze(["medical", "safety", "crowd", "facilities", "other"]);
+/**
+ * LOW-6 §3 categories. The wire value is the integer `category` code 0..9 and the codes are
+ * never reordered; the server drops 10..255, and the desk never invents a bucket of its own.
+ * Thresholds and TTLs are mirrored from core/reports/report.mjs so the desk can say how far a
+ * report is from confirmation without guessing.
+ */
+export const CATEGORIES = Object.freeze([
+  { code: 0, id: "overcrowding", label: "Overcrowding or dangerous crowd", threshold: 10, ttlSec: 1800 },
+  { code: 1, id: "medical", label: "Medical emergency nearby", threshold: 3, ttlSec: 1800 },
+  { code: 2, id: "fight", label: "Fight or aggressive behavior", threshold: 3, ttlSec: 1200 },
+  { code: 3, id: "lost_person", label: "Lost child or lost person", threshold: 3, ttlSec: 3600 },
+  { code: 4, id: "fire_smoke", label: "Fire or smoke", threshold: 3, ttlSec: 1800 },
+  { code: 5, id: "blocked_exit", label: "Blocked exit or path", threshold: 10, ttlSec: 3600 },
+  { code: 6, id: "toilets_unusable", label: "Toilets unusable or out of service", threshold: 25, ttlSec: 10800 },
+  { code: 7, id: "no_water", label: "Out of water", threshold: 25, ttlSec: 10800 },
+  { code: 8, id: "spill_flooding", label: "Spill, flooding or slippery ground", threshold: 25, ttlSec: 7200 },
+  { code: 9, id: "long_queue", label: "Long queue (bar, food or entrance)", threshold: 25, ttlSec: 1800 },
+]);
 
-export const CATEGORY_LABELS = Object.freeze({
-  medical: "Medical",
-  safety: "Safety",
-  crowd: "Crowd",
-  facilities: "Facilities",
-  other: "Other",
-});
+export const CATEGORY_CODES = Object.freeze(CATEGORIES.map((category) => category.code));
+
+/**
+ * One code -> one entry. A code outside 0..9 is reported as `Unknown (<n>)` instead of being
+ * coerced into a real category, and a missing/non-numeric category says so.
+ */
+export function categoryOf(code) {
+  const numeric = code === null || code === undefined || code === "" ? NaN : Number(code);
+  if (!Number.isInteger(numeric)) {
+    return Object.freeze({ code: null, id: null, label: "Category not reported", threshold: null, ttlSec: null, known: false });
+  }
+  const known = CATEGORIES.find((category) => category.code === numeric);
+  if (!known) {
+    return Object.freeze({ code: numeric, id: null, label: `Unknown (${numeric})`, threshold: null, ttlSec: null, known: false });
+  }
+  return Object.freeze({ ...known, known: true });
+}
+
+/**
+ * LOW-6 wire states. The desk's own action set stays new|ack|resolved|dismissed (the frozen
+ * contract); the wire value is kept verbatim so the panel can show it when it says something
+ * the desk label does not, instead of silently relabelling.
+ */
+export const WIRE_STATUSES = Object.freeze(["active", "escalated", "resolved", "expired"]);
+
+const WIRE_TO_DESK = Object.freeze({ active: "new", escalated: "new", resolved: "resolved", expired: "dismissed" });
 
 export const STATUSES = Object.freeze(["new", "ack", "resolved", "dismissed"]);
 
@@ -63,9 +99,6 @@ export const STATUS_ACTION_LABELS = Object.freeze({
   dismissed: "Dismiss",
   new: "Reopen",
 });
-
-/** severity 0..3 per CONTRACT v0. */
-export const SEVERITY_LABELS = Object.freeze(["Info", "Low", "High", "Critical"]);
 
 export const PRIORITIES = Object.freeze([
   { value: 0, label: "Routine" },
@@ -186,6 +219,8 @@ export function parseCoarseLatLon(value) {
   else if (typeof value === "object") [lat, lon] = [value.lat, value.lon];
   else if (typeof value === "string" && value.includes(",")) [lat, lon] = value.split(",", 2).map(Number);
   else return null;
+  // `null`, `""` and `undefined` mean "no location"; Number() would silently turn them into 0.
+  if (lat === null || lat === undefined || lat === "" || lon === null || lon === undefined || lon === "") return null;
   lat = Number(lat);
   lon = Number(lon);
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
@@ -202,66 +237,116 @@ export function coarsLatLonLabel(coarse) {
 
 // MARK: - report DTO mapping
 
-/** GET /org/v1/reports item -> view model. Unknown enum values degrade, they never throw. */
+const countOf = (value) => {
+  const numeric = Number(value);
+  return Number.isInteger(numeric) && numeric >= 0 ? numeric : null;
+};
+
+/** A phone fix is 6 decimals (LOW-6 §2); a coarse location is 4. Keep the distinction visible. */
+function readLocation(dto) {
+  const coarse = parseCoarseLatLon(dto?.coarse_latlon);
+  if (coarse) return { location: coarse, locationKind: "coarse", locationLabel: coarsLatLonLabel(dto.coarse_latlon) };
+  if (dto?.lat !== undefined && dto?.lat !== null && dto?.lon !== undefined && dto?.lon !== null) {
+    const fix = parseCoarseLatLon([dto.lat, dto.lon]);
+    if (fix) {
+      return {
+        location: fix,
+        locationKind: "fix",
+        locationLabel: `${Number(dto.lat).toFixed(6)}, ${Number(dto.lon).toFixed(6)} (reported fix, 6 decimals)`,
+      };
+    }
+  }
+  return { location: null, locationKind: "none", locationLabel: "No location in this report" };
+}
+
+/**
+ * GET /org/v1/reports item -> view model.
+ *
+ * Categories are LOW-6 §3 integer codes: a code outside 0..9 becomes `Unknown (<n>)` and is
+ * never folded into a real category. There is no severity on the wire (LOW-6 §5), so none is
+ * modelled here; ordering uses the yes/no vote counts and age instead.
+ */
 export function mapReport(dto, now = Date.now()) {
-  const createdTs = toMillis(dto?.created_ts);
-  const category = CATEGORIES.includes(dto?.category) ? dto.category : "other";
-  const status = STATUSES.includes(dto?.status) ? dto.status : "new";
-  const rawSeverity = Number(dto?.severity);
-  const severity = Number.isInteger(rawSeverity) && rawSeverity >= 0 && rawSeverity <= 3 ? rawSeverity : 0;
+  const createdTs = toMillis(dto?.created_ts ?? dto?.created_at);
+  const category = categoryOf(dto?.category);
+  const wireStatus = typeof dto?.status === "string" ? dto.status : null;
+  const status = STATUSES.includes(wireStatus) ? wireStatus : (WIRE_TO_DESK[wireStatus] ?? "new");
   const rawZone = Number(dto?.zone_id);
   const zoneId = Number.isInteger(rawZone) && rawZone >= 0 && rawZone <= MAX_ZONE_ID ? rawZone : null;
-  const coarse = parseCoarseLatLon(dto?.coarse_latlon);
   const note = typeof dto?.note === "string" ? dto.note.trim() : "";
-  const ageSec = createdTs === null ? null : Math.max(0, Math.round((now - createdTs) / 1000));
+  const votesYes = countOf(dto?.yes ?? dto?.votes_yes);
+  const votesNo = countOf(dto?.no ?? dto?.votes_no);
+  const threshold = Number.isInteger(Number(dto?.threshold)) && Number(dto?.threshold) > 0
+    ? Number(dto.threshold)
+    : category.threshold;
+  const votesToThreshold = countOf(dto?.votes_to_threshold)
+    ?? (threshold !== null && votesYes !== null ? Math.max(0, threshold - votesYes) : null);
+  const ageSec = Number.isInteger(Number(dto?.age_sec)) && Number(dto?.age_sec) >= 0
+    ? Number(dto.age_sec)
+    : createdTs === null ? null : Math.max(0, Math.round((now - createdTs) / 1000));
+  const location = readLocation(dto);
   return Object.freeze({
-    id: String(dto?.id ?? ""),
+    id: String(dto?.id ?? dto?.report_id ?? ""),
     createdTs,
     createdLabel: formatClock(createdTs),
     ageSec,
     ageLabel: formatAge(ageSec),
-    category,
-    categoryLabel: CATEGORY_LABELS[category],
-    severity,
-    severityLabel: SEVERITY_LABELS[severity],
-    urgent: severity >= 2,
+    categoryCode: category.code,
+    categoryId: category.id,
+    categoryLabel: category.label,
+    categoryKnown: category.known,
+    votesYes,
+    votesNo,
+    threshold,
+    votesToThreshold,
+    confirmed: threshold !== null && votesYes !== null ? votesYes >= threshold : null,
     zoneId,
-    coarse,
-    coarseLabel: coarsLatLonLabel(dto?.coarse_latlon),
+    location: location.location,
+    locationKind: location.locationKind,
+    locationLabel: location.locationLabel,
     note,
     noteTruncated: utf8Length(note) > LIMITS.noteBytes,
     photoUrl: typeof dto?.photo_url === "string" && dto.photo_url ? dto.photo_url : null,
     status,
     statusLabel: STATUS_LABELS[status],
+    wireStatus,
+    wireStatusDiffers: wireStatus !== null && !STATUSES.includes(wireStatus) && WIRE_TO_DESK[wireStatus] !== wireStatus,
     source: typeof dto?.source === "string" && dto.source ? dto.source : "unknown",
   });
 }
 
-/** Newest first; ties keep server order. Non-array payloads map to an empty list. */
+/** Highest vote count first, then newest. Non-array payloads map to an empty list. */
 export function mapReports(dtos, now = Date.now()) {
   if (!Array.isArray(dtos)) return [];
   return dtos
-    .filter((dto) => dto && dto.id !== undefined && dto.id !== null)
+    .filter((dto) => dto && (dto.id ?? dto.report_id) !== undefined && (dto.id ?? dto.report_id) !== null)
     .map((dto) => mapReport(dto, now))
-    .sort((a, b) => (b.createdTs ?? 0) - (a.createdTs ?? 0));
+    .sort(byVotesThenAge);
 }
 
-const statusRank = (status) => (status === "new" ? 0 : status === "ack" ? 1 : 2);
+/** Desk ordering: most confirmed crowd signal first, newest first on a tie. */
+export function byVotesThenAge(a, b) {
+  const votes = (b.votesYes ?? -1) - (a.votesYes ?? -1);
+  if (votes !== 0) return votes;
+  return (b.createdTs ?? 0) - (a.createdTs ?? 0);
+}
 
-/** Desk list filters: free text, status, category and zone. `all` (or "") disables a filter. */
+/** Free text, status, category code and zone. `all` (or "") disables a filter. */
 export function visibleReports(reports, { query = "", status = "all", category = "all", zone = "all", zoneNames = null } = {}) {
   const q = String(query ?? "").trim().toLocaleLowerCase();
   const zoneFilter = zone === "all" || zone === "" || zone === null || zone === undefined ? null : Number(zone);
+  const categoryFilter = category === "all" || category === "" || category === null || category === undefined ? null : Number(category);
   return reports
     .filter((report) => {
       if (status !== "all" && report.status !== status) return false;
-      if (category !== "all" && report.category !== category) return false;
+      if (categoryFilter !== null && report.categoryCode !== categoryFilter) return false;
       if (zoneFilter !== null && report.zoneId !== zoneFilter) return false;
       if (!q) return true;
       const haystack = [
         report.categoryLabel,
+        report.categoryCode === null ? "" : String(report.categoryCode),
         report.statusLabel,
-        report.severityLabel,
+        report.wireStatus ?? "",
         report.note,
         report.source,
         zoneLabel(report.zoneId, zoneNames),
@@ -270,9 +355,7 @@ export function visibleReports(reports, { query = "", status = "all", category =
         .toLocaleLowerCase();
       return haystack.includes(q);
     })
-    .sort((a, b) => (a.createdTs ?? 0) === (b.createdTs ?? 0)
-      ? statusRank(a.status) - statusRank(b.status)
-      : (b.createdTs ?? 0) - (a.createdTs ?? 0));
+    .sort(byVotesThenAge);
 }
 
 /**
@@ -292,10 +375,11 @@ export function emptyListMessage({ loaded = 0, filtered = false, connection = { 
 
 /** Counts for the summary strip; derived from fetched reports only, nothing invented. */
 export function reportCounts(reports) {
-  const counts = { total: reports.length, new: 0, ack: 0, resolved: 0, dismissed: 0, urgent: 0 };
+  const counts = { total: reports.length, new: 0, ack: 0, resolved: 0, dismissed: 0, confirmed: 0, unknownCategory: 0 };
   for (const report of reports) {
     counts[report.status] += 1;
-    if (report.urgent && report.status !== "resolved" && report.status !== "dismissed") counts.urgent += 1;
+    if (report.confirmed === true && report.status !== "resolved" && report.status !== "dismissed") counts.confirmed += 1;
+    if (!report.categoryKnown) counts.unknownCategory += 1;
   }
   return counts;
 }
@@ -535,7 +619,7 @@ export function describeSendResult(response, { now = Date.now(), request = null 
     signatureDetail: serverVerified ? `${frame.detail}; the server verified the frame against org_keys.json` : frame.detail,
     frameProblems: frame.problems,
     frameBytes: frame.frameBytes ?? 0,
-    sigPreview: sig ? `${sig.slice(0, 16)}... (${sig.length} hex chars)` : "no signature returned",
+    sigPreview: sig ? `sig ${sig.slice(0, 16)}... (${sig.length} hex chars)` : "signature carried inside the frame",
     expiresTs: toMillis(request?.payload?.expires_ts),
   });
 }
@@ -583,7 +667,7 @@ export function mapAnnouncement(dto, now = Date.now()) {
       : frame.detail,
     frameProblems: frame.problems,
     frameBytes: frame.frameBytes ?? 0,
-    sigPreview: sig ? `${sig.slice(0, 16)}... (${sig.length} hex chars)` : "signature carried inside the frame",
+    sigPreview: sig ? `sig ${sig.slice(0, 16)}... (${sig.length} hex chars)` : "signature carried inside the frame",
     expiresTs: createdTs === null || ttlSec === null ? null : createdTs + ttlSec * 1000,
   });
 }
