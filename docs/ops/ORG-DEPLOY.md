@@ -292,3 +292,37 @@ neither is the other, and neither belongs in the repository.
 * Reports carry no free text, no photo, no name (§8.2/§8.4); the deployment adds no column and no store.
 * `/org/v1` stays same-origin: the desk is served from the same vhost, so there is no wildcard CORS to
   widen (§4).
+
+## 13. Static desk served by the project container, not by the proxy
+
+The public vhost `linkup.zuik.us.to` terminates TLS on CT100 (`nginx-zuik-node`, 192.168.100.21),
+which is a **reverse proxy only**: it keeps no docroot for this name. Everything the desk needs is
+served from the project container CT120 (192.168.100.38):
+
+| path | upstream | served by |
+|---|---|---|
+| `/` (the desk) | `http://192.168.100.38:8789` | `linkup-org-site.service` → `deploy/org/site-server.mjs` |
+| `/org/v1`, `/device/v1` | `http://192.168.100.38:8788` | `linkup-org.service` (node) |
+| `/org-healthz` | none | nginx answers it locally (liveness only) |
+
+Why: a proxy that also serves files needs a copy of the release payload on the proxy host, and that
+copy drifts silently — the desk was once "deployed" by copying `api.js` into the *proxy's* docroot
+while the release directory on CT120 moved on. One owner for the bytes removes that failure mode.
+
+`site-server.mjs` is dependency-free (node stdlib): read-only over one directory, no directory
+listing, no symlink following, `index.html` always `no-cache` and versioned assets cacheable, all
+MIME types declared. Bind and firewall: it listens on `0.0.0.0:8789` inside CT120 and
+`/etc/nftables.conf` accepts 8789 only from `127.0.0.1` and the proxy address, exactly like 8788:
+
+    ip saddr != { 127.0.0.1, 192.168.100.21 } tcp dport 8789 drop
+
+Deploying a change to the desk is therefore one step, on CT120 only:
+
+    1. install the release as usual (install.sh / rollback.sh) — it populates <release>/site/
+    2. systemctl reload-or-restart linkup-org-site        # serves the new <release>/current/site
+    3. bump the ?v=<sha> token in site/index.html and in the three ESM imports of site/app.js
+    4. curl -s https://linkup.zuik.us.to/api.js?v=<sha> | grep -c degraded   # and check /org-healthz
+
+Nothing is copied to CT100 for a desk deploy, and nothing on CT100 needs a restart. If the desk 502s,
+the fault is between CT100 and 8789 — check `systemctl status linkup-org-site` on CT120 first, then
+`ss -ltnp | grep 8789`, then the nft rule above.

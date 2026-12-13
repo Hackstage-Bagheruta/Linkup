@@ -1,0 +1,26 @@
+[Unit]
+Description=LinkUp organizer desk static site (CT120, behind the CT100 reverse proxy)
+Documentation=file:/opt/linkup-org/current/docs/ops/ORG-DEPLOY.md
+After=network-online.target
+
+[Service]
+Type=simple
+User=linkup-org
+Group=linkup-org
+Environment=SITE_ROOT=/opt/linkup-org/current/site
+Environment=PORT=8789
+Environment=BIND=0.0.0.0
+ExecStart=/usr/local/bin/node /opt/linkup-org/site-server.mjs
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/opt/linkup-org
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=linkup-org-site
+
+[Install]
+WantedBy=multi-user.target
