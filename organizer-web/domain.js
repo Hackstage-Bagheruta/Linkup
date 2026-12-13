@@ -422,6 +422,20 @@ export function decodeBase64(input) {
 }
 
 const hexOf = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
+/**
+ * Frames arrive as `frame_hex` (SPEC v1 §5.3/§7: lowercase hex of the signed BCAST) or as
+ * `signed_frame_b64`. A pure-hex string of even length is hex, anything else is base64.
+ */
+export function decodeFrame(frame) {
+  const text = String(frame ?? "").trim();
+  if (/^[0-9a-fA-F]+$/.test(text) && text.length % 2 === 0) {
+    const bytes = [];
+    for (let i = 0; i < text.length; i += 2) bytes.push(parseInt(text.slice(i, i + 2), 16));
+    return Uint8Array.from(bytes);
+  }
+  return decodeBase64(text);
+}
 const allSame = (bytes, value) => bytes.every((b) => b === value);
 
 /**
@@ -430,11 +444,11 @@ const allSame = (bytes, value) => bytes.every((b) => b === value);
  * The Ed25519 signature itself is NOT verified here: the org public key lives server-side
  * (org_keys.json), so the desk reports "structure matches the spec" and never claims more.
  */
-export function inspectSignedFrame(signedFrameB64) {
-  if (!signedFrameB64) {
+export function inspectSignedFrame(signedFrame) {
+  if (!signedFrame) {
     return { state: "missing", label: "No frame returned", detail: "The server response carried no signed frame.", problems: ["no_frame"] };
   }
-  const bytes = decodeBase64(signedFrameB64);
+  const bytes = decodeFrame(signedFrame);
   const problems = [];
   if (bytes.length < FRAME.headerBytes + FRAME.signatureBytes) problems.push("too_short");
   if (bytes.length > 512) problems.push("over_512_bytes");
@@ -482,6 +496,18 @@ export function inspectSignedFrame(signedFrameB64) {
   };
 }
 
+/**
+ * One rule for both the POST response and the history rows: a structurally valid frame is
+ * "signed" (the 64-byte signature is part of the frame; the browser does not re-verify it),
+ * a malformed frame is "malformed", and anything else says it could not be confirmed.
+ */
+export function signatureStateOf(frame, sig = null, serverVerified = false) {
+  if (frame?.state === "malformed") return "malformed";
+  if (serverVerified) return "signed";
+  if (frame?.state === "structure_ok" && (!sig || /^[0-9a-fA-F]{128}$/.test(String(sig)))) return "signed";
+  return "unverified";
+}
+
 export const SIGNATURE_STATE_LABELS = Object.freeze({
   signed: "Signed",
   unverified: "Signature unverified",
@@ -491,13 +517,13 @@ export const SIGNATURE_STATE_LABELS = Object.freeze({
 /** POST /org/v1/announcements response -> a row for the "sent" list. */
 export function describeSendResult(response, { now = Date.now(), request = null } = {}) {
   const sig = typeof response?.sig === "string" ? response.sig : "";
-  const frame = inspectSignedFrame(response?.signed_frame_b64);
-  let state;
-  if (frame.state === "malformed") state = "malformed";
-  else if (frame.state === "structure_ok" && /^[0-9a-fA-F]{128}$/.test(sig)) state = "signed";
-  else state = "unverified";
+  // The frozen artifact is `frame_hex`; `signed_frame_b64` is accepted for older builds.
+  const frame = inspectSignedFrame(response?.signed_frame_b64 ?? response?.frame_hex ?? null);
+  const serverVerified = response?.verify?.ok === true || response?.verify === true;
+  const state = signatureStateOf(frame, sig, serverVerified);
   return Object.freeze({
-    id: String(response?.id ?? request?.id ?? ""),
+    id: String(response?.id ?? response?.msg_id ?? request?.id ?? ""),
+    origin: "local",
     sentTs: now,
     sentLabel: formatClock(now),
     title: request?.payload?.title ?? "",
@@ -506,12 +532,70 @@ export function describeSendResult(response, { now = Date.now(), request = null 
     audienceLabel: request?.audienceLabel ?? audienceLabel(request?.payload?.audience),
     signatureState: state,
     signatureLabel: SIGNATURE_STATE_LABELS[state],
-    signatureDetail: frame.detail,
+    signatureDetail: serverVerified ? `${frame.detail}; the server verified the frame against org_keys.json` : frame.detail,
     frameProblems: frame.problems,
     frameBytes: frame.frameBytes ?? 0,
     sigPreview: sig ? `${sig.slice(0, 16)}... (${sig.length} hex chars)` : "no signature returned",
     expiresTs: toMillis(request?.payload?.expires_ts),
   });
+}
+
+/**
+ * GET /org/v1/announcements row -> a desk row. The frozen shape mirrors the signed artifact
+ * (`id`/`msg_id`, `kind`, `created_at`, `ttl_sec`, `frame_hex`, `sig`, optionally `verify`),
+ * so the desk shows exactly what the server signed and never invents a status.
+ */
+export function mapAnnouncement(dto, now = Date.now()) {
+  if (!dto || typeof dto !== "object") return null;
+  const id = dto.id ?? dto.msg_id;
+  if (id === undefined || id === null || id === "") return null;
+  const frameHex = typeof dto.frame_hex === "string" ? dto.frame_hex : null;
+  const frame = inspectSignedFrame(frameHex ?? dto.signed_frame_b64 ?? null);
+  const sig = typeof dto.sig === "string" ? dto.sig : null;
+  const serverVerified = dto.verify?.ok === true || dto.verify === true;
+  const state = signatureStateOf(frame, sig, serverVerified);
+  const createdTs = toMillis(dto.created_at ?? dto.created_ts);
+  const kind = typeof dto.kind === "string" ? dto.kind : frame.kindLabel ?? "announcement";
+  const text = typeof dto.text === "string" ? dto.text : typeof dto.body === "string" ? dto.body : "";
+  const stage = dto.stage && typeof dto.stage === "object" ? dto.stage : null;
+  const title = typeof dto.title === "string" && dto.title
+    ? dto.title
+    : stage
+      ? `${stage.stage ?? "Stage"}${stage.act ? ` - ${stage.act}` : ""}`
+      : text || `${kind} announcement`;
+  const ttlSec = Number.isFinite(Number(dto.ttl_sec)) ? Number(dto.ttl_sec) : null;
+  return Object.freeze({
+    id: String(id),
+    origin: "server",
+    sentTs: createdTs,
+    sentLabel: formatClock(createdTs),
+    title,
+    body: text || null,
+    kind,
+    keyId: Number.isInteger(dto.key_id) ? dto.key_id : frame.keyId ?? null,
+    priority: Number.isInteger(Number(dto.priority)) ? Number(dto.priority) : null,
+    priorityLabel: Number.isInteger(Number(dto.priority)) ? priorityLabel(dto.priority) : "Priority not reported",
+    audienceLabel: dto.audience ? audienceLabel(dto.audience) : "Audience not reported",
+    signatureState: state,
+    signatureLabel: SIGNATURE_STATE_LABELS[state],
+    signatureDetail: serverVerified
+      ? `${frame.detail}; the server verified the frame against org_keys.json`
+      : frame.detail,
+    frameProblems: frame.problems,
+    frameBytes: frame.frameBytes ?? 0,
+    sigPreview: sig ? `${sig.slice(0, 16)}... (${sig.length} hex chars)` : "signature carried inside the frame",
+    expiresTs: createdTs === null || ttlSec === null ? null : createdTs + ttlSec * 1000,
+  });
+}
+
+/** Merge the server history with what this tab just sent; the server copy wins on id collisions. */
+export function mergeAnnouncements(remote = [], local = [], { limit = 25 } = {}) {
+  const byId = new Map();
+  for (const row of local ?? []) if (row?.id) byId.set(row.id, row);
+  for (const row of remote ?? []) if (row?.id) byId.set(row.id, row);
+  return [...byId.values()]
+    .sort((a, b) => (b.sentTs ?? 0) - (a.sentTs ?? 0))
+    .slice(0, limit);
 }
 
 // MARK: - heat
@@ -763,14 +847,27 @@ export function connectionState({ lastSuccessTs = null, now = Date.now(), interv
 
 const INVALID_HINT = "The server rejected the request";
 
-/** HTTP failure (or a network failure with status 0) -> actionable desk message. */
-export function mapError(status, body) {
+/**
+ * HTTP failure (or a network failure with status 0) -> actionable desk message.
+ * `allow` is the 405 `Allow` header, so a frozen-route mismatch is reported with the methods
+ * the server does accept instead of a bare "method not allowed".
+ */
+export function mapError(status, body, { allow = null } = {}) {
   const code = (typeof body === "string" ? body : body?.error) ?? (Number(status) === 0 ? "network" : `http_${status}`);
   const numeric = Number(status) || 0;
   if (numeric === 0) {
-    return { code: "network", status: 0, retryable: true, authExpired: false, message: "No connection to the organizer service. Retrying with backoff." };
+    return { code: "network", status: 0, retryable: true, authExpired: false, frameFault: false, message: "No connection to the organizer service. Retrying with backoff." };
   }
-  const common = { code, status: numeric };
+  const common = { code, status: numeric, frameFault: false };
+  if (code === "frame_hex_invalid") {
+    return {
+      ...common,
+      frameFault: true,
+      retryable: false,
+      authExpired: false,
+      message: "The server rejected a signed frame (frame_hex_invalid): it is not lowercase hex or has the wrong length, so phones cannot verify it.",
+    };
+  }
   switch (numeric) {
     case 400:
       return { ...common, retryable: false, authExpired: false, message: String(code).startsWith("invalid_") ? `${INVALID_HINT}: ${code}.` : "The request was rejected as invalid." };
@@ -779,9 +876,22 @@ export function mapError(status, body) {
     case 403:
       return { ...common, retryable: false, authExpired: false, message: "Your role may not perform that action." };
     case 404:
-      return { ...common, retryable: false, authExpired: false, message: "That item no longer exists on the server." };
+      return {
+        ...common,
+        retryable: false,
+        authExpired: false,
+        message: "The server answered 404 not_found: that route or record does not exist on this build.",
+      };
     case 405:
-      return { ...common, retryable: false, authExpired: false, message: "The server does not allow that method here." };
+      return {
+        ...common,
+        retryable: false,
+        authExpired: false,
+        allow,
+        message: allow
+          ? `The server does not allow that method here. It allows: ${allow}.`
+          : "The server does not allow that method here.",
+      };
     case 409:
       return { ...common, retryable: false, authExpired: false, message: "Someone else changed this first. Refresh and try again." };
     case 413:

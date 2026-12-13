@@ -15,6 +15,7 @@ import {
   applyPoiStatus,
   applyStatusTransition,
   buildQuery,
+  mapAnnouncement,
   mapError,
   mapHeat,
   mapReports,
@@ -23,13 +24,26 @@ import {
 } from "./domain.js";
 
 export class ApiError extends Error {
-  constructor({ status = 0, code = "network", message, retryable = false, authExpired = false, details = null } = {}) {
+  constructor({
+    status = 0,
+    code = "network",
+    message,
+    retryable = false,
+    authExpired = false,
+    frameFault = false,
+    allow = null,
+    details = null,
+  } = {}) {
     super(message ?? `Request failed (${code})`);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.retryable = retryable;
     this.authExpired = authExpired;
+    // Carried through from mapError so callers can tell a signed-frame fault apart from a
+    // generic rejection, and can show which methods a 405 does allow.
+    this.frameFault = frameFault;
+    this.allow = allow;
     this.details = details;
   }
 }
@@ -89,7 +103,10 @@ export function createOrgApi({
     }
     const payload = await readJson(response);
     if (response.ok === false) {
-      const mapped = mapError(response.status, payload);
+      // 405 carries `Allow`, so a frozen-route mismatch is reported with the methods the
+      // server does accept (part of the v1 error frame).
+      const allow = typeof response.headers?.get === "function" ? response.headers.get("Allow") ?? response.headers.get("allow") : null;
+      const mapped = mapError(response.status, payload, { allow });
       if (mapped.authExpired) {
         session = null;
         onUnauthorized(mapped);
@@ -179,10 +196,18 @@ export function createOrgApi({
       return next;
     },
 
-    /** POST /org/v1/announcements -> {id, signed_frame_b64, sig}. */
+    /** GET /org/v1/announcements?since - published history, with the signed frame of each one. */
+    async announcements({ since = null } = {}) {
+      const payload = await request("/announcements", { query: { since } });
+      const rows = Array.isArray(payload) ? payload : payload?.announcements;
+      if (!Array.isArray(rows)) return [];
+      return rows.map((dto) => mapAnnouncement(dto, now())).filter(Boolean);
+    },
+
+    /** POST /org/v1/announcements -> {id, signed_frame_b64|frame_hex, sig}. */
     async sendAnnouncement(payload) {
       const response = await request("/announcements", { method: "POST", body: payload });
-      if (!response || (response.id === undefined && !response.signed_frame_b64)) {
+      if (!response || (response.id === undefined && response.msg_id === undefined && !response.signed_frame_b64 && !response.frame_hex)) {
         throw new ApiError({ status: 500, code: "bad_announcement_response", message: "The server did not confirm the announcement." });
       }
       return response;
@@ -192,12 +217,13 @@ export function createOrgApi({
 
 /** One poll cycle over every desk endpoint the operator can see. */
 export async function fetchDeskSnapshot(api) {
-  const [reports, heat, venues] = await Promise.allSettled([
+  const [reports, heat, venues, announcements] = await Promise.allSettled([
     api.reports(),
     api.heat(),
     api.venues(),
+    api.announcements(),
   ]);
-  const errors = [reports, heat, venues]
+  const errors = [reports, heat, venues, announcements]
     .filter((result) => result.status === "rejected")
     .map((result) => result.reason);
   const authExpired = errors.some((error) => error?.authExpired);
@@ -206,6 +232,7 @@ export async function fetchDeskSnapshot(api) {
     reports: reports.status === "fulfilled" ? reports.value : null,
     heat: heat.status === "fulfilled" ? heat.value : null,
     venues: venues.status === "fulfilled" ? venues.value : null,
+    announcements: announcements.status === "fulfilled" ? announcements.value : null,
     errors,
     ok: errors.length === 0,
   };

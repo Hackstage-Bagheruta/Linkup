@@ -38,9 +38,12 @@ This directory implements the desk side only; the server lives in `server/org/` 
   interpolated or estimated by the browser.
 - **Announcement** - title (80 bytes), body (500 bytes), priority, audience everyone-or-zones
   with a zone picker, preview before sending. `POST /org/v1/announcements` returns the signed
-  broadcast frame; the sent list shows the signature state and the frame structure checks from
-  `docs/SPEC.md` §5.1. The signature itself is not re-verified in the browser because the org
-  public key lives server-side - the UI says so instead of implying more.
+  broadcast frame and `GET /org/v1/announcements` is the published history; the list shows the
+  server's copy of every announcement, merged with anything this tab sent, with the signature
+  state and the frame structure checks from `docs/SPEC.md` §5.1. The signature itself is not
+  re-verified in the browser because the org public key lives server-side - the UI says so
+  instead of implying more, and shows "the server verified the frame" only when the response
+  carried `verify.ok`.
 - **Venue and POI status** - `PATCH /org/v1/pois/{id}` with `open|busy|closed|moved`.
 
 ## Run it locally
@@ -90,6 +93,26 @@ sync time and the next retry delay. `Retry now` re-polls immediately, and a hidd
 polling. Nothing is written to `localStorage`; the only optional persistence is the tab-scoped
 `sessionStorage` token.
 
+## Frozen route set
+
+The desk speaks exactly these routes and nothing else (task `f27a7b4e` route freeze):
+
+```
+POST   /org/v1/session              {user, pass}      -> {token, role, expires_ts}
+DELETE /org/v1/session                                (revokes)
+GET    /org/v1/reports              ?since&status&category&zone
+PATCH  /org/v1/reports/{id}         {status}
+GET    /org/v1/announcements        ?since
+POST   /org/v1/announcements        {title, body, priority, audience, expires_ts}
+GET    /org/v1/heat                                   -> {snapshot_at, ttl_sec, zones[], frame_hex}
+GET    /org/v1/venues
+PATCH  /org/v1/pois/{id}            {status}
+```
+
+`api.test.js` asserts this list by recording every call the client can make, and fails if any
+unfrozen name (`/org/v1/login`, `/org/v1/logout`, `/org/v1/heatmap`, `/org/v1/health`,
+`/org/v1/users`, or the old `{action}` body) appears in the browser modules.
+
 ## Contract notes
 
 - `expires_ts` is sent in epoch **seconds** (the same unit as `created_ts`); the desk treats any
@@ -100,7 +123,15 @@ polling. Nothing is written to `localStorage`; the only optional persistence is 
 - `GET /org/v1/venues` may answer with a GeoJSON `FeatureCollection` or a plain POI list. When
   some entries carry a `status`, only those are listed as points of interest and the rest is
   drawn as map background; when none do, every entry is listed so nothing disappears silently.
-- The sent-announcement list is session-local because v1 has no desk `GET /announcements`.
-  Adding one would be a contract change, so it is not invented here.
+- Announcement frames are accepted as the frozen `frame_hex` (lowercase hex of the signed
+  BCAST) and as `signed_frame_b64` from older builds; the desk checks the frame structure
+  (`version`, `type 0x03`, broadcast `dst_id`, `payload_len`, total length, `key_id`, `kind`)
+  and never claims to verify the Ed25519 signature it cannot see the key for.
+- `frame_hex_invalid` (400) is surfaced as a frame fault, not a generic rejection: it means the
+  server could not hand phones a verifiable frame. A 405 is shown together with the `Allow`
+  header, so a route-name mismatch names the methods the server does accept.
+- The announcement list is the server's history: `GET /org/v1/announcements` wins on id
+  collisions and rows this tab just sent are merged in until the next poll. If the history
+  request fails, the panel says so instead of pretending the list is complete.
 - The BLE wire categories in `core/reports/report.mjs` are finer than the desk enum
   (`medical|safety|crowd|facilities|other`); mapping between them is the backend's job.
