@@ -217,6 +217,16 @@ jobs:
         # `tools/ios/device_enroll_pure_tests.sh`. Named here because `core/vectors.test.mjs` fails the build on
         # any test file on disk that no `run:` step names ("invisible red").
         run: node --test tools/ios/device_enroll_wire.test.mjs
+      - name: "Event triage pipeline (linkup-events.jsonl → a verdict, not a pile of greps)"
+        # LINKUP-EVENT-TRIAGE: `tools/ios/triage_events.mjs` reads pulled LOG-v1 files and prints pairing attempts
+        # with the failed stage, Find/UWB/permission sections and a VERDICT; `tools/ios/pull_and_triage.sh` is the
+        # one command that pulls a container and runs it. This suite drives both against the fixtures in
+        # `tools/ios/fixtures/events/` — the 08:09 stale-bond run (must be named `stale_bond+no-identified-link`),
+        # a healthy pair (must come out `ok` with a cross-phone PAIR TRACE), and a run with zero pairing events
+        # (must exit 3, so a silent run can never be read as a healthy one). The pull half is exercised with a fake
+        # `xcrun`, so no Mac and no device is needed here. Named because `core/vectors.test.mjs` fails the build on
+        # any test file on disk that no `run:` step names ("invisible red").
+        run: node --test tools/ios/event_triage.test.mjs
       - name: "Organizer platform rehearsal (real Chromium: desk lifecycle + enroll probe)"
         # docs/ops/PLATFORM-REHEARSAL.md: drives a real browser over the frozen contract end to end.
         # Exit 1 = an assertion failed; exit 2 = infrastructure (no Chromium) and is never a silent pass.

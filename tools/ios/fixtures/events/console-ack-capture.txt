@@ -1,0 +1,3 @@
+2026-12-13T09:55:00.120Z LinkUp[412:8891] LINKUP-ACK ack_built msg=ee55ff66aa77bb88 dst=a1a1a1a1a1a1a1a1 req=aa11bb22cc33dd44 maxHops=2 ttl=600 type=FRIEND_ACK hop=0/2 createdAt=1797087299
+2026-12-13T09:55:00.900Z LinkUp[412:8891] LINKUP-ACK ack_queued msg=ee55ff66aa77bb88 dst=a1a1a1a1a1a1a1a1 identifiedLink=true transport=true background=false freeSlots=3 type=FRIEND_ACK hop=0/2 createdAt=1797087300
+2026-12-13T09:55:01.080Z LinkUp[412:8891] LINKUP-ACK ack_written msg=ee55ff66aa77bb88 dst=a1a1a1a1a1a1a1a1 path=same-link msSinceReq=180 type=FRIEND_ACK hop=0/2 createdAt=1797087300

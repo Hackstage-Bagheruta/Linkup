@@ -253,15 +253,18 @@ Additive-event rules (`docs/spec/LOC-FUSE.md` §8 pattern; `docs/spec/LOG-v1-rel
 ignores an `ev` it does not grade, no existing name changes meaning, and both the `LogEventName` case and the typed
 helper are inside `#if DEBUG` — a release build has neither.
 
-**How to get the file off a phone.** In the app: **Settings ▸ Developer ▸ Gate 2 Event Log (LOG-v1) ▸ Export log
-(.jsonl)** — that `ShareLink` hands over `appState.logFileURL`, which is `eventLogger.exportFileURL()`
-(`EventLogger.defaultFileName` = `linkup-events.jsonl` in the app's `Documents`). From a Mac with the phone
-connected, the same file is in the app container (`devicectl device copy from --domain-type appDataContainer`,
-Xcode 15+; not run here — no device on this host). Then:
+**How to get the file off a phone, and how to read it.** In the app: **Settings ▸ Developer ▸ Gate 2 Event Log
+(LOG-v1) ▸ Export log (.jsonl)** — that `ShareLink` hands over `appState.logFileURL`, which is
+`eventLogger.exportFileURL()` (`EventLogger.defaultFileName` = `linkup-events.jsonl` in the app's `Documents`). From
+a Mac with the phone connected, the same file is in the app container (`devicectl device copy from
+--domain-type appDataContainer`, Xcode 15+; not run here — no device on this host).
+
+Do not interpret it by hand: **§7.7** is the one command that pulls it and prints a verdict
+(`tools/ios/pull_and_triage.sh <udid>`), and `tools/ios/triage_events.mjs <file.jsonl>` does the same on a file that
+was exported by hand. The counts below are what the tool prints for you:
 
 ```bash
-grep '"ev":"uwb_sample"' linkup-events.jsonl | wc -l
-grep -o '"detail":{[^}]*}' <(grep '"ev":"uwb_sample"' linkup-events.jsonl) | head
+node tools/ios/triage_events.mjs linkup-events.jsonl    # pairing, Find, UWB, permissions, then VERDICT
 ```
 
 Two honest limits: the writer is attached only while the spike screen is **open** (`onAppear` hands
@@ -553,3 +556,96 @@ Two things in this section are decisions, not measurements: **σ's ±10° pitch 
 documented model (not calibrated on a device), and **the 8 s response window** is a guess that a cold BLE connect
 may invalidate. Both are single constants (`UWBBearingSigma.pitchSigmaRadians`, `responseWindowSec`) with tests
 pinned around them, so a field run can move them without touching anything else.
+
+---
+
+### 7.7 Pulling the log and reading it in one command (LINKUP-EVENT-TRIAGE)
+
+**The problem this closes.** Every run before this one ended the same way: the trace was pulled, then interpreted by
+hand with `grep`s, and the conclusions lived in a chat message instead of in a file. Nothing turned a pulled
+`linkup-events.jsonl` into a decision. Two tools now do, and they are the only ones you need.
+
+#### The one command (Mac, phones plugged in)
+
+```bash
+xcrun devicectl list devices                     # get a UDID (or use the device name)
+tools/ios/pull_and_triage.sh <udid> [<udid> ...] # pull + triage, one step
+```
+
+Options: `--build <sha>` (label the run — LOG-v1 has no build field, see below), `--out <dir>` (default
+`./uwb-logs`), `--bundle <id>` (default `org.linkup.app`).
+
+What it does per device: `xcrun devicectl device copy from --device <udid> --domain-type appDataContainer
+--domain-identifier org.linkup.app --source Documents/linkup-events.jsonl --destination <udid>-<UTC stamp>.jsonl`.
+Each pull is its own file, so two runs never overwrite each other, and the triage then reads **all** the pulled files
+together, which is what makes the cross-phone section (§ below) possible.
+
+It fails loudly, never quietly: no `xcrun`, no `devicectl`, no device matching the UDID, a copy that produced an
+empty file, or a triage that found no pairing trace at all, each stops the command with a message saying what to do.
+A "success" that pulled nothing is the exact failure this script exists to prevent.
+
+#### No Mac: export by hand, then triage
+
+Settings ▸ Developer ▸ Gate 2 Event Log (LOG-v1) ▸ **Export log (.jsonl)**, then
+
+```bash
+node tools/ios/triage_events.mjs <file.jsonl> [<file.jsonl> ...]
+```
+
+Node only, no dependencies, runs on Linux. Same output; only the pull is missing.
+
+#### What the output is, and what every line means
+
+| Line | Meaning |
+|---|---|
+| `build not recorded — LOG-v1 has no build field` | honest gap, not a bug: pass `--build <sha>` to label the file. The device id, the first/last `ts_ms` and the launch count (`uwb_caps` is written once per launch) *are* in the file. |
+| `gatt N connect, M disconnect, K of them stale_bond` | the link layer. **Any** `stale_bond` means the OS Bluetooth bond is dead (`CBError 14`) and the phone cannot connect to that peer until someone does Settings ▸ Bluetooth ▸ Forget Device. |
+| `attempt 1 peer=… started=… msg=…` then the timeline | one pairing attempt, reconstructed chronologically from `rx_frame FRIEND_REQ`, `pairing_prompt`, `pairing_ack_queued`, `pairing_ack_tx_path`, `tx_frame FRIEND_ACK`, `FRIEND_CONFIRM`, the `gatt_*` events, and the DEBUG `LINKUP-ACK` stage lines when the input holds them. Offsets are relative to the first row of the attempt. |
+| `FAILED STAGE: <label>` | the one line to act on. Labels below. |
+| `find_sessions N find_uwb_used M` | `M` counts Find sessions in which the Nearby Interaction session actually started. `N > 0` with `M = 0` means Find never ranged — the fault is **upstream of the radio** (gate, token exchange, or permission), so nothing about the UWB hardware can be concluded from that run. |
+| `velocity_sample N by source:` | Motion & Fitness is working when this is non-zero while Find was open (`stationary` / `pdr` buckets). |
+| `find_gate N, refusals: <name>=<count>` | which condition refused the NI start, with the age of each. `no_peer_token` = the peer's token never arrived; `flag_off` = the DEBUG bundle is not on. |
+| `uwb_exchange N: req ans ok defer stale unknownPeer wrongPeer` | the RANGE (0x08) token exchange, counted by line class. `req` without `ans` = we asked, nobody answered; `defer` = the peer's request arrived before we had a token; `unknownPeer` = the link could not be named (IDENTITY not read yet) — **not** the same as `wrongPeer`. |
+| `uwb_sample N` / `distance min p50 p90 max` / `direction x/y has_direction=true` | the spike's measured distances. `direction 0/N` is the expected iPhone 15 Pro result: Find derives its own bearing from motion + compass, and the plan copy says so. |
+| `PERMISSIONS` | **inferred**, because LOG-v1 has no permission event. `ALLOWED (inferred)` = the run behaved as if granted; `NOT EVIDENCED` = no evidence either way; notifications are never observable here. |
+| `PAIR TRACE` (2+ files) | the only section that can say an ACK was **written but never arrived**: it compares the responder's `tx_frame FRIEND_ACK` with the initiator's `rx_frame` for the same `msg_id`. |
+| `VERDICT` | two blocks, in plain sentences: what the run proves (with the numbers above) and what it cannot. |
+
+`FAILED STAGE` labels and the action each one implies:
+
+| Label | What happened | What to do |
+|---|---|---|
+| `stale_bond+no-identified-link` | a stale OS bond killed the link **and** the ACK was queued with `had_identified_link=false`, so nothing could carry it | Settings ▸ Bluetooth ▸ Forget Device on the **initiator's** side, re-pair, run again. This is the 08:09 run. |
+| `no-identified-link` | same, without a stale bond in the window: IDENTITY had not been read yet | re-run; if it repeats, the ACK path needs a pull-based route (see `docs/notes/asymmetric-messaging-rca.md` RC-3) |
+| `ack-not-written` | a link existed (`had_identified_link=true`) and the ACK still never reached the transport | capture the DEBUG console (`LINKUP-ACK`) for that attempt and read which stage is missing |
+| `ack-sent-unconfirmed` | the ACK left this phone | pull the **other** phone's file and read `PAIR TRACE`; this file cannot answer it |
+| `ack-received-not-matched (<reason>)` | an ACK came back and did not become six digits | the reason names it (`unknown_req`, `bad_ack_proof`, `expired`, …) |
+| `req-not-ack-queued (<reason>)` | the request arrived, no ACK was built | the drop reason is the story |
+| `no-pairing-traffic` | nothing pairing-shaped in the file | a failed pull, or a run that never reached pairing. The tool **exits 3**, so CI and scripts cannot read it as success. |
+| `ok` | `FRIEND_CONFIRM` seen on this phone | nothing |
+
+Exit codes: `0` every file has a pairing trace, `3` at least one file has none (loud, on stderr), `1` usage or IO
+error, `2` (from `pull_and_triage.sh`) no Xcode tooling.
+
+#### The DEBUG `LINKUP-ACK` stages are not in the jsonl
+
+`AppState.ackStageLog` prints (`ack_built` / `ack_queued` / `ack_written` / `ack_received` / `ack_matched` /
+`ack_dropped reason=…`) to the **console**, not to `linkup-events.jsonl`; the durable twin in the file is
+`pairing_ack_queued` (with `had_identified_link`, `transport_running`, `background_scan`, `free_slots`) and
+`pairing_ack_tx_path` (with `path`). The triage reads both: pass a `xcrun devicectl device console` capture to the
+same command and those stage lines join the same timeline. **This is the one instrumentation gap left** — folding the
+six stages into a LOG-v1 event would remove the need for a console capture, and it is a `#if DEBUG` change with no
+wire impact.
+
+#### Verified here, and not
+
+Ran on Linux (no Xcode, no device): `node --test tools/ios/event_triage.test.mjs` → **21/21**, covering the 08:09
+stale-bond run (`stale_bond+no-identified-link`, plus the `+38s` recovery connect), a healthy pair (`ok` on both
+phones, `ARRIVED` in `PAIR TRACE`), a run with zero pairing events (exit 3), a raw console capture, and
+`pull_and_triage.sh` end to end with a fake `xcrun` (including "no device with that UDID" and "the copy was empty").
+Also green: `node --test core/vectors.test.mjs` (the CI meta-gate that every test file on disk is named by a step).
+
+**Not verified here — needs a Mac and one phone:** the real `devicectl device copy from` invocation (the flag set is
+the one `devicectl` documents; if a future Xcode changes it, the script prints
+`xcrun devicectl device copy from --help` in its failure message rather than guessing), and the USB/trust handshake
+that precedes it. No part of the triage depends on the Mac: it reads a file.
