@@ -1999,6 +1999,8 @@ test('ORGANIZER PLATFORM CONFORMANCE (server/org) against the frozen v1 contract
         assert.ok(Array.isArray(body.collisions), 'collisions must be an array (empty when the desk key at a bundled slot matches the bundle)');
         for (const c of body.collisions) {
           assert.equal(c.resolution, 'server_wins', 'a collision must carry the same resolution token as the response');
+          assert.equal(c.conflicts_with, 'debug_bundled_demo_key',
+            'docs §6.4 pins the collision token: the bundled key a client may already hold at this id');
           assert.ok(served.includes(c.key_id), `a collision may only describe a served slot, got key_id ${c.key_id}`);
         }
       } else {
