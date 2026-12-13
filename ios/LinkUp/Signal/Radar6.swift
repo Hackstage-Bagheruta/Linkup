@@ -304,6 +304,11 @@ public enum Radar6 {
     /// halo carries the *bearing* sigma when one was measured (`bearingSigmaDeg`), and 0 otherwise.
     public static func plotUWB(bearingDeg: Double, distanceM: Double, bearingSigmaDeg: Double? = nil) -> Plot? {
         guard bearingDeg.isFinite, distanceM.isFinite, distanceM >= 0 else { return nil }
+        // A sigma that is not a number is not a measurement. `UWBFindFeed.haloMeters` answers 0 for it, and a 0 halo
+        // is a zero-width cone — `wedgeDeg` 0°, always ≤ 25°, so the azimuth-undefined case of `UWBBearingSigma`
+        // would be drawn as an arrow instead of refused. `UWBFindFeed.plot` already refuses it for Find
+        // (`bearingKnown: false`); this keeps the radar screen honest for the same input.
+        if let sigma = bearingSigmaDeg, !sigma.isFinite { return nil }
         // UWB-FIND-TOKEN: the OS reports a distance, not an error bar. `haloM` used to be a flat 0, which made
         // `FindCompass.wedgeDeg` (`atan(u / d)`) 0° and hid the fact that the *bearing* has an uncertainty even
         // when the distance does not. With a measured sigma the halo is `d · tan σ`, so the ±σ wedge and the ≤25°

@@ -62,6 +62,103 @@ final class Radar6Tests: XCTestCase {
         XCTAssertNil(Radar6.plotUWB(bearingDeg: .nan, distanceM: 2))
     }
 
+    // MARK: UWB halo from the bearing sigma (halo = d · tan σ, UWB-FIND-TOKEN wired at AppState.radar6PlotCore)
+
+    /// Two Find ticks with a good compass: the #9044 rule needs `arrowEnterTicks` good ticks, and the tick decides
+    /// the mode from `FindCompass.wedgeDeg` — the real product rule, not a copy of it.
+    private func findOutputs(_ plot: Radar6.Plot, headingDeg: Double = 0) -> [FindCompass.Output] {
+        var state = FindCompass.State()
+        var outs: [FindCompass.Output] = []
+        for tick in 0..<FindCompass.arrowEnterTicks {
+            let out = FindCompass.step(plot: FindCompass.PlotInput(point: plot), headingDeg: headingDeg,
+                                       headingAccuracyDeg: 5, prev: state, now: Double(tick))
+            state = out.state
+            outs.append(out)
+        }
+        return outs
+    }
+
+    func testUWBSigmaOfFortyDegreesShowsNoArrow() throws {
+        // What `UWBBearingSigma` reports for a peer far from level with the phone (9f2d80e4): wide.
+        let p = try XCTUnwrap(Radar6.plotUWB(bearingDeg: 90, distanceM: 10, bearingSigmaDeg: 40))
+        XCTAssertEqual(p.haloM, 10 * tan(40.0 * .pi / 180), accuracy: 1e-9)
+        let wedge = try XCTUnwrap(FindCompass.wedgeDeg(FindCompass.PlotInput(point: p)))
+        XCTAssertEqual(wedge, 40, accuracy: 0.1)                    // halo = d·tan σ ⇒ wedge = σ
+        XCTAssertGreaterThan(wedge, FindCompass.maxWedgeDeg)         // #9044: wider than 25° → no arrow
+        let outs = findOutputs(p)
+        XCTAssertEqual(outs.map(\.mode), [.lookAround, .lookAround])
+        XCTAssertNil(outs.last?.arrowDeg)
+        XCTAssertNil(outs.last?.wedgeDeg)
+        XCTAssertEqual(outs.last?.distanceText, "same area")         // 10 m + 8.39 m halo, never "close by"
+    }
+
+    func testUWBSigmaOfSixDegreesShowsTheArrow() throws {
+        // … and for a peer roughly level with the phone (v ≈ 0) the pitch assumption barely moves the azimuth.
+        let p = try XCTUnwrap(Radar6.plotUWB(bearingDeg: 90, distanceM: 10, bearingSigmaDeg: 6))
+        let wedge = try XCTUnwrap(FindCompass.wedgeDeg(FindCompass.PlotInput(point: p)))
+        XCTAssertEqual(wedge, 6, accuracy: 0.1)
+        XCTAssertLessThanOrEqual(wedge, FindCompass.maxWedgeDeg)
+        let outs = findOutputs(p, headingDeg: 0)
+        XCTAssertEqual(outs.first?.mode, .lookAround)                // hysteresis: one good tick is not an arrow
+        let out = try XCTUnwrap(outs.last)
+        XCTAssertEqual(out.mode, .arrow)
+        XCTAssertEqual(try XCTUnwrap(out.arrowDeg), 90, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(out.wedgeDeg), wedge, accuracy: 1e-9)
+    }
+
+    func testUWBArrowRuleTurnsOverAtTheTwentyFiveDegreeWedge() throws {
+        func mode(sigmaDeg: Double) throws -> FindCompass.Mode {
+            let p = try XCTUnwrap(Radar6.plotUWB(bearingDeg: 90, distanceM: 10, bearingSigmaDeg: sigmaDeg))
+            return try XCTUnwrap(findOutputs(p).last).mode
+        }
+        XCTAssertEqual(try mode(sigmaDeg: FindCompass.maxWedgeDeg), .arrow)          // 25° is still allowed …
+        XCTAssertEqual(try mode(sigmaDeg: FindCompass.maxWedgeDeg + 1), .lookAround)  // … 26° is not
+    }
+
+    func testUWBWithoutSigmaIsExactlyTodaysPoint() throws {
+        // The default argument is the whole compatibility story: every call site without a sigma keeps today's bytes.
+        let plain = try XCTUnwrap(Radar6.plotUWB(bearingDeg: -30, distanceM: 2.4))
+        let explicitNil = try XCTUnwrap(Radar6.plotUWB(bearingDeg: -30, distanceM: 2.4, bearingSigmaDeg: nil))
+        XCTAssertEqual(plain, explicitNil)
+        XCTAssertEqual(plain, Radar6.Plot(bearingDeg: 330, distanceM: 2.4, haloM: 0, precision: .precise, label: "2 m"))
+        // Why this exists: a flat 0 is a zero-width cone, so the ≤ 25° rule could never gate a UWB arrow.
+        XCTAssertEqual(FindCompass.wedgeDeg(FindCompass.PlotInput(point: plain)), 0)
+    }
+
+    func testUWBRefusesANonFiniteSigma() throws {
+        // A sigma that is not a number is not a measurement. `UWBFindFeed.haloMeters` answers 0 for it, and a 0 halo
+        // is a zero-width cone — i.e. an arrow for a fix whose sigma says nothing at all. Refuse the plot instead.
+        XCTAssertNil(Radar6.plotUWB(bearingDeg: 90, distanceM: 10, bearingSigmaDeg: Double.nan))
+        XCTAssertNil(Radar6.plotUWB(bearingDeg: 90, distanceM: 10, bearingSigmaDeg: Double.infinity))
+        XCTAssertNil(Radar6.plotUWB(bearingDeg: 90, distanceM: 10, bearingSigmaDeg: -Double.infinity))
+        // The distance and bearing guards are unchanged, sigma or no sigma.
+        XCTAssertNil(Radar6.plotUWB(bearingDeg: 90, distanceM: .nan, bearingSigmaDeg: 6))
+        XCTAssertNil(Radar6.plotUWB(bearingDeg: 90, distanceM: -1, bearingSigmaDeg: 6))
+        XCTAssertNil(Radar6.plotUWB(bearingDeg: .nan, distanceM: 10, bearingSigmaDeg: 6))
+    }
+
+    func testUWBHaloClamp() throws {
+        // `UWBFindFeed.haloMeters` clamps the ANGLE to 0…88° before the tangent: `tan 90°` is infinite, `tan 120°`
+        // negative. The clamp is never on the halo itself — capping `haloM` would shrink `atan(u / d)` and hand an
+        // arrow to a fix whose sigma refuses one.
+        let tan88 = tan(88.0 * .pi / 180)
+        let at120 = try XCTUnwrap(Radar6.plotUWB(bearingDeg: 0, distanceM: 10, bearingSigmaDeg: 120))
+        let at90 = try XCTUnwrap(Radar6.plotUWB(bearingDeg: 0, distanceM: 10, bearingSigmaDeg: 90))
+        let at88 = try XCTUnwrap(Radar6.plotUWB(bearingDeg: 0, distanceM: 10, bearingSigmaDeg: 88))
+        XCTAssertEqual(at120.haloM, 10 * tan88, accuracy: 1e-9)
+        XCTAssertEqual(at90.haloM, at120.haloM)                      // both squeezed onto the 88° limit
+        XCTAssertEqual(at88.haloM, at120.haloM)
+        let negative = try XCTUnwrap(Radar6.plotUWB(bearingDeg: 0, distanceM: 10, bearingSigmaDeg: -5))
+        XCTAssertEqual(negative.haloM, 0)                            // a negative sigma is no uncertainty at all
+        // Widest accepted sigma is still refused by the rule, and a nonsense distance cannot buy an arrow back.
+        XCTAssertGreaterThan(try XCTUnwrap(FindCompass.wedgeDeg(FindCompass.PlotInput(point: at120))),
+                             FindCompass.maxWedgeDeg)
+        let far = try XCTUnwrap(Radar6.plotUWB(bearingDeg: 0, distanceM: 10_000, bearingSigmaDeg: 88))
+        XCTAssertTrue(far.haloM.isFinite)
+        XCTAssertGreaterThan(try XCTUnwrap(FindCompass.wedgeDeg(FindCompass.PlotInput(point: far))),
+                             FindCompass.maxWedgeDeg)
+    }
+
     func testNoGPSGivesTheList() {
         XCTAssertNil(Radar6.plotGPS(now: 0, own: own(acc: 0), peer: fix(acc: 5, t: 0)))
         XCTAssertNil(Radar6.plotGPS(now: 20, own: own(acc: 5, age: 11), peer: fix(acc: 5, t: 20)))   // own > 10 s
