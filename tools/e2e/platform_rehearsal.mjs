@@ -539,7 +539,10 @@ async function launchChrome({ binary, userDataDir, headed, width = 1440, height 
     '--force-device-scale-factor=1',
     'about:blank',
   ];
-  const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  // detached: the browser becomes its own process group, so the cleanup below can take the
+  // crashpad handler and the zygote with it instead of leaving them to write into a profile
+  // directory that is about to be deleted.
+  const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   const stderrChunks = [];
   child.stderr.on('data', (chunk) => {
     stderrChunks.push(String(chunk));
@@ -791,7 +794,14 @@ async function main() {
       cdp?.close();
     } catch { /* ignore */ }
     try {
-      if (chrome?.child && chrome.child.exitCode === null) chrome.child.kill('SIGKILL');
+      if (chrome?.child && chrome.child.exitCode === null) {
+        const pid = chrome.child.pid;
+        try {
+          process.kill(-pid, 'SIGKILL'); // whole group: the browser, its crashpad and zygote
+        } catch {
+          chrome.child.kill('SIGKILL');
+        }
+      }
     } catch { /* ignore */ }
     try {
       if (staticServer?.server) await new Promise((r) => staticServer.server.close(r));
@@ -805,7 +815,12 @@ async function main() {
         org.close();
       }
     } catch { /* ignore */ }
-    if (!args.keep) rmrf(tmpRoot);
+    if (!args.keep) {
+      await new Promise((r) => setTimeout(r, 200));
+      rmrf(tmpRoot);
+      await new Promise((r) => setTimeout(r, 150));
+      rmrf(tmpRoot); // a dying Chrome child can recreate the profile dir between the two calls
+    }
   };
 
   const watchdog = setTimeout(() => {
