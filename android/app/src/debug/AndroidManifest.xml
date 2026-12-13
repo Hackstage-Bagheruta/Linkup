@@ -4,5 +4,10 @@
             android:name=".map.MapDebugActivity"
             android:exported="true"
             android:label="LinkUp 3D Map (Debug)" />
+        <!-- UWB-SPIKE-BRIDGE (70c69146): debug-only token exchange screen, absent from release. -->
+        <activity
+            android:name=".radar.UwbSpikeActivity"
+            android:exported="false"
+            android:label="UWB spike: exchange token" />
     </application>
 </manifest>

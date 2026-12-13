@@ -196,6 +196,18 @@ object DeveloperTools {
             ).apply { bottomMargin = dp(10) }
         })
 
+        root.addView(section("UWB spike (debug)"))
+        root.addView(pill("UWB spike: exchange token", primary = true) {
+            activity.startActivity(
+                android.content.Intent(activity, org.linkup.app.radar.UwbSpikeActivity::class.java),
+            )
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(10) }
+        })
+
         val blockInput = edit("Obstacle filter: peer user_id (16 hex)")
         root.addView(blockInput)
         val blkRow = LinearLayout(activity).apply {
