@@ -188,7 +188,10 @@ object QrPayloadCodec {
         if (rawLabel.contains('+') || rawLabel.any { it.isWhitespace() }) {
             return QrParseResult.Error("Raw '+' or whitespace not allowed in 'l'; use RFC 3986 %20/%2B")
         }
-        val kid = kidStr.toIntOrNull()
+        // QR-DEVICE-PASS (F-08): SPEC §8.2 says `kid=<key_id decimal>`. Kotlin's toIntOrNull() also
+        // accepts a leading sign, so `kid=+5` used to be stored as key_id 5 (a key id that no
+        // organizer ever published); iOS already refuses it. Digits only, then the range check.
+        val kid = kidStr.takeIf { s -> s.isNotEmpty() && s.all { it in '0'..'9' } }?.toIntOrNull()
         if (kid == null || kid !in 0..255) {
             return QrParseResult.Error("Invalid 'kid' (expected decimal 0..255)")
         }
@@ -238,22 +241,30 @@ object QrPayloadCodec {
         return sb.toString()
     }
 
-    /** RFC 3986 percent-decoder: '+' stays literal '+', NEVER converted to space. */
+    /**
+     * RFC 3986 percent-decoder: '+' stays literal '+', NEVER converted to space.
+     *
+     * QR-DEVICE-PASS (F-07): walks the URI's UTF-8 **bytes**, not UTF-16 code units. Re-encoding
+     * `ch.toString()` per unit turns each half of a surrogate pair into '?' (U+FFFD's ASCII cousin),
+     * so a raw (unescaped) astral character in `n` came back as `"??"` instead of the scalar — silent
+     * corruption of the name the user then sees in the friend list and on the SAS prompt. iOS already
+     * walks bytes and keeps the scalar; the two platforms now agree.
+     */
     fun rfc3986Decode(encoded: String): String? {
-        val out = ByteArrayOutputStream(encoded.length)
+        val utf8 = encoded.toByteArray(Charsets.UTF_8)
+        val out = ByteArrayOutputStream(utf8.size)
         var i = 0
-        while (i < encoded.length) {
-            val ch = encoded[i]
-            if (ch == '%') {
-                if (i + 2 >= encoded.length) return null
-                val hi = Character.digit(encoded[i + 1], 16)
-                val lo = Character.digit(encoded[i + 2], 16)
+        while (i < utf8.size) {
+            val b = utf8[i].toInt() and 0xFF
+            if (b == '%'.code) {
+                if (i + 2 >= utf8.size) return null
+                val hi = Character.digit(utf8[i + 1].toInt(), 16)
+                val lo = Character.digit(utf8[i + 2].toInt(), 16)
                 if (hi < 0 || lo < 0) return null
                 out.write((hi shl 4) or lo)
                 i += 3
             } else {
-                val utf8 = ch.toString().toByteArray(Charsets.UTF_8)
-                out.write(utf8)
+                out.write(b)
                 i += 1
             }
         }

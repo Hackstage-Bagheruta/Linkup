@@ -27,6 +27,26 @@ final class NearbyInteractionPeerRanging: NSObject, NativePeerRanging {
             && NISession.deviceCapabilities.supportsPreciseDistanceMeasurement
     }
 
+    /// UWB-FIND-GATE-DIAG (task e97f4f81): the parts of `isAvailable`, answered separately and measured, so the
+    /// refusal on the phone can say `ni_unavailable_state` (app backgrounded) instead of `ni_unavailable_hardware`
+    /// on a phone that has the radio. `appActive` is the answer for THIS instant: the gate reads it at `start`.
+    var capabilities: RangingCapabilities {
+        let active = UIApplication.shared.applicationState == .active
+        guard #available(iOS 17.0, *) else {
+            return RangingCapabilities(
+                osSupported: false, appActive: active,
+                supportsPreciseDistance: false, supportsDirection: false
+            )
+        }
+        let device = NISession.deviceCapabilities
+        return RangingCapabilities(
+            osSupported: true,
+            appActive: active,
+            supportsPreciseDistance: device.supportsPreciseDistanceMeasurement,
+            supportsDirection: device.supportsDirectionMeasurement
+        )
+    }
+
     func prepare(events: @escaping (PrecisionRangingEvent) -> Void) throws -> Data {
         guard isAvailable else { throw SetupError.unavailable }
         stop()
@@ -51,8 +71,25 @@ final class NearbyInteractionPeerRanging: NSObject, NativePeerRanging {
             throw SetupError.invalidToken
         }
         target = token
+        // FIND-DISTANCE-TRUTH (task 727cf0a4): ONE helper for the accuracy-affecting configuration, the same one the
+        // DEBUG spike calls (`UWBSpikeSession.start`), so the distance truth and the distance meter under test cannot
+        // disagree. Before this, the Find path never set `isCameraAssistanceEnabled` and silently took the platform
+        // default — a different session from the one the lead measured on the spike sheet.
+        let config = NINearbyPeerConfiguration(peerToken: token)
+        let local = NISession.deviceCapabilities
+        let cameraAssistance = UWBSessionGate.cameraAssistanceEnabled(
+            directionMeasured: local.supportsDirectionMeasurement
+                && token.deviceCapabilities.supportsDirectionMeasurement,
+            hardwareSupportsCamera: local.supportsCameraAssistance,
+            // The v1 product ruling (`docs/SPEC.md` Appendix R Q2): camera assistance stays off. This is a constant
+            // here on purpose — the Find path has no control run, and the spike's operator toggle is DEBUG-only.
+            v1RulingAllowsCamera: false
+        )
+        config.isCameraAssistanceEnabled = cameraAssistance
+        // Report the choice so the app can log it: an accuracy-affecting setting must never be silent.
+        events?(.configured(cameraAssistance: cameraAssistance))
         // This call invokes the system's Nearby Interaction consent prompt when needed.
-        session.run(NINearbyPeerConfiguration(peerToken: token))
+        session.run(config)
     }
 
     func stop() {
@@ -84,7 +121,11 @@ extension NearbyInteractionPeerRanging: NISessionDelegate {
             let direction = object.direction.flatMap { value in
                 value.x.isFinite && value.y.isFinite && value.z.isFinite ? value : nil
             }
-            events?(.observation(PrecisionObservation(meters: distance, direction: direction)))
+            // UWB-FIND-TOKEN: the OS reports no angular error, so the sigma is derived from the vector itself
+            // (`UWBBearingSigma`): the sensitivity of the azimuth to the 45° pitch model this app assumes.
+            let sigma = direction.flatMap { UWBBearingSigma.degrees(from: $0) }
+            events?(.observation(PrecisionObservation(meters: distance, direction: direction,
+                                                      bearingSigmaDeg: sigma)))
         }
     }
 

@@ -300,10 +300,21 @@ public enum Radar6 {
                 "bearing": plot.bearingKnown ? "true" : "false"]
     }
 
-    /// UWB point (RADAR-2 precedence UWB > GPS): exact, no halo.
-    public static func plotUWB(bearingDeg: Double, distanceM: Double) -> Plot? {
+    /// UWB point (RADAR-2 precedence UWB > GPS): the distance is the OS's own, so there is no GPS error bar; the
+    /// halo carries the *bearing* sigma when one was measured (`bearingSigmaDeg`), and 0 otherwise.
+    public static func plotUWB(bearingDeg: Double, distanceM: Double, bearingSigmaDeg: Double? = nil) -> Plot? {
         guard bearingDeg.isFinite, distanceM.isFinite, distanceM >= 0 else { return nil }
-        return Plot(bearingDeg: RadarDirectionMath.normalizeDegrees(bearingDeg), distanceM: distanceM, haloM: 0,
+        // A sigma that is not a number is not a measurement. `UWBFindFeed.haloMeters` answers 0 for it, and a 0 halo
+        // is a zero-width cone — `wedgeDeg` 0°, always ≤ 25°, so the azimuth-undefined case of `UWBBearingSigma`
+        // would be drawn as an arrow instead of refused. `UWBFindFeed.plot` already refuses it for Find
+        // (`bearingKnown: false`); this keeps the radar screen honest for the same input.
+        if let sigma = bearingSigmaDeg, !sigma.isFinite { return nil }
+        // UWB-FIND-TOKEN: the OS reports a distance, not an error bar. `haloM` used to be a flat 0, which made
+        // `FindCompass.wedgeDeg` (`atan(u / d)`) 0° and hid the fact that the *bearing* has an uncertainty even
+        // when the distance does not. With a measured sigma the halo is `d · tan σ`, so the ±σ wedge and the ≤25°
+        // rule mean for UWB exactly what they mean for GPS. Nil (no observation) keeps the historical 0.
+        let halo = bearingSigmaDeg.map { UWBFindFeed.haloMeters(distanceM: distanceM, bearingSigmaDeg: $0) } ?? 0
+        return Plot(bearingDeg: RadarDirectionMath.normalizeDegrees(bearingDeg), distanceM: distanceM, haloM: halo,
                     precision: .precise, label: "\(Int(distanceM.rounded())) m")
     }
 

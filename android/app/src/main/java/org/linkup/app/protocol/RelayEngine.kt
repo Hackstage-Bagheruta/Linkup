@@ -66,6 +66,23 @@ data class QueuedFrame(
     val expiresAt: Long get() = frame.expiresAt
 }
 
+/**
+ * ANNOUNCE-PENDING-KEYS: what one re-verification pass did with the held announcements.
+ *
+ * `attempted` counts the frames taken off the waitlist (the ones not held for another `key_id`);
+ * `expired` counts those refused for the age bound before any verification was attempted. `delivered` and
+ * `refused` are the two honest ends of a wait, and `stillPending` is what remains for a key nobody has yet.
+ */
+data class PendingReverifyResult(
+    val attempted: Int,
+    val delivered: Int,
+    val refused: Int,
+    val expired: Int,
+    /** Frames the pipeline parked again: their `key_id` is still unknown. */
+    val stillWaiting: Int,
+    val stillPending: Int,
+)
+
 interface RelayEventListener {
     fun onMessageDelivered(frame: LinkUpFrame) {}
     fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean = false) {}
@@ -79,6 +96,12 @@ interface RelayEventListener {
     }
     fun onBroadcastVerifyResult(frame: LinkUpFrame, ok: Boolean, keyId: Int, reason: DropReason? = null) {}
     fun onBroadcastDelivered(frame: LinkUpFrame, key: OrganizerKey, stageUpdate: StageUpdate?) {}
+    /**
+     * ANNOUNCE-PENDING-KEYS: an announcement was *held* because its `key_id` is unknown — it is not delivered,
+     * not displayed and not remembered as seen. Purely diagnostic; the frame reaches
+     * [RelayEventListener.onBroadcastDelivered] only after it verifies, or nowhere.
+     */
+    fun onAnnouncementHeld(frame: LinkUpFrame, keyId: Int, pendingCount: Int) {}
     /**
      * Direct-only frames (§5) are never relayed, but their msg_id still belongs in the dedup set
      * (PARITY-FIX-1 D6). The listener is the verifier (PairingEngine / LOC AEAD); return null after
@@ -129,6 +152,18 @@ class RelayEngine(
     private val seenPersistDeadline: SeenPersistDeadline? = null,
     policy: RelayPolicy = RelayPolicy.BASELINE,
     private val densityProvider: (() -> Int)? = null,
+    /**
+     * ANNOUNCE-PENDING-KEYS: re-verify announcements held for an unknown `key_id` the moment [orgKeyStore]
+     * reports that a key arrived (see [OrgKeyArrivalListener]).
+     *
+     * `true` is the only setting the app uses: it covers both routes a key takes into the table (a QR import
+     * through [OrgKeyStore.addOrReplace] and, once the fetched-key table lands, its own install call). `false`
+     * leaves the waitlist entirely to the lazy paths ([pendingAnnouncementCount] callers, the next
+     * [onReceiveRaw], or an explicit [reverifyPendingAnnouncements]) — the engine still re-verifies, just one
+     * frame later. Kept as a parameter so the lazy path can be tested on its own, which is what proves the rule
+     * does not depend on anyone remembering to notify.
+     */
+    private val reverifyPendingOnOrgKeyArrival: Boolean = true,
 ) {
     // msg_id -> seenExpiryUnixSec (created_at + ttl_sec + 300)
     private val seenSet = LinkedHashMap<Bytes8, Long>()
@@ -162,8 +197,17 @@ class RelayEngine(
     private var seenPersistGeneration: Long = 0L
     private val seenPersistWrites = SeenPersistWriteGuard()
 
+    // ANNOUNCE-PENDING-KEYS: announcements held for a key this phone does not have yet. Bounded in count and in
+    // age; nothing on it is displayed, relayed, counted as seen, or allowed to spend hop budget (§6.1 step 7).
+    private val pendingAnnouncements = PendingAnnouncementWaitlist(clockSec)
+    private var pendingDrainDepth: Int = 0
+    private val orgKeyArrivalListener = OrgKeyArrivalListener { onOrganizerKeyArrived() }
+
     init {
         require(ownUserId.isValidUserId()) { "Invalid ownUserId: $ownUserId" }
+        if (reverifyPendingOnOrgKeyArrival) {
+            orgKeyStore.addKeyArrivalListener(orgKeyArrivalListener)
+        }
         val persisted = seenPersistence?.load(clockSec())
         if (!persisted.isNullOrEmpty()) {
             for ((id, exp) in persisted) {
@@ -365,6 +409,12 @@ class RelayEngine(
      */
     @Synchronized
     fun onReceiveRaw(rawFrame: ByteArray, nowSec: Long = clockSec(), locallyFetched: Boolean = false): ReceiveOutcome {
+        // ANNOUNCE-PENDING-KEYS: a key can land by a route that never tells this engine (a fetched-key table that
+        // has not been taught about [OrgKeyArrivalListener]). Before judging anything new, release whatever the
+        // table can now resolve — the check is one map lookup per held frame with no crypto, so a busy radio pays
+        // nothing for a waitlist it cannot resolve.
+        reverifyResolvablePendingLocked(nowSec)
+
         // Step 1: Validate header and lengths (§5)
         val frame = when (val decoded = FrameCodec.decode(rawFrame)) {
             is FrameDecodeResult.Ok -> decoded.frame
@@ -436,6 +486,21 @@ class RelayEngine(
                     }
                     is BroadcastVerifyResult.Invalid -> {
                         listener?.onBroadcastVerifyResult(frame, false, kid, v.reason)
+                        // ANNOUNCE-PENDING-KEYS: an announcement whose ONLY defect is a key this phone does not
+                        // have yet cannot be judged, so it is parked invisible and re-verified by this same
+                        // function once the key arrives — instead of being lost. Every other refusal — bad
+                        // signature, wrong src_id, unreachable key_id, non-announcement kind — still terminates
+                        // here, exactly as before, and is never parked.
+                        if (PendingAnnouncementWaitlist.shouldHold(v.reason, frame)) {
+                            // Park it: still the same verdict (`drop:unknown_key`), but the frame is now the
+                            // phone's responsibility instead of forgotten. `false` when an identical msg_id is
+                            // already waiting — one wait per announcement, not one per copy.
+                            if (parkPendingAnnouncementLocked(rawFrame, frame, kid, nowSec, locallyFetched)) {
+                                listener?.onAnnouncementHeld(frame, kid, pendingAnnouncements.count)
+                            }
+                        }
+                        // The canonical `unknown_key` verdict is unchanged, per §6.1 step 4 and the shared
+                        // fixtures/ble-v1.json vector: what changed is that an announcement is also retained.
                         return ReceiveOutcome.Drop(v.reason)
                     }
                 }
@@ -521,6 +586,9 @@ class RelayEngine(
         var relayedFrame: LinkUpFrame? = null
         var enqueueDetail: Map<String, Any> = emptyMap()
         if (canRelay) {
+            // Hop-0 invariant (iOS CentralPeerBinder relies on it): originators write hop 0 and only withRelayHop
+            // raises it. A locallyFetched frame is re-emitted at hop 0 with someone else's src_id; that is safe for
+            // the binder only because LOC is direct-only and never travels this path.
             relayedFrame = if (locallyFetched) frame else FrameCodec.withRelayHop(frame, ownUserId)
             enqueueDetail = enqueueLocked(relayedFrame, isOriginated = locallyFetched, nowSec = nowSec).toLogDetail()
         }
@@ -542,6 +610,140 @@ class RelayEngine(
             relayedFrame != null -> ReceiveOutcome.Relay(relayedFrame, enqueueDetail = enqueueDetail)
             else -> ReceiveOutcome.Drop(DropReason.HOP_COUNT)
         }
+    }
+
+    // --- ANNOUNCE-PENDING-KEYS: held announcements ---
+
+    /** How many announcements are waiting for an organizer key right now (diagnostics; never a display count). */
+    @Synchronized
+    fun pendingAnnouncementCount(nowSec: Long = clockSec()): Int {
+        pendingAnnouncements.prune(nowSec)
+        return pendingAnnouncements.count
+    }
+
+    /** The held announcements, oldest first — for the debug log and for tests. */
+    @Synchronized
+    fun pendingAnnouncementFrames(nowSec: Long = clockSec()): List<PendingAnnouncementWaitlist.Held> {
+        pendingAnnouncements.prune(nowSec)
+        return pendingAnnouncements.frames()
+    }
+
+    /**
+     * Re-verifies every held announcement through the ordinary receive path.
+     *
+     * This is the whole answer to "an announcement that arrives before the key does": the frame was never shown
+     * while its `key_id` was unknown, and it is verified — with the ordinary decoder, key table, expiry/skew and
+     * dedup set — the moment the key exists. Calling it is always safe and never displays anything that would
+     * not have been displayed on arrival: a frame is delivered at most once (the shared dedup set), a tampered
+     * frame is refused now ([DropReason.BAD_SIGNATURE]), and a stale one is refused rather than resurrected.
+     *
+     * @param keyId when non-null, only frames held for that `key_id` are re-verified — the rest stay held,
+     *   untimed-out, in their original order.
+     */
+    @Synchronized
+    fun reverifyPendingAnnouncements(
+        nowSec: Long = clockSec(),
+        keyId: Int? = null,
+    ): PendingReverifyResult = reverifyPendingLocked(nowSec, keyId)
+
+    /**
+     * Parks one announcement whose only defect is a `key_id` this phone does not have yet.
+     *
+     * The bytes are copied because the caller's array belongs to the BLE reassembler / HTTP row and may be reused.
+     *
+     * @return `true` when this is a new wait, `false` when the same `msg_id` is already waiting.
+     */
+    private fun parkPendingAnnouncementLocked(
+        rawFrame: ByteArray,
+        frame: LinkUpFrame,
+        keyId: Int,
+        nowSec: Long,
+        locallyFetched: Boolean,
+    ): Boolean = pendingAnnouncements.hold(
+        PendingAnnouncementWaitlist.Held(
+            rawFrame = rawFrame.copyOf(),
+            keyId = keyId,
+            msgId = frame.msgId,
+            heldAtSec = nowSec,
+            expiresAtSec = frame.expiresAt,
+            locallyFetched = locallyFetched,
+        )
+    )
+
+    /**
+     * Called by [OrgKeyStore] for every key it accepts (and by any other table that installs one). Never throws:
+     * a failed re-verification is a log line, not something that can fail a key import.
+     */
+    private fun onOrganizerKeyArrived() {
+        try {
+            synchronized(this) { reverifyPendingLocked(clockSec(), keyId = null) }
+        } catch (_: RuntimeException) {
+            // See above: the held frames simply stay held and the next receive/drain tries again.
+        }
+    }
+
+    /**
+     * Cheap pre-pass: release only the held frames whose `key_id` the key table can resolve now.
+     *
+     * One map lookup per held frame, no crypto, and one locked check when the waitlist is empty — so the receive
+     * path pays nothing for a waitlist it cannot resolve, even with a full cap and a busy radio.
+     */
+    private fun reverifyResolvablePendingLocked(nowSec: Long) {
+        if (pendingDrainDepth > 0 || pendingAnnouncements.isEmpty()) return
+        // Stale waits are refused, never resurrected. Nothing is displayed here.
+        pendingAnnouncements.prune(nowSec)
+        if (pendingAnnouncements.isEmpty()) return
+        val resolvable = pendingAnnouncements.frames().firstOrNull { orgKeyStore.get(it.keyId) != null }
+        if (resolvable != null) {
+            reverifyPendingLocked(nowSec, resolvable.keyId)
+        }
+    }
+
+    private fun reverifyPendingLocked(nowSec: Long, keyId: Int?): PendingReverifyResult {
+        val stale = pendingAnnouncements.prune(nowSec)
+        val snapshot = pendingAnnouncements.takeAll()
+        if (snapshot.isEmpty()) {
+            return PendingReverifyResult(
+                attempted = 0,
+                delivered = 0,
+                refused = 0,
+                expired = stale.size,
+                stillWaiting = 0,
+                stillPending = pendingAnnouncements.count,
+            )
+        }
+        var delivered = 0
+        var refused = 0
+        var stillWaiting = 0
+        pendingDrainDepth += 1
+        try {
+            for (held in snapshot) {
+                if (keyId != null && held.keyId != keyId) {
+                    // Not this key's frame: put it back untouched, in order, still subject to the age bound.
+                    pendingAnnouncements.hold(held)
+                    continue
+                }
+                // The ordinary receive path, from the original bytes: same codec, same key table, same expiry
+                // and skew rules, same dedup set. A frame that re-parks does so on its own.
+                val outcome = onReceiveRaw(held.rawFrame, nowSec, locallyFetched = held.locallyFetched)
+                when {
+                    // Re-parked by the pipeline itself: still waiting for that key, and still invisible.
+                    pendingAnnouncements.contains(held.msgId) -> stillWaiting += 1
+                    outcome is ReceiveOutcome.Drop -> refused += 1
+                    else -> delivered += 1 // Deliver / Relay / DeliverAndRelay: it verified
+                }
+            }
+        } finally {
+            pendingDrainDepth -= 1
+        }
+        return PendingReverifyResult(
+            attempted = snapshot.size,
+            delivered = delivered,
+            refused = refused,
+            expired = stale.size,
+            stillWaiting = stillWaiting,
+            stillPending = pendingAnnouncements.count,
+        )
     }
 
     /**

@@ -29,14 +29,76 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     /// PAIR-ACK: the queued `FRIEND_ACK` actually left the phone, with the delivery path that carried it
     /// (`same-link` | `pull` | `identity-connect`) and the time since it was queued.
     case pairingAckTxPath = "pairing_ack_tx_path"
+    /// PAIR-ACK-STALE-BOND (632ae482): a connect to a peripheral in the 60 s stale-bond backoff was allowed early
+    /// because a pairing delivery is urgent. `detail.attempt` counts such retries on that peripheral.
+    case pairingAckRetry = "pairing_ack_retry"
     /// LOC-FAR (6db53ab1): one r6 GPS point as buckets (halo, GPS distance, fresh RSSI, label, RSSI override).
     /// Never coordinates (LOC-FUSE §8).
     case radarPlot = "radar_plot"
+    #if DEBUG
+    /// SPIKE-COPY-RESULTS (task b3f7d823): one Nearby Interaction sample from the two-phone UWB debug spike
+    /// (`docs/ops/IOS-UWB-SPIKE.md` §4.2). Additive LOG-v1 event under the same addendum rules as
+    /// `relay_stats`/`radar_plot`: Gate 2 tooling ignores an `ev` it does not grade
+    /// (`docs/spec/LOG-v1-relay-counters.md`). `#if DEBUG` because the spike — the only writer — does not exist
+    /// in a release build. Detail: `distance_cm`, `has_direction`, `age_ms`, and nothing else.
+    case uwbSample = "uwb_sample"
+    #endif
     /// UWB-CAPS: once per launch, what this phone's Nearby Interaction hardware reports (no peer, no coordinates).
     case uwbCaps = "uwb_caps"
     /// OWN-VELOCITY: the phone's own velocity estimate while Find is open (≤ 1/s), as buckets only: `speed_b`,
     /// `source` (gps | pdr | stationary), `hdg_acc_b`, `sigma_b`. Never coordinates, never a raw course.
     case velocitySample = "velocity_sample"
+    #if DEBUG
+    /// FIND-X-BUTTON-HANG (task aeb2124f): one record per step of leaving Find — `close_tap` (the handler ran),
+    /// `stop_begin` / `stop_end` (the blocking teardown, with `elapsed_ms`), `stop_noop` (a tap that found Find
+    /// already closed, which is what a second tap during teardown becomes) and `stop_skipped` (a queued teardown that
+    /// belonged to a session a newer Find already replaced). Detail is `phase`, `friend_present`, `turn_active` and,
+    /// when known, `elapsed_ms` — booleans, a phase name and a duration, never a peer id and never a token.
+    ///
+    /// Additive LOG-v1 event under the `uwb_exchange` addendum rules (`docs/spec/LOG-v1-relay-counters.md`): an
+    /// existing name keeps its meaning, and Gate 2 tooling ignores an `ev` it does not grade. It is a new name rather
+    /// than a phase on `find_gate` because `find_gate` means "a Find start attempt and the condition that refused it",
+    /// and one tap in the field has to answer "handler ran / state was / teardown undid it" by itself.
+    case findClose = "find_close"
+    /// UWB-GUIDED-TURN instrumentation: the Find guidance state changed (`walking` | `turning` | `settled`). Written
+    /// on CHANGE only, so it is self-rate-limiting. Additive LOG-v1 event under the `relay_stats` addendum rules.
+    case promptStateChanged = "prompt_state_changed"
+    /// UWB-FIND-TOKEN field diagnostics: one line per RANGE exchange step (request sent / deferred / answered /
+    /// accepted / refused + reason, byte counts only). Never the token. DEBUG builds only.
+    case uwbExchange = "uwb_exchange"
+    /// UWB-GUIDED-TURN: the turn observed from the own-heading stream so far, in whole degrees (≤ 1/s). A field run
+    /// can then answer "did the turn actually reach 60°?" instead of asking the tester what they thought they did.
+    case turnAccumulatedDeg = "turn_accumulated_deg"
+    /// UWB-GUIDED-TURN: a bearing was obtained and latched — `bearing`, `sigma`, `travel_cm`, and nothing that
+    /// identifies the peer (the record's `peer` key stays null, as everywhere in this file).
+    case arrowObtained = "arrow_obtained"
+    /// UWB-GUIDED-TURN: a latched bearing was dropped, with the rule that dropped it: `peer_changed`,
+    /// `distance_jumped`, `ttl_expired`, `travelled`.
+    case arrowInvalidated = "arrow_invalidated"
+    /// UWB-FIND-GATE-DIAG (task e97f4f81): one record per Find start attempt, saying whether the Nearby Interaction
+    /// session started and, when it did not, WHICH condition refused (`flag_off` … `peer_token_refused`) with the
+    /// capability answers that produced it. Additive LOG-v1 event under the `uwb_exchange` addendum rules
+    /// (`docs/spec/LOG-v1-relay-counters.md`): an existing name keeps its meaning, and Gate 2 tooling ignores an `ev`
+    /// it does not grade. Detail is a single token-free `line` (never a token, never a peer id).
+    case findGate = "find_gate"
+    /// FIND-DIRECTION-TELEMETRY (task b38e79f6): one record **per obtained Find arrow**, with the two candidate
+    /// bearings the own-velocity solver could pick between, which one it drew, the margin between them, the walked
+    /// path's curvature over the solve window, the signed range rate, and both heading references.
+    ///
+    /// Additive LOG-v1 event under the `uwb_exchange` addendum rules (`docs/spec/LOG-v1-relay-counters.md`): an
+    /// existing name keeps its meaning, and Gate 2 tooling ignores an `ev` it does not grade. A new name rather than
+    /// more keys on `arrow_obtained` because that event's three keys are pinned by `GuidedTurnLogTests`.
+    /// `docs/ops/FIND-DIRECTION-TELEMETRY.md` is the reading guide. No peer id, no coordinates, no token.
+    case findBearing = "find_bearing"
+    #endif
+    /// FIND-DISTANCE-TRUTH (task 727cf0a4): the Nearby Interaction configuration a session actually ran with —
+    /// `camera_assistance` (bool) and `path` (`find`). Additive LOG-v1 event under the `relay_stats` addendum rules
+    /// (Gate 2 ignores an `ev` it does not grade); booleans only, no token, no coordinates.
+    ///
+    /// It exists because the spike logs this choice and the Find path used to take the platform default silently:
+    /// camera assistance changes what the radio measures, so the one accuracy-affecting setting must be visible in a
+    /// field log rather than inferred from a build.
+    case uwbConfig = "uwb_config"
 }
 
 /// Typed JSON value for the `detail` dictionary of a `LOG-v1` record.
@@ -514,6 +576,29 @@ public final class EventLogger {
         ))
     }
 
+    #if DEBUG
+    /// SPIKE-COPY-RESULTS `uwb_sample` (task b3f7d823, `docs/ops/IOS-UWB-SPIKE.md` §4.2): one UWB spike sample.
+    ///
+    /// `distanceB` is the raw distance the spike screen prints as `Distance (raw)`, **in integral centimetres** —
+    /// the same resolution as the screen's `%.2f m`, kept integral so the JSONL stays cheap to grep and diff.
+    /// `UWBSpikeSampleEvent.noFiniteDistance` (-1) means the OS reported no finite distance; it is never 0.
+    /// `hasDirection` is whether the OS measured a bearing **for that sample**, not whether the screen would draw
+    /// an arrow (`UWB-FINDING` REQ-C adds the 5 s hold and the gate on top). `ageMs` is how old that sample was
+    /// when this record was written. No coordinates, no token, no peer id — see `UWBSpikeSampleEvent`'s comment.
+    public func logUWBSample(distanceB: Int, hasDirection: Bool, ageMs: Int, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .uwbSample,
+            detail: [
+                UWBSpikeSampleEvent.distanceKey: .int(distanceB),
+                UWBSpikeSampleEvent.hasDirectionKey: .bool(hasDirection),
+                UWBSpikeSampleEvent.ageKey: .int(ageMs),
+            ]
+        ))
+    }
+    #endif
+
     /// OWN-VELOCITY `velocity_sample`: `detail` from `OwnVelocityEstimator.logBuckets`, buckets only.
     public func logVelocitySample(buckets: [String: String], nowMs: Int64? = nil) {
         log(LogEventRecord(
@@ -525,8 +610,165 @@ public final class EventLogger {
         ))
     }
 
+    #if DEBUG
+    // MARK: UWB-GUIDED-TURN instrumentation (DEBUG only)
+
+    /// `prompt_state_changed`: the Find guidance state changed (`walking` | `turning` | `settled`). Emitted on CHANGE
+    /// only by the caller, so the event rate is bounded by the state machine rather than by a timer.
+    public func logPromptStateChanged(_ state: String, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .promptStateChanged,
+            peer: nil,
+            detail: [GuidedTurnLogEvent.stateKey: .string(state)]
+        ))
+    }
+
+    /// `turn_accumulated_deg`: the rotation observed so far, in whole degrees (positive = clockwise). The caller
+    /// rate-limits it to ≤ 1/s, the same as `velocity_sample`.
+    public func logTurnAccumulatedDeg(_ deg: Double, nowMs: Int64? = nil) {
+        let value = deg.isFinite ? Int(deg.rounded()) : 0
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .turnAccumulatedDeg,
+            peer: nil,
+            detail: [GuidedTurnLogEvent.degreesKey: .int(value)]
+        ))
+    }
+
+    /// `arrow_obtained`: a bearing was latched. `travelM` is logged as `travel_cm` (integral centimetres) for the
+    /// same reason `uwb_sample.distance_cm` is: `LogDetailValue` has no double, and whole metres would erase the
+    /// sub-metre part of the latch's 3 m travel budget.
+    public func logArrowObtained(bearingDeg: Double, sigmaDeg: Double, travelM: Double, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .arrowObtained,
+            peer: nil,
+            detail: [
+                GuidedTurnLogEvent.bearingKey: .int(bearingDeg.isFinite ? Int(bearingDeg.rounded()) : 0),
+                GuidedTurnLogEvent.sigmaKey: .int(sigmaDeg.isFinite ? Int(sigmaDeg.rounded()) : 0),
+                GuidedTurnLogEvent.travelKey: .int(travelM.isFinite ? Int((travelM * 100).rounded()) : 0),
+            ]
+        ))
+    }
+
+    /// `arrow_invalidated`: the latch dropped a bearing. `reason` is a `BearingLatch.Invalidation.rawValue`.
+    public func logArrowInvalidated(reason: String, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .arrowInvalidated,
+            peer: nil,
+            detail: [GuidedTurnLogEvent.reasonKey: .string(reason)]
+        ))
+    }
+
+    /// `find_bearing` (FIND-DIRECTION-TELEMETRY, task b38e79f6): one obtained Find arrow, with the number the field
+    /// report is actually about — the SECOND candidate bearing the solver passed over, and the cost margin it passed
+    /// it over by. `detail` is built by `FindBearingEvent.detail(_:)`, which owns the key set and every sentinel.
+    ///
+    /// `peer` stays `nil` like every other record in this file: the detail carries `peer_open` (is the arrow's peer
+    /// the friend Find is open for) instead, which is the identity the tester already has and nobody else does.
+    public func logFindBearing(detail: [String: LogDetailValue], nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .findBearing,
+            peer: nil,
+            detail: detail
+        ))
+    }
+
+    /// The `detail` keys of the four UWB-GUIDED-TURN events. Pinned by a test, because a renamed key silently breaks
+    /// the field run's grep rather than failing anything.
+    public enum GuidedTurnLogEvent {
+        public static let stateKey = "state"
+        public static let degreesKey = "deg"
+        public static let bearingKey = "bearing"
+        public static let sigmaKey = "sigma"
+        public static let travelKey = "travel_cm"
+        public static let reasonKey = "reason"
+    }
+    #endif
+
     /// UWB-CAPS: the four NIDeviceCapability booleans, so a field log answers "can this phone give a direction
     /// without the camera?" without anyone reading the screen.
+    #if DEBUG
+    /// UWB-FIND-GATE-DIAG: one Find start attempt. `refusal` is `none` when the gate passed, otherwise the
+    /// `PrecisionRanging.StartRefusal` raw value; `line` carries the same verdict plus the capability answers.
+    /// Strings only — a token never reaches this record.
+    public func logFindGate(refusal: String, line: String, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .findGate,
+            peer: nil,
+            detail: [
+                "refusal": .string(String(refusal.prefix(48))),
+                "line": .string(String(line.prefix(240))),
+            ]
+        ))
+    }
+    /// FIND-X-BUTTON-HANG: one step of leaving Find. `phase` is one of `FindCloseLogEvent`'s five names;
+    /// `friend_present` is whether Find still had a friend when the step ran (the X must see `true` at the tap and
+    /// `false` at `stop_begin`); `elapsed_ms` is how long the blocking teardown took, present only on `stop_end`.
+    /// No peer id and no token: the whole record is two booleans, a phase name and a duration.
+    public func logFindClose(phase: String, friendPresent: Bool, turnActive: Bool, elapsedMs: Int? = nil,
+                             nowMs: Int64? = nil) {
+        var detail: [String: LogDetailValue] = [
+            FindCloseLogEvent.phaseKey: .string(phase),
+            FindCloseLogEvent.friendPresentKey: .bool(friendPresent),
+            FindCloseLogEvent.turnActiveKey: .bool(turnActive),
+        ]
+        if let elapsedMs {
+            detail[FindCloseLogEvent.elapsedKey] = .int(elapsedMs)
+        }
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .findClose,
+            peer: nil,
+            detail: detail
+        ))
+    }
+
+    /// The `detail` values and keys of `find_close`. Pinned by a test: a renamed phase silently breaks the one grep
+    /// a field run is read with, instead of failing anything.
+    public enum FindCloseLogEvent {
+        public static let phaseKey = "phase"
+        public static let friendPresentKey = "friend_present"
+        public static let turnActiveKey = "turn_active"
+        public static let elapsedKey = "elapsed_ms"
+
+        /// The tap handler ran, while Find still had a friend.
+        public static let tap = "close_tap"
+        /// The blocking teardown (NI invalidate + CoreMotion stop) started.
+        public static let begin = "stop_begin"
+        /// The blocking teardown returned, with `elapsed_ms`.
+        public static let end = "stop_end"
+        /// A tap that found Find already closed — a retry during teardown lands here, and that is the whole point.
+        public static let noop = "stop_noop"
+        /// A queued teardown skipped because a newer Find session replaced the one it belonged to.
+        public static let skipped = "stop_skipped"
+
+        /// Every phase, in the order one field tap produces them.
+        public static let all = [tap, begin, end, noop, skipped]
+    }
+    /// UWB-FIND-TOKEN: the exchange's own status line (no token bytes, no peer id).
+    public func logUWBExchange(line: String, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .uwbExchange,
+            peer: nil,
+            detail: ["line": .string(String(line.prefix(120)))]
+        ))
+    }
+    #endif
+
     public func logUWBCaps(detail: [String: LogDetailValue], nowMs: Int64? = nil) {
         log(LogEventRecord(
             tsMs: nowMs ?? Self.currentTimeMillis(),
@@ -534,6 +776,19 @@ public final class EventLogger {
             ev: .uwbCaps,
             peer: nil,
             detail: detail
+        ))
+    }
+
+    /// FIND-DISTANCE-TRUTH `uwb_config`: the camera-assistance value an NI session was configured with, and which
+    /// path configured it (`find`). Between this and `uwb_caps` (the hardware answer), a field log can say what the
+    /// radio was actually asked to do.
+    public func logUWBConfig(cameraAssistance: Bool, path: String, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .uwbConfig,
+            peer: nil,
+            detail: ["camera_assistance": .bool(cameraAssistance), "path": .string(path)]
         ))
     }
 
@@ -599,6 +854,23 @@ public final class EventLogger {
                 "path": .string(path),
                 "had_identified_link": .bool(hadIdentifiedLink),
                 "ms_since_req": .int(msSinceReq),
+            ]
+        ))
+    }
+
+    /// PAIR-ACK-STALE-BOND: one early retry against a stale-bond peripheral inside a pairing urgent window.
+    public func logPairingAckRetry(peerId: Data?, attempt: Int, msSinceFailure: Int, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .pairingAckRetry,
+            msgId: nil,
+            type: nil,
+            peer: peerId.map(Self.hex16),
+            detail: [
+                "reason": .string("stale_bond"),
+                "attempt": .int(attempt),
+                "ms_since_failure": .int(msSinceFailure),
             ]
         ))
     }

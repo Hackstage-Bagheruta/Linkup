@@ -203,9 +203,16 @@ object FriendDeletionCoordinator {
         conversationStore: ConversationHistoryStore,
         peerUserId: Bytes8,
         deleteMessages: Boolean,
+        /**
+         * PAIR-ONCE-BROKEN (7a355ed6): releases the pairing state scoped to this peer (the consumed QR
+         * token it created, any in-flight request/SAS prompt for it) so the same two phones can pair
+         * again without wiping the app. Defaulted so the store stays decoupled from the pairing engine.
+         */
+        pairingReset: (Bytes8) -> Unit = {},
     ): FriendRemovalResult {
         val friendName = peerRegistry.resolveDisplayName(peerUserId) ?: ""
         val friendRemoved = peerRegistry.removeFriend(peerUserId)
+        pairingReset(peerUserId)
         val deletedMsgs = if (deleteMessages) {
             conversationStore.deleteConversation(peerUserId, friendName)
         } else {

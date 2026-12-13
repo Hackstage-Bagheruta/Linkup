@@ -14,7 +14,8 @@
  * thresholds, TTLs and the 3-reports/10-min anti-abuse rule. No free text is stored.
  *
  * Env: ORG_PORT (8788), ORG_HOST (127.0.0.1), ORG_DB_PATH, ORG_HEAT_URL, ORG_HEAT_TOKEN,
- *      ORG_HEAT_ZONES_PATH, ORG_SIGNING_SEED_HEX, ORG_SIGNING_KEY_ID (1), ORG_DESK_TOKEN.
+ *      ORG_HEAT_ZONES_PATH, ORG_SIGNING_SEED_HEX, ORG_SIGNING_KEY_ID (1), ORG_DESK_TOKEN,
+ *      ORG_RETIRED_KEYS (public keys of an earlier desk key, kept served after a rotation).
  *
  * RULINGS BAKED IN (do not re-open — the conformance harness pins them):
  *  - duplicate_report is NOT a 409: re-posting the same REPORT frame is an idempotent accept
@@ -27,7 +28,9 @@
  *    still calls them is a broken probe, not a compatibility requirement. /org/v1/health and
  *    /org/v1/users are served although §6 lists them as absent, because the platform rehearsal
  *    (BOOT-2) and the deploy gate's desk provisioning probe them; they need a ruling, not a silent
- *    deletion.
+ *    deletion. ORG-KEYS added a third facility, GET /org/v1/keys (unauthenticated, cacheable):
+ *    it is the PUBLIC half of the signing key, which no other route answered, and without it no
+ *    shipping phone can verify a desk frame (docs/ops/ORGANIZER-PLATFORM.md §6.4).
  *  - a RESOLVE frame produced by the desk MUST be served back in
  *    GET /device/v1/reports/active frames[], otherwise no phone ever learns the report is closed.
  *  - desk rows carry TWO independent fields (spec v1.3 §6.3, ORG-BACKEND-STATE-STATUS):
@@ -66,6 +69,7 @@ import {
   isReportId,
   reportRateExceeded,
   reportState,
+  zoneForFix,
 } from './reports.mjs';
 import { keyFromSeed, srcIdFor } from '../../core/reports/report.mjs';
 // HEATMAP frames (GET /heatmap) are a different BCAST kind than LOW-6 report/vote/resolve frames:
@@ -83,6 +87,17 @@ import {
   verifyFrame,
 } from './announce.mjs';
 import { createHeatProxy, parseHeatmapLevels } from './heat.mjs';
+// ORG-KEYS: the PUBLIC organizer key ring (GET /org/v1/keys). Never imports, derives or stores a seed.
+import {
+  KEYS_CACHE_CONTROL,
+  assertPublicKeyShape,
+  keysEtag,
+  keysResponse,
+  orgKeyMap,
+  parseRetiredKeys,
+  readOrgKeyLedger,
+  syncOrgKeyLedger,
+} from './keys.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
@@ -215,6 +230,28 @@ function sendEmpty(res, status, extraHeaders = {}) {
   res.end();
 }
 
+/**
+ * ORG-KEYS: the ONE response in this service that is cacheable. Every other route keeps
+ * `cache-control: no-store` (`sendJson` above) because it answers with per-session or per-install
+ * data; public organizer keys are identical for every client and are not a credential, so hiding
+ * them from a cache buys nothing and costs every phone a round trip per frame. The ETag is derived
+ * from the exact bytes served, so revalidation is a `304` with no body and a rotation can never be
+ * masked by a stale entry (see `KEYS_CACHE_CONTROL` in keys.mjs).
+ */
+function sendKeys(req, res, body) {
+  assertPublicKeyShape(body);
+  const payload = JSON.stringify(body);
+  const etag = keysEtag(payload);
+  const headers = { 'cache-control': KEYS_CACHE_CONTROL, etag };
+  const inm = req.headers?.['if-none-match'];
+  if (typeof inm === 'string' && inm.split(',').some((tag) => tag.trim() === etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  sendJson(res, 200, body, headers);
+}
+
 class BodyTooLarge extends Error {}
 
 function readBody(req, maxBytes = ORG_CONSTANTS.maxBodyBytes) {
@@ -278,6 +315,10 @@ const bearer = (req) => {
 /** method -> Allow header for every known path. Anything else is 404. */
 const ROUTES = new Map([
   ['/org/v1/health', 'GET, OPTIONS'],
+  // ORG-KEYS: the organizer PUBLIC keys a phone needs to verify a desk frame. Unauthenticated and
+  // cacheable because public key material is not a credential — see the route comment and
+  // docs/ops/ORGANIZER-PLATFORM.md §6.4 (threat model included).
+  ['/org/v1/keys', 'GET, OPTIONS'],
   ['/org/v1/session', 'POST, DELETE, OPTIONS'],
   ['/org/v1/reports', 'GET, OPTIONS'],
   ['/org/v1/announcements', 'GET, POST, OPTIONS'],
@@ -310,6 +351,12 @@ export function createOrgServer({
     || path.join(REPO_ROOT, 'fixtures/map/heat_zones.json'),
   signingSeedHex = process.env.ORG_SIGNING_SEED_HEX || null,
   signingKeyId = Number(process.env.ORG_SIGNING_KEY_ID || 1),
+  /**
+   * ORG-KEYS: public keys from an earlier desk key that must keep being served (PUBLIC half only —
+   * no seed exists for them here). `"2:<64 hex>"` pairs, comma/whitespace separated, or a JSON
+   * array of `{key_id, pk_hex}`. See `server/org/keys.mjs` `parseRetiredKeys`.
+   */
+  retiredKeys = process.env.ORG_RETIRED_KEYS || null,
   deskToken = process.env.ORG_DESK_TOKEN || null,
   now = nowSecDefault,
   log = (...args) => console.log(...args),
@@ -327,6 +374,9 @@ export function createOrgServer({
     return { id: `zone-${z.id}`, zone_id: z.id, name: z.name ?? `zone ${z.id}`, lat, lon };
   });
   const zoneCount = zonesDoc.zone_count ?? zones.length;
+  // The polygon rings stay in the closure: a desk row's zone_id is the zone its STORED fix falls in
+  // (REPORTS-VISIBILITY Z1), computed with the same point-in-polygon the heat path uses.
+  const zoneRings = (zonesDoc.zones ?? []).map((z) => ({ id: z.id, polygon: z.polygon ?? z.ring ?? [] }));
 
   // --- org signing key -----------------------------------------------------
   if (!signingSeedHex) {
@@ -334,7 +384,20 @@ export function createOrgServer({
   }
   const orgSigningKey = keyFromSeed(signingSeedHex);
   const orgPublicKey = orgSigningKey.publicKey;
-  const orgKeys = { [signingKeyId]: orgPublicKey.toString('hex') };
+  /**
+   * ORG-KEYS (announcement key distribution): the PUBLIC key ring, in the DB so a rotation survives
+   * a restart (`server/org/keys.mjs` `syncOrgKeyLedger`). `orgKeyRing` is what `GET /org/v1/keys`
+   * serves; `orgKeys` is the same material as the `{ [key_id]: pk_hex }` table the verifiers in this
+   * file already take — retired slots included, so a frame signed before a rotation still verifies
+   * instead of turning every pre-rotation announcement into `unknown_key`.
+   */
+  const orgKeyRing = syncOrgKeyLedger(db, {
+    keyId: signingKeyId,
+    pkHex: orgPublicKey.toString('hex'),
+    now: now(),
+    retiredKeys: parseRetiredKeys(retiredKeys),
+  });
+  const orgKeys = orgKeyMap(orgKeyRing);
 
   /**
    * One stored announcement -> the desk/device view of it (ANNOUNCE-DESK-TEXT). The signed frame is
@@ -486,6 +549,33 @@ export function createOrgServer({
       return;
     }
 
+    /**
+     * ORG-KEYS (announcement key distribution): `GET /org/v1/keys` — the organizer PUBLIC key ring.
+     *
+     * Why it exists: a phone verifies a desk frame against a `key_id` -> `pk` table it already holds
+     * (SPEC §7.1/§7.2), and both app trust stores ship EMPTY, so without this endpoint nothing on a
+     * shipping build can verify a desk announcement — the only alternatives were a paste on every
+     * handset or a debug-only bundled anchor (docs/ops/ANNOUNCE-KEY-TRUST.md §2/§3).
+     *
+     * Why unauthenticated: the material IS public by definition (a signature's public half), it is
+     * identical for every client, and a phone announces itself by holding nothing. The threat model
+     * is written out in docs/ops/ORGANIZER-PLATFORM.md §6.4: a client that fetches over HTTPS trusts
+     * TLS, so a hostile TLS termination can substitute keys and forge frames it signs itself — that
+     * is the same power it already has over the page and the frames it serves, and it is bounded by
+     * the fingerprint the operator reads off the desk host (`tools/org/desk_org_uri.mjs`). No
+     * credential is exposed by serving this route to an anonymous caller, and no desk route is
+     * weakened: every /org/v1 route below still requires its bearer.
+     *
+     * The body is built from the ledger, not from memory, and re-validated on the way out
+     * (`assertPublicKeyShape`): there is no seed to leak, and a future field named like one fails the
+     * response instead of shipping.
+     */
+    if (method === 'GET' && url.pathname === '/org/v1/keys') {
+      const ring = readOrgKeyLedger(db);
+      sendKeys(req, res, keysResponse({ entries: ring.length ? ring : orgKeyRing, serverTime: now() }));
+      return;
+    }
+
     if (method === 'POST' && url.pathname === '/org/v1/session') {
       const body = parseJson(await readBody(req));
       // spec v2 §6 #1 [RULED] body: {"secret":"<desk password>"} -> 201
@@ -591,23 +681,85 @@ export function createOrgServer({
       // it is the one a desk filters by). The lifecycle filter is `?state=` (additive, same query
       // family) — the frozen list has no `?state=`, but leaving the desk no way to ask for "only
       // escalated" is what produced the escalated->new confusion in the rehearsal (UI-2b).
-      const statusFilter = url.searchParams.get('status');
-      const stateFilter = url.searchParams.get('state');
-      const rows = all(db, 'SELECT * FROM reports ORDER BY created_at DESC LIMIT 200');
+      //
+      // REPORTS-VISIBILITY (Q1/QA-D9): the desk client's own sentinel for "no filter" is `all`
+      // (`api.reports({status:"all",category:"all",zone:"all"})`), and `all` used to be compared as a
+      // literal value — `?status=all` answered 0 rows, `?state=all` answered 0 rows, i.e. any caller
+      // that spelled the default out got a blank desk and no error. `all`/``/absent now all mean
+      // "no filter" on every desk filter, and `category`/`zone`/`since` are actually applied instead
+      // of being accepted and silently ignored (an ignored filter shows data the operator asked to
+      // hide — the worst of the two failures).
+      const setFilter = (key) => {
+        const raw = url.searchParams.get(key);
+        if (raw === null) return null;
+        const value = raw.trim();
+        return value === '' || value === 'all' ? null : value;
+      };
+      const statusFilter = setFilter('status');
+      const stateFilter = setFilter('state');
+      const categoryFilter = setFilter('category');
+      const zoneFilter = setFilter('zone');
+      const sinceFilter = setFilter('since');
+
+      const asIndex = (value, max) => {
+        if (!/^\d{1,3}$/.test(value)) return null;
+        const n = Number(value);
+        return Number.isInteger(n) && n >= 0 && n <= max ? n : null;
+      };
+      let categoryCode = null;
+      if (categoryFilter !== null) {
+        categoryCode = asIndex(categoryFilter, 63);
+        if (categoryCode === null || !CATEGORIES.some((c) => c.code === categoryCode)) {
+          sendJson(res, 400, { error: 'invalid_category', allowed: CATEGORIES.map((c) => c.code) });
+          return;
+        }
+      }
+      let zoneIdFilter = null;
+      if (zoneFilter !== null) {
+        zoneIdFilter = asIndex(zoneFilter, Math.max(0, zoneCount - 1));
+        if (zoneIdFilter === null) {
+          sendJson(res, 400, { error: 'invalid_zone', max: Math.max(0, zoneCount - 1) });
+          return;
+        }
+      }
+      let sinceTs = null;
+      if (sinceFilter !== null) {
+        if (!/^\d{1,12}$/.test(sinceFilter)) {
+          sendJson(res, 400, { error: 'invalid_since' });
+          return;
+        }
+        sinceTs = Number(sinceFilter);
+      }
+
+      const rows = sinceTs === null
+        ? all(db, 'SELECT * FROM reports ORDER BY created_at DESC LIMIT 200')
+        : all(db, 'SELECT * FROM reports WHERE created_at >= ? ORDER BY created_at DESC LIMIT 200', sinceTs);
       const allReports = rows
-        .map((row) => deskReportDto(row, all(db, 'SELECT yes FROM votes WHERE report_id = ? AND pending = 0', row.id), at));
+        .map((row) => deskReportDto(
+          row,
+          all(db, 'SELECT yes FROM votes WHERE report_id = ? AND pending = 0', row.id),
+          at,
+          // the row's OWN stored fix (LOW-6 §2), never the category's default zone
+          { zoneId: zoneForFix(zoneRings, row.lat_e6, row.lon_e6) },
+        ));
       const reports = allReports
         .filter((r) => !statusFilter || r.status === statusFilter)
-        .filter((r) => !stateFilter || r.state === stateFilter);
+        .filter((r) => !stateFilter || r.state === stateFilter)
+        .filter((r) => categoryCode === null || r.category === categoryCode)
+        .filter((r) => zoneIdFilter === null || r.zone_id === zoneIdFilter);
       sendJson(res, 200, {
         generated_at: at,
         categories: CATEGORIES.map((c) => ({ code: c.code, id: c.id, threshold: c.threshold, ttl_sec: c.ttlSec })),
-        // counts are of the LIFECYCLE by the names desks already chart, plus a workflow breakdown
+        // counts are of the LIFECYCLE by the names desks already chart, plus a workflow breakdown.
+        // `dismissed` is its own lifecycle bucket because `reportState` returns exactly that word for
+        // a desk-only closure: without it the four buckets silently stop summing to `total` the first
+        // time an organizer dismisses anything (REPORTS-VISIBILITY Q3).
         counts: {
           total: reports.length,
           active: reports.filter((r) => r.state === 'active').length,
           escalated: reports.filter((r) => r.state === 'escalated').length,
           resolved: reports.filter((r) => r.state === 'resolved').length,
+          dismissed: reports.filter((r) => r.state === 'dismissed').length,
           expired: reports.filter((r) => r.state === 'expired').length,
           workflow: WORKFLOW_STATUSES.reduce((acc, key) => {
             acc[key] = reports.filter((r) => r.status === key).length;
@@ -689,12 +841,34 @@ export function createOrgServer({
       const at = now();
       const announcement = valid.value;
       // spec v2 §6.1/§9 row 13: the server chooses the TTL (default 1800, range 1..21600).
-      const ttlSec = announcement.ttlSec ?? ORG_CONSTANTS.announcementTtlSec;
-      if (!Number.isInteger(ttlSec) || ttlSec < 1 || ttlSec > ORG_CONSTANTS.announcementTtlMaxSec) {
+      const requestedTtl = announcement.ttlSec ?? ORG_CONSTANTS.announcementTtlSec;
+      if (!Number.isInteger(requestedTtl) || requestedTtl < 1 || requestedTtl > ORG_CONSTANTS.announcementTtlMaxSec) {
         sendJson(res, 400, { error: 'invalid_ttl_sec' });
         return;
       }
-      const expiresTs = announcement.expiresTs ?? (at + ttlSec);
+      /**
+       * [ANNOUNCE-COMPOSE-EXPIRY, qa/announce-compose] The desk picks an ABSOLUTE `expires_ts`; the
+       * signed frame carries a TTL. Signing the TTL that belongs to the instant the organizer chose is
+       * what keeps the two statements in agreement — and the desk never sent `ttl_sec`, so before this
+       * every announcement was signed with the 1800 s default no matter what the composer said.
+       *
+       * That disagreement is not cosmetic: `GET /device/v1/announcements` reports
+       * `ttl_sec = expires_ts - created_at`, and the iOS receive path
+       * (ios/LinkUp/Models/AnnouncementsSync.swift, `AnnouncementDTO.verifiedAnnouncement`) returns nil
+       * — the announcement is never shown — as soon as `ttl_sec` or `expires_ts` disagrees with the
+       * frame. So the desk answered "Announcement sent. The server signed the frame", the history said
+       * "Signed", and the phone dropped it. The composer's default (60 min) was one of the dropped ones;
+       * only an expiry of exactly 30 min happened to agree.
+       *
+       * `expires_ts` is therefore re-derived from `at + ttlSec` in every shape (it was already that for
+       * a `ttl_sec`-only body): the frame, the stored row and the device view now carry ONE expiry, and a
+       * value outside the ruled 1..21600 s window is clamped rather than allowed to disagree.
+       */
+      const ttlSec = (announcement.ttlSec === null || announcement.ttlSec === undefined)
+        && Number.isInteger(announcement.expiresTs)
+        ? Math.min(Math.max(announcement.expiresTs - at, 1), ORG_CONSTANTS.announcementTtlMaxSec)
+        : requestedTtl;
+      const expiresTs = at + ttlSec;
       let built;
       try {
         built = announcement.kind === 'alert'
@@ -1241,7 +1415,11 @@ export function createOrgServer({
       if (method === 'OPTIONS') {
         res.writeHead(204, {
           'access-control-allow-origin': '*',
-          'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
+          // [ANNOUNCE-COMPOSE-EXPIRY] DELETE was missing, so a desk served from another origin (the
+          // documented `?api=` dev/staging mode) could not sign out at all: the browser refused the
+          // preflight and the desk still printed "The session token was revoked on the server" while
+          // the token stayed valid for its full 12 h. The frozen list has DELETE /org/v1/session (§6 #1).
+          'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
           'access-control-allow-headers': 'content-type, authorization',
           'access-control-max-age': '600',
         });
@@ -1272,6 +1450,8 @@ export function createOrgServer({
     dbPath,
     heat,
     orgKeys,
+    /** ORG-KEYS: the public key ring as served (validated records, `key_id` ascending). */
+    orgKeyRing,
     close: () => closeDb(),
     start: () =>
       new Promise((resolve, reject) => {

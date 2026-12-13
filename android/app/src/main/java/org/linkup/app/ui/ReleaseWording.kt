@@ -13,6 +13,23 @@ import kotlin.math.max
  * radio units, or algorithm names in release builds.
  */
 object ReleaseWording {
+
+    /**
+     * FIELD-BUILD: the one line that answers "which APK is on this phone?".
+     *
+     * `versionName`/`versionCode` are `1.0`/`1` in every build this project produces, so on their own they
+     * cannot tell two handset installs apart — which is exactly what the person holding the phone needs to
+     * know before a field test. `gitSha` and `builtUtc` come from `BuildConfig` (see
+     * `android/app/build.gradle.kts`), and both degrade to the literal `unknown` rather than failing a build
+     * in a tree with no git.
+     */
+    fun buildStampLine(
+        versionName: String,
+        versionCode: Int,
+        gitSha: String,
+        builtUtc: String,
+    ): String = "Version $versionName ($versionCode) \u00B7 build $gitSha \u00B7 $builtUtc"
+
     // Radar & Bluetooth status
     const val BLE_ACTIVE = "\u2708 Works offline \u00B7 Bluetooth on"
     const val BLE_PAUSED = "\u26A0 Bluetooth paused \u00B7 Tap to turn on"

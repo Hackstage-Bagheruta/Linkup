@@ -43,16 +43,22 @@ payload version and a replay test that runs the same bytes through **both** code
   in Kotlin and Swift), matching the `CanonicalFixturesTest` convention already used for
   `ble-v1.json`.
 
-## 2. Divergences pinned by the fixtures (still live on `24d743e`)
+## 2. Divergences pinned by the fixtures
+
+**Two rows left this table on `fix/qr-device-pass` (task 46ddc776, QR-DEVICE-PASS).** `F-07` and
+`F-08` were Android codec defects; both were fixed in `QrPayloadCodec.kt`, so those rows are now
+ordinary shared vectors (`qr-v2-03-accepted-raw-astral-name` in `accepted`,
+`qr-v1-55-org-kid-raw-plus-five` in `refusals`) instead of agreed divergences. The table below is
+what is **still** live.
 
 | Row | Finding | Android | iOS |
 |---|---|---|---|
 | `qr-v2-div-01` `n=%20` (blank name) | F-06 | refuse | accept `" "` |
 | `qr-v2-div-02` raw TAB in `n` | N-01 | refuse | accept `"Alex\tBob"` |
 | `qr-v2-div-03` raw LF in `n` | N-01 | refuse | accept `"Alex\nBob"` |
-| `qr-v2-div-04` raw astral in `n` | F-07 | accept `"??Rave"` | accept `"🎵Rave"` |
+| ~~`qr-v2-div-04` raw astral in `n`~~ | ~~F-07~~ | **FIXED** — both accept `"🎵Rave"` (46ddc776) | |
 | `qr-v1-enc-div-01/02`, `qr-v2-enc-div-01` | F-09 | trims the name before encoding | keeps the space |
-| `qr-v1-div-01` `org kid=+5` | F-08 | accept (`key_id=5`) | refuse |
+| ~~`qr-v1-div-01` `org kid=+5`~~ | ~~F-08~~ | **FIXED** — both refuse (`invalid_kid`, 46ddc776) | |
 | `qr-v1-div-02/03/04` raw space / `+` / blank org label | N-02 | refuse | accept |
 | `qr-v1-div-05` trailing `\n` on the URI | F-09 sibling | accept `"Alex!"` (trims) | accept `"Alex!\n"` (no trim) |
 
@@ -113,8 +119,8 @@ test_files_are_lf_and_hashable ... ok
 Ran 18 tests in 0.004s
 
 OK
-qr-v1.json sha256(lf) = f9c7ae10d4316d75fa7cf417fbf35871ee5c2254516bc9270656f95b471b80ee
-qr-v2.json sha256(lf) = 6e08cd27dbe428890a98d7ed5ecef97a988345bbb24c88a460d1c2d4f353f95d
+qr-v1.json sha256(lf) = c6a4533021f542cd2d8f7a469f4303f0e1bcc457f8b40df185fbf397b48c611c
+qr-v2.json sha256(lf) = 369fa1bd35f4cc276e4380fba620a4b1875d251724672785a3b9508bfbd5254a
 ```
 
 ```

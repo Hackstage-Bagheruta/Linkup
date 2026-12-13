@@ -28,6 +28,7 @@ import {
   mapReport,
   mapReports,
   mapVenues,
+  MAX_EXPIRY_MINUTES,
   mergeAnnouncements,
   nextBackoffDelay,
   parseCoarseLatLon,
@@ -129,6 +130,35 @@ test("a v2 DTO renders the LOW-6 state, never the workflow status", () => {
   // Older server (58f8ba2 and before): no `state`, the lifecycle is in `status`.
   const legacy = mapReport({ ...base, state: undefined, status: "expired" }, NOW);
   assert.equal(legacy.status, "expired", "the state ?? status fallback keeps an old server working");
+});
+
+test("zone_id: null stays \"No zone\" and is never read as zone 0 (REPORTS-VISIBILITY Z2)", () => {
+  const base = { id: "Z-1", created_at: NOW / 1000 - 30, category: 1, state: "active" };
+
+  // The server sends zone_id:null for a fix outside every bundled polygon. Number(null) is 0, so a
+  // bare Number() read put those reports in "Zone 0 - Main Stage" and matched the zone-0 filter.
+  const outside = mapReport({ ...base, zone_id: null }, NOW);
+  assert.equal(outside.zoneId, null, "an out-of-zone report must not be attributed to zone 0");
+  assert.equal(zoneLabel(outside.zoneId), "No zone");
+  assert.deepEqual(visibleReports([outside], { zone: "0" }), [], "the zone-0 filter must not claim it");
+
+  assert.equal(mapReport({ ...base, zone_id: 0 }, NOW).zoneId, 0, "zone 0 is a real zone and must survive");
+  assert.equal(mapReport({ ...base, zone_id: "12" }, NOW).zoneId, 12, "a numeric string still maps");
+  assert.equal(mapReport({ ...base, zone_id: "" }, NOW).zoneId, null, "an empty string is missing, not zone 0");
+  assert.equal(mapReport({ ...base, zone_id: 99 }, NOW).zoneId, null, "outside 0..31 is not a zone");
+  assert.equal(mapReport({ ...base }, NOW).zoneId, null, "an absent field is not zone 0 either");
+
+  const zones = [outside, mapReport({ ...base, id: "Z-2", zone_id: 0 }, NOW)];
+  assert.deepEqual(visibleReports(zones, { zone: "0" }).map((r) => r.id), ["Z-2"],
+    "the zone filter keeps only the report that is really in that zone");
+});
+
+test("age_sec:null falls back to the age derived from created_at, never \"0 s ago\"", () => {
+  const row = mapReport({ id: "A-1", created_at: NOW / 1000 - 7200, category: 1, age_sec: null }, NOW);
+  assert.equal(row.ageSec, 7200, "a null age_sec must not read as zero seconds");
+  assert.equal(row.ageLabel, "2 hr ago");
+  const sent = mapReport({ id: "A-2", created_at: NOW / 1000 - 7200, category: 1, age_sec: 90 }, NOW);
+  assert.equal(sent.ageSec, 90, "a server-supplied age still wins");
 });
 
 test("reportCounts buckets expired separately and never counts it as confirmed", () => {
@@ -291,6 +321,20 @@ test("announcement composer enforces the contract field limits in UTF-8 bytes", 
   assert.equal(validateAnnouncement({ title: "ok", body: "x", priority: 7 }, { now: NOW }).ok, false);
   assert.equal(validateAnnouncement({ title: "ok", body: "x", expiresInMin: 0 }, { now: NOW }).ok, false);
 
+  /**
+   * [ANNOUNCE-COMPOSE-EXPIRY] REGRESSION: the composer used to accept up to 1440 minutes, but the
+   * organizer service signs at most 21600 s (6 h) and used to shorten anything longer behind the
+   * organizer's back — while the phone rejects a row whose TTL disagrees with its frame. The field is
+   * capped at the ruled ceiling, so the choice the organizer sees is the one that gets signed.
+   */
+  assert.equal(MAX_EXPIRY_MINUTES, 360);
+  const atCeiling = validateAnnouncement({ title: "ok", body: "x", expiresInMin: MAX_EXPIRY_MINUTES }, { now: NOW });
+  assert.equal(atCeiling.ok, true, "the ruled ceiling itself must be publishable");
+  assert.equal(atCeiling.payload.expires_ts, NOW / 1000 + MAX_EXPIRY_MINUTES * 60);
+  const overCeiling = validateAnnouncement({ title: "ok", body: "x", expiresInMin: MAX_EXPIRY_MINUTES + 1 }, { now: NOW });
+  assert.equal(overCeiling.ok, false, "an expiry past the 6 h ceiling must be refused before the POST");
+  assert.match(overCeiling.errors.join(" "), /360 minutes or fewer/);
+
   // 4-byte emoji: 80 bytes is 20 characters, so the byte limit bites before the char limit.
   const emoji = "🎪".repeat(21);
   assert.equal(utf8Length(emoji), 84);
@@ -366,6 +410,10 @@ test("sent list rows report the honest signature state", () => {
   const payload = { title: "Gate update", body: "Use the north gate", priority: 2, audience: { kind: "all" }, expires_ts: NOW / 1000 + 600 };
   const signed = describeSendResult({ id: "A-1", signed_frame_b64: signedFrameBase64(), sig: "ab".repeat(64) }, { now: NOW, request: { payload } });
   assert.equal(signed.signatureState, "signed");
+  // [ANNOUNCE-COMPOSE-EXPIRY] the row this tab just sent carries the message itself, so the
+  // published list shows the body before the next poll replaces the row with the server copy.
+  assert.equal(signed.body, "Use the north gate");
+  assert.equal(signed.kind, "alert");
   assert.equal(signed.signatureLabel, "Signed");
   assert.equal(signed.priorityLabel, "Emergency");
   assert.match(signed.sigPreview, /^sig abababababababab\.\.\. \(128 hex chars\)$/);

@@ -14,7 +14,14 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     var onHeadingUpdate: ((Double, Double) -> Void)?
     /// OWN-VELOCITY: raw heading (deg), whether it is true north (else magnetic), accuracy (deg), sample time.
-    var onRawHeading: ((Double, Bool, Double, Date) -> Void)?
+    ///
+    /// FIND-DIRECTION-TELEMETRY (b38e79f6): `magnetic` and `trueHeading` are passed SEPARATELY as well, because the
+    /// declination between them is the one systematic skew a PDR-built velocity — and therefore a range-rate arrow —
+    /// inherits, and a field log that only carries the already-resolved heading cannot show it. `CLHeading` reports
+    /// `trueHeading == -1` until it can resolve one (needs a location fix), which is why the resolved value falls back
+    /// to magnetic and the pair is logged with its own two sentinels.
+    var onRawHeading: ((_ heading: Double, _ isTrueNorth: Bool, _ accuracy: Double, _ at: Date,
+                        _ magnetic: Double, _ trueHeading: Double) -> Void)?
     /// CAL-3: location fixes for the offline stage geofence (stays on the device).
     var onLocationUpdate: ((CLLocation) -> Void)?
 
@@ -138,7 +145,8 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
         let heading = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
         onHeadingUpdate?(heading, newHeading.headingAccuracy)
-        onRawHeading?(heading, newHeading.trueHeading >= 0, newHeading.headingAccuracy, newHeading.timestamp)
+        onRawHeading?(heading, newHeading.trueHeading >= 0, newHeading.headingAccuracy, newHeading.timestamp,
+                      newHeading.magneticHeading, newHeading.trueHeading)
     }
 }
 
@@ -235,6 +243,22 @@ final class AppState: ObservableObject {
     private var headingSmoother = HeadingSmoother()
     /// RADAR-2: coordinates Nearby Interaction UWB behind `linkup.radar2Uwb.v1` (default OFF).
     private(set) var uwbCoordinator: RadarUWBCoordinator!
+    #if DEBUG
+    /// UWB-FIND-TOKEN: the in-band `RANGE` token exchange, when `linkup.uwbRangeTokenExchange.v1` turned it on.
+    /// `nil` in every Release build (the type does not exist there) and nil in Debug unless the flag is set.
+    private var uwbRangeExchange: UWBRangeTokenExchange?
+    /// RANGE-CARRIER-RX-PEER: the `CBCentral` that wrote the frame being processed right now (main actor, set only
+    /// for the duration of one `handleIncomingRawFrame` call from the BLE write path).
+    private var currentRxWriterCentralId: UUID?
+    /// Last line from the exchange, for a bug report. Byte counts and refusal names only — never a token.
+    @Published private(set) var uwbTokenExchangeLog: String? {
+        didSet {
+            #if DEBUG
+            if let line = uwbTokenExchangeLog { eventLogger.logUWBExchange(line: line) }
+            #endif
+        }
+    }
+    #endif
     private var uwbStartTask: Task<Void, Never>?
     @Published var discoveredPeers: [RadarPeer] = []
     @Published var peerHopTraces: [Data: [Data]] = [:]
@@ -331,8 +355,36 @@ final class AppState: ObservableObject {
     @Published var fetchAnnouncementsOnline: Bool {
         didSet { userDefaults.set(fetchAnnouncementsOnline, forKey: DefaultsKey.fetchAnnouncementsOnline) }
     }
+    /// DEVICE-ENROLL-IOS (§5.0): "Register this phone with organizers". This is the affordance enrollment needs:
+    /// the desk's device surface authenticates an install by a row keyed on this phone's anonymous install key,
+    /// and creating that row is a request of its own (the app cannot delete it later — the contract has no
+    /// route for that, so the switch is honest about it in its footer). ON by default, like the announcement
+    /// fetch it enables: a fresh install that never enrolled answers `401 unauthorized` to the very feed the
+    /// demo needs. Turning it OFF forgets the local enrollment and sends no enrollment request.
+    @Published var registerAnnouncementsDevice: Bool {
+        didSet {
+            userDefaults.set(registerAnnouncementsDevice, forKey: DefaultsKey.registerAnnouncementsDevice)
+            if oldValue && !registerAnnouncementsDevice {
+                deviceEnroller?.clearEnrollment()
+            }
+        }
+    }
     /// RADAR-3 (docs/spec/RADAR-3.md §3): "Share my position with friends nearby". Default OFF until accepted.
     /// Turning it OFF sends one encrypted FLAG_STOP to nearby friends that recently got our position.
+    #if DEBUG
+    /// QR-MUTUAL-SCAN-FALLBACK: the human lead's demo fallback, **DEBUG builds only and OFF by default**.
+    ///
+    /// ON = a `v=2` QR scan adds the friend from the keys the code already carries (`id`, `n`, `pk`, `ik`) instead of
+    /// running `FRIEND_REQ` → `FRIEND_ACK` → SAS → `FRIEND_CONFIRM`. Each phone still scans the other's code; only the
+    /// round-trip that would re-deliver those four fields is skipped. Writes through `addOrUpdateFriend`, the same
+    /// writer a completed handshake uses, so the friend is indistinguishable afterwards. No frame, no new opcode.
+    /// Refusals (own code, v1 keyless, malformed) are unchanged. See `QRMutualScanFallback` and the "Pairing (debug)"
+    /// row in Settings › Developer.
+    @Published var qrMutualScanFallbackEnabled: Bool {
+        didSet { userDefaults.set(qrMutualScanFallbackEnabled, forKey: QRMutualScanFallback.defaultsKey) }
+    }
+    #endif
+
     @Published var shareLocationNearby: Bool {
         didSet {
             userDefaults.set(shareLocationNearby, forKey: DefaultsKey.shareLocationNearby)
@@ -470,14 +522,68 @@ final class AppState: ObservableObject {
     @Published private(set) var ownVelocity: OwnVelocity?
     /// Runs CMDeviceMotion / CMPedometer only while Find is open and the app is in the foreground.
     private let ownVelocitySource = OwnVelocitySource()
+    /// FIELD-AUDIT (feat/field-permission-audit): the ONE capability audit, shared by the compact banner on Radar
+    /// and Find and by the "Field readiness" panel. `lazy` so it can read this object's own published answers
+    /// without an init-order dance, and `ObservableObject` so a refresh repaints both surfaces. RAM only.
+    lazy var fieldReadiness: FieldReadinessMonitor = FieldReadinessMonitor(
+        bluetooth: { [unowned self] in self.bluetoothAvailability },
+        notifications: { [unowned self] in
+            (known: self.notificationStatusKnown, status: self.announcementNotificationStatus)
+        }
+    )
     /// `velocity_sample` LOG-v1 rate limit (≤ 1/s).
     private var lastVelocityLogMs: Int64?
     private var findUsedUWB = false
     private var findUWBTask: Task<Void, Never>?
+    /// FIND-X-BUTTON-HANG (task aeb2124f): bumped every time Find's UI state is published closed, so the deferred
+    /// teardown can tell the session it belongs to from a session that started after the tap. Without it, closing
+    /// Find and immediately opening another friend would let the stale block stop the NI session and the CoreMotion
+    /// source the new Find had just started. RAM only.
+    private var findStopGeneration = 0
     private(set) var radar6FindSessions = 0
     private(set) var radar6FindUWBUsed = 0
     private(set) var radar6PointTicks = 0
     private(set) var radar6ListTicks = 0
+
+    // MARK: UWB-GUIDED-TURN state (RAM only, one per Find session)
+    //
+    // Stored here rather than next to the methods: a Swift extension cannot declare storage, and the Find guidance
+    // methods live in the `extension AppState` that owns the radar tick.
+
+    /// The walk/turn state the Find copy is driven by (defects 2 + 3), fed from the own-heading stream
+    /// (`headingMonitor.onRawHeading` — the same samples the velocity estimator gets) plus this walk's PDR travel
+    /// (`OwnVelocitySource.travelM`), and stepped once a second from the radar tick so a turn that ended between two
+    /// headings leaves `.turning` on time. The turn is OBSERVED here instead of being requested in words from a user
+    /// who cannot judge 90 degrees.
+    private(set) var findTurn = TurnGuidance()
+    /// `prompt_state_changed` / `turn_accumulated_deg` rate limit (≤ 1/s) and the last state written.
+    private var lastTurnLogMs: Int64?
+    private var lastPromptState: TurnGuidance.Phase?
+
+    // MARK: FIND-DIRECTION-TELEMETRY (task b38e79f6)
+
+    /// The magnetic and true headings as `CLHeading` reported them, -1 when it could not. Distinct from
+    /// `headingDegrees`, which is already resolved to one of the two (true when available) and smoothed: the
+    /// difference between these two IS the declination a PDR-built bearing inherits, and it cannot be recovered from
+    /// the resolved value after the fact.
+    private var lastMagneticHeadingDeg: Double = -1
+    private var lastTrueHeadingDeg: Double = -1
+    /// Ordinal of the Find session the arrows belong to: 1 for the first Find of the launch, +1 on every `startFind`.
+    /// It is what groups "one walk" in `tools/ios/triage_events.mjs` without naming a peer — the record has no user id
+    /// and no token, only this counter and `peer_open`.
+    private(set) var findWalkOrdinal = 0
+    /// `OwnVelocitySource.travelM` at the moment the guidance prompt last changed, metres. `find_bearing` logs the
+    /// difference, because "how far did you walk AFTER the phone told you to turn" is the number that says whether the
+    /// prompt worked, and the absolute total does not.
+    private var travelAtPromptChangeM: Double = 0
+    /// How many `velocity_sample` records have been written: the number a field run is read for, because zero of them
+    /// is exactly what "Find never started, so `startFind` never started the motion source" looks like.
+    private(set) var velocitySamplesLogged = 0
+    /// `arrow_obtained` / `arrow_invalidated` rate limit (≤ 1/s).
+    private var lastArrowLogMs: Int64?
+    /// `find_bearing` rate limit (≤ 5/s). FIND-DIRECTION-TELEMETRY: far looser than `arrow_obtained`'s 1/s because the
+    /// record exists to be counted per arrow, and the existing 1/s gate silently drops arrows a walk actually produced.
+    private var lastFindBearingLogMs: Int64?
 
     // MARK: LOC-RSSI-EST / LOC-FUSE state (finder-side only, RAM only, never logged or persisted)
 
@@ -590,6 +696,16 @@ final class AppState: ObservableObject {
     private var announcementsSince: UInt64?
     private var lastAnnouncementFetchAt: UInt64?
     private var announcementsSyncInFlight = false
+    // ANNOUNCE-TRUST-FETCH: `GET /org/v1/keys` — the desk's **public** key, fetched over HTTPS instead of pasted
+    // or bundled (Models/OrganizerKeyFetch.swift holds the trust rules R1–R7).
+    /// The public-keys transport when the build has an organizer host; nil otherwise. Having it is not permission:
+    /// it is only used from inside the announcement round, behind the same consent gate.
+    private let organizerKeysSync: OrganizerKeysService?
+    /// The cached fetched-key snapshot, its TTL, and the single admission path into `keyStore`.
+    let organizerKeyTrust: OrganizerKeyTrustStore
+    // DEVICE-ENROLL-IOS: `POST /device/v1/enroll` (§5.0). The enroller owns the install-key enrollment fact and
+    // the 401 contract; nil on a build with no organizer host (`deviceEnrollAllowed` is the runtime gate).
+    private let deviceEnroller: DeviceEnroller?
     /// A location fix older than this no longer places the phone at a stage.
     private static let maxLocationAgeSec: TimeInterval = 120
 
@@ -637,6 +753,7 @@ final class AppState: ObservableObject {
         static let promptedIssueReportIds = "linkup.promptedIssueReportIds.v1"
         static let shareCrowdData = "linkup.shareCrowdData.v1"
         static let fetchAnnouncementsOnline = "linkup.fetchAnnouncementsOnline.v1"
+        static let registerAnnouncementsDevice = "linkup.registerAnnouncementsDevice.v1"
         static let showsHeatmapLayer = "linkup.showsHeatmapLayer.v1"
         static let shareLocationNearby = "linkup.radar3.shareNearby.v1"
         static let netLocationOptIn = "linkup.netLocationOptIn.v1"
@@ -656,6 +773,9 @@ final class AppState: ObservableObject {
         venueCatalog: VenueCatalogDocument = VenueCatalogDocument.loadBundled(),
         heatmapSyncService: HeatmapSyncService? = nil,
         announcementsSyncService: AnnouncementsSyncService? = nil,
+        organizerKeysService: OrganizerKeysService? = nil,
+        organizerKeyTrust: OrganizerKeyTrustStore? = nil,
+        deviceEnroller: DeviceEnroller? = nil,
         heatZones: HeatZonesDocument? = nil,
         uwbCoordinator: RadarUWBCoordinator? = nil
     ) {
@@ -709,8 +829,13 @@ final class AppState: ObservableObject {
         self.shareCrowdData = userDefaults.bool(forKey: DefaultsKey.shareCrowdData)
         // ANNOUNCE-IOS: ON unless the user turned the organizer announcements fetch off (§5.3 consent gate).
         self.fetchAnnouncementsOnline = userDefaults.object(forKey: DefaultsKey.fetchAnnouncementsOnline) as? Bool ?? true
+        // DEVICE-ENROLL-IOS: ON unless the user turned enrollment off; a build with no host stays inert either way.
+        self.registerAnnouncementsDevice = userDefaults.object(forKey: DefaultsKey.registerAnnouncementsDevice) as? Bool ?? true
         let storedShareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
         self.shareLocationNearby = storedShareLocationNearby
+        #if DEBUG
+        self.qrMutualScanFallbackEnabled = QRMutualScanFallback.isEnabled(in: userDefaults)
+        #endif
         let storedNetLocationOptIn = userDefaults.bool(forKey: DefaultsKey.netLocationOptIn)
         self.netLocationOptIn = storedNetLocationOptIn
         // UPLINK-IOS: the host comes from the build (`LinkUpNetLocBaseURL` ← `LINKUP_CLOUD_BASE_URL`), the
@@ -731,11 +856,34 @@ final class AppState: ObservableObject {
         // ANNOUNCE-IOS (§5.3): the device announcements transport, same host and same "having it is not
         // permission" rule as the crowd transport (`announcementsSyncAllowed`). The bearer IS this install's
         // anonymous Ed25519 public key (§3/§5.0), read per request through the key store — never a new secret.
+        // DEVICE-ENROLL-IOS: ONE install key for both halves of the device surface. Enrollment signs with it
+        // (§5.0) and the announcement feed presents its pubkey as the bearer (§3), so the two must be the same
+        // key or the feed would present a key the desk never enrolled. Named once here instead of repeating the
+        // key-store call at both sites, where the second one could drift.
+        let installKey: () -> Curve25519.Signing.PrivateKey = { reportKeyStore.loadOrCreate() }
         self.announcementsSync = announcementsSyncService
             ?? cloudBaseURL.map { baseURL in
                 AnnouncementsSyncClient(baseURL: baseURL, bearer: {
-                    reportKeyStore.loadOrCreate().publicKey.rawRepresentation.hexString
+                    DeviceEnrollment.installPubkeyHex(installKey().publicKey.rawRepresentation)
                 }) as AnnouncementsSyncService
+            }
+        // ANNOUNCE-TRUST-FETCH: the desk's public key, from the same host and over HTTPS only (R3). No bearer —
+        // `/org/v1/keys` is public by design, which is what lets a **fresh install that never enrolled** verify the
+        // desk's next announcement with no paste step. Under XCTest this stays nil and tests inject a mock.
+        self.organizerKeysSync = organizerKeysService
+            ?? cloudBaseURL.map { OrganizerKeysClient(baseURL: $0) as OrganizerKeysService }
+        // DEVICE-ENROLL-IOS (§5.0): enrollment signs with the SAME install key the announcements client presents
+        // as its bearer — the LOW-6 §5 anonymous report key, already persisted in the Keychain by
+        // `AnonymousReportKeyStoring`. Signing with anything else would enroll a key that can never post a report
+        // (`frame.src_id == SHA-256(install_pubkey)[0..8]`), which is why no second key store is created here.
+        self.deviceEnroller = deviceEnroller
+            ?? cloudBaseURL.map { baseURL in
+                DeviceEnroller(
+                    baseURL: baseURL,
+                    installPublicKey: { installKey().publicKey.rawRepresentation },
+                    sign: { try installKey().signature(for: $0) },
+                    store: UserDefaultsDeviceEnrollmentStore(defaults: userDefaults)
+                )
             }
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
@@ -758,6 +906,17 @@ final class AppState: ObservableObject {
         self.stageStore = SharedStageStore()
         let loadedKeyStore = OrganizerKeyStore.loadBundled()
         Self.restoreScannedOrganizerKeys(into: loadedKeyStore, from: userDefaults)
+        // ANNOUNCE-TRUST-FETCH R7 — precedence for a key_id slot is fetched > imported > bundled, and this is the
+        // order that implements it: the bundle was loaded first (`loadBundled`, incl. the DEBUG demo key at
+        // key_id 1), the user's confirmed imports second, the fetched desk key **last**, so it wins the slot it
+        // claims (`OrganizerKeyStore.addKey` replaces by key_id). The collision this settles: the live desk
+        // publishes key_id 1 and a DEBUG build already bundles the RFC 8032 demo key at key_id 1 — see
+        // `OrganizerKeyTrustOrder.priority(_:)` for why the fetched key must win.
+        let trust = organizerKeyTrust ?? OrganizerKeyTrustStore.load(defaults: userDefaults)
+        // R2: cached keys go back into the store for verification regardless of age, so a phone that was offline
+        // for a week still verifies the frames it already knew how to verify.
+        trust.restore(into: loadedKeyStore)
+        self.organizerKeyTrust = trust
         self.keyStore = loadedKeyStore
 
         let resolvedDedupURL: URL?
@@ -870,16 +1029,67 @@ final class AppState: ObservableObject {
             )
         }
 
-        self.uwbCoordinator = uwbCoordinator ?? RadarUWBCoordinator(
+        // UWB-FIND-TOKEN (task 9f2d80e4, lead 2026-12-13): this used to be `exchange: nil` unconditionally, which is
+        // why `startFind()` could never start an NI session and `relay_stats.find_uwb_used` stayed 0. A DEBUG build
+        // with `linkup.uwbRangeTokenExchange.v1` set gets the in-band RANGE exchange over the existing BLE link;
+        // every other build — including every Release build — takes the same `exchange: nil` path as before.
+        var resolvedCoordinator = uwbCoordinator
+        #if DEBUG
+        if resolvedCoordinator == nil, RadarUWBPolicy.isRangeExchangeEnabled(in: userDefaults) {
+            let exchange = UWBRangeTokenExchange(
+                isPaired: { [weak self] id in self?.isPaired(id) ?? false },
+                send: { [weak self] carrier, dst in
+                    self?.bleManager.sendDebugRangeCarrier(carrier, to: dst) ?? false
+                }
+            )
+            exchange.onEvent = { [weak self] line in self?.uwbTokenExchangeLog = line }
+            self.uwbRangeExchange = exchange
+            resolvedCoordinator = RadarUWBCoordinator(
+                userDefaults: userDefaults,
+                exchange: exchange,
+                isPairedFriend: { [weak self] id in self?.isPaired(id) ?? false }
+            )
+        }
+        #endif
+        self.uwbCoordinator = resolvedCoordinator ?? RadarUWBCoordinator(
             userDefaults: userDefaults,
             exchange: nil,
             isPairedFriend: { [weak self] id in self?.isPaired(id) ?? false }
         )
+        #if DEBUG
+        if let exchange = uwbRangeExchange {
+            // A peer's RANGE request can arrive before this phone's own session minted a token; announcing it is
+            // what lets the exchange answer with a token that belongs to the session that is really running.
+            // `uwbCoordinator` is an IUO property, so it must be unwrapped explicitly here: inside this
+            // initialiser the implicit unwrap does not apply (found by alex-claude's first real Xcode build).
+            // `self.` is required: inside this initialiser the bare name is the `uwbCoordinator:` PARAMETER (nil in
+            // production), so `uwbCoordinator?.` silently registered nothing.
+            self.uwbCoordinator.setLocalTokenHandler { friendID, token in
+                exchange.announce(localToken: token, for: friendID)
+            }
+        }
+        // UWB-FIND-GATE-DIAG: one `find_gate` record per Find start attempt. Without it the gate's verdict exists
+        // only on the screen, and field run #2 could not say which of five conditions refused (find_sessions > 0,
+        // find_uwb_used = 0, zero RANGE frames). Strings only: the line carries no token and no peer id.
+        self.uwbCoordinator.setGateDiagnosticSink { [weak self] diagnostic in
+            self?.eventLogger.logFindGate(
+                refusal: diagnostic.refusal?.rawValue ?? "none",
+                line: diagnostic.line
+            )
+        }
+        #endif
 
         configureCallbacks()
         refreshAnnouncementNotificationStatus()
         startTransportIfFirstRunDone()
         eventLogger.logUWBCaps(detail: NearbyInteractionPeerRanging.capabilitySnapshot().mapValues { .bool($0) })
+        // FIND-DISTANCE-TRUTH (task 727cf0a4): the Find NI path configures camera assistance through the SAME helper
+        // the DEBUG spike uses (`UWBSessionGate.cameraAssistanceEnabled`), and it logs the chosen value instead of
+        // taking the platform default in silence. The spike sheet's meter is the distance truth, so the only
+        // accuracy-affecting setting must not be able to differ invisibly.
+        self.uwbCoordinator.onCameraAssistanceDecision = { [weak self] cameraAssistance in
+            self?.eventLogger.logUWBConfig(cameraAssistance: cameraAssistance, path: "find")
+        }
     }
 
     /// LOW-9: once onboarding is finished, BLE starts at launch without waiting for the UI, so a background
@@ -1480,6 +1690,11 @@ final class AppState: ObservableObject {
         switch locationSharing.handleIncomingLocFrame(frame, senderX25519PublicKey: xpk, now: ts) {
         case let .accepted(_, plaintext, _):
             radar3LocRx += 1
+            // RANGE-CARRIER-RX-PEER: this LOC opened with the paired friend's static key, so its src_id is
+            // authenticated - the only evidence allowed to name the central that wrote it.
+            if let centralId = currentRxWriterCentralId {
+                bleManager.bindVerifiedWriter(centralId: centralId, userId: frame.srcId, hopCount: frame.hopCount)
+            }
             if plaintext.isRequest {
                 radar3Tick() // answer at the fast rate right away
             } else {
@@ -1621,9 +1836,18 @@ final class AppState: ObservableObject {
                 self?.applyHeadingUpdate(rawDegrees: rawHeading, accuracyDegrees: accuracy)
             }
         }
-        headingMonitor.onRawHeading = { [weak self] heading, isTrueNorth, accuracy, at in
+        headingMonitor.onRawHeading = { [weak self] heading, isTrueNorth, accuracy, at, magnetic, trueHeading in
             Task { @MainActor in
-                self?.ownVelocitySource.ingest(headingDeg: heading, isTrueNorth: isTrueNorth, accuracyDeg: accuracy, at: at)
+                guard let self else { return }
+                // FIND-DIRECTION-TELEMETRY: keep BOTH references so `find_bearing` can print the declination it is
+                // actually flying on, instead of the tester deducing it from two different readings.
+                self.lastMagneticHeadingDeg = magnetic
+                self.lastTrueHeadingDeg = trueHeading
+                self.ownVelocitySource.ingest(headingDeg: heading, isTrueNorth: isTrueNorth, accuracyDeg: accuracy, at: at)
+                // UWB-GUIDED-TURN (defect 2): the SAME sample also drives the observed turn, so the guidance and the
+                // estimator can never disagree about the rotation.
+                self.noteFindTurnSample(headingDeg: heading,
+                                        atMs: Int64((at.timeIntervalSince1970 * 1000).rounded()))
             }
         }
         ownVelocitySource.onEstimate = { [weak self] velocity in
@@ -1645,6 +1869,40 @@ final class AppState: ObservableObject {
         uwbCoordinator.onChange = { [weak self] in
             self?.syncUWBToRadarSources()
         }
+        // FIND-VELOCITY: the range-rate solver uses this phone's fused own velocity (GPS / PDR / stationary).
+        uwbCoordinator.ownVelocityProvider = { [weak self] in
+            guard let v = self?.ownVelocity else { return nil }
+            return v.isStationary ? (east: 0, north: 0) : (east: v.eastMps, north: v.northMps)
+        }
+        // UWB-MEASURED-PITCH (31bc4253): the Find azimuth projects the NI direction with a MEASURED pitch when one
+        // exists, instead of the 45° constant that cost 14.2° of bearing at 2 m and could flip the arrow below 1.5 m.
+        // Same `OwnVelocitySource` samples that already drive step detection — no second motion manager, no extra
+        // permission. nil (permission denied / no sample) degrades to the constant and says so in the Find path line.
+        uwbCoordinator.deviceGravityProvider = { [weak self] in self?.ownVelocitySource.latestGravity }
+        // And push it on its OWN cadence (0.5 s), because a compass heading only fires when the yaw changes: a user who
+        // tilts the phone without turning it would otherwise keep a stale pitch, which is the bug this removes.
+        ownVelocitySource.onGravity = { [weak self] gravity in
+            self?.uwbCoordinator.updateAttitude(.fromGravity(x: gravity?.x, y: gravity?.y, z: gravity?.z))
+        }
+        // UWB-GUIDED-TURN: the latch's travel budget is measured on the same PDR total the guidance uses.
+        uwbCoordinator.ownTravelProvider = { [weak self] in self?.ownVelocitySource.travelM ?? 0 }
+        #if DEBUG
+        uwbCoordinator.onArrowObtained = { [weak self] held in
+            guard let self else { return }
+            self.logFindArrow(obtained: held, invalidated: nil)
+        }
+        uwbCoordinator.onArrowInvalidated = { [weak self] reason in
+            guard let self else { return }
+            self.logFindArrow(obtained: nil, invalidated: reason)
+        }
+        // FIND-DIRECTION-TELEMETRY (task b38e79f6): ONE `find_bearing` record per OBTAINED arrow, completed here with
+        // the facts only this class holds — both heading references and the declination between them, the guidance
+        // turn, the travel since the prompt, and which Find session (walk) the arrow belongs to.
+        uwbCoordinator.onArrowBearing = { [weak self] inputs in
+            guard let self else { return }
+            self.logFindBearingEvent(inputs)
+        }
+        #endif
 
         NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
             .receive(on: DispatchQueue.main)
@@ -1748,11 +2006,28 @@ final class AppState: ObservableObject {
             }
         }
 
-        bleManager.onFrameReceived = { [weak self] rawFrame, _ in
+        bleManager.onFrameReceived = { [weak self] rawFrame, centralId in
             Task { @MainActor in
-                self?.handleIncomingRawFrame(rawFrame, fromPeerId: nil)
+                guard let self else { return }
+                // RANGE-CARRIER-RX-PEER: remember which central wrote this frame while it is processed, so an
+                // authenticated LOC can bind that central to the friend (never from the raw write itself).
+                self.currentRxWriterCentralId = centralId
+                defer { self.currentRxWriterCentralId = nil }
+                self.handleIncomingRawFrame(rawFrame, fromPeerId: nil)
             }
         }
+
+        #if DEBUG
+        // UWB-FIND-TOKEN: a `RANGE` (0x08) carrier never enters `handleIncomingRawFrame` — it is not a LinkUpFrame
+        // and must not touch the relay/dedup path. It goes straight to the token exchange, which owns every
+        // refusal decision.
+        bleManager.onDebugRangeCarrier = { [weak self] carrier, peerId in
+            Task { @MainActor in
+                guard let self, let exchange = self.uwbRangeExchange else { return }
+                self.noteUWBRangeCarrier(exchange.accept(carrier, from: peerId))
+            }
+        }
+        #endif
     }
 
     /// PAIR-ACK: the transport wrote the `FRIEND_ACK` to the initiator (`SPEC.md §6.2` `sent_to` arrived), so the
@@ -2146,7 +2421,15 @@ final class AppState: ObservableObject {
 
     // MARK: - Frame Handling
 
+    /// ANNOUNCE-PEER-RELAY: signed organizer frames this phone cannot judge yet because it has not fetched the
+    /// matching organizer key. Held, never displayed; re-verified through `handleIncomingRawFrame` the moment the
+    /// key arrives (`confirmPendingOrganizerKeyImport`). Reference behaviour: `core/announce/ingest.mjs` (`pending`).
+    let organizerKeyWaitlist = OrganizerFrameKeyWaitlist()
+
     @discardableResult
+    /// INVARIANT (RANGE-CARRIER-RX-PEER, review r2): this function must stay fully synchronous - no `await`, no
+    /// `Task {}`, no queue hop. `currentRxWriterCentralId` is ambient state set around this call by the BLE write
+    /// path; a suspension point here would let a LOC from central B bind central A.
     func handleIncomingRawFrame(
         _ rawFrame: Data,
         fromPeerId: Data? = nil,
@@ -2169,6 +2452,15 @@ final class AppState: ObservableObject {
         #endif
         let outcome = relayEngine.receive(rawFrame: rawFrame, now: resolvedNow, peerId: fromPeerId)
 
+        // ANNOUNCE-PEER-RELAY: "this phone does not have that organizer key yet" is a WAIT, not a verdict. The
+        // frame is held (invisible: no alert, no notification, nothing counted as delivered) and re-verified when
+        // the key arrives. Every other drop — bad signature, wrong src_id, expired, bad destination — is final and
+        // is never held, so no peer can park a frame here hoping it is shown later.
+        if OrganizerFrameKeyWaitlist.shouldHold(outcome: outcome) {
+            organizerKeyWaitlist.hold(rawFrame)
+            return outcome
+        }
+
         if let delivered = outcome.deliveredFrame {
             processDeliveredFrame(delivered, now: UInt64(resolvedNow))
         } else if outcome == .drop(.duplicate) {
@@ -2179,6 +2471,20 @@ final class AppState: ObservableObject {
             bleManager.notifyNewEligibleFrame()
         }
         return outcome
+    }
+
+    /// ANNOUNCE-PEER-RELAY: re-runs every held frame through `handleIncomingRawFrame` once an organizer key has
+    /// been added. Deliberately NOT a second verifier: the bytes go back to the one receive path, so the codec, the
+    /// key table and the dedup set are the same ones a radio copy meets.
+    ///
+    /// - Returns: how many frames left the waitlist (delivered, or finally refused).
+    @discardableResult
+    func reverifyHeldOrganizerFrames() -> Int {
+        organizerKeyWaitlist.drain { [weak self] rawFrame in
+            guard let self else { return true }
+            let outcome = self.handleIncomingRawFrame(rawFrame)
+            return !OrganizerFrameKeyWaitlist.shouldHold(outcome: outcome)
+        }
     }
 
     private func processDeliveredFrame(_ frame: LinkUpFrame, now: UInt64? = nil) {
@@ -2295,6 +2601,12 @@ final class AppState: ObservableObject {
             let outboundBeforeReq = pairingEngine.outboundSession
             switch pairingEngine.handleIncomingFriendReq(frame, existingFriendKeys: existingKeys, now: ts) {
             case let .promptAndSendAck(prompt, ackFrame):
+                // FASTPAIR-ACK trace: stage 1 (built) and 2 (queued) on the responder.
+                ackStageLog(
+                    "ack_built msg=\(ackFrame.msgId.hexString) dst=\(ackFrame.dstId.hexString) " +
+                    "req=\(prompt.reqMsgId.hexString) maxHops=\(ackFrame.maxHops) ttl=\(ackFrame.ttlSec)",
+                    frame: ackFrame
+                )
                 // QR-PAIR-FIX crossed scans: the engine answered the peer's request and retired ours, so our
                 // own FRIEND_REQ must not leave later and open a second prompt on the peer.
                 if let retired = outboundBeforeReq,
@@ -2325,6 +2637,12 @@ final class AppState: ObservableObject {
                     context: delivery,
                     windowSec: Int(ackWindow)
                 )
+                ackStageLog(
+                    "ack_queued msg=\(ackFrame.msgId.hexString) peer=\(frame.srcId.hexString) " +
+                    "identifiedLink=\(delivery.hasIdentifiedLink) transport=\(delivery.isTransportRunning) " +
+                    "background=\(delivery.isBackgroundScanMode) freeSlots=\(delivery.freeSlots)",
+                    frame: ackFrame
+                )
                 activeResponderPrompt = prompt
                 pairingStatusBanner = nil
                 updatePairingTimerState()
@@ -2339,11 +2657,23 @@ final class AppState: ObservableObject {
 
         case .friendAck:
             let ts = now.map(UInt32.init) ?? UInt32(Date().timeIntervalSince1970)
+            // FASTPAIR-ACK trace: stage 4 (received on the initiator), with the session state that decides it.
+            let pendingSession = pairingEngine.outboundSession
+            ackStageLog(
+                "ack_received msg=\(frame.msgId.hexString) src=\(frame.srcId.hexString) " +
+                "req=\(frame.friendAckPayload?.reqMsgId.hexString ?? "none") " +
+                "session=\(pendingSession == nil ? "none" : pendingSession!.reqMsgId.hexString) " +
+                "sessionPeer=\(pendingSession?.peerUserId.hexString ?? "none")",
+                frame: frame
+            )
             switch pairingEngine.handleIncomingFriendAck(frame, now: ts) {
             case .showSAS(let session):
+                ackStageLog("ack_matched msg=\(frame.msgId.hexString) sas_shown=true", frame: frame)
                 activeInitiatorPairing = session
                 updatePairingTimerState()
             case .drop(let reason):
+                // Stage 5: the reason this ACK did not become six digits.
+                ackStageLog("ack_dropped reason=\(reason.rawValue) msg=\(frame.msgId.hexString)", frame: frame)
                 eventLogger.logDrop(reason: reason.rawValue, frame: frame, peerId: frame.srcId)
             }
 
@@ -2534,25 +2864,74 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// One fetch round: `GET /device/v1/announcements?since=<server clock>&zone=<my zone>`, then verify every row
-    /// and feed the survivors to the BLE receive path. Any failure (offline, 401 before enrollment, 5xx, an
-    /// unusable body) is a skipped minute — no retry storm, nothing displayed.
+    /// One fetch round: enroll if this install has never enrolled here, then
+    /// `GET /device/v1/announcements?since=<server clock>&zone=<my zone>`, then verify every row and feed the
+    /// survivors to the BLE receive path. Any failure (offline, a refused enrollment, 5xx, an unusable body) is a
+    /// skipped minute — no retry storm, nothing displayed.
     func runAnnouncementsSync(now: Date) async {
         guard announcementsSyncAllowed, let service = announcementsSync else { return }
         let t = UInt64(now.timeIntervalSince1970)
         lastAnnouncementFetchAt = t
+        // DEVICE-ENROLL-IOS (§5.0): a fresh install has no `devices` row on the desk, so the feed would answer
+        // `401 unauthorized` and the announcement would never arrive. Enroll FIRST, and only once per install key:
+        // a stored fact for this key means no request at all, which is what makes this idempotent across launches.
+        if deviceEnrollAllowed {
+            await deviceEnroller?.ensureEnrolled()
+        }
+        // ANNOUNCE-TRUST-FETCH: the desk's key has to be in the store *before* the rows are verified, or every row
+        // is `unknown_key` (which is exactly what happened before this task). Same tick, same consent gate; at most
+        // one key round per TTL (R1). A failure here is not fatal: the round continues and the frames that the keys
+        // **already** in the store can verify are still verified (R2/R4).
+        await refreshOrganizerKeysIfDue(nowSec: t)
         let zones = AnnouncementsQuery.zoneIds(
             lat: lastLocation?.coordinate.latitude,
             lon: lastLocation?.coordinate.longitude,
             zones: heatZones?.zones ?? []
         )
-        guard let response = try? await service.fetchAnnouncements(since: announcementsSince, zones: zones) else {
+        let response: AnnouncementsResponse?
+        do {
+            response = try await fetchAnnouncements(service: service, zones: zones)
+        } catch {
+            // 401 is the enrolled-elsewhere / row-went-away case, already retried once inside
+            // `fetchAnnouncements`. Everything else is a skipped minute, exactly as before this task.
             return
         }
+        guard let response else { return }
         // §5.3: the cursor is the server's clock, and it only moves forward.
         announcementsSince = AnnouncementsCursor.next(current: announcementsSince, serverTime: response.serverTime)
         applyAnnouncementRows(response.announcements, nowSec: t)
     }
+
+    /// One authorized `GET /device/v1/announcements`, with the §5.0 401 contract when enrollment is part of this
+    /// build: a 401 means "this install is not enrolled here", so enroll once and retry the same request once
+    /// (`DeviceEnroller.withSingleReenroll`). Without an enroller the request is simply attempted, and the 401 is
+    /// the skipped minute `AnnouncementsSyncClient` already answers.
+    private func fetchAnnouncements(
+        service: AnnouncementsSyncService,
+        zones: [Int]
+    ) async throws -> AnnouncementsResponse? {
+        let attempt: () async throws -> AnnouncementsResponse? = { [weak self] in
+            guard let self else { throw AnnouncementsSyncError.offline }
+            return try await service.fetchAnnouncements(since: self.announcementsSince, zones: zones)
+        }
+        guard deviceEnrollAllowed, let deviceEnroller else { return try await attempt() }
+        return try await deviceEnroller.withSingleReenroll(
+            isUnauthorized: { ($0 as? AnnouncementsSyncError) == .unauthorized },
+            attempt
+        )
+    }
+
+    /// DEVICE-ENROLL-IOS consent gate: the "Register this phone with organizers" switch **and** a build with an
+    /// organizer host. Either missing → no enrollment request at all.
+    private var deviceEnrollAllowed: Bool {
+        DeviceEnrollSettings.isEnabled(
+            registerWithOrganizers: registerAnnouncementsDevice,
+            isConfigured: deviceEnroller != nil
+        )
+    }
+
+    /// DEVICE-ENROLL-IOS test seam: the bearer this install presents to `/device/v1` once enrolled (nil before).
+    var deviceEnrollBearerForTesting: String? { deviceEnroller?.bearerHex }
 
     /// Verifies every fetched row with the same codec + organizer key table as BLE (§5.3) and then hands it to the
     /// ONE receive path, so an unsigned, mis-signed, mislabelled or expired frame can never reach
@@ -2563,15 +2942,58 @@ final class AppState: ObservableObject {
     func applyAnnouncementRows(_ rows: [AnnouncementDTO], nowSec: UInt64) -> Int {
         var delivered = 0
         for row in rows {
-            guard let verified = row.verifiedAnnouncement(keyStore: keyStore, nowSec: nowSec) else { continue }
-            let outcome = handleIncomingRawFrame(verified.rawFrame, now: UInt32(clamping: nowSec))
-            if outcome.deliveredFrame != nil { delivered += 1 }
+            switch row.announcementGate(keyStore: keyStore, nowSec: nowSec) {
+            case let .verified(verified):
+                let outcome = handleIncomingRawFrame(verified.rawFrame, now: UInt32(clamping: nowSec))
+                if outcome.deliveredFrame != nil { delivered += 1 }
+            case let .awaitingKey(rawFrame, _):
+                // ANNOUNCE-PEER-RELAY: the desk's row is fine, this phone just lacks the key. Hold the frame; it is
+                // NOT delivered, NOT counted, NOT shown. `confirmPendingOrganizerKeyImport` re-verifies it.
+                organizerKeyWaitlist.hold(rawFrame)
+            case .refused:
+                continue
+            }
         }
         return delivered
     }
 
     /// ANNOUNCE-IOS test seam: the current `?since=` cursor (nil until the first usable answer).
     var announcementsSinceForTesting: UInt64? { announcementsSince }
+
+    // MARK: - ANNOUNCE-TRUST-FETCH: `GET /org/v1/keys` (trust rules R1–R7)
+
+    /// One public-keys round, on the announcement cadence, when the cached set is stale or absent (R1).
+    ///
+    /// Everything that can go wrong collapses into "no change": offline, a 500, an HTML captive portal, a body
+    /// that is not the announced shape, an empty `keys` array. None of it widens trust (R4) and none of it removes
+    /// a key (R2/R6) — the store simply keeps what it had. There is deliberately no fallback that accepts
+    /// unverified frames: `AnnouncementDTO.verifiedAnnouncement` still returns nil for a `key_id` the store does not
+    /// hold, so an unverifiable announcement is never displayed.
+    ///
+    /// The keys land in the same `keyStore` the BLE receive path, the relay engine and the heatmap codec already
+    /// consult, so there is exactly one trust table and no second display path.
+    /// - Returns: how many key_id slots were admitted (0 when the round was skipped, refused or empty).
+    @discardableResult
+    func refreshOrganizerKeysIfDue(nowSec: UInt64) async -> Int {
+        guard let service = organizerKeysSync, organizerKeyTrust.isRefreshDue(now: nowSec) else { return 0 }
+        guard let response = try? await service.fetchKeys() else { return 0 }
+        let admitted = organizerKeyTrust.admit(response, now: nowSec, into: keyStore)
+        // ANNOUNCE-TRUST-FETCH × ANNOUNCE-PEER-RELAY: a key entering the table ends the `.awaitingKey` wait for the
+        // frames that were held, which is the same event `confirmPendingOrganizerKeyImport` reacts to for a pasted
+        // key. Without this the very first announcement a fresh install sees would be fetched as `.awaitingKey`
+        // (no key yet), held, and then stay held for ever, because nothing else ever adds a key to this phone.
+        // A wait still only ever ends in verification: `reverifyHeldOrganizerFrames` re-runs the ordinary receive
+        // path (`handleIncomingRawFrame`), never a display of unverified bytes.
+        if admitted > 0 {
+            reverifyHeldOrganizerFrames()
+        }
+        return admitted
+    }
+
+    /// ANNOUNCE-TRUST-FETCH test seam: `true` while the cached snapshot is inside its TTL (R1).
+    func organizerKeyCacheIsFreshForTesting(nowSec: UInt64) -> Bool {
+        !organizerKeyTrust.isRefreshDue(now: nowSec)
+    }
 
     /// GET cadence shared by `/heatmap` and `/grid`: once per re-emit period, symmetric so a clock set back does
     /// not block fetching until it catches up.
@@ -2978,6 +3400,22 @@ final class AppState: ObservableObject {
         return removed
     }
 
+    /// STUCK-UNKNOWN-SENDER (b7636b55): dismiss the conversation of a sender who is not a paired friend (an
+    /// F-02 inbound row). Deletes that sender's stored messages from this phone and persists immediately, so the
+    /// row is still gone after a relaunch. Same primitive as `deleteConversation(with:)`, which was never
+    /// friend-only — what was missing was any affordance that reached it for an unpaired id.
+    ///
+    /// POLICY: deletion, never a silent block. A plain MSG carries no verified signature (`RelayEngine` verifies
+    /// BCAST / FRIEND_REQ / ACK / CONFIRM only), so `src_id` is an unauthenticated claim; remembering the id as
+    /// blocked would let anyone nearby censor a third party's later messages with one junk frame. A later
+    /// message from the same id therefore re-appears as an unknown-sender row, dismissible again, and each
+    /// re-appearance needs a fresh `msg_id` (§6.1 dedup refuses replays) plus radio presence — no amplification.
+    /// Friendships, the relay queue and the persisted dedup seen set are untouched.
+    @discardableResult
+    func dismissUnknownSender(_ senderId: Data) -> Int {
+        deleteConversation(with: senderId)
+    }
+
     /// Deletes every local message history. Paired friends and the §6.1 dedup set are kept.
     @discardableResult
     func deleteAllConversations() -> Int {
@@ -3002,6 +3440,7 @@ final class AppState: ObservableObject {
     @discardableResult
     func removeFriend(_ friendId: Data, deleteMessages: Bool) -> Bool {
         guard let index = pairedFriends.firstIndex(where: { $0.id == friendId }) else { return false }
+        bleManager.forgetWriterBinding(userId: friendId)
         // RADAR-3 §3: unpairing sends FLAG_STOP if the friend recently got our position, then forgets them.
         if let xpk = pairedFriends[index].x25519PublicKey, locationSharing.lastCoordsTxAt[friendId] != nil {
             let ts = UInt32(Date().timeIntervalSince1970)
@@ -3020,6 +3459,10 @@ final class AppState: ObservableObject {
         locationSharing.forgetPeer(friendId)
         uwbCoordinator.handleFriendUnpaired(friendId)
         radarDirectionSources.removeValue(forKey: friendId)
+        // PAIR-ONCE-BROKEN (7a355ed6): the pairing engine kept the QR token this friend consumed and any
+        // in-flight SAS prompt, so a second attempt was refused `used_token` / `promptBusy` and the UI
+        // said nothing. Release exactly this peer's pairing state (other peers' tokens stay spent).
+        pairingEngine.onFriendUnpaired(friendId)
         pairedFriends.remove(at: index)
         savePairedFriends()
         peerHopTraces.removeValue(forKey: friendId)
@@ -3224,6 +3667,25 @@ final class AppState: ObservableObject {
         updatePairingTimerState()
     }
 
+    /// FASTPAIR-ACK (632ae482): ONE additive DEBUG line per FRIEND_ACK stage, so a single field run names the
+    /// stage that eats the ACK instead of guessing. Release builds compile it away; no wire change.
+    /// Grep the device log for:  LINKUP-ACK
+    ///   ack_built     responder: the engine produced a signed ACK (and the 6-digit SAS)
+    ///   ack_queued    responder: it is in the outbox; identifiedLink=false means no route existed yet
+    ///   ack_written   responder: the transport actually put it on the link to that peer
+    ///   ack_received  initiator: an ACK reached the app, with our own session id for comparison
+    ///   ack_matched   initiator: it matched and the six digits were shown
+    ///   ack_dropped   either side, with `reason=` (unknown_req / bad_ack_proof / expired / ...)
+    func ackStageLog(_ stage: String, frame: LinkUpFrame?) {
+        #if DEBUG
+        var line = "LINKUP-ACK " + stage
+        if let frame {
+            line += " type=\(frame.type) hop=\(frame.hopCount)/\(frame.maxHops) createdAt=\(frame.createdAt)"
+        }
+        print(line)
+        #endif
+    }
+
     func tickPairing(now: UInt32? = nil) {
         let ts = now ?? UInt32(Date().timeIntervalSince1970)
         let promptBeforeTick = pairingEngine.activeInboundPrompt
@@ -3231,11 +3693,14 @@ final class AppState: ObservableObject {
         for event in timeouts {
             switch event {
             case .outboundAckTimeout:
-                pairingStatusBanner = "The other person needs to update or scan your QR."
+                // STUCK-ACK-COPY (632ae482): this is the INITIATOR's screen; the old text handed it the
+                // responder's instruction ("the other person needs to ... scan your QR").
+                pairingStatusBanner = PairingTimeoutCopy.outboundAckTimeout()
+                ackStageLog("ack_dropped reason=initiator_ack_timeout msg=none", frame: nil)
             case .outboundSASTimeout(let peerDisplayName):
-                pairingStatusBanner = "Pairing with \(peerDisplayName) timed out. Scan their QR again."
+                pairingStatusBanner = PairingTimeoutCopy.outboundSASTimeout(peerDisplayName: peerDisplayName)
             case .inboundPromptTimeout(let peerDisplayName):
-                pairingStatusBanner = "Friend request from \(peerDisplayName) timed out."
+                pairingStatusBanner = PairingTimeoutCopy.inboundPromptTimeout(peerDisplayName: peerDisplayName)
                 eventLogger.logPairingPrompt(
                     state: "timeout",
                     peerId: promptBeforeTick?.peerUserId,
@@ -3339,6 +3804,35 @@ final class AppState: ObservableObject {
                     errorMessage = message
                     return .failure(QRScanError(message: message))
                 }
+                // QR-MUTUAL-SCAN-FALLBACK (DEBUG, default OFF): add the friend from the keys this very code carries
+                // and skip only the handshake round-trip. `QRMutualScanFallback.decide` is a pure function: with the
+                // flag off it returns `.existingPath` and every line below runs exactly as it does today.
+                #if DEBUG
+                if qrMutualScanFallbackEnabled {
+                    switch QRMutualScanFallback.decide(payload: payload, ownUserId: ownUserId, enabled: true) {
+                    case let .addLocally(seed):
+                        // The same writer, with the same four fields, that a completed handshake calls.
+                        let friend = addOrUpdateFriend(
+                            userId: seed.userId,
+                            name: seed.displayName,
+                            ed25519PublicKey: seed.ed25519PublicKey,
+                            x25519PublicKey: seed.x25519PublicKey
+                        )
+                        // Nothing is in flight: no outbound session, no queued FRIEND_REQ, no SAS timer to run.
+                        activeInitiatorPairing = nil
+                        let success = QRScanSuccess.pairedFriend(friend)
+                        statusBanner = success.message
+                        return .success(success)
+                    case let .refuse(refusal):
+                        // Fail closed, with the wording the existing path already uses for the same failure.
+                        let message = QRMutualScanFallback.refusalMessage(refusal)
+                        errorMessage = message
+                        return .failure(QRScanError(message: message))
+                    case .existingPath:
+                        break
+                    }
+                }
+                #endif
                 switch pairingEngine.scanDecision(peerUserId: userId, token: token) {
                 case .alreadyResponding:
                     // QR-PAIR-FIX: the friend's request is already on screen; answering it pairs both ways.
@@ -3577,6 +4071,9 @@ final class AppState: ObservableObject {
         do {
             let orgKey = try pending.makeKey()
             try keyStore.addKey(orgKey)
+            // ANNOUNCE-PEER-RELAY: announcements held for this key are verified NOW, through the ordinary receive
+            // path — a wait can only end in verification, never in trust.
+            reverifyHeldOrganizerFrames()
             persistScannedOrganizerKey(orgKey)
             let message = "Added organizer: \(orgKey.label)."
             statusBanner = message
@@ -3936,7 +4433,8 @@ extension AppState {
     private func radar6PlotCore(for friendId: Data, now: Date, rssiContradicted: Bool?)
         -> (plot: Radar6.Plot, ageSec: Int?, viaInternet: Bool, uwb: Bool, sources: [String], conflict: Bool)? {
         if case let .uwb(bearing, distance) = radarDirectionSources[friendId],
-           let p = Radar6.plotUWB(bearingDeg: bearing, distanceM: distance) {
+           let p = Radar6.plotUWB(bearingDeg: bearing, distanceM: distance,
+                                  bearingSigmaDeg: uwbCoordinator.bearingSigmaDegrees(for: friendId)) {
             // UWB outranks the fusion at Find range (LOC-FUSE §1): shown as a source, never fused.
             return (p, nil, false, true, ["uwb"], false)
         }
@@ -4096,10 +4594,185 @@ extension AppState {
             radar6FindUWBUsed += 1
         }
         radar6AdvanceFindTurn(now: now)
+        // UWB-GUIDED-TURN: step the observed turn and expire a latched arrow whose measurement stopped arriving.
+        if findFriendId != nil { radar6StepGuidedTurn(now: now) }
         // FIND-WARMTH: a GPS-only friend sends no adverts, so the 1 s tick also samples the distance.
         if findFriendId != nil { radar6StepFindWarmth(now: now) }
         if findFriendId != nil { radar6StepFindCompass(now: now) }
     }
+
+    // MARK: UWB-GUIDED-TURN (observation of the turn, the latched arrow, and their instrumentation)
+
+    /// One own-heading sample into the turn state machine (defect 2). Called from the same raw-heading callback that
+    /// feeds `OwnVelocitySource`, so the guidance and the estimator cannot disagree about which way the phone turned,
+    /// and a no-op unless Find is open (the machine is a per-Find walk).
+    func noteFindTurnSample(headingDeg: Double, atMs nowMs: Int64) {
+        guard findFriendId != nil else { return }
+        findTurn.note(headingDeg: headingDeg, atMs: nowMs, travelM: ownVelocitySource.travelM)
+        logFindTurn(nowMs: nowMs)
+    }
+
+    /// The once-a-second half: without it a turn that ended between two heading samples would stay `.turning` (and a
+    /// latched arrow whose ranges stopped arriving would never expire, because a session that stopped ranging sends
+    /// no change callback to run the TTL on).
+    func radar6StepGuidedTurn(now: Date = Date()) {
+        let nowMs = Int64((now.timeIntervalSince1970 * 1000).rounded())
+        let travel = ownVelocitySource.travelM
+        findTurn.tick(atMs: nowMs, travelM: travel)
+        uwbCoordinator.tickBearingLatch(travelM: travel)
+        logFindTurn(nowMs: nowMs)
+    }
+
+    /// DEBUG instrumentation (bug reports from the field): `prompt_state_changed` on CHANGE, `turn_accumulated_deg`
+    /// at most once a second. No coordinates, no peer id — the state name and a whole number of degrees.
+    private func logFindTurn(nowMs: Int64) {
+        #if DEBUG
+        guard findFriendId != nil else { return }
+        if findTurn.phase != lastPromptState {
+            lastPromptState = findTurn.phase
+            // FIND-DIRECTION-TELEMETRY: a prompt change is the start of a new "since the prompt" baseline.
+            travelAtPromptChangeM = ownVelocitySource.travelM
+            eventLogger.logPromptStateChanged(findTurn.phase.rawValue, nowMs: nowMs)
+        }
+        if let last = lastTurnLogMs, nowMs - last < 1_000 { return }
+        lastTurnLogMs = nowMs
+        eventLogger.logTurnAccumulatedDeg(findTurn.turnDeg, nowMs: nowMs)
+        #endif
+    }
+
+    /// DEBUG instrumentation for the arrow: `arrow_obtained` / `arrow_invalidated`, rate-limited to one a second,
+    /// which is far more than the events themselves need but bounds a flapping latch.
+    private func logFindArrow(obtained held: BearingLatch.Held?, invalidated reason: BearingLatch.Invalidation?) {
+        #if DEBUG
+        let nowMs = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+        if let last = lastArrowLogMs, nowMs - last < 1_000 { return }
+        if let held {
+            lastArrowLogMs = nowMs
+            eventLogger.logArrowObtained(bearingDeg: held.bearingDeg, sigmaDeg: held.sigmaDeg,
+                                         travelM: held.travelM, nowMs: nowMs)
+        }
+        if let reason {
+            lastArrowLogMs = nowMs
+            eventLogger.logArrowInvalidated(reason: reason.rawValue, nowMs: nowMs)
+        }
+        #endif
+    }
+
+    #if DEBUG
+    /// FIND-DIRECTION-TELEMETRY (task b38e79f6): complete and write one `find_bearing` record for an obtained arrow.
+    ///
+    /// The coordinator fills what it can see (bearing, sigma, both candidate bearings and their margin, the signed
+    /// range rate, the window's shape, the distance, the source, the live heading, the pitch); this adds the four
+    /// things it cannot — the magnetic heading, the true heading and the declination derived from them, the observed
+    /// turn, the travel since the prompt, and the walk ordinal — and writes it.
+    ///
+    /// Bounded, and honestly so: the underlying callback fires only when the latch's held bearing CHANGES, and a
+    /// flapping latch is capped at one record per 200 ms here, so a pathological peer cannot turn a single walk into
+    /// a megabyte of log while a real walk is still recorded in full. Nothing that the report groups by is dropped by
+    /// that cap: the report counts records, not time.
+    private func logFindBearingEvent(_ coordinatorInputs: FindBearingEvent.Inputs) {
+        let nowMs = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+        if let last = lastFindBearingLogMs, nowMs - last < 200 { return }
+        lastFindBearingLogMs = nowMs
+        var inputs = coordinatorInputs
+        inputs.headingMagneticDeg = lastMagneticHeadingDeg >= 0 ? lastMagneticHeadingDeg : nil
+        inputs.headingTrueDeg = lastTrueHeadingDeg >= 0 ? lastTrueHeadingDeg : nil
+        inputs.headingAccuracyDeg = headingAccuracyDegrees >= 0 ? headingAccuracyDegrees : nil
+        inputs.turnDeg = findTurn.turnDeg
+        inputs.travelSincePromptM = max(0, coordinatorInputs.travelM - travelAtPromptChangeM)
+        inputs.walk = max(1, findWalkOrdinal)
+        inputs.peerOpen = true
+        eventLogger.logFindBearing(detail: FindBearingEvent.detail(inputs), nowMs: nowMs)
+    }
+
+    /// The DEBUG Find-path line's inputs (`FindPathStatus`). Counters only: no coordinates, no peer id — the live
+    /// Nearby Interaction peer appears as "open friend" / "not the open friend", which is the identity the tester
+    /// already knows. Read once a second by `DeveloperView`, which is also how "we tested the wrong screen" is caught
+    /// next time.
+    var debugFindPathStatus: FindPathStatus.Inputs {
+        FindPathStatus.Inputs(
+            findSessions: radar6FindSessions,
+            findUWBUsed: radar6FindUWBUsed,
+            velocitySamples: velocitySamplesLogged,
+            motionSourceStarted: ownVelocitySource.isRunning,
+            findOpen: findFriendId != nil,
+            rangeExchangeWired: uwbRangeExchange != nil,
+            rangeRequestsSent: uwbRangeExchange?.requestsSent ?? 0,
+            rangeRequestsAnswered: uwbRangeExchange?.requestsAnswered ?? 0,
+            rangeResponsesAccepted: uwbRangeExchange?.responsesAccepted ?? 0,
+            rangeRequestsDeferred: uwbRangeExchange?.requestsDeferred ?? 0,
+            rangeStaleRefusals: uwbRangeExchange?.staleRequestsRefused ?? 0,
+            lastRefusal: uwbRangeExchange?.lastRefusal?.rawValue,
+            activePeerIsOpenFriend: debugActivePeerIsOpenFriend,
+            turnPhase: findTurn.phase.rawValue,
+            turnDeg: Int(findTurn.turnDeg.rounded()),
+            travelM: ownVelocitySource.travelM,
+            arrowHeld: debugLatchedArrowHeld,
+            pitch: uwbCoordinator?.pitchDebugValue ?? FindPathStatus.assumedPitch,
+            refusal: debugRangeRateRefusal,
+            arrowOrigin: debugFindArrowOrigin,
+            arrowAgeSec: debugFindArrowAgeSec,
+            sessionRefusal: debugRangingDiagnostics.lastRefusal?.rawValue,
+            sessionRefusalAgeSec: debugRangingDiagnostics.lastRefusalAgeSec,
+            capabilities: debugFindCapabilities
+        )
+    }
+
+    /// UWB-FIND-GATE-DIAG: the ranging gate's diagnostics (last start refusal + age + capability answers + the
+    /// exchange's token-refusal word). Read-only, and cheap: one struct of value types.
+    private var debugRangingDiagnostics: PrecisionRanging.Diagnostics {
+        uwbCoordinator.rangingDiagnostics
+    }
+
+    /// The capability answers the Find start gate reads, in the shape the debug line prints them.
+    private var debugFindCapabilities: FindPathStatus.Capabilities {
+        let caps = debugRangingDiagnostics.capabilities
+        return FindPathStatus.Capabilities(
+            osSupported: caps.osSupported,
+            appActive: caps.appActive,
+            preciseDistance: caps.supportsPreciseDistance,
+            direction: caps.supportsDirection,
+            measured: caps.measured
+        )
+    }
+
+    /// Why the range-rate solver has no bearing at this instant, or nil once it has one. This is the number the next
+    /// field run is read for: it says whether the walk was too short, the peer looked stationary, or the geometry was
+    /// mirror-ambiguous, instead of leaving "no arrow appeared" as the whole record.
+    private var debugRangeRateRefusal: String? {
+        guard let outcome = uwbCoordinator.rangeRateOutcome, !outcome.isUsable else { return nil }
+        return outcome.reason.isEmpty ? nil : outcome.reason
+    }
+
+    /// True when the latch is holding a bearing for the friend Find has open: the arrow the screen will draw, and the
+    /// only state in which the guidance prompt is allowed to disappear.
+    private var debugLatchedArrowHeld: Bool {
+        guard let id = findFriendId else { return false }
+        return uwbCoordinator.latchedBearing(for: id) != nil
+    }
+
+    /// FIND-DIRECTION-UI-TRUTH (task b38e79f6): which arrow Find is drawing, for the DEBUG line and the DEBUG Find
+    /// row. `.solved` wins when the latch holds an angle for the open friend — that is the branch `bearingFix` hands
+    /// over on a phone whose `NINearbyObject.direction` is nil.
+    var debugFindArrowOrigin: FindArrowTruth.Origin? {
+        guard let id = findFriendId else { return nil }
+        if uwbCoordinator.latchedBearing(for: id) != nil { return .solved }
+        return uwbCoordinator.bearingFix(for: id)?.bearingOrigin
+    }
+
+    /// Age of the drawn angle, seconds: the HOLD's age when the solver produced it, the sample's age otherwise.
+    var debugFindArrowAgeSec: Double? {
+        guard let id = findFriendId else { return nil }
+        if let held = uwbCoordinator.latchedBearingAgeSec(for: id) { return held }
+        return uwbCoordinator.bearingFix(for: id)?.bearingAgeSeconds
+    }
+
+    /// Is the live Nearby Interaction peer the friend Find is open for.
+    private var debugActivePeerIsOpenFriend: Bool {
+        guard let id = findFriendId, let active = uwbCoordinator.activeFriendID else { return false }
+        return id == active
+    }
+    #endif
 
     // MARK: LOC-RSSI-EST C2: Find body turn ("Turn 360° to find the direction")
 
@@ -4118,10 +4791,52 @@ extension AppState {
 
     // MARK: Find mode
 
+    /// UWB-GUIDED-TURN (defect 3): the line Find shows while there is no arrow, or nil.
+    ///
+    /// This replaces the one-shot "turn a corner (about 90 degrees) and stop" sentence, which asked the user to
+    /// perform a manoeuvre with a precision they cannot judge and then said nothing about whether they had. The state
+    /// comes from the observed turn (`TurnGuidance`), the words from `GuidedTurnCopy`, and the prompt disappears the
+    /// moment a bearing is on screen — so "did my action do anything?" is answered by the screen instead of by the
+    /// user's memory of what they were told.
+    /// - Parameter friend: the friend the caller already resolved for this tick (the Find screen passes its own, so
+    ///   the plot is not built twice per frame).
+    func findGuidedPrompt(friend: Radar6Friend?, now: Date = Date()) -> String? {
+        guard findFriendId != nil else { return nil }
+        // Guidance is about the walk toward a friend this screen can actually see (any source). With nothing plotted
+        // there is no walk to guide, and the empty state already says what to do.
+        guard let friend, friend.plot != nil || friend.rssiDistanceM != nil else { return nil }
+        return GuidedTurnCopy.text(
+            phase: findTurn.phase,
+            travelM: findTurn.travelM,
+            turnDeg: findTurn.turnDeg,
+            hasArrow: findArrowVisible(friend: friend)
+        )
+    }
+
+    /// True when Find is drawing a bearing right now — the arrow the guidance promises. The SAME rule the view
+    /// renders (`FindCompass.screen(...) == .arrow`), so the prompt can neither sit under a visible arrow nor vanish
+    /// while the screen shows nothing.
+    func findArrowVisible(friend: Radar6Friend?) -> Bool {
+        guard findFriendId != nil, friend != nil else { return false }
+        if case .arrow = FindCompass.screen(findCompass, hasFriend: true, headingDeg: headingDegrees,
+                                            headingAccuracyDeg: findCompassHeadingAccuracyDeg) {
+            return true
+        }
+        return false
+    }
+
     /// Opens Find for a paired friend: REQ every 2 s, best-for-navigation GPS, NI (UWB) for this friend only.
     func startFind(_ friendId: Data) {
         guard isPaired(friendId) else { return }
-        if findFriendId != nil { stopFind() }
+        // FIND-X-BUTTON-HANG (task aeb2124f): a previous Find is torn down SYNCHRONOUSLY here, not through
+        // `stopFind()`. The new session starts a few lines below, and `stopFind()` now defers its teardown one turn —
+        // so going through it would let the deferred block stop the NI session and the CoreMotion source this call
+        // just started. `publishFindClosed()` bumps `findStopGeneration`, so a teardown already queued for the old
+        // session skips itself instead of running twice.
+        if let previous = findFriendId {
+            publishFindClosed()
+            teardownFindSensors(for: previous)
+        }
         findFriendId = friendId
         findStartedAt = Date()
         resetFindWarmth()
@@ -4136,6 +4851,16 @@ extension AppState {
         radar6FindSessions += 1
         headingMonitor.setFindMode(true)
         lastVelocityLogMs = nil
+        // UWB-GUIDED-TURN: a new Find session starts its own walk (turn accumulator, travel baseline, log state).
+        findTurn.reset()
+        lastPromptState = nil
+        lastTurnLogMs = nil
+        lastArrowLogMs = nil
+        // FIND-DIRECTION-TELEMETRY: one Find = one walk. The ordinal is what `find_bearing` records are grouped by, so
+        // it must advance here and nowhere else.
+        findWalkOrdinal += 1
+        lastFindBearingLogMs = nil
+        travelAtPromptChangeM = 0
         if UIApplication.shared.applicationState != .background { ownVelocitySource.start() }
         findUWBTask?.cancel()
         findUWBTask = Task { @MainActor [weak self] in
@@ -4145,8 +4870,51 @@ extension AppState {
     }
 
     /// Leaves Find: no more 2 s REQ, GPS back to normal, NI session closed.
+    ///
+    /// FIND-X-BUTTON-HANG (task aeb2124f) — this used to publish the state and then do the sensor/NI teardown inline,
+    /// inside the tap handler, on the main thread. `uwbCoordinator.stopFind` invalidates a NearbyInteraction session
+    /// and `ownVelocitySource.stop()` stops CoreMotion: while those run nothing can redraw, so the `fullScreenCover`
+    /// stayed up and the X looked dead ("often does nothing or the screen appears to hang"). Worse, because
+    /// `findFriendId` was cleared first, a second tap during that window hit the guard below and returned silently —
+    /// the retry a user naturally makes was swallowed by design.
+    ///
+    /// Now the state change is published synchronously, so the dismissal is committed and animates on the render
+    /// server regardless of what the main thread does next, and the blocking teardown runs one turn later, guarded by
+    /// `findStopGeneration` so a Find opened in the meantime is never torn down by this stale block. Debug builds log
+    /// one `find_close` line per phase, so a single field tap answers handler ran / state was / teardown undid it.
     func stopFind() {
-        guard let id = findFriendId else { return }
+        guard let id = findFriendId else {
+            // The retry case: a tap that arrives after the state was published (i.e. during teardown). It is a no-op
+            // by design, and it is logged, because "the X did nothing" is exactly this line in a field log.
+            logFindClose(phase: EventLogger.FindCloseLogEvent.noop, friendPresent: false,
+                         turnActive: findTurnStartedAt != nil)
+            return
+        }
+        let turnActive = findTurnStartedAt != nil
+        publishFindClosed()
+        logFindClose(phase: EventLogger.FindCloseLogEvent.tap, friendPresent: true, turnActive: turnActive)
+        let generation = findStopGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + FindCloseTiming.teardownDelaySeconds) { [weak self] in
+            guard let self else { return }
+            guard self.findStopGeneration == generation else {
+                self.logFindClose(phase: EventLogger.FindCloseLogEvent.skipped, friendPresent: self.findFriendId != nil,
+                                  turnActive: false)
+                return
+            }
+            let startedAt = DispatchTime.now().uptimeNanoseconds
+            self.logFindClose(phase: EventLogger.FindCloseLogEvent.begin, friendPresent: self.findFriendId != nil,
+                              turnActive: false)
+            self.teardownFindSensors(for: id)
+            let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000)
+            self.logFindClose(phase: EventLogger.FindCloseLogEvent.end, friendPresent: self.findFriendId != nil,
+                              turnActive: false, elapsedMs: elapsedMs)
+        }
+    }
+
+    /// FIND-X-BUTTON-HANG: the cheap half of leaving Find — everything the Find screen draws from, and nothing that
+    /// talks to a framework. Runs synchronously, on the tap's own turn, so the cover can dismiss immediately.
+    private func publishFindClosed() {
+        findStopGeneration &+= 1
         findFriendId = nil
         findStartedAt = nil
         resetFindWarmth()
@@ -4159,11 +4927,27 @@ extension AppState {
         findTurnBearing = nil
         findUWBTask?.cancel()
         findUWBTask = nil
+    }
+
+    /// FIND-X-BUTTON-HANG: the half that blocks — NI session invalidation and the CoreMotion stop. Never call this on
+    /// the runloop turn of a tap: that is the freeze the X was reported with. `stopFind()` defers it; `startFind()`
+    /// calls it synchronously only because it must finish before the next session starts.
+    private func teardownFindSensors(for id: Data) {
         uwbCoordinator.stopFind(for: id)
         headingMonitor.setFindMode(false)
         ownVelocitySource.stop()
+        findTurn.reset()
+        lastPromptState = nil
         if ownVelocity != nil { ownVelocity = nil }
         refreshRadar3BackgroundLocation()
+    }
+
+    /// FIND-X-BUTTON-HANG: the one field tap diagnostic. One line per phase, no peer id, no token.
+    private func logFindClose(phase: String, friendPresent: Bool, turnActive: Bool, elapsedMs: Int? = nil) {
+        #if DEBUG
+        eventLogger.logFindClose(phase: phase, friendPresent: friendPresent, turnActive: turnActive,
+                                 elapsedMs: elapsedMs)
+        #endif
     }
 
     // MARK: PIN-1 static friend pin (docs/spec/PIN-1.md)
@@ -4292,12 +5076,56 @@ extension AppState {
         if findCompass != nil { findCompass = nil }
     }
 
-    /// FIND-COMPASS input for one friend: its r6 point, its Bluetooth-only list row, or nil (not nearby).
+    /// FIND-COMPASS input for one friend: its live UWB fix, its r6 point, its Bluetooth-only list row, or nil
+    /// (not nearby).
+    ///
+    /// UWB first (LOC-FUSE §1 already ranks a UWB fix above the fusion at Find range): the OS's own distance and
+    /// direction for the friend Find is open for beat a GPS bearing derived from two error bars, and the ±σ wedge
+    /// is the one `UWBBearingSigma` derived from that same vector. Everything else is unchanged: with no UWB fix
+    /// this returns exactly what it returned before.
     func findCompassPlot(for friend: Radar6Friend?) -> FindCompass.PlotInput? {
         guard let friend else { return nil }
-        if let plot = friend.plot { return FindCompass.PlotInput(point: plot) }
-        return .list(rssiDistanceM: friend.rssiDistanceM)
+        let uwb = uwbFindPlot(for: friend.id)
+        let gps = friend.plot.map { FindCompass.PlotInput(point: $0) }
+        let list = FindCompass.PlotInput.list(rssiDistanceM: friend.rssiDistanceM)
+        // FIND-DIRECTION-UI-TRUTH (task b38e79f6): the DIRECTION question, not the distance one.
+        //
+        // FIND-DISTANCE-TRUTH's `UWBFindSource.preferred` (`UWB > GPS > RSSI`) is the rule for the NUMBER, and it is
+        // still what `UWBFindFeed.choose` falls back to. It is the wrong rule for the ARROW: on a phone whose
+        // `NINearbyObject.direction` is nil (15 Pro / 15 Pro Max) the UWB plot is distance-only, `preferred` picks it
+        // anyway, and Find loses an arrow that `RadarUWBCoordinator.latchedOr` had already solved for the same friend
+        // from the same radio. A source that cannot point no longer shadows one that can.
+        return UWBFindFeed.choose(uwb: uwb, gps: gps, rssi: list)
     }
+
+    /// The UWB fix for the Find screen, or nil when the live NI peer is not the friend Find is open for.
+    private func uwbFindPlot(for friendID: Data) -> FindCompass.PlotInput? {
+        guard UWBFindFeed.admits(fixFriendID: friendID,
+                                 activePeerID: uwbCoordinator.activeFriendID,
+                                 findFriendID: findFriendId),
+              let fix = uwbCoordinator.bearingFix(for: friendID) else { return nil }
+        return UWBFindFeed.plot(bearingDeg: fix.bearingDeg, distanceM: fix.distanceM,
+                                bearingSigmaDeg: fix.bearingSigmaDeg, ageSeconds: fix.ageSeconds,
+                                bearingAgeSeconds: fix.bearingAgeSeconds)
+    }
+
+    #if DEBUG
+    /// One line of the DEBUG RANGE exchange for a bug report: which outcome, how many bytes, never which token.
+    private func noteUWBRangeCarrier(_ outcome: UWBRangeTokenAccept) {
+        switch outcome {
+        case .notACarrier:
+            uwbTokenExchangeLog = "range carrier: not a carrier"
+        case let .refused(refusal, peer):
+            uwbTokenExchangeLog = "range carrier refused: \(refusal.rawValue) (peer \(peer == nil ? "unknown" : "known"))"
+        case .deferred:
+            uwbTokenExchangeLog = "range request deferred: no local token yet"
+        case let .replied(_, bytes):
+            uwbTokenExchangeLog = "range request answered (\(bytes) B token)"
+        case let .accepted(_, bytes):
+            uwbTokenExchangeLog = "range response accepted (\(bytes) B token)"
+        }
+    }
+    #endif
 
     /// Heading accuracy the compass gate reads: the same value the r6 bearing gate uses (F2).
     var findCompassHeadingAccuracyDeg: Double? { radar6HeadingAccuracyDeg }
@@ -4327,9 +5155,23 @@ extension AppState {
         let nowMs = Int64((now.timeIntervalSince1970 * 1000).rounded())
         if let last = lastVelocityLogMs, nowMs - last < 1_000 { return }
         lastVelocityLogMs = nowMs
+        velocitySamplesLogged += 1
         eventLogger.logVelocitySample(
             buckets: OwnVelocityEstimator.logBuckets(velocity, headingAccuracyDeg: radar6HeadingAccuracyDeg),
             nowMs: nowMs
+        )
+    }
+
+    /// FIELD-AUDIT (feat/field-permission-audit): one snapshot of the own-velocity path for the "Field readiness"
+    /// panel. Read-only and RAM only: it is the live line that shows the current m/s AND whether motion samples
+    /// are arriving at all, which is the pair of facts whose absence made this week's field failure a guessing
+    /// game. Deliberately computed from the live objects rather than cached.
+    var ownVelocityProbeInput: OwnVelocityProbeInput {
+        OwnVelocityProbeInput(
+            isFindOpen: findFriendId != nil,
+            lastMotionSampleAtMs: ownVelocitySource.lastMotionSampleAtMs,
+            estimate: ownVelocity,
+            nowMs: Int64((Date().timeIntervalSince1970 * 1000).rounded())
         )
     }
 

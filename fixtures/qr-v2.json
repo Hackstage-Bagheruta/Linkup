@@ -89,6 +89,26 @@
         "android": "accept",
         "ios": "accept"
       }
+    },
+    {
+      "id": "qr-v2-03-accepted-raw-astral-name",
+      "why": "RAW (unescaped) U+1F3B5 MUSICAL NOTE in n. Was F-07, a silent name corruption on Android (per-code-unit re-encode -> \"??Rave\") while iOS kept the scalar; QR-DEVICE-PASS made the Android decoder walk UTF-8 bytes, so both platforms now yield the same name. No raw space in the row: a raw U+0020 would be refused by both platforms first (qr-v2-45).",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=🎵Rave&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
+      "expected": {
+        "ok": true,
+        "kind": "pairV2",
+        "user_id_hex": "a1a1a1a1a1a1a1a1",
+        "display_name": "🎵Rave",
+        "display_name_utf8_bytes": 8,
+        "x25519_public_hex": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+        "ed25519_public_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "token_hex": "ed57c199519e07319060ff311029ad7d"
+      },
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      },
+      "raw_input": true
     }
   ],
   "refusals": [
@@ -464,20 +484,6 @@
       "ios": {
         "verdict": "accept",
         "display_name": "Alex\nBob"
-      }
-    },
-    {
-      "id": "qr-v2-div-04-raw-astral-in-name",
-      "finding": "F-07 (QR-PAIRING-AUDIT-IOS §8.2) — per-code-unit re-encode in QrPayloadCodec.rfc3986Decode",
-      "why": "BOTH ACCEPT, and the names differ: Android walks UTF-16 units and each surrogate becomes '?'; iOS walks scalars. This is silent corruption, not a refusal. Note the row deliberately carries NO raw space: a raw U+0020 would be refused by both platforms first (qr-v2-45), and the astral defect would never be reached. PINNED AS-IS.",
-      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=🎵Rave&pk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&ik=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&t=7VfBmVGeBzGQYP8xECmtfQ",
-      "android": {
-        "verdict": "accept",
-        "display_name": "??Rave"
-      },
-      "ios": {
-        "verdict": "accept",
-        "display_name": "🎵Rave"
       }
     }
   ],

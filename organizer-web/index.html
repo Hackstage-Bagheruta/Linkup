@@ -27,7 +27,7 @@
         <p class="subhead">Staff accounts only. The session token stays in this tab's memory, every desk request carries it once, and signing out revokes it on the server.</p>
         <form id="login-form" novalidate>
           <label class="field-label" for="login-user">User name</label>
-          <input id="login-user" name="user" autocomplete="username" autocapitalize="none" spellcheck="false" required
+          <input id="login-user" type="text" name="user" autocomplete="username" autocapitalize="none" spellcheck="false" required
                  aria-describedby="login-hint">
           <label class="field-label" for="login-pass">Password</label>
           <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
@@ -72,9 +72,9 @@
         </div>
         <div class="summary" id="summary" aria-label="Report summary">
           <div class="metric"><b>-</b><span>Open</span></div>
-          <div class="metric"><b>-</b><span>Acknowledged</span></div>
+          <div class="metric"><b>-</b><span>Escalated</span></div>
           <div class="metric"><b>-</b><span>At threshold</span></div>
-          <div class="metric"><b>-</b><span>Last sync</span></div>
+          <div class="metric"><b>-</b><span>Last sync (UTC)</span></div>
         </div>
       </section>
 
@@ -171,7 +171,7 @@
           <section class="panel" aria-labelledby="announce-heading">
             <form id="announcement-form" novalidate>
               <label class="field-label" for="announcement-title">Title <span id="title-count" class="count">0 / 80 bytes</span></label>
-              <input id="announcement-title" maxlength="80" autocomplete="off" placeholder="Water point near Main Stage is closed"
+              <input id="announcement-title" type="text" maxlength="80" autocomplete="off" placeholder="Water point near Main Stage is closed"
                      aria-describedby="announce-guidance">
 
               <label class="field-label" for="announcement-body">Message <span id="body-count" class="count">0 / 500 bytes</span></label>
@@ -197,7 +197,8 @@
               </fieldset>
 
               <label class="field-label" for="announcement-expiry">Expires in minutes</label>
-              <input id="announcement-expiry" type="number" min="1" max="1440" step="1" value="60" inputmode="numeric">
+              <input id="announcement-expiry" type="number" min="1" max="360" step="1" value="60" inputmode="numeric">
+              <p class="helper" id="expiry-hint">At most 360 minutes: that is the longest lifetime the organizer service signs.</p>
 
               <div class="announcement-actions">
                 <button class="secondary-button" type="button" id="preview-button">Preview</button>

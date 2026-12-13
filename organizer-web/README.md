@@ -20,6 +20,7 @@ This directory implements the desk side only; the server lives in `server/org/` 
 | `api.js` | The `/org/v1` client: `fetch`, bearer session in memory, one snapshot helper for a full poll cycle. |
 | `poll.js` | The 5 s refresh loop with exponential backoff (5 s → 10 s → 20 s → 40 s → 60 s cap, ±25 % jitter), no overlapping cycles, stops itself on a 401. |
 | `app.js` | DOM wiring only: rendering, forms, keyboard handlers. |
+| `desk-ui.test.js` | Visual-regression guards: the type floor, the 4px rhythm, the 44px target rule, the async-state tones and the wording contract, each with a negative control. |
 | `*.test.js` | `node --test` suites (no dependencies, no browser). |
 
 ## Screens
@@ -164,6 +165,50 @@ Axe cannot know that a skip link is required, that a confirmation must be announ
 poll must not re-announce the whole list. Those are covered by `a11y.test.js` and the keyboard
 walkthrough, and the manual checklist in the task report covers what neither can: a real screen
 reader (Orca) reading the feed, a 200% zoom pass, and Windows High Contrast Mode.
+
+## Visual system (DESK-UI-REFINE)
+
+The stylesheet is a small design system, not a pile of one-off values. Three token families in
+`:root` carry it, and `desk-ui.test.js` fails if a rule drifts back off them.
+
+| Family | Tokens | Contract |
+|---|---|---|
+| Spacing | `--space-1..5` = 4/8/12/16/24 px | the card/panel/section family only uses these steps, so the columns share one rhythm |
+| Radius | `--radius-card` 12, `--radius-panel` 16, `--radius-inner` 10 | one radius per role: `report-card`, `sent-row` and `heat-cell` all take `--radius-card` |
+| Type | `--fs-meta` 11, `--fs-small` 12, `--fs-body` 13, `--fs-title` 14, `--fs-h2` 15 | nothing renders below 11 px; body copy is 13 px |
+
+- **Target size.** `--tap: 44px`. Every button, field, select, chip row and icon button declares
+  `min-height: var(--tap)`. The map zoom buttons are 44x44. A native checkbox or radio stays the
+  13 px platform widget, but it lives inside a `.check-row` `<label>` that is itself 44 px tall, so
+  the row is the hit target.
+- **Form controls are covered by one rule, including a bare `<input>`.** `input[type="text"]` does
+  not match an `<input>` with no `type` attribute, and two real fields (`#login-user`,
+  `#announcement-title`) fell through to the raw UA widget - a 2 px inset border on a `#3b3b3b`
+  fill, 21 px tall, next to styled siblings. The field rule now also matches
+  `input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"])...)` and every text
+  input names its `type` explicitly.
+- **Four async states, four looks.** `#report-list[aria-busy="true"]` dims the list and draws a
+  green sweep, so "refreshing" never looks like "nothing here". The `.empty` block has three tones
+  set by the renderer: `idle` (dashed, benign), `filtered` (solid, informational) and `error`
+  (solid, coral left accent plus a "Service did not answer" eyebrow). Before this pass a dead feed
+  and a healthy empty list were the same dashed grey box.
+- **One primary action per screen.** `Preview` is secondary and `Send announcement` is the only
+  `.primary-button`; on a phone the send button takes its own full-width row.
+- **Wording matches what is rendered.** The shell's `#summary` placeholders use the same four
+  labels `app.js` renders (`Open`, `Escalated`, `At threshold`, `Last sync (UTC)`). The old
+  `Acknowledged` placeholder promised a metric for an action the desk deliberately does not have -
+  the org service rejects `{status:"ack"}` with `400 invalid_status`.
+
+Measured evidence, both viewports (1440x900 and 390x844), before and after:
+`tools/e2e/desk_ui_audit.mjs` drives the real page in headless Chromium over the DevTools
+protocol (no npm, no framework) and reports computed contrast against the composited background,
+real tap boxes, the type scale in use, table density and the four async states. Screenshots live in
+`../docs/ui-ref/desk-ui-refine/`. Run it with:
+
+```sh
+node tools/e2e/desk_ui_audit.mjs --label=after --out=/tmp/desk-audit/after
+node tools/e2e/desk_ui_audit.mjs --web=<pristine-checkout>/organizer-web --label=before --out=/tmp/desk-audit/before
+```
 
 ## Behaviour under failure
 

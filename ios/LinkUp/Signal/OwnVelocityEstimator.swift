@@ -143,6 +143,11 @@ public struct OwnVelocityEstimator: Equatable, Sendable {
     public private(set) var motionLastMs: Int64?
     /// Learned step length (m); nil = cadence model.
     public private(set) var calibratedStepLengthM: Double?
+    /// PDR travel since this estimator was created, metres: the sum of the step lengths of the steps the detector
+    /// fired. Dead reckoning, ±`stepLengthRelErrModel` (15%) uncalibrated — good enough for the guidance's 1.68 m
+    /// floor and the latch's 3 m travel budget, and never used as a position. `OwnVelocitySource.start()` creates a
+    /// new estimator, so every Find session measures its own walk.
+    public private(set) var travelM: Double = 0
     public private(set) var stepDetector = StepDetector()
 
     public init() {}
@@ -169,11 +174,21 @@ public struct OwnVelocityEstimator: Equatable, Sendable {
     }
 
     /// One step event (from `StepDetector` or any other detector).
+    ///
+    /// Also advances `travelM` by one step length, so the Find guidance and the bearing latch have a distance to
+    /// measure against (UWB-GUIDED-TURN): the WALKING floor (1.68 m) and the latch's travel budget are both in
+    /// metres of WALKING, which is what a step accumulator measures, not a GPS displacement (5–10 m of noise).
     public mutating func ingest(stepAtMs t: Int64) {
         noteMotion(t)
         lastStepMs = t
         stepTimesMs.append(t)
         stepTimesMs.removeAll { $0 < t - Self.cadenceWindowMs }
+        // The same step length the PDR branch multiplies by cadence, so travel and speed cannot disagree. The first
+        // step of a walk has no cadence yet (that needs two steps) and is charged the shortest plausible length.
+        let stepLength = calibratedStepLengthM
+            ?? cadenceHz(nowMs: t).map { Self.modelStepLengthM(cadenceHz: $0) }
+            ?? Self.stepLengthMinM
+        travelM += stepLength
     }
 
     /// One device-motion sample: user acceleration along gravity (g, up positive). Runs the step detector and keeps

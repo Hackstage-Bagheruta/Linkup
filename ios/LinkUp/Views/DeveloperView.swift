@@ -51,6 +51,45 @@ struct DeveloperView: View {
 
             CalibrationLogSection(logFile: appState.calibrationLog)
 
+            findPathSection
+
+            Section {
+                NavigationLink {
+                    UWBDebugSpikeView()
+                } label: {
+                    Label("iPhone to iPhone UWB spike", systemImage: "dot.radiowaves.left.and.right")
+                }
+                .accessibilityIdentifier("developer.uwbSpike")
+            } header: {
+                Text("UWB spike (two phones)")
+            } footer: {
+                Text("Debug-only out-of-band discovery-token exchange, one live NISession, distance in metres and an arrow only when the OS reported a direction. Uses no RANGE frame. See docs/ops/IOS-UWB-SPIKE.md.")
+            }
+
+            // QR-MUTUAL-SCAN-FALLBACK (DEBUG, default OFF): the human lead's demo fallback. Sits next to the other
+            // debug switches, in its own section because it changes pairing behaviour rather than resetting a counter.
+            Section {
+                Toggle(isOn: $appState.qrMutualScanFallbackEnabled) {
+                    Label("Add from QR without the handshake", systemImage: "qrcode.viewfinder")
+                        .accessibilityIdentifier("developer.qrMutualScanFallback.label")
+                }
+                .accessibilityIdentifier("developer.qrMutualScanFallback")
+                LabeledContent("Pairing key", value: QRMutualScanFallback.defaultsKey)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(LUColor.textSecondary)
+            } header: {
+                Text("Pairing (debug)")
+            } footer: {
+                Text(
+                    "ON: scanning a v=2 LinkUp code adds the friend immediately from the keys the code already carries "
+                    + "(id, name, pk, ik), skipping FRIEND_REQ → FRIEND_ACK → SAS → FRIEND_CONFIRM. Both phones still "
+                    + "scan each other. No wire change and no new opcode; the friend is written by the same code the "
+                    + "handshake uses, so encryption, location and radar treat it identically. OFF by default: this "
+                    + "skips the proof that the other phone holds the keys, so it is a demo fallback, not a pairing "
+                    + "mode. Your own code, a v1 (keyless) code and a malformed code are still refused."
+                )
+            }
+
             Section("Demo & Diagnostic Tools") {
                 Button {
                     appState.resetPassiveCrowdCounter()
@@ -140,6 +179,55 @@ struct DeveloperView: View {
         .onAppear {
             appState.refreshLogStats()
         }
+    }
+
+    /// UWB-GUIDED-TURN: the live Find path, refreshed once a second.
+    ///
+    /// This section exists because a two-phone field test was run in the UWB SPIKE SHEET instead of Find: the log
+    /// showed `uwb_sample` 667/691 with distances 2–373 cm (the radio ranged fine) while `find_sessions`,
+    /// `find_uwb_used` and `velocity_sample` were 0 on both phones. A tester who sees `find_uwb_used 0` here, while
+    /// walking, knows instantly that the session is not in Find — no log pull needed.
+    ///
+    /// The `Section` stays a direct child of the `Form` and the timer lives inside it: a `Section` wrapped in a
+    /// `TimelineView` is not a form section any more.
+    private var findPathSection: some View {
+        Section {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let status = appState.debugFindPathStatus
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(FindPathStatus.headline(status))
+                        .font(.caption)
+                        .foregroundStyle(LUColor.textPrimary)
+                        .accessibilityIdentifier("developer.findPath.headline")
+                    Text(FindPathStatus.line(status))
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(LUColor.textSecondary)
+                        .accessibilityIdentifier("developer.findPath.line")
+                    // UWB-FIND-GATE-DIAG (task e97f4f81): the gate's verdict and the capability answers it read, on
+                    // their own line so a tester can read it out loud to whoever holds the other phone instead of
+                    // reporting "UWB does nothing" (field run #2: Find open, pedometer running, find_uwb_used 0, not
+                    // one RANGE frame — because one bare guard with five conditions returned silently).
+                    Text("gate " + FindPathStatus.gateText(status)
+                        + " · caps " + FindPathStatus.capsText(status.capabilities))
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(status.sessionRefusal == nil ? LUColor.textSecondary : LUColor.textPrimary)
+                        .accessibilityIdentifier("developer.findPath.gate")
+                }
+            }
+        } header: {
+            Text("Find path (debug)")
+        } footer: {
+            Text(findPathFooter)
+        }
+    }
+
+    private var findPathFooter: String {
+        "Read this while walking in Find: find_sessions counts Find openings, find_uwb_used a UWB fix reaching the "
+            + "Find screen, velocity_sample the own-velocity estimator's output, motion whether startFind started the "
+            + "motion source, and exchange whether the UWB token exchange is wired. All zero here means the session "
+            + "you are testing is not the Find path. The gate line says WHY the Nearby Interaction session did not "
+            + "start (ni_unavailable_state = the app was not active when Find asked; no_exchange = no RANGE token "
+            + "exchange in this build) and prints the capability answers it read, so the next field run is decisive."
     }
 
     private func applyObstacleFilter(blocked: Bool) {

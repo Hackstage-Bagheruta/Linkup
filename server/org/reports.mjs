@@ -19,6 +19,10 @@ import {
   category as categoryOf,
   decodeFrame,
 } from '../../core/reports/report.mjs';
+// ONE geometry implementation for the whole project: the zone polygons the heat path already
+// uses (fixtures/map/heat_zones.json, HEAT §2). A desk row must never carry a second, drifting
+// point-in-polygon.
+import { pointInPolygon } from '../../core/heatmap/heatmap.mjs';
 
 export { CATEGORIES, REPORT_CONSTANTS, decodeFrame };
 
@@ -114,6 +118,34 @@ export function frameHopTrace(frameHex) {
   return ids;
 }
 
+/**
+ * Zone attribution for a STORED report fix: the id of the first bundled zone polygon that contains
+ * it, or `null` when the fix is outside every zone.
+ *
+ * The desk draws `zoneLabel(report.zoneId)` on every card and its zone filter compares
+ * `report.zoneId`, so a row without a zone is a row the operator cannot place and a filter that
+ * matches nothing (that was REPORTS-VISIBILITY Z1/Z3: 19/19 live rows rendered "No zone" and
+ * `zone=<n>` showed 0 rows because the wire never carried the field at all).
+ *
+ * `null` is the honest answer for a fix outside the polygon catalogue — never fold it into a
+ * nearest zone, exactly like the heat path refuses `outside_zones` (HEAT §3). Zones are scanned in
+ * ascending id order so a shared edge resolves deterministically to the lowest zone_id.
+ *
+ * @param {{id:number, polygon:number[][][]}[]} zones bundled zone rings, vertices as [lon, lat]
+ * @param {number} latE6 the row's stored 1e-6 latitude (LOW-6 §2 — the phone's own fix)
+ * @param {number} lonE6 the row's stored 1e-6 longitude
+ * @returns {number|null}
+ */
+export function zoneForFix(zones, latE6, lonE6) {
+  if (!Array.isArray(zones) || !Number.isFinite(latE6) || !Number.isFinite(lonE6)) return null;
+  const lat = latE6 / 1e6;
+  const lon = lonE6 / 1e6;
+  for (const zone of zones) {
+    if (Number.isInteger(zone?.id) && pointInPolygon(lon, lat, zone.polygon)) return zone.id;
+  }
+  return null;
+}
+
 export function frameTimeError(frame, nowSec) {
   if (frame.createdAt > nowSec + ORG_REPORT_CONSTANTS.maxFutureSkewSec) return 'future_timestamp';
   if (frame.createdAt + frame.ttlSec < nowSec) return 'expired';
@@ -192,8 +224,13 @@ export function workflowStatusOf(row) {
  * The desk card must show BOTH (workflow chip + lifecycle badge); mapping `escalated` onto "New" is
  * the bug this split exists to kill. The DEVICE route keeps its single `status` key = lifecycle
  * (§5.2 is frozen wire: phones already read it there), which is why `activeReportDto` is untouched.
+ *
+ * `zone_id` (REPORTS-VISIBILITY Z1) is the bundled zone the stored fix falls in, or `null`. The desk
+ * already renders and filters on it (§5.2 keeps the fix, §6 #10 keeps the zone catalogue); the wire
+ * simply never carried it, so every card said "No zone" and the zone filter matched nothing.
+ * It is ADDITIVE: no field of the frozen row shape moves, and an out-of-zone fix stays `null`.
  */
-export function deskReportDto(row, voteRows, nowSec) {
+export function deskReportDto(row, voteRows, nowSec, { zoneId = null } = {}) {
   const cat = categoryOf(row.category);
   const base = activeReportDto(row, voteRows, nowSec);
   const state = base.status; // LOW-6 lifecycle, exactly as the device route reports it
@@ -215,6 +252,7 @@ export function deskReportDto(row, voteRows, nowSec) {
     resolved_at: row.resolved_at ?? null,
     resolved_by: row.resolved_by ?? null,
     resolution_frame_hex: row.resolution_frame ?? null,
+    zone_id: Number.isInteger(zoneId) ? zoneId : null,
   };
 }
 

@@ -84,8 +84,47 @@ frame sat in the outbox until its 30 s TTL and the initiator never saw a 6-digit
 | `pairing_ack_tx_path` | `ms_since_req` | int | Milliseconds from queueing the ACK to the write response of its last chunk. |
 
 Both events set `type` to `FRIEND_ACK`, `msg_id` to the ACK's `msg_id` and `peer` to the initiator's `user_id`.
+
+### `pairing_ack_retry` (PAIR-ACK-STALE-BOND, `632ae482`)
+
+Emitted when a connect is started to a peripheral that is still inside the 60 s stale-bond backoff (`CBError 14`)
+because a **pairing** delivery is urgent for that peer (or, when the peripheral is not identified yet, for any
+pairing peer). The RANGE carrier's urgent window never triggers it. `msg_id`/`type` are absent; `peer` is the
+peer recorded at the stale-bond failure when known.
+
+| `ev` | key | type | meaning |
+|---|---|---|---|
+| `pairing_ack_retry` | `reason` | string | Always `stale_bond` in v1. |
+| `pairing_ack_retry` | `attempt` | int | Early retries on this peripheral since its last stale-bond failure was cleared. |
+| `pairing_ack_retry` | `ms_since_failure` | int | Milliseconds since the stale-bond failure that started the backoff. |
 An initiator that never receives the ACK leaves no `pairing_ack_tx_path` line: absence of that event next to a
 `pairing_ack_queued` line is itself the signal.
+
+## Find guidance events (UWB-GUIDED-TURN, DEBUG only)
+
+Four additive event names behind `#if DEBUG`, written from the Find screen only. They exist because the field run
+that motivated this work left no trace of the guidance at all: it was run against the UWB spike sheet, and its log
+showed `uwb_sample` records with no `find_sessions`, no `find_uwb_used` and no `velocity_sample` — nothing to say
+which screen had been tested. The rules above are unchanged: `"v": 1`, existing keys keep their meaning, Gate 2
+ignores an `ev` it does not grade, and every key is optional for an analyzer.
+
+| Event | `detail` key | Type | Meaning |
+|---|---|---|---|
+| `prompt_state_changed` | `state` | string | The observed walk state changed: `walking`, `turning` or `settled`. Written on change only. |
+| `uwb_exchange` | `line` | string | DEBUG only. One RANGE token-exchange step (request sent/deferred, response sent/accepted, refused + reason), byte counts only — never the token or a peer id. ≤ 120 chars. |
+| `turn_accumulated_deg` | `deg` | int | Rotation observed from the own-heading stream so far, whole degrees, positive = clockwise (≤ 1/s). Answers "did the turn reach 60°?" without asking the tester. |
+| `arrow_obtained` | `bearing` | int | Compass bearing of the latched arrow, whole degrees. |
+| `arrow_obtained` | `sigma` | int | The solver's own 1-sigma for that bearing, whole degrees. |
+| `arrow_obtained` | `travel_cm` | int | The walker's PDR travel when the bearing was obtained, **centimetres** (same reason as `uwb_sample.distance_cm`: `LogDetailValue` has no double). |
+| `arrow_invalidated` | `reason` | string | The latch rule that dropped the arrow: `peer_changed`, `distance_jumped`, `ttl_expired` or `travelled`. |
+| `find_gate` | `refusal` | string | UWB-FIND-GATE-DIAG. One record per Find start attempt: `none` when the Nearby Interaction session started, otherwise the typed refusal — `flag_off`, `no_consent`, `ni_unavailable_os`, `ni_unavailable_state`, `ni_unavailable_hardware`, `no_exchange`, `cancelled`, `session_setup_failed`, `peer_token_refused`. |
+| `find_gate` | `line` | string | The same verdict with the answers the gate read: `flag`/`consent`/`ni` (composite availability), `os`/`active`/`precise`/`dir` (`caps=unknown` when the adapter cannot itemise), `exchange=present/available`, `cancelled`, and a token-free `detail` (an exchange refusal name or the first failed reply check). ≤ 240 chars. |
+
+None of them carries a coordinate or a peer identifier: the record's `peer` key stays null, as on every other event
+in this file. `find_gate` exists because a field run recorded `find_sessions > 0` with `find_uwb_used = 0` and zero
+`RANGE` frames: the start gate returned silently, so five different causes were indistinguishable off-device. It
+carries no token, no hex id and no coordinate — asserted on the serialised line in `UWBFindGateTests`. `relay_stats` already carries `find_sessions` and `find_uwb_used`, so a run can be read for "was Find
+even open?" without these four; they answer "what did the guidance do once it was?".
 
 ## Mapping to simulator metrics
 

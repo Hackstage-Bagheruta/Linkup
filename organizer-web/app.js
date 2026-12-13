@@ -481,7 +481,13 @@ function renderList() {
       filtered: items.length !== state.reports.length,
       connection: state.connection,
     });
-    list.innerHTML = `<div class="empty">${esc(message)}</div>`;
+    // DESK-UI-REFINE: say which kind of "nothing here" this is. A dead feed and a healthy empty
+    // list used to render as the same dashed grey box; the tone is presentation only and the
+    // message text (and therefore every existing assertion) is unchanged.
+    const tone = state.connection?.state === "offline"
+      ? "error"
+      : (items.length !== state.reports.length ? "filtered" : "idle");
+    list.innerHTML = `<div class="empty" data-tone="${tone}">${esc(message)}</div>`;
     return;
   }
   list.innerHTML = items.map((report) => `
@@ -966,6 +972,9 @@ function renderSent() {
   list.innerHTML = rows.map((row) => `
     <li class="sent-row">
       <span class="sent-title">${esc(row.title)}</span>
+      ${typeof row.body === "string" && row.body && row.kind !== "stage_update"
+        ? `<span class="sent-body">${esc(row.body)}</span>`
+        : ""}
       <span class="report-meta">
         <span class="sig-pill" data-state="${esc(row.signatureState)}">${esc(row.signatureLabel)}</span>
         <span>${esc(row.priorityLabel)}</span>

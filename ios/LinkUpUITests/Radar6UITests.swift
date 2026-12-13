@@ -32,7 +32,11 @@ final class Radar6UITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["find.distance"].exists)
         // COMPASS tab (2026-12-13): arrow + approximate remaining distance, no warmth level / flame.
         XCTAssertTrue(app.staticTexts["find.distance"].label.hasPrefix("~"))
-        XCTAssertTrue(app.staticTexts["find.precision"].label.contains("±"))
+        // FIND-DISTANCE-TRUTH (727cf0a4, human lead 2026-12-14): Find carries NO sigma copy. The "Precision: ±N m"
+        // line and the "arrow ±N°" line are gone; the sigma only gates whether an arrow may be drawn
+        // (`FindCompass.maxWedgeDeg`) and is printed on the DEBUG diagnostics line (`find.measuredDebug`).
+        XCTAssertFalse(app.staticTexts["find.precision"].exists, "no ±sigma copy in Find")
+        XCTAssertFalse(app.staticTexts["find.wedge"].exists, "no ±wedge-degree copy in Find")
         XCTAssertFalse(app.staticTexts["find.lookAround"].exists)
         XCTAssertFalse(app.staticTexts["find.levelTitle"].exists)
         XCTAssertFalse(app.images["find.level"].exists)
