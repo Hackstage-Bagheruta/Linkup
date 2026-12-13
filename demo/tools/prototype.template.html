@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>LinkUp · interactive prototype</title>
+<style>
+:root{
+  --bg:#000;--surface0:#0C0D0C;--surface1:#161816;--surface2:#191B19;
+  --glass:rgba(255,255,255,.05);--stroke:rgba(255,255,255,.09);
+  --text:#fff;--text2:rgba(255,255,255,.66);--text3:rgba(255,255,255,.46);
+  --accent:#00FF00;--on-accent:#000;--accent-soft:rgba(0,255,0,.16);
+  --alert:#FF6A60;--alert-soft:rgba(255,106,96,.16);
+  --violet:#E24CF8;--violet-soft:rgba(226,76,248,.16);
+  --c0:#00FF00;--c1:#00FF00;--c2:#FFE14D;--c3:#FF9F1C;--c4:#FF3B30;
+  --disp:"Noto Sans";--ui:Inter,"Noto Sans",sans-serif;--mono:"JetBrains Mono",monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:var(--ui);min-height:100vh;-webkit-font-smoothing:antialiased}
+.disp{font-family:var(--disp);font-stretch:extra-condensed;font-weight:900;text-transform:uppercase;letter-spacing:-.035em;line-height:.86}
+.mono{font-family:var(--mono);font-variant-ligatures:none}
+.lbl{font-weight:800;text-transform:uppercase;letter-spacing:.16em;font-size:12px;color:var(--text3)}
+.cap{font-size:12px;color:var(--text3)}
+
+header.top{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:16px 26px;border-bottom:1px solid var(--stroke);position:sticky;top:0;background:rgba(0,0,0,.92);backdrop-filter:blur(12px);z-index:9}
+.brand{display:flex;align-items:center;gap:12px}
+.bm{width:34px;height:34px;border-radius:11px;background:var(--accent);color:#000;display:grid;place-items:center;transform:skew(-6deg)}
+.bm span{font-family:var(--disp);font-stretch:extra-condensed;font-weight:900;font-size:22px;transform:skew(6deg);line-height:1}
+.brand b{font-family:var(--disp);font-stretch:extra-condensed;font-weight:900;font-size:21px;text-transform:uppercase}
+.brand small{display:block;font-size:9px;letter-spacing:.18em;color:var(--text3);text-transform:uppercase;margin-top:2px}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+nav button{font-family:var(--ui);font-weight:800;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--text3);background:transparent;border:1px solid transparent;border-radius:999px;padding:9px 14px;cursor:pointer}
+nav button[aria-selected="true"]{background:var(--accent);color:var(--on-accent)}
+nav button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+main{padding:22px 26px 40px;max-width:1360px;margin:0 auto}
+h2{font-size:clamp(22px,3vw,34px);margin-bottom:6px}
+.hint{font-size:12px;color:var(--text3);margin-bottom:18px}
+.hint kbd{font-family:var(--mono);font-size:11px;border:1px solid var(--stroke);border-radius:5px;padding:1px 5px;color:var(--text2);background:var(--glass)}
+.view[hidden]{display:none}
+.card{background:var(--glass);border:1px solid var(--stroke);border-radius:22px}
+.pad{padding:18px 20px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,.8fr);gap:16px;align-items:start}
+.pill{display:inline-flex;align-items:center;gap:.5em;border-radius:999px;padding:8px 14px;font-family:var(--ui);font-weight:800;font-size:12px;letter-spacing:.09em;text-transform:uppercase}
+.pill.primary{background:var(--accent);color:var(--on-accent)}
+.pill.ghost{background:var(--glass);border:1px solid var(--stroke);color:var(--text)}
+.pill.violet{background:var(--violet-soft);color:var(--violet)}
+.pill.alert{background:var(--alert-soft);color:var(--alert)}
+button.pill{cursor:pointer}
+button.pill:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+canvas{display:block;width:100%;height:auto;border-radius:18px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.spread{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.rep{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--glass);border:1px solid var(--stroke);border-radius:14px;padding:11px 14px;color:var(--text);cursor:pointer;font-family:var(--ui)}
+.rep:hover{border-color:rgba(255,255,255,.24)}
+.rep:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.rep[aria-current="true"]{border-color:var(--alert)}
+.rep .code{font-family:var(--mono);font-size:18px;color:var(--accent);width:20px}
+.rep .nm{font-weight:700;font-size:14px}
+.rep .z{font-family:var(--mono);font-size:11px;color:var(--text3)}
+.rep .st{margin-left:auto;font-weight:800;font-size:10px;letter-spacing:.1em;text-transform:uppercase;padding:4px 8px;border-radius:999px;background:rgba(255,255,255,.06);color:var(--text2)}
+.rep .st.resolved{background:rgba(0,255,0,.14);color:var(--accent)}
+.rep .st.escalated{background:var(--alert-soft);color:var(--alert)}
+.rep.done{opacity:.45}
+.zband{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:5px}
+.zcell{border:0;border-radius:9px;padding:7px 6px;min-height:74px;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;cursor:pointer;color:rgba(0,0,0,.72);font-family:var(--ui);text-align:left}
+.zcell .zi{font-family:var(--mono);font-size:10px;opacity:.75}
+.zcell .zn{font-weight:800;font-size:9px;letter-spacing:.03em;line-height:1.1}
+.zcell[data-unknown="1"]{background:rgba(255,255,255,.07);border:1px dashed rgba(255,255,255,.5);color:var(--text2)}
+.zcell[aria-pressed="true"]{outline:2px solid #fff;outline-offset:1px}
+dl.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-family:var(--mono);font-size:12px}
+dl.kv dt{color:var(--text3)}
+dl.kv dd{color:var(--text);text-align:right}
+footer{padding:26px;border-top:1px solid var(--stroke);color:var(--text3);font-size:11px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+@media (max-width:860px){.grid2{grid-template-columns:1fr}.zband{grid-template-columns:repeat(8,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <div class="bm"><span>L</span></div>
+    <div><b>LinkUp</b><small>Offline first · prototype</small></div>
+  </div>
+  <nav id="tabs" role="tablist" aria-label="Prototype sections"></nav>
+</header>
+
+<main>
+  <!-- 1. RADAR ------------------------------------------------------------------------- -->
+  <section class="view" id="v-radar" role="tabpanel" aria-labelledby="t-radar">
+    <h2 class="disp">Radar</h2>
+    <p class="hint">Distance in words, not metres. <kbd>←</kbd> <kbd>→</kbd> walk the friend in and out.
+      <kbd>H</kbd> flips heading-up.</p>
+    <div class="grid2">
+      <div class="card pad"><canvas id="radar" width="760" height="760" aria-label="Radar scope showing proximity bands"></canvas></div>
+      <div class="card pad">
+        <p class="lbl">Proximity bands</p>
+        <div id="bandrows" style="display:grid;gap:8px;margin-top:12px"></div>
+        <p class="cap" style="margin-top:14px">A band change needs extra room, so a body between two phones
+          cannot flip the reading. Metres appear only inside <b>Very close</b>.</p>
+        <p class="lbl" style="margin-top:18px">Other phones</p>
+        <p class="cap" style="margin-top:8px">Phones without a reliable bearing sit on a distance slot.
+          The prototype never invents an arrow.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. RELAY ------------------------------------------------------------------------- -->
+  <section class="view" id="v-relay" role="tabpanel" aria-labelledby="t-relay" hidden>
+    <h2 class="disp">Offline relay</h2>
+    <p class="hint">Press <kbd>Space</kbd> or <kbd>Enter</kbd> to send. Two relays maximum —
+      every hop appends 8 bytes of trace to the frame.</p>
+    <div class="card pad">
+      <canvas id="relay" width="1000" height="440" aria-label="Message relay across three phones"></canvas>
+      <div class="row" style="margin-top:14px" id="relaychips"></div>
+      <div class="card pad" style="margin-top:14px;background:rgba(255,255,255,.03)">
+        <div class="spread"><span class="lbl">Frame length as it travels</span>
+          <span class="mono cap" id="relaynote"></span></div>
+        <div id="relayhops" class="mono" style="margin-top:10px;display:grid;gap:6px;font-size:13px"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. MAP --------------------------------------------------------------------------- -->
+  <section class="view" id="v-map" role="tabpanel" aria-labelledby="t-map" hidden>
+    <h2 class="disp">Festival map</h2>
+    <p class="hint">Drag to rotate the bearing. <kbd>+</kbd> / <kbd>−</kbd> zoom, <kbd>0</kbd> resets,
+      <kbd>H</kbd> toggles the crowd heat layer. No tiles are fetched.</p>
+    <div class="card pad">
+      <canvas id="map" width="1240" height="640" aria-label="Offline festival map, tilted, with crowd heat"></canvas>
+      <div class="row spread" style="margin-top:12px">
+        <span class="mono cap" id="mapmeta"></span>
+        <span class="mono cap">Map data © OpenStreetMap contributors · nibiru.geojson</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. DESK -------------------------------------------------------------------------- -->
+  <section class="view" id="v-desk" role="tabpanel" aria-labelledby="t-desk" hidden>
+    <h2 class="disp">Organizer desk</h2>
+    <p class="hint">Pick a report with <kbd>↑</kbd> <kbd>↓</kbd>, then <kbd>Space</kbd> to resolve it.
+      A resolved report leaves the map for every phone.</p>
+    <div class="grid2">
+      <div>
+        <div class="spread" style="margin-bottom:10px">
+          <span class="lbl">Incoming reports</span>
+          <span class="mono cap" id="deskcount"></span>
+        </div>
+        <div id="desklist" style="display:grid;gap:8px"></div>
+      </div>
+      <div class="card pad" id="deskdetail"></div>
+    </div>
+  </section>
+
+  <!-- 5. HEAT -------------------------------------------------------------------------- -->
+  <section class="view" id="v-heat" role="tabpanel" aria-labelledby="t-heat" hidden>
+    <h2 class="disp">Crowd heat</h2>
+    <p class="hint">32 zones, four bits each, signed and re-sent every 90 seconds.
+      Focus a zone with <kbd>←</kbd> <kbd>→</kbd>.</p>
+    <div class="card pad">
+      <div class="zband" id="zband" role="group" aria-label="Heat by zone"></div>
+      <div class="row spread" style="margin-top:14px">
+        <div class="row" id="zlegend"></div>
+        <span class="mono cap" id="zpacked"></span>
+      </div>
+      <div class="card pad" style="margin-top:14px;background:rgba(255,255,255,.03)" id="zdetail"></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span>LinkUp prototype · every number comes from core/reports/report.mjs and the fixtures</span>
+  <span class="mono">no network · no CDN · <span id="rmstate"></span></span>
+</footer>
+
+<script>/*__DATA__*/</script>
+<script>
+(function () {
+  'use strict';
+  const D = window.LU_DATA;
+  const RM = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.getElementById('rmstate').textContent = RM ? 'reduced motion honoured' : 'motion on';
+  const $ = (s) => document.querySelector(s);
+  const el = (t, c, p, h) => { const n = document.createElement(t); if (c) n.className = c; if (h != null) n.innerHTML = h; if (p) p.appendChild(n); return n; };
+  const CROWD = ['#00FF00', '#00FF00', '#FFE14D', '#FF9F1C', '#FF3B30'];
+  const CROWD_NAME = D.crowd;
+
+  // ---- tabs ---------------------------------------------------------------------------
+  const VIEWS = [
+    ['radar', 'Radar'], ['relay', 'Relay'], ['map', 'Map'], ['desk', 'Desk'], ['heat', 'Heat'],
+  ];
+  let current = 'radar';
+  const tabs = $('#tabs');
+  const tabEls = {};
+  VIEWS.forEach(([id, name], i) => {
+    const b = el('button', null, tabs);
+    b.textContent = name;
+    b.id = `t-${id}`;
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', String(id === current));
+    b.onclick = () => show(id);
+    tabEls[id] = b;
+    if (i === 0) b.setAttribute('aria-selected', 'true');
+  });
+  function show(id) {
+    current = id;
+    for (const [vid] of VIEWS) {
+      document.getElementById(`v-${vid}`).hidden = vid !== id;
+      tabEls[vid].setAttribute('aria-selected', String(vid === id));
+    }
+    drawAll();
+  }
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target.tagName || '').toLowerCase();
+    const inField = tag === 'input' || tag === 'textarea' || tag === 'select';
+    if (inField) return;
+    if (e.key >= '1' && e.key <= '5') { show(VIEWS[Number(e.key) - 1][0]); e.preventDefault(); return; }
+    if (e.key === 'Tab') return;
+  });
+
+  // ---- 1. radar -----------------------------------------------------------------------
+  const bandRows = $('#bandrows');
+  let bandIndex = 1;         // 0 very close, 1 nearby, 2 far
+  let headingUp = true;
+  const radar = document.getElementById('radar');
+  const rctx = radar.getContext('2d');
+  let sweepAngle = 0;
+
+  D.bands.forEach((b, i) => {
+    const row = el('div', null, bandRows);
+    row.style.cssText = 'display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.09);background:rgba(255,255,255,.03)';
+    row.innerHTML = `<span style="font-weight:800;font-size:14px">${b.label}</span>
+      <span class="mono" style="margin-left:auto;font-size:11px;color:rgba(255,255,255,.4)">${['0–33 %', '33–66 %', '66–100 %'][i]}</span>`;
+    row.id = `band-${i}`;
+  });
+
+  function drawRadar() {
+    const W = radar.width, H = radar.height, cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 - 44;
+    rctx.clearRect(0, 0, W, H);
+    rctx.beginPath(); rctx.arc(cx, cy, R, 0, Math.PI * 2);
+    rctx.fillStyle = 'rgba(0,255,0,.02)'; rctx.fill();
+    D.bands.forEach((b) => {
+      const r = R * b.frac;
+      rctx.beginPath(); rctx.arc(cx, cy, r, 0, Math.PI * 2);
+      rctx.strokeStyle = b.frac === 1 ? 'rgba(0,255,0,.34)' : 'rgba(0,255,0,.17)';
+      rctx.lineWidth = 1.2; rctx.stroke();
+      rctx.fillStyle = 'rgba(255,255,255,.46)';
+      rctx.font = '700 12px Inter, sans-serif';
+      rctx.letterSpacing = '3px'; rctx.textAlign = 'center';
+      rctx.fillText(b.label.toUpperCase(), cx, cy - r + 18);
+      rctx.letterSpacing = '0px';
+    });
+    if (!RM) {
+      for (let i = 0; i < 30; i++) {
+        const p = i / 30;
+        rctx.beginPath(); rctx.moveTo(cx, cy);
+        rctx.arc(cx, cy, R, sweepAngle - 0.7 * p, sweepAngle - 0.7 * (p - 1 / 30));
+        rctx.closePath(); rctx.fillStyle = `rgba(0,255,0,${(0.22 * (1 - p) * (1 - p)).toFixed(4)})`; rctx.fill();
+      }
+      rctx.beginPath(); rctx.moveTo(cx, cy);
+      rctx.lineTo(cx + Math.cos(sweepAngle) * R, cy + Math.sin(sweepAngle) * R);
+      rctx.strokeStyle = 'rgba(0,255,0,.55)'; rctx.lineWidth = 1.6; rctx.stroke();
+    }
+    for (const [rf, af] of [[0.66, 0.5], [0.92, 2.35], [0.5, 4.35]]) {
+      rctx.beginPath(); rctx.arc(cx + Math.cos(af) * R * rf, cy + Math.sin(af) * R * rf, 5, 0, Math.PI * 2);
+      rctx.fillStyle = 'rgba(255,255,255,.28)'; rctx.fill();
+    }
+    const radial = [0.14, 0.5, 0.86][bandIndex];
+    const ang = headingUp ? -0.62 : -0.62 + 0.4;
+    const bx = cx + Math.cos(ang) * R * radial, by = cy + Math.sin(ang) * R * radial;
+    rctx.beginPath(); rctx.arc(bx, by, 26, 0, Math.PI * 2); rctx.fillStyle = 'rgba(226,76,248,.14)'; rctx.fill();
+    rctx.beginPath(); rctx.arc(bx, by, 11, 0, Math.PI * 2); rctx.fillStyle = '#E24CF8'; rctx.fill();
+    const word = bandIndex === 0 ? 'VERY CLOSE' : bandIndex === 1 ? 'NEARBY' : 'FAR';
+    rctx.font = '800 17px Inter, sans-serif'; rctx.letterSpacing = '1.2px';
+    const tw = rctx.measureText(word).width;
+    rctx.beginPath(); rctx.roundRect(bx - (tw + 28) / 2, by + 24, tw + 28, 36, 18);
+    rctx.fillStyle = 'rgba(226,76,248,.18)'; rctx.fill();
+    rctx.fillStyle = '#E24CF8'; rctx.textAlign = 'center';
+    rctx.fillText(word, bx, by + 47); rctx.letterSpacing = '0px';
+    if (bandIndex === 0) {
+      rctx.font = '600 12px "JetBrains Mono", monospace';
+      rctx.fillStyle = 'rgba(255,255,255,.5)';
+      rctx.fillText('about 1 m', cx, cy + R - 26);
+    }
+    D.bands.forEach((b, i) => {
+      const row = document.getElementById(`band-${i}`);
+      row.style.borderColor = i === bandIndex ? 'rgba(226,76,248,.55)' : 'rgba(255,255,255,.09)';
+      row.style.background = i === bandIndex ? 'rgba(226,76,248,.10)' : 'rgba(255,255,255,.03)';
+    });
+  }
+
+  // ---- 2. relay -----------------------------------------------------------------------
+  const relay = document.getElementById('relay');
+  const gctx = relay.getContext('2d');
+  const A = [130, 300], B = [500, 130], C = [870, 300];
+  let relayT = 0;              // 0..1 progress through the whole sequence
+  let relayPlaying = false;
+
+  const chipRow = $('#relaychips');
+  const chips = {};
+  [['send', 'Sending…', 'ghost'], ['sent', 'Sent', 'ghost'], ['via', 'via 2 phones', 'violet'], ['done', '✓✓ Delivered', 'violet']]
+    .forEach(([k, text, cls]) => { const c = el('span', `pill ${cls}`, chipRow); c.textContent = text; c.hidden = true; chips[k] = c; });
+  const hopsBox = $('#relayhops');
+  const HOPROWS = [['hop 0', `${D.wire.header} + 12 B text`, '50 B'],
+    ['hop 1', `+ ${D.wire.hopTrace} B hop trace`, '58 B'],
+    ['hop 2', `+ ${D.wire.hopTrace} B hop trace`, '66 B']];
+  $('#relaynote').textContent = `${D.wire.maxFrame} B frame cap · ${D.wire.maxHops} hops`;
+
+  function qpt(p0, cp, p1, p) {
+    const u = 1 - p;
+    return [u * u * p0[0] + 2 * u * p * cp[0] + p * p * p1[0], u * u * p0[1] + 2 * u * p * cp[1] + p * p * p1[1]];
+  }
+  const cpAB = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2 - 90];
+  const cpBC = [(B[0] + C[0]) / 2, (B[1] + C[1]) / 2 - 90];
+  const cpCB = cpBC, cpBA = cpAB;
+
+  function drawRelay() {
+    gctx.clearRect(0, 0, relay.width, relay.height);
+    for (const [p0, cp, p1] of [[A, cpAB, B], [B, cpBC, C]]) {
+      gctx.beginPath(); gctx.setLineDash([3, 8]);
+      gctx.moveTo(p0[0], p0[1]); gctx.quadraticCurveTo(cp[0], cp[1], p1[0], p1[1]);
+      gctx.strokeStyle = 'rgba(255,255,255,.15)'; gctx.lineWidth = 1.3; gctx.stroke(); gctx.setLineDash([]);
+    }
+    const leg1 = Math.min(1, Math.max(0, (relayT - 0.05) / 0.3));
+    const leg2 = Math.min(1, Math.max(0, (relayT - 0.45) / 0.3));
+    for (const [p0, cp, p1, prog] of [[A, cpAB, B, leg1], [B, cpBC, C, leg2]]) {
+      if (prog <= 0) continue;
+      gctx.beginPath();
+      for (let i = 0; i <= 30 * prog; i++) {
+        const q = qpt(p0, cp, p1, i / 30);
+        if (i === 0) gctx.moveTo(q[0], q[1]); else gctx.lineTo(q[0], q[1]);
+      }
+      gctx.strokeStyle = 'rgba(0,255,0,.6)'; gctx.lineWidth = 2.8; gctx.stroke();
+    }
+    const litC = relayT >= 0.75;
+    [[A, 'ALEX', 'SENDS'], [B, 'SAM', 'RELAYS'], [C, 'MIA', 'RECEIVES']].forEach(([p, name, role]) => {
+      const lit = name === 'MIA' && litC;
+      gctx.beginPath(); gctx.arc(p[0], p[1], 46, 0, Math.PI * 2);
+      gctx.fillStyle = 'rgba(255,255,255,.05)'; gctx.fill();
+      gctx.strokeStyle = lit ? 'rgba(226,76,248,.85)' : 'rgba(255,255,255,.18)';
+      gctx.lineWidth = lit ? 2 : 1.4; gctx.stroke();
+      gctx.textAlign = 'center';
+      gctx.fillStyle = lit ? '#E24CF8' : 'rgba(255,255,255,.92)';
+      gctx.font = '700 14px Inter, sans-serif'; gctx.letterSpacing = '3px';
+      gctx.fillText(name, p[0], p[1] - 2);
+      gctx.fillStyle = 'rgba(255,255,255,.38)'; gctx.font = '600 10px Inter, sans-serif'; gctx.letterSpacing = '2px';
+      gctx.fillText(role, p[0], p[1] + 15); gctx.letterSpacing = '0px';
+    });
+    let pt = null;
+    if (relayT >= 0.05 && relayT < 0.35) pt = qpt(A, cpAB, B, Math.min(1, (relayT - 0.05) / 0.3));
+    else if (relayT >= 0.35 && relayT < 0.45) pt = B;
+    else if (relayT >= 0.45 && relayT < 0.75) pt = qpt(B, cpBC, C, Math.min(1, (relayT - 0.45) / 0.3));
+    if (pt) {
+      const py = pt === B ? pt[1] - 78 : pt[1];
+      gctx.beginPath(); gctx.roundRect(pt[0] - 46, py - 22, 92, 44, 12);
+      gctx.fillStyle = 'rgba(0,255,0,.16)'; gctx.fill();
+      gctx.strokeStyle = 'rgba(0,255,0,.9)'; gctx.lineWidth = 1.8; gctx.stroke();
+      gctx.fillStyle = '#00FF00'; gctx.font = '600 13px "JetBrains Mono", monospace'; gctx.textAlign = 'center';
+      gctx.fillText(relayT >= 0.45 ? 'hop 2' : relayT >= 0.35 ? 'hop 1' : 'hop 0', pt[0], py + 5);
+    }
+    chips.send.hidden = !(relayT >= 0.02 && relayT < 0.35);
+    chips.sent.hidden = !(relayT >= 0.35 && relayT < 0.8);
+    chips.via.hidden = !(relayT >= 0.78);
+    chips.done.hidden = !(relayT >= 0.9);
+    hopsBox.innerHTML = HOPROWS.map(([h, k, n], i) => {
+      const on = relayT >= 0.45 + i * 0.18;
+      return `<div style="display:flex;justify-content:space-between;opacity:${on ? 1 : 0.2}">
+        <span style="color:#00FF00">${h}</span><span style="color:rgba(255,255,255,.46)">${k}</span>
+        <span>${n}</span></div>`;
+    }).join('');
+  }
+
+  function send() {
+    relayT = 0; relayPlaying = true;
+    if (RM) { relayT = 1; relayPlaying = false; drawRelay(); }
+  }
+
+  // ---- 3. map -------------------------------------------------------------------------
+  const mapc = document.getElementById('map');
+  const mctx = mapc.getContext('2d');
+  let bearing = -14, zoomK = 1, heatOn = true;
+  const CORE = D.map.features.filter((f) => !['path', 'fence', 'camping'].includes(f.kind));
+  const M_LAT = 111320, M_LON = 111320 * Math.cos(43.964 * Math.PI / 180);
+  const KIND = { stage: '#0A84FF', tent: '#5E5CE6', bar: '#FF9F0A', food: '#FF6B35', wc: '#30D158',
+    medical: '#FF453A', info: '#64D2FF', charging: '#FFD60A', water: '#32ADE6', entrance: '#34C759',
+    exit: '#FF3B30', camping: '#2C6E49', fence: '#8E8E93', path: '#636366', area: '#1E2430' };
+  const hexA = (h, a) => { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
+  const shade = (h, f) => { const n = parseInt(h.slice(1), 16); const c = [n >> 16 & 255, n >> 8 & 255, n & 255].map((v) => Math.max(0, Math.min(255, Math.round(v * f)))); return `rgb(${c})`; };
+
+  function camera() {
+    const p = { lon: 28.6429, lat: 43.9644, s: 1, b: bearing * Math.PI / 180, t: 55 * Math.PI / 180, cx: 0, cy: 0 };
+    const proj = ([lon, lat], h = 0) => {
+      const wx = (lon - p.lon) * M_LON, wy = (lat - p.lat) * M_LAT;
+      const rx = wx * Math.cos(p.b) - wy * Math.sin(p.b);
+      const ry = wx * Math.sin(p.b) + wy * Math.cos(p.b);
+      return [rx * p.s, -ry * p.s * Math.cos(p.t) - h * p.s * Math.sin(p.t)];
+    };
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    for (const f of CORE) for (const ring of f.rings) for (const c of ring) {
+      const q = proj(c, f.height_m * 0.5);
+      minX = Math.min(minX, q[0]); maxX = Math.max(maxX, q[0]);
+      minY = Math.min(minY, q[1]); maxY = Math.max(maxY, q[1]);
+    }
+    const boxW = mapc.width - 90, boxH = mapc.height - 90;
+    const s = Math.min(boxW / (maxX - minX), boxH / (maxY - minY)) * zoomK;
+    const cx = mapc.width / 2 - ((minX + maxX) / 2) * s;
+    const cy = mapc.height / 2 - ((minY + maxY) / 2) * s;
+    return { proj: (c, h) => { const q = proj(c, h); return [q[0] * s + cx, q[1] * s + cy]; }, s };
+  }
+
+  function drawMap() {
+    const { proj } = camera();
+    mctx.clearRect(0, 0, mapc.width, mapc.height);
+    mctx.fillStyle = '#0A0C0F';
+    mctx.beginPath(); mctx.roundRect(0, 0, mapc.width, mapc.height, 16); mctx.fill();
+    if (heatOn) {
+      for (const z of D.heat.zones) {
+        if (!z.poly || z.poly.length < 3) continue;
+        const lv = z.level;
+        mctx.beginPath();
+        const pts = z.poly.map((c) => proj(c, 0.4));
+        mctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) mctx.lineTo(pts[i][0], pts[i][1]);
+        mctx.closePath();
+        mctx.fillStyle = lv === 15 ? 'rgba(128,128,128,.30)' : hexA(CROWD[lv] || '#808080', 0.30);
+        mctx.fill();
+      }
+    }
+    const ordered = D.map.features
+      .map((f) => {
+        const c = f.rings[0];
+        let lo = 0, la = 0;
+        for (const q of c) { lo += q[0]; la += q[1]; }
+        return { f, d: ((lo / c.length) - 28.6429) * Math.sin(bearing * Math.PI / 180) + ((la / c.length) - 43.9644) * Math.cos(bearing * Math.PI / 180) };
+      })
+      .sort((a, b2) => a.d - b2.d).map((x) => x.f);
+    for (const f of ordered) {
+      const col = KIND[f.kind] || '#8E8E93';
+      if (f.line) {
+        mctx.beginPath();
+        f.rings[0].forEach((c, i) => { const q = proj(c); i ? mctx.lineTo(q[0], q[1]) : mctx.moveTo(q[0], q[1]); });
+        mctx.strokeStyle = f.kind === 'fence' ? 'rgba(142,142,147,.5)' : 'rgba(99,99,102,.42)';
+        mctx.lineWidth = f.kind === 'fence' ? 1.4 : 3;
+        mctx.stroke();
+        continue;
+      }
+      const ring = f.rings[0], h = f.height_m;
+      const base = ring.map((c) => proj(c, 0)), top = ring.map((c) => proj(c, h));
+      if (h > 0) {
+        for (let i = 0; i < ring.length - 1; i++) {
+          const a = base[i], b2 = base[i + 1], ta = top[i], tb = top[i + 1];
+          if (b2[1] + a[1] < ta[1] + tb[1]) continue;
+          mctx.beginPath(); mctx.moveTo(a[0], a[1]); mctx.lineTo(b2[0], b2[1]);
+          mctx.lineTo(tb[0], tb[1]); mctx.lineTo(ta[0], ta[1]); mctx.closePath();
+          mctx.fillStyle = shade(col, 0.40); mctx.fill();
+        }
+        mctx.beginPath(); mctx.moveTo(top[0][0], top[0][1]);
+        for (let i = 1; i < top.length; i++) mctx.lineTo(top[i][0], top[i][1]);
+        mctx.closePath(); mctx.fillStyle = hexA(col, .96); mctx.fill();
+        mctx.strokeStyle = shade(col, 1.45); mctx.lineWidth = 1.1; mctx.stroke();
+      } else {
+        mctx.beginPath(); mctx.moveTo(base[0][0], base[0][1]);
+        for (let i = 1; i < base.length; i++) mctx.lineTo(base[i][0], base[i][1]);
+        mctx.closePath();
+        mctx.fillStyle = f.kind === 'area' ? hexA('#1E2430', .92) : hexA(col, .85); mctx.fill();
+      }
+    }
+    mctx.fillStyle = 'rgba(255,255,255,.92)';
+    mctx.font = '600 13px Inter, sans-serif'; mctx.letterSpacing = '2px'; mctx.textAlign = 'center';
+    for (const f of D.map.features) {
+      if (f.kind !== 'stage') continue;
+      const c = f.rings[0].reduce((a, q) => [a[0] + q[0] / f.rings[0].length, a[1] + q[1] / f.rings[0].length], [0, 0]);
+      const q = proj(c, f.height_m);
+      mctx.fillText(f.name.toUpperCase(), q[0], q[1] - 12);
+    }
+    mctx.letterSpacing = '0px';
+    $('#mapmeta').textContent = `${D.map.features.length} features · bearing ${bearing.toFixed(0)}° · tilt 55° · zoom ×${zoomK.toFixed(2)} · heat ${heatOn ? 'on' : 'off'}`;
+  }
+
+  // drag to rotate
+  let dragging = false, lastX = 0;
+  mapc.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; mapc.setPointerCapture(e.pointerId); });
+  mapc.addEventListener('pointerup', () => { dragging = false; });
+  mapc.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    bearing = Math.max(-60, Math.min(60, bearing + (e.clientX - lastX) * 0.4));
+    lastX = e.clientX; drawMap();
+  });
+
+  // ---- 4. desk ------------------------------------------------------------------------
+  let selected = null;
+  const reports = D.reports.map((r) => ({ ...r }));
+  const list = $('#desklist');
+
+  function statusOf(r) {
+    if (r.resolvedLocal) return 'resolved';
+    return r.status;
+  }
+  function renderDesk() {
+    list.innerHTML = '';
+    reports.forEach((r) => {
+      const st = statusOf(r);
+      const b = el('button', 'rep' + (st === 'resolved' ? ' done' : ''), list);
+      b.type = 'button';
+      b.setAttribute('aria-current', String(selected === r.report_id));
+      b.innerHTML = `<span class="code">${r.category}</span>
+        <span class="nm">${D.categories[r.category].deskLabel}</span>
+        <span class="z">z${r.zone_id}</span>
+        <span class="mono" style="font-size:11px;color:rgba(255,255,255,.46)">${r.yes}/${r.threshold}</span>
+        <span class="st ${st}">${st}</span>`;
+      b.onclick = () => { selected = r.report_id; renderDesk(); renderDetail(); drawMapPins(); };
+      b.onkeydown = (e) => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const i = reports.indexOf(r);
+          const next = reports[(i + (e.key === 'ArrowDown' ? 1 : reports.length - 1)) % reports.length];
+          selected = next.report_id; renderDesk(); renderDetail(); drawMapPins();
+          list.querySelector(`[aria-current="true"]`)?.focus();
+        }
+      };
+    });
+    $('#deskcount').textContent = `${reports.filter((r) => statusOf(r) === 'active' || statusOf(r) === 'escalated').length} open · ${reports.length} total`;
+  }
+  function renderDetail() {
+    const box = $('#deskdetail');
+    const r = reports.find((x) => x.report_id === selected);
+    if (!r) { box.innerHTML = '<p class="cap">Pick a report on the left.</p>'; return; }
+    const cat = D.categories[r.category];
+    const st = statusOf(r);
+    box.innerHTML = `
+      <div class="row" style="gap:10px">
+        <span class="mono" style="font-size:26px;color:#00FF00;line-height:1">${r.category}</span>
+        <span class="disp" style="font-size:22px">${cat.deskLabel}</span>
+        <span class="pill ${st === 'resolved' ? 'ghost' : st === 'escalated' ? 'alert' : 'ghost'}" style="margin-left:auto">${st}</span>
+      </div>
+      <dl class="kv" style="margin-top:14px">
+        <dt>position</dt><dd>${Number(r.lat).toFixed(4)}, ${Number(r.lon).toFixed(4)}</dd>
+        <dt>zone</dt><dd>${r.zone_id}</dd>
+        <dt>yes / no</dt><dd>${r.yes} / ${r.no}</dd>
+        <dt>threshold</dt><dd>${r.threshold}</dd>
+        <dt>ttl</dt><dd>${cat.ttlSec} s</dd>
+      </dl>
+      <p class="cap" style="margin-top:12px">Stored position is 6 dp, the desk renders 4. No reporter is identified.</p>
+      <p class="mono" style="margin-top:12px;font-size:11px;color:var(--alert)">no note · no photo · no severity · no user id</p>
+      <div class="row" style="margin-top:16px">
+        <button class="pill ${st === 'resolved' ? 'ghost' : 'primary'}" id="resolve">${st === 'resolved' ? 'Reopen' : 'Resolve'}</button>
+        <span class="cap" id="resolveout"></span>
+      </div>`;
+    $('#resolve').onclick = () => {
+      r.resolvedLocal = st !== 'resolved';
+      if (r.resolvedLocal) $('#resolveout').textContent = 'signed RESOLVE frame sent';
+      renderDesk(); renderDetail(); drawMapPins();
+    };
+  }
+
+  // desk mini map, drawn into the same canvas only while the desk is visible
+  function drawMapPins() {}
+
+  // ---- 5. heat ------------------------------------------------------------------------
+  const zband = $('#zband');
+  const zoneEls = [];
+  function buildHeat() {
+    D.heat.zones.forEach((z) => {
+      const unknown = z.level === 15;
+      const b = el('button', 'zcell', zband);
+      b.type = 'button';
+      b.dataset.unknown = unknown ? '1' : '0';
+      b.setAttribute('aria-pressed', 'false');
+      b.style.background = unknown ? 'rgba(255,255,255,.07)' : CROWD[z.level];
+      b.innerHTML = `<span class="zi">${z.zone_id}</span><span class="zn">${unknown ? 'no data' : z.name}</span>`;
+      b.onclick = () => selectZone(z.zone_id);
+      zoneEls.push(b);
+    });
+    $('#zlegend').innerHTML = CROWD_NAME.map((n, i) =>
+      `<span class="row" style="gap:7px"><i style="width:9px;height:9px;border-radius:50%;background:${CROWD[i]}"></i>
+       <span class="lbl">${n}</span></span>`).join('') +
+      `<span class="row" style="gap:7px"><i style="width:9px;height:9px;border-radius:50%;border:1px dashed rgba(255,255,255,.6)"></i>
+       <span class="lbl">0x0F · no data</span></span>`;
+    const lv = D.heat.zones.map((z) => z.level);
+    let hex = '';
+    for (let i = 0; i < lv.length; i += 2) hex += ((lv[i] << 4) | (lv[i + 1] ?? 0)).toString(16).toUpperCase().padStart(2, '0') + ' ';
+    $('#zpacked').textContent = `32 zones → 16 bytes · ${hex.trim()}`;
+    selectZone(0);
+  }
+  function selectZone(id) {
+    const z = D.heat.zones.find((x) => x.zone_id === id) || D.heat.zones[0];
+    zoneEls.forEach((b, i) => b.setAttribute('aria-pressed', String(i === z.zone_id)));
+    const unknown = z.level === 15;
+    $('#zdetail').innerHTML = `
+      <div class="row spread">
+        <span class="disp" style="font-size:22px">${z.name}</span>
+        <span class="pill ${unknown ? 'ghost' : 'primary'}">${unknown ? '0x0F · no data' : CROWD_NAME[z.level]}</span>
+      </div>
+      <dl class="kv" style="margin-top:12px">
+        <dt>zone_id</dt><dd>${z.zone_id}</dd>
+        <dt>slug</dt><dd>${z.slug}</dd>
+        <dt>reporters</dt><dd>${z.reporters}</dd>
+        <dt>snapshot</dt><dd>${D.heat.snapshotAt} (ttl ${D.heat.ttlSec} s)</dd>
+      </dl>
+      <p class="cap" style="margin-top:10px">${unknown
+        ? 'Fewer than three distinct reporters in the window and no fresh organizer level, so the map shows grey — not Quiet.'
+        : 'A level needs at least three distinct reporters. An organizer level younger than fifteen minutes always wins.'}</p>`;
+  }
+
+  // ---- wiring -------------------------------------------------------------------------
+  function drawAll() {
+    if (current === 'radar') drawRadar();
+    if (current === 'relay') drawRelay();
+    if (current === 'map') drawMap();
+    if (current === 'desk') { renderDesk(); renderDetail(); }
+  }
+
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if (current === 'radar') {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        bandIndex = Math.max(0, Math.min(2, bandIndex + (e.key === 'ArrowRight' ? -1 : 1)));
+        drawRadar(); e.preventDefault();
+      }
+      if (e.key.toLowerCase() === 'h') { headingUp = !headingUp; drawRadar(); }
+    } else if (current === 'relay') {
+      if (e.key === ' ' || e.key === 'Enter') { send(); e.preventDefault(); }
+    } else if (current === 'map') {
+      if (e.key === '+' || e.key === '=') { zoomK = Math.min(3, zoomK * 1.15); drawMap(); }
+      if (e.key === '-') { zoomK = Math.max(0.6, zoomK / 1.15); drawMap(); }
+      if (e.key === '0') { zoomK = 1; bearing = -14; drawMap(); }
+      if (e.key.toLowerCase() === 'h') { heatOn = !heatOn; drawMap(); }
+    } else if (current === 'heat') {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const cur = Number(document.querySelector('.zcell[aria-pressed="true"]')?.querySelector('.zi')?.textContent ?? 0);
+        const next = (cur + (e.key === 'ArrowRight' ? 1 : D.heat.zones.length - 1)) % D.heat.zones.length;
+        selectZone(next); zoneEls[next].focus(); e.preventDefault();
+      }
+    }
+  });
+
+  // D.heat.zones has no polygon; borrow the geometry from the map fixture by slug
+  const zonePoly = new Map(D.heatZones.map((z) => [z.slug, z.polygon]));
+  D.heat.zones.forEach((z) => { z.poly = zonePoly.get(z.slug) || []; });
+
+  buildHeat();
+  show('radar');
+
+  // animation loop: only the radar sweep and the relay run on a clock, and only when motion is on
+  let last = 0;
+  function frame(ts) {
+    const dt = last ? Math.min(0.05, (ts - last) / 1000) : 0;
+    last = ts;
+    if (current === 'radar' && !RM) { sweepAngle += dt * 1.6; drawRadar(); }
+    if (current === 'relay' && relayPlaying) {
+      relayT += dt / 1.9;
+      if (relayT >= 1) { relayT = 1; relayPlaying = false; }
+      drawRelay();
+      const hops = document.getElementById('relayhops');
+      if (hops) { /* re-render happens inside drawRelay */ }
+    }
+    requestAnimationFrame(frame);
+  }
+  if (!RM) requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

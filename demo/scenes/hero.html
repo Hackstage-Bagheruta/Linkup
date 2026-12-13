@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LinkUp hero</title>
+<link rel="stylesheet" href="kit.css">
+<style>
+  .copy { position: absolute; left: 72px; right: 72px; top: 150px; }
+  .card { position: absolute; left: 0; right: 0; top: 0; }
+  .kicker { display: block; margin-bottom: 26px; font-size: 17px; letter-spacing: .2em; }
+  .line { display: block; overflow: hidden; }
+  .line > span { display: block; will-change: transform, opacity; }
+  .sub { margin-top: 30px; font-size: 30px; line-height: 1.28; max-width: 800px; letter-spacing: -.01em; }
+  .hud {
+    position: absolute; left: 72px; right: 72px; bottom: 64px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 15px; letter-spacing: .18em; text-transform: uppercase;
+  }
+  .track { position: absolute; left: 72px; right: 72px; bottom: 44px; height: 2px; background: rgba(255,255,255,.12); }
+  .track > i { display: block; height: 100%; background: #00FF00; width: 0; }
+  .tiles { position: absolute; left: 72px; right: 72px; top: 760px; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .tile { border: 1px solid rgba(255,255,255,.09); background: rgba(255,255,255,.05); border-radius: 14px; padding: 14px 18px; display: flex; align-items: center; gap: 16px; }
+  .tile .code { font-family: "JetBrains Mono", monospace; font-size: 34px; color: #00FF00; line-height: 1; }
+  .tile .nm { font-family: Inter, sans-serif; font-weight: 700; font-size: 19px; letter-spacing: -.01em; color: #fff; }
+  .tile .th { margin-left: auto; font-family: "JetBrains Mono", monospace; font-size: 13px; color: rgba(255,255,255,.46); }
+  .chiprow { position: absolute; left: 72px; right: 72px; top: 1404px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .lock { position: absolute; left: 72px; right: 72px; top: 700px; display: flex; flex-direction: column; align-items: flex-start; gap: 34px; }
+  .mark { width: 176px; height: 176px; border-radius: 52px; background: #00FF00; transform: skew(-6deg); display: grid; place-items: center; }
+  .mark span { font-family: var(--font-disp); font-stretch: extra-condensed; font-weight: 900; font-size: 116px; color: #000; transform: skew(6deg); line-height: 1; }
+  .wordmark { font-size: 168px; letter-spacing: -.045em; text-transform: uppercase; }
+  .wire { position: absolute; left: 72px; right: 72px; top: 1244px; border: 1px solid rgba(255,255,255,.09); background: rgba(255,255,255,.04); border-radius: 14px; padding: 18px 20px; }
+  .wire .hd { display: flex; justify-content: space-between; font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: rgba(255,255,255,.46); margin-bottom: 10px; }
+  .wire .hd b { color: #00FF00; font-weight: 700; }
+  .wire table { width: 100%; border-collapse: collapse; font-family: "JetBrains Mono", monospace; font-size: 14px; }
+  .wire td { padding: 2.5px 0; color: rgba(255,255,255,.66); white-space: nowrap; }
+  .wire td.off { width: 44px; color: rgba(255,255,255,.30); }
+  .wire td.ty { width: 82px; color: rgba(255,255,255,.40); }
+  .wire td.f { color: #fff; }
+  .wire td.f.on { color: #00FF00; }
+  .lock-wrap { position: absolute; left: 72px; right: 72px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 26px; text-align: center; }
+  canvas { position: absolute; inset: 0; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="backdrop"></div>
+  <div class="grid-lines"></div>
+  <canvas id="art" width="1080" height="1920"></canvas>
+
+  <div class="copy">
+    <div class="card" id="c1">
+      <span class="kicker lbl mono" id="b1k">22:41 · MAIN STAGE · NIBIRU</span>
+      <span class="line"><span class="disp" id="b1a">NO</span></span>
+      <span class="line"><span class="disp" id="b1b">SIGNAL</span></span>
+      <p class="sub body" id="b1s">The network goes first. Every full field knows this.</p>
+    </div>
+
+    <div class="card" id="c2">
+      <span class="kicker lbl on mono">BLUETOOTH</span>
+      <span class="line"><span class="disp" id="b2a">STILL</span></span>
+      <span class="line"><span class="disp on" id="b2b">WORKS.</span></span>
+      <p class="sub body" id="b2s">LinkUp runs on the radio every phone already has.</p>
+    </div>
+
+    <div class="card" id="c3">
+      <span class="kicker lbl mono">01 / RELAY</span>
+      <span class="line"><span class="disp" id="b3a">A STRANGER’S</span></span>
+      <span class="line"><span class="disp" id="b3b">PHONE CARRIES IT.</span></span>
+      <p class="sub body" id="b3s">Two hops maximum. Nothing floods the crowd.</p>
+    </div>
+
+    <div class="card" id="c4">
+      <span class="kicker lbl mono">02 / RADAR</span>
+      <span class="line"><span class="disp" id="b4a">WORDS,</span></span>
+      <span class="line"><span class="disp on" id="b4b">NOT METRES.</span></span>
+      <p class="sub body" id="b4s">Very close · Nearby · Far. The band holds when a body blocks the signal.</p>
+    </div>
+
+    <div class="card" id="c5">
+      <span class="kicker lbl mono">03 / MAP</span>
+      <span class="line"><span class="disp" id="b5a">THE WHOLE SITE.</span></span>
+      <span class="line"><span class="disp on" id="b5b">NO TILES.</span></span>
+      <p class="sub body" id="b5s">125 polygons from the repository, tilted to 55°. Zero network requests.</p>
+    </div>
+
+    <div class="card" id="c6">
+      <span class="kicker lbl mono">04 / REPORTS</span>
+      <span class="line"><span class="disp" id="b6a">TEN CATEGORIES.</span></span>
+      <span class="line"><span class="disp on" id="b6b">CODES 0–9.</span></span>
+      <p class="sub body" id="b6s">The same integers on the phone and on the organizer desk.</p>
+    </div>
+  </div>
+
+  <div class="tiles" id="tiles"></div>
+  <div class="chiprow" id="chips"></div>
+
+  <div class="wire" id="wire"></div>
+
+  <div class="lock" id="lock">
+    <div class="mark"><span>L</span></div>
+    <div class="disp wordmark" id="wm">LinkUp</div>
+    <span class="kicker lbl on mono" id="lockkick">offline first</span>
+    <div class="pill primary" id="lockpill">Works offline · Bluetooth on</div>
+    <span class="mono" id="locknote" style="font-size:15px;letter-spacing:.16em;text-transform:uppercase">No account. No server.</span>
+  </div>
+
+  <div class="hud">
+    <span class="mono" id="hudl">NIBIRU · DEMO</span>
+    <span class="mono" id="hudr">00:00</span>
+  </div>
+  <div class="track"><i id="trk"></i></div>
+  <div class="crop tl"></div><div class="crop tr"></div><div class="crop bl"></div><div class="crop br"></div>
+</div>
+
+<script src="data.js"></script>
+<script src="kit.js"></script>
+<script src="kit-map.js"></script>
+<script src="hero.js"></script>
+</body>
+</html>

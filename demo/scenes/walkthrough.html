@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LinkUp walkthrough</title>
+<link rel="stylesheet" href="kit.css">
+<style>
+  .stage { width: 1920px; height: 1080px; }
+  canvas#art { position: absolute; inset: 0; }
+
+  .wt-top {
+    position: absolute; left: 0; right: 0; top: 0; height: 84px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 80px; border-bottom: 1px solid rgba(255,255,255,.09);
+  }
+  .wt-top .brand { display: flex; align-items: center; gap: 14px; }
+  .wt-top .bm { width: 30px; height: 30px; border-radius: 10px; background: #00FF00; transform: skew(-6deg); display: grid; place-items: center; }
+  .wt-top .bm span { font-family: var(--font-disp); font-stretch: extra-condensed; font-weight: 900; font-size: 22px; color: #000; transform: skew(6deg); line-height: 1; }
+  .wt-top .name { font-family: var(--font-disp); font-stretch: extra-condensed; font-weight: 900; font-size: 24px; letter-spacing: .01em; text-transform: uppercase; }
+  .wt-top .tag { font-family: var(--font-ui); font-weight: 800; font-size: 12px; letter-spacing: .22em; text-transform: uppercase; color: rgba(255,255,255,.46); }
+  .wt-top .chap { font-family: var(--font-mono); font-size: 14px; letter-spacing: .14em; color: #00FF00; }
+  .wt-top .right { display: flex; align-items: center; gap: 22px; }
+  .wt-top .tc { font-family: var(--font-mono); font-size: 14px; color: rgba(255,255,255,.46); }
+  .progress { position: absolute; left: 0; top: 84px; height: 2px; background: rgba(255,255,255,.08); width: 100%; }
+  .progress > i { display: block; height: 100%; background: #00FF00; width: 0; }
+
+  .chapter { position: absolute; left: 0; right: 0; top: 86px; bottom: 0; }
+  .head { position: absolute; left: 80px; top: 46px; width: 900px; }
+  .head .k { display: block; font-family: var(--font-ui); font-weight: 800; font-size: 13px; letter-spacing: .24em; text-transform: uppercase; color: rgba(255,255,255,.46); margin-bottom: 16px; }
+  .head .l { display: block; overflow: hidden; }
+  .head .l > span { display: inline-block; }
+  .body { position: absolute; left: 80px; right: 80px; top: 336px; height: 480px; }
+
+  .card { border: 1px solid rgba(255,255,255,.09); background: rgba(255,255,255,.045); border-radius: 22px; }
+  .card.pad { padding: 22px 24px; }
+  .kpi { font-family: var(--font-mono); font-size: 13px; color: rgba(255,255,255,.46); letter-spacing: .04em; }
+  .kpi b { color: #00FF00; font-weight: 600; }
+  .h2s { font-family: var(--font-disp); font-stretch: condensed; font-weight: 900; font-size: 20px; letter-spacing: .02em; text-transform: uppercase; }
+  .note { font-family: var(--font-ui); font-size: 14px; color: rgba(255,255,255,.46); line-height: 1.45; }
+
+  .devcard { width: 330px; border: 1px solid rgba(255,255,255,.10); background: rgba(255,255,255,.04); border-radius: 22px; padding: 22px; }
+  .devcard .who { font-family: var(--font-ui); font-weight: 800; font-size: 13px; letter-spacing: .2em; text-transform: uppercase; color: rgba(255,255,255,.66); }
+  .devcard .role { font-family: var(--font-ui); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: rgba(255,255,255,.40); }
+  .sas { font-family: var(--font-mono); font-size: 46px; letter-spacing: .1em; color: #fff; }
+  .sas .sp { color: rgba(255,255,255,.22); }
+
+  .tile { border: 1px solid rgba(255,255,255,.09); background: rgba(255,255,255,.045); border-radius: 14px; padding: 10px 14px; display: flex; align-items: center; gap: 12px; }
+  .tile .code { font-family: var(--font-mono); font-size: 26px; color: #00FF00; line-height: 1; }
+  .tile .nm { font-family: var(--font-ui); font-weight: 700; font-size: 15px; color: #fff; }
+  .tile .th { margin-left: auto; font-family: var(--font-mono); font-size: 12px; color: rgba(255,255,255,.46); }
+
+  .zcell { border-radius: 10px; display: flex; flex-direction: column; justify-content: flex-end; padding: 8px; }
+  .zcell .zid { font-family: var(--font-mono); font-size: 11px; color: rgba(0,0,0,.55); }
+  .zcell .zl { font-family: var(--font-ui); font-weight: 800; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; }
+
+  .lockup { position: absolute; left: 0; right: 0; top: 60px; bottom: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 26px; }
+  .lockup .mark { width: 130px; height: 130px; border-radius: 38px; background: #00FF00; transform: skew(-6deg); display: grid; place-items: center; }
+  .lockup .mark span { font-family: var(--font-disp); font-stretch: extra-condensed; font-weight: 900; font-size: 86px; color: #000; transform: skew(6deg); line-height: 1; }
+  #capband { position: absolute; left: 0; right: 0; bottom: 40px; display: flex; justify-content: center; pointer-events: none; }
+  #capband > span {
+    font-family: Inter, var(--font-ui); font-weight: 600; font-size: 30px; line-height: 1.32; letter-spacing: -.005em;
+    color: #fff; text-align: center; max-width: 1440px; padding: 12px 26px; border-radius: 8px;
+    background: rgba(0,0,0,.62); text-wrap: balance;
+  }
+  .lockup .wm { font-size: 120px; letter-spacing: -.045em; text-transform: uppercase; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="backdrop"></div>
+  <div class="grid-lines"></div>
+  <canvas id="art" width="1920" height="1080"></canvas>
+
+  <div class="wt-top">
+    <div class="brand">
+      <div class="bm"><span>L</span></div>
+      <span class="name">LinkUp</span>
+      <span class="tag">Field notes</span>
+    </div>
+    <div class="right">
+      <span class="chap" id="chap">01 / COLD OPEN</span>
+      <span class="tc" id="tc">00:00</span>
+    </div>
+  </div>
+  <div class="progress"><i id="prog"></i></div>
+
+  <div id="chapters"></div>
+
+  <div id="capband" aria-hidden="true"><span id="captext"></span></div>
+</div>
+<script src="data.js"></script>
+<script src="kit.js"></script>
+<script src="kit-map.js"></script>
+<script src="walkthrough.js"></script>
+</body>
+</html>

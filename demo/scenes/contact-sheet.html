@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LinkUp contact sheet</title>
+<link rel="stylesheet" href="kit.css">
+<style>
+  body { overflow: visible; }
+  #sheet { width: 3840px; padding: 96px 100px 80px; background: #000; position: relative; }
+  .hd { display: flex; align-items: flex-end; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,.12); padding-bottom: 26px; }
+  .hd .t { font-family: var(--font-disp); font-stretch: extra-condensed; font-weight: 900; font-size: 92px; letter-spacing: -.03em; text-transform: uppercase; line-height: .9; }
+  .hd .t em { font-style: normal; color: #00FF00; }
+  .hd .m { font-family: var(--font-mono); font-size: 22px; color: rgba(255,255,255,.46); text-align: right; line-height: 1.6; }
+  .sec { margin-top: 54px; }
+  .sec > .lbl { font-family: var(--font-ui); font-weight: 800; font-size: 20px; letter-spacing: .24em; text-transform: uppercase; color: rgba(255,255,255,.46); margin-bottom: 16px; }
+  .row { display: flex; gap: 16px; align-items: flex-start; }
+  figure { margin: 0; }
+  figure img { display: block; border-radius: 12px; border: 1px solid rgba(255,255,255,.10); }
+  figcaption { margin-top: 9px; font-family: var(--font-mono); font-size: 17px; color: rgba(255,255,255,.46); letter-spacing: .02em; }
+  .foot { margin-top: 54px; border-top: 1px solid rgba(255,255,255,.12); padding-top: 22px; display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 20px; color: rgba(255,255,255,.40); }
+</style>
+</head>
+<body>
+<div id="sheet">
+  <div class="hd">
+    <div class="t">LinkUp <em>contact sheet</em></div>
+    <div class="m" id="meta"></div>
+  </div>
+  <div id="sections"></div>
+  <div class="foot"><span id="footl"></span><span id="footr"></span></div>
+</div>
+<script src="contact-data.js"></script>
+<script src="kit.js"></script>
+<script>
+(function () {
+  const D = window.CONTACT;
+  const root = document.getElementById('sections');
+  const pending = [];
+  for (const sec of D.sections) {
+    const box = document.createElement('div');
+    box.className = 'sec';
+    const lbl = document.createElement('div');
+    lbl.className = 'lbl';
+    lbl.textContent = sec.label;
+    box.appendChild(lbl);
+    const row = document.createElement('div');
+    row.className = 'row';
+    for (const f of sec.frames) {
+      const fig = document.createElement('figure');
+      const img = document.createElement('img');
+      img.style.height = sec.height + 'px';
+      img.style.width = 'auto';
+      pending.push(new Promise((res) => { img.onload = res; img.onerror = res; }));
+      img.src = f.src;
+      const cap = document.createElement('figcaption');
+      cap.textContent = f.label;
+      fig.appendChild(img);
+      fig.appendChild(cap);
+      row.appendChild(fig);
+    }
+    box.appendChild(row);
+    root.appendChild(box);
+  }
+  document.getElementById('meta').innerHTML = D.meta.join('<br>');
+  document.getElementById('footl').textContent = D.foot[0];
+  document.getElementById('footr').textContent = D.foot[1];
+  // the renderer waits on LU.ready; the sheet is ready once every still has decoded
+  window.LU = window.LU || {};
+  window.LU.duration = 1;
+  window.LU.fps = 1;
+  window.LU.cut = 'contact-sheet';
+  window.LU.renderAt = () => true;
+  Promise.all(pending.concat([document.fonts ? document.fonts.ready : Promise.resolve()])).then(() => {
+    window.LU.ready = true;
+  });
+})();
+</script>
+</body>
+</html>

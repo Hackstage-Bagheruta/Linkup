@@ -1,0 +1,188 @@
+/* LinkUp demo kit — the design language of docs/design/tokens.md and organizer-web/styles.css,
+   expressed for the renderer. Nothing here animates on its own: every moving value is written by
+   kit.js from the scene clock `t`, so a given (cut, t) always produces the same pixels. */
+
+:root {
+  /* app tokens — docs/design/tokens.md §1 */
+  --bg: #000000;
+  --surface0: #0C0D0C;
+  --surface1: #161816;
+  --surface2: #191B19;
+  --glass-fill: rgba(255, 255, 255, .05);
+  --glass-stroke: rgba(255, 255, 255, .09);
+  --text: #FFFFFF;
+  --text-2: rgba(255, 255, 255, .66);
+  --text-3: rgba(255, 255, 255, .46);
+  --accent: #00FF00;
+  --on-accent: #000000;
+  --accent-soft: rgba(0, 255, 0, .16);
+  --alert: #FF6A60;
+  --alert-soft: rgba(255, 106, 96, .16);
+  --violet: #E24CF8;
+  --violet-soft: rgba(226, 76, 248, .16);
+  --violet-glow: rgba(223, 11, 246, .07);
+  /* crowd scale — docs/design/tokens.md §1c */
+  --crowd-0: #00FF00;
+  --crowd-1: #00FF00;
+  --crowd-2: #FFE14D;
+  --crowd-3: #FF9F1C;
+  --crowd-4: #FF3B30;
+  /* organizer desk shell — organizer-web/styles.css */
+  --desk-bg: #080908;
+  --desk-panel: #111311;
+  --desk-panel-2: #171A17;
+  --desk-stroke: #282D28;
+  --desk-text: #F4F6F3;
+  --desk-muted: #9DA49D;
+
+  --radius-card: 22px;
+  --radius-inner: 14px;
+
+  /* fonts are local only — no webfont is fetched, ever */
+  --font-disp: "Noto Sans";
+  --font-ui: Inter, "Noto Sans", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+.stage {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg);
+  isolation: isolate;
+}
+
+/* Layered backdrop: one soft green bloom top-left, one pink bloom bottom-right, plus a
+   hairline technical grid. 60-30-10 with the accents kept small. */
+.backdrop {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 70% 45% at 12% -6%, rgba(0, 255, 0, .10), transparent 62%),
+    radial-gradient(ellipse 60% 40% at 96% 104%, rgba(226, 76, 248, .10), transparent 60%),
+    var(--bg);
+}
+.grid-lines {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, .04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, .04) 1px, transparent 1px);
+  background-size: 120px 120px;
+  opacity: .55;
+  mask-image: radial-gradient(ellipse 100% 80% at 50% 40%, #000 30%, transparent 92%);
+}
+
+/* ---- type roles (docs/design/tokens.md §2) ---- */
+.disp {
+  font-family: var(--font-disp);
+  display: inline-block;
+  font-stretch: extra-condensed;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: -.035em;
+  line-height: .86;
+  display: block;
+}
+.disp .on { color: var(--accent); }
+.disp .pink { color: var(--violet); }
+.disp .coral { color: var(--alert); }
+.disp .dim { color: var(--text-3); }
+
+.lbl {
+  font-family: var(--font-ui);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .16em;
+  font-size: 15px;
+  color: var(--text-3);
+}
+.lbl.on { color: var(--accent); }
+.lbl.pink { color: var(--violet); }
+.lbl.coral { color: var(--alert); }
+
+.body {
+  font-family: var(--font-ui);
+  font-weight: 450;
+  color: var(--text-2);
+  letter-spacing: -.005em;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  letter-spacing: -.01em;
+  color: var(--text-2);
+}
+.mono .on { color: var(--accent); }
+.mono .pink { color: var(--violet); }
+.mono .coral { color: var(--alert); }
+
+/* ---- surfaces ---- */
+.glass {
+  background: var(--glass-fill);
+  border: 1px solid var(--glass-stroke);
+  border-radius: var(--radius-card);
+  backdrop-filter: blur(14px);
+}
+.hair { height: 1px; background: var(--glass-stroke); }
+.rule { height: 2px; background: var(--accent); }
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .5em;
+  border-radius: 999px;
+  padding: 9px 16px;
+  font-family: var(--font-disp);
+  font-stretch: condensed;
+  font-weight: 900;
+  font-size: 16px;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.pill.mono { font-family: var(--font-mono); font-stretch: normal; letter-spacing: 0; font-size: 14px; }
+.pill.primary { background: var(--accent); color: var(--on-accent); }
+.pill.ghost { border: 1px solid var(--glass-stroke); background: var(--glass-fill); color: var(--text); }
+.pill.violet { background: var(--violet-soft); color: var(--violet); }
+.pill.alert { background: var(--alert-soft); color: var(--alert); }
+.pill.accent-soft { background: var(--accent-soft); color: var(--accent); }
+
+/* corner registration marks: the technical/editorial signature of the deck */
+.crop {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  border: 1px solid rgba(255, 255, 255, .22);
+}
+.crop.tl { top: 40px; left: 40px; border-right: 0; border-bottom: 0; }
+.crop.tr { top: 40px; right: 40px; border-left: 0; border-bottom: 0; }
+.crop.bl { bottom: 40px; left: 40px; border-right: 0; border-top: 0; }
+.crop.br { bottom: 40px; right: 40px; border-left: 0; border-top: 0; }
+
+.wm {
+  position: absolute;
+  font-family: var(--font-ui);
+  font-weight: 800;
+  font-size: 15px;
+  letter-spacing: .2em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.wm b { color: var(--text); font-weight: 900; }
+
+/* the room is dark; reduce-motion is honoured by kit.js zeroing every transition */
+@media (prefers-reduced-motion: reduce) {
+  .glass { backdrop-filter: none; }
+}

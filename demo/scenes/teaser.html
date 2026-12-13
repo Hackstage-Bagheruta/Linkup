@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LinkUp teaser</title>
+<link rel="stylesheet" href="kit.css">
+<style>
+  .stage { width: 1080px; height: 1080px; }
+  .copy { position: absolute; left: 84px; right: 84px; top: 96px; text-align: center; }
+  .card { position: absolute; left: 0; right: 0; top: 0; }
+  .line { display: block; overflow: hidden; }
+  .line > span { display: inline-block; will-change: transform, opacity; }
+  .kicker { display: block; margin-bottom: 20px; font-size: 16px; letter-spacing: .22em; }
+  .sub { margin-top: 22px; font-size: 26px; line-height: 1.3; color: rgba(255,255,255,.66); }
+  .lock { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; flex-direction: column;
+          justify-content: center; align-items: center; gap: 22px; text-align: center; }
+  .mark { width: 120px; height: 120px; border-radius: 36px; background: #00FF00; transform: skew(-6deg); display: grid; place-items: center; }
+  .mark span { font-family: var(--font-disp); font-stretch: extra-condensed; font-weight: 900; font-size: 78px; color: #000; transform: skew(6deg); line-height: 1; }
+  .wordmark { font-size: 120px; letter-spacing: -.045em; text-transform: uppercase; }
+  .foot { position: absolute; left: 84px; right: 84px; bottom: 56px; display: flex; justify-content: space-between;
+          align-items: center; font-size: 14px; letter-spacing: .2em; text-transform: uppercase; color: rgba(255,255,255,.46); }
+  canvas { position: absolute; inset: 0; }
+  .track { position: absolute; left: 84px; right: 84px; bottom: 38px; height: 2px; background: rgba(255,255,255,.12); }
+  .track > i { display: block; height: 100%; background: #00FF00; width: 0; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="backdrop"></div>
+  <div class="grid-lines"></div>
+  <canvas id="art" width="1080" height="1080"></canvas>
+
+  <div class="copy">
+    <div class="card" id="t1">
+      <span class="kicker lbl mono">22:41 · MAIN STAGE</span>
+      <span class="line"><span class="disp" id="t1a">NO</span></span>
+      <span class="line"><span class="disp" id="t1b">SIGNAL.</span></span>
+    </div>
+    <div class="card" id="t2">
+      <span class="kicker lbl on mono">01 / RELAY</span>
+      <span class="line"><span class="disp" id="t2a">TWO</span></span>
+      <span class="line"><span class="disp on" id="t2b">HOPS.</span></span>
+    </div>
+    <div class="card" id="t3">
+      <span class="kicker lbl mono">02 / RADAR</span>
+      <span class="line"><span class="disp" id="t3a">WORDS,</span></span>
+      <span class="line"><span class="disp on" id="t3b">NOT METRES.</span></span>
+    </div>
+  </div>
+
+  <div class="lock" id="lock">
+    <div class="mark"><span>L</span></div>
+    <div class="disp wordmark" id="wm">LinkUp</div>
+    <div class="pill primary" id="lockpill">Works offline · Bluetooth on</div>
+  </div>
+
+  <div class="foot"><span class="mono" id="footl">LinkUp</span><span class="mono" id="footr">00:00</span></div>
+  <div class="track"><i id="trk"></i></div>
+</div>
+<script src="data.js"></script>
+<script src="kit.js"></script>
+<script src="teaser.js"></script>
+</body>
+</html>

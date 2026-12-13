@@ -1,0 +1,87 @@
+{
+  "captionStyle": "FontName=Inter,Bold=1,FontSize=30,Spacing=1.2,PrimaryColour=&H00FFFFFF,OutlineColour=&H96000000,BackColour=&H96000000,BorderStyle=3,Outline=12,Shadow=0,MarginV=54,MarginL=90,MarginR=90,Alignment=2",
+  "cuts": [
+    {
+      "id": "hero",
+      "scene": "scenes/hero.html",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "duration": 30,
+      "out": "out/linkup-hero-30s-1080x1920.mp4",
+      "crf": 18,
+      "preset": "medium",
+      "threads": 4,
+      "stills": [
+        1.4,
+        4.8,
+        7.6,
+        9.6,
+        14.8,
+        18.6,
+        21.0,
+        23.4,
+        27.8
+      ],
+      "encode": "local"
+    },
+    {
+      "id": "teaser",
+      "scene": "scenes/teaser.html",
+      "width": 1080,
+      "height": 1080,
+      "fps": 30,
+      "duration": 10,
+      "out": "out/linkup-teaser-10s-1080x1080.mp4",
+      "crf": 18,
+      "preset": "medium",
+      "threads": 2,
+      "stills": [
+        0.9,
+        2.0,
+        3.3,
+        4.6,
+        6.2,
+        7.2,
+        8.6
+      ],
+      "encode": "local"
+    },
+    {
+      "id": "walkthrough",
+      "scene": "scenes/walkthrough.html",
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "duration": 288,
+      "out": "out/linkup-walkthrough-4m48-1920x1080.mp4",
+      "crf": 20,
+      "preset": "medium",
+      "threads": 4,
+      "encode": "remote",
+      "stills": [
+        4.0,
+        14.0,
+        26.0,
+        44.0,
+        60.0,
+        72.0,
+        84.0,
+        102.0,
+        116.0,
+        132.0,
+        142.0,
+        160.0,
+        172.0,
+        190.0,
+        202.0,
+        216.0,
+        238.0,
+        248.0,
+        262.0,
+        270.0,
+        284.0
+      ]
+    }
+  ]
+}
