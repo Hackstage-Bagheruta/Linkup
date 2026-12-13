@@ -24,8 +24,8 @@ object ReleaseWording {
     // P1 11a6cd45 first-run Step 2: the single Bluetooth explainer (docs/research/permission-onboarding-audit.md §3/§5)
     const val BLUETOOTH_EXPLAINER_TITLE = "Find friends without signal"
     const val BLUETOOTH_EXPLAINER_BODY =
-        "LinkUp connects directly to nearby phones over Bluetooth, so you can find friends, chat, and " +
-            "receive festival alerts with no cell signal or Wi-Fi."
+        "LinkUp connects directly to nearby phones over Bluetooth so you can find friends, chat, and " +
+            "receive official alerts with no cell signal or Wi-Fi."
     const val BLUETOOTH_EXPLAINER_LOCATION_LEGACY =
         "On this Android version the system also requires Location access to scan for nearby Bluetooth " +
             "devices. LinkUp never tracks or shares your location."
@@ -124,7 +124,7 @@ object ReleaseWording {
 
     // P1 11a6cd45: camera is optional, asked once, with a rationale and a Settings path (never a prompt loop).
     const val SCAN_QR_CAMERA_RATIONALE =
-        "LinkUp uses the camera only to scan a friend's LinkUp code or an organizer code, all offline. " +
+        "LinkUp uses the camera only to scan a friend's LinkUp code or an organizer key offline. " +
             "Nothing is recorded or uploaded."
     const val SCAN_QR_CAMERA_DENIED_SETTINGS =
         "Camera is off for LinkUp \u2013 allow it in Settings, or paste an invite link on the previous screen."
@@ -157,6 +157,12 @@ object ReleaseWording {
     const val FGS_TEXT = "Bluetooth on \u00B7 no signal needed"
     const val FGS_CHANNEL_NAME = "Offline connection"
     const val ANNOUNCEMENT_NOTIF_FOOTER = "Official \u00B7 no signal needed"
+
+    // Just-in-time notification explainer (P1 11a6cd45). Same words as iOS `PermissionCopy.rationale(.notifications)`.
+    const val NOTIF_EXPLAINER_TITLE = "Festival alerts and messages"
+    const val NOTIF_EXPLAINER_BODY =
+        "Get notified offline when organizers send an official festival alert or when a friend's message " +
+            "arrives."
 
     fun stripErrorPrefix(message: String): String =
         message.replaceFirst(Regex("^error:\\s*", RegexOption.IGNORE_CASE), "")

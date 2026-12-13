@@ -87,6 +87,8 @@ class ReleaseWordingTest {
             ReleaseWording.FGS_TEXT,
             ReleaseWording.FGS_CHANNEL_NAME,
             ReleaseWording.ANNOUNCEMENT_NOTIF_FOOTER,
+            ReleaseWording.NOTIF_EXPLAINER_TITLE,
+            ReleaseWording.NOTIF_EXPLAINER_BODY,
             ReleaseWording.friendsNearbyHeader(3),
             ReleaseWording.phonesNearbyHeader(5),
             ReleaseWording.addedFriend("Alice"),
@@ -114,6 +116,31 @@ class ReleaseWordingTest {
                 )
             }
         }
+    }
+
+    /**
+     * 547d9d67 COPY-PARITY: the three permission strings the parity checklist flagged as drifting must ship the
+     * same words as iOS `PermissionCopy`, which is the reference. Pinned verbatim, so a re-word of any one of them
+     * fails here instead of silently re-opening the cross-platform divergence.
+     */
+    @Test
+    fun permissionCopyMatchesTheShippedIosStrings() {
+        assertEquals(
+            "LinkUp connects directly to nearby phones over Bluetooth so you can find friends, chat, and " +
+                "receive official alerts with no cell signal or Wi-Fi.",
+            ReleaseWording.BLUETOOTH_EXPLAINER_BODY,
+        )
+        assertEquals(
+            "LinkUp uses the camera only to scan a friend's LinkUp code or an organizer key offline. " +
+                "Nothing is recorded or uploaded.",
+            ReleaseWording.SCAN_QR_CAMERA_RATIONALE,
+        )
+        assertEquals("Festival alerts and messages", ReleaseWording.NOTIF_EXPLAINER_TITLE)
+        assertEquals(
+            "Get notified offline when organizers send an official festival alert or when a friend's message " +
+                "arrives.",
+            ReleaseWording.NOTIF_EXPLAINER_BODY,
+        )
     }
 
     @Test
