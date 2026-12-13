@@ -46,6 +46,21 @@ public enum UWBFindDistance {
         return "~" + String(format: "%.1f", meters) + " m"
     }
 
+    /// FIND-UWB-DISTANCE (human lead 2026-12-13): the Find screen's MAIN distance when a UWB range exists — the raw
+    /// Nearby Interaction distance the spike showed, taken as the source of truth. Whole metres from 1 m up
+    /// (`3 m`), two decimals under a metre (`0.85 m`), and the age suffix when the last sample is stale.
+    public static func display(_ meters: Double?, ageSeconds: Double? = nil,
+                               staleAfter: Double = staleAfterSeconds) -> String? {
+        guard let meters, meters.isFinite, meters >= 0 else { return nil }
+        let text = meters < closestMeters
+            ? String(format: "%.2f m", meters)
+            : "\(Int(meters.rounded())) m"
+        guard isStale(ageSeconds: ageSeconds, staleAfter: staleAfter), let age = ageSeconds, age.isFinite else {
+            return text
+        }
+        return text + " · " + ageSuffix(age)
+    }
+
     /// The same copy, plus how old the measurement is when it is older than `staleAfter` — `~2.3 m · 6 s old`.
     ///
     /// A gap is visible instead of blank: the number and its age are both true, and neither pretends to be live.

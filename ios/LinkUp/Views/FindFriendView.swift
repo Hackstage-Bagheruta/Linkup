@@ -309,9 +309,13 @@ struct FindFriendView: View {
                 .accessibilityIdentifier("find.ble.nearby")
             // FIND-DISTANCE-TRUTH: the measured number first when a UWB fix exists, then the #9044 band copy
             // ("nearby" / "distance uncertain"), never "close by" for a GPS error bar.
-            measuredDistanceText(appState.findCompass?.measuredText)
-            distanceText(appState.findCompass?.distanceText ?? Radar6Wording.findDistance(friend)
-                ?? Radar6Wording.cardDistance(friend))
+            if let uwb = appState.findUWBDistanceText {
+                distanceText(uwb)
+            } else {
+                measuredDistanceText(appState.findCompass?.measuredText)
+                distanceText(appState.findCompass?.distanceText ?? Radar6Wording.findDistance(friend)
+                    ?? Radar6Wording.cardDistance(friend))
+            }
             #if DEBUG
             measuredDebugLine(appState.findCompass)
             #endif
@@ -402,8 +406,13 @@ struct FindFriendView: View {
                     .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
                     .accessibilityIdentifier("find.arrow")
             }
-            measuredDistanceText(compass?.measuredText)
-            distanceText(compass?.distanceText ?? distance ?? compass?.label)
+            // FIND-UWB-DISTANCE: a live UWB range is the one number shown; the bands only without one.
+            if let uwb = appState.findUWBDistanceText {
+                distanceText(uwb)
+            } else {
+                measuredDistanceText(compass?.measuredText)
+                distanceText(compass?.distanceText ?? distance ?? compass?.label)
+            }
             #if DEBUG
             measuredDebugLine(compass)
             #endif
@@ -414,8 +423,13 @@ struct FindFriendView: View {
                 .foregroundStyle(LUColor.textPrimary)
                 .multilineTextAlignment(.center)
                 .accessibilityIdentifier("find.lookAround")
-            measuredDistanceText(compass?.measuredText)
-            distanceText(compass?.distanceText ?? distance ?? compass?.label)
+            // FIND-UWB-DISTANCE: a live UWB range is the one number shown; the bands only without one.
+            if let uwb = appState.findUWBDistanceText {
+                distanceText(uwb)
+            } else {
+                measuredDistanceText(compass?.measuredText)
+                distanceText(compass?.distanceText ?? distance ?? compass?.label)
+            }
             #if DEBUG
             measuredDebugLine(compass)
             #endif
