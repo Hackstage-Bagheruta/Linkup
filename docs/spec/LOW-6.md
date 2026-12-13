@@ -70,7 +70,16 @@ All three kinds are well inside the BCAST cap (`payload_len` 3..394) and the 512
 | 8 | 4 | `i32` | `lon_e6`: longitude in 1e-6 degrees |
 | 12 | 32 | `bytes[32]` | `reporter_pk`: the reporter's anonymous Ed25519 public key |
 
-`lat_e6`/`lon_e6` MUST be inside the festival bounds of MEET-1 §1 (lat 43.945..43.985, lon 28.610..28.665, inclusive). Otherwise → drop.
+`lat_e6`/`lon_e6` MUST be inside the `selection_bbox` of **some** venue in `fixtures/map/venues.json`
+(inclusive), i.e. inside Nibiru, Sala Halo **or** Beach Please. Otherwise → drop.
+
+- The bounds are never literals in a client: `core/reports/venue_bounds.mjs` derives them from that file, and
+  iOS reads the bundle copy of the same file. A build that only knows the original Nibiru box
+  (lat 43.945..43.985, lon 28.610..28.665) has a dead Report button at Sala Halo and Beach Please.
+- Admission is a **union**, so overlapping venues need no priority order. Beach Please's box nests entirely
+  inside Nibiru's by design (it is the beach frontage of the same resort); what the overlap changes is only
+  the **attribution** — `resolveVenueId` labels a fix with the tightest containing box, and only an exact
+  tie falls back to `venues.json` order. See §5 "Venue attribution" and `venue_bounds.test.mjs`.
 
 **VOTE** (`kind 0x04`, 44 B)
 
@@ -167,8 +176,16 @@ These are `ReportStore` in `report.mjs`. Events are applied in arrival order.
 ## 5. Client rules
 
 - **Position:** the report position is the phone's current GPS fix. Users never pick a point on the map.
-  - The Report button is disabled without a fresh fix (≤ 2 min old) or outside the festival bounds.
+  - The Report button is disabled without a fresh fix (≤ 2 min old) or outside **every** venue's
+    `selection_bbox` (§2.2).
   - The phone's own location is never sent in any other frame.
+- **Venue attribution:** a fix that is inside more than one venue belongs to the venue with the **tightest**
+  containing `selection_bbox`; if two containing boxes have exactly the same area, the earlier row in
+  `venues.json` wins. This is a label, never an admission rule, so it cannot reject a report.
+  The map's venue picker (`core/map/venues.mjs` `selectVenue`) uses the SAME rule
+  (`pickVenueForFix`), because a pill saying "Nibiru" while the report is filed under `beach_please` is a
+  field bug. Nearest-centre is no longer a selection rule anywhere; `core/reports/venue_bounds.test.mjs`
+  brute-forces the beach/resort overlap and asserts both paths return the same venue id on every point.
 - **Prompt:** "Is this still valid?" with Yes / No appears when `shouldPrompt` is true:
   - the report is active or escalated;
   - the haversine distance to it is ≤ 50 m;
@@ -223,6 +240,7 @@ When online, a client posts the frames it originates and the frames it receives 
 | `scenarios` | Each step lists the frame, `now`, the apply result and the state: Medical escalates at 3; Long queue at 25; duplicate voter and own vote ignored; expiry when `no > yes + 1`; TTL expiry; vote before report; organizer resolve; rate limit (4th rejected, accepted again after 600 s); duplicate relayed report. |
 | `prompt`, `rate_limit` | The 50 m rule (49 m yes, 51 m no) and its exclusions; sender rate-limit windows. |
 | `server` | POST / GET example bodies, consistent with the frames. |
+| `bounds` | One fix per venue plus one outside all of them, each with `expected.in_bounds` and `expected.venue_id`: `report_inside_nibiru_ok`, `report_inside_halo_ok`, `report_inside_beach_please_ok`, `report_outside_all_three_rejected` (all three-venue, REPORT-3VENUES). Appended last so every earlier vector keeps its bytes. |
 
 ## 8. Open points for reviewers
 

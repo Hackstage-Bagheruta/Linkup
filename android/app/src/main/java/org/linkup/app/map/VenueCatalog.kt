@@ -212,6 +212,12 @@ object VenueSelector {
         return lon >= west && lon <= east && lat >= south && lat <= north
     }
 
+    /** Area in deg^2 of a `[west, south, east, north]` selection_bbox (for DECISION C tightest-box selection). */
+    fun selectionAreaDeg2(bbox: List<Double>): Double {
+        if (bbox.size != 4) return Double.POSITIVE_INFINITY
+        return (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
+    }
+
     fun selectVenue(
         doc: VenueCatalogDocument,
         gpsLat: Double? = null,
@@ -228,15 +234,16 @@ object VenueSelector {
             }
         }
 
-        // 2. Automatic selection by GPS: nearest venue whose selectionBbox contains (lon, lat)
+        // 2. Automatic selection by GPS (4a5e5911 DECISION C): tightest containing selectionBbox wins;
+        //    strict '<' preserves venues.json row order on equal-area ties.
         if (gpsLat != null && gpsLon != null && gpsLat.isFinite() && gpsLon.isFinite()) {
             var best: VenueEntry? = null
-            var bestDist = Double.POSITIVE_INFINITY
+            var bestArea = Double.POSITIVE_INFINITY
             for (v in venues) {
                 if (!inBbox(gpsLon, gpsLat, v.selectionBbox)) continue
-                val dist = haversineMeters(gpsLat, gpsLon, v.centerLat, v.centerLon)
-                if (dist < bestDist) {
-                    bestDist = dist
+                val area = selectionAreaDeg2(v.selectionBbox)
+                if (area < bestArea) {
+                    bestArea = area
                     best = v
                 }
             }

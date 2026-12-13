@@ -41,6 +41,35 @@ NIBIRU_SELECTION_BBOX = [28.610000, 43.945000, 28.665000, 43.985000]  # [W, S, E
 COORD_DECIMALS = 6
 MAX_GEOJSON_BYTES = 300 * 1024
 
+# MARK: - Beach Please (REPORT-3VENUES, task 4a5e5911)
+#
+# The third venue is Costinesti's "Beach Please", which is the beach frontage of the same resort the
+# Nibiru festival sits on. Its footprint is derived ONLY from our own ODbL copy of OpenStreetMap
+# (tools/map/osm_export.json) - never from the official festival map, and with no Beach Please branding:
+#
+#   way/1366545872  name=Nibiru, alt_name=Beach Please, amenity=events_venue, landuse=commercial
+#                   The resort parcel. It carries BOTH names, so OSM has no separate Beach Please polygon:
+#                   this is the map document both venues render (venues.json `geojson`).
+#   way/32534053    natural=beach, surface=sand
+#                   The sand the resort fronts onto, immediately south-east of the parcel (the
+#                   "General Access Faleza" gate on the parcel's SE corner opens onto it).
+#   way/1300278469  name=Beach Please Camping, tourism=camp_site
+#                   Deliberately NOT part of the admitted extent: its bbox reaches the festival stages and
+#                   would steal Main/Garden Stage attribution. Reports there are still accepted through
+#                   Nibiru's selection_bbox, which covers the whole resort.
+#
+# selection_bbox = the sand polygon's own bbox, padded by BEACH_PLEASE_SELECTION_MARGIN_M (about a
+# 40 s walk from the sand up to the beach bar) so that a fix at the water line is not lost to 10 m of
+# GPS noise. The padding is bounded by a hard rule, enforced in validate_halo_and_venues: the result must
+# stay off every Nibiru `kind=stage` footprint, so a fix at the Main/Garden Stage keeps resolving to
+# Nibiru. See docs/MAP_SOURCES.md section 3.3.
+OSM_EXPORT_PATH = REPO_ROOT / "tools" / "map" / "osm_export.json"
+BEACH_PLEASE_EVENTS_VENUE_WAY = 1366545872  # shared parcel (documentation + guard only, not an extent)
+BEACH_PLEASE_SAND_WAY = 32534053
+BEACH_PLEASE_SELECTION_MARGIN_M = 50.0
+BEACH_PLEASE_DEFAULT_ZOOM = 17.5
+BEACH_PLEASE_STAGES_SOURCE = "nibiru.geojson (same parcel: the stages stand on the shared grounds)"
+
 
 def meters_per_degree(lat_deg: float) -> tuple[float, float]:
     lat_rad = math.radians(lat_deg)
@@ -99,6 +128,89 @@ def expand_bbox(bbox: list[float], margin_m: float) -> list[float]:
         round(east + margin_m / m_lon, COORD_DECIMALS),
         round(north + margin_m / m_lat, COORD_DECIMALS),
     ]
+
+
+def osm_way_ring(osm_doc: dict[str, Any], way_id: int) -> list[list[float]]:
+    """The closed ring of one OSM way from our own export, as [[lon, lat], ...].
+
+    Raises instead of guessing: a missing way, or a way that references a node outside the export,
+    must stop the build rather than silently shrink a venue's admitted extent.
+    """
+    nodes = {e["id"]: (e["lat"], e["lon"]) for e in osm_doc.get("elements", []) if e.get("type") == "node"}
+    ways = {e["id"]: e for e in osm_doc.get("elements", []) if e.get("type") == "way"}
+    way = ways.get(way_id)
+    if way is None:
+        raise ValueError(f"OSM way/{way_id} is missing from {OSM_EXPORT_PATH.name}")
+    ring: list[list[float]] = []
+    for node_id in way.get("nodes") or []:
+        if node_id not in nodes:
+            raise ValueError(f"OSM way/{way_id} references node/{node_id}, which is not in the export")
+        lat, lon = nodes[node_id]
+        ring.append([round(float(lon), 7), round(float(lat), 7)])
+    if len(ring) < 4 or ring[0] != ring[-1]:
+        raise ValueError(f"OSM way/{way_id} is not a closed ring ({len(ring)} points)")
+    return ring
+
+
+def ring_bbox(ring: list[list[float]]) -> list[float]:
+    lons = [p[0] for p in ring]
+    lats = [p[1] for p in ring]
+    return [
+        round(min(lons), COORD_DECIMALS),
+        round(min(lats), COORD_DECIMALS),
+        round(max(lons), COORD_DECIMALS),
+        round(max(lats), COORD_DECIMALS),
+    ]
+
+
+def ring_area_centroid(ring: list[list[float]]) -> list[float]:
+    """Area-weighted centroid (shoelace) of a closed ring, as [lon, lat]."""
+    twice_area = 0.0
+    cx = 0.0
+    cy = 0.0
+    for (x0, y0), (x1, y1) in zip(ring, ring[1:]):
+        cross = x0 * y1 - x1 * y0
+        twice_area += cross
+        cx += (x0 + x1) * cross
+        cy += (y0 + y1) * cross
+    if abs(twice_area) < 1e-18:
+        raise ValueError("degenerate ring: no area, so no centroid")
+    return [round(cx / (3.0 * twice_area), COORD_DECIMALS), round(cy / (3.0 * twice_area), COORD_DECIMALS)]
+
+
+def build_beach_please_venue(osm_doc: dict[str, Any], stage_names: list[str]) -> dict[str, Any]:
+    """Derive the Costinesti "Beach Please" venue from our own OSM copy (see the MARK block above)."""
+    sand = osm_way_ring(osm_doc, BEACH_PLEASE_SAND_WAY)
+    # The shared parcel is read too, so its absence fails the build: it is the map document this venue renders.
+    osm_way_ring(osm_doc, BEACH_PLEASE_EVENTS_VENUE_WAY)
+    sand_bbox = ring_bbox(sand)
+    center = ring_area_centroid(sand)
+    selection = expand_bbox(sand_bbox, BEACH_PLEASE_SELECTION_MARGIN_M)
+    if not (selection[0] <= center[0] <= selection[2] and selection[1] <= center[1] <= selection[3]):
+        raise ValueError("beach_please center fell outside its own selection_bbox")
+    return {
+        "id": "beach_please",
+        "name": "Beach Please",
+        "display_name": "BEACH PLEASE (Costinesti, Constanta)",
+        # The sand fronts the Nibiru/Beach Please parcel (way/1366545872, alt_name=Beach Please) and that
+        # parcel is nibiru.geojson, so both venues render the same ODbL document. No separate layout is
+        # invented here: see docs/MAP_SOURCES.md.
+        "geojson": "nibiru.geojson",
+        "center": center,
+        "default_zoom": BEACH_PLEASE_DEFAULT_ZOOM,
+        "bearing_deg": 0,
+        "bbox": sand_bbox,
+        "selection_bbox": selection,
+        "stages": list(stage_names),
+        "has_heatmap": False,
+        "heat_zones": None,
+        "is_placeholder_location": False,
+        "osm_source_ways": [f"way/{BEACH_PLEASE_SAND_WAY}", f"way/{BEACH_PLEASE_EVENTS_VENUE_WAY}"],
+        "derived_note": (
+            "selection_bbox = sand polygon bbox + "
+            f"{BEACH_PLEASE_SELECTION_MARGIN_M:.0f} m; stages from {BEACH_PLEASE_STAGES_SOURCE}"
+        ),
+    }
 
 
 def build_halo_geojson(
@@ -343,11 +455,20 @@ def extract_stage_names(doc: dict[str, Any]) -> list[str]:
     return names
 
 
-def build_venues_doc(nibiru_doc: dict[str, Any], halo_doc: dict[str, Any], halo_placeholder: bool = True) -> dict[str, Any]:
+def build_venues_doc(
+    nibiru_doc: dict[str, Any],
+    halo_doc: dict[str, Any],
+    halo_placeholder: bool = True,
+    osm_doc: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     nibiru_meta = nibiru_doc["metadata"]
     halo_meta = halo_doc["metadata"]
     nibiru_bbox = compute_geojson_bbox(nibiru_doc)
     halo_bbox = compute_geojson_bbox(halo_doc)
+    stage_names = extract_stage_names(nibiru_doc)
+    if osm_doc is None:
+        osm_doc = json.loads(OSM_EXPORT_PATH.read_text(encoding="utf-8"))
+    beach_please = build_beach_please_venue(osm_doc, stage_names)
 
     return {
         "venues_v": 1,
@@ -363,7 +484,7 @@ def build_venues_doc(nibiru_doc: dict[str, Any], halo_doc: dict[str, Any], halo_
                 "bearing_deg": nibiru_meta["bearing_deg"],
                 "bbox": nibiru_bbox,
                 "selection_bbox": list(NIBIRU_SELECTION_BBOX),
-                "stages": extract_stage_names(nibiru_doc),
+                "stages": stage_names,
                 "has_heatmap": True,
                 "heat_zones": "heat_zones.json",
                 "is_placeholder_location": False,
@@ -383,11 +504,16 @@ def build_venues_doc(nibiru_doc: dict[str, Any], halo_doc: dict[str, Any], halo_
                 "heat_zones": None,
                 "is_placeholder_location": halo_placeholder,
             },
+            beach_please,
         ],
     }
 
 
-def validate_halo_and_venues(halo_doc: dict[str, Any], venues_doc: dict[str, Any]) -> list[str]:
+def validate_halo_and_venues(
+    halo_doc: dict[str, Any],
+    venues_doc: dict[str, Any],
+    nibiru_doc: dict[str, Any] | None = None,
+) -> list[str]:
     errors: list[str] = []
 
     # 1. Validate halo.geojson with MAP-v1 structural rules (valid kinds, closed rings, unique IDs, attribution, <= 300 KB)
@@ -425,6 +551,8 @@ def validate_halo_and_venues(halo_doc: dict[str, Any], venues_doc: dict[str, Any
         errors.append("default_venue_id must match an entry in venues")
     if "nibiru" not in ids or "halo" not in ids:
         errors.append("venues must contain both 'nibiru' and 'halo'")
+    if "beach_please" not in ids:
+        errors.append("venues must contain 'beach_please' (REPORT-3VENUES, task 4a5e5911)")
 
     for v in venues:
         vid = v.get("id")
@@ -443,7 +571,76 @@ def validate_halo_and_venues(halo_doc: dict[str, Any], venues_doc: dict[str, Any
         if vid == "nibiru" and v.get("has_heatmap") is not True:
             errors.append("venue nibiru must have has_heatmap == true")
 
+    errors.extend(validate_beach_please_overlap(venues_doc, nibiru_doc))
+
     return errors
+
+
+def validate_beach_please_overlap(
+    venues_doc: dict[str, Any],
+    nibiru_doc: dict[str, Any] | None,
+) -> list[str]:
+    """The three machine-checked facts behind the Beach Please / Nibiru tie-break (REPORT-3VENUES).
+
+    1. beach_please's selection_bbox is STRICTLY inside nibiru's: every Beach Please fix is also a Nibiru
+       fix, so admission (`inBounds`) never needs a priority order. This overlap is intentional and is
+       pinned in core/reports/venue_bounds.test.mjs, not left to the fixture's row order.
+    2. beach_please's selection_bbox keeps OFF every Nibiru `kind=stage` footprint, so a fix at the
+       Main/Garden Stage still resolves to `nibiru` and only the sand resolves to `beach_please`.
+    3. beach_please owns its own center (a fix at the center resolves to beach_please).
+    """
+    errors: list[str] = []
+    by_id = {v.get("id"): v for v in venues_doc.get("venues", [])}
+    beach = by_id.get("beach_please")
+    nibiru = by_id.get("nibiru")
+    if beach is None or nibiru is None:
+        return errors  # reported by the caller's id checks
+    outer = nibiru.get("selection_bbox")
+    inner = beach.get("selection_bbox")
+    if not (isinstance(outer, list) and len(outer) == 4 and isinstance(inner, list) and len(inner) == 4):
+        return errors  # reported by the per-venue bbox checks
+
+    # 1. Nested, not merely overlapping: beach_please adds no territory that Nibiru did not already admit.
+    if not (outer[0] <= inner[0] and outer[1] <= inner[1] and inner[2] <= outer[2] and inner[3] <= outer[3]):
+        errors.append(
+            "beach_please selection_bbox must stay inside nibiru's selection_bbox "
+            f"(beach_please {inner!r} vs nibiru {outer!r})"
+        )
+
+    # 2. No stage footprint may fall inside the beach box (P2.11: attribution stays Nibiru at the stages).
+    if nibiru_doc is not None:
+        for feature in nibiru_doc.get("features", []):
+            props = feature.get("properties") or {}
+            if props.get("kind") != "stage":
+                continue
+            for lon, lat in _iter_lonlat((feature.get("geometry") or {}).get("coordinates", [])):
+                if inner[0] <= lon <= inner[2] and inner[1] <= lat <= inner[3]:
+                    errors.append(
+                        f"beach_please selection_bbox {inner!r} contains stage "
+                        f"{props.get('name') or props.get('id')} point ({lon}, {lat}); "
+                        "the beach box must not reach the festival stages"
+                    )
+                    break
+
+    # 3. The center is inside its own box (a fix at the center must resolve to this venue).
+    center = beach.get("center")
+    if isinstance(center, list) and len(center) == 2:
+        lon, lat = center
+        if not (inner[0] <= lon <= inner[2] and inner[1] <= lat <= inner[3]):
+            errors.append(f"beach_please center {center!r} is outside its selection_bbox {inner!r}")
+
+    return errors
+
+
+def _iter_lonlat(coords: Any):
+    """Yields every (lon, lat) pair of a GeoJSON coordinates tree."""
+    if not coords:
+        return
+    if isinstance(coords[0], (int, float)):
+        yield float(coords[0]), float(coords[1])
+        return
+    for item in coords:
+        yield from _iter_lonlat(item)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -466,7 +663,7 @@ def main(argv: list[str] | None = None) -> int:
     halo_doc = build_halo_geojson(center_lon=center_lon, center_lat=center_lat, is_placeholder=is_placeholder)
     venues_doc = build_venues_doc(nibiru_doc, halo_doc, halo_placeholder=is_placeholder)
 
-    errors = validate_halo_and_venues(halo_doc, venues_doc)
+    errors = validate_halo_and_venues(halo_doc, venues_doc, nibiru_doc)
     if errors:
         for e in errors:
             print(f"FAIL: {e}", file=sys.stderr)

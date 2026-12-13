@@ -40,7 +40,7 @@ export const CAL2_CONSTANTS = Object.freeze({
   /** UNCALIBRATED: crowd far-band path-loss exponent (continuous two-slope above breakpointDistanceM). */
   pathLossCrowdN: 2.7,
   /** Breakpoint distance (meters) where the continuous two-slope model switches from pathLossShortN to pathLossCrowdN. */
-  breakpointDistanceM: 2.0,
+  breakpointDistanceM: 1.0,
   minValidRssiDbm: -127.0,
   maxValidRssiDbm: 20.0,
 });

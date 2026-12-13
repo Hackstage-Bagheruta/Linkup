@@ -58,8 +58,11 @@ public enum IssueReportRules {
     public static let resolveTtlSec: UInt16 = 21_600
     /// Votes travel at most until the report expires, and never longer than 1 h.
     public static let maxVoteTtlSec: UInt16 = 3_600
-    /// Same festival bounds as MEET-1 §1 (inclusive).
+    /// The default venue's bounds (MEET-1 §1 parity, inclusive) — derived from `venues.json`, not a literal.
+    /// Admission is checked against every venue by `inBounds` below (task 850023c5: Nibiru or Sala Halo).
     public static let bounds = MeetLink.festivalBounds
+    /// Every venue's `selection_bbox`, in `venues.json` order (Nibiru, Sala Halo) — mirrors core `VENUE_BOUNDS`.
+    public static var venueBounds: [VenueBounds.Box] { VenueBounds.bundled }
     public static let rateLimitReports = 3
     public static let rateLimitWindowSec: UInt32 = 600
     public static let promptRadiusM: Double = 50
@@ -75,8 +78,10 @@ public enum IssueReportRules {
         return deg < 0 ? -m : m
     }
 
+    /// True when the fix is inside ANY venue we accept reports for (task 850023c5). Same rule as core
+    /// `inBounds` (multi-venue) and Android `ReportConstants.VENUE_BOUNDS.any { it.contains(...) }`.
     public static func inBounds(latE6: Int32, lonE6: Int32) -> Bool {
-        bounds.contains(lat: Double(latE6) / 1e6, lon: Double(lonE6) / 1e6)
+        VenueBounds.contains(latE6: latE6, lonE6: lonE6)
     }
 
     /// VOTE `ttl_sec`: `min(3600, report expires_at − now)`, at least 1.

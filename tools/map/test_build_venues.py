@@ -53,5 +53,75 @@ class VenueHaloBuilderTests(unittest.TestCase):
             self.assertNotIn("https://", txt)
 
 
+class BeachPleaseBuilderTests(unittest.TestCase):
+    """REPORT-3VENUES (task 4a5e5911): the third venue, derived from our own OSM copy."""
+
+    def setUp(self) -> None:
+        self.osm = json.loads(bv.OSM_EXPORT_PATH.read_text(encoding="utf-8"))
+        self.venues = json.loads(bv.VENUES_JSON_PATH.read_text(encoding="utf-8"))
+        self.beach = next(v for v in self.venues["venues"] if v["id"] == "beach_please")
+        self.nibiru = next(v for v in self.venues["venues"] if v["id"] == "nibiru")
+
+    def test_selection_bbox_is_the_sand_polygon_plus_the_documented_margin(self) -> None:
+        sand = bv.osm_way_ring(self.osm, bv.BEACH_PLEASE_SAND_WAY)
+        self.assertEqual(self.beach["bbox"], bv.ring_bbox(sand))
+        self.assertEqual(
+            self.beach["selection_bbox"],
+            bv.expand_bbox(bv.ring_bbox(sand), bv.BEACH_PLEASE_SELECTION_MARGIN_M),
+        )
+        # The center is the sand's own area centroid, not a hand-typed pair.
+        self.assertEqual(self.beach["center"], bv.ring_area_centroid(sand))
+        self.assertFalse(self.beach["is_placeholder_location"])
+
+    def test_beach_please_is_nested_inside_nibiru_and_says_so(self) -> None:
+        outer, inner = self.nibiru["selection_bbox"], self.beach["selection_bbox"]
+        self.assertTrue(outer[0] < inner[0] and outer[1] < inner[1])
+        self.assertTrue(inner[2] < outer[2] and inner[3] < outer[3])
+        area = lambda b: (b[2] - b[0]) * (b[3] - b[1])  # noqa: E731
+        self.assertLess(area(inner), area(outer) / 10.0, "beach_please must be the tighter box")
+
+    def test_beach_box_never_reaches_a_nibiru_stage_footprint(self) -> None:
+        nibiru_doc = json.loads(bv.NIBIRU_GEOJSON_PATH.read_text(encoding="utf-8"))
+        box = self.beach["selection_bbox"]
+        stage_points = [
+            (lon, lat)
+            for feature in nibiru_doc["features"]
+            if (feature["properties"] or {}).get("kind") == "stage"
+            for lon, lat in bv._iter_lonlat(feature["geometry"]["coordinates"])
+        ]
+        self.assertGreaterEqual(len(stage_points), 8, "expected both Nibiru stage footprints")
+        inside = [p for p in stage_points if box[0] <= p[0] <= box[2] and box[1] <= p[1] <= box[3]]
+        self.assertEqual(inside, [], f"beach_please box swallowed stage points: {inside}")
+
+    def test_missing_osm_way_or_node_fails_loudly(self) -> None:
+        with self.assertRaises(ValueError):
+            bv.osm_way_ring(self.osm, 1)
+        truncated = {"elements": [e for e in self.osm["elements"] if not (e.get("type") == "way" and e["id"] == bv.BEACH_PLEASE_SAND_WAY)]}
+        with self.assertRaises(ValueError):
+            bv.osm_way_ring(truncated, bv.BEACH_PLEASE_SAND_WAY)
+        missing_node = {
+            "elements": [
+                {"type": "way", "id": bv.BEACH_PLEASE_SAND_WAY, "nodes": [1, 2, 3, 1]},
+                {"type": "node", "id": 1, "lat": 43.96, "lon": 28.64},
+            ]
+        }
+        with self.assertRaises(ValueError):
+            bv.osm_way_ring(missing_node, bv.BEACH_PLEASE_SAND_WAY)
+
+    def test_validation_rejects_a_beach_box_that_escapes_nibiru_or_eats_a_stage(self) -> None:
+        nibiru_doc = json.loads(bv.NIBIRU_GEOJSON_PATH.read_text(encoding="utf-8"))
+        widened = json.loads(json.dumps(self.venues))
+        entry = next(v for v in widened["venues"] if v["id"] == "beach_please")
+        entry["selection_bbox"] = [28.5, 43.9, 28.7, 44.0]  # escapes nibiru
+        errors = bv.validate_halo_and_venues({"features": []}, widened, nibiru_doc)
+        self.assertTrue(any("must stay inside nibiru" in e for e in errors), errors)
+
+        staged = json.loads(json.dumps(self.venues))
+        entry = next(v for v in staged["venues"] if v["id"] == "beach_please")
+        entry["selection_bbox"] = [28.6420, 43.9650, 28.6440, 43.9665]  # covers the Main Stage
+        errors = bv.validate_halo_and_venues({"features": []}, staged, nibiru_doc)
+        self.assertTrue(any("must not reach the festival stages" in e for e in errors), errors)
+
+
 if __name__ == "__main__":
     unittest.main()

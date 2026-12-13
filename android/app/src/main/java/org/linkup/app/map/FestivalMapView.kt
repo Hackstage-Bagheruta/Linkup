@@ -92,7 +92,10 @@ class FestivalMapView @JvmOverloads constructor(
     private val darkMode: Boolean =
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
-    private val venueCatalog: VenueCatalogDocument = VenueCatalogDocument.loadFromAssets(context)
+    private val venueCatalog: VenueCatalogDocument = VenueCatalogDocument.loadFromAssets(context).also {
+        // 4a5e5911: ensure ReportConstants bounds are loaded from assets even without BLE service.
+        ReportConstants.ensureLoaded(context.applicationContext ?: context)
+    }
     private var manualVenueId: String? = null
     private var lastGpsFix: Pair<Double, Double>? = null
     private var activeVenueSelection: VenueSelection = VenueSelector.selectVenue(venueCatalog)
