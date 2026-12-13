@@ -20,12 +20,13 @@
  * which asks the attendee to confirm the replacement.
  */
 
+import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { keyFromSeed, srcIdFor } from '../../core/reports/report.mjs';
 
-const REPO = path.resolve(new URL('../..', import.meta.url).pathname);
+const REPO = fileURLToPath(new URL('../..', import.meta.url));
 const ARGV = process.argv.slice(2);
 /** --fixture <path> lets the tests validate refusal paths without touching the checked-in file. */
 const FIXTURE = (() => {

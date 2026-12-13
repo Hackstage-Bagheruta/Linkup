@@ -12,6 +12,7 @@
  *   node --test tools/org/org_trust_anchor.test.mjs
  */
 
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -23,7 +24,7 @@ import path from 'node:path';
 import { buildAlertFrame, verifyAnnouncementFrame } from '../../server/org/announce.mjs';
 import { srcIdFor } from '../../core/reports/report.mjs';
 
-const REPO = path.resolve(new URL('../..', import.meta.url).pathname);
+const REPO = fileURLToPath(new URL('../..', import.meta.url));
 const KEY_FIXTURE = path.join(REPO, 'fixtures/org/desk_key.debug.json');
 const FRAME_FIXTURE = path.join(REPO, 'fixtures/org/desk_frame.debug.json');
 const ANDROID_DEBUG_ASSET = path.join(REPO, 'android/app/src/debug/assets/org_keys.json');
