@@ -11,7 +11,7 @@ import Foundation
 /// disappears is worse than no bearing at all.
 ///
 /// So a bearing, once obtained for the current peer, is HELD: through later refusals, through window changes,
-/// through `freshness`, and through the copy's own "hold still" second. It is dropped only when one of exactly four
+/// through `freshness`, and through the copy's own "hold still" second. It is dropped only when one of exactly six
 /// things is true, and each of them means the held bearing genuinely no longer describes where the peer is:
 ///
 /// | Rule | `Invalidation` | When |
@@ -21,6 +21,7 @@ import Foundation
 /// | 3 | `ttl_expired` | no peer range has ARRIVED for longer than `ttlMs`. Not "the arrow is old" — the measurement stopped, so the held bearing describes a peer nobody is looking at |
 /// | 4 | `travelled` | the walker moved more than `maxTravelM` since the bearing was obtained. A bearing is a direction from a POINT, and at the shortest standoff this estimator is used at (~2 m) 3 m of travel swings the true bearing by `atan(3 / 2)` = 56° |
 /// | 5 | `bearing_changed` | a NEWER solve disagrees with the held bearing by more than both sigmas plus `angularMarginDeg`. This is the rule that measures the quantity a moving peer actually changes: a side-step at constant range moves the bearing and barely moves the range |
+/// | 6 | `walker_stopped` | the walker has not moved for `stoppedTimeoutMs`. Rules 2 and 5 are the ONLY detectors of peer motion, and BOTH need something the walker's own stride produces: rule 2 needs a range change net of my travel, and rule 5 needs a *newer solve*, which the solver refuses to produce while I am standing still (`RangeRateBearing.motionGate`: `peer_stationary` / `motion_too_small` under `minPeerSpeedMps`). A stationary walker therefore cannot see ANY peer motion whose radial component stays inside `maxUnexplainedRangeM` — a peer circling at constant radius keeps the metres exact and the arrow arbitrarily wrong, forever. The hold is bounded by the walker's own stillness because stillness is what removed the evidence |
 ///
 /// Each rule is pinned by its own test in `BearingLatchTests`, and the rule ORDER is pinned too: a call reports at
 /// most one reason (the first rule that fires), because that is the reason the log should name.
@@ -39,6 +40,8 @@ public struct BearingLatch: Equatable, Sendable {
         case travelled = "travelled"
         /// RULE 5 — a newer solve says the peer is somewhere else.
         case bearingChanged = "bearing_changed"
+        /// RULE 6 — the walker stopped moving, so nothing can re-verify the hold any more.
+        case walkerStopped = "walker_stopped"
         }
 
     /// A bearing the solver produced for one instant: the only thing that can fill the latch.
@@ -104,6 +107,22 @@ public struct BearingLatch: Equatable, Sendable {
     /// `FindCompass.maxWedgeDeg`: the screen refuses to draw an arrow whose wedge exceeds 25°, so a hold that
     /// silently drifts past 25° while carrying a 2° wedge is a defect in one component and a lie in the other.
     public static let maxHoldErrorDeg = 25.0
+    /// RULE 6: how long a held bearing survives with NO walker motion, ms.
+    ///
+    /// FIND-ARROW-HOLD (task b38e79f6): the hold used to be unbounded in the one state where the evidence for it has
+    /// stopped arriving. Every other rule is fed by something the walker's own stride produces (rule 2 nets the range
+    /// against my travel, rules 4 and 5 exist only while I move), so a walker who stands still keeps an arrow that
+    /// cannot be re-verified by ANY input: `RangeRateBearing.motionGate` refuses at `rms|v_self| < minPeerSpeedMps`
+    /// (`peer_stationary`), and a peer circling at constant radius changes no range at all.
+    ///
+    /// 5 s is the same hold the screen already promises (`FindCompass.arrowExitSec`, `UWBSpikeFinding.directionHoldSec`),
+    /// and it is longer than rule 3's `ttlMs` on purpose: "the measurement stopped" is the more specific reason and
+    /// must win when ranges actually stop.
+    public static let stoppedTimeoutMs: Int64 = 5_000
+    /// Walker travel that counts as "moved", metres for rule 6. The same still threshold `TurnGuidance.stillTravelM`
+    /// uses (a phone held by a standing person sways well under 20 cm; one PDR step is 0.4-1.0 m), restated here
+    /// because this type is Foundation-only and deliberately depends on nothing else in the module.
+    public static let motionEpsilonM = 0.2
 
     // MARK: State
 
@@ -117,6 +136,12 @@ public struct BearingLatch: Equatable, Sendable {
     /// The newest walker travel, metres. Read by `sigmaDeg(for:)`, because the uncertainty of a HELD bearing
     /// grows with travel and the displayed wedge has to say so.
     public private(set) var lastTravelM: Double?
+    /// RULE 6: when the walker last moved by `motionEpsilonM`, same clock as `update(nowMs:)`. Seeded from the travel
+    /// TOTAL on the first call ever (never from a zero baseline, which would read an already-walked walker as having
+    /// just started) and re-seeded when the total goes backwards (a new Find session reset PDR).
+    public private(set) var lastMotionMs: Int64?
+    /// The travel total the motion bookkeeping is measured from, metres.
+    private var motionBaselineM: Double?
 
     public init() {}
 
@@ -126,6 +151,8 @@ public struct BearingLatch: Equatable, Sendable {
         lastSampleMs = nil
         lastRangeM = nil
         lastTravelM = nil
+        lastMotionMs = nil
+        motionBaselineM = nil
     }
 
     /// One update of the latch: the facts of this instant in, the surviving arrow out.
@@ -159,6 +186,7 @@ public struct BearingLatch: Equatable, Sendable {
             lastRangeM = rangeM
         }
         if travelM.isFinite { lastTravelM = travelM }
+        noteWalk(travelM: travelM, nowMs: nowMs)
         if let holding = held {
             // RULE 3 — the measurement stopped arriving. A bearing obtained before any range was ever seen is timed
             // from the moment it was obtained, so no held arrow can be immortal. Note that this rule and rule 2 are
@@ -200,6 +228,21 @@ public struct BearingLatch: Equatable, Sendable {
                 held = nil
                 return .travelled
             }
+            // RULE 6 — the walker stopped, so the hold has lost its only means of re-verification. Rules 2 and 5 are
+            // the ONLY detectors of peer motion, and both need my own stride: rule 2 nets the range change against my
+            // travel, and rule 5 needs a NEWER solve, which `RangeRateBearing.motionGate` refuses to produce while I
+            // stand still (`peer_stationary` under `minPeerSpeedMps`). A peer walking an arc around a stationary
+            // walker changes no range, so without this rule the arrow is immortal AND unfalsifiable: the metres stay
+            // exact while the bearing rotates away, which is the "distance right, direction plainly wrong" report.
+            //
+            // Measured from the later of (the bearing was obtained) and (I last moved): a solve cannot be obtained
+            // while still (the motion gate refuses at `rms|v_self| < minPeerSpeedMps`), so the obtain time is a
+            // motion time, and a hold always gets its full `stoppedTimeoutMs`.
+            let motionClock = max(lastMotionMs ?? holding.atMs, holding.atMs)
+            if nowMs - motionClock > Self.stoppedTimeoutMs {
+                held = nil
+                return .walkerStopped
+            }
             // Still holding. A newer candidate does NOT replace it: that is what makes the arrow stable, and it is
             // pinned by `testHoldsThroughLaterWindowsAndIsNeverReplaced`.
             return nil
@@ -215,8 +258,33 @@ public struct BearingLatch: Equatable, Sendable {
                 travelM: travelM.isFinite ? travelM : 0,
                 atMs: nowMs
             )
+            // Rule 6's clock starts at the bearing, not at whatever the motion bookkeeping last saw: a solve is
+            // itself proof of movement, and a hold must never be born already expired.
+            lastMotionMs = nowMs
+            if travelM.isFinite { motionBaselineM = travelM }
         }
         return nil
+    }
+
+    /// RULE 6's motion bookkeeping: remember when the walker last moved `motionEpsilonM`. A travel total that goes
+    /// BACKWARDS is a new Find session (the PDR source resets to 0), which re-seeds the baseline instead of reading as
+    /// a large backwards move — the same rule `TurnGuidance.noteTravel` applies for the same reason.
+    private mutating func noteWalk(travelM: Double, nowMs: Int64) {
+        guard travelM.isFinite else { return }
+        guard let baseline = motionBaselineM else {
+            motionBaselineM = travelM
+            if lastMotionMs == nil { lastMotionMs = nowMs }
+            return
+        }
+        if travelM + Self.motionEpsilonM < baseline {
+            motionBaselineM = travelM
+            lastMotionMs = nowMs
+            return
+        }
+        if abs(travelM - baseline) >= Self.motionEpsilonM {
+            motionBaselineM = travelM
+            lastMotionMs = nowMs
+        }
     }
 
     /// How far the walker may travel while holding a bearing at `standoffM`, metres.

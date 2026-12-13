@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import LinkUp
 
-/// UWB-GUIDED-TURN (defect 1): a bearing, once obtained for a peer, is HELD until one of four explicit rules says
+/// UWB-GUIDED-TURN (defect 1): a bearing, once obtained for a peer, is HELD until one of six explicit rules says
 /// the held direction no longer describes where the peer is. One test per rule, plus the persistence the rule set
 /// exists for, plus the log-value contract.
 final class BearingLatchTests: XCTestCase {
@@ -56,15 +56,97 @@ final class BearingLatchTests: XCTestCase {
                        .bearingChanged)
     }
 
-    func testAHeldBearingStaysPutWhileTheWalkerHoldsStillAndRangesArrive() {
-        // The whole point: turn, stop, and the arrow stays up. Ten seconds of standing still and ranging.
+    func testAHeldBearingIsHeldThroughRefusalsButNotThroughStandingStill() {
+        // FIND-ARROW-HOLD (task b38e79f6) INVERTED this test. It used to assert that ten seconds of standing still
+        // with ranges arriving kept the arrow up ("the whole point: turn, stop, and the arrow stays up"). That is the
+        // defect the field run reported as "distance right, direction plainly wrong": while the walker stands still,
+        // rules 2 and 5 have no input of their own — rule 2 nets the range against MY travel, and rule 5 needs a
+        // NEWER solve, which `RangeRateBearing.motionGate` refuses at `rms|v_self| < minPeerSpeedMps`. A peer
+        // walking an arc at constant radius therefore changes nothing this latch can see, and the arrow was immortal.
+        //
+        // The hold the latch exists for is unchanged: refusals, window changes and a peer whose range is steady
+        // inside the noise are all held — but only for `stoppedTimeoutMs` from the walker's last step.
         var latch = BearingLatch()
         obtain(&latch)
-        for step in 1...20 {
-            XCTAssertNil(latch.update(nowMs: 1_000 + Int64(step) * 500, peerKey: "a", rangeM: 4.0,
-                                      travelM: 2.0, solve: nil))
+        var expired = false
+        for step in 1...12 {
+            let t: Int64 = 1_000 + Int64(step) * 500
+            let trip = latch.update(nowMs: t, peerKey: "a", rangeM: 4.0, travelM: 2.0, solve: nil)
+            // 0.5 s per tick: held until 5.0 s after the bearing, then it must go.
+            if t - 1_000 <= BearingLatch.stoppedTimeoutMs {
+                XCTAssertNil(trip, "held at +\(t - 1_000) ms: refusals alone never retract an arrow")
+                XCTAssertEqual(latch.held?.bearingDeg, 45)
+            } else {
+                XCTAssertEqual(trip, .walkerStopped)
+                XCTAssertNil(latch.held)
+                expired = true
+                break
+            }
         }
+        XCTAssertTrue(expired, "twelve 500 ms ticks carry the hold past `stoppedTimeoutMs`")
+    }
+
+    // MARK: - RULE 6: the walker stopped moving
+
+    /// THE FIELD BUG (task b38e79f6). A stationary walker, a peer walking a 3 m arc around them at constant range
+    /// (so `abs(now - then)` is inside `maxUnexplainedRangeM` and rule 2 is blind), no newer solve (rule 5 blind:
+    /// the solver refuses while I am still). Before this rule the arrow was held forever, and the true bearing was
+    /// 180 deg off after ~9.4 s of the peer's 1 m/s walk — with the metres exact the whole time.
+    func testRule6HeldArrowExpiresWhenTheWalkerStopsMoving() {
+        var latch = BearingLatch()
+        obtain(&latch, at: 1_000, bearing: 0, range: 3.0, travel: 2.0)
+        XCTAssertEqual(latch.held?.bearingDeg, 0)
+
+        // The peer walks 1 m/s on a 3 m circle. Constant range, so rule 2 sees nothing; the walker never moves, so
+        // there is no newer solve and rule 4 has nothing to measure.
+        var t: Int64 = 1_000
+        var trip: BearingLatch.Invalidation?
+        var expiredAtMs: Int64?
+        while t < 20_000 {
+            t += 100
+            // The peer's arc is walked at 1 m/s on a 3 m radius, so its RADIAL distance really is constant and the
+            // measured range stays 3.00 m: rule 2 has nothing to compare (that is the whole point).
+            trip = latch.update(nowMs: t, peerKey: "a", rangeM: 3.0, travelM: 2.0, solve: nil)
+            if let trip {
+                expiredAtMs = t
+                XCTAssertEqual(trip, .walkerStopped, "the reason must name the walker, not the peer")
+                break
+            }
+        }
+        XCTAssertNotNil(trip, "a stationary walker's held arrow must not be immortal")
+        XCTAssertNil(latch.held)
+        // The bound is the contract, not the implementation's tick: no later than 5.0 s after the walker's last
+        // motion plus the one 100 ms tick the rule cannot evaluate sooner. Hard-coded, so raising the timeout
+        // without re-reading this walk turns red here instead of quietly widening the hold.
+        XCTAssertNotNil(expiredAtMs)
+        XCTAssertLessThanOrEqual((expiredAtMs ?? 0) - 1_000, 5_100,
+                                "the hold may outlast the last motion by one tick, not by a minute")
+        XCTAssertEqual(BearingLatch.stoppedTimeoutMs, 5_000)
+    }
+
+    /// The other half: the rule must not touch an arrow the walker is still earning. A walker who keeps walking (PDR
+    /// travel advancing every tick) with refusals in every window keeps the hold for LONGER than
+    /// `stoppedTimeoutMs` — here 5.5 s at a 20 m standoff, where rule 4's budget is its 3 m cap and 2.75 m of travel
+    /// is still inside it. Before rule 6 this passed for the wrong reason (nothing ever expired); after it, it passes
+    /// because the motion clock keeps being refreshed.
+    func testRule6DoesNotFireWhileTheWalkerKeepsWalking() {
+        var latch = BearingLatch()
+        obtain(&latch, at: 1_000, range: 20.0, travel: 2.0)
+        var travel = 2.0
+        for step in 1...11 {
+            let t = 1_000 + Int64(step) * 500
+            travel += 0.25  // 0.5 m/s of PDR
+            XCTAssertNil(latch.update(nowMs: t, peerKey: "a", rangeM: 20.02, travelM: travel, solve: nil),
+                         "the walker is still moving at +\(t - 1_000) ms — nothing may invalidate")
+            XCTAssertNotNil(latch.held)
+        }
+        XCTAssertGreaterThan(5_500, BearingLatch.stoppedTimeoutMs,
+                             "the walk has to outlast the still timeout for this test to mean anything")
         XCTAssertEqual(latch.held?.bearingDeg, 45)
+        // ...and the moment the walking stops, the hold is bounded again.
+        XCTAssertEqual(latch.update(nowMs: 6_500 + BearingLatch.stoppedTimeoutMs + 1, peerKey: "a",
+                                   rangeM: 20.02, travelM: travel, solve: nil),
+                       .walkerStopped)
     }
 
     // MARK: - RULE 1: the peer is not the same peer
@@ -176,12 +258,17 @@ final class BearingLatchTests: XCTestCase {
 
     func testRule3TimerIsRefreshedByEveryArrivingRange() {
         var latch = BearingLatch()
-        obtain(&latch, at: 1_000, range: 4.0)
-        // A range every 2.5 s keeps the arrow alive indefinitely.
+        obtain(&latch, at: 1_000, range: 20.0)
+        // A range every 2.5 s keeps the arrow alive — as long as the walker is WALKING, which is the only state in
+        // which the hold is still being measured (rule 6). FIND-ARROW-HOLD: this loop used to stand still for 20 s.
+        // 0.3 m per tick clears `motionEpsilonM` (so rule 6 keeps refreshing) while 2.4 m of it stays inside rule 4's
+        // 3 m budget at a 20 m standoff, which is what leaves rule 3 the only rule that can fire.
         var t: Int64 = 1_000
+        var travel = 2.0
         for _ in 0..<8 {
             t += 2_500
-            XCTAssertNil(latch.update(nowMs: t, peerKey: "a", rangeM: 4.0, travelM: 2.0, solve: nil))
+            travel += 0.3
+            XCTAssertNil(latch.update(nowMs: t, peerKey: "a", rangeM: 20.0, travelM: travel, solve: nil))
         }
         XCTAssertNotNil(latch.held, "ranges are still arriving — the arrow is being measured, not remembered")
     }
@@ -310,6 +397,7 @@ final class BearingLatchTests: XCTestCase {
     func testInvalidationRawValuesAreTheLoggedReasons() {
         // `arrow_invalidated.reason` carries these strings: they are the field run's vocabulary, so they are pinned.
         XCTAssertEqual(BearingLatch.Invalidation.allCases.map(\.rawValue),
-                       ["peer_changed", "distance_jumped", "ttl_expired", "travelled", "bearing_changed"])
+                       ["peer_changed", "distance_jumped", "ttl_expired", "travelled", "bearing_changed",
+                        "walker_stopped"])
     }
 }
