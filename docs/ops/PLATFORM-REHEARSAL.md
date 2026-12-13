@@ -99,15 +99,16 @@ the post-merge shape and the exact command in §6. It is verified: a tree assemb
 
 ## 3. What it proves
 
-Last recorded run: ORG-BACKEND `049339c`, ORG-WEB-DESK `be0de79`, pinned doc
-`docs/organizer-platform-spec` `f33cfe4`, Chromium 160 headless, ≈5 s wall clock,
-**28/31 assertions passed, 3 failed, 0 uncovered** — and the same `28/31` through the
-single-checkout mode of §2.2. The failure list is in §5.
+Last recorded run: ORG-BACKEND `348b546`, ORG-WEB-DESK `229a04c`, pinned doc
+`docs/organizer-platform-spec` `f33cfe4`, Chromium 160 headless, ≈4 s wall clock, 47 HTTP
+exchanges, **30/31 assertions passed, 1 failed, 0 uncovered**. The failure is in §5 (F-5) and it
+is a desk defect the server comments on by name.
 
-History: before the pinned doc was committed the same tree read `27/30`; the numbers moved because
-`SEED-1` (doc vs server) and `SEED-2`/`SEED-3` (documented enroll end to end) replaced the old
-single `SEED-1`/`SEED-2` pair — a guess that either happens to work or does not is worth less than
-a comparison that says who is wrong.
+| run | backend | desk | verdict |
+| --- | --- | --- | --- |
+| 1 | `049339c` | `be0de79` | 27/30 — enroll preimage (doc vs server), desk has no Resolve path, desk PATCHes `ack` |
+| 2 | `049339c` | `be0de79` + doc `f33cfe4` | 28/31 — `SEED-1` flips green on the repinned doc, same two desk failures |
+| 3 | `348b546` | `229a04c` | **30/31** — enroll (`SEED-1`, `SEED-2`, `SEED-3`), `UI-4`, `UI-5` all green; the only failure is `UI-2b`, the lifecycle `state` the desk still ignores |
 
 | # | assertion | proves |
 | --- | --- | --- |
@@ -115,19 +116,19 @@ a comparison that says who is wrong.
 | BOOT-2 | `GET /org/v1/health` → 200, `categories: 10` | the server is up and pins LOW-6's ten categories |
 | SEED-AUTH-1 | `POST /org/v1/users` with a lead token → 204 | role-gated provisioning works before any browser runs |
 | SEED-1 | every readable copy of the pinned enroll contract agrees with the server's own `enrollSignedBytes` bytes | **PASS** at doc `f33cfe4` (both sides: `"linkup-org-enroll-v1" ‖ ts ‖ pubkey(32)`, 56 B); at doc `ff6ffd9` it printed the disagreement instead of guessing — see F-1 |
-| SEED-2 | enroll honors the documented contract end to end: documented preimage accepted, install pubkey honored as the bearer, no token minted | **FAIL** — the preimage half now passes, the bearer half does not — see F-2 |
-| SEED-3 | a device bearer can call `POST /device/v1/frames` (whichever bearer this server honors, fallback recorded) | the phone half of the API is reachable |
+| SEED-2 | enroll honors the documented contract end to end: documented preimage accepted, install pubkey honored as the bearer, no token minted | **PASS** at `348b546`: the 56-byte preimage is accepted, `Bearer <install_pubkey>` answers 200, and the 201 mints no token — see F-2 (closed) |
+| SEED-3 | a device bearer can call `POST /device/v1/frames` (whichever bearer this server honors, fallback recorded) | the phone half of the API is reachable. Now reports `bearer = install-pubkey (documented)`, no fallback |
 | SEED-REPORT-R1/R2 | a real `REPORT` frame is accepted, `msg_id` echoed, `duplicate: false` | `core/reports` bytes and the server decoder agree in both directions |
 | SEED-VOTE-1 | 2 yes on a threshold-3 report stays `active`; the 3rd yes makes it `escalated` | thresholds land **exactly** at the boundary, per device counting |
 | BOOT-3 | the desk worktree serves `index.html` with the login form | what the browser loads is the desk branch, not main's prototype |
 | UI-1 | `#api-base` shows the injected org origin | `?api=` override works, so no reverse proxy is needed for the rehearsal |
 | AUTH-1 | the login form posts `/org/v1/session`, gets a token, desk view appears | scoped sign-in end to end (scrypt + role chip) |
 | UI-2 | both seeded report ids render as cards; `GET /org/v1/reports` was 200 | the desk's poller reads the real DTO |
-| UI-2b | the escalated report is distinguishable (votes-pill tone / summary) | a threshold crossing is visible even though the desk calls it "New" (see F-3) |
+| UI-2b | the desk reflects the server's LOW-6 lifecycle: every row's rendered state must match the wire `state`, and the desk's "Escalated" counter must equal the server's `counts.escalated` | **FAIL** — the desk reads the workflow `status` and ignores `state`, so an escalated report renders as "New" and the strip reads 0 — see F-5 |
 | UI-3 | the detail panel opens with its status actions | report→action wiring |
-| UI-4 | the desk offers **Resolve** for an active report | **FAIL** — see F-2 |
-| UI-5 | the desk's Acknowledge reaches the server | **FAIL** — see F-3 |
-| WIRE-1 | `PATCH /org/v1/reports/{id} {"status":"resolved"}` from the desk page → 200 + `resolution_frame_hex` | the route, the CORS path and the signing all work |
+| UI-4 | the desk offers **Resolve** for an active report | **PASS** at `229a04c` (2b43ae7): every non-terminal state offers `[resolved, dismissed]` — see F-3 (closed) |
+| UI-5 | the desk Resolve button writes `{status:"resolved"}`, is accepted, and **no** PATCH in the whole run carries `"ack"` | **PASS** at `229a04c` — see F-4 (closed) |
+| WIRE-1 | a RESOLVE frame reaches the desk client — produced by the desk's own Resolve button when it has one, by the contract path only as a labelled fallback | the frame is the product's, not the harness's: last run reports `the desk Resolve button (browser) … emitted=true` |
 | WIRE-2 | that frame decodes as `resolve`, `report_id` matches, `src_id = SHA-256(org_pk)[0..8]`, signature verifies | the RESOLVE frame a phone will see is genuinely the organizer's |
 | WIRE-3 | the same frame is inside `GET /device/v1/reports/active` `frames[]` | a phone can learn the report was closed (LOW-6 §6) |
 | UI-6 | after a poll the card renders "Resolved" | the desk reflects server state it did not produce itself |
@@ -159,64 +160,73 @@ a comparison that says who is wrong.
 - **Not a merge gate.** A failure here is a *finding about the pair of branches*; the gate for the
   contracts themselves is `server/org/conformance.test.mjs` on `test/org-conformance-device`.
 
-## 5. Findings from the recorded run (ORG-BACKEND `049339c` × ORG-WEB-DESK `be0de79`, doc `f33cfe4`)
+## 5. Findings
 
-Each finding is a disagreement between two artifacts, not a bug in one file. Nothing was patched.
+The `049339c` × `be0de79` pair is from run 1 in §3; run 3 is `348b546` × `229a04c`. Every finding
+below was a disagreement between two artifacts — none of them was fixed by editing a branch from
+this task.
 
-### F-1 — the enroll preimage: closed, and how the harness behaves when it is not (`SEED-1`)
+### F-5 (OPEN, ORG-WEB-DESK) — the desk reads the workflow status and ignores the LOW-6 lifecycle
 
-This is the case that motivated §2.1. At doc `ff6ffd9` the pinned contract said
-`"linkup-device-enroll-v1" ‖ pubkey(32)` (55 B, no `ts`) while the server wanted
-`"linkup-org-enroll-v1" ‖ ts(uint32 BE) ‖ pubkey(32)` (56 B). The rehearsal reported both layouts,
-with the doc's path and commit, and kept seeding the desk through the server's own shape (recorded
-as a fallback, never silently). At doc `f33cfe4` the ruling pins the 56-byte form and `SEED-1` is
-green — the harness flipped on its own, with no code change, which is the point.
+- Server `348b546` (`server/org/reports.mjs` → `deskReportDto`) sends **two** fields per desk row and
+  says so in a comment: `state` = `active | escalated | resolved | expired` (the LOW-6 lifecycle,
+  read-only, recomputed from votes/TTL/RESOLVE frames) and `status` = `new | ack | resolved |
+  dismissed` (the organizer workflow the desk writes), plus `counts.escalated`. Its comment ends:
+  *"The desk card must show BOTH (workflow chip + lifecycle badge); mapping `escalated` onto "New"
+  is the bug this split exists to kill."*
+- Desk `229a04c` (`organizer-web/domain.js` → `mapReport`): `const wireStatus = dto.status` — the
+  **workflow** field — and `dto.state` is never read anywhere in the desk. So a row whose lifecycle
+  is `escalated` arrives as `status: "new"` and renders with the "New" pill.
+- Measured in run 3, on the captured wire: server rows
+  `[{state:"active",status:"new",yes:2,threshold:3},{state:"escalated",status:"new",yes:3,threshold:3}]`
+  and `counts.escalated=1`; the desk renders two `New` cards and its summary strip reads
+  **0 Escalated** (`artifacts/e2e/<stamp>/03-report-list.png`). The desk's own `escalated` status,
+  `Escalated` label and `TRANSITIONS.escalated` row are therefore unreachable from the wire, and an
+  *expired* report would render as `New` too (`workflowStatusOf` returns `new` unless resolved).
+- `UI-2b` was **strengthened** for this (it previously accepted "any cue is enough", such as the
+  votes-pill tone): it now requires each rendered row to agree with the wire `state` and the desk's
+  "Escalated" counter to equal `counts.escalated`. Nothing was relaxed to keep a green tick; the
+  count went from 31/31 (the shape the backend author measured, which cannot see this) to 30/31.
+- Owner: ORG-WEB-DESK. The fix is one field: prefer `dto.state` for the lifecycle badge and keep
+  `dto.status` for the workflow chip (falling back to `status` only when `state` is absent, which
+  also keeps the older server working).
+
+### F-1 (CLOSED at doc `f33cfe4`) — the enroll preimage: how the harness behaves when the doc and the server disagree
+
+At doc `ff6ffd9` the pinned contract said `"linkup-device-enroll-v1" ‖ pubkey(32)` (55 B, no `ts`)
+while the server wanted `"linkup-org-enroll-v1" ‖ ts(uint32 BE) ‖ pubkey(32)` (56 B). The rehearsal
+printed both layouts with the doc's path and commit and kept seeding through the server's shape,
+recorded as a fallback. The spec worker repinned §5.0 to the 56-byte form at `f33cfe4` (naming
+`enrollSignedBytes` itself) and `SEED-1` turned green with **no code change** — which is the point
+of comparing instead of asserting a constant.
 
 Residual risk worth naming: the harness reads the doc from a local worktree because the spec branch
-is unmerged. It prints that path and commit on every run, and it never fetches, so the copy can be
-stale. A stale copy shows up as a disagreement, not as a false pass.
+is unmerged. It prints that path and commit every run and never fetches, so a stale copy shows up as
+a disagreement, not as a false pass.
 
-### F-2 — the documented bearer is not implemented (`SEED-2`, FAIL)
+### F-2 (CLOSED at `348b546`) — the documented bearer was not implemented
 
-- Pinned contract (`docs/ops/ORGANIZER-PLATFORM.md` §3 + §5.0): the enroll answer is
-  `201 {"enrolled":true,"install_pubkey":"<64 hex>"}` and from then on the bearer on every
-  `/device/v1` call **is** the install pubkey hex — "no opaque token is minted and none expires".
-- Server `049339c`: the documented 56-byte preimage is now accepted, but
-  `Authorization: Bearer <install_pubkey>` gets `401` on `GET /device/v1/reports/active`, and the
-  `201` mints an opaque `token` instead. The rehearsal falls back to that token to seed the desk and
-  records the fallback (`SEED-3` reports `FALLBACK bearer = opaque server token`).
-- Owner: ORG-BACKEND — the remaining half of the enroll item. `SEED-2` is its regression test.
+Pinned contract: `201 {"enrolled":true,"install_pubkey":…}` and from then on `Authorization: Bearer
+<install_pubkey>` on every `/device/v1` call, no minted token. At `049339c` the documented preimage
+was accepted but the pubkey bearer got `401` and a `201` minted an opaque token. At `348b546` the
+same assertions report `documented preimage accepted (56 B), install pubkey works as the bearer, no
+token minted`, and `SEED-3` shows `bearer = install-pubkey (documented)` with no fallback in use.
 
-### F-3 — the desk has no path from an active report to a RESOLVE frame (`UI-4`, FAIL)
+### F-3 (CLOSED at `229a04c`, 2b43ae7) — the desk had no path to a RESOLVE frame
 
-- Contract: `PATCH /org/v1/reports/{id} {"status":"resolved"|"dismissed"}` is one of the two writes the
-  desk may make, and an escalated LOW-6 report is exactly what an organizer resolves.
-- Desk `be0de79`: `TRANSITIONS` offers `resolved` only from the desk's own `ack` state
-  (`{new: [ack, dismissed], ack: [resolved, dismissed, new], …}`) and `WIRE_TO_DESK` maps
-  `escalated → new`, so no wire state ever renders a Resolve button. Measured: an `active` report
-  offers `[ack, dismissed]`; an `escalated` report also offers `[ack, dismissed]`.
-- Consequence: through the browser UI, an organizer **cannot resolve a report**, so the platform
-  cannot emit a RESOLVE frame at all. `WIRE-1`/`WIRE-2` show the server side is fine.
-- Owner: ORG-WEB-DESK (task 2b3001de). Adjudicated by the lead: the server keeps the frozen
-  spellings and **the desk moves**; `UI-4` and `UI-5` stand as the regression tests for that fix and
-  must not be softened.
+`TRANSITIONS` only offered `resolved` from the desk's own `ack` state while `WIRE_TO_DESK` mapped
+`escalated → new`, so an active or escalated report offered `[ack, dismissed]` only and the platform
+could not emit a RESOLVE frame from the UI at all. At `229a04c` every non-terminal state offers
+`[resolved, dismissed]`; `WIRE-1`/`WIRE-2`/`WIRE-3` now verify a frame that the desk's own button
+produced (`emitted=true`), and `UI-6` shows the desk rendering the result after a poll.
 
-### F-4 — the desk PATCHes a status the server does not accept (`UI-5`, FAIL)
+### F-4 (CLOSED at `229a04c`) — the desk PATCHed a status the server refuses
 
-- Desk: the Acknowledge button sends `PATCH {"status":"ack"}`; the desk's own status vocabulary is
-  `new | ack | resolved | dismissed`.
-- Server: `400 {"error":"invalid_status"}` — it accepts only `resolved`/`dismissed` (the frozen
-  spelling). The desk surfaces `The server rejected the request: invalid_status.`
-- This is why F-3 is fatal rather than cosmetic: the only route into the desk's `ack` state is a write
-  the server refuses, so the missing Resolve button can never be unlocked from the UI.
-- Owner: both, but the fix belongs on whichever side the contract names — the desk's `ack` action has no
-  wire counterpart today.
-
-### Observation — the desk has no word for a threshold crossing (`UI-2b`, PASS with a caveat)
-
-`WIRE_TO_DESK` maps `escalated → new`, so a report at 3/3 yes renders with the same "New" pill as a
-fresh one; only the votes-pill tone and the "At threshold" summary count distinguish it. The assertion
-passes because *something* marks it, but an organizer scanning status pills alone will not see it.
+Acknowledge used to send `PATCH {"status":"ack"}`, which the server answers `400 invalid_status`;
+because `ack` was the only door into the desk's `ack` state, F-3 could never be unlocked. `UI-5` is
+now the regression test: it clicks the desk's own Resolve, requires the PATCH body to equal the
+action the button advertised, requires `200`, and **scans every PATCH in the run for `"status":
+"ack"`**.
 
 ## 6. Reading the JSON when a step fails
 

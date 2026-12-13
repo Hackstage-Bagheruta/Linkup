@@ -171,10 +171,10 @@ const KNOWN_DISAGREEMENTS = {
     },
   },
   'UI-2b': {
-    title: 'the desk has no word for a threshold-crossing report',
+    title: 'the desk reads the workflow status and ignores the LOW-6 lifecycle state',
     sides: {
-      contract: 'LOW-6 statuses are active | escalated | resolved | expired, and the desk is meant to act on escalated reports',
-      desk: 'WIRE_TO_DESK maps escalated -> new, so an escalated report renders with the same "New" pill as a fresh one; only the votes pill and the summary count hint at it',
+      server: 'GET /org/v1/reports sends state = active|escalated|resolved|expired (lifecycle, read-only) and status = new|ack|resolved|dismissed (workflow), plus counts.escalated; deskReportDto in server/org/reports.mjs says "the desk card must show BOTH ... mapping escalated onto New is the bug this split exists to kill"',
+      desk: 'organizer-web/domain.js mapReport() reads only dto.status, so a report whose state is escalated renders with the "New" pill, the summary strip reads 0 Escalated while the server says 1, and the desk own escalated status/label/TRANSITIONS row is unreachable from the wire',
     },
   },
   'UI-4': {
@@ -1287,23 +1287,54 @@ async function main() {
     });
 
 
-    await assertion('UI-2b', 'ui', 'a threshold-crossing (wire "escalated") report is distinguishable in the desk', async () => {
-      const wireStatus = await evaluate(page, `(() => {
-        const card = document.querySelector('#report-list .report-card[data-id="${seeded.R2.id}"]');
-        if (!card) return null;
-        return {
-          deskStatus: card.dataset.status,
-          tone: card.querySelector('.votes-pill')?.dataset.tone ?? null,
-          text: card.innerText.replace(/\\s+/g, ' ').trim().slice(0, 160),
-        };
+    await assertion('UI-2b', 'ui', "the desk reflects the server's LOW-6 lifecycle (an escalated report must not render as New)", async () => {
+      // The organizer service reports TWO independent facts per row: `state` = the LOW-6 lifecycle
+      // off the network (active | escalated | resolved | expired, read-only) and `status` = the
+      // organizer workflow (new | ack | resolved | dismissed). A desk that reads only `status`
+      // shows a threshold-crossing report as "New", which is the bug the split exists to kill.
+      const listCall = browserCalls((e) => e.method === 'GET' && /\/org\/v1\/reports(\?|$)/.test(e.url) && e.responseBody).at(-1);
+      if (!listCall) throw new Error('no captured GET /org/v1/reports response to read the lifecycle from');
+      let body = null;
+      try {
+        body = JSON.parse(listCall.responseBody);
+      } catch {
+        throw new Error(`GET /org/v1/reports did not return JSON: ${jsonSnippet(listCall.responseBody, 160)}`);
+      }
+      const rows = Array.isArray(body?.reports) ? body.reports : [];
+      if (!rows.length) throw new Error('the desk received no reports');
+      const lifecycle = new Map(rows.map((row) => [String(row.id ?? row.report_id), String(row.state ?? row.status ?? '')]));
+      const countsEscalated = Number(body?.counts?.escalated);
+      const rendered = await evaluate(page, `[...document.querySelectorAll('#report-list .report-card')].map((card) => ({
+        id: card.dataset.id,
+        deskStatus: card.dataset.status,
+        saysEscalated: /escalated/i.test(card.innerText),
+        text: card.innerText.replace(/\\s+/g, ' ').trim().slice(0, 160),
+      }))`);
+      const mismatched = [];
+      for (const card of rendered) {
+        const state = lifecycle.get(String(card.id));
+        if (!state) continue;
+        if (state === 'escalated' && !card.saysEscalated) {
+          mismatched.push(`${card.id}: wire state "escalated", desk shows "${card.deskStatus}" (${card.text})`);
+        }
+        if (state !== 'escalated' && card.saysEscalated) {
+          mismatched.push(`${card.id}: wire state "${state}", desk claims "Escalated" (${card.text})`);
+        }
+      }
+      // The desk's own counter must agree with the server's, or the summary strip lies.
+      const deskRow = await evaluate(page, `(() => {
+        const cells = [...document.querySelectorAll('#summary .metric')].map((m) => m.innerText.replace(/\\s+/g, ' ').trim());
+        const hit = cells.find((t) => /escalated/i.test(t));
+        return { cells, escalated: hit ? Number((hit.match(/^(\\d+)/) || [])[1]) : null };
       })()`);
-      if (!wireStatus) throw new Error(`report ${seeded.R2.id} is not in the list`);
-      // The wire says "escalated"; the desk's own vocabulary has no such word (it maps escalated
-      // -> new), so the only honest requirement is that SOMETHING marks the threshold crossing.
-      const summary = await evaluate(page, 'document.querySelector("#summary")?.innerText?.replace(/\\s+/g," ").trim() ?? ""');
-      const marked = wireStatus.deskStatus !== 'new' || wireStatus.tone === 'confirmed' || /At threshold/i.test(summary);
-      if (!marked) throw new Error(`a report with 3/3 yes votes looks like any other new report: "${wireStatus.text}"`);
-      return `desk status "${wireStatus.deskStatus}" for wire "escalated"; votes pill tone "${wireStatus.tone}"; summary "${summary.slice(0, 80)}"`;
+      const problems = [...mismatched];
+      if (Number.isFinite(countsEscalated) && deskRow.escalated !== null && deskRow.escalated !== countsEscalated) {
+        problems.push(`counts disagree: server counts.escalated=${countsEscalated}, desk summary shows ${deskRow.escalated}`);
+      }
+      if (problems.length) {
+        throw new Error(`${problems.join(' | ')}. Server rows: ${jsonSnippet(rows.map((r) => ({ id: r.id ?? r.report_id, state: r.state, status: r.status, yes: r.yes, threshold: r.threshold })), 400)}`);
+      }
+      return `${rows.length} rows: lifecycle ${jsonSnippet([...lifecycle.entries()])}, counts.escalated=${countsEscalated} matches the desk summary, no report claims a state it is not in`;
     });
 
     await screenshot(page, outDir, '03-report-list.png').then((f) => report.screenshots.push(path.basename(f)));
@@ -1325,23 +1356,51 @@ async function main() {
       throw new Error(`an active report (wire status "active") offers only [${detailActions.join(', ')}]; "resolved" is reachable only from the desk's own "ack" state, which it never enters because the wire maps escalated -> new. There is no path in the UI that emits a RESOLVE frame.`);
     });
 
-    await assertion('UI-5', 'ui', 'acknowledging a report in the desk reaches the server (desk PATCH {status:"ack"})', async () => {
-      const ackButton = detailActions.includes('ack') ? 'ack' : detailActions[0];
-      await evaluate(page, `document.querySelector('#report-detail [data-action="${ackButton}"]').click(), true`);
-      await new Promise((r) => setTimeout(r, 1500));
+    // The desk's own Resolve button is the actor here: whatever frame the wire ends up carrying
+    // must be produced by the browser driving the product, not by this script.
+    let resolution = null;
+    let resolutionOrigin = null;
+    await assertion('UI-5', 'ui', 'the desk Resolve button writes {status:"resolved"} and never an invented status (no "ack")', async () => {
+      const resolveAction = detailActions.includes('resolved') ? 'resolved' : detailActions[0];
+      await evaluate(page, `document.querySelector('#report-detail [data-action="${resolveAction}"]').click(), true`);
+      await waitFor(page, `(() => { const s = document.querySelector('#detail-status'); return s && /Saved as|failed|rejected|error/i.test(s.textContent); })()`, {
+        timeoutMs: 15000,
+        label: 'detail status after clicking the desk action',
+      });
       const statusText = await evaluate(page, 'document.querySelector("#detail-status")?.textContent ?? ""');
       const patch = browserCalls((e) => e.url.includes(`/org/v1/reports/${seeded.R1.id}`) && e.method === 'PATCH').at(-1);
-      if (!patch) throw new Error(`the desk sent no PATCH for the ${ackButton} action (status line: "${statusText}")`);
+      if (!patch) throw new Error(`the desk sent no PATCH for the ${resolveAction} action (status line: "${statusText}")`);
       if (patch.status !== 200) {
         throw new Error(`desk PATCH ${patch.requestBody} -> ${patch.status} ${jsonSnippet(patch.responseBody, 200)}; desk status line: "${statusText}"`);
       }
-      return `PATCH ${patch.requestBody} -> ${patch.status}`;
+      let sent = null;
+      try {
+        sent = JSON.parse(patch.requestBody);
+      } catch {
+        sent = null;
+      }
+      if (sent?.status !== resolveAction) {
+        throw new Error(`the desk offered "${resolveAction}" but sent ${jsonSnippet(patch.requestBody, 120)}`);
+      }
+      // The 2b3001de regression: no PATCH in the whole run may carry the status the server refuses.
+      const acks = exchange.filter((e) => e.method === 'PATCH' && /\/org\/v1\/reports\//.test(e.url) && /"status"\s*:\s*"ack"/.test(String(e.requestBody || '')));
+      if (acks.length) throw new Error(`${acks.length} PATCH(es) still send status "ack", which the server answers 400 invalid_status: ${jsonSnippet(acks[0].requestBody, 120)}`);
+      try {
+        resolution = JSON.parse(patch.responseBody);
+      } catch {
+        resolution = null;
+      }
+      resolutionOrigin = 'the desk Resolve button (browser)';
+      if (!resolution?.resolution_frame_hex) throw new Error(`the 200 response carries no resolution_frame_hex: ${jsonSnippet(patch.responseBody, 200)}`);
+      return `desk PATCH ${patch.requestBody} -> 200, resolution_frame_hex ${resolution.resolution_frame_hex.length / 2} bytes, no "ack" PATCH anywhere in the run`;
     });
 
-    // The contract's own resolve path, executed from the desk's page against the desk's real
-    // token: proves the route and the frame even where the UI has no button for it.
-    let resolution = null;
-    await assertion('WIRE-1', 'wire', 'PATCH /org/v1/reports/{id} {status:"resolved"} from the desk page returns 200 and a signed RESOLVE frame', async () => {
+    await assertion('WIRE-1', 'wire', 'a RESOLVE frame reaches the desk client (the desk button, or the contract path when the UI cannot)', async () => {
+      if (resolution?.resolution_frame_hex) {
+        return `${resolutionOrigin}: resolution_frame_hex ${resolution.resolution_frame_hex.length / 2} bytes, emitted=${resolution.emitted}`;
+      }
+      // Fallback: no button produced a frame, so drive the documented route from the page with the
+      // desk's own session token. This keeps WIRE-2/WIRE-3 evaluable while UI-4/UI-5 report why.
       if (!deskSession?.token) throw new Error('no desk token available to drive the contract path from the page');
       const result = await evaluate(page, `(async () => {
         const res = await fetch(${JSON.stringify(`${orgBase}/org/v1/reports/${seeded.R1.id}`)}, {
@@ -1368,18 +1427,17 @@ async function main() {
         responseHeaders: result.headers || {},
         responseBody: result.body.slice(0, 4000),
         at: nowMs(),
-        note: 'issued from the desk page with the desk session token because the UI has no Resolve action',
+        note: 'FALLBACK: issued from the desk page because no desk control produced a frame',
       });
       if (result.status !== 200) throw new Error(`expected 200, got ${result.status}: ${jsonSnippet(result.body, 300)}`);
-      let parsed = null;
       try {
-        parsed = JSON.parse(result.body);
+        resolution = JSON.parse(result.body);
       } catch {
-        parsed = null;
+        resolution = null;
       }
-      resolution = parsed;
-      if (!parsed?.resolution_frame_hex) throw new Error(`the response carries no resolution_frame_hex: ${jsonSnippet(result.body, 300)}`);
-      return `200, resolution_frame_hex ${parsed.resolution_frame_hex.length / 2} bytes, emitted=${parsed.emitted}`;
+      resolutionOrigin = 'FALLBACK contract path (no desk control produced a frame)';
+      if (!resolution?.resolution_frame_hex) throw new Error(`the response carries no resolution_frame_hex: ${jsonSnippet(result.body, 300)}`);
+      return `${resolutionOrigin}: 200, resolution_frame_hex ${resolution.resolution_frame_hex.length / 2} bytes, emitted=${resolution.emitted}`;
     });
 
     await assertion('WIRE-2', 'wire', 'the RESOLVE frame verifies against the org public key and names the resolved report', async () => {
@@ -1389,7 +1447,7 @@ async function main() {
       if (decoded.kind !== 'resolve') throw new Error(`frame kind is ${decoded.kind}, expected resolve`);
       if (decoded.reportId !== seeded.R1.id) throw new Error(`frame names report ${decoded.reportId}, expected ${seeded.R1.id}`);
       if (hex(srcIdFor(fromHex(SPEC_TEST_PK_HEX))) !== decoded.srcId) throw new Error(`src_id ${decoded.srcId} is not SHA-256(org_pk)[0..8]`);
-      return `kind=resolve report_id=${decoded.reportId} src_id=${decoded.srcId} ttl=${decoded.ttlSec}s`;
+      return `produced by ${resolutionOrigin}: kind=resolve report_id=${decoded.reportId} src_id=${decoded.srcId} ttl=${decoded.ttlSec}s`;
     });
 
     await assertion('WIRE-3', 'wire', 'the resolved report is still carried in GET /device/v1/reports/active frames[] so a phone can close it', async () => {
