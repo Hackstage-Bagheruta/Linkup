@@ -11,17 +11,21 @@ import {
   connectionState,
   decodeBase64,
   describeSendResult,
+  decodeFrame,
   formatAge,
+  formatClock,
   heatBadge,
   heatFreshness,
   heatRows,
   inspectSignedFrame,
+  mapAnnouncement,
   mapError,
   mapHeat,
   mapProjection,
   mapReport,
   mapReports,
   mapVenues,
+  mergeAnnouncements,
   nextBackoffDelay,
   parseCoarseLatLon,
   reportActions,
@@ -234,13 +238,42 @@ test("sent list rows report the honest signature state", () => {
   assert.equal(signed.priorityLabel, "Emergency");
   assert.match(signed.sigPreview, /^abababababababab\.\.\. \(128 hex chars\)$/);
 
-  const unsigned = describeSendResult({ id: "A-2", signed_frame_b64: signedFrameBase64() }, { now: NOW, request: { payload } });
-  assert.equal(unsigned.signatureState, "unverified");
-  assert.equal(unsigned.signatureLabel, "Signature unverified");
+  // The signature is the last 64 bytes of the frame, so a well-formed frame with no separate
+  // `sig` field is still signed - and the detail says the browser did not re-verify it.
+  const inFrame = describeSendResult({ id: "A-2", signed_frame_b64: signedFrameBase64() }, { now: NOW, request: { payload } });
+  assert.equal(inFrame.signatureState, "signed");
+  assert.match(inFrame.signatureDetail, /signature not re-verified in the browser/);
+
+  const noFrame = describeSendResult({ id: "A-4" }, { now: NOW, request: { payload } });
+  assert.equal(noFrame.signatureState, "unverified");
+  assert.equal(noFrame.signatureLabel, "Signature unverified");
 
   const broken = describeSendResult({ id: "A-3", signed_frame_b64: "AAAA", sig: "zz" }, { now: NOW, request: { payload } });
   assert.equal(broken.signatureState, "malformed");
   assert.equal(broken.signatureLabel, "Signature invalid");
+});
+
+test("a POST response in the frozen frame_hex form is reported as signed", () => {
+  const payload = { title: "Gate open", body: "Use the north gate", priority: 1, audience: { kind: "all" }, expires_ts: NOW / 1000 + 600 };
+  const hexOnly = describeSendResult({
+    id: "ann_9",
+    kind: "alert",
+    created_at: NOW / 1000,
+    ttl_sec: 300,
+    frame_hex: signedFrameHex(),
+    verify: { ok: true, key_id: 1 },
+  }, { now: NOW, request: { payload } });
+  assert.equal(hexOnly.id, "ann_9");
+  assert.equal(hexOnly.signatureState, "signed");
+  assert.match(hexOnly.signatureDetail, /server verified the frame against org_keys.json/);
+  assert.ok(hexOnly.frameBytes > 100);
+
+  const unverifiedHex = describeSendResult({ id: "ann_10", frame_hex: signedFrameHex() }, { now: NOW, request: { payload } });
+  assert.equal(unverifiedHex.signatureState, "signed", "the signature lives inside the frame");
+  assert.match(unverifiedHex.signatureDetail, /signature not re-verified in the browser/);
+
+  const malformedHex = describeSendResult({ id: "ann_11", frame_hex: "00ff" }, { now: NOW, request: { payload } });
+  assert.equal(malformedHex.signatureState, "malformed");
 });
 
 test("heat mapping keeps published levels and marks unknown zones as no data", () => {
@@ -305,6 +338,84 @@ test("heat staleness is honest about missing, expired and future snapshots", () 
   const missing = heatFreshness(null, NOW);
   assert.equal(missing.available, false);
   assert.equal(missing.label, "No heat snapshot received yet");
+});
+
+/** Same frame as the base64 helper, as the frozen `frame_hex` string. */
+function signedFrameHex(options = {}) {
+  return [...decodeFrame(signedFrameBase64(options))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+test("a frame is accepted in the frozen hex form and in base64", () => {
+  const hex = signedFrameHex();
+  assert.match(hex, /^[0-9a-f]+$/);
+  assert.equal(inspectSignedFrame(hex).state, "structure_ok");
+  assert.equal(inspectSignedFrame(signedFrameBase64()).state, "structure_ok");
+  assert.equal(inspectSignedFrame("zz-not-a-frame").state, "malformed");
+});
+
+test("announcement history rows show the signed artifact, never an invented state", () => {
+  const hex = signedFrameHex();
+  const row = mapAnnouncement({
+    id: "ann_0001",
+    kind: "alert",
+    key_id: 1,
+    created_at: NOW / 1000 - 120,
+    ttl_sec: 300,
+    frame_hex: hex,
+    text: "Water point closed at Main Stage",
+    priority: 1,
+    audience: { kind: "zones", zone_ids: [0] },
+  }, NOW);
+  assert.equal(row.id, "ann_0001");
+  assert.equal(row.origin, "server");
+  assert.equal(row.title, "Water point closed at Main Stage");
+  assert.equal(row.signatureState, "signed");
+  assert.equal(row.keyId, 1);
+  assert.equal(row.sentLabel, formatClock(NOW - 120000));
+  assert.equal(row.expiresTs, (NOW / 1000 - 120 + 300) * 1000);
+
+  const serverVerified = mapAnnouncement({ msg_id: "ab12", created_at: NOW / 1000, frame_hex: hex, verify: { ok: true } }, NOW);
+  assert.equal(serverVerified.id, "ab12");
+  assert.match(serverVerified.signatureDetail, /server verified the frame against org_keys.json/);
+
+  const broken = mapAnnouncement({ id: "ann_bad", created_at: NOW / 1000, frame_hex: "00ff" }, NOW);
+  assert.equal(broken.signatureState, "malformed");
+  assert.equal(mapAnnouncement({}, NOW), null);
+
+  const stage = mapAnnouncement({ id: "ann_stage", kind: "stage_update", created_at: NOW / 1000, frame_hex: hex, stage: { stage: "Main", act: "Signal Coast" } }, NOW);
+  assert.equal(stage.title, "Main - Signal Coast");
+  assert.equal(stage.priorityLabel, "Priority not reported");
+  assert.equal(stage.audienceLabel, "Audience not reported");
+});
+
+test("the history list merges the server copy with what this tab just sent", () => {
+  const remote = [
+    { id: "ann_1", origin: "server", sentTs: NOW - 5000, title: "older", signatureState: "signed" },
+    { id: "ann_2", origin: "server", sentTs: NOW - 1000, title: "newer from server", signatureState: "signed" },
+  ];
+  const local = [
+    { id: "ann_2", origin: "local", sentTs: NOW - 2000, title: "same id, local copy", signatureState: "signed" },
+    { id: "ann_3", origin: "local", sentTs: NOW, title: "just sent", signatureState: "signed" },
+  ];
+  const merged = mergeAnnouncements(remote, local);
+  assert.deepEqual(merged.map((r) => r.id), ["ann_3", "ann_2", "ann_1"]);
+  assert.equal(merged[1].origin, "server", "the server copy wins on id collisions");
+  assert.equal(mergeAnnouncements(remote, local, { limit: 1 }).length, 1);
+  assert.deepEqual(mergeAnnouncements(null, null), []);
+});
+
+test("frame_hex_invalid and 405 Allow are reported precisely", () => {
+  const frameFault = mapError(400, { error: "frame_hex_invalid" });
+  assert.equal(frameFault.frameFault, true);
+  assert.equal(frameFault.retryable, false);
+  assert.match(frameFault.message, /lowercase hex|wrong length/);
+  assert.equal(mapError(400, { error: "invalid_title" }).frameFault, false);
+
+  const wrongMethod = mapError(405, { error: "method_not_allowed" }, { allow: "GET, POST, OPTIONS" });
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(wrongMethod.allow, "GET, POST, OPTIONS");
+  assert.match(wrongMethod.message, /It allows: GET, POST, OPTIONS/);
+  assert.match(mapError(405, { error: "method_not_allowed" }).message, /does not allow that method/);
 });
 
 test("polling backoff grows exponentially with jitter and caps out", () => {

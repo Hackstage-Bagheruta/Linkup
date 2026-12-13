@@ -24,6 +24,7 @@ import {
   heatBadge,
   heatRows,
   mapProjection,
+  mergeAnnouncements,
   resolveApiBase,
   reportActions,
   reportCounts,
@@ -58,7 +59,9 @@ const state = {
   selectedId: null,
   filters: { query: "", status: "all", category: "all", zone: "all" },
   connection: connectionState({}),
-  sent: [],
+  sentLocal: [],
+  announcementsRemote: [],
+  announcementsOk: false,
   pendingPayload: null,
   lastSyncTs: null,
   zoom: 1,
@@ -143,7 +146,9 @@ function showSessionEnded(message) {
   state.reports = [];
   state.heat = null;
   state.venues = { pois: [], features: [] };
-  state.sent = [];
+  state.sentLocal = [];
+  state.announcementsRemote = [];
+  state.announcementsOk = false;
   state.selectedId = null;
   clearStoredSession();
   showLogin(message, "error");
@@ -233,6 +238,8 @@ async function pollOnce() {
   if (snapshot.reports) state.reports = snapshot.reports;
   if (snapshot.heat) state.heat = snapshot.heat;
   if (snapshot.venues) state.venues = snapshot.venues;
+  state.announcementsOk = snapshot.announcements !== null;
+  if (snapshot.announcements) state.announcementsRemote = snapshot.announcements;
   if (snapshot.ok) state.lastSyncTs = Date.now();
   renderAll();
   if (!snapshot.ok) {
@@ -724,7 +731,7 @@ $("#announcement-form").addEventListener("submit", async (event) => {
       now: Date.now(),
       request: { payload, audienceLabel: audienceLabel(payload.audience, state.zoneNames) },
     });
-    state.sent.unshift(row);
+    state.sentLocal.unshift(row);
     renderSent();
     setStatus(
       statusEl,
@@ -747,13 +754,18 @@ $("#announcement-form").addEventListener("submit", async (event) => {
 });
 
 function renderSent() {
+  const rows = mergeAnnouncements(state.announcementsRemote, state.sentLocal);
   const list = $("#sent-list");
-  $("#sent-hint").hidden = state.sent.length > 0;
-  if (!state.sent.length) {
+  const hint = $("#sent-hint");
+  hint.hidden = rows.length > 0;
+  if (!rows.length) {
     list.innerHTML = "";
+    hint.textContent = state.announcementsOk
+      ? "Nothing published yet. Every announcement the organizer service signs appears here with its frame."
+      : "No history yet: GET /org/v1/announcements has not answered, so this list would only show what this tab published.";
     return;
   }
-  list.innerHTML = state.sent.map((row) => `
+  list.innerHTML = rows.map((row) => `
     <article class="sent-row">
       <span class="sent-title">${esc(row.title)}</span>
       <span class="report-meta">
@@ -763,7 +775,7 @@ function renderSent() {
         <span>· ${esc(row.sentLabel)}</span>
       </span>
       <span class="sent-detail">${esc(row.signatureDetail)}</span>
-      <span class="sent-detail">sig ${esc(row.sigPreview)}</span>
+      <span class="sent-detail">sig ${esc(row.sigPreview)}${row.keyId ? ` · key ${esc(row.keyId)}` : ""}${row.origin === "local" ? " · sent from this tab" : ""}</span>
     </article>`).join("");
 }
 
