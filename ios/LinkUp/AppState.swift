@@ -510,6 +510,11 @@ final class AppState: ObservableObject {
     private var lastVelocityLogMs: Int64?
     private var findUsedUWB = false
     private var findUWBTask: Task<Void, Never>?
+    /// FIND-X-BUTTON-HANG (task aeb2124f): bumped every time Find's UI state is published closed, so the deferred
+    /// teardown can tell the session it belongs to from a session that started after the tap. Without it, closing
+    /// Find and immediately opening another friend would let the stale block stop the NI session and the CoreMotion
+    /// source the new Find had just started. RAM only.
+    private var findStopGeneration = 0
     private(set) var radar6FindSessions = 0
     private(set) var radar6FindUWBUsed = 0
     private(set) var radar6PointTicks = 0
@@ -4607,7 +4612,15 @@ extension AppState {
     /// Opens Find for a paired friend: REQ every 2 s, best-for-navigation GPS, NI (UWB) for this friend only.
     func startFind(_ friendId: Data) {
         guard isPaired(friendId) else { return }
-        if findFriendId != nil { stopFind() }
+        // FIND-X-BUTTON-HANG (task aeb2124f): a previous Find is torn down SYNCHRONOUSLY here, not through
+        // `stopFind()`. The new session starts a few lines below, and `stopFind()` now defers its teardown one turn —
+        // so going through it would let the deferred block stop the NI session and the CoreMotion source this call
+        // just started. `publishFindClosed()` bumps `findStopGeneration`, so a teardown already queued for the old
+        // session skips itself instead of running twice.
+        if let previous = findFriendId {
+            publishFindClosed()
+            teardownFindSensors(for: previous)
+        }
         findFriendId = friendId
         findStartedAt = Date()
         resetFindWarmth()
@@ -4636,8 +4649,51 @@ extension AppState {
     }
 
     /// Leaves Find: no more 2 s REQ, GPS back to normal, NI session closed.
+    ///
+    /// FIND-X-BUTTON-HANG (task aeb2124f) — this used to publish the state and then do the sensor/NI teardown inline,
+    /// inside the tap handler, on the main thread. `uwbCoordinator.stopFind` invalidates a NearbyInteraction session
+    /// and `ownVelocitySource.stop()` stops CoreMotion: while those run nothing can redraw, so the `fullScreenCover`
+    /// stayed up and the X looked dead ("often does nothing or the screen appears to hang"). Worse, because
+    /// `findFriendId` was cleared first, a second tap during that window hit the guard below and returned silently —
+    /// the retry a user naturally makes was swallowed by design.
+    ///
+    /// Now the state change is published synchronously, so the dismissal is committed and animates on the render
+    /// server regardless of what the main thread does next, and the blocking teardown runs one turn later, guarded by
+    /// `findStopGeneration` so a Find opened in the meantime is never torn down by this stale block. Debug builds log
+    /// one `find_close` line per phase, so a single field tap answers handler ran / state was / teardown undid it.
     func stopFind() {
-        guard let id = findFriendId else { return }
+        guard let id = findFriendId else {
+            // The retry case: a tap that arrives after the state was published (i.e. during teardown). It is a no-op
+            // by design, and it is logged, because "the X did nothing" is exactly this line in a field log.
+            logFindClose(phase: EventLogger.FindCloseLogEvent.noop, friendPresent: false,
+                         turnActive: findTurnStartedAt != nil)
+            return
+        }
+        let turnActive = findTurnStartedAt != nil
+        publishFindClosed()
+        logFindClose(phase: EventLogger.FindCloseLogEvent.tap, friendPresent: true, turnActive: turnActive)
+        let generation = findStopGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + FindCloseTiming.teardownDelaySeconds) { [weak self] in
+            guard let self else { return }
+            guard self.findStopGeneration == generation else {
+                self.logFindClose(phase: EventLogger.FindCloseLogEvent.skipped, friendPresent: self.findFriendId != nil,
+                                  turnActive: false)
+                return
+            }
+            let startedAt = DispatchTime.now().uptimeNanoseconds
+            self.logFindClose(phase: EventLogger.FindCloseLogEvent.begin, friendPresent: self.findFriendId != nil,
+                              turnActive: false)
+            self.teardownFindSensors(for: id)
+            let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000)
+            self.logFindClose(phase: EventLogger.FindCloseLogEvent.end, friendPresent: self.findFriendId != nil,
+                              turnActive: false, elapsedMs: elapsedMs)
+        }
+    }
+
+    /// FIND-X-BUTTON-HANG: the cheap half of leaving Find — everything the Find screen draws from, and nothing that
+    /// talks to a framework. Runs synchronously, on the tap's own turn, so the cover can dismiss immediately.
+    private func publishFindClosed() {
+        findStopGeneration &+= 1
         findFriendId = nil
         findStartedAt = nil
         resetFindWarmth()
@@ -4650,6 +4706,12 @@ extension AppState {
         findTurnBearing = nil
         findUWBTask?.cancel()
         findUWBTask = nil
+    }
+
+    /// FIND-X-BUTTON-HANG: the half that blocks — NI session invalidation and the CoreMotion stop. Never call this on
+    /// the runloop turn of a tap: that is the freeze the X was reported with. `stopFind()` defers it; `startFind()`
+    /// calls it synchronously only because it must finish before the next session starts.
+    private func teardownFindSensors(for id: Data) {
         uwbCoordinator.stopFind(for: id)
         headingMonitor.setFindMode(false)
         ownVelocitySource.stop()
@@ -4657,6 +4719,14 @@ extension AppState {
         lastPromptState = nil
         if ownVelocity != nil { ownVelocity = nil }
         refreshRadar3BackgroundLocation()
+    }
+
+    /// FIND-X-BUTTON-HANG: the one field tap diagnostic. One line per phase, no peer id, no token.
+    private func logFindClose(phase: String, friendPresent: Bool, turnActive: Bool, elapsedMs: Int? = nil) {
+        #if DEBUG
+        eventLogger.logFindClose(phase: phase, friendPresent: friendPresent, turnActive: turnActive,
+                                 elapsedMs: elapsedMs)
+        #endif
     }
 
     // MARK: PIN-1 static friend pin (docs/spec/PIN-1.md)
