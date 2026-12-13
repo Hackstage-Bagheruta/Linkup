@@ -105,6 +105,12 @@ const PROBES = {
   'core/netloc/gen_netloc.mjs': [
     { file: 'core/netloc/netloc.mjs', from: "hkdfInfoPrefix: 'linkup-netloc-v1',", to: "hkdfInfoPrefix: 'linkup-netloc-probe'," },
   ],
+  'core/ranging/gen_ranging.mjs': [
+    // minAltitudeSigmas decides whether a triple has a determined SHAPE at all. Raising it turns the
+    // well-conditioned triangles in the geometry and peer blocks into degenerate_geometry, which must move
+    // computed outcomes (not just the echoed constant), and it moves the simulated arrow rates with them.
+    { file: 'core/ranging/fusion.mjs', from: 'minAltitudeSigmas: 3,', to: 'minAltitudeSigmas: 6,' },
+  ],
   'core/radar/gen_assist.mjs': [
     { file: 'core/radar/assist.mjs', from: 'ownMaxAgeSec: 10,', to: 'ownMaxAgeSec: 11,' },
   ],
