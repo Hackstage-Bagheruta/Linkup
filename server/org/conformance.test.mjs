@@ -91,6 +91,20 @@ const HEAT_TOKEN = 'qa-heat-organizer-token-0123456789abcdef';
  *  this token installed (options.deskToken / ORG_DESK_TOKEN). The harness then provisions the two
  *  password users it needs through whatever admin route exists and tries the documented login. */
 const BOOTSTRAP_TOKEN = crypto.randomBytes(32).toString('hex');
+
+/** Spec v2 §5.0 [RULED]: the enroll preimage is domain || pubkey, 55 bytes, no timestamp. */
+const ENROLL_DOMAIN = 'linkup-device-enroll-v1';
+const ENROLL_DOMAIN_BYTES = 23;
+const ENROLL_PREIMAGE_BYTES = ENROLL_DOMAIN_BYTES + 32; // 55
+
+function enrollPreimage(pubkey32) {
+  const head = Buffer.from(ENROLL_DOMAIN, 'ascii');
+  if (head.length !== ENROLL_DOMAIN_BYTES) throw new Error('enroll domain length drifted');
+  const buf = Buffer.alloc(ENROLL_PREIMAGE_BYTES);
+  head.copy(buf, 0);
+  Buffer.from(pubkey32).copy(buf, ENROLL_DOMAIN_BYTES);
+  return buf;
+}
 const ZONE_COUNT = 32;
 const BODY_CAP_BYTES = 256 * 1024; // msg 7313: "body max 256 KiB"
 
@@ -905,10 +919,12 @@ async function enroll(ctx, t, label) {
   const key = keyFromSeed(seedFor(`device:${label}`));
   const pkHex = hex(key.publicKey);
   const variants = [
-    { name: 'ed25519 over pubkey bytes', body: { install_pubkey: pkHex, proof: hex(crypto.sign(null, key.publicKey, key.privateKey)) } },
-    { name: 'ed25519 over pubkey hex', body: { install_pubkey: pkHex, proof: hex(crypto.sign(null, Buffer.from(pkHex, 'utf8'), key.privateKey)) } },
+    // [RULED, spec v2 §5.0] 55-byte domain-separated proof of possession, field name `sig`
+    { name: 'RULED sig over "linkup-device-enroll-v1"||pubkey (55 B)', body: { install_pubkey: pkHex, sig: hex(crypto.sign(null, enrollPreimage(key.publicKey), key.privateKey)) }, ruled: true },
+    // legacy/alternate spellings, kept so the behavioural tests still run on an older build
+    { name: 'sig over pubkey (no domain)', body: { install_pubkey: pkHex, sig: hex(crypto.sign(null, key.publicKey, key.privateKey)) } },
+    { name: 'ed25519 over pubkey bytes (proof)', body: { install_pubkey: pkHex, proof: hex(crypto.sign(null, key.publicKey, key.privateKey)) } },
     { name: 'pubkey only', body: { install_pubkey: pkHex } },
-    { name: 'proof null', body: { install_pubkey: pkHex, proof: null } },
   ];
   // Undocumented but defensible: a domain-separated proof of possession over the install key.
   for (const domain of ['linkup-org-enroll-v1', 'linkup-org-enroll', 'linkup-enroll-v1']) {
@@ -928,7 +944,14 @@ async function enroll(ctx, t, label) {
       const token = res.json?.device_token ?? res.json?.token ?? res.json?.install_token;
       assert.ok(typeof token === 'string' && token.length >= 16, `POST /device/v1/enroll must answer a device token, got ${res.text.slice(0, 300)}`);
       ctx.enrollVariant = v.name;
-      const device = { label, token, pkHex, seedHex: seedFor(`device:${label}`) };
+      const device = {
+        label,
+        token,
+        pkHex,
+        seedHex: seedFor(`device:${label}`),
+        ruled: Boolean(v.ruled),
+        bearerIsPubkey: token === pkHex,
+      };
       ctx.devices.set(label, device);
       return device;
     }
@@ -2285,4 +2308,624 @@ test("harness self-check: the verifier's own frames agree with SPEC §7.1/§7.2 
     assert.equal(frameHexFromAnnouncement({}), null);
     assert.equal(frameHexFromAnnouncement(null), null);
   });
+});
+
+// =============================================================================================
+// DEVICE SURFACE CONFORMANCE (/device/v1) — task 1d93e33b
+//
+// Independent gate for the phone teams writing against /device/v1 (feat/org-ios-frames,
+// feat/org-android-frames) while server/org is rewritten to the RULED spec v2. Same boot
+// machinery, same frame builders and same verifiers as the desk suite above: one harness.
+// A route the server has not implemented is reported as a skip-with-reason (UNCOVERED), never
+// as a pass.
+// =============================================================================================
+
+/** Assert a 400 carrying a documented code. `prefer` is the code spec v2 §5.0/§4 pins. */
+function assertRejectedDoc(res, label, { prefer = 'frame_hex_invalid', also = [] } = {}) {
+  assert.equal(res.status, 400, `${label}: expected 400, got ${res.status} ${res.text.slice(0, 300)}`);
+  const body = res.json ?? {};
+  const code = String(body.error ?? body.reason ?? '');
+  const allowed = [prefer, ...also];
+  assert.ok(
+    allowed.includes(code),
+    `${label}: expected a documented error code (${allowed.join(' | ')}), got "${code}" in ${res.text.slice(0, 300)}`,
+  );
+  return code;
+}
+
+test('DEVICE SURFACE CONFORMANCE (/device/v1) — task 1d93e33b', async (t) => {
+  const boot = await bootService();
+  if (boot.skip) {
+    t.skip(boot.skip);
+    return;
+  }
+  if (boot.fail) assert.fail(boot.fail);
+
+  const ctx = makeCtx(boot);
+  diag(t, boot.note ?? 'booted');
+
+  try {
+    await t.test('setup: desk session + device enrolment spelling', async (t0) => {
+      await discoverApi(ctx, t0);
+    });
+
+    // -----------------------------------------------------------------------------------------
+    // D1. Enrol preimage — spec v2 §5.0 [RULED]: "linkup-device-enroll-v1" || pubkey(32) = 55 B
+    // -----------------------------------------------------------------------------------------
+    await t.test('enroll: the signed bytes are exactly domain(23) || pubkey(32) = 55 bytes, with no timestamp', () => {
+      const head = Buffer.from(ENROLL_DOMAIN, 'ascii');
+      assert.equal(head.length, ENROLL_DOMAIN_BYTES, 'the ASCII domain "linkup-device-enroll-v1" is 23 bytes');
+      const key = keyFromSeed(seedFor('device:selfcheck-enroll'));
+      const preimage = enrollPreimage(key.publicKey);
+      assert.equal(preimage.length, ENROLL_PREIMAGE_BYTES, 'the enroll preimage is 55 bytes');
+      assert.equal(preimage.subarray(0, ENROLL_DOMAIN_BYTES).toString('ascii'), ENROLL_DOMAIN, 'the domain is the first 23 bytes');
+      assert.deepEqual(preimage.subarray(ENROLL_DOMAIN_BYTES), Buffer.from(key.publicKey), 'the raw 32-byte pubkey is the tail');
+
+      const sig = crypto.sign(null, preimage, key.privateKey);
+      assert.equal(sig.length, 64, 'Ed25519 signatures are 64 bytes');
+      assert.ok(verifyEd25519(key.publicKey, preimage, sig), 'the signature must verify over the 55-byte preimage');
+
+      // Domain separation: the same key must NOT verify a timed/legacy preimage with this signature,
+      // and a 56-byte ts||pubkey layout must be a different message (a one-byte shift is enough).
+      const timed = Buffer.concat([head, Buffer.from([0, 0, 0, 1]), Buffer.from(key.publicKey)]);
+      assert.equal(timed.length, ENROLL_DOMAIN_BYTES + 4 + 32, 'a timestamped layout would be 59 bytes for this domain');
+      assert.notEqual(timed.length, ENROLL_PREIMAGE_BYTES, 'a timestamped preimage must not be the same length as the RULED one');
+      assert.equal(
+        verifyEd25519(key.publicKey, timed, sig),
+        false,
+        'domain separation: a signature over the 55-byte RULED preimage must not verify any timestamped layout',
+      );
+      diag(t, `enroll preimage: ${ENROLL_PREIMAGE_BYTES} B = "${ENROLL_DOMAIN}"(23) || pubkey(32)`);
+    });
+
+    await t.test('enroll: the RULED body answers 201 {enrolled:true,install_pubkey} and the bearer IS the pubkey hex', async () => {
+      const label = 'dev-enroll-ruled';
+      const key = keyFromSeed(seedFor(`device:${label}`));
+      const pkHex = hex(key.publicKey);
+      const sig = hex(crypto.sign(null, enrollPreimage(key.publicKey), key.privateKey));
+      const res = await ctx.post('/device/v1/enroll', { body: { install_pubkey: pkHex, sig } });
+      ctx.api.enrollRuled = res.status === 201;
+      assert.equal(res.status, 201, `spec v2 §5.0 pins 201 for a valid enroll, got ${res.status} ${res.text.slice(0, 300)}`);
+      assert.equal(res.json?.enrolled, true, `the body must carry "enrolled": true, got ${res.text.slice(0, 300)}`);
+      assert.equal(res.json?.install_pubkey, pkHex, 'the body must echo install_pubkey');
+
+      // "From then on the bearer token IS the pubkey hex" — no opaque token is minted (spec v2 §5.0)
+      const asBearer = await ctx.get('/device/v1/reports/active', { token: pkHex });
+      assert.equal(
+        asBearer.status,
+        200,
+        `spec v2 §5.0: the bearer token IS the install pubkey hex — GET /device/v1/reports/active with ` +
+          `Authorization: Bearer ${pkHex.slice(0, 16)}… must be 200, got ${asBearer.status} ${asBearer.text.slice(0, 200)}`,
+      );
+
+      // idempotent per install key
+      const again = await ctx.post('/device/v1/enroll', { body: { install_pubkey: pkHex, sig } });
+      assert.equal(again.status, 201, `re-enrolling the same install key must be harmless, got ${again.status} ${again.text.slice(0, 200)}`);
+      assert.equal(again.json?.install_pubkey, pkHex, 're-enrolling must answer the same install_pubkey');
+      assert.equal(
+        (await ctx.get('/device/v1/reports/active', { token: pkHex })).status,
+        200,
+        'the bearer must still work after re-enrolling',
+      );
+      ctx.devices.set(label, { label, token: pkHex, pkHex, seedHex: seedFor(`device:${label}`), ruled: true, bearerIsPubkey: true });
+    });
+
+    await t.test('enroll: wrong preimage, wrong key and malformed inputs are rejected', async () => {
+      const key = keyFromSeed(seedFor('device:enroll-reject'));
+      const pkHex = hex(key.publicKey);
+      const other = keyFromSeed(seedFor('device:enroll-other'));
+      const ts = Math.floor(Date.now() / 1000);
+      const cases = [
+        {
+          name: 'legacy "linkup-org-enroll-v1" preimage (must never be accepted as the RULED one)',
+          body: { install_pubkey: pkHex, sig: hex(crypto.sign(null, Buffer.concat([Buffer.from('linkup-org-enroll-v1', 'ascii'), Buffer.from([0, 0, 0, 0]), Buffer.from(key.publicKey)]), key.privateKey)) },
+          expect: [400, 401],
+        },
+        {
+          name: 'signature over the pubkey with no domain (domain separation missing)',
+          body: { install_pubkey: pkHex, sig: hex(crypto.sign(null, key.publicKey, key.privateKey)) },
+          expect: [400, 401],
+        },
+        {
+          name: 'signature from a DIFFERENT key',
+          body: { install_pubkey: pkHex, sig: hex(crypto.sign(null, enrollPreimage(key.publicKey), other.privateKey)) },
+          expect: [401],
+        },
+        {
+          name: 'legacy body with an extra ts field (spec v2 has no timestamp)',
+          body: { install_pubkey: pkHex, ts, sig: hex(crypto.sign(null, enrollPreimage(key.publicKey), key.privateKey)) },
+          expect: [201, 400],
+        },
+        { name: 'uppercase pubkey hex', body: { install_pubkey: pkHex.toUpperCase(), sig: 'ff'.repeat(64) }, expect: [400] },
+        { name: 'truncated pubkey', body: { install_pubkey: pkHex.slice(0, 62), sig: 'ff'.repeat(64) }, expect: [400] },
+        { name: 'signature that is not 128 hex', body: { install_pubkey: pkHex, sig: 'ff'.repeat(63) }, expect: [400] },
+        { name: 'no signature at all', body: { install_pubkey: pkHex }, expect: [400] },
+        { name: 'empty body', body: {}, expect: [400] },
+      ];
+      // A build that does not implement the RULED preimage validates `ts` before anything else, so its
+      // statuses and codes cannot match §5.0. That single defect is carried by the test above; here we
+      // only require that every bad enroll is REFUSED with a documented code.
+      const strictCodes = ctx.api.enrollRuled !== false;
+      for (const c of cases) {
+        const res = await ctx.post('/device/v1/enroll', { body: c.body });
+        if (!strictCodes) {
+          assert.ok(
+            [400, 401].includes(res.status),
+            `enroll with ${c.name} must be refused with 400/401, got ${res.status} ${res.text.slice(0, 300)}`,
+          );
+          if (c.expect.includes(201)) continue; // the ts-carrying legacy body may legitimately be accepted
+          assert.match(String(res.json?.error ?? ''), /^[a-z0-9_]+$/, `enroll rejection (${c.name}) must carry a snake_case code`);
+          continue;
+        }
+        assert.ok(
+          c.expect.includes(res.status),
+          `enroll with ${c.name} must answer ${c.expect.join('/')} (spec v2 §5.0), got ${res.status} ${res.text.slice(0, 300)}`,
+        );
+        if (res.status === 400 || res.status === 401) {
+          const code = String(res.json?.error ?? '');
+          assert.match(code, /^[a-z0-9_]+$/, `enroll rejection (${c.name}) must carry a snake_case error code, got ${res.text.slice(0, 200)}`);
+          if (c.name.includes('uppercase') || c.name.includes('truncated') || c.name.includes('empty body')) {
+            assert.equal(code, 'invalid_install_pubkey', `spec v2 §5.0 pins 400 invalid_install_pubkey, got "${code}"`);
+          }
+          if (c.name.includes('not 128 hex') || c.name.includes('no signature')) {
+            assert.equal(code, 'invalid_signature', `spec v2 §5.0 pins 400 invalid_signature, got "${code}"`);
+          }
+          if (c.name.includes('different key') || c.name.includes('no domain') || c.name.includes('legacy "linkup-org')) {
+            assert.equal(code, 'bad_signature', `spec v2 §5.0 pins 401 bad_signature, got "${code}"`);
+          }
+        }
+      }
+    });
+
+    // -----------------------------------------------------------------------------------------
+    // D2. Frames — spec §5.1
+    // -----------------------------------------------------------------------------------------
+    let reportedFrame = null;
+    await t.test('frames: a real LOW-6 REPORT frame is accepted with msg_id echoed, and a duplicate is idempotent (never 409)', async () => {
+      const dev = await enroll(ctx, t, 'dev-frames-report');
+      const frame = reportFrame({ label: 'dev-report-1', cat: 1, lat: 43.971234, lon: 28.63321, seedHex: dev.seedHex });
+      reportedFrame = { frame, device: dev };
+
+      const res = await postFrame(ctx, dev, frame.frameHex);
+      assert.equal(res.status, 200, `a valid REPORT frame must be 200, got ${res.status} ${res.text.slice(0, 300)}`);
+      assert.equal(res.json?.accepted, true, 'a valid REPORT frame must be accepted:true');
+      assert.equal(res.json?.msg_id, frame.msgId, `msg_id must echo the frame's msg_id ${frame.msgId}`);
+
+      const again = await postFrame(ctx, dev, frame.frameHex);
+      assert.notEqual(again.status, 409, 'spec §5.1: a re-posted frame is idempotent and must NEVER be 409');
+      assert.equal(again.status, 200, `a duplicate frame must answer 200 with accepted:true, got ${again.status} ${again.text.slice(0, 300)}`);
+      assert.equal(again.json?.accepted, true, 'a duplicate frame must be accepted:true (idempotent)');
+      assert.equal(again.json?.msg_id, frame.msgId, 'a duplicate frame must echo the same msg_id');
+
+      const body = await activeReports(ctx, dev);
+      const occurrences = body.reports.filter((r) => r.report_id === frame.msgId).length;
+      assert.equal(occurrences, 1, `the report must exist exactly once after the replay, found ${occurrences}`);
+    });
+
+    await t.test('frames: invalid hex, truncated frame and a wrong signature are rejected as frame_hex_invalid', async () => {
+      const dev = await enroll(ctx, t, 'dev-frames-malformed');
+      const good = reportFrame({ label: 'dev-report-malformed', cat: 1, lat: 43.97, lon: 28.64, seedHex: dev.seedHex });
+
+      const cases = [
+        { name: 'not hex at all', frame: 'zzzz' },
+        { name: 'uppercase hex', frame: good.frameHex.toUpperCase() },
+        { name: 'truncated frame', frame: good.frameHex.slice(0, 100) },
+        { name: 'odd-length hex', frame: good.frameHex.slice(0, 101) },
+        { name: 'empty frame', frame: '' },
+      ];
+      for (const c of cases) {
+        const res = await postFrame(ctx, dev, c.frame);
+        assert.equal(res.status, 400, `frames: ${c.name} must be 400, got ${res.status} ${res.text.slice(0, 300)}`);
+        const body = res.json ?? {};
+        const code = String(body.error ?? body.reason ?? '');
+        assert.ok(typeof code === 'string' && code.length > 0, `frames: ${c.name} must name a reason`);
+        if (code !== 'frame_hex_invalid') {
+          ctx.deviations.push({
+            area: `frames: ${c.name}`,
+            expected: '400 {"error":"frame_hex_invalid"} (spec v2 §5.1 / task 1d93e33b)',
+            found: `400 {"error":"${body.error ?? ''}"${body.reason ? `,"reason":"${body.reason}"` : ''}}`,
+          });
+        }
+      }
+
+      // a frame whose 64-byte signature is damaged must be refused (not silently accepted)
+      const bytes = fromHex(good.frameHex);
+      bytes[bytes.length - 1] ^= 0xff;
+      const tampered = await postFrame(ctx, dev, bytes.toString('hex'));
+      assert.equal(tampered.status, 400, `frames: a wrong signature must be refused with 400, got ${tampered.status} ${tampered.text.slice(0, 300)}`);
+      const reason = String(tampered.json?.reason ?? tampered.json?.error ?? '');
+      assert.ok(/signature|frame_hex_invalid/.test(reason), `frames: a wrong signature must be named, got "${reason}"`);
+    });
+
+    await t.test('frames: every category 10..255 is rejected', async () => {
+      let dev = await enroll(ctx, t, 'dev-frames-category-0');
+      const accepted = [];
+      const wrongStatus = [];
+      for (let code = 10; code <= 255; code += 1) {
+        const frame = reportFrame({ label: `dev-cat-${code}`, cat: 1, categoryByte: code, lat: 43.96, lon: 28.64, seedHex: dev.seedHex });
+        const res = await postFrame(ctx, dev, frame.frameHex);
+        if (res.status === 429) {
+          // rotate the install: a rejected frame should not consume the 3/600 s budget, but do not
+          // let a rate limiter hide a category check.
+          dev = await enroll(ctx, t, `dev-frames-category-${code}`);
+          const retry = await postFrame(ctx, dev, frame.frameHex);
+          if (retry.status === 200 && retry.json?.accepted === true) accepted.push(code);
+          else if (retry.status !== 400) wrongStatus.push(`${code}:${retry.status}`);
+          continue;
+        }
+        if (res.status === 200 && res.json?.accepted === true) accepted.push(code);
+        else if (res.status !== 400) wrongStatus.push(`${code}:${res.status}`);
+      }
+      assert.deepEqual(
+        accepted,
+        [],
+        `categories 10..255 must ALL be rejected (LOW-6 §2.2 "category 0..9; 10..255 -> drop"); the server accepted: ${accepted.join(', ')}`,
+      );
+      assert.deepEqual(wrongStatus, [], `every rejected category must answer 400, these did not: ${wrongStatus.join(', ')}`);
+      diag(t, '246 category codes (10..255) all rejected with 400');
+    });
+
+    await t.test('frames: coordinates outside lat 43.945..43.985 / lon 28.610..28.665 are rejected', async () => {
+      const dev = await enroll(ctx, t, 'dev-frames-bbox');
+      const outside = [
+        { name: 'north of the venue', latE6: toMicro(43.9851), lonE6: toMicro(28.64) },
+        { name: 'south of the venue', latE6: toMicro(43.9449), lonE6: toMicro(28.64) },
+        { name: 'east of the venue', latE6: toMicro(43.96), lonE6: toMicro(28.6651) },
+        { name: 'west of the venue', latE6: toMicro(43.96), lonE6: toMicro(28.6099) },
+        { name: 'far away', latE6: toMicro(44.5), lonE6: toMicro(29.2) },
+      ];
+      for (const c of outside) {
+        const frame = reportFrame({ label: `dev-bbox-${c.name.replace(/\s+/g, '-')}`, cat: 1, latE6: c.latE6, lonE6: c.lonE6, seedHex: dev.seedHex });
+        const expected = coreReason(frame.frameHex);
+        assert.equal(expected, 'out_of_bounds', `(harness self-check) core must reject ${c.name} as out_of_bounds`);
+        const res = await postFrame(ctx, dev, frame.frameHex);
+        assertFrameRejected(res, expected, `frames: ${c.name} must be rejected`);
+      }
+    });
+
+    // -----------------------------------------------------------------------------------------
+    // D3. GET /device/v1/reports/active — exact shape, frames[], the RESOLVE frame, ?since
+    // -----------------------------------------------------------------------------------------
+    await t.test('active: exact shape {server_time, reports[...], frames[]} with 6-dp string coordinates', async () => {
+      const dev = await enroll(ctx, t, 'dev-active-shape');
+      const body = await activeReports(ctx, dev);
+      assertExactKeys(body, ['server_time', 'reports', 'frames'], 'GET /device/v1/reports/active');
+      assert.equal(typeof body.server_time, 'number', 'server_time must be a number (unix seconds)');
+      assert.ok(Math.abs(body.server_time - Math.floor(Date.now() / 1000)) < 300, 'server_time must be the current unix time');
+      assert.ok(Array.isArray(body.reports) && body.reports.length > 0, 'the feed must list the reports posted above');
+      assert.ok(Array.isArray(body.frames) && body.frames.length > 0, 'frames[] must carry the frames the server holds');
+
+      for (const record of body.reports) {
+        assertExactKeys(
+          record,
+          ['report_id', 'category', 'lat', 'lon', 'created_at', 'expires_at', 'yes', 'no', 'status'],
+          `active reports[] entry ${record.report_id ?? '?'}`,
+        );
+        assert.match(record.report_id, /^[0-9a-f]{16}$/, 'report_id must be 16 lowercase hex');
+        assert.ok(Number.isInteger(record.category) && record.category >= 0 && record.category <= 9, `category 0..9, got ${record.category}`);
+        assert.equal(typeof record.lat, 'string', 'lat must be a STRING (spec §5.2: never a float)');
+        assert.equal(typeof record.lon, 'string', 'lon must be a STRING (spec §5.2: never a float)');
+        assert.match(record.lat, /^-?\d+\.\d{6}$/, `lat needs exactly 6 decimals, got "${record.lat}"`);
+        assert.match(record.lon, /^-?\d+\.\d{6}$/, `lon needs exactly 6 decimals, got "${record.lon}"`);
+        assert.ok(['active', 'escalated', 'expired', 'resolved'].includes(record.status), `status must be the LOW-6 lifecycle, got "${record.status}"`);
+        const meta = category(record.category);
+        assert.equal(record.expires_at, record.created_at + meta.ttlSec, `expires_at must be created_at + TTL(${meta.id})`);
+      }
+
+      // the frame that produced the report must be handed back verbatim (the convergence mechanism)
+      const model = reportedFrame ?? { frame: { frameHex: null, msgId: null } };
+      if (model.frame.frameHex) {
+        assert.ok(
+          body.frames.includes(model.frame.frameHex),
+          `frames[] must carry the exact REPORT frame that produced report ${model.frame.msgId}`,
+        );
+      }
+    });
+
+    await t.test('active: the signed RESOLVE frame appears in frames[] after a desk resolve', async () => {
+      const dev = await enroll(ctx, t, 'dev-active-resolve');
+      const frame = reportFrame({ label: 'dev-report-resolve', cat: 4, lat: 43.9633, lon: 28.6433, seedHex: dev.seedHex });
+      const posted = await postFrame(ctx, dev, frame.frameHex);
+      assert.equal(posted.json?.accepted, true, 'the report must be accepted before it can be resolved');
+
+      // desk resolve, documented shape first (spec §6 #4), then the legacy {action} spelling
+      const shapes = [
+        { id: 'PATCH {status:"resolved"}', body: { status: 'resolved' } },
+        { id: 'PATCH {action:"resolve"}', body: { action: 'resolve' } },
+      ];
+      let resolved = null;
+      const tried = [];
+      for (const shape of shapes) {
+        const res = await ctx.patch(`/org/v1/reports/${frame.msgId}`, { token: ctx.lead(), body: shape.body });
+        if (res.status === 200) {
+          resolved = res;
+          if (shape.body.action !== undefined) {
+            ctx.deviations.push({
+              area: 'resolve body',
+              expected: 'PATCH /org/v1/reports/{id} {"status":"resolved"} (spec v2 §6 #4)',
+              found: 'PATCH {"action":"resolve"}',
+            });
+          }
+          break;
+        }
+        tried.push(`${shape.id} -> ${res.status} ${res.text.slice(0, 120)}`);
+      }
+      assert.ok(
+        resolved,
+        `the desk must be able to resolve a report (spec v2 §6 #4). Tried:\n  ${tried.join('\n  ')}`,
+      );
+
+      const body = await activeReports(ctx, dev);
+      const resolveFrames = body.frames
+        .map((f) => ({ hex: f, decoded: decodeFrame(f, ctx.orgKeys) }))
+        .filter((d) => d.decoded.ok && d.decoded.kind === 'resolve' && d.decoded.reportId === frame.msgId);
+      assert.ok(
+        resolveFrames.length >= 1,
+        'spec v2 §6 #4 requires the signed RESOLVE frame to reach phones through GET /device/v1/reports/active frames[] ' +
+          `(otherwise no phone ever learns report ${frame.msgId} was closed). frames[] carried ${body.frames.length} frames, ` +
+          'none of them the RESOLVE frame.',
+      );
+      const decoded = resolveFrames[0].decoded;
+      assert.ok(decoded.keyId >= 1 && decoded.keyId <= 8, `RESOLVE key_id must be 1..8, got ${decoded.keyId}`);
+      assert.equal(decoded.ttlSec, REPORT_CONSTANTS.resolveTtlSec, `RESOLVE ttl_sec must be ${REPORT_CONSTANTS.resolveTtlSec}`);
+      assert.equal(decoded.srcId, ORG_SRC_ID_HEX, `RESOLVE src_id must be SHA-256(org_pk)[0..8] = ${ORG_SRC_ID_HEX}`);
+      diag(t, `RESOLVE frame delivered in frames[]: ${resolveFrames[0].hex.slice(0, 32)}… (key_id=${decoded.keyId})`);
+    });
+
+    await t.test('active: ?since filters the feed', async () => {
+      const dev = await enroll(ctx, t, 'dev-active-since');
+      const now = Math.floor(Date.now() / 1000);
+      const future = await activeReports(ctx, dev, `?since=${now + 3600}`);
+      assert.equal(future.reports.length, 0, '?since=<future> must return no reports');
+      const zero = await activeReports(ctx, dev, '?since=0');
+      assert.ok(zero.reports.length > 0, '?since=0 must return everything');
+      const bad = await ctx.get('/device/v1/reports/active?since=not-a-number', { token: dev.token });
+      assert.ok([200, 400].includes(bad.status), `a non-numeric ?since must be ignored or 400, got ${bad.status}`);
+      if (bad.status === 400) assert.equal(bad.json?.error, 'invalid_since', 'a non-numeric ?since must answer 400 invalid_since');
+    });
+
+    // -----------------------------------------------------------------------------------------
+    // D4. GET /device/v1/announcements — since, audience, priority, signature, extra keys
+    // -----------------------------------------------------------------------------------------
+    const publishRaw = async (body) => ctx.post('/org/v1/announcements', { token: ctx.lead(), body });
+
+    /**
+     * Publish an announcement. Spec v2 §6.1 pins {kind,text,audience,priority}; if this build refuses
+     * that body the refusal is recorded as a deviation and the call retries the legacy title/body
+     * spelling, so the FEED behaviour can still be measured instead of cascading into six failures.
+     */
+    const publish = async (ruledBody) => {
+      const res = await publishRaw(ruledBody);
+      if (res.status === 200 || res.status === 201) return { res, body: ruledBody, ruled: true };
+      const reason = String(res.json?.error ?? res.text?.slice(0, 120) ?? '');
+      ctx.deviations.push({
+        area: 'announcement publish body',
+        expected: '{"kind":"alert","text":"…","audience":{"kind":"all"|"zones","zone_ids":[…]},"priority":0..2} (spec v2 §6.1)',
+        found: `${res.status} {"error":"${reason}"} — retried with the legacy {title,body,priority} spelling`,
+      });
+      const legacyBody = {
+        title: String(ruledBody.text ?? 'announcement').slice(0, 60),
+        body: String(ruledBody.text ?? 'announcement'),
+        priority: ruledBody.priority ?? 0,
+        audience: ruledBody.audience,
+      };
+      const retry = await publishRaw(legacyBody);
+      return { res: retry, body: legacyBody, ruled: false };
+    };
+
+    await t.test('announcements: publish + feed, ?since honoured, signature verifies', async (t4) => {
+      const dev = await enroll(ctx, t4, 'dev-ann-reader');
+      const published = await publish({
+        kind: 'alert',
+        text: 'Gate 3 is closed, use Gate 4',
+        audience: { kind: 'all', zone_ids: [] },
+        priority: 0,
+      });
+      const res = published.res;
+      assert.ok(
+        res.status === 200 || res.status === 201,
+        `publishing an announcement must be 200/201 (spec v2 §6.1); got ${res.status} ${res.text.slice(0, 300)}`,
+      );
+      // (the RULED-body acceptance is asserted at the END, so a rejection cannot mask the feed checks)
+      const msgId = String(res.json?.msg_id ?? res.json?.id ?? '');
+      assert.match(msgId, /^[0-9a-f]{16}$/, `the desk artifact must carry a 16-hex msg_id, got "${msgId}"`);
+
+      const feed = await ctx.get('/device/v1/announcements', { token: dev.token });
+      assert.equal(feed.status, 200, `GET /device/v1/announcements must be 200, got ${feed.status} ${feed.text.slice(0, 300)}`);
+      const list = Array.isArray(feed.json) ? feed.json : (feed.json?.announcements ?? []);
+      const entry = list.find((a) => String(a.msg_id ?? a.id) === msgId) ?? list[0];
+      assert.ok(entry, `the published announcement ${msgId} must appear in the device feed`);
+      for (const key of ['msg_id', 'kind', 'created_at', 'frame_hex']) {
+        assert.ok(entry[key] !== undefined, `spec v2 §5.3: each announcement carries "${key}", got keys [${Object.keys(entry).join(', ')}]`);
+      }
+      if (feed.json?.server_time === undefined) {
+        ctx.deviations.push({ area: 'device announcements envelope', expected: '{"server_time":…,"announcements":[…]} (spec v2 §5.3)', found: `keys [${Object.keys(feed.json ?? {}).join(', ')}]` });
+      }
+
+      const frameHex = frameHexFromAnnouncement(entry);
+      assert.ok(frameHex, `each announcement must carry the signed frame, got keys [${Object.keys(entry).join(', ')}]`);
+      const verified = verifyAnnouncementFrame(frameHex, ctx.orgKeys);
+      assert.ok(verified.ok, `the device feed frame must verify against the org public key — failed at "${verified.reason}"`);
+      assert.equal(verified.srcId, ORG_SRC_ID_HEX, 'src_id must be SHA-256(org_pk)[0..8]');
+      assert.ok(verified.keyId >= 1 && verified.keyId <= 8, 'key_id must be an organizer key 1..8');
+      assert.equal(verified.msgId, msgId, 'the frame msg_id must be the announcement id');
+      assert.equal(verified.kind, 'alert', 'a kind:"alert" publish must produce BCAST kind 0x01');
+
+      // ?since honoured on the device feed
+      const future = await ctx.get(`/device/v1/announcements?since=${Math.floor(Date.now() / 1000) + 3600}`, { token: dev.token });
+      assert.equal(future.status, 200, `?since=<future> must be accepted, got ${future.status}`);
+      const futureList = Array.isArray(future.json) ? future.json : (future.json?.announcements ?? []);
+      assert.equal(futureList.length, 0, 'spec v2 §5.3/§5.4: ?since=<future> must return no announcements');
+      const zero = await ctx.get('/device/v1/announcements?since=0', { token: dev.token });
+      const zeroList = Array.isArray(zero.json) ? zero.json : (zero.json?.announcements ?? []);
+      assert.ok(zeroList.length > 0, '?since=0 must return the published announcement');
+
+      assert.equal(
+        published.ruled,
+        true,
+        'spec v2 §6.1 [RULED] pins the publish body {"kind":"alert","text":…,"audience":…,"priority":0..2}; ' +
+          'this build rejected it (deviation recorded) and only accepted the legacy {title,body,priority} spelling',
+      );
+    });
+
+    await t.test('announcements: audience filtering by zone', async () => {
+      const dev = await enroll(ctx, t, 'dev-ann-zone');
+      const scopedPublish = await publish({
+        kind: 'alert',
+        text: 'Water point moved (zone 7 only)',
+        audience: { kind: 'zones', zone_ids: [7] },
+        priority: 1,
+      });
+      const scoped = scopedPublish.res;
+      assert.ok([200, 201].includes(scoped.status), `a zone-scoped announcement must be accepted, got ${scoped.status} ${scoped.text.slice(0, 300)}`);
+      const scopedId = String(scoped.json?.msg_id ?? scoped.json?.id ?? '');
+
+      const outside = await ctx.get('/device/v1/announcements?zone=9', { token: dev.token });
+      if (outside.status !== 200) {
+        t.skip(
+          `the device feed does not accept a zone selector (status ${outside.status}), so audience DELIVERY filtering cannot be ` +
+            'measured; the audience is still recorded on the artifact. Spec v2 §5.3 does not pin the query parameter name.',
+        );
+        return;
+      }
+      const outList = Array.isArray(outside.json) ? outside.json : (outside.json?.announcements ?? []);
+      assert.equal(
+        outList.filter((a) => String(a.msg_id ?? a.id) === scopedId).length,
+        0,
+        `a zone-7 announcement must not reach a zone-9 reader (audience filtering); it was delivered`,
+      );
+
+      const inside = await ctx.get('/device/v1/announcements?zone=7', { token: dev.token });
+      const inList = Array.isArray(inside.json) ? inside.json : (inside.json?.announcements ?? []);
+      assert.equal(
+        inList.filter((a) => String(a.msg_id ?? a.id) === scopedId).length,
+        1,
+        'a zone-7 announcement must reach a zone-7 reader',
+      );
+    });
+
+    await t.test('announcements: priority 0..2 end to end, invalid priority rejected, unknown extra keys tolerated', async () => {
+      const dev = await enroll(ctx, t, 'dev-ann-priority');
+      for (const priority of [0, 1, 2]) {
+        const { res } = await publish({
+          kind: 'alert',
+          text: `priority probe ${priority}`,
+          audience: { kind: 'all', zone_ids: [] },
+          priority,
+        });
+        assert.ok(
+          res.status === 200 || res.status === 201,
+          `spec v2 §6.1 pins priority 0..2 in the publish body; priority ${priority} was rejected with ${res.status} ${res.text.slice(0, 300)}`,
+        );
+        const msgId = String(res.json?.msg_id ?? res.json?.id ?? '');
+        const feed = await ctx.get('/device/v1/announcements?since=0', { token: dev.token });
+        const list = Array.isArray(feed.json) ? feed.json : (feed.json?.announcements ?? []);
+        const entry = list.find((a) => String(a.msg_id ?? a.id) === msgId);
+        assert.ok(entry, `the priority-${priority} announcement must reach the device feed`);
+        if (entry.priority !== undefined) {
+          assert.equal(Number(entry.priority), priority, `the feed must carry priority ${priority} end to end, got ${entry.priority}`);
+        } else {
+          ctx.deviations.push({ area: 'device announcements: priority', expected: 'priority present end to end (task 1d93e33b)', found: 'not returned on the device feed' });
+        }
+      }
+
+      const bad = (await publish({ kind: 'alert', text: 'x', audience: { kind: 'all', zone_ids: [] }, priority: 3 })).res;
+      assert.equal(bad.status, 400, `priority outside 0..2 must be 400, got ${bad.status} ${bad.text.slice(0, 200)}`);
+      assert.match(String(bad.json?.error ?? ''), /^invalid_/, `an invalid priority must answer 400 invalid_*, got ${bad.text.slice(0, 200)}`);
+
+      const extra = (await publish({
+        kind: 'alert',
+        text: 'unknown extra keys tolerated',
+        audience: { kind: 'all', zone_ids: [] },
+        priority: 1,
+        desk_note: 'this key is not in the contract',
+        trace_id: 'abc123',
+      })).res;
+      assert.ok(
+        extra.status === 200 || extra.status === 201,
+        `unknown extra keys in the publish body must be tolerated, got ${extra.status} ${extra.text.slice(0, 300)}`,
+      );
+    });
+
+    // -----------------------------------------------------------------------------------------
+    // D5. Isolation
+    // -----------------------------------------------------------------------------------------
+    await t.test('isolation: a desk token cannot POST frames, an install token cannot PATCH a report', async () => {
+      const dev = await enroll(ctx, t, 'dev-isolation');
+      const frame = reportFrame({ label: 'dev-report-isolation', cat: 2, lat: 43.9622, lon: 28.6422, seedHex: dev.seedHex });
+
+      const asDesk = await postFrame(ctx, { token: ctx.lead() }, frame.frameHex);
+      assert.ok(
+        asDesk.status === 401 || asDesk.status === 403,
+        `spec v2 §6: nothing under /device/v1 is reachable from a desk session — POST /device/v1/frames with a desk token ` +
+          `must be 401/403, got ${asDesk.status} ${asDesk.text.slice(0, 200)}`,
+      );
+
+      const posted = await postFrame(ctx, dev, frame.frameHex);
+      assert.equal(posted.json?.accepted, true, 'the device can post its own frame');
+      const asDevice = await ctx.patch(`/org/v1/reports/${frame.msgId}`, { token: dev.token, body: { status: 'resolved' } });
+      assert.ok(
+        asDevice.status === 401 || asDevice.status === 403,
+        `spec v2 §6: nothing under /org/v1 is reachable from a device token — PATCH /org/v1/reports/{id} with an install ` +
+          `token must be 401/403, got ${asDevice.status} ${asDevice.text.slice(0, 200)}`,
+      );
+      for (const route of ['/org/v1/reports', '/org/v1/announcements', '/org/v1/venues', '/org/v1/heat']) {
+        const res = await ctx.get(route, { token: dev.token });
+        assert.ok(
+          res.status === 401 || res.status === 403,
+          `a device token must not read the desk route ${route}: expected 401/403, got ${res.status} ${res.text.slice(0, 200)}`,
+        );
+      }
+    });
+
+    await t.test('isolation: one install cannot post a frame signed by another install key', async () => {
+      const a = await enroll(ctx, t, 'dev-iso-a');
+      const b = await enroll(ctx, t, 'dev-iso-b');
+      const forB = reportFrame({ label: 'dev-report-for-b', cat: 3, lat: 43.9633, lon: 28.6433, seedHex: b.seedHex });
+      const res = await postFrame(ctx, a, forB.frameHex);
+      assert.ok(
+        res.status === 401 || res.status === 403 || res.json?.accepted === false,
+        'an install token is bound to its own install key: device A must not be able to post a frame signed by ' +
+          `device B's key. Got ${res.status} ${res.text.slice(0, 250)}`,
+      );
+      // By design (§5.2) frames[] is the SHARED convergence feed: A's feed must carry B's frames, and
+      // asserting the opposite would break the mechanism that makes counts exact. Record what we saw.
+      const bOwn = reportFrame({ label: 'dev-report-b-own', cat: 3, lat: 43.9644, lon: 28.6444, seedHex: b.seedHex });
+      assert.equal((await postFrame(ctx, b, bOwn.frameHex)).json?.accepted, true, "B's own frame must be accepted");
+      const aFeed = await activeReports(ctx, a);
+      assert.ok(
+        aFeed.frames.includes(bOwn.frameHex),
+        'spec §5.2: frames[] is the shared convergence feed, so A must receive the frames B posts (that is what makes ' +
+          'the counts exact). If this fails, the convergence mechanism is broken — not the isolation.',
+      );
+      diag(t, "frames[] is shared by design; isolation is enforced on IDENTITY (A cannot post as B), not on visibility");
+    });
+
+    // -----------------------------------------------------------------------------------------
+    // D6. Consolidated device-surface deviations
+    // -----------------------------------------------------------------------------------------
+    await t.test('device surface: no deviations from the RULED /device/v1 contract', async (t5) => {
+      if (ctx.deviations.length === 0) {
+        diag(t5, 'no deviations: the /device/v1 surface matches spec v2');
+        return;
+      }
+      const uniq = [];
+      const seen = new Set();
+      for (const d of ctx.deviations) {
+        const key = `${d.area}|${d.expected}|${d.found}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        uniq.push(d);
+      }
+      const lines = uniq.map((d) => `  - ${d.area}\n      contract: ${d.expected}\n      this build: ${d.found}`);
+      for (const line of lines) diag(t5, line.trim());
+      assert.fail(
+        `${uniq.length} /device/v1 deviation(s) from spec v2 (docs/ops/ORGANIZER-PLATFORM.md §5 + task 1d93e33b). ` +
+          `The behavioural checks above ran through the implementation's own spellings, so these are surface mismatches, ` +
+          `not silent passes:\n${lines.join('\n')}`,
+      );
+    });
+  } finally {
+    if (boot.cleanup) await boot.cleanup();
+  }
 });

@@ -1,7 +1,8 @@
 # Organizer platform — conformance harness
 
-Task: **`4bbac11d` ORG-REPORTS-SYNC** (independent verification half). Deliverable:
-`server/org/conformance.test.mjs`, wired into CI next to the other `node --test` lines.
+Tasks: **`4bbac11d` ORG-REPORTS-SYNC** (desk half) and **`1d93e33b` CONFORMANCE-DEVICE** (device
+half). One deliverable, one file: `server/org/conformance.test.mjs`, wired into CI next to the other
+`node --test` lines. The desk surface (`/org/v1`) is §3, the device surface (`/device/v1`) is §8.
 
 This harness is **verification code written by the verifier, not by the implementer**. It never
 imports implementation internals to agree with them: every expected byte comes from
@@ -24,6 +25,8 @@ ORG_QA_VERBOSE=1 node --test server/org/conformance.test.mjs   # dump payloads o
 | Boot | Random port (`port: 0`), **temp SQLite** under `$TMPDIR/orgqa-XXXX/org.db` (removed afterwards), the **SPEC §7.2 test org key** (`key_id 1`, public half `d75a98…511a`), and a stub uplink for the heat proxy. |
 | Deps | Zero. `node:test`, `node:crypto`, `node:http`, global `fetch`. |
 | Self-check | A second test, `harness self-check`, runs **even while the service is missing**: it reproduces the SPEC §7.1 worked preimage byte-for-byte, re-derives the §7.2 `src_id`, and checks the frame builders/reason strings against `core/reports`. A skip therefore cannot hide a broken harness. |
+| Blocks | Three top-level tests: the desk contract suite, the always-on self-check, and the device contract suite (§8). Each boots its own instance with its own temp DB, so a defect in one cannot leak into the other. |
+| Contract version | The assertions track **spec v2 ("RULED")** on `docs/organizer-platform-spec` (device: 55-byte enroll preimage, bearer = install pubkey hex, four routes only, no `/device/v1/heatmap`). |
 
 ### Why the harness adapts instead of just failing
 
@@ -236,3 +239,84 @@ Re-run `node --test server/org/conformance.test.mjs`. The target state is **0 de
 `contract surface` test and **no FAIL rows** in §3. Anything that becomes `UNCOVERED` should move to
 PASS (by adding the assertion) or be documented here as accepted — do not delete a check to make the
 suite green.
+
+---
+
+## 8. Device surface — `/device/v1` (task `1d93e33b`)
+
+Independent gate for the phone teams writing against `/device/v1` (`feat/org-ios-frames @ aa9fbd9`,
+`feat/org-android-frames`). Same file, same boot machinery, same frame builders as the desk half.
+
+Measured against **`origin/feat/org-backend @ 049339c`** (`fix(org): close the conformance verdict —
+first-vote-wins, resolve reaches phones, alerts, frozen routes`), Node v22.23.4, random port,
+temp SQLite, SPEC §7.2 test key:
+
+```
+# tests 61   # pass 56   # fail 5   # skipped 0   # duration_ms 5305
+```
+
+The desk suite and the self-check are **green on this commit** — every `/org` defect this document
+reported against `48f1709` (§4) is closed. The five failures below are all device-side.
+
+### 8.1 Verdict table
+
+| # | Contract item | Source | Verdict @ `049339c` |
+|---:|---|---|---|
+| 1 | Enroll preimage is exactly `"linkup-device-enroll-v1"`(23) ‖ `pubkey`(32) = **55 bytes**, Ed25519 pure, **no timestamp/nonce/header** | spec v2 §5.0 [RULED] | **FAIL** — the service still demands `ts` and verifies a timed 56/59-byte preimage: the RULED body answers `400 {"error":"ts_out_of_range"}` |
+| 2 | Valid enroll answers `201 {"enrolled":true,"install_pubkey":"<64 hex>"}` and the **bearer IS the pubkey hex** | §5.0 | **FAIL** — it mints an opaque `{"token","expires_at"}`; `Authorization: Bearer <install_pubkey>` is rejected |
+| 3 | Re-enrolling the same install key is idempotent | §5.0 | **UNCOVERED** — unreachable until 1/2 land (no successful RULED enroll to repeat) |
+| 4 | Wrong preimage, wrong key and malformed enroll inputs are refused (`invalid_install_pubkey` / `invalid_signature` / `bad_signature`) | §5.0 | **PASS** (every bad enroll is refused with a documented code) — the *exact* per-case codes are **UNCOVERED** until 1 lands, because `ts` is validated first |
+| 5 | A real LOW-6 REPORT frame from `core/reports/report.mjs` is accepted with `{"accepted":true,"msg_id":"<hex>"}` | §5.1 | **PASS** |
+| 6 | A duplicate frame is idempotent — same `msg_id`, **never 409** | §5.1 | **PASS** |
+| 7 | Invalid hex, truncated frame, wrong signature → `400 frame_hex_invalid` | §5.1 / task | **PASS** (rejected; the code is spelled `bad_frame` + `reason`, recorded as a deviation) |
+| 8 | Category **10..255 all rejected** (246 codes, exhaustive) | LOW-6 §2.2 | **PASS** — 246/246 answered `400`, none accepted |
+| 9 | Coordinates outside lat `43.945..43.985` / lon `28.610..28.665` rejected (reason `out_of_bounds`) | LOW-6 §2.2 | **PASS** (five probes: N/S/E/W + far away) |
+| 10 | `GET /device/v1/reports/active` exact shape `{server_time, reports[{…9 keys…}], frames[]}` with `lat`/`lon` **6-dp strings** | §5.2 | **PASS** |
+| 11 | `frames[]` carries the exact frames that produced the reports | §5.2 | **PASS** |
+| 12 | **The signed RESOLVE frame appears in `frames[]` after a desk resolve** | §5.2 / §6 #4 | **PASS** — the worst `/org` defect (a resolve nobody could see) is fixed; verified by decoding the frame out of the feed (`key_id 1`, `ttl 21600`, `src_id 21fe31dfa154a261`) |
+| 13 | `?since=` on the active feed | §5.2 | **PASS** |
+| 14 | `?since=` on the device announcement feed | §5.3 | **PASS** |
+| 15 | Announcement audience filtering (zone scoping) | §5.3 / task | **PASS** via `?zone=` `(zone 7 announcement reaches a zone-7 reader, not a zone-9 reader)` |
+| 16 | Announcement `priority` 0..2 in the publish body, end to end | §6.1 / task | **FAIL** — the RULED body is refused with `400 {"error":"unknown_field:priority"}` (the alert branch whitelists only `kind,text,audience,expires_ts`); priority 0..2 *is* carried end to end via the legacy `{title,body,priority}` spelling |
+| 17 | Announcement frame verifies against the org public key | §7 | **PASS** |
+| 18 | Unknown extra keys in the publish body are tolerated | task | **PASS** |
+| 19 | Device announcement envelope is `{server_time, announcements[…]}` | §5.3 | **FAIL** — the envelope has only `announcements` |
+| 20 | A desk token cannot `POST /device/v1/frames` | §6 | **PASS** |
+| 21 | An install token cannot `PATCH /org/v1/reports/{id}` (or read any `/org/v1` route) | §6 | **PASS** |
+| 22 | An install cannot post a frame signed by a **different** install key | §3 (one identity: install key = anonymous reporting key = HEAT `install_pubkey`) | **FAIL** — device A's bearer successfully posted a frame signed by device B (`200 {"accepted":true}`) |
+
+Counted: **18 PASS · 4 FAIL · 1 UNCOVERED** (item 3), plus the exact per-case enroll codes (item 4)
+as a sub-item once the RULED enroll lands.
+
+### 8.2 The three defects, precisely
+
+1. **Enroll is still the pre-v2 handshake** (§5.0 [RULED]). The build signs/verifies
+   `"linkup-org-enroll-v1" ‖ ts(4) ‖ pubkey(32)` and mints an opaque token. The RULED contract is a
+   **55-byte** domain-separated proof (`"linkup-device-enroll-v1" ‖ pubkey`) with **no timestamp**, and
+   the bearer token is the install pubkey hex itself. Impact: both phone teams will implement the RULED
+   handshake and get `400 ts_out_of_range`. This is the single highest-value fix.
+2. **`priority` is not accepted on the alert publish body** (§6.1). `validateAnnouncement` allows only
+   `kind, text, audience, expires_ts` on the `kind:"alert"` branch, so the RULED body
+   `{"kind":"alert","text":…,"audience":…,"priority":0}` is rejected. Impact: the desk cannot set a
+   priority on an alert (it can only via the legacy `{title,body}` spelling), and the device feed then
+   carries `priority` only for those.
+3. **No install-key binding on frame posts** (§3). A valid install token may post a frame signed by any
+   key. LOW-6/§3 define one identity per install (the reporting key *is* the install key), and the
+   server's own comment claims the check exists. Impact: one compromised install can forge reports for
+   every other install, which defeats the 3-reports/600 s per-reporter budget and the vote dedup.
+
+Plus one envelope detail: `GET /device/v1/announcements` omits `server_time` (§5.3) — cosmetic, but a
+client that clocks its `?since=` cursor from it has nothing to read.
+
+### 8.3 What the device harness deliberately does **not** assert
+
+- **`frames[]` visibility.** An earlier reading of "device A cannot see device B frames" would forbid
+  A from receiving B's frames — but §5.2 makes `frames[]` the **shared convergence feed**, which is what
+  makes `yes`/`no` exact instead of "~N". The harness therefore asserts the **positive** (A *does*
+  receive B's frames) and enforces isolation on **identity** (A cannot post *as* B, item 22). If the lead
+  meant per-device visibility instead, that is a `SPEC_CHANGE` to §5.2, not a test edit.
+- **`/device/v1/heatmap`.** §5.4 [RULED] removes it; phones read the uplink's `/heatmap`. The harness
+  would report it as a deviation if the service added it.
+- **Reacting to BLE.** Devices are simulated keys: hop traces beyond hop 0, the 50 m "still valid?"
+  prompt and GPS recency gating are not exercised. See §5 for the full "cannot prove" list.
+- **Clock control.** Expiry is provoked with `created_at`, not a fake server clock.
