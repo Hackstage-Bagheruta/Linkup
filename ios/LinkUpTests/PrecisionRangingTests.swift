@@ -201,6 +201,46 @@ final class PrecisionRangingTests: XCTestCase {
         XCTAssertEqual(ranging.cameraAssistance, true)
     }
 
+    // MARK: - UWB-TOKEN-RACE review A (bus 10105, task b38e79f6, branch review/uwb-token-retry-A)
+
+    /// REVIEW A DEFECT A-1 (RED on 0fab560): an attempt cancelled while the token exchange is in flight — which is
+    /// what `publishFindClosed()`'s immediate `findUWBTask?.cancel()` does to every attempt it interrupts, and what
+    /// app backgrounding does to the one in flight — is recorded as `peer_token_refused`:
+    ///
+    /// ```swift
+    /// } catch {
+    ///     record(.peerTokenRefused, conditions: conditions,
+    ///            detail: exchange.lastRefusalName ?? Self.errorName(error))
+    /// ```
+    ///
+    /// `StartRefusal.cancelled` exists for exactly this word and the reply path already records it
+    /// (`detail: "during_exchange"`); the catch path does not check `Task.isCancelled` first. The `find_gate`
+    /// record a field triage reads then says "the friend's token never arrived" about an attempt the USER ended,
+    /// and the Find debug line inherits the same wrong word. The teardown half is correct today (state returns to
+    /// `.bluetooth`, the session is stopped) — only the recorded word is wrong.
+    ///
+    /// Two phones: A opens Find, the friend is slow, A taps X while attempt 2 is waiting for B's token.
+    /// A's log reads `find_gate refused=peer_token_refused detail=CancellationError()` — a field lead reading it
+    /// chases "why did B not answer" instead of "the user left Find".
+    @MainActor
+    func testACancelledAttemptIsNotRecordedAsAPeerTokenRefusal() async throws {
+        let adapter = MockNative()
+        let exchange = SuspendedUntilCancelledExchange()
+        let ranging = PrecisionRanging(native: adapter, exchange: exchange, enabled: true)
+        ranging.setConsent(true, for: friend)
+
+        let attempt = Task { await ranging.start(friendID: friend) }
+        while !exchange.inFlight { try await Task.sleep(nanoseconds: 1_000_000) }
+        attempt.cancel()
+        _ = await attempt.value
+
+        XCTAssertEqual(adapter.prepareCount, 1, "the attempt did reach the exchange")
+        XCTAssertEqual(ranging.state, .bluetooth, "the interrupted attempt must still tear the session down")
+        XCTAssertEqual(ranging.lastStartRefusal, .cancelled,
+                       "a user/background cancel is not 'the peer's token never arrived'; the find_gate "
+                       + "record and the Find debug line must say cancelled")
+    }
+
 }
 
 @MainActor
@@ -245,5 +285,21 @@ private final class MockExchange: AuthenticatedRangingExchange {
             friendID: repliedFriend ?? request.friendID, mode: repliedMode ?? request.mode,
             nonce: repliedNonce ?? request.nonce, peerToken: Data([3]), peerConsented: peerConsented
         )
+    }
+}
+
+/// REVIEW A (UWB-TOKEN-RACE): stands in for the real exchange's poll loop, whose `try Task.checkCancellation()`
+/// fires every ~20 ms. It suspends until the asking task is cancelled, then fails exactly the way the real one
+/// does — with `CancellationError` — so the catch in `PrecisionRanging.start` sees the same error shape the
+/// phone produces when `findUWBTask?.cancel()` lands mid-attempt.
+@MainActor
+private final class SuspendedUntilCancelledExchange: AuthenticatedRangingExchange {
+    var isAvailable = true
+    private(set) var inFlight = false
+
+    func exchangeToken(_ request: RangingExchangeRequest) async throws -> AuthenticatedRangingReply {
+        inFlight = true
+        while !Task.isCancelled { try? await Task.sleep(nanoseconds: 1_000_000) }
+        throw CancellationError()
     }
 }

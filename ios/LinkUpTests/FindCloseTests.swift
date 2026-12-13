@@ -350,4 +350,63 @@ final class FindCloseTests: XCTestCase {
         XCTAssertFalse(window.contains("now.timeIntervalSince($0) < 10"),
                        "the hard-coded 10 s silent window must be gone")
     }
+
+    // MARK: - UWB-TOKEN-RACE review A (bus 10105, task b38e79f6, branch review/uwb-token-retry-A)
+    //
+    // The retry loop `RadarUWBCoordinator.startFind` runs inside `findUWBTask`, and its whole exit story is
+    // "the task is cancelled, or the consent is withdrawn, or the state leaves .bluetooth". Backgrounding
+    // breaks that story in both directions: `didEnterBackground` cancels `uwbStartTask` but NOT `findUWBTask`,
+    // and `uwbCoordinator.handleAppBackground()` stops the session WITHOUT withdrawing Find's consent — so the
+    // loop runs on in the background until its next attempt is refused by the gate with `ni_unavailable_state`
+    // (the gate's `appActive` answer), which `shouldRetryFind` treats as terminal. `willEnterForeground` starts
+    // the motion source for an open Find but never re-arms its UWB attempt. The two tests below pin the
+    // contract "background must not leave the loop alive; foreground must re-arm an open Find" and are RED on
+    // 0fab560.
+
+    /// REVIEW A DEFECT A-2a (RED on 0fab560): the background handler must cancel the Find retry loop like it
+    /// cancels the RADAR-2 toggle's loop. Two phones: A opens Find, B is slow to open theirs, A gets a phone
+    /// call (app backgrounds) — A's loop wakes from its 1 s pause still inside the ~5-10 s background grace
+    /// window, `shouldRetryFind` sees consent held + .bluetooth + peerTokenRefused, the attempt is refused by
+    /// the gate with `ni_unavailable_state`, and the loop dies — while the Find sheet is still open. A returns
+    /// to the app and Find never tries again until it is closed and reopened.
+    func testBackgroundCancelsTheFindRetryLoop() throws {
+        let appState = try source("ios/LinkUp/AppState.swift")
+        let backgroundStart = try XCTUnwrap(
+            appState.range(of: "for: UIApplication.didEnterBackgroundNotification)")?.upperBound,
+            "the background handler must exist"
+        )
+        let backgroundEnd = try XCTUnwrap(
+            appState.range(of: "Publishers.CombineLatest(", range: backgroundStart..<appState.endIndex)?.lowerBound,
+            "the background handler must be followed by the CombineLatest publisher"
+        )
+        let backgroundHandler = String(appState[backgroundStart..<backgroundEnd])
+        XCTAssertTrue(backgroundHandler.contains("findUWBTask?.cancel()"),
+                      "backgrounding must cancel findUWBTask (the Find retry loop) exactly as it cancels "
+                      + "uwbStartTask; leaving it alive lets the loop consume its attempts in the background "
+                      + "and never resume on foreground")
+    }
+
+    /// REVIEW A DEFECT A-2b (RED on 0fab560): the foreground handler re-arms the motion source for an open
+    /// Find (`if self?.findFriendId != nil { self?.ownVelocitySource.start() }`) but not the UWB attempt whose
+    /// loop the backgrounding killed — whatever shape the re-arm takes, it must reference the Find task. Two
+    /// phones: the same call as A-2a, and A returns to an open Find sheet that shows the last frozen distance
+    /// forever. (Even with A-2a fixed by cancelling, this half is still needed: a cancelled loop is a dead loop.)
+    func testForegroundRearmsTheFindUWBAttemptWhileFindIsOpen() throws {
+        let appState = try source("ios/LinkUp/AppState.swift")
+        let foregroundStart = try XCTUnwrap(
+            appState.range(of: "for: UIApplication.willEnterForegroundNotification)")?.upperBound,
+            "the foreground handler must exist"
+        )
+        let foregroundEnd = try XCTUnwrap(
+            appState.range(of: "for: UIApplication.didEnterBackgroundNotification)",
+                           range: foregroundStart..<appState.endIndex)?.lowerBound,
+            "the foreground handler must be followed by the background handler"
+        )
+        let foregroundHandler = String(appState[foregroundStart..<foregroundEnd])
+        XCTAssertTrue(foregroundHandler.contains("findFriendId"),
+                      "the foreground handler already tests findFriendId for the motion source")
+        XCTAssertTrue(foregroundHandler.contains("findUWBTask"),
+                      "an open Find must get its UWB attempt loop back on foreground; today the sheet stays "
+                      + "open, consent stays held, and nothing ever ranges again")
+    }
 }
