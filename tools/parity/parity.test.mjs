@@ -44,8 +44,6 @@ export const KNOWN_DIVERGENCES = Object.freeze({
   // HEATMAP future-dated grace: Android 60 s inside the pipeline, iOS 300 s (§6.1) with the store at 60 s.
   'heat/future/future_61s': 'RelayEngine.kt:335-338 vs RelayEngine.swift:353',
   'heat/future/future_200s': 'RelayEngine.kt:335-338 vs RelayEngine.swift:353',
-  // iOS rho64 helper traps/diverges for values with bits above `width` (unreachable through add()).
-  'hll/rho64/high_bit_above_width': 'SignalBridge.swift:560 leadingZeroBitCount vs core/signal/hll.mjs:87',
 });
 
 function runDriver() {

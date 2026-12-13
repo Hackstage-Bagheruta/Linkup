@@ -558,9 +558,13 @@ public struct HyperLogLogCrowdEstimator: Equatable, Sendable {
     }
 
     /// Counts leading zeros in the lower `width` bits (`1...64`) of `value` and returns `clz + 1`.
+    /// Masks `value` to the lower `width` bits first so stray high bits never underflow `UInt8` (PARITY-FIX-1 D5).
     public static func rho64(_ value: UInt64, width: Int) -> UInt8 {
-        if value == 0 { return UInt8(width + 1) }
-        let clz = value.leadingZeroBitCount - (64 - width)
+        precondition((1...64).contains(width))
+        let mask: UInt64 = width == 64 ? UInt64.max : (UInt64(1) << width) - 1
+        let masked = value & mask
+        if masked == 0 { return UInt8(width + 1) }
+        let clz = masked.leadingZeroBitCount - (64 - width)
         return UInt8(clz + 1)
     }
 
