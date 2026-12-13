@@ -109,6 +109,40 @@ test("DTO mapping maps LOW-6 category codes and never invents a bucket", () => {
   assert.deepEqual(CATEGORIES.map((c) => c.code), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 });
 
+test("a v2 DTO renders the LOW-6 state, never the workflow status", () => {
+  const base = { id: "V-1", created_at: NOW / 1000 - 30, category: 0, yes: 3, no: 0, threshold: 3 };
+  const escalated = mapReport({ ...base, state: "escalated", status: "new" }, NOW);
+  assert.equal(escalated.wireStatus, "escalated", "state is the lifecycle the card must render");
+  assert.equal(escalated.status, "escalated");
+  assert.equal(escalated.statusLabel, "Escalated");
+  assert.deepEqual(reportActions(escalated).map((a) => a.status), ["resolved", "dismissed"],
+    "an escalated report is actionable; it must not be flattened into New");
+
+  const expired = mapReport({ ...base, state: "expired", status: "new" }, NOW);
+  assert.equal(expired.status, "expired", "an expired report keeps its own terminal word");
+  assert.equal(expired.statusLabel, "Expired");
+  assert.deepEqual(reportActions(expired), [], "the desk offers no action on a terminal report");
+
+  const resolved = mapReport({ ...base, state: "resolved", status: "resolved" }, NOW);
+  assert.equal(resolved.status, "resolved");
+
+  // Older server (58f8ba2 and before): no `state`, the lifecycle is in `status`.
+  const legacy = mapReport({ ...base, state: undefined, status: "expired" }, NOW);
+  assert.equal(legacy.status, "expired", "the state ?? status fallback keeps an old server working");
+});
+
+test("reportCounts buckets expired separately and never counts it as confirmed", () => {
+  const rows = [
+    mapReport({ id: "e-1", category: 0, yes: 10, threshold: 10, state: "expired", status: "new" }, NOW),
+    mapReport({ id: "e-2", category: 0, yes: 1, threshold: 10, state: "active", status: "new" }, NOW),
+  ];
+  const counts = reportCounts(rows);
+  assert.equal(counts.expired, 1);
+  assert.equal(counts.new, 1);
+  assert.equal(counts.escalated, 0);
+  assert.equal(counts.confirmed, 0, "a terminal report is not a live threshold signal");
+});
+
 test("locations stay distinct: opt-in coarse areas versus the phone's own fix", () => {
   assert.deepEqual(parseCoarseLatLon([43.96591234, 28.64231234]), { lat: 43.9659, lon: 28.6423 });
   assert.deepEqual(parseCoarseLatLon({ lat: "43.9659", lon: "28.6423" }), { lat: 43.9659, lon: 28.6423 });

@@ -51,6 +51,7 @@ const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({
 const state = {
   session: null,
   reports: [],
+  reportCounts: null,
   heat: null,
   venues: { pois: [], features: [] },
   fallbackFeatures: null,
@@ -235,6 +236,7 @@ function updateConnection(connection) {
 async function pollOnce() {
   const snapshot = await fetchDeskSnapshot(api);
   if (snapshot.reports) state.reports = snapshot.reports;
+  state.reportCounts = snapshot.reportCounts ?? null;
   if (snapshot.heat) state.heat = snapshot.heat;
   if (snapshot.venues) state.venues = snapshot.venues;
   state.announcementsOk = snapshot.announcements !== null;
@@ -358,12 +360,16 @@ function filteredReports() {
 
 function renderSummary() {
   const counts = reportCounts(state.reports);
+  // §6.3 the server sends its own counts; prefer counts.escalated so the strip and the rows can
+  // never disagree (the client tally is only a fallback for an older server).
+  const serverEscalated = Number(state.reportCounts?.escalated);
+  const escalated = Number.isFinite(serverEscalated) ? serverEscalated : counts.escalated;
   // "Open" is every report the desk can still act on: new and escalated. There is no local
   // acknowledged bucket, because the server has no acknowledged state (see domain.js header).
   const open = counts.new + counts.escalated;
   $("#summary").innerHTML = [
-    `<div class="metric" title="New and acknowledged reports"><b>${open}</b><span>Open</span></div>`,
-    `<div class="metric" title="Open reports the service has escalated"><b>${counts.escalated}</b><span>Escalated</span></div>`,
+    `<div class="metric" title="New and escalated reports"><b>${open}</b><span>Open</span></div>`,
+    `<div class="metric" title="Open reports the service has escalated"><b>${escalated}</b><span>Escalated</span></div>`,
     `<div class="metric" title="Reports whose yes votes reached the category threshold"><b class="urgent">${counts.confirmed}</b><span>At threshold</span></div>`,
     `<div class="metric"><b>${state.lastSyncTs ? formatClock(state.lastSyncTs).slice(0, 8) : "-"}</b><span>Last sync (UTC)</span></div>`,
   ].join("");

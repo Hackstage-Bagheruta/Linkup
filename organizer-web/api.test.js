@@ -84,6 +84,26 @@ test("reports map the DTO list and only send active filters", async () => {
   assert.equal(reports[0].ageLabel, "30 s ago");
 });
 
+test("the server's aggregate counts ride on the array and into the desk snapshot", async () => {
+  const rows = [{ id: "R-1", category: 1, state: "escalated", status: "new", created_at: NOW / 1000 - 30 }];
+  const counts = { total: 1, active: 0, escalated: 1, resolved: 0, expired: 0 };
+  const { api } = apiWith((call) => {
+    if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
+    if (call.url.includes("/reports")) return okJson({ reports: rows, counts, generated_at: NOW / 1000 });
+    if (call.url.includes("/heat")) return okJson({ zones: [] });
+    if (call.url.includes("/venues")) return okJson({ pois: [], features: [] });
+    if (call.url.includes("/announcements")) return okJson({ announcements: [] });
+    return okJson(null);
+  });
+  await api.login({ user: "ops", password: "x" });
+  const reports = await api.reports();
+  assert.equal(reports.length, 1, "the caller still gets the plain report array");
+  assert.equal(reports.serverCounts.escalated, 1, "the server's own escalated count is available");
+  assert.deepEqual(Object.keys(reports), ["0"], "the counts are not an array element");
+  const snapshot = await fetchDeskSnapshot(api);
+  assert.equal(snapshot.reportCounts.escalated, 1, "the desk snapshot carries counts.escalated");
+});
+
 test("a 401 clears the session, notifies the desk and blocks further calls", async () => {
   let notified = null;
   const { api, fetchImpl } = apiWith((call) => {
