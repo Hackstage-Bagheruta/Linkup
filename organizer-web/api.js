@@ -226,7 +226,16 @@ export function createOrgApi({
   };
 }
 
-/** One poll cycle over every desk endpoint the operator can see. */
+/**
+ * One poll cycle over every desk endpoint the operator can see.
+ *
+ * Heat is the one endpoint that may legitimately not exist: deploy/org ships the org stack WITHOUT a
+ * heat service behind ORG_HEAT_URL (enabling HEAT_GRID is an operator decision), so a 503 there is a
+ * deployment fact, not "the desk is offline". A heat failure is therefore reported separately as
+ * `heatError` and does not put the desk's connection badge into a failing state — that badge is about
+ * the reports and the venue list actually syncing. The heat panel still says exactly what went wrong,
+ * in its own words, and never shows an estimated level (see heatFreshness/heatBadge).
+ */
 export async function fetchDeskSnapshot(api) {
   const [reports, heat, venues, announcements] = await Promise.allSettled([
     api.reports(),
@@ -234,15 +243,17 @@ export async function fetchDeskSnapshot(api) {
     api.venues(),
     api.announcements(),
   ]);
-  const errors = [reports, heat, venues, announcements]
+  const errors = [reports, venues, announcements]
     .filter((result) => result.status === "rejected")
     .map((result) => result.reason);
-  const authExpired = errors.some((error) => error?.authExpired);
-  if (authExpired) throw errors.find((error) => error?.authExpired);
+  const heatError = heat.status === "rejected" ? heat.reason : null;
+  const authExpired = errors.some((error) => error?.authExpired) || Boolean(heatError?.authExpired);
+  if (authExpired) throw errors.find((error) => error?.authExpired) ?? heatError;
   return {
     reports: reports.status === "fulfilled" ? reports.value : null,
     reportCounts: reports.status === "fulfilled" ? (reports.value?.serverCounts ?? null) : null,
     heat: heat.status === "fulfilled" ? heat.value : null,
+    heatError,
     venues: venues.status === "fulfilled" ? venues.value : null,
     announcements: announcements.status === "fulfilled" ? announcements.value : null,
     errors,

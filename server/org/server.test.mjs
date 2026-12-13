@@ -1055,3 +1055,89 @@ test('DEVICE SURFACE: install-owned frames, alert priority, server_time cursor',
     assert.equal(future.json.announcements.length, 0);
   });
 });
+
+test('HEAT honesty: a dead uplink is reported as NOT DEPLOYED, not as a plain outage', async (t) => {
+  await t.test('the proxy classifies a refused connection instead of guessing', async () => {
+    const { createHeatProxy } = await import('./heat.mjs');
+    // 127.0.0.1:1 is the canonical "nobody is listening": no fixture server, no stub, a real socket.
+    const proxy = createHeatProxy({ baseUrl: 'http://127.0.0.1:1', timeoutMs: 800 });
+    assert.equal(proxy.status().state, 'unprobed', 'before the first read it claims nothing');
+    assert.equal(proxy.status().deployed, null);
+    const result = await proxy.get({ nowMs: Date.now() });
+    assert.equal(result.ok, false);
+    assert.equal(result.kind, 'not_deployed', `a refused connection is "not deployed", got ${result.kind} (${result.error})`);
+    const status = proxy.status();
+    assert.equal(status.deployed, false);
+    assert.equal(status.state, 'not_deployed');
+    assert.match(String(status.last_error), /^not_deployed:/);
+    // the older keys stay, so a reader written against the previous shape does not break
+    assert.equal(status.baseUrl, 'http://127.0.0.1:1');
+    assert.equal(status.lastError, status.last_error);
+  });
+
+  await t.test('GET /org/v1/heat says so out loud, and /org/v1/health admits it without a request', async () => {
+    const app = createOrgServer({
+      port: 0,
+      dbPath: ':memory:',
+      signingSeedHex: DEMO_SEED,
+      deskToken: 'heat-honesty-lead-token-0123456789',
+      log: () => {},
+      heatProxy: {
+        get: async () => ({ ok: false, kind: 'not_deployed', error: 'not_deployed:ECONNREFUSED' }),
+        status: () => ({ base_url: 'http://127.0.0.1:8787', deployed: false, state: 'not_deployed' }),
+      },
+    });
+    const { port } = await app.start();
+    t.after(() => {
+      app.server.close();
+      app.close();
+    });
+    const base = `http://127.0.0.1:${port}`;
+    const token = 'heat-honesty-lead-token-0123456789';
+
+    const health = await fetch(`${base}/org/v1/health`);
+    const healthJson = await health.json();
+    assert.equal(healthJson.heat.deployed, false, 'health states heat is not deployed');
+    assert.equal(healthJson.heat.state, 'not_deployed');
+
+    const unauth = await fetch(`${base}/org/v1/heat`);
+    assert.equal(unauth.status, 401, 'the heat read still needs a desk bearer');
+
+    const res = await fetch(`${base}/org/v1/heat`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(res.status, 503);
+    const body = await res.json();
+    assert.equal(body.error, 'heat_not_deployed', `got ${JSON.stringify(body)}`);
+    assert.equal(body.deployed, false);
+    assert.equal(body.base_url, 'http://127.0.0.1:8787', 'it names where it looked');
+    assert.match(body.detail, /not part of this deployment/);
+    assert.equal(body.zones, undefined, 'no levels are invented');
+    assert.equal(body.frame_hex, undefined, 'no signed frame is invented');
+  });
+
+  await t.test('a deployed-but-silent uplink keeps the other word: heatmap_unavailable', async () => {
+    const app = createOrgServer({
+      port: 0,
+      dbPath: ':memory:',
+      signingSeedHex: DEMO_SEED,
+      deskToken: 'heat-degraded-lead-token-0123456789',
+      log: () => {},
+      heatProxy: {
+        get: async () => ({ ok: false, kind: 'timeout', error: 'timeout' }),
+        status: () => ({ base_url: 'http://127.0.0.1:8787', deployed: null, state: 'timeout' }),
+      },
+    });
+    const { port } = await app.start();
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/org/v1/heat`, {
+        headers: { authorization: 'Bearer heat-degraded-lead-token-0123456789' },
+      });
+      assert.equal(res.status, 503);
+      const body = await res.json();
+      assert.equal(body.error, 'heatmap_unavailable');
+      assert.equal(body.deployed, null, 'a timeout does not claim the service is absent');
+    } finally {
+      app.server.close();
+      app.close();
+    }
+  });
+});

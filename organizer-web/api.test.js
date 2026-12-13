@@ -277,16 +277,18 @@ test("one desk snapshot keeps the endpoints that answered and reports the ones t
   const { api } = apiWith((call) => {
     if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
     if (call.url.includes("/reports")) return okJson([{ id: "R-1", created_ts: NOW / 1000, category: "crowd", status: "new" }]);
-    if (call.url.includes("/heat")) return { status: 500, json: { error: "internal" } };
-    return okJson({ pois: [] });
+    if (call.url.includes("/heat")) return okJson({ snapshot_at: NOW / 1000, ttl_sec: 90, zones: [] });
+    if (call.url.includes("/venues")) return { status: 500, json: { error: "internal" } };
+    return okJson({ announcements: [] });
   });
   await api.login({ user: "ops", password: "x" });
   const snapshot = await fetchDeskSnapshot(api);
   assert.equal(snapshot.ok, false);
   assert.equal(snapshot.reports.length, 1, "a partial failure keeps what did arrive");
-  assert.equal(snapshot.heat, null);
+  assert.equal(snapshot.venues, null);
   assert.equal(snapshot.errors.length, 1);
   assert.equal(snapshot.errors[0].status, 500);
+  assert.equal(snapshot.heatError, null, "heat answered, so nothing is flagged there");
 
   const { api: healthy } = apiWith((call) => {
     if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
@@ -296,6 +298,36 @@ test("one desk snapshot keeps the endpoints that answered and reports the ones t
   });
   await healthy.login({ user: "ops", password: "x" });
   assert.equal((await fetchDeskSnapshot(healthy)).ok, true);
+});
+
+test("a heat 503 is a deployment fact, not a desk-wide outage", async () => {
+  // The shipped org stack has no heat service behind ORG_HEAT_URL (HEAT_GRID stays off until an
+  // operator deploys it). That must not put the whole desk into a failing state, and it must not be
+  // swallowed either: it is reported as heatError and the heat panel names it.
+  const { api } = apiWith((call) => {
+    if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
+    if (call.url.includes("/reports")) return okJson([{ id: "R-1", created_ts: NOW / 1000, category: "crowd", status: "new" }]);
+    if (call.url.includes("/heat")) {
+      return {
+        status: 503,
+        json: {
+          error: "heat_not_deployed",
+          deployed: false,
+          reason: "not_deployed:ECONNREFUSED",
+          base_url: "http://127.0.0.1:8787",
+        },
+      };
+    }
+    return okJson({ pois: [], announcements: [] });
+  });
+  await api.login({ user: "ops", password: "x" });
+  const snapshot = await fetchDeskSnapshot(api);
+  assert.equal(snapshot.ok, true, "reports and venues answer: the desk is syncing");
+  assert.equal(snapshot.errors.length, 0, "heat is not counted as a failing core endpoint");
+  assert.equal(snapshot.heat, null);
+  assert.equal(snapshot.heatError.code, "heat_not_deployed");
+  assert.equal(snapshot.heatError.status, 503);
+  assert.equal(snapshot.reports.length, 1);
 });
 
 test("the desk speaks only the frozen route set", async () => {
