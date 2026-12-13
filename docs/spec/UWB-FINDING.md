@@ -323,6 +323,12 @@ Why first: the solver and the ladder are where the honesty lives, and both are p
 
 ### 4.2 Slice B — transport wiring behind a capability gate (fake transport, no second phone)
 
+> **2026-12-13 (task `9f2d80e4`, human lead):** a **DEBUG-only** first slice of the iOS bullet below now exists on
+> `feat/uwb-find-token-exchange` — an unauthenticated `0x08` carrier over the existing BLE link, gated on
+> `linkup.uwbRangeTokenExchange.v1`, with `FrameType` and `SPEC.md` §5.1 untouched (`docs/ops/IOS-UWB-SPIKE.md` §7).
+> It is not the normative `RANGE` frame: no `K_rng`, no `session_id`, no sequence counter, no relay, and it does not
+> answer §3.3. The approved version still needs the AEAD and the wire-type decision.
+
 - **iOS**: replace `exchange: nil` with the `RANGE` exchange **only after §3.3 is approved**, gated on
   `NISession.isSupported && deviceCapabilities.supportsPreciseDistanceMeasurement` and the per-friend consent
   switch. **Fix the existing gate defect**: the current check tests `supportsPreciseDistanceMeasurement` and

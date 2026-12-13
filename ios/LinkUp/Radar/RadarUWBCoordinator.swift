@@ -11,6 +11,21 @@ public enum RadarUWBPolicy {
     public static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: enabledDefaultsKey)
     }
+
+    #if DEBUG
+    /// UWB-FIND-TOKEN (task 9f2d80e4, human lead 2026-12-13): the in-band `RANGE` discovery-token exchange over the
+    /// existing BLE link, **DEBUG builds only**, off by default. Set it with
+    /// `-linkup.uwbRangeTokenExchange.v1 YES` on both phones (see `docs/ops/IOS-UWB-SPIKE.md` §7a).
+    ///
+    /// This is the flag that replaces `exchange: nil` in `AppState`. It is deliberately a *separate* key from
+    /// `linkup.radar2Uwb.v1`: Find starts NI regardless of the RADAR-2 flag (`startFind` passes `ignoringFlag`), so
+    /// the debug carrier needs its own switch, and a Release build has neither.
+    public static let rangeExchangeDefaultsKey = "linkup.uwbRangeTokenExchange.v1"
+
+    public static func isRangeExchangeEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: rangeExchangeDefaultsKey)
+    }
+    #endif
 }
 
 /// Converts Nearby Interaction's device-local 3D unit vector (`NINearbyObject.direction`) into
@@ -236,6 +251,15 @@ final class RadarUWBCoordinator {
         }
     }
 
+    #if DEBUG
+    /// UWB-FIND-TOKEN (DEBUG wiring): forwards the local session token to the exchange so a peer's `RANGE` request
+    /// can be answered with the token of the `NISession` that is actually running. Nothing calls this outside a
+    /// DEBUG build, and the exchange never stores a token on disk.
+    func setLocalTokenHandler(_ handler: ((Data, Data) -> Void)?) {
+        ranging.onLocalToken = handler
+    }
+    #endif
+
     func handleAppBackground() {
         isRadarVisible = false
         stop()
@@ -253,6 +277,42 @@ final class RadarUWBCoordinator {
         if ranging.state == .precision {
             syncFromRanging()
         }
+    }
+
+    /// UWB-FIND-TOKEN: the live NI fix for `friendID` as the Find compass needs it — absolute bearing (heading +
+    /// the OS's relative azimuth), the OS distance, and the honest `±` sigma. `nil` unless this friend is the
+    /// current NI peer with a fresh observation that carries a measured direction: a distance-only fix (peer
+    /// outside the NI field of view) never produces a bearing here, and `AppState.radar6PlotCore` keeps showing it
+    /// as a precise distance with no arrow.
+    func bearingFix(for friendID: Data) -> UWBFindFix? {
+        guard ranging.state == .precision,
+              ranging.selectedFriend == friendID,
+              isPairedFriend(friendID),
+              let observation = ranging.estimate(for: friendID),
+              let direction = observation.direction,
+              let relativeAzimuth = UWBDirectionMath.relativeAzimuthDegrees(
+                  from: direction,
+                  devicePitchRadians: pitchRadians
+              ) else {
+            return nil
+        }
+        let meters = Double(observation.meters)
+        guard meters.isFinite, meters >= 0 else { return nil }
+        let sigma = observation.bearingSigmaDeg ?? UWBBearingSigma.maximumDegrees
+        return UWBFindFix(
+            bearingDeg: RadarDirectionMath.normalizeDegrees(headingDegrees + relativeAzimuth),
+            distanceM: meters,
+            bearingSigmaDeg: sigma
+        )
+    }
+
+    /// The `±` sigma for a `.uwb` source on the radar screen; `nil` when there is no live observation, which keeps
+    /// `Radar6.plotUWB` on its historical `haloM: 0` default.
+    func bearingSigmaDegrees(for friendID: Data) -> Double? {
+        guard ranging.state == .precision,
+              ranging.selectedFriend == friendID,
+              let observation = ranging.estimate(for: friendID) else { return nil }
+        return observation.bearingSigmaDeg
     }
 
     /// Merges active UWB sources into `AppState.radarDirectionSources` in place without disturbing

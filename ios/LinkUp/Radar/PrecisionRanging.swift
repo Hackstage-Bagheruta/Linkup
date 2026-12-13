@@ -4,6 +4,16 @@ struct PrecisionObservation: Equatable {
     let meters: Float
     // Nearby Interaction's device coordinate frame, not compass or map coordinates.
     let direction: SIMD3<Float>?
+    /// UWB-FIND-TOKEN: azimuth sigma in degrees for `direction`, derived from the vector itself
+    /// (`UWBBearingSigma`). `nil` when the adapter reported no direction or no sigma — Find then draws no arrow
+    /// rather than claiming an arbitrarily thin one.
+    let bearingSigmaDeg: Double?
+
+    init(meters: Float, direction: SIMD3<Float>?, bearingSigmaDeg: Double? = nil) {
+        self.meters = meters
+        self.direction = direction
+        self.bearingSigmaDeg = bearingSigmaDeg
+    }
 }
 
 enum PrecisionRangingEvent {
@@ -63,6 +73,12 @@ final class PrecisionRanging {
     private var consentedFriends: Set<Data> = []
     private(set) var state: State = .bluetooth
     var onChange: (() -> Void)?
+    #if DEBUG
+    /// UWB-FIND-TOKEN: reports `(friendID, localToken)` right after the local `NISession` minted it, so the in-band
+    /// `RANGE` exchange can answer a peer's request with a token that belongs to the session that is actually
+    /// running. Declared and called only in a DEBUG build — nothing here exists in a Release build.
+    var onLocalToken: ((_ friendID: Data, _ token: Data) -> Void)?
+    #endif
 
     init(native: NativePeerRanging, exchange: AuthenticatedRangingExchange? = nil,
          enabled: Bool = false, freshness: TimeInterval = 2,
@@ -115,6 +131,9 @@ final class PrecisionRanging {
                 self.handle(event)
             }
             guard generation == current else { return }
+            #if DEBUG
+            onLocalToken?(friendID, localToken)
+            #endif
             let request = RangingExchangeRequest(
                 friendID: friendID, mode: Self.mode, nonce: UUID(), localToken: localToken
             )
