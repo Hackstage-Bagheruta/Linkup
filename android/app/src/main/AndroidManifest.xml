@@ -25,6 +25,9 @@
     <!-- RADAR-3 §3.1: Android 12+ requires requesting COARSE together with FINE -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
+    <uses-feature android:name="android.hardware.uwb" android:required="false" />
+    <uses-permission android:name="android.permission.UWB_RANGING" />
+
     <!-- Camera for offline QR pairing (linkup://pair & linkup://org) -->
     <uses-permission android:name="android.permission.CAMERA" />
 

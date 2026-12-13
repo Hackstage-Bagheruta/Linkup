@@ -70,7 +70,11 @@ If any condition fails, the client MUST NOT send an uplink.
 - `people_range_bucket`: coarse bucket derived from CAL-1 `peopleMid`:
   - `0`: `< 25` | `1`: `25–99` | `2`: `100–299` | `3`: `300–999` | `4`: `1000+` | `255`: unavailable/omitted.
 - `window_end`: `u32` Unix epoch seconds of the end of the phone's 2-min CAL-1 window. Server accepts `[now - 180, now + 60]` (3-min window + 60 s clock skew).
-- `install_pubkey`: anonymous per-install Ed25519 public key (**reuses LOW-6 `AnonymousReportKey`**, separate from `user_id` and identity `ik`). `SHA-256(install_pubkey)[0..8]` MUST NOT be all-`00` or all-`ff`.
+- `install_pubkey`: anonymous per-install Ed25519 public key of the **crowd key** (PRIV-KEYLINK), separate from `user_id`, identity `ik` **and the LOW-6 `AnonymousReportKey`**. `SHA-256(install_pubkey)[0..8]` MUST NOT be all-`00` or all-`ff`.
+  - Derivation (one-way, no new storage): `crowd_seed = HKDF-SHA256(ikm = AnonymousReportKey seed (32 B), salt = 32 × 0x00, info = ASCII "linkup-crowd-key-v1", L = 32)`; the crowd key pair is the RFC 8032 Ed25519 key from `crowd_seed`. Reference: `core/heatmap/crowd_key.mjs`; vectors: `core/heatmap/traces/crowd_key_vectors.json` (ports MUST replay them).
+  - The same crowd key signs `POST /crowd` and `POST /grid` (HEAT-GRID). REPORT/VOTE frames keep the report key; their bytes do not change.
+  - **What the server can and cannot correlate after this change:** it can still link all crowd uplinks of one install to each other (stable key: needed for the 60 s rate limit and one-vote-per-device); it can still link all reports of one install to each other (LOW-6, unchanged). It can **no longer** link an install's crowd uplinks to its reports by key, because the two public keys are unrelated without the report seed. Network-level correlation (same IP, same timing) is out of scope of a key change and is not addressed here.
+  - Clients that shipped the old behaviour simply start sending a new `install_pubkey`; the server needs no change (it has no key registry for `/crowd`).
 - **Forbidden fields:** No username, `user_id`, exact coordinates, device model, or BLE addresses.
 
 ### 3.2 Canonical Uplink Signature (56-byte Binary Preimage)

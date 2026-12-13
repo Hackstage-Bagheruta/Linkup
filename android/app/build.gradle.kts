@@ -102,8 +102,10 @@ dependencies {
     implementation("org.bouncycastle:bcprov-jdk18on:1.79")
     implementation("com.google.zxing:core:3.5.3")
     implementation("org.maplibre.gl:android-sdk:12.3.1")
+    implementation("androidx.core.uwb:uwb:1.0.0-alpha10")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
     testImplementation("org.json:json:20240303")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }

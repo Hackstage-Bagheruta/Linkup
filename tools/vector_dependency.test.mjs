@@ -84,6 +84,9 @@ const PROBES = {
     // a crash rather than a dependency.)
     { file: 'core/heatmap/grid.mjs', from: 'minReporters: HEAT_CONSTANTS.minReporters,', to: 'minReporters: 4,' },
   ],
+  'core/heatmap/gen_crowd_key.mjs': [
+    { file: 'core/heatmap/crowd_key.mjs', from: "hkdfInfo: 'linkup-crowd-key-v1',", to: "hkdfInfo: 'linkup-crowd-key-v0'," },
+  ],
   'core/map/gen_venues.mjs': [
     // The fixture IS this generator's input; its case inputs are derived from the venues it parses.
     { json: 'fixtures/map/venues.json', apply: (doc) => {

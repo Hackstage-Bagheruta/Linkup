@@ -455,10 +455,199 @@ final class IssueReportTests: XCTestCase {
         }
         let relaunched = makeApp(defaults: defaults)
         relaunched.refreshIssueReports(now: now)
-        XCTAssertEqual(relaunched.issueReportPins.map(\.id), [report.msgId], "reports restored from stored frames")
+        XCTAssertTrue(relaunched.issueReportPins.isEmpty, "PRIV-IOS-REPORTSTORE: reports are RAM-only")
+        // A peer relays the report again → it is back.
+        relaunched.handleIncomingRawFrame(try report.encode(), now: t)
+        XCTAssertEqual(relaunched.issueReportPins.map(\.id), [report.msgId], "refetched from a peer")
         XCTAssertEqual(relaunched.issueReportPins.first?.confirmationsText, "~0/25")
         relaunched.handleLocationFix(fix(festivalSpot, at: now), now: now)
         XCTAssertNil(relaunched.issueReportPrompt, "prompted ids persisted")
+    }
+
+    // MARK: - PRIV-IOS-REPORTSTORE (8a56d26a): RAM only, like Android
+
+    /// Distinctive 1e-6 coordinate inside the festival, so a leak cannot be a coincidence.
+    private let leakLatE6: Int32 = 43_965_853
+    private let leakLonE6: Int32 = 28_643_057
+
+    @MainActor
+    private func makeApp(defaults: UserDefaults, dedupURL: URL, seed: UInt8 = 0x11) -> AppState {
+        AppState(
+            userDefaults: defaults,
+            dedupStorageURL: dedupURL,
+            messageHistoryStorageURL: nil,
+            anonymousReportKeyStore: InMemoryAnonymousReportKeyStore(seed: Data(repeating: seed, count: 32))
+        )
+    }
+
+    private func tempDedupURL() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("low6-dedup-\(UUID().uuidString).json")
+    }
+
+    private static func contains(_ haystack: Data, _ needle: Data) -> Bool {
+        !needle.isEmpty && haystack.range(of: needle) != nil
+    }
+
+    private static func be32(_ v: Int32) -> Data {
+        let u = UInt32(bitPattern: v)
+        return Data([UInt8(u >> 24 & 0xFF), UInt8(u >> 16 & 0xFF), UInt8(u >> 8 & 0xFF), UInt8(u & 0xFF)])
+    }
+
+    /// Every leaf value stored in `defaults` (own domain), flattened.
+    private func leaves(_ value: Any) -> [Any] {
+        if let a = value as? [Any] { return a.flatMap(leaves) }
+        if let d = value as? [String: Any] { return d.keys.map { $0 as Any } + d.values.flatMap(leaves) }
+        return [value]
+    }
+
+    private func assertNoReportTrail(in defaults: UserDefaults, suite: String, frames: [Data],
+                                     file: StaticString = #filePath, line: UInt = #line) {
+        let domain = defaults.persistentDomain(forName: suite) ?? [:]
+        XCTAssertNil(domain["linkup.issueReportFrames.v1"], "legacy frame key", file: file, line: line)
+        let latBytes = Self.be32(leakLatE6), lonBytes = Self.be32(leakLonE6)
+        let needles = [String(leakLatE6), String(leakLonE6), "43.965853", "28.643057"]
+            + frames.flatMap { [$0.hexString, $0.base64EncodedString()] }
+        for leaf in leaves(domain) + domain.keys.map({ $0 as Any }) {
+            if let data = leaf as? Data {
+                for f in frames { XCTAssertFalse(Self.contains(data, f), "raw frame bytes on disk", file: file, line: line) }
+                XCTAssertFalse(Self.contains(data, latBytes) && Self.contains(data, lonBytes), "lat/lon bytes", file: file, line: line)
+            } else if let n = leaf as? NSNumber, !(leaf is Bool) {
+                XCTAssertFalse([Int64(leakLatE6), Int64(leakLonE6)].contains(n.int64Value), "lat/lon e6", file: file, line: line)
+                XCTAssertFalse(abs(n.doubleValue - 43.965853) < 1e-7 || abs(n.doubleValue - 28.643057) < 1e-7,
+                               "lat/lon degrees", file: file, line: line)
+            }
+            let text = "\(leaf)"
+            for needle in needles {
+                XCTAssertFalse(text.contains(needle), "'\(needle.prefix(24))' stored in UserDefaults", file: file, line: line)
+            }
+        }
+    }
+
+    @MainActor
+    func testReportFramesAreNeverWrittenToUserDefaults() throws {
+        let suite = "linkup.tests.low6.ram.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let dedupURL = tempDedupURL()
+        defer { try? FileManager.default.removeItem(at: dedupURL) }
+        let now = Date()
+        let t = UInt32(now.timeIntervalSince1970)
+        let medical = try XCTUnwrap(IssueReportCategory.category(code: 1))
+        let spot = CLLocationCoordinate2D(latitude: 43.965853, longitude: 28.643057)
+
+        let app = makeApp(defaults: defaults, dedupURL: dedupURL)
+        // Own report at the exact 1e-6 fix.
+        app.handleLocationFix(fix(spot, at: now), now: now)
+        let own = try app.sendIssueReport(category: medical, now: now).get()
+        if case let .success(event) = IssueReportCodec.decode(frame: own, keyStore: app.keyStore),
+           case let .report(_, latE6, lonE6) = event.body {
+            XCTAssertEqual([latE6, lonE6], [leakLatE6, leakLonE6], "the frame carries the 1e-6 coordinate")
+        } else { XCTFail("own report did not decode") }
+        // Received report at the same coordinate, and our vote on it.
+        let received = try IssueReportCodec.makeReportFrame(
+            category: medical, latE6: leakLatE6, lonE6: leakLonE6, createdAt: t, key: Curve25519.Signing.PrivateKey()
+        )
+        XCTAssertTrue(app.handleIncomingRawFrame(try received.encode(), now: t).relayed)
+        XCTAssertTrue(app.voteOnIssueReport(id: received.msgId, yes: true, now: now))
+        let vote = try XCTUnwrap(app.relayEngine.queuedFrames.map(\.frame).first { $0.broadcastPayload?.kind == .issueVote })
+        XCTAssertEqual(Set(app.issueReportPins.map(\.id)), [own.msgId, received.msgId], "still shown (RAM)")
+        app.relayEngine.flushDedupPersistence()
+        defaults.synchronize()
+
+        assertNoReportTrail(in: defaults, suite: suite, frames: [try own.encode(), try received.encode(), try vote.encode()])
+        // The dedup file holds msg_ids + expiry only, never the frame or the coordinate.
+        if let dedup = try? Data(contentsOf: dedupURL) {
+            for f in [own, received] { XCTAssertFalse(Self.contains(dedup, try f.encode())) }
+            let text = String(decoding: dedup, as: UTF8.self)
+            XCTAssertFalse(text.contains(String(leakLatE6)) || text.contains(String(leakLonE6)))
+        }
+    }
+
+    @MainActor
+    func testLegacyFrameTrailIsRemovedAtStartup() throws {
+        let suite = "linkup.tests.low6.legacy.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let t = UInt32(Date().timeIntervalSince1970)
+        let legacy = try IssueReportCodec.makeReportFrame(
+            category: try XCTUnwrap(IssueReportCategory.category(code: 1)),
+            latE6: leakLatE6, lonE6: leakLonE6, createdAt: t, key: Curve25519.Signing.PrivateKey()
+        )
+        // What older builds wrote: [{frame: hex, expires_at: Int}] under linkup.issueReportFrames.v1.
+        defaults.set([["frame": try legacy.encode().hexString, "expires_at": Int(legacy.expiresAt)]],
+                     forKey: "linkup.issueReportFrames.v1")
+        XCTAssertNotNil(defaults.object(forKey: "linkup.issueReportFrames.v1"))
+
+        let app = makeApp(defaults: defaults)
+        XCTAssertNil(defaults.object(forKey: "linkup.issueReportFrames.v1"), "legacy key deleted at launch")
+        XCTAssertNil(defaults.persistentDomain(forName: suite)?["linkup.issueReportFrames.v1"])
+        app.refreshIssueReports(now: Date())
+        XCTAssertTrue(app.issueReportPins.isEmpty, "the legacy trail is not replayed")
+        assertNoReportTrail(in: defaults, suite: suite, frames: [try legacy.encode()])
+    }
+
+    /// After a relaunch the persisted §6.1 dedup set still knows the msg_ids, but the store is empty. A peer's
+    /// relay (BLE) and the server's GET /v1/reports/active frames (LOW-6 §6, fed exactly like BLE) refill it,
+    /// without a second relay. Own reports stay "own" (same anonymous key) and cannot be voted on.
+    @MainActor
+    func testReportsAreRefetchedFromPeersAndServerAfterRelaunch() async throws {
+        let suite = "linkup.tests.low6.refetch.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let dedupURL = tempDedupURL()
+        defer { try? FileManager.default.removeItem(at: dedupURL) }
+        let now = Date()
+        let t = UInt32(now.timeIntervalSince1970)
+        let medical = try XCTUnwrap(IssueReportCategory.category(code: 1))
+        let server = MockReportSyncService(keyStore: try orgKeyStore(try loadVectors()), now: { t + 5 })
+
+        let peerReport = try IssueReportCodec.makeReportFrame(
+            category: medical, latE6: 43_965_900, lonE6: 28_643_100, createdAt: t, key: Curve25519.Signing.PrivateKey()
+        )
+        let ownReport: LinkUpFrame
+        do {
+            let app = makeApp(defaults: defaults, dedupURL: dedupURL)
+            app.handleLocationFix(fix(festivalSpot, at: now), now: now)
+            ownReport = try app.sendIssueReport(category: medical, now: now).get()
+            XCTAssertTrue(app.handleIncomingRawFrame(try peerReport.encode(), now: t).relayed)
+            // Online: post what we originate and what we receive (LOW-6 §6).
+            for f in [ownReport, peerReport] { _ = try await server.postFrame(try f.encode()) }
+            XCTAssertEqual(app.issueReportPins.count, 2)
+            app.relayEngine.flushDedupPersistence()
+        }
+
+        // Relaunch #1: refill from a peer over BLE.
+        do {
+            let app = makeApp(defaults: defaults, dedupURL: dedupURL)
+            app.refreshIssueReports(now: now)
+            XCTAssertTrue(app.issueReportPins.isEmpty, "nothing restored from disk")
+            XCTAssertTrue(app.relayEngine.dedupCount >= 2, "the §6.1 dedup set is persisted")
+            let outcome = app.handleIncomingRawFrame(try peerReport.encode(), now: t + 10)
+            XCTAssertEqual(outcome, .drop(.duplicate), "same dedup by msg_id: not relayed twice")
+            XCTAssertEqual(app.issueReportPins.map(\.id), [peerReport.msgId], "but re-applied to the empty store")
+            XCTAssertEqual(app.handleIncomingRawFrame(try peerReport.encode(), now: t + 11), .drop(.duplicate))
+            XCTAssertEqual(app.issueReportPins.count, 1, "applied once")
+            XCTAssertTrue(app.relayEngine.queuedFrames.allSatisfy { $0.frame.msgId != peerReport.msgId })
+        }
+
+        // Relaunch #2: refill from the server (GET /v1/reports/active, frames treated as BLE).
+        let app = makeApp(defaults: defaults, dedupURL: dedupURL)
+        app.refreshIssueReports(now: now)
+        XCTAssertTrue(app.issueReportPins.isEmpty)
+        let active = try await server.fetchActive(since: 0)
+        XCTAssertEqual(active.frames.count, 2)
+        for hex in active.frames {
+            app.handleIncomingRawFrame(try XCTUnwrap(Data(hexString: hex)), now: t + 20)
+        }
+        XCTAssertEqual(Set(app.issueReportPins.map(\.id)), [ownReport.msgId, peerReport.msgId])
+        let ownPin = try XCTUnwrap(app.issueReportPins.first { $0.id == ownReport.msgId })
+        XCTAssertTrue(ownPin.isOwn, "own report recognised after relaunch (same anonymous key)")
+        XCTAssertFalse(app.voteOnIssueReport(id: ownReport.msgId, yes: true, now: now.addingTimeInterval(20)))
+        // Expiry semantics unchanged: past expires_at the relay layer drops it and nothing is re-applied.
+        let late = UInt32(clamping: peerReport.expiresAt + 1)
+        XCTAssertEqual(makeApp(defaults: defaults, dedupURL: dedupURL)
+            .handleIncomingRawFrame(try peerReport.encode(), now: late), .drop(.expired))
+        assertNoReportTrail(in: defaults, suite: suite, frames: [try ownReport.encode(), try peerReport.encode()])
     }
 
     @MainActor

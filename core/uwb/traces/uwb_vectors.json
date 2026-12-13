@@ -1,0 +1,928 @@
+{
+  "spec": "UWB capability contract v1 (task edb9c2c7, Phase 0)",
+  "constants": {
+    "modes": {
+      "androidJetpack": "android-jetpack",
+      "applePeer": "apple-ni-peer",
+      "niAccessory": "ni-accessory-compatible",
+      "none": "none"
+    },
+    "min_android_api": 31,
+    "min_accessory_api": 36,
+    "max_fix_age_sec": 3,
+    "fallback_seen_sec": 60,
+    "permissions": [
+      "granted",
+      "denied",
+      "unknown"
+    ],
+    "reasons": [
+      "ok",
+      "foreground_only",
+      "consent",
+      "oob",
+      "permission",
+      "unsupported",
+      "mode_mismatch",
+      "security_review"
+    ]
+  },
+  "negotiation": [
+    {
+      "id": "android-ok",
+      "local": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "remote": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "context": {
+        "authenticatedOob": true
+      },
+      "expected": {
+        "useUwb": true,
+        "mode": "android-jetpack",
+        "reason": "ok",
+        "measurements": {
+          "distance": true,
+          "direction": true
+        }
+      },
+      "actual": {
+        "useUwb": true,
+        "mode": "android-jetpack",
+        "reason": "ok",
+        "measurements": {
+          "distance": true,
+          "direction": true
+        }
+      }
+    },
+    {
+      "id": "apple-ok",
+      "local": {
+        "mode": "apple-ni-peer",
+        "apiLevel": null,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "remote": {
+        "mode": "apple-ni-peer",
+        "apiLevel": null,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "context": {
+        "authenticatedOob": true
+      },
+      "expected": {
+        "useUwb": true,
+        "mode": "apple-ni-peer",
+        "reason": "ok",
+        "measurements": {
+          "distance": true,
+          "direction": true
+        }
+      },
+      "actual": {
+        "useUwb": true,
+        "mode": "apple-ni-peer",
+        "reason": "ok",
+        "measurements": {
+          "distance": true,
+          "direction": true
+        }
+      }
+    },
+    {
+      "id": "accessory-ok",
+      "local": {
+        "mode": "ni-accessory-compatible",
+        "apiLevel": 36,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": true
+      },
+      "remote": {
+        "mode": "ni-accessory-compatible",
+        "apiLevel": 36,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": true
+      },
+      "context": {
+        "authenticatedOob": true
+      },
+      "expected": {
+        "useUwb": true,
+        "mode": "ni-accessory-compatible",
+        "reason": "ok",
+        "measurements": {
+          "distance": true,
+          "direction": true
+        }
+      },
+      "actual": {
+        "useUwb": true,
+        "mode": "ni-accessory-compatible",
+        "reason": "ok",
+        "measurements": {
+          "distance": true,
+          "direction": true
+        }
+      }
+    },
+    {
+      "id": "accessory-needs-security",
+      "local": {
+        "mode": "ni-accessory-compatible",
+        "apiLevel": 36,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "remote": {
+        "mode": "ni-accessory-compatible",
+        "apiLevel": 36,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": true
+      },
+      "context": {
+        "authenticatedOob": true
+      },
+      "expected": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "security_review",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      },
+      "actual": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "security_review",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      }
+    },
+    {
+      "id": "mode-mismatch",
+      "local": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "remote": {
+        "mode": "apple-ni-peer",
+        "apiLevel": null,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "context": {
+        "authenticatedOob": true
+      },
+      "expected": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "mode_mismatch",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      },
+      "actual": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "mode_mismatch",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      }
+    },
+    {
+      "id": "permission-denied",
+      "local": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "remote": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "denied",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "context": {
+        "authenticatedOob": true
+      },
+      "expected": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "permission",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      },
+      "actual": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "permission",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      }
+    },
+    {
+      "id": "no-hardware",
+      "local": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "remote": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": false,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "context": {
+        "authenticatedOob": true
+      },
+      "expected": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "unsupported",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      },
+      "actual": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "unsupported",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      }
+    },
+    {
+      "id": "no-oob",
+      "local": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "remote": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "context": {},
+      "expected": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "oob",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      },
+      "actual": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "oob",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      }
+    },
+    {
+      "id": "background",
+      "local": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "remote": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "context": {
+        "authenticatedOob": true,
+        "appForeground": false
+      },
+      "expected": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "foreground_only",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      },
+      "actual": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "foreground_only",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      }
+    },
+    {
+      "id": "radar-closed",
+      "local": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "remote": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "context": {
+        "authenticatedOob": true,
+        "radarOpen": false
+      },
+      "expected": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "foreground_only",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      },
+      "actual": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "foreground_only",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      }
+    },
+    {
+      "id": "no-consent",
+      "local": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "remote": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "context": {
+        "authenticatedOob": true,
+        "consent": false
+      },
+      "expected": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "consent",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      },
+      "actual": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "consent",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      }
+    },
+    {
+      "id": "android-too-old",
+      "local": {
+        "mode": "android-jetpack",
+        "apiLevel": 30,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "remote": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "context": {
+        "authenticatedOob": true
+      },
+      "expected": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "unsupported",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      },
+      "actual": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "unsupported",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      }
+    },
+    {
+      "id": "accessory-too-old",
+      "local": {
+        "mode": "ni-accessory-compatible",
+        "apiLevel": 35,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": true
+      },
+      "remote": {
+        "mode": "ni-accessory-compatible",
+        "apiLevel": 36,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": true
+      },
+      "context": {
+        "authenticatedOob": true
+      },
+      "expected": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "unsupported",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      },
+      "actual": {
+        "useUwb": false,
+        "mode": "none",
+        "reason": "unsupported",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      }
+    },
+    {
+      "id": "distance-only",
+      "local": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": false,
+        "securityApproved": false
+      },
+      "remote": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "context": {
+        "authenticatedOob": true
+      },
+      "expected": {
+        "useUwb": true,
+        "mode": "android-jetpack",
+        "reason": "ok",
+        "measurements": {
+          "distance": true,
+          "direction": false
+        }
+      },
+      "actual": {
+        "useUwb": true,
+        "mode": "android-jetpack",
+        "reason": "ok",
+        "measurements": {
+          "distance": true,
+          "direction": false
+        }
+      }
+    },
+    {
+      "id": "no-measurements",
+      "local": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": false,
+        "direction": false,
+        "securityApproved": false
+      },
+      "remote": {
+        "mode": "android-jetpack",
+        "apiLevel": 34,
+        "hardware": true,
+        "permission": "granted",
+        "distance": true,
+        "direction": true,
+        "securityApproved": false
+      },
+      "context": {
+        "authenticatedOob": true
+      },
+      "expected": {
+        "useUwb": true,
+        "mode": "android-jetpack",
+        "reason": "ok",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      },
+      "actual": {
+        "useUwb": true,
+        "mode": "android-jetpack",
+        "reason": "ok",
+        "measurements": {
+          "distance": false,
+          "direction": false
+        }
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "id": "fresh-direction",
+      "fix": {
+        "observedAt": 1000,
+        "distanceM": 12.4,
+        "directionDeg": 90
+      },
+      "nowSec": 1002,
+      "maxAgeSec": 3,
+      "actual": {
+        "state": "fresh",
+        "ageSec": 2,
+        "distanceM": 12.4,
+        "directionDeg": 90,
+        "showDirection": true,
+        "label": "Precise · direction + distance"
+      }
+    },
+    {
+      "id": "fresh-edge",
+      "fix": {
+        "observedAt": 1000,
+        "distanceM": 3,
+        "directionDeg": 0
+      },
+      "nowSec": 1003,
+      "maxAgeSec": 3,
+      "actual": {
+        "state": "fresh",
+        "ageSec": 3,
+        "distanceM": 3,
+        "directionDeg": 0,
+        "showDirection": true,
+        "label": "Precise · direction + distance"
+      }
+    },
+    {
+      "id": "stale",
+      "fix": {
+        "observedAt": 1000,
+        "distanceM": 12,
+        "directionDeg": 90
+      },
+      "nowSec": 1004,
+      "maxAgeSec": 3,
+      "actual": {
+        "state": "stale",
+        "ageSec": 4,
+        "distanceM": 12,
+        "directionDeg": null,
+        "showDirection": false,
+        "label": "UWB stale · BLE fallback"
+      }
+    },
+    {
+      "id": "future-is-stale",
+      "fix": {
+        "observedAt": 1001,
+        "distanceM": 12,
+        "directionDeg": 90
+      },
+      "nowSec": 1000,
+      "maxAgeSec": 3,
+      "actual": {
+        "state": "stale",
+        "ageSec": -1,
+        "distanceM": 12,
+        "directionDeg": null,
+        "showDirection": false,
+        "label": "UWB stale · BLE fallback"
+      }
+    },
+    {
+      "id": "distance-only",
+      "fix": {
+        "observedAt": 1000,
+        "distanceM": 7.5,
+        "directionDeg": null
+      },
+      "nowSec": 1001,
+      "maxAgeSec": 3,
+      "actual": {
+        "state": "fresh",
+        "ageSec": 1,
+        "distanceM": 7.5,
+        "directionDeg": null,
+        "showDirection": false,
+        "label": "Precise · distance only"
+      }
+    },
+    {
+      "id": "no-fix",
+      "fix": null,
+      "nowSec": 1001,
+      "maxAgeSec": 3,
+      "actual": {
+        "state": "none",
+        "ageSec": null,
+        "distanceM": null,
+        "directionDeg": null,
+        "showDirection": false,
+        "label": "No UWB fix"
+      }
+    }
+  ],
+  "fallbacks": [
+    {
+      "id": "ble-nearby",
+      "bleSeenAgoSec": 10,
+      "lastSeenAgoSec": 300,
+      "actual": {
+        "source": "ble-rssi",
+        "precise": false,
+        "showDirection": false,
+        "label": "Nearby · approximate distance"
+      }
+    },
+    {
+      "id": "ble-edge",
+      "bleSeenAgoSec": 60,
+      "lastSeenAgoSec": null,
+      "actual": {
+        "source": "ble-rssi",
+        "precise": false,
+        "showDirection": false,
+        "label": "Nearby · approximate distance"
+      }
+    },
+    {
+      "id": "last-seen-minutes",
+      "bleSeenAgoSec": 61,
+      "lastSeenAgoSec": 125,
+      "actual": {
+        "source": "last-seen",
+        "precise": false,
+        "showDirection": false,
+        "label": "Last seen 2 min ago"
+      }
+    },
+    {
+      "id": "last-seen-now",
+      "bleSeenAgoSec": null,
+      "lastSeenAgoSec": 20,
+      "actual": {
+        "source": "last-seen",
+        "precise": false,
+        "showDirection": false,
+        "label": "Last seen just now"
+      }
+    },
+    {
+      "id": "nothing",
+      "bleSeenAgoSec": null,
+      "lastSeenAgoSec": null,
+      "actual": {
+        "source": "none",
+        "precise": false,
+        "showDirection": false,
+        "label": "Not nearby"
+      }
+    }
+  ],
+  "display": [
+    {
+      "id": "fresh-uwb-wins",
+      "uwbFix": {
+        "observedAt": 1000,
+        "distanceM": 5,
+        "directionDeg": 45
+      },
+      "nowSec": 1001,
+      "bleSeenAgoSec": 5,
+      "lastSeenAgoSec": 30,
+      "actual": {
+        "source": "uwb",
+        "precise": true,
+        "showDirection": true,
+        "distanceM": 5,
+        "directionDeg": 45,
+        "ageSec": 1,
+        "label": "Precise · direction + distance"
+      }
+    },
+    {
+      "id": "fresh-distance-only",
+      "uwbFix": {
+        "observedAt": 1000,
+        "distanceM": 5,
+        "directionDeg": null
+      },
+      "nowSec": 1001,
+      "bleSeenAgoSec": 5,
+      "lastSeenAgoSec": 30,
+      "actual": {
+        "source": "uwb",
+        "precise": true,
+        "showDirection": false,
+        "distanceM": 5,
+        "directionDeg": null,
+        "ageSec": 1,
+        "label": "Precise · distance only"
+      }
+    },
+    {
+      "id": "stale-uwb-ble",
+      "uwbFix": {
+        "observedAt": 1000,
+        "distanceM": 5,
+        "directionDeg": 45
+      },
+      "nowSec": 1010,
+      "bleSeenAgoSec": 12,
+      "lastSeenAgoSec": 40,
+      "actual": {
+        "source": "ble-rssi",
+        "precise": false,
+        "showDirection": false,
+        "label": "Nearby · approximate distance",
+        "distanceM": null,
+        "directionDeg": null,
+        "ageSec": 10
+      }
+    },
+    {
+      "id": "stale-uwb-last-seen",
+      "uwbFix": {
+        "observedAt": 1000,
+        "distanceM": 5,
+        "directionDeg": 45
+      },
+      "nowSec": 1010,
+      "bleSeenAgoSec": 70,
+      "lastSeenAgoSec": 130,
+      "actual": {
+        "source": "last-seen",
+        "precise": false,
+        "showDirection": false,
+        "label": "Last seen 2 min ago",
+        "distanceM": null,
+        "directionDeg": null,
+        "ageSec": 10
+      }
+    },
+    {
+      "id": "stale-uwb-nothing",
+      "uwbFix": {
+        "observedAt": 1000,
+        "distanceM": 5,
+        "directionDeg": 45
+      },
+      "nowSec": 1010,
+      "bleSeenAgoSec": null,
+      "lastSeenAgoSec": null,
+      "actual": {
+        "source": "none",
+        "precise": false,
+        "showDirection": false,
+        "label": "Not nearby",
+        "distanceM": null,
+        "directionDeg": null,
+        "ageSec": 10
+      }
+    }
+  ]
+}
