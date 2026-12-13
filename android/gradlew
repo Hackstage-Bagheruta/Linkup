@@ -1,5 +1,24 @@
 #!/bin/sh
 
+# ANDROID-GRADLE-DAEMON-ISOLATION (81181860): refuse `--stop`.
+#
+# Lanes share one Gradle user home on this build host, so `--stop` kills every other lane's
+# in-flight build ("Gradle build daemon has been stopped: stop command received"). The flock build
+# lock does not cover it. With org.gradle.daemon=false (android/gradle.properties) a build leaves
+# no parked daemon behind, so there is nothing legitimate left to stop. If a daemon really must be
+# killed, find the PID you own with `jps -l | grep GradleDaemon` and signal only that one.
+for __gradlew_arg in "$@"; do
+    case $__gradlew_arg in
+        --stop | -stop)
+            echo "gradlew: refusing '$__gradlew_arg' -- it would kill other lanes' builds on this host." >&2
+            echo "          Builds here run with org.gradle.daemon=false and leave no daemon parked;" >&2
+            echo "          see docs/ops/ANDROID-BUILD-HOST.md (ANDROID-GRADLE-DAEMON-ISOLATION)." >&2
+            exit 0
+            ;;
+    esac
+done
+
+
 #
 # Copyright © 2015-2021 the original authors.
 #
