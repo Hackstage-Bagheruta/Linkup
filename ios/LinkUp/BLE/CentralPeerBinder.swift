@@ -6,7 +6,7 @@ import Foundation
 /// writer by its `CBCentral.identifier`. The only identity map the transport kept was keyed by the
 /// `CBPeripheral.identifier` it learns in the *central* role (the IDENTITY read), and on iOS those two UUIDs are
 /// different handles for the same phone. The lookup was therefore structurally nil on the write path: every
-/// carrier reached `UWBRangeTokenExchange` with `peer: nil` and was refused as `wrongPeer (peer unknown)`, and
+/// carrier reached the RANGE exchange with `peer: nil` and was refused as `wrongPeer (peer unknown)`, and
 /// every `rx_frame` in the field log had `"peer": null`.
 ///
 /// This binder learns `centralId -> user_id` ONLY from a frame that central wrote which has already been
@@ -23,7 +23,7 @@ import Foundation
 /// friend's bindings. Foundation-only, so the pure Linux lane can run its tests.
 struct CentralPeerBinder {
     static let parkedLimitPerCentral = 4
-    /// Equal to the asker's `UWBRangeTokenExchange.responseWindowSec` (8 s): a carrier parked longer than the
+    /// Equal to the asker exchange response window (8 s): a carrier parked longer than the
     /// window it answers can only be judged stale, so holding it longer is dead weight.
     static let parkedMaxAgeSec: TimeInterval = 8
 
