@@ -1,8 +1,9 @@
 # RANGING-SOURCES — what phones can actually measure, per pair
 
 **Task:** `b283b88c` (research + spec only; no app code, no removal, nothing ported).
-**Question it answers:** the human lead's challenge — UWB, Wi-Fi RTT and fusion exist and Apple ships them for
-device-to-device and item finding, so what can *we* honestly draw, per hardware pair, in an offline festival?
+**Question it answers:** the human lead's challenge (relayed by the supervisor) — UWB, Wi-Fi RTT and fusion exist
+and Apple ships them for device-to-device and item finding, so what can *we* honestly draw, per hardware pair,
+in an offline festival?
 
 ---
 
@@ -22,7 +23,11 @@ device-to-device and item finding, so what can *we* honestly draw, per hardware 
 estimate by ×1.67** (and CAL-2's own σ = 5 dB ⇒ ×1.53 per standard deviation). RSSI therefore cannot be a
 distance measurement; it is a bound. Reproduced from `core/signal/cal2_rssi.mjs` — §4, §8.
 
-### 0.1 Rulings — decided by the human lead (recorded, so this document answers rather than asks)
+### 0.1 Rulings — alex-claude (supervisor), pending human lead review
+
+Provenance matters here: these four answers came from the supervisor while the human lead's UWB park is in
+force. They are recorded so the document states a default instead of asking an open question, but they are
+**not** the lead's decision and any of them may be reversed at review.
 
 | Question | Ruling | Consequence for the product |
 | --- | --- | --- |
