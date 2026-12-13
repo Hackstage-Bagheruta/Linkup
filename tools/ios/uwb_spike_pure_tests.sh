@@ -72,6 +72,10 @@ product_sources=(
     "ios/LinkUp/Signal/BearingLatch.swift"
     "ios/LinkUp/Signal/FindPathStatus.swift"
     "ios/LinkUp/Signal/OwnVelocityEstimator.swift"
+    # FIND-DIRECTION-ANALYSIS (docs/ops/FIND-DIRECTION-ANALYSIS.md): the range-rate solver itself, so the
+    # mechanism tests below can drive the REAL `RangeRateBearing.solve` (the port core/ranging replays 1:1).
+    # Foundation-only and dependency-free by design ("no platform types"), so it compiles here unchanged.
+    "ios/LinkUp/Signal/RangeRateBearing.swift"
 )
 for source in "${product_sources[@]}"; do
     cp "$repo_root/$source" "$work/Sources/LinkUp/"
@@ -106,6 +110,10 @@ test_sources=(
     # `find_gate` record, and the gate/caps segments of the DEBUG Find-path line. `PrecisionRanging` and
     # `FindPathStatus` are already copied above; this suite needs nothing Linux cannot compile.
     "ios/LinkUpTests/UWBFindGateTests.swift"
+    # FIND-DIRECTION-ANALYSIS: the mechanism tests behind the "arrow wrong, metres right" field report.
+    # Each one drives the real solver or the real latch through one deterministic geometry and pins the
+    # behaviour the analysis measured; see the file header for what a fix flips.
+    "ios/LinkUpTests/FindDirectionAnalysisTests.swift"
 )
 for source in "${test_sources[@]}"; do
     cp "$repo_root/$source" "$work/Tests/LinkUpTests/"
