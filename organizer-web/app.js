@@ -11,6 +11,7 @@ import {
   LIMITS,
   POI_STATUSES,
   POI_STATUS_LABELS,
+  STATUS_LABELS,
   POLL_INTERVAL_MS,
   announcementPreviewRows,
   audienceLabel,
@@ -27,7 +28,6 @@ import {
   resolveApiBase,
   reportActions,
   reportCounts,
-  STATUS_LABELS,
   utf8Length,
   validateAnnouncement,
   visibleReports,
@@ -63,6 +63,8 @@ const state = {
   sentLocal: [],
   announcementsRemote: [],
   announcementsOk: false,
+  feedSignature: null,
+  feedIds: [],
   /** Last detail-panel confirmation, kept until interaction or DETAIL_CONFIRM_MS. */
   detailConfirm: null,
   pendingPayload: null,
@@ -86,6 +88,23 @@ function setStatus(element, message, tone = "info") {
   element.textContent = message;
   element.dataset.tone = tone;
   element.hidden = !message;
+}
+
+/**
+ * One polite live region for confirmations (resolve, dismiss, POI change, announcement sent).
+ * Screen readers announce it once, and it stays on screen so a sighted reviewer can read it.
+ */
+function announce(message, tone = "info") {
+  const toast = $("#desk-toast");
+  if (!toast) return;
+  toast.dataset.tone = tone;
+  toast.textContent = message;
+}
+
+/** Focus a region programmatically (headings and detail panels are tabindex="-1"). */
+function moveFocus(selector) {
+  const target = typeof selector === "string" ? $(selector) : selector;
+  if (target && typeof target.focus === "function") target.focus();
 }
 
 function show(element, visible) {
@@ -133,6 +152,8 @@ function showDesk() {
   $("#role-chip").textContent = state.session?.role ?? "organizer";
   $("#role-chip").hidden = !state.session?.role;
   renderAll();
+  // Keyboard and screen-reader users land on the desk heading, not back at the top of the page.
+  moveFocus("#desk-title");
 }
 
 function showLogin(message = "", tone = "info") {
@@ -237,6 +258,8 @@ function updateConnection(connection) {
 }
 
 async function pollOnce() {
+  const feed = $("#report-list");
+  if (feed) feed.setAttribute("aria-busy", "true");
   const snapshot = await fetchDeskSnapshot(api);
   if (snapshot.reports) state.reports = snapshot.reports;
   state.reportCounts = snapshot.reportCounts ?? null;
@@ -246,6 +269,7 @@ async function pollOnce() {
   if (snapshot.announcements) state.announcementsRemote = snapshot.announcements;
   if (snapshot.ok) state.lastSyncTs = Date.now();
   renderAll();
+  if (feed) feed.setAttribute("aria-busy", "false");
   if (!snapshot.ok) {
     const first = snapshot.errors[0];
     throw first instanceof Error ? first : new ApiError({ status: 0, code: "partial", message: "Part of the desk did not answer." });
@@ -339,9 +363,52 @@ function syncFilters() {
 for (const control of [$("#search"), $("#status-filter"), $("#category-filter"), $("#zone-filter")]) {
   control.addEventListener("input", () => {
     syncFilters();
+    renderFilterChips();
     renderList();
     renderMap();
   });
+}
+
+/**
+ * Active filters as removable chips. Each chip carries aria-current="true", so a screen-reader
+ * user hears which filter is applied, and the chip itself clears it.
+ */
+function renderFilterChips() {
+  const host = $("#filter-status");
+  if (!host) return;
+  const chips = [];
+  if (state.filters.query.trim()) chips.push({ key: "query", label: `Search: ${state.filters.query.trim()}` });
+  if (state.filters.status !== "all") chips.push({ key: "status", label: `Status: ${STATUS_LABELS[state.filters.status] ?? state.filters.status}` });
+  if (state.filters.category !== "all") {
+    const category = CATEGORIES.find((entry) => String(entry.code) === String(state.filters.category));
+    chips.push({ key: "category", label: `Category: ${category ? `${category.code} - ${category.label}` : state.filters.category}` });
+  }
+  if (state.filters.zone !== "all") chips.push({ key: "zone", label: `Zone: ${zoneLabel(Number(state.filters.zone), state.zoneNames)}` });
+
+  if (!chips.length) {
+    host.textContent = "No filters applied.";
+    return;
+  }
+  host.innerHTML = `<span class="visually-hidden">Active filters:</span>${chips.map((chip) => `
+    <button type="button" class="filter-chip" data-clear="${esc(chip.key)}" aria-current="true">
+      ${esc(chip.label)}<span class="chip-x" aria-hidden="true">×</span>
+      <span class="visually-hidden">(remove this filter)</span>
+    </button>`).join("")}`;
+  for (const button of host.querySelectorAll("[data-clear]")) {
+    button.addEventListener("click", () => {
+      const key = button.dataset.clear;
+      if (key === "query") $("#search").value = "";
+      if (key === "status") $("#status-filter").value = "all";
+      if (key === "category") $("#category-filter").value = "all";
+      if (key === "zone") $("#zone-filter").value = "all";
+      syncFilters();
+      renderFilterChips();
+      renderList();
+      renderMap();
+      const control = { query: "#search", status: "#status-filter", category: "#category-filter", zone: "#zone-filter" }[key];
+      moveFocus(control);
+    });
+  }
 }
 
 $("#clear-filters").addEventListener("click", () => {
@@ -350,8 +417,10 @@ $("#clear-filters").addEventListener("click", () => {
   $("#category-filter").value = "all";
   $("#zone-filter").value = "all";
   syncFilters();
+  renderFilterChips();
   renderList();
   renderMap();
+  moveFocus("#search");
 });
 
 // MARK: - reports
@@ -378,8 +447,26 @@ function renderSummary() {
   ].join("");
 }
 
+/** Only speak when the feed actually changed, so a 5 s poll does not re-announce the list. */
+function announceFeed(items) {
+  const host = $("#feed-status");
+  if (!host) return;
+  const signature = items.map((report) => `${report.id}:${report.status}:${report.votesYes}`).join("|");
+  if (signature === state.feedSignature) return;
+  const previous = state.feedIds ?? [];
+  const currentIds = items.map((report) => report.id);
+  const added = currentIds.filter((id) => !previous.includes(id)).length;
+  state.feedSignature = signature;
+  state.feedIds = currentIds;
+  const total = items.length;
+  const parts = [`${total} report${total === 1 ? "" : "s"} shown`];
+  if (added) parts.push(`${added} new since the last sync`);
+  host.textContent = `${parts.join(", ")}.`;
+}
+
 function renderList() {
   const items = filteredReports();
+  announceFeed(items);
   const list = $("#report-list");
   if (!items.length) {
     const message = emptyListMessage({
@@ -424,10 +511,18 @@ function votesPill(report) {
 }
 
 function selectReport(id) {
-  state.selectedId = state.selectedId === id ? null : id;
+  const closing = state.selectedId === id;
+  const previousId = state.selectedId;
+  state.selectedId = closing ? null : id;
   renderList();
   renderDetail();
   renderMap();
+  if (closing) {
+    // Return the keyboard user to the card they came from instead of the top of the page.
+    moveFocus(`[data-id="${previousId}"]`);
+  } else {
+    moveFocus("#report-detail");
+  }
 }
 
 function renderDetail() {
@@ -450,7 +545,7 @@ function renderDetail() {
     : null;
   if (!kept) state.detailConfirm = null;
   box.innerHTML = `
-    <h3>${esc(report.categoryLabel)}</h3>
+    <h3 id="detail-heading">${esc(report.categoryLabel)} <span class="visually-hidden">report detail</span></h3>
     <div class="report-meta">
       <span class="status-pill" data-status="${esc(report.status)}">${esc(report.statusLabel)}</span>
       ${votesPill(report)}
@@ -470,15 +565,27 @@ function renderDetail() {
     ${report.photoUrl ? `<p><a class="detail-photo" href="${esc(report.photoUrl)}" rel="noreferrer noopener" target="_blank">Open the attached photo</a></p>` : ""}
     <div class="detail-actions">
       ${actions.map((action) => `<button type="button" class="${action.status === "dismissed" ? "secondary-button" : "primary-button"}" data-action="${esc(action.status)}">${esc(action.label)}</button>`).join("")}
-      <button type="button" class="secondary-button" id="close-detail">Close</button>
+      <button type="button" class="secondary-button" id="close-detail" aria-keyshortcuts="Escape">Close</button>
     </div>
-    <p class="form-status" id="detail-status" role="status" aria-live="polite"${kept ? ` data-tone="${esc(kept.tone)}"` : " hidden"}>${esc(kept ? kept.message : "")}</p>`;
-  $("#close-detail").addEventListener("click", () => {
+    <p class="form-status" id="detail-status"${kept ? ` data-tone="${esc(kept.tone)}"` : " hidden"}>${esc(kept ? kept.message : "")}</p>`;
+  const openedFrom = report.id;
+  const closeDetail = () => {
     state.selectedId = null;
     renderList();
     renderDetail();
     renderMap();
-  });
+    moveFocus(`[data-id="${openedFrom}"]`);
+  };
+  $("#close-detail").addEventListener("click", closeDetail);
+  // Escape closes the detail and puts focus back on the card that opened it, so the detail
+  // region can never become a keyboard trap.
+  if (box.__escapeHandler) box.removeEventListener("keydown", box.__escapeHandler);
+  box.__escapeHandler = (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    closeDetail();
+  };
+  box.addEventListener("keydown", box.__escapeHandler);
   for (const button of box.querySelectorAll("[data-action]")) {
     button.addEventListener("click", () => updateReportStatus(report.id, button.dataset.action, button));
   }
@@ -523,6 +630,11 @@ async function updateReportStatus(reportId, status, button) {
     state.reports = await api.setReportStatus(state.reports, reportId, status);
     keepDetailConfirmation(reportId, `Saved as ${STATUS_LABELS[status] ?? status}. The next poll confirms it with the server.`, "ok");
     renderAll();
+    const label = STATUS_LABELS[status] ?? status;
+    keepDetailConfirmation(reportId, `Saved as ${label}. The next poll confirms it with the server.`, "ok");
+    renderAll();
+    announce(`Report marked ${label}. The next poll confirms it with the server.`, "info");
+    moveFocus("#report-detail");
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
       state.reports = previous.filter((report) => report.id !== reportId);
@@ -533,6 +645,7 @@ async function updateReportStatus(reportId, status, button) {
       keepDetailConfirmation(reportId, error?.message ?? "Status update failed.", "error");
       renderDetail();
     }
+    announce(error?.message ?? "Status update failed.", "error");
   } finally {
     if (button) button.disabled = false;
   }
@@ -592,23 +705,17 @@ function renderMap() {
     const [x, y] = projection.project([report.location.lon, report.location.lat]);
     const cx = Math.max(14, Math.min(886, x));
     const cy = Math.max(14, Math.min(586, y));
-    const votes = report.votesYes === null ? "votes not reported" : `${report.votesYes} yes votes`;
-    return `<g class="report-pin${state.selectedId === report.id ? " selected" : ""}" data-id="${esc(report.id)}" data-status="${esc(report.status)}" transform="translate(${cx.toFixed(1)} ${cy.toFixed(1)})" tabindex="0" role="button" aria-label="${esc(`${report.categoryLabel}, category ${report.categoryCode ?? "not reported"}, ${votes}, ${zoneLabel(report.zoneId, state.zoneNames)}`)}">
+    return `<g class="report-pin${state.selectedId === report.id ? " selected" : ""}" data-id="${esc(report.id)}" data-status="${esc(report.status)}" transform="translate(${cx.toFixed(1)} ${cy.toFixed(1)})">
       <circle class="pin-halo" r="${state.selectedId === report.id ? 19 : 15}"/>
       <circle class="pin-core" r="9"/>
       <text class="pin-count" y="4">${esc(report.categoryCode ?? "?")}</text>
     </g>`;
   }).join("");
   svg.innerHTML = `<g transform="translate(450 300) scale(${state.zoom.toFixed(2)}) translate(-450 -300)">${base}${pins}</g>`;
+  // The map is decorative (aria-hidden on the svg): mouse users can click a pin, keyboard and
+  // screen-reader users use the report list, which carries the same information and actions.
   for (const pin of svg.querySelectorAll(".report-pin")) {
-    const select = () => selectReport(pin.dataset.id);
-    pin.addEventListener("click", select);
-    pin.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        select();
-      }
-    });
+    pin.addEventListener("click", () => selectReport(pin.dataset.id));
   }
   $("#mapped-count").textContent = String(filteredReports().filter((report) => report.location).length);
   $("#map-attribution").textContent = state.venues.features?.length
@@ -648,16 +755,16 @@ function renderHeat() {
   const { rows } = heatRows(state.heat, state.zoneNames);
   renderHeatMeta();
   if (!rows.length) {
-    grid.innerHTML = `<div class="empty small">Waiting for the first heat snapshot.</div>`;
+    grid.innerHTML = `<li class="empty small">Waiting for the first heat snapshot.</li>`;
     return;
   }
   grid.innerHTML = rows.map((row) => `
-    <article class="heat-cell" data-level="${row.level === null ? "unknown" : row.level}">
+    <li class="heat-cell" data-level="${row.level === null ? "unknown" : row.level}">
       <span class="heat-zone">${esc(row.name ? `Zone ${row.zoneId} · ${row.name}` : `Zone ${row.zoneId}`)}</span>
       <span class="heat-level">${esc(row.levelLabel)}</span>
       <span class="heat-bar" aria-hidden="true"><span style="width:${row.level === null ? 0 : (row.level + 1) * 20}%"></span></span>
       <span class="heat-reporters">${row.reporters === null ? "reporters not reported" : `${row.reporters} reporter${row.reporters === 1 ? "" : "s"}`}</span>
-    </article>`).join("");
+    </li>`).join("");
 }
 
 // MARK: - venues and POIs
@@ -686,22 +793,25 @@ function renderVenues() {
     ? `${pois.length} points of interest. Status changes are written with PATCH /org/v1/pois/{id}.`
     : "No venue data yet. The desk lists points of interest as soon as GET /org/v1/venues answers.";
   if (!pois.length) {
-    list.innerHTML = `<div class="empty small">Waiting for venue data.</div>`;
+    list.innerHTML = `<tr><td colspan="3" class="empty small">Waiting for venue data.</td></tr>`;
     return;
   }
   list.innerHTML = pois.map((poi) => `
-    <div class="poi-row">
-      <div>
-        <div class="poi-name">${esc(poi.name)}</div>
-        <div class="poi-kind">${esc(poi.kind)} · id ${esc(poi.id)}</div>
-      </div>
-      <label class="filter-field" for="poi-status-${esc(poi.id)}">
-        <span class="visually-hidden">Status for ${esc(poi.name)}</span>
-        <select id="poi-status-${esc(poi.id)}" data-poi="${esc(poi.id)}">
-          ${POI_STATUSES.map((status) => `<option value="${status}"${poi.status === status ? " selected" : ""}>${POI_STATUS_LABELS[status]}</option>`).join("")}
-        </select>
-      </label>
-    </div>`).join("");
+    <tr>
+      <td>
+        <span class="poi-name">${esc(poi.name)}</span>
+        <span class="poi-kind">id ${esc(poi.id)}</span>
+      </td>
+      <td>${esc(poi.kind)}</td>
+      <td>
+        <label for="poi-status-${esc(poi.id)}">
+          <span class="visually-hidden">Status for ${esc(poi.name)}</span>
+          <select id="poi-status-${esc(poi.id)}" data-poi="${esc(poi.id)}">
+            ${POI_STATUSES.map((status) => `<option value="${status}"${poi.status === status ? " selected" : ""}>${POI_STATUS_LABELS[status]}</option>`).join("")}
+          </select>
+        </label>
+      </td>
+    </tr>`).join("");
   for (const select of list.querySelectorAll("select[data-poi]")) {
     select.addEventListener("change", () => updatePoiStatus(select.dataset.poi, select.value, select));
   }
@@ -714,9 +824,11 @@ async function updatePoiStatus(poiId, status, select) {
   try {
     state.venues = { ...state.venues, pois: await api.setPoiStatus(state.venues.pois, poiId, status) };
     setStatus(statusEl, `${poiId} is now ${POI_STATUS_LABELS[status].toLocaleLowerCase()}.`, "ok");
+    announce(`${poiId} is now ${POI_STATUS_LABELS[status].toLocaleLowerCase()}.`, "info");
     renderVenues();
   } catch (error) {
     setStatus(statusEl, error?.message ?? "Venue update failed.", "error");
+    announce(error?.message ?? "Venue update failed.", "error");
     renderVenues();
   } finally {
     select.disabled = false;
@@ -775,8 +887,10 @@ function previewAnnouncement() {
   state.pendingPayload = result.payload;
   const rows = announcementPreviewRows(result.payload, { zoneNames: state.zoneNames });
   show(box, true);
-  box.innerHTML = `<h3>Preview - not sent yet</h3><dl>${rows.map((row) => `<dt>${esc(row.label)}</dt><dd>${esc(row.value)}</dd>`).join("")}</dl>`;
+  box.innerHTML = `<h3 id="preview-heading">Preview - not sent yet</h3><dl>${rows.map((row) => `<dt>${esc(row.label)}</dt><dd>${esc(row.value)}</dd>`).join("")}</dl>`;
   setStatus(statusEl, "Preview ready. Sending signs the frame on the server for phones to verify.", "ok");
+  announce("Announcement preview ready. Nothing has been sent yet.", "info");
+  moveFocus("#announcement-preview");
   return result.payload;
 }
 
@@ -802,13 +916,11 @@ $("#announcement-form").addEventListener("submit", async (event) => {
     });
     state.sentLocal.unshift(row);
     renderSent();
-    setStatus(
-      statusEl,
-      row.signatureState === "signed"
-        ? `Sent. The server signed the frame (${row.frameBytes} B); phones verify it like any broadcast.`
-        : `Sent, but the signature could not be confirmed in the browser (${row.signatureLabel}).`,
-      row.signatureState === "signed" ? "ok" : "error",
-    );
+    const sentMessage = row.signatureState === "signed"
+      ? `Announcement sent. The server signed the frame (${row.frameBytes} B); phones verify it like any broadcast.`
+      : `Announcement sent, but the signature could not be confirmed in the browser (${row.signatureLabel}).`;
+    setStatus(statusEl, sentMessage, row.signatureState === "signed" ? "ok" : "error");
+    announce(sentMessage, row.signatureState === "signed" ? "info" : "error");
     state.pendingPayload = null;
     show($("#announcement-preview"), false);
     $("#announcement-title").value = "";
@@ -817,6 +929,7 @@ $("#announcement-form").addEventListener("submit", async (event) => {
     updateCounters();
   } catch (error) {
     setStatus(statusEl, error?.message ?? "The announcement was not sent.", "error");
+    announce(error?.message ?? "The announcement was not sent.", "error");
   } finally {
     send.disabled = false;
   }
@@ -835,7 +948,7 @@ function renderSent() {
     return;
   }
   list.innerHTML = rows.map((row) => `
-    <article class="sent-row">
+    <li class="sent-row">
       <span class="sent-title">${esc(row.title)}</span>
       <span class="report-meta">
         <span class="sig-pill" data-state="${esc(row.signatureState)}">${esc(row.signatureLabel)}</span>
@@ -845,13 +958,14 @@ function renderSent() {
       </span>
       <span class="sent-detail">${esc(row.signatureDetail)}</span>
       <span class="sent-detail">${esc(row.sigPreview)}${row.keyId ? ` · key ${esc(row.keyId)}` : ""}${row.origin === "local" ? " · sent from this tab" : ""}</span>
-    </article>`).join("");
+    </li>`).join("");
 }
 
 // MARK: - render everything
 
 function renderAll() {
   renderZoneSelectors();
+  renderFilterChips();
   renderSummary();
   renderList();
   renderDetail();

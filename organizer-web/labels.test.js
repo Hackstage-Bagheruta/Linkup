@@ -1,4 +1,8 @@
 import test from "node:test";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -109,16 +113,51 @@ test("labels live in the markup, not only in placeholders", () => {
 });
 
 test("the desk stays keyboard reachable", () => {
-  assert.ok(!/tabindex="-1"/.test(html), "no control is removed from the tab order");
-  assert.ok(!/tabindex="[1-9]"/.test(html), "no positive tabindex reorders the page");
-  const roleButtons = appJs.match(/<[a-z]+[^>]*role="button"[^>]*>/gi) ?? [];
-  assert.ok(roleButtons.length >= 1, "the map pins are described as buttons");
-  for (const roleButton of roleButtons) {
-    assert.ok(/tabindex="0"/.test(roleButton), `role=button needs tabindex=0: ${roleButton.slice(0, 90)}`);
+  // tabindex="-1" is allowed only on programmatic focus targets (a heading or a region that we
+  // focus after an action); it must never remove a control from the tab order.
+  const negativeTargets = [...html.matchAll(/<([a-z0-9]+)\b[^>]*tabindex="-1"[^>]*>/gi)].map((match) => match[1].toLowerCase());
+  for (const tag of negativeTargets) {
+    assert.ok(["h1", "h2", "h3", "div", "section"].includes(tag), `tabindex="-1" on <${tag}> is not a focus target`);
   }
-  assert.ok(/keydown/.test(appJs), "map pins must answer Enter and Space");
+  assert.ok(negativeTargets.length >= 2, "the desk heading and the detail region are focus targets");
+  const controlsWithNegative = (html.match(/<(input|select|textarea|button|a)\b[^>]*tabindex="-1"/gi) ?? []);
+  assert.deepEqual(controlsWithNegative, [], "no control is removed from the tab order");
+  assert.ok(!/tabindex="[1-9]"/.test(html), "no positive tabindex reorders the page");
+  // No clickable non-button elements: the report cards are real <button>s and the map is
+  // decorative, so there is no role="button" shim left to keep focusable.
+  const roleButtons = appJs.match(/<[a-z]+[^>]*role="button"[^>]*>/gi) ?? [];
+  assert.deepEqual(roleButtons, [], "no fake buttons in the templates");
+  assert.match(appJs, /class="report-card/, "report cards are real buttons");
+  // Real buttons activate on Enter/Space by themselves, so no template may hand-roll that. The
+  // one keydown listener the desk carries is Escape, which closes the report detail and puts
+  // focus back on the card: a keyboard escape hatch, not an activation shim.
+  const keydownListeners = appJs.match(/addEventListener\("keydown"/g) ?? [];
+  assert.ok(keydownListeners.length <= 1, "only the Escape handler listens for keydown");
+  assert.match(
+    appJs,
+    /box\.__escapeHandler = \(event\) => \{\s*if \(event\.key !== "Escape"\) return;/,
+    "the keydown listener is the Escape close handler"
+  );
+  assert.ok(!/event\.key === "(Enter| |Space)"/.test(appJs), "no hand-rolled Enter/Space activation");
   assert.ok(!/\bonclick=|\bonchange=|\boninput=|\bonmouseover=/i.test(html), "no inline event handlers in the markup");
   assert.ok(!/\bonclick=|\bonchange=|\boninput=|\bonmouseover=/i.test(appJs), "no inline event handlers in templates");
+});
+
+test("every desk module parses (a duplicate import once killed the whole desk)", () => {
+  // A duplicated STATUS_LABELS in app.js's import list is a SyntaxError, so the module never
+  // loads, the login form has no listener and every UI assertion fails at once - while a
+  // source-level audit happily reports the markup as fine. node --check is the cheap truth.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "desk-parse-"));
+  try {
+    for (const file of ["app.js", "domain.js", "api.js", "poll.js"]) {
+      const copy = path.join(tmp, `${file}.mjs`);
+      fs.copyFileSync(new URL(`./${file}`, import.meta.url), copy);
+      // Throws on a SyntaxError, with the file name in the message.
+      execFileSync(process.execPath, ["--check", copy], { stdio: "pipe" });
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("the detail confirmation is kept, and bounded", () => {
@@ -138,10 +177,12 @@ test("the detail confirmation is kept, and bounded", () => {
 test("the shell declares language, landmark structure and named images", () => {
   assert.match(html, /<html lang="[a-z]{2}"/);
   assert.match(html, /<meta name="viewport"/);
+  // The venue map is decorative: it duplicates the report list, which carries the actions.
   for (const svg of html.match(/<svg\b[^>]*>/gi) ?? []) {
-    assert.match(svg, /role="img"/, "the map svg needs role=img");
-    assert.match(svg, /aria-label="/, "the map svg needs an aria-label");
+    assert.match(svg, /aria-hidden="true"/, "the decorative map is hidden from the accessibility tree");
+    assert.match(svg, /focusable="false"/, "and it is not a tab stop in Internet Explorer either");
   }
+  assert.match(appJs, /The map is decorative/, "app.js keeps the reason next to the pin rendering");
   assert.match(html, /<main\b/);
   assert.match(html, /<noscript>/);
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
