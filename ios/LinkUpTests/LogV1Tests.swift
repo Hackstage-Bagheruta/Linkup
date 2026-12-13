@@ -141,13 +141,22 @@ final class LogV1Tests: XCTestCase {
         )
         logger.logRadarPlot(peerId: peerId, detail: ["halo_b": .string("le100"), "rssi_override": .bool(true)],
                             nowMs: ts + 18)
-        logger.logUWBCaps(detail: ["precise_distance": .bool(true)], nowMs: ts + 19)
+        // DEBUG-only events are appended in ENUM order (`uwb_sample` sits where the enum puts it, between radar_plot
+        // and uwb_caps), because the assertion below walks `LogEventName.allCases`. UWB-GUIDED-TURN added the last
+        // four; before that this test was one line short of `allCases` (uwb_sample was never written), so the
+        // equality could not hold in a Debug build.
+        logger.logUWBSample(distanceB: 214, hasDirection: false, ageMs: 0, nowMs: ts + 19)
+        logger.logUWBCaps(detail: ["precise_distance": .bool(true)], nowMs: ts + 20)
         logger.logVelocitySample(buckets: ["speed_b": "1-1.5", "source": "pdr", "hdg_acc_b": "le20",
-                                           "sigma_b": "le0.5"], nowMs: ts + 20)
+                                           "sigma_b": "le0.5"], nowMs: ts + 21)
+        logger.logPromptStateChanged("turning", nowMs: ts + 22)
+        logger.logTurnAccumulatedDeg(90, nowMs: ts + 23)
+        logger.logArrowObtained(bearingDeg: 12, sigmaDeg: 9, travelM: 2.0, nowMs: ts + 24)
+        logger.logArrowInvalidated(reason: "travelled", nowMs: ts + 25)
         logger.flush()
 
         let lines = try readJSONLines(from: url)
-        XCTAssertEqual(lines.count, 21)
+        XCTAssertEqual(lines.count, 26)
 
         let expectedEventNames = LogEventName.allCases.map(\.rawValue)
         XCTAssertEqual(lines.compactMap { $0["ev"] as? String }, expectedEventNames)

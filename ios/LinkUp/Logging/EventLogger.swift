@@ -45,6 +45,20 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     /// OWN-VELOCITY: the phone's own velocity estimate while Find is open (≤ 1/s), as buckets only: `speed_b`,
     /// `source` (gps | pdr | stationary), `hdg_acc_b`, `sigma_b`. Never coordinates, never a raw course.
     case velocitySample = "velocity_sample"
+    #if DEBUG
+    /// UWB-GUIDED-TURN instrumentation: the Find guidance state changed (`walking` | `turning` | `settled`). Written
+    /// on CHANGE only, so it is self-rate-limiting. Additive LOG-v1 event under the `relay_stats` addendum rules.
+    case promptStateChanged = "prompt_state_changed"
+    /// UWB-GUIDED-TURN: the turn observed from the own-heading stream so far, in whole degrees (≤ 1/s). A field run
+    /// can then answer "did the turn actually reach 60°?" instead of asking the tester what they thought they did.
+    case turnAccumulatedDeg = "turn_accumulated_deg"
+    /// UWB-GUIDED-TURN: a bearing was obtained and latched — `bearing`, `sigma`, `travel_cm`, and nothing that
+    /// identifies the peer (the record's `peer` key stays null, as everywhere in this file).
+    case arrowObtained = "arrow_obtained"
+    /// UWB-GUIDED-TURN: a latched bearing was dropped, with the rule that dropped it: `peer_changed`,
+    /// `distance_jumped`, `ttl_expired`, `travelled`.
+    case arrowInvalidated = "arrow_invalidated"
+    #endif
 }
 
 /// Typed JSON value for the `detail` dictionary of a `LOG-v1` record.
@@ -555,6 +569,74 @@ public final class EventLogger {
             detail: buckets.mapValues { LogDetailValue.string($0) }
         ))
     }
+
+    #if DEBUG
+    // MARK: UWB-GUIDED-TURN instrumentation (DEBUG only)
+
+    /// `prompt_state_changed`: the Find guidance state changed (`walking` | `turning` | `settled`). Emitted on CHANGE
+    /// only by the caller, so the event rate is bounded by the state machine rather than by a timer.
+    public func logPromptStateChanged(_ state: String, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .promptStateChanged,
+            peer: nil,
+            detail: [GuidedTurnLogEvent.stateKey: .string(state)]
+        ))
+    }
+
+    /// `turn_accumulated_deg`: the rotation observed so far, in whole degrees (positive = clockwise). The caller
+    /// rate-limits it to ≤ 1/s, the same as `velocity_sample`.
+    public func logTurnAccumulatedDeg(_ deg: Double, nowMs: Int64? = nil) {
+        let value = deg.isFinite ? Int(deg.rounded()) : 0
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .turnAccumulatedDeg,
+            peer: nil,
+            detail: [GuidedTurnLogEvent.degreesKey: .int(value)]
+        ))
+    }
+
+    /// `arrow_obtained`: a bearing was latched. `travelM` is logged as `travel_cm` (integral centimetres) for the
+    /// same reason `uwb_sample.distance_cm` is: `LogDetailValue` has no double, and whole metres would erase the
+    /// sub-metre part of the latch's 3 m travel budget.
+    public func logArrowObtained(bearingDeg: Double, sigmaDeg: Double, travelM: Double, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .arrowObtained,
+            peer: nil,
+            detail: [
+                GuidedTurnLogEvent.bearingKey: .int(bearingDeg.isFinite ? Int(bearingDeg.rounded()) : 0),
+                GuidedTurnLogEvent.sigmaKey: .int(sigmaDeg.isFinite ? Int(sigmaDeg.rounded()) : 0),
+                GuidedTurnLogEvent.travelKey: .int(travelM.isFinite ? Int((travelM * 100).rounded()) : 0),
+            ]
+        ))
+    }
+
+    /// `arrow_invalidated`: the latch dropped a bearing. `reason` is a `BearingLatch.Invalidation.rawValue`.
+    public func logArrowInvalidated(reason: String, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .arrowInvalidated,
+            peer: nil,
+            detail: [GuidedTurnLogEvent.reasonKey: .string(reason)]
+        ))
+    }
+
+    /// The `detail` keys of the four UWB-GUIDED-TURN events. Pinned by a test, because a renamed key silently breaks
+    /// the field run's grep rather than failing anything.
+    public enum GuidedTurnLogEvent {
+        public static let stateKey = "state"
+        public static let degreesKey = "deg"
+        public static let bearingKey = "bearing"
+        public static let sigmaKey = "sigma"
+        public static let travelKey = "travel_cm"
+        public static let reasonKey = "reason"
+    }
+    #endif
 
     /// UWB-CAPS: the four NIDeviceCapability booleans, so a field log answers "can this phone give a direction
     /// without the camera?" without anyone reading the screen.

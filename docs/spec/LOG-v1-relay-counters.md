@@ -87,6 +87,27 @@ Both events set `type` to `FRIEND_ACK`, `msg_id` to the ACK's `msg_id` and `peer
 An initiator that never receives the ACK leaves no `pairing_ack_tx_path` line: absence of that event next to a
 `pairing_ack_queued` line is itself the signal.
 
+## Find guidance events (UWB-GUIDED-TURN, DEBUG only)
+
+Four additive event names behind `#if DEBUG`, written from the Find screen only. They exist because the field run
+that motivated this work left no trace of the guidance at all: it was run against the UWB spike sheet, and its log
+showed `uwb_sample` records with no `find_sessions`, no `find_uwb_used` and no `velocity_sample` — nothing to say
+which screen had been tested. The rules above are unchanged: `"v": 1`, existing keys keep their meaning, Gate 2
+ignores an `ev` it does not grade, and every key is optional for an analyzer.
+
+| Event | `detail` key | Type | Meaning |
+|---|---|---|---|
+| `prompt_state_changed` | `state` | string | The observed walk state changed: `walking`, `turning` or `settled`. Written on change only. |
+| `turn_accumulated_deg` | `deg` | int | Rotation observed from the own-heading stream so far, whole degrees, positive = clockwise (≤ 1/s). Answers "did the turn reach 60°?" without asking the tester. |
+| `arrow_obtained` | `bearing` | int | Compass bearing of the latched arrow, whole degrees. |
+| `arrow_obtained` | `sigma` | int | The solver's own 1-sigma for that bearing, whole degrees. |
+| `arrow_obtained` | `travel_cm` | int | The walker's PDR travel when the bearing was obtained, **centimetres** (same reason as `uwb_sample.distance_cm`: `LogDetailValue` has no double). |
+| `arrow_invalidated` | `reason` | string | The latch rule that dropped the arrow: `peer_changed`, `distance_jumped`, `ttl_expired` or `travelled`. |
+
+None of them carries a coordinate or a peer identifier: the record's `peer` key stays null, as on every other event
+in this file. `relay_stats` already carries `find_sessions` and `find_uwb_used`, so a run can be read for "was Find
+even open?" without these four; they answer "what did the guidance do once it was?".
+
 ## Mapping to simulator metrics
 
 | Simulator metric (`core/relay/sim.mjs`) | From the logs |

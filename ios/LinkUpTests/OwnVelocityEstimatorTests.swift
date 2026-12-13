@@ -160,6 +160,35 @@ final class OwnVelocityEstimatorTests: XCTestCase {
         XCTAssertEqual(a.estimate(nowMs: 5_000), b.estimate(nowMs: 5_000))
     }
 
+    // MARK: - UWB-GUIDED-TURN: PDR travel
+
+    /// The travel total is a STEP SUM, so it must track the same step length the PDR speed uses and grow with walking.
+    func testTravelAccumulatesOneStepLengthPerStep() throws {
+        var e = OwnVelocityEstimator()
+        XCTAssertEqual(e.travelM, 0, "a fresh estimator has walked nowhere")
+        walk(&e, fromMs: 0, toMs: 5_000, hz: 2, headingDeg: 0)
+        let v = try XCTUnwrap(e.estimate(nowMs: 5_000))
+        // 2 Hz × 0.65 m (cadence model) = 1.3 m/s of PDR walking for 5 s = 6.5 m, less the first step's shorter
+        // charge (no cadence yet at step one).
+        XCTAssertEqual(e.travelM, 6.5, accuracy: 0.8, "travel=\(e.travelM)")
+        XCTAssertEqual(e.travelM, v.speedMps * 5, accuracy: 0.9,
+                       "travel and the PDR speed are the same step length, so they cannot disagree")
+    }
+
+    func testTravelDoesNotMoveWithoutSteps() {
+        var e = OwnVelocityEstimator()
+        still(&e, fromMs: 0, toMs: 3_000)
+        XCTAssertEqual(e.travelM, 0, "motion samples without steps are not walking")
+    }
+
+    func testTravelIsMonotonicAndIsAStateVariableEquality() {
+        var a = OwnVelocityEstimator(), b = OwnVelocityEstimator()
+        walk(&a, fromMs: 0, toMs: 4_000, hz: 2, headingDeg: 0)
+        walk(&b, fromMs: 0, toMs: 4_000, hz: 2, headingDeg: 0)
+        XCTAssertEqual(a, b, "the travel total is part of the estimator's state and must replay identically")
+        XCTAssertGreaterThan(a.travelM, 0)
+    }
+
     func testLogBucketsHaveNoCoordinatesOrCourse() {
         let v = OwnVelocity(eastMps: 0.9, northMps: 0.9, sigmaMps: 0.3, source: .pdr, isStationary: false, tsMs: 1)
         let b = OwnVelocityEstimator.logBuckets(v, headingAccuracyDeg: 15)

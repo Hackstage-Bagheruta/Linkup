@@ -51,6 +51,8 @@ struct DeveloperView: View {
 
             CalibrationLogSection(logFile: appState.calibrationLog)
 
+            findPathSection
+
             Section {
                 NavigationLink {
                     UWBDebugSpikeView()
@@ -153,6 +155,44 @@ struct DeveloperView: View {
         .onAppear {
             appState.refreshLogStats()
         }
+    }
+
+    /// UWB-GUIDED-TURN: the live Find path, refreshed once a second.
+    ///
+    /// This section exists because a two-phone field test was run in the UWB SPIKE SHEET instead of Find: the log
+    /// showed `uwb_sample` 667/691 with distances 2–373 cm (the radio ranged fine) while `find_sessions`,
+    /// `find_uwb_used` and `velocity_sample` were 0 on both phones. A tester who sees `find_uwb_used 0` here, while
+    /// walking, knows instantly that the session is not in Find — no log pull needed.
+    ///
+    /// The `Section` stays a direct child of the `Form` and the timer lives inside it: a `Section` wrapped in a
+    /// `TimelineView` is not a form section any more.
+    private var findPathSection: some View {
+        Section {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let status = appState.debugFindPathStatus
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(FindPathStatus.headline(status))
+                        .font(.caption)
+                        .foregroundStyle(LUColor.textPrimary)
+                        .accessibilityIdentifier("developer.findPath.headline")
+                    Text(FindPathStatus.line(status))
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(LUColor.textSecondary)
+                        .accessibilityIdentifier("developer.findPath.line")
+                }
+            }
+        } header: {
+            Text("Find path (debug)")
+        } footer: {
+            Text(findPathFooter)
+        }
+    }
+
+    private var findPathFooter: String {
+        "Read this while walking in Find: find_sessions counts Find openings, find_uwb_used a UWB fix reaching the "
+            + "Find screen, velocity_sample the own-velocity estimator's output, motion whether startFind started the "
+            + "motion source, and exchange whether the UWB token exchange is wired. All zero here means the session "
+            + "you are testing is not the Find path."
     }
 
     private func applyObstacleFilter(blocked: Bool) {
