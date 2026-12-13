@@ -55,14 +55,13 @@ export function formatLink(poiId, lat, lon) {
 }
 
 /**
- * Full MSG text: the trimmed sentence, a newline, the link. The sentence (never the link) is cut on a
- * grapheme boundary, trailing whitespace removed and an ellipsis appended, so the whole text fits
- * maxMessageBytes. An empty sentence gives the link alone.
+ * Joins a sentence and a link line into one MSG text within maxMessageBytes (SPEC §5.3). The sentence (never
+ * the line) is trimmed, then cut on a grapheme boundary with trailing whitespace removed and an ellipsis
+ * appended. An empty sentence gives the line alone. Shared by MEET-1 and PIN-1 (core/meet/pin_link.mjs).
  */
-export function formatMessage(sentence, poiId, lat, lon) {
-  const link = formatLink(poiId, lat, lon);
+export function composeMessage(sentence, line, maxBytes = MEET_CONSTANTS.maxMessageBytes) {
   let text = sentence.trim();
-  const budget = MEET_CONSTANTS.maxMessageBytes - utf8Len(link) - 1; // 1 = "\n"
+  const budget = maxBytes - utf8Len(line) - 1; // 1 = "\n"
   let truncated = false;
   if (utf8Len(text) > budget) {
     truncated = true;
@@ -75,8 +74,17 @@ export function formatMessage(sentence, poiId, lat, lon) {
     }
     text = out.trimEnd() + MEET_CONSTANTS.ellipsis;
   }
-  const message = text.length === 0 ? link : `${text}\n${link}`;
+  const message = text.length === 0 ? line : `${text}\n${line}`;
   return { message, truncated, bytes: utf8Len(message) };
+}
+
+/**
+ * Full MSG text: the trimmed sentence, a newline, the link. The sentence (never the link) is cut on a
+ * grapheme boundary, trailing whitespace removed and an ellipsis appended, so the whole text fits
+ * maxMessageBytes. An empty sentence gives the link alone.
+ */
+export function formatMessage(sentence, poiId, lat, lon) {
+  return composeMessage(sentence, formatLink(poiId, lat, lon));
 }
 
 /**
