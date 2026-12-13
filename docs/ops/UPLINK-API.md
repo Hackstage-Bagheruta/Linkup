@@ -1,10 +1,16 @@
-# Hosted LinkUp uplink API — frozen contract (v1)
+# Hosted LinkUp uplink API — frozen contract (v1.1)
 
 Status: **FROZEN v1 — approved by the human lead.** Supersedes `v0-draft` (BLOCKED) for task `00b75ebd`.
 Owner of this document: `ania-opencode`. Task: `ac613561` (UPLINK-CONTRACT-v1).
 
+v1.1 is the **reconciliation** of the frozen v1 text with the reference server as hardened in `b523467`
+(413 body cap, `405` + `Allow`, `/health` `service` field, trusted-proxy client IP). It adds no path, no DTO
+field, no preimage change and no auth change, so the v1 approval in §0 stands; it corrects three measured
+statements that the hardening made stale and closes open item §13.5 in code. Every changed line is listed in the
+changelog.
+
 Canonical host: **`https://linkup.zuik.us.to`**
-Retired name: `uplink.zuik.us.to` (does not resolve; never use it again in code, docs, builds or tickets).
+Retired name: `uplink.zuik.us.to` (does not resolve to any address; never use it again in code, docs, builds or tickets).
 
 This document is the contract, not a proposal. It records **only** what `server/heatmap/server.mjs` actually
 serves, with every number cross-checked against `docs/spec/HEAT.md`, `docs/spec/RADAR-3.md` and the measured
@@ -43,11 +49,12 @@ What stays **open** (explicitly *not* approved by this decision — see §13):
    `deploy/uplink/RUNBOOK.md`).
 3. **Secret provisioning and rotation** — `HEAT_SIGNING_SEED_HEX`, `HEAT_SIGNING_KEY_ID`, `HEAT_ORGANIZER_TOKEN`
    from an external secret store, plus the public-key provisioning gap in §13.3.
-4. **Client enablement** — turning NET/HEAT sync on (base URL + flags) is a separate reviewed client change; the
-   shipped build stays OFF (§11).
+4. **Making the client's traffic succeed** — the build-config host and the two user opt-ins already ship (§11.1),
+   so this is no longer a "flip a flag" step: it is the three blockers in §13 (host install, server public key,
+   attestation). Until they land, an opted-in client sends requests that the host answers with `404` (§2).
 
-Approval of this document does **not** approve deployment, does not approve client enablement, and does not
-authorize publishing the host as production-ready.
+Approval of this document does **not** approve deployment, does not put any request on the wire by itself, and does
+not authorize publishing the host as production-ready.
 
 ---
 
@@ -74,7 +81,7 @@ Measured from the development workstation with `curl` + `dig` over the public in
 | Check | Result |
 |---|---|
 | `dig linkup.zuik.us.to A` | `NOERROR`, A `104.21.53.77`, `172.67.210.100`; AAAA `2606:4700:3031::ac43:d264`, `2606:4700:3035::6815:354d` (Cloudflare) |
-| `dig uplink.zuik.us.to A` | **`NXDOMAIN`**, `ANSWER: 0` — the old name is gone |
+| `dig uplink.zuik.us.to A` | **no address**: `NXDOMAIN` on the first lookup, `NOERROR`/`ANSWER: 0` (NODATA) on the next, `0` answers for A/AAAA/CNAME/TXT; `curl` → `Could not resolve host` |
 | `HEAD https://linkup.zuik.us.to/` | **`HTTP/2 200`**, `content-type: text/html`, `server: cloudflare`, `cf-cache-status: DYNAMIC`, `last-modified: Sat, 12 Dec 2026 20:17:38 GMT` |
 | `GET https://linkup.zuik.us.to/` body | 6389 B static HTML, title `LinkUp · Organizer desk`; markers: `LOCAL PROTOTYPE`, `LOCAL DEMO`, `MOCK GATEWAY`, footer `LINKUP ORGANIZER PROTOTYPE` / `state saved only in this browser` |
 | `GET https://linkup.zuik.us.to/styles.css` | `200`, `text/css`, 10246 B — confirms a plain static site (no JSON, no API) |
@@ -91,10 +98,13 @@ Consequences, stated plainly:
    prototype and returns Cloudflare/origin `404` for every API path. No endpoint in §4 can be exercised against
    `https://linkup.zuik.us.to` today.
 2. `linkup.zuik.us.to` is nonetheless the **frozen canonical host**: the contract binds to that name, and the
-   operator action in §13.2 makes the reference server answer there. Clients keep NET/HEAT **OFF** in the shipped
-   build until that install is verified and the client change is approved (§11).
-3. `uplink.zuik.us.to` is retired: `NXDOMAIN`, no A/AAAA, no CNAME fallback. Any string match for `uplink.zuik`
-   in a build config, fixture, test or document is a bug.
+   operator action in §13.2 makes the reference server answer there. Both apps already carry that host and gate every
+   request on a user opt-in that defaults OFF (§11.1), so until the install lands an opted-in client simply sees
+   `404`/transport errors and falls back to BLE-only behaviour.
+3. `uplink.zuik.us.to` is retired: **no A/AAAA/CNAME at any measurement** (Cloudflare answers the retired label
+   with `NXDOMAIN` on one lookup and `NOERROR`/`ANSWER: 0` on the next — both mean "no address"; `curl` reports
+   `Could not resolve host`). Any string match for `uplink.zuik` in a build config, fixture, test or document is a
+   bug.
 
 ---
 
@@ -107,23 +117,24 @@ Frozen for every endpoint in §4:
 | Scheme | HTTPS only. Cleartext `http://` MUST NOT be used; clients MUST NOT downgrade. |
 | Base URL | Supplied by **build config**, never hard-coded in app logic (§11.4). Paths are appended verbatim to the base URL. |
 | Request bodies | `application/json; charset=utf-8`, UTF-8, exactly the fields listed per endpoint (no extra keys on `/loc`). |
-| Response bodies | JSON with `content-type: application/json; charset=utf-8` for every non-empty response. |
+| Response bodies | JSON with `content-type: application/json; charset=utf-8` and `x-content-type-options: nosniff` for every non-empty response. |
 | Cache | Every JSON response carries `cache-control: no-store`. Clients MUST NOT cache API responses. |
 | CORS (reference server) | `access-control-allow-origin: *`; preflight `OPTIONS *` → `204` with `access-control-allow-methods: GET,POST,PUT,OPTIONS`, `access-control-allow-headers: content-type`, `access-control-max-age: 600`. |
-| Body cap, generic routes | **4096 bytes**. Measured boundary: a 4096 B body is read; a **4097 B** body closes the connection (`fetch` reports a connection error, **no** JSON error is returned). |
-| Body cap, `PUT /loc/{mailbox}` | **2048 bytes**. Measured boundary: 2048 B read; **2049 B** closes the connection. |
+| Body cap, generic routes | **4096 bytes**. Measured: 4096 B is read; **4097 B** → `413 { "error": "body_too_large" }` (also for a chunked body with no `content-length`). |
+| Body cap, `PUT /loc/{mailbox}` | **2048 bytes**. Measured: 2048 B is read; **2049 B** → `413 { "error": "body_too_large" }`. |
 | Empty body | `400 { "error": "empty_body" }` on endpoints that require a body. |
 | Malformed JSON | `400 { "error": "invalid_json" }`. |
 | Unknown path | `404 { "error": "not_found" }`. No HTML error pages from the API. |
-| Wrong method on `/loc/{mailbox}` | `405 { "error": "method_not_allowed" }`. |
-| Wrong method elsewhere | Falls through to `404 { "error": "not_found" }` (e.g. `GET /crowd`, `POST /heatmap`, `POST /health`). |
+| Wrong method on a **known** path | `405 { "error": "method_not_allowed" }` with an `Allow` header: `/health` and `/heatmap` → `GET, OPTIONS`; `/crowd` and `/organizer` → `POST, OPTIONS`; `/loc/{mailbox}` → `GET, PUT, OPTIONS`. |
+| Wrong method on an **unknown** path | `404 { "error": "not_found" }` (e.g. `POST /nope`, `DELETE /api/health`). |
 | Internal failure | `500 { "error": "internal" }` (no stack traces, no details). |
 | State | RAM only. No database, no disk, no analytics, no access log containing IP + mailbox. |
 | Error envelope | Always a flat object with a single lowercase snake_case string key `error`. Never HTML, never a nested error object. |
 
-Because the body caps are enforced by **closing the socket**, a client that sends an oversized body sees a
-transport failure rather than a `400`. Clients MUST stay well under the caps (the largest valid body, a
-`/loc` PUT with full-length base64url fields, is 121 B measured; see §6.5).
+An oversized body is a normal `413` JSON response (the earlier v1 text described a closed socket; the server now
+answers `413` before reading, and drains the rest of the request). Clients MUST stay well under the caps anyway
+(the largest valid body, a `/loc` PUT with full-length base64url fields, is 121 B measured; see §6.5) and MUST
+treat `413` as a client bug, not as a retryable condition.
 
 ---
 
@@ -139,6 +150,7 @@ transport failure rather than a `400`. Clients MUST stay well under the caps (th
 | 6 | `GET` | `/loc/{mailbox}` | NET-LOC blind mailbox read | none (opaque mailbox id) | `200` JSON / `404` | — |
 | 7 | `OPTIONS` | `*` | CORS preflight | none | `204` empty | — |
 
+Methods are strict: any other method on a path in this table is `405` + `Allow` (§3), never a silent `404`.
 There is no `/api/health`, no `/announcements`, no `DELETE`/`PATCH` anywhere, and no read model for `/crowd`.
 `POST /organizer` is an admin surface and MUST NOT be exposed publicly without the token being set from a secret
 store; when no token is configured it answers `403 { "error": "organizer_disabled" }` (measured).
@@ -148,14 +160,19 @@ store; when no token is configured it answers `403 { "error": "organizer_disable
 ## 5. `GET /health`
 
 ```
-GET /health → 200 {"ok":true,"zone_count":32,"key_id":1,"reemit_sec":90}
+GET /health → 200 {"ok":true,"service":"linkup-uplink","zone_count":32,"key_id":1,"reemit_sec":90}
 ```
 
-- Measured verbatim. Field meaning: `ok` always `true` (the process is answering); `zone_count` from
-  `fixtures/map/heat_zones.json` (**32** for Nibiru, allowed range `1..64`); `key_id` = the signing key id in use
-  (default **1**, allowed `1..8`); `reemit_sec` = snapshot cache/re-emit interval (**90**).
-- This is the only health path. It is unauthenticated and returns no build id, no version string, no host name.
-- `POST /health`, `GET /api/health` → `404 {"error":"not_found"}` (measured).
+- Measured verbatim. Field meaning: `ok` always `true` (the process is answering); `service` a fixed service tag
+  (**`linkup-uplink`**, added in `b523467` so a probe can tell this API from the static desk on the same host);
+  `zone_count` from `fixtures/map/heat_zones.json` (**32** for Nibiru, allowed range `1..64`); `key_id` = the
+  signing key id in use (default **1**, allowed `1..8`); `reemit_sec` = snapshot cache/re-emit interval (**90**).
+- This is the only health path. It is unauthenticated and returns no build id, no version string, no host name, no
+  uptime, no counters.
+- Clients MUST tolerate **additive** fields in this object (ignore what they do not know) and MUST NOT require an
+  exact key set.
+- `GET /api/health` → `404 {"error":"not_found"}`; `POST /health` → `405 {"error":"method_not_allowed"}` with
+  `Allow: GET, OPTIONS` (both measured).
 
 ---
 
@@ -225,6 +242,11 @@ signature and MUST NOT be canonicalised by any implementation.
   so offline phones receive it over BLE (1–2 hops).
 - The response is a **signed snapshot**, not a live count: it is cached for `reemit_sec` (90 s) and re-signed with
   a fresh `msg_id` when the cache expires (§9).
+- `reemit_sec` is **envelope metadata, not signed**: the Ed25519 preimage is the 38 B frame header + payload
+  (`ttl_sec` is header bytes 18–19; `reemit_sec` is not on the wire at all). It reports the interval the
+  answering server actually runs on, so it always equals `/health`'s `reemit_sec`; changing `HEAT_REEMIT_SEC`
+  therefore changes this field **without** changing `frame_hex`/`frame_b64`/`frame`, so a frame stays verifiable
+  byte-for-byte and phones need no change.
 
 ### 6.4 `POST /organizer` request
 
@@ -273,13 +295,14 @@ Every error is `{"error":"<reason>"}` with an HTTP status. Nothing else is retur
 
 | Status | Endpoint | `error` values | Cause |
 |---|---|---|---|
-| `400` | `POST /crowd`, `POST /organizer` | `empty_body`, `invalid_json` | body layer (an **oversized** body is not an error code: the server closes the connection, §3) |
+| `400` | `POST /crowd`, `POST /organizer`, `PUT /loc/{mailbox}` | `empty_body`, `invalid_json` | body layer |
+| `413` | same endpoints | `body_too_large` | body over the cap (**4096 B** generic, **2048 B** `/loc` PUT), including a chunked body with no `content-length` |
 | `400` | `POST /crowd` | `invalid_zone`, `invalid_level`, `invalid_bucket`, `invalid_window_end`, `window_out_of_range`, `invalid_pubkey`, `invalid_signature`, `src_id_reserved`, `bad_signature` | uplink verification (`core/heatmap/heatmap.mjs`) |
 | `400` | `POST /organizer` | `invalid_zone`, `invalid_level` | override validation |
 | `400` | `PUT /loc/{mailbox}` | `body_type`, `body_keys`, `version`, `mid`, `ts`, `nonce`, `ciphertext`, `ts_out_of_range` | mailbox body validation |
 | `403` | `POST /organizer` | `organizer_disabled` (`HEAT_ORGANIZER_TOKEN` unset) · `forbidden` (missing/wrong bearer) | auth |
-| `404` | any | `not_found` | unknown path, unknown/expired mailbox, non-mailbox `/loc` path, wrong method on a non-`/loc` route |
-| `405` | `/loc/{mailbox}` | `method_not_allowed` | method other than `GET`/`PUT` |
+| `404` | any | `not_found` | unknown path, unknown/expired mailbox, non-mailbox `/loc` path, unsupported method on an **unknown** path |
+| `405` | any path in §4 | `method_not_allowed` (with `Allow`) | method not in that path's `Allow` list (§3): `/health`, `/heatmap` → `GET, OPTIONS`; `/crowd`, `/organizer` → `POST, OPTIONS`; `/loc/{mailbox}` → `GET, PUT, OPTIONS` |
 | `429` | `POST /crowd` | `rate_limited` | > 1 accepted report per install per 60 s |
 | `429` | `/loc/{mailbox}` | `rate_limited` | > 120 `/loc` requests per minute per client IP |
 | `500` | any | `internal` | unexpected server failure |
@@ -318,7 +341,7 @@ and re-measured on a locally started reference server (§12.2).
 | # | Quantity | Frozen value | Where |
 |---:|---|---|---|
 | 1 | Heatmap frame TTL (`ttl_sec`) | **300 s** | `HEAT_CONSTANTS.ttlSec` |
-| 2 | Snapshot re-emit / cache interval (`reemit_sec`) | **90 s** | `HEAT_CONSTANTS.reemitSec` |
+| 2 | Snapshot re-emit / cache interval (`reemit_sec`) | **90 s** default (`HEAT_REEMIT_SEC` overrides; `/health` and §6.3 report the effective value) | `HEAT_CONSTANTS.reemitSec` |
 | 3 | Crowdsourced aggregation window | **180 s** (3 min) | `HEAT_CONSTANTS.windowSec` |
 | 4 | Uplink `window_end` acceptance | `[now-180, now+60]` | HEAT §3.1 |
 | 5 | Clock-skew tolerance (forward) | **+60 s** | `HEAT_CONSTANTS.maxClockSkewSec` |
@@ -341,10 +364,26 @@ and re-measured on a locally started reference server (§12.2).
 | 22 | Retention model | **RAM only**, no disk, no DB, no analytics; restart loses every mailbox, aggregate and override | `server.mjs` |
 | 23 | Zones | **32** (`zone_count`), allowed `1..64` | `fixtures/map/heat_zones.json` |
 | 24 | Hop limit for relayed frames | `max_hops = 2` | HEAT §5 |
+| 25 | `/loc` mailbox map cap (RAM safety valve) | **50 000** mailboxes; on overflow the entry expiring soonest is evicted and the new `PUT` wins (a flood cannot grow the process, it can only rotate mailboxes) | `MAX_LOC_MAILBOXES` |
+| 26 | `/loc` rate-limit table pruning | counters older than the 60 s window are dropped on each `/loc` request, so a rotating-IP flood cannot grow the table | `pruneLoc()` |
 
 Restart semantics are part of the contract: after a restart, `/loc` mailboxes are gone (≤ 120 s of data, by
 design), crowd aggregates restart empty (levels revert to `unknown` until 3 distinct reporters re-appear), and
 organizer overrides are lost. Clients MUST tolerate `404` on `/loc` and `0x0F` on `/heatmap` without error UI.
+
+### 9.1 Server configuration (frozen meaning; values live in the env file, never in the repo)
+
+| Variable | Default | Meaning / constraint |
+|---|---|---|
+| `HEAT_HOST` | `127.0.0.1` | bind address. Keep loopback: nginx terminates TLS and proxies to it. |
+| `HEAT_PORT` / `PORT` | `8787` | listen port. |
+| `HEAT_SIGNING_KEY_ID` | `1` | key id from the org-key table (`1..8`) used to sign `/heatmap` frames. |
+| `HEAT_SIGNING_SEED_HEX` | public RFC 8032 demo seed | Ed25519 seed; **must** be replaced from a secret store. Using the demo seed logs a warning and is never valid for production data. |
+| `HEAT_ORGANIZER_TOKEN` | unset → `/organizer` disabled (`403 organizer_disabled`) | bearer token for `/organizer`; a token shorter than 16 characters logs a warning. Not exposed through the vhost. |
+| `HEAT_TRUSTED_PROXIES` | `127.0.0.1,::1` | comma-separated hops allowed to speak for the client via `CF-Connecting-IP`. Empty value = trust nobody (every request looks like the proxy). `*` logs a spoofing warning and MUST NOT be used. |
+| `HEAT_REEMIT_SEC` | `90` | snapshot cache/re-emit interval; changing it changes `reemit_sec` in §5 **and §6.3** plus the frame cadence (the signed frame itself is unaffected). |
+| `HEAT_ZONES_PATH` | `fixtures/map/heat_zones.json` | zone fixture path (the installer keeps a copy outside the repo). |
+| `HEAT_ORG_KEYS_PATH` | `ios/LinkUp/Resources/org_keys.json` | public-key table path; the server refuses to start when the configured `key_id` is absent, and `install.sh` rewrites it with the derived public key. |
 
 ---
 
@@ -353,11 +392,17 @@ organizer overrides are lost. Clients MUST tolerate `404` on `/loc` and `0x0F` o
 1. **Zero PII on `/crowd`.** No username, `user_id`, identity key, coordinates, device model or BLE address.
    Only the §6.1 fields. `install_pubkey` is an anonymous per-install key that cannot be linked to a paired chat
    identity by the server.
-2. **No IP + mailbox logging.** The server keeps no access log, and specifically never a log entry pairing a client
-   IP with a mailbox id. `/loc` state is an in-RAM map keyed by mailbox only.
-3. **Raw IPs are never stored.** For Sybil accounting the server uses an **ephemeral, per-process salted HMAC**
-   (`HMAC-SHA256(ephemeral_salt, ipv4/24 | ipv6/48)` truncated to 8 bytes); the raw address is not persisted,
-   logged, or returned. The salt is regenerated on start.
+2. **No IP + mailbox logging.** The server keeps no access log: its only log line is the message of an unexpected
+   request error, which never contains a URL, a client IP, a mailbox id or a body. The vhost sets `access_log off`
+   on `/loc/` for the same reason (the mailbox id is in the path). `/loc` state is an in-RAM map keyed by mailbox
+   only.
+3. **Raw IPs are never stored.** For Sybil accounting and the `/loc` rate limit the server uses the **client IP**
+   and keeps only an **ephemeral, per-process salted HMAC** of its prefix (`HMAC-SHA256(ephemeral_salt, ipv4/24 |
+   ipv6/48)` truncated to 8 bytes); the raw address is never persisted, logged or returned, and the salt is
+   regenerated on start. The client IP is the TCP peer, **except** through a trusted proxy hop: when the peer is in
+   `HEAT_TRUSTED_PROXIES` (default loopback, i.e. the local nginx) the `CF-Connecting-IP` header is honoured, and
+   only if it is a real IP literal. A header from any other peer is ignored, so it cannot spoof the per-IP limit or
+   the prefix cap. The rate-limit counters live in RAM per client IP for at most 60 s (item 26 in §9).
 4. **Blind mailbox.** `/loc` bodies are opaque `nonce‖ciphertext‖tag`; the server cannot derive a user, a friend
    pair, coordinates, or a key. Mailbox ids rotate every 900 s, so the server cannot link epochs together.
 5. **Documented residual linkage.** Within one epoch, a client's own requests share a source IP; that correlation is
@@ -371,20 +416,40 @@ organizer overrides are lost. Clients MUST tolerate `404` on `/loc` and `0x0F` o
 
 ---
 
-## 11. Client policy (unchanged and frozen)
+## 11. Client policy (frozen; §11.1 and §11.4 reconciled with the shipped client as of `main @ cd06f57`)
 
-1. **NET and HEAT sync are OFF in the shipped build.** iOS: `NetLoc.netLocEnabled = false` and
-   `LinkUpNetLocBaseURL = ""` (`ios/project.yml`). Android: `NetLocClient.Config(enabled = false, baseUrl = "")`
-   (`LinkUpBleService.kt`). Enabling either is a separate reviewed client change gated on §13.
+1. **The frozen host is compiled into both builds; the traffic is not.** Debug and Release carry
+   `https://linkup.zuik.us.to` as of `main @ cd06f57`: iOS from `LINKUP_CLOUD_BASE_URL` in `ios/project.yml`
+   (`settings.base`, so both configurations get the same host), expanded into the generated Info.plist key
+   `LinkUpNetLocBaseURL` (`ios/project.yml` → `info.properties`); Android from `BuildConfig.UPLINK_BASE_URL`
+   (`android/app/build.gradle.kts`, `defaultConfig.buildConfigField`), read only through `UplinkConfig.baseUrl`
+   (`android/app/src/main/java/org/linkup/app/uplink/UplinkConfig.kt`). What is OFF by default is **consent**, and
+   the gates are explicit: NET-LOC needs both RADAR-3 "share my position with friends nearby" **and** "Friend
+   location over internet" (`CloudBackend.netLocEnabled(shareLocationNearby:netLocationOptIn:baseURL:)`,
+   `ios/LinkUp/Services/CloudBackend.swift`; Android `UplinkOptIn.isNetLocationEnabled`, key `net_location_enabled`,
+   stored `false`); crowd sync needs "Share crowd data" (`CloudBackend.crowdSyncEnabled(shareCrowdData:isConfigured:)`;
+   Android `UplinkOptIn.isCrowdSharingEnabled`, key `share_crowd`, stored `false`), and that switch is user-visible in
+   Settings (`ios/LinkUp/Views/SettingsView.swift`, "Crowd heatmap" section).
+   **Privacy consequence:** a fresh install knows the host but sends nothing — no `POST /crowd`, no `GET /heatmap`,
+   no `PUT`/`GET /loc` — until the user turns on the matching privacy switch; with every cloud switch OFF (the
+   default) the app issues no NET or HEAT request at all. The client-enablement change anticipated by v1 has landed;
+   what stays gated on §13 is *serving* that traffic (host install, server key, attestation).
 2. **Offline-first is inviolable.** BLE discovery, pairing, radar, relay, chat and the map MUST work fully with no
    network, no NET traffic, no DNS and no retries that can block the BLE path. NET/HEAT only add.
 3. **No background network.** No NET or HEAT request while the app is in the background
    (`appForeground = false` → `reason: background`). No wake-ups, no background fetch, no push.
 4. **Base URL comes from build config**, never from a hard-coded literal in logic and never from user input:
-   - iOS: Info.plist key `LinkUpNetLocBaseURL` (generated from `ios/project.yml`), default empty.
-   - Android: `NetLocClient.Config.baseUrl`, default empty. A `BuildConfig` field does not exist yet; adding one
-     is part of the client-enablement change (§13.4), not of this document.
-   The frozen value once enabled is `https://linkup.zuik.us.to` — with no trailing path, no `/api`, no port.
+   - iOS: `LINKUP_CLOUD_BASE_URL` (`ios/project.yml`) → Info.plist key `LinkUpNetLocBaseURL` → resolved once by
+     `CloudBackend.baseURL(bundle:)` (`ios/LinkUp/Services/CloudBackend.swift`), which requires an absolute `https`
+     URL with a host and normalises it to a directory URL. Plain `http` is accepted only for loopback in DEBUG
+     builds, for the local reference server.
+   - Android: `BuildConfig.UPLINK_BASE_URL` → `UplinkConfig.baseUrl`
+     (`android/app/src/main/java/org/linkup/app/uplink/UplinkConfig.kt`), the single validator: it accepts only a
+     bare `https://host[:port]` origin and yields `""` otherwise. `defaultConfig` gives Debug and Release the same
+     value; it is overridable per machine/CI with `UPLINK_BASE_URL` in `android/gradle.properties` or
+     `-PUPLINK_BASE_URL`.
+   The value shipped in both builds is `https://linkup.zuik.us.to` — no trailing path, no `/api`, no port. A build
+   that overrides it with anything but an HTTPS origin ends up with a disabled transport rather than plaintext.
 5. **Cadence** (no faster): `/loc` PUT ≤ 1 per **15 s** per mailbox; GET ≤ 1 per **15 s** (radar open) or **60 s**
    (radar closed, sharing ON); `POST /crowd` ≥ 60 s apart; `GET /heatmap` no faster than ~90 s (the server cache
    interval) and never in a tight loop.
@@ -394,8 +459,8 @@ organizer overrides are lost. Clients MUST tolerate `404` on `/loc` and `0x0F` o
 8. **NET only when BLE is not in range** for that friend (seen ≤ 60 s ago ⇒ BLE only, no NET), which keeps server
    exposure minimal.
 9. **Tolerate the contract's failure modes**: `404` on `/loc` = empty mailbox (normal), `0x0F` on `/heatmap` =
-   not enough reporters (normal), `429` = back off (never retry immediately), transport error on an oversized body =
-   client bug.
+   not enough reporters (normal), `429` = back off (never retry immediately), `413` = the client sent an oversized
+   body (a bug, not a retryable condition), `405` = the client called a real path with the wrong method (a bug).
 10. **No new endpoints.** Clients MUST NOT call anything outside §4, including `/api/health` and `/announcements`.
 
 ---
@@ -419,11 +484,13 @@ $ curl https://linkup.zuik.us.to/announcements → 404 · text/html;charset=utf-
 
 ### 12.2 Reference server, started locally on the revision of this document
 
-`server/heatmap/server.test.mjs` **cannot start on `origin/main`**: `ios/LinkUp/Resources/org_keys.json` is `[]`
-since AUDIT-1 (`12c9070`), so `createHeatServer` throws
-`signing key does not match org_keys.json key_id=1` and the suite fails `0 pass / 1 fail` (reproduced). The
-contract numbers were therefore measured with a scratch harness (outside this repo) that passes a temporary
-`orgKeysPath` holding the demo public key for `key_id 1`, and drives the **real** `createHeatServer`:
+The v1 numbers below were measured on the pre-hardening revision: at that time `server/heatmap/server.test.mjs`
+could not start because `ios/LinkUp/Resources/org_keys.json` is `[]` since AUDIT-1 (`12c9070`), so `createHeatServer`
+threw `signing key does not match org_keys.json key_id=1`. **That is fixed on main**: `b523467` added
+`server/heatmap/fixtures/org_keys.test.json`, and `node --test server/heatmap/server.test.mjs` now reports
+`# tests 20 / # pass 20 / # fail 0`. The status codes in the block below that changed in the hardening (`413`,
+`405`) are corrected in §12.3. The block was produced with a scratch harness (outside this repo) that passes the
+test fixture as `orgKeysPath` and drives the **real** `createHeatServer`:
 
 ```
 GET /health                                  → 200 {"ok":true,"zone_count":32,"key_id":1,"reemit_sec":90}
@@ -459,12 +526,47 @@ PUT  /loc body 2048 B / 2049 B               → read (400 ciphertext)  / connec
 cf-connecting-ip header sent                 → ignored (rate/prefix key = socket peer address)
 ```
 
-### 12.3 Files cross-checked (no wire change made)
+### 12.3 Reconciliation against the hardened server (`b523467`), 2026-12-13 01:30 EET
 
-`server/heatmap/server.mjs` · `server/heatmap/README.md` · `core/heatmap/heatmap.mjs` (constants + `verifyUplink` +
-frame codec) · `core/netloc/netloc.mjs` (NETLOC constants) · `fixtures/map/heat_zones.json` (32 zones) ·
-`docs/spec/HEAT.md` §3/§4/§5/§6/§7 · `docs/spec/RADAR-3.md` §NET.1–§NET.5 · `ios/project.yml`,
-`ios/LinkUp/Signal/NetLoc.swift`, `android/.../NetLocClient.kt` (base-URL build config).
+Re-run on the exact revision that carries this document (worktree at `1b5ad73`, server code from `b523467`),
+driving the real `createHeatServer` through `server/heatmap/fixtures/org_keys.test.json`:
+
+```
+$ node --test server/heatmap/server.test.mjs
+# tests 20 · # pass 20 · # fail 0          (includes "the trusted proxy IP feeds the Sybil IP-prefix rules")
+
+GET /health                → 200 {"ok":true,"service":"linkup-uplink","zone_count":32,"key_id":1,"reemit_sec":90}
+                             headers: x-content-type-options=nosniff, cache-control=no-store, acao=*
+POST /health               → 405 allow=GET, OPTIONS      {"error":"method_not_allowed"}
+POST /heatmap              → 405 allow=GET, OPTIONS      {"error":"method_not_allowed"}
+GET  /crowd                → 405 allow=POST, OPTIONS     {"error":"method_not_allowed"}
+GET  /organizer            → 405 allow=POST, OPTIONS     {"error":"method_not_allowed"}
+DELETE|PATCH /loc/{mailbox}→ 405 allow=GET, PUT, OPTIONS {"error":"method_not_allowed"}
+POST /crowd 4096 B         → 400 {"error":"invalid_zone"}      (body read, then validated)
+POST /crowd 4097 B         → 413 {"error":"body_too_large"}    (declared content-length)
+POST /crowd 4097 B chunked → 413 {"error":"body_too_large"}    (no content-length)
+PUT  /loc 2048 B           → 400 {"error":"ciphertext"}        (body read, then validated)
+PUT  /loc 2049 B           → 413 {"error":"body_too_large"}
+3 installs, zone 7, cf-connecting-ip 198.51.100.7 / 203.0.113.9 / 192.0.2.44 (peer = loopback = trusted)
+                           → 204, 204, 204; decoded frame zone 7 = 3   (distinct prefixes accepted)
+same 3 installs, zone 8, trustedProxies=[] (header ignored → one prefix)
+                           → decoded frame zone 8 = unknown (null)      (Sybil rule still applies)
+GET /heatmap envelope      → version,snapshot_at,ttl_sec,reemit_sec,zone_count,frame_hex,frame_b64;
+                             ttl=300 reemit=90 zones=32 frame=126 B     (unchanged by the hardening)
+```
+
+Unchanged by the hardening (re-verified): endpoint set, paths, mailbox DTO and its 5-key rule, `ts` ±300 s,
+`/loc` TTL 120 s, `/loc` 120 req/min → `429` from request #121, `/crowd` 60 s per install → `429`, signed
+`/heatmap` frame bytes, `organizer_disabled`/`forbidden`, `404` on unknown paths.
+
+### 12.4 Files cross-checked (no wire change made)
+
+`server/heatmap/server.mjs` (+ `README.md`, `server.test.mjs`, `fixtures/org_keys.test.json`) ·
+`core/heatmap/heatmap.mjs` (constants + `verifyUplink` + frame codec) · `core/netloc/netloc.mjs` (NETLOC constants) ·
+`fixtures/map/heat_zones.json` (32 zones) · `docs/spec/HEAT.md` §3/§4/§5/§6/§7 · `docs/spec/RADAR-3.md` §NET.1–§NET.5 ·
+`ios/project.yml`, `ios/LinkUp/Signal/NetLoc.swift`, `android/.../NetLocClient.kt` (base-URL build config) ·
+`deploy/uplink/linkup-uplink.conf`, `cloudflare-ips.conf`, `linkup-uplink.env.example`, `install.sh`, `RUNBOOK.md`
+(vhost real-IP handling, edge pacing, env names).
 
 ---
 
@@ -478,21 +580,37 @@ frame codec) · `core/netloc/netloc.mjs` (NETLOC constants) · `fixtures/map/hea
    route to the Node process, then verified with `GET /health` → `200` through Cloudflare. Procedure:
    `deploy/uplink/RUNBOOK.md`, summarised in `docs/ops/DEPLOY.md`. This workstation has **no LAN route** to the
    Proxmox host, so the install is performed by the operator, not from here.
-3. **Server-key provisioning gap (blocking for `/heatmap`).** `ios/LinkUp/Resources/org_keys.json` and
-   `android/app/src/main/assets/org_keys.json` are `[]`, and the reference server refuses to start unless the
-   deployed `key_id` public key is present, so `GET /heatmap` frames cannot be verified by a shipped client today.
-   The deployment MUST provision the server key pair from secrets and publish **only** the public key in both
-   `org_keys.json` files through a reviewed change. Until then the hosted `/heatmap` is unusable even when served.
-4. **Client enablement change (separate review).** Set `NetLoc.netLocEnabled`/`LinkUpNetLocBaseURL` (iOS) and a
-   `BuildConfig`-backed `NetLocClient.Config` (Android, field does not exist yet) to the frozen host, plus
-   HEAT-sync flags. Gated on items 1–3 and on a passing reference-server run.
-5. **Client-IP visibility behind the proxy (must be decided at install).** The reference server derives both the
-   `/loc` rate-limit key and the Sybil IP-prefix key from the **socket peer address** and ignores
-   `CF-Connecting-IP`/`X-Forwarded-For` (measured). Behind a local reverse proxy every client collapses to
-   `127.0.0.1`: the two limits then behave as one global bucket and every zone publishes `unknown` (measured with
-   3 reporters from one prefix). The install MUST therefore preserve the real source address (e.g. transparent
-   proxying / source-NAT preservation at the vhost) **or** land a reviewed server change that consumes a trusted
-   forwarded-IP header. This is not a wire change: paths, bodies and status codes stay exactly as frozen here.
+3. **Server-key provisioning gap (still blocking for `/heatmap`, now scoped to Release).** Both shipped files,
+   `ios/LinkUp/Resources/org_keys.json` and `android/app/src/main/assets/org_keys.json`, are `[]` as of
+   `main @ cd06f57`. Debug builds do not depend on them: `OrganizerKeyStore.loadBundled()` adds the demo
+   `key_id = 1` public key under `#if DEBUG` (`ios/LinkUp/Protocol/OrganizerKeyStore.swift`), and
+   `android/app/src/debug/assets/org_keys.json` ships the same `key_id = 1` key (`server/heatmap/fixtures/
+   org_keys.test.json` carries the identical `pk`). Re-derived for a client that now actually calls the endpoint:
+   a **Debug** build can verify a `HEATMAP` frame signed by the demo key; a **Release** build has no key at all, so
+   `GET /heatmap` succeeds at the HTTP level but every frame is dropped as an unknown `key_id` and the heatmap stays
+   BLE/organizer-only. The reference server is affected the same way — its default `HEAT_ORG_KEYS_PATH` points at
+   the empty iOS file, so it refuses to start until a key is provisioned, which is why §12.2/§12.3 drive it through
+   `fixtures/org_keys.test.json`. The deployment MUST provision the server key pair from secrets and publish **only**
+   the public key in both `org_keys.json` files through a reviewed change; until then `POST /crowd` works but the
+   hosted `/heatmap` is unusable for Release users.
+4. **Client enablement — LANDED; this item now tracks only what is still open.** The build-config host and the two
+   user opt-ins described in §11.1/§11.4 exist on `main`: iOS `LINKUP_CLOUD_BASE_URL` → `LinkUpNetLocBaseURL` with
+   `CloudBackend` and the visible "Crowd heatmap" switch; Android `BuildConfig.UPLINK_BASE_URL`, `UplinkConfig` and
+   `UplinkOptIn`. Two names in the v1.1 text are therefore wrong now and must not be copied into new work:
+   `NetLoc.netLocEnabled` is a function (`ios/LinkUp/Signal/NetLoc.swift`), not a constant, and the Android config
+   type is `NetLocConfig` (constructed in `android/app/src/main/java/org/linkup/app/ble/NetLocClient.kt`), not
+   `NetLocClient.Config`. Opted-in users still get nothing useful until items 1–3 land: no served host, no
+   verifiable `/heatmap` key, no attestation decision.
+5. **Client-IP visibility behind the proxy — RESOLVED in code (`b523467`), still an install requirement.** v1
+   recorded that the server used only the socket peer address, so behind a local proxy every client collapsed to
+   `127.0.0.1` and every zone published `unknown`. The server now resolves the client IP as: the TCP peer, unless
+   the peer is in `HEAT_TRUSTED_PROXIES` (default `127.0.0.1,::1`, i.e. the local nginx), in which case the literal
+   `CF-Connecting-IP` is used. Measured both ways (§12.3): three installs with three distinct forwarded addresses
+   publish a level; the same three with the header ignored stay `unknown`. The install MUST therefore (a) keep
+   `HEAT_TRUSTED_PROXIES` at the proxy hop list — never `*` — and (b) have the vhost set
+   `CF-Connecting-IP: $remote_addr` from a real-IP module restricted to Cloudflare ranges
+   (`deploy/uplink/cloudflare-ips.conf`). Without (b) the limits collapse again. No wire change: paths, bodies and
+   status codes are exactly as frozen here.
 6. **Rate limiting at the edge.** Decide whether Cloudflare also enforces limits (in front of the origin) for
    `/crowd` and `/loc`; the origin limits in §9 stay authoritative either way.
 7. **CORS decision.** The reference server emits `access-control-allow-origin: *`. Allowing any web origin is
@@ -514,12 +632,36 @@ frame codec) · `core/netloc/netloc.mjs` (NETLOC constants) · `fixtures/map/hea
   §NET.4 (client policy), §NET.5 (limits).
 - `server/heatmap/server.mjs`, `server/heatmap/README.md`, `server/heatmap/server.test.mjs`,
   `core/heatmap/heatmap.mjs`, `core/netloc/netloc.mjs`, `fixtures/map/heat_zones.json`.
-- `docs/ops/DEPLOY.md` (operator summary) and `deploy/uplink/RUNBOOK.md` (deployment procedure).
+- `docs/ops/DEPLOY.md` (operator summary) and `deploy/uplink/RUNBOOK.md` (deployment procedure: preflight,
+  secrets, TLS, nginx, verification, day-2, rollback), with the kit `deploy/uplink/install.sh`,
+  `linkup-uplink.conf`, `cloudflare-ips.conf`, `linkup-uplink.service`, `linkup-uplink.env.example`.
 - Tasks: `ac613561` (this freeze), `00b75ebd` (superseded BLOCKED draft), `6ba15da4` (HEAT-1 server),
   `7bab3c55` (NET-LOC client), `19ef0112`/`#4891` (deployment inspection).
 
 ## Changelog
 
+- **2026-12-13 — truth-sync with the shipped client (`main @ cd06f57`), no wire change.** A docs-drift audit found
+  that three passages described a build that no longer exists: §0 item 4, §2 consequence 2, §11.1, §11.4, §13.3 and
+  §13.4 all said NET/HEAT sync was compiled off with an empty base URL. Both apps now ship
+  `https://linkup.zuik.us.to` (`ios/project.yml` → `LinkUpNetLocBaseURL`; `android/app/build.gradle.kts`
+  `UPLINK_BASE_URL`) and gate every request on a user opt-in that defaults OFF, so those passages now describe the
+  host as baked in and consent as the gate, and state the privacy consequence explicitly. Two names were also
+  corrected: `NetLoc.netLocEnabled` is a function (`ios/LinkUp/Signal/NetLoc.swift`), and the Android config type is
+  `NetLocConfig`, constructed in `android/app/src/main/java/org/linkup/app/ble/NetLocClient.kt` — not
+  `NetLocClient.Config` built in `LinkUpBleService.kt`, which only receives the client instance. §13.3 was re-derived for a client that actually calls `/heatmap`: Debug builds verify frames
+  through the `#if DEBUG` demo `key_id = 1`, Release builds (both `org_keys.json` are still `[]`) cannot. Endpoint
+  set, DTOs, preimage, error codes, auth model and every TTL/rate/retention number are untouched; the v1 approval in
+  §0 stands.
+- **2026-12-13 — v1.1 (reconciled, no wire change).** Read the hardened reference server (`b523467`) back into the
+  frozen text and re-measured it (§12.3): oversized bodies now answer `413 { "error": "body_too_large" }` instead
+  of closing the socket (§3, §7); unsupported methods on real paths answer `405` + `Allow` instead of `404` (§3,
+  §4, §7); `/health` gained the fixed `service: "linkup-uplink"` field and clients must tolerate additive fields
+  (§5); the `/loc` mailbox map is capped at 50 000 entries with soonest-expiry eviction and the rate-limit table is
+  pruned (§9 items 25–26); server configuration is frozen in the new §9.1 (`HEAT_TRUSTED_PROXIES`,
+  `HEAT_ZONES_PATH`, `HEAT_ORG_KEYS_PATH`, …); §10.2/§10.3 now state the log policy and the trusted-proxy IP rule
+  precisely; open item §13.5 (client IP behind the proxy) is resolved in code; §12.2 notes that
+  `node --test server/heatmap/server.test.mjs` now passes 20/20 on main. Still no new endpoint, no DTO field, no
+  preimage, no auth change: the v1 approval in §0 stands.
 - **2026-12-13 — v1 (frozen).** Recovered the v0-draft (`origin/docs/uplink-api-contract`, 196 lines, `BLOCKED`)
   and upgraded it: canonical host fixed to `https://linkup.zuik.us.to` after human-lead approval (`teodor`,
   directive `ac613561`); host state re-measured (`/` = 200 static prototype, all API paths 404, `uplink.zuik.us.to`

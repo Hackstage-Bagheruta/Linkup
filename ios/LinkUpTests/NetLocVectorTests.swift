@@ -271,10 +271,13 @@ final class NetLocVectorTests: XCTestCase {
         XCTAssertFalse(NetLocClient(baseURLString: "").isEnabled)
         XCTAssertFalse(NetLocClient(baseURLString: host).isEnabled, "the privacy switch is off by default")
         XCTAssertFalse(NetLocClient(baseURLString: host, optedIn: false).isEnabled)
-        XCTAssertFalse(NetLocClient(baseURLString: nil, optedIn: true).isEnabled, "no host = inert")
-        XCTAssertTrue(NetLocClient(baseURLString: host, optedIn: true).isEnabled)
+        XCTAssertFalse(NetLocClient(baseURLString: nil, optedIn: true, netLocationOptIn: true).isEnabled, "no host = inert")
+        XCTAssertFalse(NetLocClient(baseURLString: host, optedIn: true).isEnabled,
+                       "Friend location over internet is a separate switch, off by default")
+        XCTAssertFalse(NetLocClient(baseURLString: host, optedIn: false, netLocationOptIn: true).isEnabled)
+        XCTAssertTrue(NetLocClient(baseURLString: host, optedIn: true, netLocationOptIn: true).isEnabled)
         // Debug-only loopback over http, for the local reference server in `server/`.
-        XCTAssertTrue(NetLocClient(baseURLString: "http://127.0.0.1:8787", optedIn: true).isEnabled)
+        XCTAssertTrue(NetLocClient(baseURLString: "http://127.0.0.1:8787", optedIn: true, netLocationOptIn: true).isEnabled)
         XCTAssertEqual(NetLocClient.baseURLInfoKey, "LinkUpNetLocBaseURL")
         // The host lives in ios/project.yml (LINKUP_CLOUD_BASE_URL → this key), never in Swift; here we only
         // prove that the app bundle carries a usable value (see CloudBackendTests for the full resolution).

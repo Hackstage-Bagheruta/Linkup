@@ -33,6 +33,10 @@ import {
   smoothFixes,
   pickRangeM,
   plotR6,
+  RADAR_PLOT_LOG,
+  meterBucket,
+  rssiBucket,
+  radarPlotLogDetail,
 } from './radar.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -201,8 +205,9 @@ const find_cadence = [
   { id: 'find_req_age_2_radar_closed_rate_1s', reqAge: 2, radarOpen: false, lastTxAt: 999 }, // rate under 2 s floor
   { id: 'find_req_age_2_radar_closed_send_2s', reqAge: 2, radarOpen: false, lastTxAt: 998 }, // sends at exactly 2 s
 ].map((o) => {
-  const input = { ...S, radarOpen: o.radarOpen, lastReqAt: 1000 - o.reqAge };
-  if ('lastTxAt' in o) input.lastTxAt = o.lastTxAt;
+  const raw = { ...S, radarOpen: o.radarOpen, lastReqAt: 1000 - o.reqAge };
+  if ('lastTxAt' in o) raw.lastTxAt = o.lastTxAt;
+  const input = roundInputs(raw);
   return { id: o.id, input, expected: senderDecision(input) };
 });
 
@@ -320,8 +325,20 @@ function dest(lat, lon, meters, bearingDeg) {
 }
 
 const ownR6 = (o = {}) => ({ lat: STAGE.lat, lon: STAGE.lon, accuracyM: 5, age: 1, ...o });
+/** Halo for own accuracy 10 + peer accuracy 10: u = sqrt(10^2 + 10^2). */
+const U = Math.sqrt(200);
 const peerR6 = (meters, bearingDeg, accuracyM, o = {}) => ({
   ...dest(STAGE.lat, STAGE.lon, meters, bearingDeg),
+  accuracyM,
+  rxAt: 104,
+  ...o,
+});
+
+// LOC-FAR: Sala Halo (fixtures/map/venues.json `halo` centre), a venue outside the Nibiru bbox.
+const HALO = { lat: 44.4752, lon: 26.069 };
+const haloOwn = (o = {}) => ({ lat: HALO.lat, lon: HALO.lon, accuracyM: 5, age: 1, ...o });
+const haloPeer = (meters, bearingDeg, accuracyM, o = {}) => ({
+  ...dest(HALO.lat, HALO.lon, meters, bearingDeg),
   accuracyM,
   rxAt: 104,
   ...o,
@@ -342,7 +359,25 @@ const smooth = [
     now: 105,
     fixes: [100, 101, 102, 103, 104].map((at) => ({ ...dest(STAGE.lat, STAGE.lon, 10, 0), accuracyM: 10, at })),
   }],
-].map(([id, input]) => ({ id, input, expected: smoothFixes(input.fixes, input.now) }));
+  // Steady motion 0 -> 25 -> 50 m, each step < 3 * acc: the reset compares against the PREVIOUS
+  // ACCEPTED fix, so a moving friend is not reset by the lagging weighted mean.
+  ['steady_motion_no_reset', {
+    now: 104,
+    fixes: [0, 25, 50].map((m, i) => ({ ...dest(STAGE.lat, STAGE.lon, m, 0), accuracyM: 10, at: 100 + i })),
+  }],
+  // Fixes discarded by a reset must not count towards `samples`.
+  ['reset_drops_discarded_samples', {
+    now: 104,
+    fixes: [0, 5, 100, 102].map((m, i) => ({ ...dest(STAGE.lat, STAGE.lon, m, 0), accuracyM: 10, at: 100 + i })),
+  }],
+  // Negative / future `at` outside the ±window floor is dropped, not averaged in.
+  ['negative_at_dropped', { now: 105, fixes: [{ ...dest(STAGE.lat, STAGE.lon, 20, 0), accuracyM: 10, at: -5 }] }],
+  ['future_at_dropped', { now: 105, fixes: [{ ...dest(STAGE.lat, STAGE.lon, 20, 0), accuracyM: 10, at: 200 }] }],
+  ['future_at_minor_skew_kept', { now: 105, fixes: [{ ...dest(STAGE.lat, STAGE.lon, 20, 0), accuracyM: 10, at: 106 }] }],
+].map(([id, raw]) => {
+  const input = roundInputs(raw);
+  return { id, input, expected: smoothFixes(input.fixes, input.now) };
+});
 
 const range = [0, 5, 24.9, 25, 25.1, 40, 50, 50.1, 99, 100, 100.1, 240, 250, 250.1, 999, Number.NaN]
   .map((d) => ({ input: d, expected: pickRangeM(d) }));
@@ -353,7 +388,8 @@ const r6Cases = [
   ['approx_30m', { now: 105, own: ownR6({ accuracyM: 10 }), peer: peerR6(30, 90, 20), rangeM: 50 }],
   ['close_10m', { now: 105, own: ownR6({ accuracyM: 10 }), peer: peerR6(10, 0, 10), rangeM: 25 }],
   ['close_halo_dominant', { now: 105, own: ownR6({ accuracyM: 30 }), peer: peerR6(20, 180, 40), rangeM: 25 }],
-  ['approx_boundary_2u', { now: 105, own: ownR6({ accuracyM: 10 }), peer: peerR6(2 * Math.sqrt(200), 0, 10), rangeM: 100 }],
+  // 0.01 m inside the boundary: exactly 2u is under the ~5e-5 m dest()/haversine round-trip noise.
+  ['approx_boundary_2u', { now: 105, own: ownR6({ accuracyM: 10 }), peer: peerR6(2 * Math.sqrt(200) - 0.01, 0, 10), rangeM: 100 }],
   ['exact_just_over_2u', { now: 105, own: ownR6({ accuracyM: 10 }), peer: peerR6(2 * Math.sqrt(200) + 0.01, 0, 10), rangeM: 100 }],
   ['no_peer_list', { now: 105, own: ownR6(), peer: null, rssiDistanceM: 12, rangeM: 25 }],
   ['no_peer_no_rssi_list', { now: 105, own: ownR6(), peer: null, rangeM: 25 }],
@@ -429,8 +465,77 @@ const r6Cases = [
     ],
     rangeM: 100,
   }],
+  // Label boundaries around the halo u = sqrt(acc_own^2 + acc_peer^2) = sqrt(200) here:
+  // d <= u -> close, u < d <= 2u -> approx, d > 2u -> exact. Every id sits 0.01 m off the true boundary
+  // on the safe side: the dest()-to-haversine round trip carries ~5e-5 m of noise, which would flip the
+  // strict `>` comparison if a vector sat exactly on it. 2u itself is `approx_boundary_2u` below.
+  ['label_boundary_close_at_u', { now: 105, own: ownR6({ accuracyM: 10 }), peer: peerR6(U - 0.01, 0, 10), rangeM: 25 }],
+  ['label_boundary_approx_just_over_u', { now: 105, own: ownR6({ accuracyM: 10 }), peer: peerR6(U + 0.01, 0, 10), rangeM: 25 }],
+  // A peer fix without rxAt ages on the newest peerHistory.at instead of falling back to `now`.
+  ['peer_no_rxat_history_age_30_point', {
+    now: 130,
+    own: ownR6({ age: 1 }),
+    peer: peerR6(30, 45, 8, { rxAt: undefined }),
+    peerHistory: [{ ...dest(STAGE.lat, STAGE.lon, 30, 45), accuracyM: 8, at: 100 }],
+    rangeM: 50,
+  }],
+  ['peer_no_rxat_history_age_46_list', {
+    now: 146,
+    own: ownR6({ age: 1 }),
+    peer: peerR6(30, 45, 8, { rxAt: undefined }),
+    peerHistory: [{ ...dest(STAGE.lat, STAGE.lon, 30, 45), accuracyM: 8, at: 100 }],
+    rssiDistanceM: 12,
+    rangeM: 50,
+  }],
+  ['peer_no_rxat_no_history_list', {
+    now: 105,
+    own: ownR6(),
+    peer: peerR6(60, 45, 6.1, { rxAt: undefined }),
+    rssiDistanceM: 12,
+    rangeM: 100,
+  }],
+  // Timestamp bounds: a negative or far-future stamp is stale/garbage, a small future skew is allowed.
+  ['peer_negative_rxat_list', { now: 105, own: ownR6(), peer: peerR6(60, 45, 6.1, { rxAt: -5 }), rssiDistanceM: 12, rangeM: 100 }],
+  ['peer_future_rxat_outside_window_list', { now: 105, own: ownR6(), peer: peerR6(60, 45, 6.1, { rxAt: 200 }), rssiDistanceM: 12, rangeM: 100 }],
+  ['peer_future_rxat_minor_skew_point', { now: 105, own: ownR6(), peer: peerR6(60, 45, 6.1, { rxAt: 106 }), rangeM: 100 }],
+  // LOC-FAR (6db53ab1, field bug at Sala Halo): phones ~2 m apart, indoor GPS confidently 180 m off
+  // (acc 40 / 50 m, so d > halo 64 m and r6 alone says "~180 m"). Fresh Kalman RSSI > -65 dBm overrides.
+  ['indoor_poor_gps_close_rssi', {
+    now: 105, own: haloOwn({ accuracyM: 40 }), peer: haloPeer(180, 120, 50), rssiDbm: -52, rssiAgeSec: 1, rssiDistanceM: 1.8, rangeM: 250,
+  }],
+  ['indoor_poor_gps_rssi_unknown_distance', {
+    now: 105, own: haloOwn({ accuracyM: 40 }), peer: haloPeer(180, 120, 50), rssiDbm: -52, rssiAgeSec: 1, rangeM: 250,
+  }],
+  ['indoor_poor_gps_rssi_boundary_minus65_no_override', {
+    now: 105, own: haloOwn({ accuracyM: 40 }), peer: haloPeer(180, 120, 50), rssiDbm: -65, rssiAgeSec: 1, rssiDistanceM: 3, rangeM: 250,
+  }],
+  ['indoor_poor_gps_rssi_just_over_minus65_override', {
+    now: 105, own: haloOwn({ accuracyM: 40 }), peer: haloPeer(180, 120, 50), rssiDbm: -64.9, rssiAgeSec: 1, rssiDistanceM: 3, rangeM: 250,
+  }],
+  ['indoor_poor_gps_rssi_stale_11s_no_override', {
+    now: 105, own: haloOwn({ accuracyM: 40 }), peer: haloPeer(180, 120, 50), rssiDbm: -52, rssiAgeSec: 11, rssiDistanceM: 1.8, rangeM: 250,
+  }],
+  ['indoor_poor_gps_rssi_age_10s_override', {
+    now: 105, own: haloOwn({ accuracyM: 40 }), peer: haloPeer(180, 120, 50), rssiDbm: -52, rssiAgeSec: 10, rssiDistanceM: 1.8, rangeM: 250,
+  }],
+  ['near_gps_strong_rssi_keeps_gps', {
+    now: 105, own: haloOwn({ accuracyM: 3 }), peer: haloPeer(8, 90, 3), rssiDbm: -50, rssiAgeSec: 1, rssiDistanceM: 1.5, rangeM: 25,
+  }],
+  ['weak_rssi_far_gps_keeps_gps', {
+    now: 105, own: haloOwn({ accuracyM: 10 }), peer: haloPeer(120, 300, 10), rssiDbm: -80, rssiAgeSec: 1, rssiDistanceM: 20, rangeM: 250,
+  }],
+  ['both_acc_bigger_than_distance_close_by', {
+    now: 105, own: haloOwn({ accuracyM: 65 }), peer: haloPeer(40, 200, 80), rangeM: 50,
+  }],
+  // A far stale peer fix (60 s old) is never drawn: list with the RSSI distance instead.
+  ['stale_fix_far', {
+    now: 160, own: haloOwn({ age: 1 }), peer: haloPeer(300, 45, 10, { rxAt: 100 }), rssiDistanceM: 2, rssiDbm: -55, rssiAgeSec: 1, rangeM: 250,
+  }],
 ];
-const r6plot = r6Cases.map(([id, input]) => ({ id, input, expected: plotR6(input) }));
+const r6plot = r6Cases.map(([id, raw]) => {
+  const input = roundInputs(raw);
+  return { id, input, expected: plotR6(input) };
+});
 
 const doc = {
   spec: 'docs/spec/RADAR-3.md (SPEC v1.3.1 LOC flags)',
@@ -450,6 +555,16 @@ const doc = {
   gps_precision,
 };
 
+// LOC-FAR LOG-v1 radar_plot buckets (inclusive upper bounds for metres, strict lower bounds for RSSI).
+const log_buckets = {
+  meters: [-1, 0, 2, 2.01, 5, 9.99, 10, 20, 50, 64.03, 100, 180, 250, 250.5, 1000, null].map((m) => ({ m, bucket: meterBucket(m) })),
+  rssi: [-40, -55, -54.9, -59, -65, -64.9, -70, -75, -75.1, -90, null].map((dbm) => ({ dbm, bucket: rssiBucket(dbm) })),
+  plots: r6plot.filter((c) => c.expected.kind === 'point' && c.input.rssiDbm !== undefined).map((c) => ({
+    id: c.id,
+    detail: radarPlotLogDetail(c.expected, c.input.rssiAgeSec <= RADAR6.closeRssiMaxAgeSec ? c.input.rssiDbm : null),
+  })),
+};
+
 const doc6 = {
   spec: 'RADAR-6 r6 (human lead 2026-12-13): a GPS friend is always a POINT + halo; no-GPS friends go to the list',
   generator: 'node core/radar/gen_radar3.mjs',
@@ -459,6 +574,8 @@ const doc6 = {
   range,
   plot: r6plot,
   find_cadence,
+  log_constants: RADAR_PLOT_LOG,
+  log_buckets,
 };
 
 function emit(outPath, obj, label, round) {
@@ -481,6 +598,20 @@ function emit(outPath, obj, label, round) {
 /** Platform trig (libm) differs in the last bits; round vector OUTPUTS so --check is stable across macOS/Linux. */
 function roundNum(value, dp = 6) {
   return Number.isFinite(value) && !Number.isInteger(value) ? Number(value.toFixed(dp)) : value;
+}
+
+/**
+ * Round every number in a vector INPUT: lat/lon at 9 dp (~0.1 mm) is far below the 1e-6 m test tolerance
+ * but far above the ~1e-14 deg libm drift dest() picks up, so the JSON is identical on macOS and Linux.
+ */
+function roundInputs(value) {
+  if (Array.isArray(value)) return value.map(roundInputs);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = roundInputs(v);
+    return out;
+  }
+  return typeof value === 'number' ? roundNum(value, 9) : value;
 }
 
 function roundPlotExp(exp) {

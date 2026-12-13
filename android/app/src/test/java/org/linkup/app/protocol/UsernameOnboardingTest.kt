@@ -137,26 +137,30 @@ class UsernameOnboardingTest {
     }
 
     @Test
-    fun firstRunSequencerBlocksNotificationsAndBleUntilUsernameChosen() {
+    fun firstRunSequencerBlocksBluetoothUntilUsernameChosen() {
+        // P1 11a6cd45: the first run is username -> one Bluetooth explainer -> done. Optional permissions
+        // (notifications / camera / map location) are requested just in time, never here.
         assertEquals(
             FirstRunStep.USERNAME,
             FirstRunSequencer.nextStep(
                 hasUsername = false,
-                sdkInt = 34,
-                isNotificationPermissionGranted = false,
-                notificationsAlreadyPrompted = false,
                 hasBluetoothPermissions = false,
                 bluetoothRequestedThisSession = false,
             ),
         )
         assertEquals(
-            FirstRunStep.NOTIFICATIONS,
+            FirstRunStep.BLUETOOTH,
             FirstRunSequencer.nextStep(
                 hasUsername = true,
-                sdkInt = 34,
-                isNotificationPermissionGranted = false,
-                notificationsAlreadyPrompted = false,
                 hasBluetoothPermissions = false,
+                bluetoothRequestedThisSession = false,
+            ),
+        )
+        assertEquals(
+            FirstRunStep.DONE,
+            FirstRunSequencer.nextStep(
+                hasUsername = true,
+                hasBluetoothPermissions = true,
                 bluetoothRequestedThisSession = false,
             ),
         )

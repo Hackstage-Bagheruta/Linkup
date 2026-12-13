@@ -6,9 +6,10 @@ import Network
 /// coordinates.
 ///
 /// Opt-in (UPLINK-IOS): the transport is inert unless the user turned "Share my position with friends nearby" on
-/// (RADAR-3 §3, **OFF by default**) *and* the build configures a base URL through `CloudBackend` (one host for
-/// Debug and Release — no host literal in Swift). `AppState` follows the switch with `setOptedIn(_:)`, so
-/// turning sharing off stops all NET traffic immediately.
+/// (RADAR-3 §3, **OFF by default**) *and* "Friend location over internet" on (**OFF by default**, Android parity)
+/// *and* the build configures a base URL through `CloudBackend` (one host for Debug and Release — no host literal
+/// in Swift). `AppState` follows the switches with `setOptedIn(_:)` / `setNetLocationOptIn(_:)`, so turning either
+/// off stops all NET traffic immediately.
 final class NetLocClient {
     /// Same Info key as every other cloud feature; the value comes from `LINKUP_CLOUD_BASE_URL` in
     /// `ios/project.yml` (see `CloudBackend`).
@@ -21,16 +22,21 @@ final class NetLocClient {
     private let lock = NSLock()
     private var online = false
     private var optedIn: Bool
+    private var netLocationOptIn: Bool
     private var enabled: Bool
     private var monitorStarted = false
 
     /// - Parameter optedIn: the user privacy switch (RADAR-3 §3). Default false = nothing is sent.
+    /// - Parameter netLocationOptIn: "Friend location over internet" (separate consent). Default false = nothing is sent.
     /// - Parameter configuration: test seam, so a `URLProtocol` stub can answer instead of the network.
-    init(baseURLString: String?, optedIn: Bool = false, configuration: URLSessionConfiguration? = nil) {
+    init(baseURLString: String?, optedIn: Bool = false, netLocationOptIn: Bool = false,
+         configuration: URLSessionConfiguration? = nil) {
         let url = CloudBackend.baseURL(infoValue: baseURLString)
         baseURL = url
         self.optedIn = optedIn
-        enabled = CloudBackend.netLocEnabled(shareLocationNearby: optedIn, baseURL: url)
+        self.netLocationOptIn = netLocationOptIn
+        enabled = CloudBackend.netLocEnabled(shareLocationNearby: optedIn, netLocationOptIn: netLocationOptIn,
+                                             baseURL: url)
         let config = configuration ?? URLSessionConfiguration.ephemeral
         // Ephemeral + no cookies + no cache: nothing about a mailbox survives on the phone.
         config.httpCookieAcceptPolicy = .never
@@ -41,7 +47,10 @@ final class NetLocClient {
         // A timeout is a normal outcome (offline, captive portal): no waiting, no retry storm.
         config.waitsForConnectivity = false
         session = URLSession(configuration: config)
-        if enabled { startMonitor() }
+        if enabled {
+            monitorStarted = true // an NWPathMonitor can only be started once
+            startMonitor()
+        }
     }
 
     deinit {
@@ -53,11 +62,27 @@ final class NetLocClient {
     func setOptedIn(_ value: Bool) {
         lock.lock()
         optedIn = value
-        enabled = CloudBackend.netLocEnabled(shareLocationNearby: value, baseURL: baseURL)
-        let start = enabled && !monitorStarted
-        monitorStarted = monitorStarted || start
+        let start = recomputeEnabledLocked()
         lock.unlock()
         if start { startMonitor() }
+    }
+
+    /// The user flipped "Friend location over internet". OFF → no request is built, no GET is sent.
+    func setNetLocationOptIn(_ value: Bool) {
+        lock.lock()
+        netLocationOptIn = value
+        let start = recomputeEnabledLocked()
+        lock.unlock()
+        if start { startMonitor() }
+    }
+
+    /// Caller holds `lock`. Returns true when the path monitor must be started now.
+    private func recomputeEnabledLocked() -> Bool {
+        enabled = CloudBackend.netLocEnabled(shareLocationNearby: optedIn, netLocationOptIn: netLocationOptIn,
+                                             baseURL: baseURL)
+        let start = enabled && !monitorStarted
+        monitorStarted = monitorStarted || start
+        return start
     }
 
     /// User opt-in **and** a configured host. False means every `put`/`get` completes at once as a failure.
@@ -71,6 +96,12 @@ final class NetLocClient {
         lock.lock()
         defer { lock.unlock() }
         return optedIn
+    }
+
+    var isNetLocationOptedIn: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return netLocationOptIn
     }
 
     var isOnline: Bool {

@@ -18,6 +18,13 @@ Implements **BLE-SPEC v1.2** (`docs/SPEC.md`) for Android 8–15 (`minSdk 26`, `
 ./android/gradlew -p android :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
 # optional: run the same suite against the release variant (BuildConfig.DEBUG = false)
 ./android/gradlew -p android :app:testReleaseUnitTest
+# AUDIT-X release-leak sweep (demo keys / LogV1 / test hooks / bundled keys out of release,
+# both platforms). --strict also scans the release APK, --negative-control proves the check
+# fails on a leak, --artifact-negative-control proves the APK scan goes red on a dirty artifact
+# (the debug APK is one) — see docs/release-leaks.md for the rule list.
+python3 tools/release_leak_sweep.py --strict
+python3 tools/release_leak_sweep.py --negative-control
+python3 tools/release_leak_sweep.py --artifact-negative-control app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Unit tests (`CanonicalFixturesTest`, `ProtocolEdgeCasesTest`) consume the canonical shared `fixtures/ble-v1.json` (`main @ d94b095`, LF SHA-256 `d86220f3...`) directly — verifying all 27 frame vectors, the `forged_then_real` dedup-poisoning sequence, MTU-23 chunk reassembly/re-chunking, `IDENTITY` round-trip, `widget-seed.json`, and 3-phone `A → B → C` store-and-forward + `RECEIPT`.

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -25,10 +26,12 @@ const T0 = 1_797_100_000;
  * Public-keys-only trust table for the tests. `ios/LinkUp/Resources/org_keys.json` ships empty
  * (AUDIT-1), so a deployment/test must point at its own table (`HEAT_ORG_KEYS_PATH`).
  */
-const TEST_ORG_KEYS_PATH = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  'fixtures/org_keys.test.json',
-);
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+const TEST_ORG_KEYS_PATH = path.join(TEST_DIR, 'fixtures/org_keys.test.json');
+/** The CLI entry point (`node server/heatmap/server.mjs`), started for real by the env regression test. */
+const SERVER_PATH = path.join(TEST_DIR, 'server.mjs');
+
+const orgKey = () => keyFromSeed(DEMO_SIGNING_SEED_HEX);
 
 function makeBody(ts, mid = '0123456789abcdef') {
   return {
@@ -360,5 +363,65 @@ test('the trusted proxy IP feeds the Sybil IP-prefix rules', async (t) => {
     const decoded = decodeHeatmapFrame(json.frame_hex, orgKeys, { nowSec: clock });
     assert.equal(decoded.ok, true, decoded.reason);
     assert.equal(decoded.frame.levels[7], null, 'loopback only => one prefix => unknown');
+  });
+});
+
+/**
+ * HEAT-REEMIT-FIELD regression: `HEAT_REEMIT_SEC` used to reach the cache cycle and `/health` but not the
+ * signed `/heatmap` body, which hardcoded `HEAT_CONSTANTS.reemitSec` (90) inside
+ * `HeatmapAggregator.buildSignedSnapshot()`. Both endpoints must report the effective value the server is
+ * evicting on, while the default (nothing configured) stays 90.
+ */
+test('HEAT_REEMIT_SEC is the effective reemit_sec in /health AND the signed /heatmap body', async (t) => {
+  /** Start the real CLI on port 0 and resolve the base URL once it logs the bound port. */
+  const spawnCli = async (extraEnv) => {
+    const env = { ...process.env, HEAT_PORT: '0', HEAT_ORG_KEYS_PATH: TEST_ORG_KEYS_PATH };
+    delete env.HEAT_REEMIT_SEC; // ambient env must not leak into the "nothing configured" case
+    Object.assign(env, extraEnv);
+
+    const child = spawn(process.execPath, [SERVER_PATH], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (d) => { stderr += d; });
+
+    const port = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`server did not start in time: ${stdout}${stderr}`)), 10_000);
+      child.stdout.on('data', (d) => {
+        stdout += d;
+        const m = /listening on http:\/\/[^:]+:(\d+)/.exec(stdout);
+        if (m) {
+          clearTimeout(timer);
+          resolve(Number(m[1]));
+        }
+      });
+      child.once('exit', (code) => {
+        clearTimeout(timer);
+        reject(new Error(`server exited early (${code}): ${stdout}${stderr}`));
+      });
+    });
+    t.after(() => child.kill('SIGKILL'));
+    return `http://127.0.0.1:${port}`;
+  };
+
+  await t.test('HEAT_REEMIT_SEC=2 shows up in /health and in the snapshot body', async () => {
+    const base = await spawnCli({ HEAT_REEMIT_SEC: '2' });
+    const health = await (await fetch(`${base}/health`)).json();
+    assert.equal(health.reemit_sec, 2, '/health reports the configured interval');
+
+    const json = await (await fetch(`${base}/heatmap`)).json();
+    assert.equal(json.reemit_sec, 2, '/heatmap body must carry the EFFECTIVE interval, not the 90 s constant');
+    // `reemit_sec` is envelope metadata: the frame is unchanged and still verifies on the phone decode path.
+    assert.equal(decodeHeatmapFrame(json.frame_hex, new Map([[1, orgKey().publicKey]]), { nowSec: json.snapshot_at }).ok, true);
+  });
+
+  await t.test('with nothing configured the documented default of 90 is unchanged', async () => {
+    const base = await spawnCli({});
+    const health = await (await fetch(`${base}/health`)).json();
+    assert.equal(health.reemit_sec, HEAT_CONSTANTS.reemitSec);
+    const json = await (await fetch(`${base}/heatmap`)).json();
+    assert.equal(json.reemit_sec, HEAT_CONSTANTS.reemitSec);
+    assert.equal(json.reemit_sec, 90);
   });
 });

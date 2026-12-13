@@ -46,7 +46,7 @@ class LogV1Test {
             val file = File(dir, "linkup-log-v1.jsonl")
             var clock = 1797064800000L
             val store = JsonlRingLogStore(file)
-            val logger = LogV1Logger(ownUserId = idC, store = store, clockMs = { clock++ })
+            val logger = LogV1Logger(ownUserId = idC, store = store, clockMs = { clock++ }, enabled = true)
 
             val msg = LinkUpFrame(
                 type = FrameType.MSG,
@@ -105,6 +105,35 @@ class LogV1Test {
             logger.bcastVerify(bcast, ok = true, keyId = 1, peerId = idB)
             logger.hllEstimate("Main Stage", 42)
             logger.relayStats(mapOf("policy" to "baseline", "tx_frames" to 3))
+            // PAIR-ACK (513d0bd2): the two delivery-diagnostic events, same detail keys as iOS.
+            val friendAck = LinkUpFrame(
+                type = FrameType.FRIEND_ACK,
+                hopCount = 0,
+                maxHops = 2,
+                msgId = Bytes8.fromHex("2122232425262728"),
+                createdAt = 1797064806L,
+                ttlSec = 3600,
+                srcId = idC,
+                dstId = idA,
+                payload = "ack".toByteArray(),
+            )
+            logger.pairingAckQueued(
+                frame = friendAck,
+                peerId = idA,
+                hasIdentifiedLink = false,
+                transportRunning = true,
+                backgroundScan = false,
+                activeSessions = 3,
+                windowSec = BleSpec.DEFAULT_FRIEND_ACK_TTL_SEC,
+            )
+            logger.pairingAckTxPath(
+                frame = friendAck,
+                peerId = idA,
+                path = "identity-connect",
+                hadIdentifiedLink = false,
+                msSinceReq = 1_240L,
+            )
+            logger.radarPlot(idA, mapOf("halo_b" to "le100", "rssi_override" to true))
 
             val lines = store.readAllLines()
             assertEquals("Expected all canonical + addendum events", LogV1Event.entries.size, lines.size)
@@ -161,10 +190,34 @@ class LogV1Test {
                         assertEquals("Main Stage", detail.getString("stage"))
                         assertEquals(42, detail.getInt("est"))
                     }
+                    "radar_plot" -> {
+                        assertEquals("le100", detail.getString("halo_b"))
+                        assertTrue(detail.getBoolean("rssi_override"))
+                        assertEquals(idA.toHex(), obj.getString("peer"))
+                    }
                     "relay_stats" -> {
                         assertEquals("baseline", detail.getString("policy"))
                         assertEquals(3, detail.getInt("tx_frames"))
                     }
+                    "pairing_ack_queued" -> {
+                        assertEquals("FRIEND_ACK", obj.getString("type"))
+                        assertEquals(friendAck.msgId.toHex(), obj.getString("msg_id"))
+                        assertEquals(idA.toHex(), obj.getString("peer"))
+                        assertFalse(detail.getBoolean("had_identified_link"))
+                        assertTrue(detail.getBoolean("transport_running"))
+                        assertFalse(detail.getBoolean("background_scan"))
+                        assertEquals(3, detail.getInt("active_sessions"))
+                        assertEquals(BleSpec.MAX_OUTBOUND_CONNECTIONS - 3, detail.getInt("free_slots"))
+                        assertEquals(30, detail.getInt("window_s"))
+                    }
+                    "pairing_ack_tx_path" -> {
+                        assertEquals("FRIEND_ACK", obj.getString("type"))
+                        assertEquals(idA.toHex(), obj.getString("peer"))
+                        assertEquals("identity-connect", detail.getString("path"))
+                        assertFalse(detail.getBoolean("had_identified_link"))
+                        assertEquals(1_240L, detail.getLong("ms_since_req"))
+                    }
+
                 }
             }
 
@@ -187,7 +240,7 @@ class LogV1Test {
             val capBytes = 2048L
             var ts = 1000L
             val store = JsonlRingLogStore(file, maxBytes = capBytes)
-            val logger = LogV1Logger(ownUserId = idA, store = store, clockMs = { ts++ })
+            val logger = LogV1Logger(ownUserId = idA, store = store, clockMs = { ts++ }, enabled = true)
 
             // Write 40 lines (~6 KB > 2 KB cap)
             for (i in 0 until 40) {
@@ -215,7 +268,7 @@ class LogV1Test {
         val dir = Files.createTempDirectory("linkup-bcast-log").toFile()
         try {
             val store = JsonlRingLogStore(File(dir, "bcast.jsonl"))
-            val logger = LogV1Logger(ownUserId = idC, store = store, clockMs = { 1797064800000L })
+            val logger = LogV1Logger(ownUserId = idC, store = store, clockMs = { 1797064800000L }, enabled = true)
             val keys = OrgKeyStore(listOf(OrganizerKey(1, testPk, "Org")))
             val rx = RelayEngine(
                 ownUserId = idC,

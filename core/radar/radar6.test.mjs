@@ -5,6 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   RADAR6,
+  meterBucket,
+  rssiBucket,
+  radarPlotLogDetail,
   smoothFixes,
   pickRangeM,
   plotR6,
@@ -52,6 +55,48 @@ test('smoothing keeps the newest fix while it is within TTL (10 s window is hist
   assert.equal(plotR6(p30.input).kind, 'point');
   assert.equal(plotR6(p46.input).kind, 'list');
   assert.equal(plotR6(V.plot.find((c) => c.id === 'net_peer_50s_peer_ttl_60_point').input).kind, 'point');
+});
+
+test('a peer fix without rxAt ages on the newest history stamp and is rejected without one', () => {
+  const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
+  assert.equal(plotR6(byId.peer_no_rxat_history_age_30_point.input).kind, 'point');
+  assert.equal(plotR6(byId.peer_no_rxat_history_age_46_list.input).kind, 'list');
+  assert.equal(plotR6(byId.peer_no_rxat_no_history_list.input).kind, 'list');
+  // A timestamp-less fix must never be treated as "just received", even with a fresh own fix.
+  const noStamp = { now: 1000, own: { lat: 43.96585, lon: 28.64305, accuracyM: 5, age: 1 }, peer: { lat: 43.96623, lon: 28.64358, accuracyM: 6 } };
+  assert.equal(plotR6(noStamp).kind, 'list');
+});
+
+test('negative or far-future peer stamps are stale, a small future skew is tolerated', () => {
+  const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
+  assert.equal(plotR6(byId.peer_negative_rxat_list.input).kind, 'list');
+  assert.equal(plotR6(byId.peer_future_rxat_outside_window_list.input).kind, 'list');
+  assert.equal(plotR6(byId.peer_future_rxat_minor_skew_point.input).kind, 'point');
+});
+
+test('reset compares against the previous accepted fix, so steady motion keeps its samples', () => {
+  const byId = Object.fromEntries(V.smooth.map((c) => [c.id, c]));
+  const steady = smoothFixes(byId.steady_motion_no_reset.input.fixes, byId.steady_motion_no_reset.input.now);
+  assert.equal(steady.reset, false);
+  assert.equal(steady.samples, 3);
+  const dropped = smoothFixes(byId.reset_drops_discarded_samples.input.fixes, byId.reset_drops_discarded_samples.input.now);
+  assert.equal(dropped.reset, true);
+  assert.equal(dropped.samples, 2); // 4 fixes offered, 2 survive the reset
+});
+
+test('label boundaries: d <= u close, u < d <= 2u approx, d > 2u exact', () => {
+  const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
+  const expect = {
+    label_boundary_close_at_u: 'close',
+    label_boundary_approx_just_over_u: 'approx',
+    approx_boundary_2u: 'approx',
+    exact_just_over_2u: 'exact',
+  };
+  for (const [id, kind] of Object.entries(expect)) {
+    const got = plotR6(byId[id].input);
+    assert.equal(got.kind, 'point', id);
+    assert.equal(got.labelKind, kind, `${id}: d=${got.trueDistanceM} u=${got.haloM}`);
+  }
 });
 
 test('smoothing accuracy never beats the newest fix (correlated-error floor)', () => {
@@ -125,5 +170,44 @@ test('clamped point distance equals the range and keeps the true distance', () =
     assert.equal(c.expected.distanceM, c.expected.rangeM, c.id);
     assert.ok(c.expected.trueDistanceM > c.expected.rangeM, c.id);
     assert.ok(haversineMeters(c.expected.own.lat, c.expected.own.lon, c.expected.peer.lat, c.expected.peer.lon) > 0);
+  }
+});
+
+test('LOC-FAR: strong fresh RSSI overrides a far indoor GPS distance ("close by")', () => {
+  const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
+  const run = (id) => plotR6(byId[id].input);
+  for (const id of ['indoor_poor_gps_close_rssi', 'indoor_poor_gps_rssi_just_over_minus65_override', 'indoor_poor_gps_rssi_age_10s_override']) {
+    const p = run(id);
+    assert.equal(p.kind, 'point', id);
+    assert.equal(p.labelKind, 'close', id);
+    assert.equal(p.rssiOverride, true, id);
+    assert.ok(p.distanceM < 10 && p.trueDistanceM > 100, id);
+    assert.equal(p.label, byId[id].expected.label, id);
+  }
+  assert.equal(run('indoor_poor_gps_rssi_unknown_distance').label, 'close by');
+  for (const id of ['indoor_poor_gps_rssi_boundary_minus65_no_override', 'indoor_poor_gps_rssi_stale_11s_no_override',
+    'near_gps_strong_rssi_keeps_gps', 'weak_rssi_far_gps_keeps_gps']) {
+    assert.equal(run(id).rssiOverride, false, id);
+  }
+  // Both accuracies bigger than the distance: never a far distance.
+  assert.equal(run('both_acc_bigger_than_distance_close_by').labelKind, 'close');
+  // A stale far fix is not drawn at all.
+  assert.equal(run('stale_fix_far').kind, 'list');
+  for (const c of V.plot) {
+    if (c.expected.kind === 'point') assert.equal(run(c.id).rssiOverride, c.expected.rssiOverride, c.id);
+  }
+});
+
+test('LOC-FAR: LOG-v1 radar_plot buckets (no coordinates)', () => {
+  for (const c of V.log_buckets.meters) assert.equal(meterBucket(c.m ?? NaN), c.bucket, String(c.m));
+  for (const c of V.log_buckets.rssi) assert.equal(rssiBucket(c.dbm ?? NaN), c.bucket, String(c.dbm));
+  const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
+  assert.ok(V.log_buckets.plots.length >= 6);
+  for (const c of V.log_buckets.plots) {
+    const input = byId[c.id].input;
+    const fresh = input.rssiAgeSec <= RADAR6.closeRssiMaxAgeSec ? input.rssiDbm : null;
+    const d = radarPlotLogDetail(plotR6(input), fresh);
+    assert.deepEqual(d, c.detail, c.id);
+    assert.ok(!JSON.stringify(d).match(/lat|lon|\d{2}\.\d{3}/), 'no coordinates');
   }
 });

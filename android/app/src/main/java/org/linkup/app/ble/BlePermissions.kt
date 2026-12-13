@@ -11,17 +11,25 @@ import android.os.Build
  * notifications never loops or blocks BLE transport startup (task 8d8abc0c).
  */
 object BlePermissions {
-    /** Strictly required permissions to advertise, scan, and connect over BLE. */
+    /**
+     * Strictly required permissions to advertise, scan, and connect over BLE.
+     *
+     * P1 `11a6cd45` (audit §4.1.2 + §1.2): on API 31+ the BLE transport needs **no** Location permission —
+     * the `BLUETOOTH_*` runtime grants cover scan/advertise/connect and `hasAllBlePermissions()` already
+     * reflects that. Asking for `ACCESS_FINE_LOCATION` here was both over-scoped and broken: Android 12+
+     * silently ignores a runtime request for FINE that is not accompanied by COARSE, so the request turned
+     * into an instant denial. On API 26-30 Location *is* the OS gate for scan results, and it must be
+     * requested together with COARSE (`LocationPermissionCompat.MAP_LOCATION_PERMISSIONS`).
+     */
     fun requiredBlePermissions(sdkInt: Int = Build.VERSION.SDK_INT): Array<String> {
         return if (sdkInt >= Build.VERSION_CODES.S) {
             arrayOf(
                 Manifest.permission.BLUETOOTH_SCAN,
                 Manifest.permission.BLUETOOTH_ADVERTISE,
                 Manifest.permission.BLUETOOTH_CONNECT,
-                Manifest.permission.ACCESS_FINE_LOCATION,
             )
         } else {
-            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+            LocationPermissionCompat.MAP_LOCATION_PERMISSIONS
         }
     }
 

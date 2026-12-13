@@ -13,6 +13,7 @@ struct RadarView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     statusHeader
+                    limitedModeCard
                     if appState.bluetoothAvailability.showsPersistentWarning {
                         BluetoothStatusBanner(availability: appState.bluetoothAvailability)
                     }
@@ -313,6 +314,51 @@ struct RadarView: View {
                 : "Radar orientation: North up"
         )
         .accessibilityHint("Switch between Heading up and North up")
+    }
+
+    /// P1 permission onboarding (11a6cd45, audit be1b09e0 §5.3): "Not now" on step 2 — or a denial — leaves the
+    /// app fully navigable (stages, offline map, saved chats, My QR) with the transport off. This is the way back
+    /// in: "Enable Bluetooth" starts the managers (and the one OS prompt) without leaving the radar.
+    @ViewBuilder
+    private var limitedModeCard: some View {
+        if appState.limitedMode, !appState.bluetoothAvailability.showsPersistentWarning {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "antenna.radiowaves.left.and.right.slash")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(LUColor.violet)
+                    Text(PermissionCopy.limitedModeTitle)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(LUColor.textPrimary)
+                    Spacer(minLength: 0)
+                    Text(PermissionCopy.limitedModeBadge)
+                        .font(LUFont.chip)
+                        .textCase(.uppercase)
+                        .foregroundStyle(LUColor.textSecondary)
+                }
+                Text(PermissionCopy.limitedModeBody)
+                    .font(.caption2)
+                    .foregroundStyle(LUColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    appState.enableBluetoothFromLimitedMode()
+                } label: {
+                    Text(PermissionCopy.limitedModeEnable)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(LUColor.accent)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("radar.limitedMode.enable")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(LUColor.surface1, in: RoundedRectangle(cornerRadius: LURadius.inner, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: LURadius.inner, style: .continuous)
+                    .strokeBorder(LUColor.glassStroke, lineWidth: 1)
+            )
+            .accessibilityIdentifier("radar.limitedMode")
+        }
     }
 
     private var radarScope: some View {

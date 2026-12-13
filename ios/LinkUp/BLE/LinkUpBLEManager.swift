@@ -65,6 +65,12 @@ public final class LinkUpBLEManager: NSObject,
     public static let densityWindowSeconds: TimeInterval = 60
     public static let densityPublishIntervalSeconds: TimeInterval = 5
     public static let rankedPassDelaySeconds: TimeInterval = 0.3
+    /// PAIR-ACK (field bug): while a queued frame is urgent (a `FRIEND_ACK` for a peer we have not identified
+    /// yet), an `IDENTITY`-connect may be attempted at most this often instead of the 5 s unknown-peer backoff
+    /// and the crowd identity throttle, which together outlived the ACK's 30 s TTL in the field.
+    /// Local policy only: `SPEC.md §3.3` still caps 4 simultaneous outbound connections and forbids a 10 s
+    /// reconnect *unless a new frame became eligible for that peer* — a fresh `FRIEND_ACK` is exactly that.
+    public static let urgentDeliveryRetryInterval: TimeInterval = 1.0
 
     // MARK: - Published UI State (updated on main queue)
 
@@ -154,6 +160,17 @@ public final class LinkUpBLEManager: NSObject,
     private var cooldownBypassUserIds: Set<Data> = []
     /// Short retry backoff for unknown peripherals whose `IDENTITY` could not be read.
     private var lastAttemptByUnknownPeripheralId: [UUID: Date] = [:]
+    /// PAIR-ACK (field bug fe31fd99 / 362c3875): peers we must hand a queued frame to *now*, with a deadline.
+    /// The `FRIEND_ACK` case is the one that matters: 30 s TTL, and the responder usually has **no** identified
+    /// peripheral for the initiator, so `notifyNewEligibleFrame(for:)` alone connects nowhere.
+    private var urgentDeliveryUntilByUserId: [Data: Date] = [:]
+    #if DEBUG
+    /// 42c15e2f (DEBUG only): obstacle filter peer IDs for 3-phone 1–2 hop relay QA (mirrors Android `setDemoBlockedPeer`).
+    private let demoBlockedLock = NSLock()
+    private var demoBlockedPeerIds: Set<Data> = []
+    #endif
+    /// Last urgent `IDENTITY`-connect attempt (global rate limit for the urgent window).
+    private var lastUrgentUnknownConnectAt: Date = .distantPast
     /// Extended 60 s backoff for peripherals failing with `CBError.Code.peerRemovedPairingInformation` (code 14).
     private var pairingErrorBackoffUntilByPeripheralId: [UUID: Date] = [:]
     /// Peripherals currently flagged with a stale OS Bluetooth bond (`CBError 14`).
@@ -369,6 +386,116 @@ public final class LinkUpBLEManager: NSObject,
             }
         }
     }
+
+    /// PAIR-ACK: the transport facts that decide whether a queued one-shot frame (a `FRIEND_ACK`) can leave
+    /// right now. Logged on `pairing_ack_queued`, so the next field log says *why* an ACK had no path:
+    /// never-saw-the-peer (`hasIdentifiedLink == false`), backgrounded/throttled scan, or no free slot.
+    public struct PairingDeliveryContext: Equatable, Sendable {
+        /// An `IDENTITY`-identified peripheral exists for the peer: the ordinary delivery path works.
+        public let hasIdentifiedLink: Bool
+        public let isTransportRunning: Bool
+        public let isBackgroundScanMode: Bool
+        /// Outbound GATT sessions in flight (`SPEC.md §3.3` cap: `LinkUpBLEManager.maxConcurrentConnections`).
+        public let activeSessions: Int
+        public var freeSlots: Int { max(0, LinkUpBLEManager.maxConcurrentConnections - activeSessions) }
+
+        public init(
+            hasIdentifiedLink: Bool,
+            isTransportRunning: Bool,
+            isBackgroundScanMode: Bool,
+            activeSessions: Int
+        ) {
+            self.hasIdentifiedLink = hasIdentifiedLink
+            self.isTransportRunning = isTransportRunning
+            self.isBackgroundScanMode = isBackgroundScanMode
+            self.activeSessions = activeSessions
+        }
+    }
+
+    /// PAIR-ACK (field bug fe31fd99 / 362c3875): called by `AppState` right after it queues a `FRIEND_ACK`
+    /// for `peerUserId`.
+    ///
+    /// When a peripheral for that peer is already `IDENTITY`-identified (the ordinary path, and the case that
+    /// worked in the field) a known-peer connect starts immediately. When it is **not** — the failing case —
+    /// the scan is restarted so a fresh advert arrives now instead of waiting for an idle/backgrounded scan, and
+    /// for `windowSeconds` (the ACK's 30 s TTL) `beginUnknownPeripheralConnect` relaxes the 5 s unknown-peer
+    /// backoff and the crowd identity throttle to `urgentDeliveryRetryInterval`, so the next advert can become an
+    /// `IDENTITY` connect that finds the peer and drains the ACK over the ordinary responder-as-central write
+    /// path (`SPEC.md §3`: "the sender is always the central"). The window ends when the peer's queue is drained
+    /// or the deadline passes.
+    ///
+    /// Synchronous on purpose: the caller logs the returned context, and nothing on `bleQueue` blocks on main.
+    @discardableResult
+    public func requestUrgentDelivery(for peerUserId: Data, windowSeconds: TimeInterval = 30) -> PairingDeliveryContext {
+        bleQueue.sync {
+            let now = Date()
+            pruneUrgentDeliveries(now: now)
+            urgentDeliveryUntilByUserId[peerUserId] = now.addingTimeInterval(windowSeconds)
+            // `SPEC.md §3.3`: an immediate reconnect is allowed because a new frame became eligible.
+            cooldownBypassUserIds.insert(peerUserId)
+            let hasLink = latestPeripheralIdByUserId[peerUserId] != nil
+            if hasLink {
+                tryConnectKnownPeerIfNeeded(userId: peerUserId)
+            } else {
+                restartScanForUrgentDelivery()
+            }
+            return PairingDeliveryContext(
+                hasIdentifiedLink: hasLink,
+                isTransportRunning: isRunning,
+                isBackgroundScanMode: isBackgroundScanMode,
+                activeSessions: activeSessions.count
+            )
+        }
+    }
+
+    private func pruneUrgentDeliveries(now: Date = Date()) {
+        urgentDeliveryUntilByUserId = urgentDeliveryUntilByUserId.filter { now < $0.value }
+    }
+
+    private func hasUrgentDelivery(now: Date = Date()) -> Bool {
+        pruneUrgentDeliveries(now: now)
+        return !urgentDeliveryUntilByUserId.isEmpty
+    }
+
+    /// Drops every urgent window for `peerUserId` (its queue is drained) and the scan restart is no longer
+    /// needed. Called on `bleQueue`.
+    private func clearUrgentDelivery(for peerUserId: Data) {
+        urgentDeliveryUntilByUserId.removeValue(forKey: peerUserId)
+    }
+
+    /// Stops and restarts scanning so the peer's advert is reported again right away (background scans are
+    /// low-duty-cycle and may not repeat a peripheral for a while).
+    private func restartScanForUrgentDelivery() {
+        guard isRunning, centralManager?.state == .poweredOn else { return }
+        centralManager?.stopScan()
+        ensureCentralScanning()
+    }
+
+    #if DEBUG
+    /// 42c15e2f (DEBUG only): blocks/unblocks direct RX and outbound BLE transfers for a peer `user_id`
+    /// so 1–2 hop relay and dedup/TTL paths can be verified on a 3-phone table (mirrors Android `setDemoBlockedPeer`).
+    public func setDemoBlockedPeer(_ id: Data, _ blocked: Bool) {
+        demoBlockedLock.lock()
+        if blocked {
+            demoBlockedPeerIds.insert(id)
+        } else {
+            demoBlockedPeerIds.remove(id)
+        }
+        demoBlockedLock.unlock()
+    }
+
+    public func isDemoBlockedPeer(_ id: Data) -> Bool {
+        demoBlockedLock.lock()
+        defer { demoBlockedLock.unlock() }
+        return demoBlockedPeerIds.contains(id)
+    }
+
+    public var demoBlockedPeers: Set<Data> {
+        demoBlockedLock.lock()
+        defer { demoBlockedLock.unlock() }
+        return demoBlockedPeerIds
+    }
+    #endif
 
     /// Triggers a pass over known peers to deliver any eligible frames.
     public func triggerTransferCheck() {
@@ -910,37 +1037,73 @@ public final class LinkUpBLEManager: NSObject,
 
     private func tryConnectUnknownPeripheral(_ peripheral: CBPeripheral) {
         let peripheralId = peripheral.identifier
+        guard beginUnknownPeripheralConnect(peripheralId: peripheralId, peripheral: peripheral) else {
+            return
+        }
+        if let testConnectOverride {
+            testConnectOverride(peripheralId, nil)
+        } else {
+            centralManager?.connect(peripheral, options: nil)
+        }
+    }
+
+    /// Every `SPEC.md §3.3` gate for an `IDENTITY` connect to a still-unidentified peripheral. Returns `true`
+    /// when the caller must start the connection (the session and its watchdog are already registered).
+    ///
+    /// Split out of `tryConnectUnknownPeripheral` so the PAIR-ACK path can be driven in tests: a `CBPeripheral`
+    /// has no public initializer, so the policy half must not require one (`testConnectOverride` stands in for
+    /// `centralManager.connect`).
+    ///
+    /// PAIR-ACK (field bug): while a delivery is urgent, the per-peripheral 5 s backoff and the crowd identity
+    /// throttle are replaced by `urgentDeliveryRetryInterval`. That is the whole bug: the ACK expires after 30 s
+    /// but the first `IDENTITY` connect to the initiator was gated behind them, so nothing was ever tried.
+    @discardableResult
+    internal func beginUnknownPeripheralConnect(
+        peripheralId: UUID,
+        peripheral: CBPeripheral? = nil,
+        now: Date = Date()
+    ) -> Bool {
         guard isRunning,
-              centralManager?.state == .poweredOn,
+              (testConnectOverride != nil || centralManager?.state == .poweredOn),
               activeSessions[peripheralId] == nil,
               activeSessions.count < Self.maxConcurrentConnections
         else {
-            return
+            return false
         }
 
-        if isInStaleBondBackoff(peripheralId: peripheralId) {
-            return
+        if isInStaleBondBackoff(peripheralId: peripheralId, now: now) {
+            return false
         }
 
-        if let lastAttempt = lastAttemptByUnknownPeripheralId[peripheralId],
-           Date().timeIntervalSince(lastAttempt) < Self.unknownPeerRetryBackoffSeconds {
-            return
+        if hasUrgentDelivery(now: now) {
+            if now.timeIntervalSince(lastAttemptByUnknownPeripheralId[peripheralId] ?? .distantPast)
+                < Self.urgentDeliveryRetryInterval {
+                return false
+            }
+            if now.timeIntervalSince(lastUrgentUnknownConnectAt) < Self.urgentDeliveryRetryInterval {
+                return false
+            }
+            lastUrgentUnknownConnectAt = now
+        } else {
+            if let lastAttempt = lastAttemptByUnknownPeripheralId[peripheralId],
+               now.timeIntervalSince(lastAttempt) < Self.unknownPeerRetryBackoffSeconds {
+                return false
+            }
+
+            // TE-1 §4.6 (separate flag, default off): in a dense crowd, at most one IDENTITY-read connect per interval.
+            if let throttle = relayPolicy.identityThrottle,
+               linkUpDensity >= throttle.density,
+               now.timeIntervalSince(lastUnknownConnectAt) < throttle.minIntervalSec {
+                return false
+            }
+            lastUnknownConnectAt = now
         }
 
-        // TE-1 §4.6 (separate flag, default off): in a dense crowd, at most one IDENTITY-read connect per interval.
-        let now = Date()
-        if let throttle = relayPolicy.identityThrottle,
-           linkUpDensity >= throttle.density,
-           now.timeIntervalSince(lastUnknownConnectAt) < throttle.minIntervalSec {
-            return
-        }
-        lastUnknownConnectAt = now
-
-        let session = OutboundSession(peripheral: peripheral, identity: nil)
+        let session = OutboundSession(peripheralId: peripheralId, peripheral: peripheral, identity: nil)
         activeSessions[peripheralId] = session
         countConnectAttempt(session)
         scheduleConnectWatchdog(for: peripheralId)
-        centralManager?.connect(peripheral, options: nil)
+        return true
     }
 
     /// A known peer that passes every §3.3 gate (running, not connected, a free slot, eligible frames, cooldown,
@@ -955,6 +1118,12 @@ public final class LinkUpBLEManager: NSObject,
     }
 
     private func evaluateKnownPeer(userId: Data) -> KnownPeerCandidate? {
+        #if DEBUG
+        if isDemoBlockedPeer(userId) {
+            log("Demo obstacle active -> skipping transfer to \(userId.hexString.prefix(8))")
+            return nil
+        }
+        #endif
         guard isRunning,
               (testConnectOverride != nil || centralManager?.state == .poweredOn),
               let peripheralId = latestPeripheralIdByUserId[userId]
@@ -1201,6 +1370,12 @@ public final class LinkUpBLEManager: NSObject,
 
     // MARK: - Testing Seams (bleQueue-serialized, internal only)
 
+    /// PAIR-ACK: marks the transport as started without touching CoreBluetooth (tests only; `start()` would
+    /// create the real managers and ask for the Bluetooth permission).
+    internal func markRunningForTesting() {
+        bleQueue.sync { self.isRunning = true }
+    }
+
     internal func registerKnownPeerForTesting(peripheralId: UUID, identity: PeerIdentity) {
         bleQueue.sync {
             self.isRunning = true
@@ -1231,6 +1406,51 @@ public final class LinkUpBLEManager: NSObject,
 
     internal func tryConnectKnownPeerForTesting(userId: Data) {
         bleQueue.sync { self.tryConnectKnownPeerIfNeeded(userId: userId) }
+    }
+
+    /// PAIR-ACK: `true` when an `IDENTITY`-identified peripheral exists for `userId` — the field logs show this
+    /// was `false` for the initiator, which is why the ACK had nowhere to go.
+    internal func hasIdentifiedLinkForTesting(userId: Data) -> Bool {
+        bleQueue.sync { self.latestPeripheralIdByUserId[userId] != nil }
+    }
+
+    /// PAIR-ACK: `true` while the urgent delivery window for `userId` is still open.
+    internal func hasUrgentDeliveryForTesting(userId: Data, now: Date = Date()) -> Bool {
+        bleQueue.sync {
+            guard let until = self.urgentDeliveryUntilByUserId[userId] else { return false }
+            return now < until
+        }
+    }
+
+    /// PAIR-ACK: simulates a `LINKUP` advert from a peripheral whose `IDENTITY` is not known yet (CoreBluetooth
+    /// cannot build a `CBPeripheral` in a test) and runs the real unknown-peripheral policy. Returns `true` when
+    /// the policy started a connect (delivered through `testConnectOverride`).
+    @discardableResult
+    internal func simulateUnknownPeerAdvertForTesting(peripheralId: UUID, now: Date = Date()) -> Bool {
+        bleQueue.sync {
+            guard self.beginUnknownPeripheralConnect(peripheralId: peripheralId, peripheral: nil, now: now) else {
+                return false
+            }
+            self.testConnectOverride?(peripheralId, nil)
+            return true
+        }
+    }
+
+    /// PAIR-ACK: stamps a failed `IDENTITY` read so the 5 s retry backoff applies, as after a wrong-peripheral
+    /// connect in the field.
+    internal func markUnknownConnectAttemptForTesting(peripheralId: UUID, at date: Date = Date()) {
+        bleQueue.sync { self.lastAttemptByUnknownPeripheralId[peripheralId] = date }
+    }
+
+    /// PAIR-ACK: forces a crowd-density value so the TE-1 identity throttle can be exercised.
+    internal func setLinkUpDensityForTesting(_ density: Int) {
+        bleQueue.sync { self.linkUpDensity = density }
+    }
+
+    /// PAIR-ACK: number of frames the transport is currently pushing to `userId` after an `IDENTITY` read
+    /// (i.e. what the next `startOutboundTransferOrDisconnect` would write).
+    internal func eligibleFrameCountForTesting(userId: Data) -> Int {
+        bleQueue.sync { (self.eligibleFramesProvider?(userId) ?? []).count }
     }
 
     internal func explorationSessionCountForTesting() -> Int {
@@ -1357,12 +1577,22 @@ public final class LinkUpBLEManager: NSObject,
             return
         }
 
+        #if DEBUG
+        if isDemoBlockedPeer(identity.userId) {
+            log("Demo obstacle active -> skipping transfer to \(identity.userId.hexString.prefix(8))")
+            disconnect(peripheral)
+            return
+        }
+        #endif
+
         let eligibleFrames = eligibleFramesProvider?(identity.userId) ?? []
         cooldownBypassUserIds.remove(identity.userId)
         lastSeenEligibleMsgIdsByUserId[identity.userId] = Set(eligibleFrames.map(\.msgId))
 
         // SPEC.md §3.3: disconnect immediately once 0 eligible frames remain.
         guard !eligibleFrames.isEmpty else {
+            // PAIR-ACK: nothing left for this peer — the ACK (if any) is delivered, stop relaxing the gates.
+            clearUrgentDelivery(for: identity.userId)
             disconnect(peripheral)
             return
         }

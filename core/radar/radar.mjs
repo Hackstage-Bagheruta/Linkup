@@ -7,6 +7,8 @@
  */
 
 import crypto from 'node:crypto';
+// FIND-WARMTH (d4b9c76f): Find level by distance; implemented in warmth.mjs, re-exported here.
+export * from './warmth.mjs';
 
 export const RADAR3 = Object.freeze({
   frameType: 0x04,
@@ -388,12 +390,23 @@ export const RADAR6 = Object.freeze({
   /** Find mode (§Find, no wire change): last FLAG_REQ <= 3 s old → answer every 2 s. */
   findReqMaxAgeSec: 3,
   findMinTxIntervalSec: 2,
+  /**
+   * LOC-FAR (6db53ab1, field bug at Halo Arena): a fresh BLE signal stronger than this (Kalman RSSI, dBm,
+   * strictly greater) means the friend is within a few metres, whatever an indoor GPS says.
+   */
+  closeRssiDbm: -65,
+  /** The RSSI must be at most this old (s, finder clock) to override GPS. */
+  closeRssiMaxAgeSec: 10,
+  /** Only a GPS distance beyond this (m) is overridden: a near GPS point keeps its direction. */
+  closeRssiMinGpsM: 10,
 });
 
 /**
  * Smooths a fix history into one weighted position (r6 §3).
  * `fixes` = [{lat, lon, accuracyM, at}] with `at` in local seconds; only the last 10 s are used.
- * Weight = 1/acc^2. A jump > 3 × the incoming accuracy resets the history (the friend is moving).
+ * Weight = 1/acc^2. A jump > 3 × the incoming accuracy, measured against the PREVIOUS ACCEPTED fix
+ * (not the running mean), resets the history (the friend is moving); fixes discarded by a reset do not
+ * count towards `samples`.
  * The 10 s window applies to the HISTORY: the newest fix always counts while it is within `maxAgeSec`
  * (45 s for a BLE peer, 60 s for NET, 10 s for our own fix), so a 30 s proximity-cadence fix never
  * flickers into the no-GPS list.
@@ -421,15 +434,17 @@ export function smoothFixes(fixes, nowSec, opts = {}) {
   let sumW = 0;
   let sumLat = 0;
   let sumLon = 0;
+  let samples = 0;
   let reset = false;
-  let current = null;
+  let anchor = null; // previous ACCEPTED fix, not the running weighted mean
   for (const f of recent) {
-    if (current) {
-      const jump = haversineMeters(current.lat, current.lon, f.lat, f.lon);
+    if (anchor) {
+      const jump = haversineMeters(anchor.lat, anchor.lon, f.lat, f.lon);
       if (jump > RADAR6.resetJumpFactor * f.accuracyM) {
         sumW = 0;
         sumLat = 0;
         sumLon = 0;
+        samples = 0;
         reset = true;
       }
     }
@@ -437,17 +452,18 @@ export function smoothFixes(fixes, nowSec, opts = {}) {
     sumW += w;
     sumLat += w * f.lat;
     sumLon += w * f.lon;
-    current = { lat: sumLat / sumW, lon: sumLon / sumW };
+    samples += 1;
+    anchor = f;
   }
-  if (!current || !(sumW > 0)) return null;
+  if (!(sumW > 0)) return null;
   // GPS errors over 10 s are strongly correlated, so 1/sqrt(sumW) is overconfident: keep the newest
   // fix's accuracy as the systematic-error floor (5 × 10 m stays 10 m, not 4.5 m).
   const accuracyM = Math.max(1 / Math.sqrt(sumW), recent[recent.length - 1].accuracyM);
   return {
-    lat: current.lat,
-    lon: current.lon,
+    lat: sumLat / sumW,
+    lon: sumLon / sumW,
     accuracyM,
-    samples: recent.length,
+    samples,
     reset,
   };
 }
@@ -461,10 +477,71 @@ export function pickRangeM(closestDistanceM) {
   return RADAR6.rangesM[RADAR6.rangesM.length - 1];
 }
 
+/** Newest usable `at` in a fix history, or null when the history has no timestamped fix. */
+function newestFixAt(history) {
+  if (!Array.isArray(history)) return null;
+  let newest = null;
+  for (const f of history) {
+    if (f && Number.isFinite(f.at) && (newest == null || f.at > newest)) newest = f.at;
+  }
+  return newest;
+}
+
 function r6Label(distance, halo) {
   if (distance > 2 * halo) return { kind: 'exact', label: `${Math.round(distance)} m` };
   if (distance > halo) return { kind: 'approx', label: `~${Math.round(distance)} m` };
   return { kind: 'close', label: `close by (~${Math.round(halo)} m)` };
+}
+
+/**
+ * LOC-FAR (6db53ab1) LOG-v1 `radar_plot` buckets: field proof without coordinates. Upper bounds are
+ * inclusive (`<=`); a value above the last bound is the last label. Not finite / null → 'none'.
+ */
+export const RADAR_PLOT_LOG = Object.freeze({
+  /** halo / GPS distance (m) */
+  meterBounds: [2, 5, 10, 20, 50, 100, 250],
+  meterLabels: ['le2', 'le5', 'le10', 'le20', 'le50', 'le100', 'le250', 'gt250'],
+  /** Kalman RSSI (dBm), lower bounds strict (`>`): strongest first */
+  rssiBounds: [-55, -65, -75],
+  rssiLabels: ['gt55', 'gt65', 'gt75', 'le75'],
+  /** at most one record per friend per this many seconds, unless the bucket tuple changes */
+  minIntervalSec: 30,
+});
+
+export function meterBucket(m) {
+  if (!Number.isFinite(m) || m < 0) return 'none';
+  const i = RADAR_PLOT_LOG.meterBounds.findIndex((b) => m <= b);
+  return RADAR_PLOT_LOG.meterLabels[i < 0 ? RADAR_PLOT_LOG.meterLabels.length - 1 : i];
+}
+
+export function rssiBucket(dbm) {
+  if (!Number.isFinite(dbm)) return 'none';
+  const i = RADAR_PLOT_LOG.rssiBounds.findIndex((b) => dbm > b);
+  return RADAR_PLOT_LOG.rssiLabels[i < 0 ? RADAR_PLOT_LOG.rssiLabels.length - 1 : i];
+}
+
+/**
+ * LOG-v1 `radar_plot` detail for one r6 point (never coordinates): halo, GPS distance and RSSI buckets,
+ * the label kind shown and whether the RSSI override fired. `rssiDbm` is passed only when fresh (≤ 10 s).
+ */
+export function radarPlotLogDetail(plot, rssiDbm) {
+  return {
+    halo_b: meterBucket(plot.haloM),
+    gps_dist_b: meterBucket(plot.trueDistanceM),
+    rssi_b: rssiBucket(rssiDbm),
+    label: plot.labelKind,
+    rssi_override: plot.rssiOverride === true,
+  };
+}
+
+/**
+ * LOC-FAR (6db53ab1): true when a fresh, strong BLE RSSI must override a far GPS distance:
+ * rssiDbm > -65 (strict), 0 <= rssiAgeSec <= 10 and the GPS distance > 10 m.
+ */
+export function strongRssiOverridesGps(gpsDistanceM, rssiDbm, rssiAgeSec) {
+  return Number.isFinite(gpsDistanceM) && gpsDistanceM > RADAR6.closeRssiMinGpsM &&
+    Number.isFinite(rssiDbm) && rssiDbm > RADAR6.closeRssiDbm &&
+    Number.isFinite(rssiAgeSec) && rssiAgeSec >= 0 && rssiAgeSec <= RADAR6.closeRssiMaxAgeSec;
 }
 
 /**
@@ -474,21 +551,28 @@ function r6Label(distance, halo) {
  * @param {object} s
  * @param {number} s.now local seconds
  * @param {{lat,lon,accuracyM,age}|null} s.own current own fix (age ≤ 10 s, else no GPS)
- * @param {{lat,lon,accuracyM,rxAt}|null} s.peer current peer fix (caller enforces 45 s BLE / 60 s NET)
+ * @param {{lat,lon,accuracyM,rxAt?}|null} s.peer current peer fix; `rxAt` missing falls back to the newest
+ *   `peerHistory.at` and is rejected if that is missing too (caller enforces 45 s BLE / 60 s NET)
  * @param {Array} [s.ownHistory] [{lat,lon,accuracyM,at}]
  * @param {Array} [s.peerHistory] [{lat,lon,accuracyM,at}]
  * @param {number|null} [s.rssiDistanceM] fallback distance for the no-GPS list
  * @param {number|null} [s.rangeM] current radar range (auto-zoom); clamps the point to the rim
+ * @param {number|null} [s.rssiDbm] LOC-FAR: Kalman-smoothed BLE RSSI of this friend (dBm), or null
+ * @param {number|null} [s.rssiAgeSec] LOC-FAR: age of that RSSI (s); RSSI older than 10 s is ignored
  * @returns {{kind:'point', source:'gps', bearingDeg:number, distanceM:number, trueDistanceM:number,
  *            haloM:number, label:string, labelKind:'exact'|'approx'|'close', clamped:boolean,
  *            rangeM:number|null, own:object, peer:object}
  *          |{kind:'list', source:'rssi', distanceM:number|null, label:string}}
  */
-export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssiDistanceM = null, rangeM = null, peerMaxAgeSec = RADAR6.peerFixTtlSec }) {
+export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssiDistanceM = null, rangeM = null, peerMaxAgeSec = RADAR6.peerFixTtlSec, rssiDbm = null, rssiAgeSec = null }) {
   const ownOk = own && Number.isFinite(own.lat) && Number.isFinite(own.lon) &&
     Number.isFinite(own.accuracyM) && own.accuracyM > 0 && Number.isFinite(own.age) &&
     own.age >= 0 && own.age <= RADAR3.ownFixMaxAgeSec;
-  const peerAt = peer ? (Number.isFinite(peer.rxAt) ? peer.rxAt : now) : null;
+  // A peer fix with no rxAt must still AGE: use the newest history stamp, else reject the fix. Falling
+  // back to `now` would keep a timestamp-less fix on the radar for ever.
+  const peerAt = peer
+    ? (Number.isFinite(peer.rxAt) ? peer.rxAt : newestFixAt(peerHistory))
+    : null;
   const peerOk = peer && Number.isFinite(peer.lat) && Number.isFinite(peer.lon) &&
     Number.isFinite(peer.accuracyM) && peer.accuracyM > 0 &&
     peerAt != null && now - peerAt >= -RADAR6.smoothWindowSec && now - peerAt <= peerMaxAgeSec;
@@ -507,6 +591,26 @@ export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssi
       const trueDistanceM = haversineMeters(smOwn.lat, smOwn.lon, smPeer.lat, smPeer.lon);
       const bearingDeg = initialBearingDegrees(smOwn.lat, smOwn.lon, smPeer.lat, smPeer.lon);
       const haloM = Math.sqrt(smOwn.accuracyM * smOwn.accuracyM + smPeer.accuracyM * smPeer.accuracyM);
+      if (strongRssiOverridesGps(trueDistanceM, rssiDbm, rssiAgeSec)) {
+        // LOC-FAR: an indoor GPS can be confidently wrong by 100+ m; a strong fresh BLE signal cannot.
+        // The friend is "close by"; the point sits at the RSSI distance (0 when unknown), never at the rim.
+        const d = Number.isFinite(rssiDistanceM) ? Math.max(0, rssiDistanceM) : null;
+        return {
+          kind: 'point',
+          source: 'gps',
+          bearingDeg,
+          distanceM: d ?? 0,
+          trueDistanceM,
+          haloM,
+          label: d == null ? 'close by' : `close by (~${Math.round(d)} m)`,
+          labelKind: 'close',
+          clamped: false,
+          rangeM: Number.isFinite(rangeM) ? rangeM : null,
+          rssiOverride: true,
+          own: smOwn,
+          peer: smPeer,
+        };
+      }
       const { kind, label } = r6Label(trueDistanceM, haloM);
       const clamp = Number.isFinite(rangeM) && rangeM > 0 && trueDistanceM > rangeM;
       return {
@@ -520,6 +624,7 @@ export function plotR6({ now, own, peer, ownHistory = [], peerHistory = [], rssi
         labelKind: kind,
         clamped: clamp,
         rangeM: Number.isFinite(rangeM) ? rangeM : null,
+        rssiOverride: false,
         own: smOwn,
         peer: smPeer,
       };

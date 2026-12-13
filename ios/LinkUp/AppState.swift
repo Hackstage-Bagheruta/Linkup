@@ -32,14 +32,22 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     func start() {
         guard !running else { return }
         running = true
-        if manager.authorizationStatus == .notDetermined {
-            manager.requestWhenInUseAuthorization()
-        }
+        // P1 (11a6cd45 / audit be1b09e0 §4.1): a magnetic compass needs NO Location permission, so the launch
+        // path never asks for one. `startUpdatingHeading()` works with zero grants; `startUpdatingLocation()`
+        // simply delivers nothing until the user opts in from the offline map or RADAR-3 sharing.
         startHeading()
         // CAL-3: with When-In-Use permission, fixes place the phone inside a stage polygon. No permission →
         // no fixes → crowd shown as "Near you" without a stage. LOW-6: the Report button and the 50 m prompt
         // need fixes too, also on devices without a compass (so location no longer waits for heading).
         startLocation()
+    }
+
+    /// The only place this class can ask for Location: an explicit in-app choice that needs own GPS
+    /// (RADAR-3 "Share my position with friends nearby"). Never called from launch, onboarding or the radar
+    /// appearing on screen.
+    func requestLocationAuthorization() {
+        guard manager.authorizationStatus == .notDetermined else { return }
+        manager.requestWhenInUseAuthorization()
     }
 
     func stop() {
@@ -260,6 +268,27 @@ final class AppState: ObservableObject {
     /// BUG d8aae86b: `reqMsgId` of the last responder prompt logged as shown (one haptic/notification per request).
     private var lastShownResponderReqMsgId: Data?
 
+    /// PAIR-ACK (field bug fe31fd99 / 362c3875): a `FRIEND_ACK` we queued for an initiator and still owe it.
+    struct PendingPairingAck: Equatable {
+        let msgId: Data
+        let hadIdentifiedLink: Bool
+        let queuedAt: Date
+    }
+
+    /// How a `FRIEND_ACK` leaves the phone (`pairing_ack_tx_path`). `SPEC.md §3` has no notify/indicate path
+    /// ("the sender is always the central"), so a frame can only leave by connecting to the peer's peripheral:
+    /// `identity-connect` means that connect had to read the peer's `IDENTITY` first because the peer was not
+    /// identified yet (the field failure); `same-link` and `pull` are named for completeness and are not
+    /// implementable on the v1 GATT profile.
+    enum PairingAckPath: String {
+        case sameLink = "same-link"
+        case pull = "pull"
+        case identityConnect = "identity-connect"
+    }
+
+    /// PAIR-ACK: queued ACKs by initiator `user_id`, cleared when the transport confirms the write.
+    private var pendingPairingAckByPeer: [Data: PendingPairingAck] = [:]
+
     // Organizer Broadcasts & Stages
     @Published var organizerAlerts: [OrganizerBroadcast] = []
 
@@ -299,10 +328,30 @@ final class AppState: ObservableObject {
             // UPLINK-IOS: this switch is also the NET-LOC opt-in (§NET), applied after the one last FLAG_STOP
             // PUT so that opting out leaves no mailbox with our coordinates. OFF = no PUT and no GET at all.
             netLocClient.setOptedIn(shareLocationNearby)
-            if !oldValue && shareLocationNearby { radar3Tick() }
+            if !oldValue && shareLocationNearby {
+                // P1 (11a6cd45): Location is asked ONLY here — an explicit in-app choice that needs own GPS.
+                // Launch, onboarding and opening the radar never ask.
+                headingMonitor.requestLocationAuthorization()
+                radar3Tick()
+            }
             refreshRadar3BackgroundLocation()
         }
     }
+    /// NET-LOC opt-in (Android parity, UplinkOptIn.KEY_NET_LOCATION; alex-claude ruling #7503): "Friend location
+    /// over internet", a SEPARATE consent for the blind-mailbox upload, default OFF. NET-LOC runs only with this ON
+    /// and `shareLocationNearby` ON and a build host. Turning it OFF first sends one NET FLAG_STOP (like the sharing
+    /// switch), so no mailbox keeps our coordinates.
+    @Published var netLocationOptIn: Bool {
+        didSet {
+            guard netLocationOptIn != oldValue else { return }
+            userDefaults.set(netLocationOptIn, forKey: DefaultsKey.netLocationOptIn)
+            if oldValue && !netLocationOptIn { sendRadar3NetStops() }
+            netLocClient.setNetLocationOptIn(netLocationOptIn)
+            if netLocationOptIn && shareLocationNearby { radar3Tick() }
+        }
+    }
+    /// NET-LOC transport state (both switches + a build host), for Settings tests and diagnostics.
+    var netLocTransportEnabled: Bool { netLocClient.isEnabled }
     /// RADAR-3 §3: one-time prompt the first time the radar opens with sharing OFF and a keyed friend.
     @Published private(set) var radar3SharePromptPending = false
     /// RADAR-3: the radar screen is on screen (set by `RadarView`).
@@ -316,13 +365,24 @@ final class AppState: ObservableObject {
     /// HEAT-2: newest `updated_at` / `snapshot_at` behind the levels shown, nil with nothing to show.
     @Published private(set) var heatmapUpdatedAt: Date?
     @Published private(set) var announcementNotificationStatus: AnnouncementNotificationAuthStatus = .notDetermined
-    /// False until the system notification status was read once (the first-run step waits for it).
+    /// False until the system notification status was read once.
     @Published private(set) var notificationStatusKnown = false
-    /// NOTIF-1: the first-launch notifications card was answered ("Allow" or "Not now"); asked once.
-    @Published private(set) var notificationStepDone: Bool
+    /// P1 (11a6cd45): step 2 of the first run was answered once ("Enable Bluetooth" or "Not now"); asked once.
+    @Published private(set) var bluetoothStepAnswered: Bool
+    /// P1: the user turned the transport on (at the step, or later from the radar banner). Persisted, so a
+    /// "Not now" is never silently undone by a later launch.
+    @Published private(set) var bluetoothUserEnabled: Bool
+    /// Limited Read-Only Mode: no BLE transport because the user has not enabled Bluetooth (yet).
+    /// Cached stages, saved conversations, the offline map and "My QR" keep working (`LimitedMode.capabilities`).
+    var limitedMode: Bool { !bluetoothUserEnabled }
     /// "Hide previews": message notifications say "New message" instead of the text.
     @Published var hideMessagePreviews: Bool {
         didSet { userDefaults.set(hideMessagePreviews, forKey: DefaultsKey.hideMessagePreviews) }
+    }
+    /// "Mute alerts" (Android parity, b491a7dd): no message or announcement notifications while ON. Messages and
+    /// announcements still arrive and show in the app. Default OFF.
+    @Published var muteAlerts: Bool {
+        didSet { userDefaults.set(muteAlerts, forKey: DefaultsKey.muteAlerts) }
     }
     @Published var selectedTab: AppTab = .radar
     /// Set by a message-notification tap; MessagesView opens that chat and clears it.
@@ -355,8 +415,12 @@ final class AppState: ObservableObject {
     /// CAL-4: per-15 s calibration records (DEBUG builds only), see docs/CALIBRATION_PLAN.md.
     private var calibrationRecorder = CalibrationRecorder()
     let calibrationLog = CalibrationLogFile()
+    /// 42c15e2f (DEBUG only): obstacle-blocked peer IDs mirrored from `bleManager` for DeveloperView.
+    @Published private(set) var demoBlockedPeers: Set<Data> = []
     #endif
     private var crowdRefreshTimer: Timer?
+    /// LOC-FAR: last `radar_plot` detail + time per friend (RAM only, throttles the LOG-v1 record).
+    private var radar6PlotLogState: [Data: (detail: [String: String], at: Double)] = [:]
     /// TE-1 / LOG-v1 relay counters: `relay_stats` every 60 s while the transport runs.
     private var relayStatsTimer: Timer?
     /// RADAR-3: 1 s policy tick (cheap; sending is rate-limited per friend by `Radar3.senderDecision`).
@@ -370,14 +434,36 @@ final class AppState: ObservableObject {
     private var radar6PeerHistory: [Data: [(fix: Radar6.Fix, maxAge: Double, viaInternet: Bool)]] = [:]
     /// Friend currently open in Find mode (full screen), nil otherwise.
     @Published private(set) var findFriendId: Data?
-    /// Kalman-smoothed RSSI of the found friend (last 10 s) for warmer / colder.
-    private(set) var findRssiSamples: [(t: Double, rssi: Double)] = []
+    /// FIND-WARMTH (d4b9c76f): level by distance (2 s median + hysteresis) of the found friend; the Kalman RSSI
+    /// only drives the small secondary trend arrow. RAM only.
+    private var findWarmthTracker = FindWarmth.Tracker()
+    @Published private(set) var findWarmth: FindWarmth.Output?
+    private var findWarmthLastStepAt: Double?
     private var findUsedUWB = false
     private var findUWBTask: Task<Void, Never>?
     private(set) var radar6FindSessions = 0
     private(set) var radar6FindUWBUsed = 0
     private(set) var radar6PointTicks = 0
     private(set) var radar6ListTicks = 0
+
+    // MARK: LOC-RSSI-EST / LOC-FUSE state (finder-side only, RAM only, never logged or persisted)
+
+    /// LOC-RSSI-EST C1 input: the finder's own GPS track for the last 60 s (`maxWalkWindowSec`).
+    private var ownTrackForRssi: [RssiEst.TrackPoint] = []
+    /// LOC-RSSI-EST C1 input: this finder's BLE RSSI samples per friend for the last 60 s.
+    private var rssiSamplesByFriend: [Data: [(t: Double, rssi: Double)]] = [:]
+    /// LOC-RSSI-EST C1 output for the friend open in Find (method C `rssi` of LOC-FUSE).
+    private(set) var findWalkEstimate: RssiEst.WalkEstimate?
+    /// When the current walk estimate was computed (its LOC-FUSE `at`, local seconds).
+    private(set) var findWalkEstimateAt: Double?
+    private var findWalkEstimateKey: (count: Int, newest: Double)?
+    /// LOC-RSSI-EST C2: body-turn capture in progress (finder turns 360°, phone against the chest).
+    private(set) var findTurnStartedAt: Double?
+    private(set) var findTurnSamples: [(headingDeg: Double, rssi: Double)] = []
+    /// LOC-RSSI-EST C2 output: a bearing cone for Find, never a position.
+    private(set) var findTurnBearing: RssiEst.TurnBearing?
+    /// A body turn lasts this long (a slow 360°); the capture also stops early on full coverage.
+    static let findTurnDurationSec: Double = 12
     #if DEBUG
     /// UI tests: `-LinkUpUITestRadar6` seeds fake friends (no BLE, no location prompt).
     let radar6UITestFixture = ProcessInfo.processInfo.arguments.contains("-LinkUpUITestRadar6")
@@ -467,8 +553,12 @@ final class AppState: ObservableObject {
         static let pairedFriends = "linkup.pairedFriends.v1"
         static let scannedOrgKeys = "linkup.scannedOrgKeys.v1"
         static let readAnnouncementIds = "linkup.readAnnouncementIds.v1"
-        static let notificationStepDone = "linkup.notificationStepDone.v1"
+        // P1 (11a6cd45): step 2 of the first run. `answered` keeps "Not now" honest across launches;
+        // `enabled` is what actually gates the CoreBluetooth managers.
+        static let bluetoothStepAnswered = "linkup.permOnboarding.bluetoothAnswered.v1"
+        static let bluetoothUserEnabled = "linkup.permOnboarding.bluetoothEnabled.v1"
         static let hideMessagePreviews = "linkup.hideMessagePreviews.v1"
+        static let muteAlerts = "linkup.muteAlerts.v1"
         static let issueReportFrames = "linkup.issueReportFrames.v1"
         static let ownIssueReportTimes = "linkup.ownIssueReportTimes.v1"
         static let votedIssueReportIds = "linkup.votedIssueReportIds.v1"
@@ -476,6 +566,7 @@ final class AppState: ObservableObject {
         static let shareCrowdData = "linkup.shareCrowdData.v1"
         static let showsHeatmapLayer = "linkup.showsHeatmapLayer.v1"
         static let shareLocationNearby = "linkup.radar3.shareNearby.v1"
+        static let netLocationOptIn = "linkup.netLocationOptIn.v1"
         static let radar3PromptSeen = "linkup.radar3.promptSeen.v1"
     }
 
@@ -524,16 +615,33 @@ final class AppState: ObservableObject {
             forceQuitScheduler = UserNotificationForceQuitScheduler()
         }
         self.forceQuitNotifications = ForceQuitNotificationCoordinator(scheduler: forceQuitScheduler)
-        self.notificationStepDone = userDefaults.bool(forKey: DefaultsKey.notificationStepDone)
+        let storedBluetoothAnswered = userDefaults.object(forKey: DefaultsKey.bluetoothStepAnswered) as? Bool
+        let storedBluetoothEnabled = userDefaults.object(forKey: DefaultsKey.bluetoothUserEnabled) as? Bool
+        let bluetoothOnboarding = BluetoothOnboardingDefaults.initialState(
+            usernameChosen: userDefaults.bool(forKey: DefaultsKey.usernameChosen),
+            storedAnswered: storedBluetoothAnswered,
+            storedEnabled: storedBluetoothEnabled
+        )
+        self.bluetoothStepAnswered = bluetoothOnboarding.answered
+        self.bluetoothUserEnabled = bluetoothOnboarding.enabled
+        if bluetoothOnboarding.answered, storedBluetoothAnswered == nil {
+            // Upgrade from a build without step 2: record the answer so the step never appears later.
+            userDefaults.set(true, forKey: DefaultsKey.bluetoothStepAnswered)
+            userDefaults.set(bluetoothOnboarding.enabled, forKey: DefaultsKey.bluetoothUserEnabled)
+        }
         self.hideMessagePreviews = userDefaults.bool(forKey: DefaultsKey.hideMessagePreviews)
+        self.muteAlerts = userDefaults.bool(forKey: DefaultsKey.muteAlerts)
         self.shareCrowdData = userDefaults.bool(forKey: DefaultsKey.shareCrowdData)
         let storedShareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
         self.shareLocationNearby = storedShareLocationNearby
+        let storedNetLocationOptIn = userDefaults.bool(forKey: DefaultsKey.netLocationOptIn)
+        self.netLocationOptIn = storedNetLocationOptIn
         // UPLINK-IOS: the host comes from the build (`LinkUpNetLocBaseURL` ← `LINKUP_CLOUD_BASE_URL`), the
-        // opt-in from the switch above. Both must hold, and the switch is OFF by default.
+        // opt-ins from the two switches above. All three must hold, and both switches are OFF by default.
         self.netLocClient = NetLocClient(
             baseURLString: Bundle.main.object(forInfoDictionaryKey: CloudBackend.baseURLInfoKey) as? String,
-            optedIn: storedShareLocationNearby
+            optedIn: storedShareLocationNearby,
+            netLocationOptIn: storedNetLocationOptIn
         )
         self.showsHeatmapLayer = userDefaults.object(forKey: DefaultsKey.showsHeatmapLayer) as? Bool ?? true
         self.heatZones = heatZones ?? HeatZonesDocument.loadBundled()
@@ -696,47 +804,80 @@ final class AppState: ObservableObject {
         start()
     }
 
-    // MARK: - First run (NOTIF-1)
+    // MARK: - First run (P1 permission onboarding, task 11a6cd45)
 
-    /// username → notifications → Bluetooth (BLE starts, and asks for Bluetooth, only at `.done`).
+    /// username → Bluetooth. Two steps; the only OS prompt the first run can produce is Bluetooth, and only
+    /// from an explicit button on step 2 (audit be1b09e0 §5.1).
     var firstRunStep: FirstRunStep {
         #if DEBUG
         if radar6UITestFixture { return .done }
         #endif
         return FirstRunSequencer.step(
             needsUsername: needsUsernameOnboarding,
-            notificationStepDone: notificationStepDone,
-            authStatus: notificationStatusKnown ? announcementNotificationStatus : nil
+            bluetoothStepAnswered: bluetoothStepAnswered
         )
     }
 
     var showsNotificationsOffBanner: Bool {
+        MessageNotificationPolicy.showsOffBanner(
+            systemDenied: FirstRunSequencer.showsNotificationsOffBanner(
+                authStatus: notificationStatusKnown ? announcementNotificationStatus : nil
+            ),
+            muted: muteAlerts
+        )
+    }
+
+    /// Whether the off banner must send the user to iOS Settings (system permission denied), as opposed to
+    /// only unmuting LinkUp's own "Mute alerts".
+    var notificationsDeniedBySystem: Bool {
         FirstRunSequencer.showsNotificationsOffBanner(
             authStatus: notificationStatusKnown ? announcementNotificationStatus : nil
         )
     }
 
-    /// Answers the first-launch notifications card. "Allow" shows the system prompt first and moves on
-    /// only after it, so the Bluetooth prompt never stacks on top of it.
-    func completeNotificationStep(allow: Bool) {
-        guard allow else {
-            finishNotificationStep()
-            return
-        }
-        didRequestNotificationPermission = true
-        announcementNotificationClient.requestAuthorization { [weak self] granted in
-            Task { @MainActor in
-                guard let self else { return }
-                self.announcementNotificationStatus = granted ? .authorized : .denied
-                self.notificationStatusKnown = true
-                self.finishNotificationStep()
-            }
+    /// Answers step 2. "Enable Bluetooth" is the ONLY caller that starts the transport before the tab bar
+    /// appears, so it is the only thing that can make iOS show the Bluetooth prompt. "Not now" persists a
+    /// Limited Read-Only Mode and asks nothing.
+    func completeBluetoothStep(enable: Bool) {
+        answerBluetoothStep(enabled: enable)
+        if enable {
+            startBluetoothTransport()
         }
     }
 
-    private func finishNotificationStep() {
-        notificationStepDone = true
-        userDefaults.set(true, forKey: DefaultsKey.notificationStepDone)
+    /// "Enable Bluetooth" from the radar banner (or Settings) once Limited Read-Only Mode is on. Same effect as
+    /// answering the step with "Enable": the system prompt appears now, not earlier.
+    func enableBluetoothFromLimitedMode() {
+        guard !bluetoothUserEnabled else {
+            refreshBluetoothState()
+            return
+        }
+        answerBluetoothStep(enabled: true)
+        startBluetoothTransport()
+    }
+
+    private func answerBluetoothStep(enabled: Bool) {
+        bluetoothStepAnswered = true
+        bluetoothUserEnabled = enabled
+        userDefaults.set(true, forKey: DefaultsKey.bluetoothStepAnswered)
+        userDefaults.set(enabled, forKey: DefaultsKey.bluetoothUserEnabled)
+    }
+
+    /// Starts the transport if the user has enabled it; the CoreBluetooth managers are created inside
+    /// `LinkUpBLEManager.start()`, which is what makes iOS ask for Bluetooth.
+    private func startBluetoothTransport() {
+        guard autoStartsTransport else { return }
+        bleManager.start()
+        refreshBluetoothState()
+    }
+
+    /// Public outcome of the Bluetooth permission for the shared permission card.
+    var bluetoothPermissionOutcome: PermissionOutcome {
+        if bluetoothAvailability == .permissionDenied { return .denied }
+        if bluetoothAvailability == .unsupported { return .restricted }
+        if bluetoothAvailability == .available { return .granted }
+        // Never started (Limited Mode) or still initializing: the OS has not answered yet.
+        return .notDetermined
     }
 
     // MARK: - Message notifications (NOTIF-1 / LOW-9)
@@ -745,7 +886,12 @@ final class AppState: ObservableObject {
         appIsActive = active
         // iOS only delivers scan results for service-UUID scans in the background (LOW-9).
         bleManager.setBackgroundScanMode(!active)
-        if active { refreshAnnouncementNotificationStatus() }
+        if active {
+            refreshAnnouncementNotificationStatus()
+            // P1 (audit be1b09e0 §5.4): returning from iOS Settings re-reads the Bluetooth answer, so a
+            // permission granted there activates the feature immediately instead of on the next launch.
+            refreshBluetoothState()
+        }
         refreshRadar3BackgroundLocation()
     }
 
@@ -814,7 +960,8 @@ final class AppState: ObservableObject {
             openChatFriendId: openChatFriendId,
             appIsActive: isInForeground,
             authorized: true,
-            hidePreviews: hideMessagePreviews
+            hidePreviews: hideMessagePreviews,
+            muted: muteAlerts
         )
         // Cheap checks first; the authorization status is read only when a notification would be shown.
         guard MessageNotificationPolicy.content(for: input) != nil else { return }
@@ -827,6 +974,7 @@ final class AppState: ObservableObject {
                 current.authorized = status == .authorized
                 current.openChatFriendId = self.openChatFriendId
                 current.appIsActive = self.isInForeground
+                current.muted = self.muteAlerts
                 if let content = MessageNotificationPolicy.content(for: current) {
                     self.messageNotificationPoster.post(content)
                 }
@@ -846,7 +994,11 @@ final class AppState: ObservableObject {
         }
         #endif
         forceQuitNotifications.enable()
-        bleManager.start()
+        // P1 (11a6cd45): Limited Read-Only Mode never creates the CoreBluetooth managers, so the OS Bluetooth
+        // prompt can only appear after the user answered step 2 with "Enable Bluetooth" (or the radar banner).
+        if bluetoothUserEnabled {
+            bleManager.start()
+        }
         headingMonitor.start()
         refreshAnnouncementNotificationStatus()
         startCrowdRefresh()
@@ -1440,6 +1592,7 @@ final class AppState: ObservableObject {
             engine.markSent(msgId: msgId, to: peerUserId)
             Task { @MainActor in
                 self?.markMessageHandedOff(msgId)
+                self?.notePairingAckDelivered(msgId: msgId, peerId: peerUserId)
             }
         }
 
@@ -1474,6 +1627,20 @@ final class AppState: ObservableObject {
                 self?.handleIncomingRawFrame(rawFrame, fromPeerId: nil)
             }
         }
+    }
+
+    /// PAIR-ACK: the transport wrote the `FRIEND_ACK` to the initiator (`SPEC.md §6.2` `sent_to` arrived), so the
+    /// path is now known — log `pairing_ack_tx_path` with it and how long the ACK took to leave after the REQ.
+    private func notePairingAckDelivered(msgId: Data, peerId: Data) {
+        guard let pending = pendingPairingAckByPeer[peerId], pending.msgId == msgId else { return }
+        pendingPairingAckByPeer.removeValue(forKey: peerId)
+        eventLogger.logPairingAckTxPath(
+            msgId: msgId,
+            peerId: peerId,
+            path: PairingAckPath.identityConnect.rawValue,
+            hadIdentifiedLink: pending.hadIdentifiedLink,
+            msSinceReq: Int(Date().timeIntervalSince(pending.queuedAt) * 1000)
+        )
     }
 
     private func handlePeerDiscovered(userId: Data, name: String, rssi: Int, peripheralId: UUID) {
@@ -1519,9 +1686,11 @@ final class AppState: ObservableObject {
             discoveredPeers[idx].lastSeen = now
             discoveredPeers[idx].peripheralId = peripheralId
             if findFriendId == userId {
-                findRssiSamples.append((t: now.timeIntervalSince1970, rssi: reading.filteredRssiDbm))
-                findRssiSamples.removeAll { now.timeIntervalSince1970 - $0.t > 10 }
+                radar6StepFindWarmth(now: now, kalmanRssi: reading.filteredRssiDbm)
             }
+            // LOC-RSSI-EST (method C): the walk aperture pairs the finder's RSSI series with the finder's own
+            // GPS track, and a body-turn capture needs (heading, RSSI) while the finder rotates. RAM only.
+            radarRecordRssiSample(friendId: userId, t: now.timeIntervalSince1970, rssi: reading.filteredRssiDbm)
         } else {
             discoveredPeers.append(
                 RadarPeer(
@@ -1776,6 +1945,34 @@ final class AppState: ObservableObject {
         logEventCount = 0
     }
 
+    #if DEBUG
+    // MARK: - Debug Diagnostic Seams (42c15e2f, DEBUG only)
+
+    /// Mirrors Android `setDemoBlockedPeer`: drops direct RX from `id` (logged as LOG-v1 `demo_obstacle`)
+    /// and skips outbound transfers to `id` so 1–2 hop relay paths can be exercised on a 3-phone table.
+    func setDemoBlockedPeer(_ id: Data, _ blocked: Bool) {
+        bleManager.setDemoBlockedPeer(id, blocked)
+        demoBlockedPeers = bleManager.demoBlockedPeers
+    }
+
+    /// Mirrors Android `resetPassiveCrowdCounter`: resets the windowed passive HLL sketches, close-ring
+    /// estimator, hysteresis, pending advert batcher, published crowd count/display, and shared widget store.
+    func resetPassiveCrowdCounter() {
+        windowedCrowd = WindowedCrowdEstimator()
+        closeRingCrowd = WindowedCrowdEstimator()
+        crowdLevelHysteresis = CrowdLevelHysteresis()
+        _ = advertBatcher.drain()
+        hllCrowdCount = 0
+        crowdDisplay = .insufficient(devices: 0)
+        localCrowdLevel = nil
+        storedPeopleRange = nil
+        storedCrowdStage = nil
+        stages = stageStore.setLocalCrowd(0, peopleRange: nil, forStage: nil)
+        WidgetCenter.shared.reloadAllTimelines()
+        eventLogger.logHLLEstimate(stage: crowdStageName ?? "Near you", estimate: 0)
+    }
+    #endif
+
     // MARK: - Frame Handling
 
     @discardableResult
@@ -1785,6 +1982,20 @@ final class AppState: ObservableObject {
         now: UInt32? = nil
     ) -> ReceiveOutcome {
         let resolvedNow = now ?? UInt32(Date().timeIntervalSince1970)
+        #if DEBUG
+        let decodedForObstacle = try? LinkUpFrame.decode(rawFrame)
+        let directSenderId: Data? = fromPeerId ?? decodedForObstacle.flatMap { frame in
+            frame.hopCount == 0 ? frame.srcId : frame.hopTrace.last
+        }
+        if let directSenderId, bleManager.isDemoBlockedPeer(directSenderId) {
+            eventLogger.logDrop(
+                reason: DropReason.demoObstacle.rawValue,
+                frame: decodedForObstacle,
+                peerId: directSenderId
+            )
+            return .drop(.demoObstacle)
+        }
+        #endif
         let outcome = relayEngine.receive(rawFrame: rawFrame, now: resolvedNow, peerId: fromPeerId)
 
         if let delivered = outcome.deliveredFrame {
@@ -1907,7 +2118,27 @@ final class AppState: ObservableObject {
             switch pairingEngine.handleIncomingFriendReq(frame, existingFriendKeys: existingKeys, now: ts) {
             case let .promptAndSendAck(prompt, ackFrame):
                 relayEngine.originate(ackFrame, now: UInt64(ackFrame.createdAt))
-                bleManager.notifyNewEligibleFrame(for: frame.srcId)
+                // PAIR-ACK (field bug fe31fd99 / 362c3875): at this instant the responder usually has never
+                // scanned the initiator, so `notifyNewEligibleFrame` had nothing to connect to and the ACK sat
+                // in the outbox until its 30 s TTL expired. Ask the transport for an urgent discovery +
+                // IDENTITY connect for this peer and record whether it already had a link, so the next field
+                // log names the cause.
+                let ackWindow = TimeInterval(PairingEngine.friendAckTTLSec)
+                let delivery = bleManager.requestUrgentDelivery(
+                    for: frame.srcId,
+                    windowSeconds: ackWindow
+                )
+                pendingPairingAckByPeer[frame.srcId] = PendingPairingAck(
+                    msgId: ackFrame.msgId,
+                    hadIdentifiedLink: delivery.hasIdentifiedLink,
+                    queuedAt: Date()
+                )
+                eventLogger.logPairingAckQueued(
+                    msgId: ackFrame.msgId,
+                    peerId: frame.srcId,
+                    context: delivery,
+                    windowSec: Int(ackWindow)
+                )
                 activeResponderPrompt = prompt
                 pairingStatusBanner = nil
                 updatePairingTimerState()
@@ -1943,7 +2174,12 @@ final class AppState: ObservableObject {
                     x25519PublicKey: peer.x25519PublicKey
                 )
                 relayEngine.originate(receiptFrame, now: UInt64(receiptFrame.createdAt))
-                bleManager.notifyNewEligibleFrame(for: frame.srcId)
+                // PAIR-ACK: the RECEIPT is the same one-shot situation as the ACK — `SPEC.md §7.4` says A keeps
+                // the friend only once this RECEIPT arrives, so it gets the same urgent delivery window.
+                bleManager.requestUrgentDelivery(
+                    for: frame.srcId,
+                    windowSeconds: TimeInterval(PairingEngine.friendAckTTLSec)
+                )
                 activeResponderPrompt = nil
                 updatePairingTimerState()
                 let notice = "Added \(friend.displayName)"
@@ -2609,7 +2845,11 @@ final class AppState: ObservableObject {
                 x25519PublicKey: peer.x25519PublicKey
             )
             relayEngine.originate(receiptFrame, now: UInt64(receiptFrame.createdAt))
-            bleManager.notifyNewEligibleFrame(for: peer.userId)
+            // PAIR-ACK: same one-shot RECEIPT situation as above (§7.4) — urgent, not just cooldown-bypassed.
+            bleManager.requestUrgentDelivery(
+                for: peer.userId,
+                windowSeconds: TimeInterval(PairingEngine.friendAckTTLSec)
+            )
             activeResponderPrompt = nil
             updatePairingTimerState()
             let notice = "Added \(friend.displayName)"
@@ -3061,6 +3301,8 @@ final class AppState: ObservableObject {
         alert: OrganizerBroadcast,
         organizerLabel: String
     ) {
+        // b491a7dd: "Mute alerts" suppresses the system notification (the announcement still shows in the app).
+        guard MessageNotificationPolicy.shouldNotifyAnnouncement(muted: muteAlerts, isDuplicate: false) else { return }
         // 30f6662a: notifications are release-facing too — no hop count or key label.
         let payload = AnnouncementNotificationPayload(
             identifier: "linkup.announcement.\(alert.id.hexString)",
@@ -3072,7 +3314,7 @@ final class AppState: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.announcementNotificationStatus = status
-                guard status == .authorized else { return }
+                guard status == .authorized, !self.muteAlerts else { return }
                 self.announcementNotificationClient.schedule(payload, completion: nil)
             }
         }
@@ -3171,13 +3413,17 @@ final class AppState: ObservableObject {
 struct Radar6Friend: Identifiable, Equatable {
     let id: Data
     let name: String
-    /// nil → no GPS / UWB: listed under "Nearby, no direction".
+    /// nil → no GPS / UWB / RSSI estimate: listed under "Nearby, no direction".
     let plot: Radar6.Plot?
     let rssiDistanceM: Double?
     /// Seconds since the friend's position arrived (nil for UWB / RSSI only).
     let updatedAgeSec: Int?
     let viaInternet: Bool
     let uwb: Bool
+    /// LOC-FUSE: the methods that produced this fix (`ble` / `net` / `rssi`, or `uwb`), shown as "GPS·NET·RSSI".
+    var sources: [String] = []
+    /// LOC-FUSE: the methods disagree — the fix survives, but the card says the location is imprecise.
+    var conflict: Bool = false
 }
 
 extension AppState {
@@ -3186,6 +3432,53 @@ extension AppState {
     func radar6RecordOwnFix(_ fix: Radar6.Fix) {
         radar6OwnHistory.append(fix)
         radar6OwnHistory.removeAll { fix.t - $0.t > Radar6.smoothWindowSec }
+        // LOC-RSSI-EST C1 pairs RSSI with the finder's own track over the whole walk window (60 s).
+        ownTrackForRssi.append(RssiEst.TrackPoint(latitude: fix.latitude, longitude: fix.longitude,
+                                                 t: fix.t, accuracyM: fix.accuracyM))
+        ownTrackForRssi.removeAll { fix.t - ($0.t ?? fix.t) > RssiEst.maxWalkWindowSec }
+    }
+
+    /// One BLE RSSI sample of `friendId` on the finder's clock; keeps the walk window and, while a body turn
+    /// is running for that friend, records the (heading, RSSI) pair the body-turn fit needs.
+    fileprivate func radarRecordRssiSample(friendId: Data, t: Double, rssi: Double) {
+        guard t.isFinite, rssi.isFinite else { return }
+        var list = rssiSamplesByFriend[friendId] ?? []
+        list.append((t: t, rssi: rssi))
+        list.removeAll { t - $0.t > RssiEst.maxWalkWindowSec }
+        rssiSamplesByFriend[friendId] = list
+        if friendId == findFriendId {
+            if findTurnStartedAt != nil, headingDegrees.isFinite, findTurnSamples.count < 240 {
+                // Body attenuation of the rotating finder: one (heading, RSSI) pair per sample.
+                findTurnSamples.append((headingDeg: headingDegrees, rssi: rssi))
+            }
+            refreshFindWalkEstimate(now: t)
+        }
+    }
+
+    /// LOC-RSSI-EST C1 for the friend open in Find (5–15 m accuracy, method C `rssi` of LOC-FUSE).
+    /// Recomputed only when a new sample arrives: the grid posterior is the expensive part of method C.
+    private func refreshFindWalkEstimate(now: Double) {
+        guard let id = findFriendId else {
+            findWalkEstimate = nil
+            findWalkEstimateAt = nil
+            findWalkEstimateKey = nil
+            return
+        }
+        let samples = rssiSamplesByFriend[id] ?? []
+        guard samples.count >= Int(RssiEst.minWalkSamples), let newest = samples.last?.t else {
+            findWalkEstimate = nil
+            findWalkEstimateAt = nil
+            findWalkEstimateKey = nil
+            return
+        }
+        if let key = findWalkEstimateKey, key.count == samples.count, key.newest == newest { return }
+        let estimate = RssiEst.estimateFromWalk(
+            samples.map { RssiEst.Sample(t: $0.t, rssi: $0.rssi) },
+            ownTrack: ownTrackForRssi
+        )
+        findWalkEstimate = estimate
+        findWalkEstimateAt = estimate == nil ? nil : newest
+        findWalkEstimateKey = (count: samples.count, newest: newest)
     }
 
     /// Copies the newest BLE / NET fix of every keyed friend into the smoothing history (once per fix).
@@ -3209,20 +3502,39 @@ extension AppState {
         }
     }
 
-    /// r6 plot for one friend: UWB point if RADAR-2 ranges it, else a GPS point from the smoothed positions
-    /// (own fix ≤ 10 s, friend fix within its TTL), else nil.
-    func radar6Plot(for friendId: Data, now: Date = Date()) -> (plot: Radar6.Plot, ageSec: Int?, viaInternet: Bool, uwb: Bool)? {
+    /// LOC-FUSE §2: this friend's location methods on the local (finder) receive clock, in the reference's
+    /// order — A `ble` (RADAR-3 `LOC`), B `net` (NET-LOC mailbox), C `rssi` (LOC-RSSI-EST walk aperture).
+    /// Method C is computed on this phone only and only for the friend open in Find, so it costs no radio.
+    func fuseSources(for friendId: Data, now: Double) -> [LocFuse.Source] {
+        let ts = UInt32(max(0, min(now, Double(UInt32.max))))
+        var out: [LocFuse.Source] = []
+        if let ble = Radar3.cachedFix(locationSharing.entry(for: friendId), now: ts) {
+            out.append(LocFuse.Source(source: LocFuse.Method.ble, latitude: ble.latitude,
+                                      longitude: ble.longitude, accuracyM: ble.accuracyMeters,
+                                      at: Double(ble.rxAt)))
+        }
+        if let net = locationSharing.netEntry(for: friendId)?.netFix, let rx = net.rxAt {
+            out.append(LocFuse.Source(source: LocFuse.Method.net, latitude: net.latitude,
+                                      longitude: net.longitude, accuracyM: net.accuracyMeters, at: Double(rx)))
+        }
+        if friendId == findFriendId, let at = findWalkEstimateAt,
+           let source = RssiEst.toFuseSource(findWalkEstimate, at: at) {
+            out.append(source)
+        }
+        return out
+    }
+
+    /// r6 plot for one friend: UWB point if RADAR-2 ranges it, else the LOC-FUSE fix (weighted mean of the
+    /// methods, outliers eliminated) handed to `Radar6.plotGPS`, else nil ("Nearby, no direction").
+    /// With no NET / RSSI evidence the fusion returns the BLE fix itself, so the radar degrades to exactly the
+    /// GPS point it draws today — it never invents a fix.
+    func radar6Plot(for friendId: Data, now: Date = Date())
+        -> (plot: Radar6.Plot, ageSec: Int?, viaInternet: Bool, uwb: Bool, sources: [String], conflict: Bool)? {
         if case let .uwb(bearing, distance) = radarDirectionSources[friendId],
            let p = Radar6.plotUWB(bearingDeg: bearing, distanceM: distance) {
-            return (p, nil, false, true)
+            // UWB outranks the fusion at Find range (LOC-FUSE §1): shown as a source, never fused.
+            return (p, nil, false, true, ["uwb"], false)
         }
-        // r6 rule 1 validity (own fix ≤ 10 s, BLE LOC ≤ 45 s / NET ≤ 60 s) is RADAR-3's source selection.
-        let gpsValid: Bool
-        switch radarDirectionSources[friendId] {
-        case .gps, .uwb: gpsValid = true
-        default: gpsValid = false
-        }
-        guard gpsValid else { return nil }
         let t = now.timeIntervalSince1970
         guard let location = lastLocation, location.horizontalAccuracy > 0 else { return nil }
         let ownNow = Radar6.OwnNow(
@@ -3233,36 +3545,53 @@ extension AppState {
         )
         let ownCurrentT = location.timestamp.timeIntervalSince1970
         let ownHistory = radar6OwnHistory.filter { $0.t != ownCurrentT }
-        // Peer: the source RADAR-3 selected (BLE LOC first, else NET), with that source's earlier fixes.
-        let history = radar6PeerHistory[friendId] ?? []
-        let ts = UInt32(t)
-        let ble = Radar3.cachedFix(locationSharing.entry(for: friendId), now: ts)
-        let viaInternet = ble == nil
-        let peer: Radar6.Fix
-        if let ble {
-            peer = Radar6.Fix(latitude: ble.latitude, longitude: ble.longitude, accuracyM: ble.accuracyMeters, t: Double(ble.rxAt))
-        } else if let n = locationSharing.netEntry(for: friendId)?.netFix, let rx = n.rxAt {
-            peer = Radar6.Fix(latitude: n.latitude, longitude: n.longitude, accuracyM: n.accuracyMeters, t: Double(rx))
-        } else {
+        // Peer: the FUSED fix (LOC-FUSE §3–§6), not only the BLE one. `peerHistory` stays the raw history:
+        // r6's 10 s smoothing is about a moving friend, not about which transport delivered the fix.
+        let sources = fuseSources(for: friendId, now: t)
+        guard let fused = LocFuse.fuse(sources, now: t), let peer = LocFuse.peerFix(fused, now: t) else {
             return nil
         }
-        let peerHistory = history.filter { $0.viaInternet == viaInternet && $0.fix != peer }.map(\.fix)
-        let maxAge = Double(viaInternet ? Radar3.netFixMaxAgeSec : Radar3.cacheTtlSec)
+        let viaInternet = !fused.used.contains(LocFuse.Method.ble)
+        let history = radar6PeerHistory[friendId] ?? []
+        let peerHistory = history.filter { $0.viaInternet == viaInternet }.map(\.fix)
+        // LOC-FAR (6db53ab1): the friend's fresh BLE signal (CAL-2 Kalman RSSI) can override a far indoor GPS distance.
+        let blePeer = discoveredPeers.first { $0.userId == friendId }
         guard let plot = Radar6.plotGPS(now: t, own: ownNow, peer: peer, ownHistory: ownHistory,
-                                        peerHistory: peerHistory, peerMaxAgeSec: maxAge) else { return nil }
-        let ageSec = Int(max(0, t - peer.t))
+                                        peerHistory: peerHistory,
+                                        rssiDbm: blePeer?.smoothedRSSI,
+                                        rssiAgeSec: blePeer.map { t - $0.lastSeen.timeIntervalSince1970 },
+                                        rssiDistanceM: blePeer?.estimatedMeters) else { return nil }
+        radar6LogPlot(friendId: friendId, plot: plot, blePeer: blePeer, now: t)
+        // Age of the freshest method that contributed: the fused fix is stamped `now`, but the GPS reading
+        // inside it may be tens of seconds old, and the card must say so.
+        let contributing = sources.filter { fused.used.contains($0.source) }
+        let ageSec = Int(max(0, (contributing.map { t - $0.at }.min()) ?? 0).rounded())
         if case let .uwb(_, uwbDistance) = radarDirectionSources[friendId], uwbDistance.isFinite {
             // Distance-only UWB (bearing outside the NI field of view): GPS bearing, UWB distance.
             var p = plot
             p.distanceM = uwbDistance
+            p.rssiOverride = false // UWB ranging outranks the RSSI estimate
             p.precision = Radar6.precision(distanceM: uwbDistance, haloM: p.haloM)
             p.label = Radar6.label(distanceM: uwbDistance, haloM: p.haloM)
-            return (p, ageSec, viaInternet, true)
+            return (p, ageSec, viaInternet, true, fused.used, fused.conflict)
         }
-        return (plot, ageSec, viaInternet, false)
+        return (plot, ageSec, viaInternet, false, fused.used, fused.conflict)
     }
 
-    /// Every paired friend the radar can show: a point (GPS / UWB) or, if only seen over BLE, a list row.
+    /// LOC-FAR (LOC-FUSE §8): LOG-v1 `radar_plot` buckets for a GPS point, at most once per friend per 30 s
+    /// unless the detail changes. Never coordinates.
+    private func radar6LogPlot(friendId: Data, plot: Radar6.Plot, blePeer: RadarPeer?, now t: Double) {
+        let rssiAge = blePeer.map { t - $0.lastSeen.timeIntervalSince1970 }
+        let fresh = (rssiAge.map { $0 >= 0 && $0 <= Radar6.closeRssiMaxAgeSec } ?? false) ? blePeer?.smoothedRSSI : nil
+        let detail = Radar6.logDetail(plot, freshRssiDbm: fresh)
+        if let last = radar6PlotLogState[friendId], last.detail == detail, t - last.at < Radar6.logMinIntervalSec { return }
+        radar6PlotLogState[friendId] = (detail, t)
+        var values: [String: LogDetailValue] = detail.mapValues { .string($0) }
+        values["rssi_override"] = .bool(plot.rssiOverride)
+        eventLogger.logRadarPlot(peerId: friendId, detail: values, nowMs: Int64(t * 1000))
+    }
+
+    /// Every paired friend the radar can show: a point (fused GPS / UWB) or, if only seen over BLE, a list row.
     func radar6Friends(now: Date = Date()) -> [Radar6Friend] {
         let ble = Dictionary(discoveredPeers.map { ($0.userId, $0) }, uniquingKeysWith: { a, _ in a })
         return pairedFriends.compactMap { f in
@@ -3270,7 +3599,8 @@ extension AppState {
             let name = f.displayName.isEmpty ? (peer?.displayName ?? "Friend") : f.displayName
             if let r = radar6Plot(for: f.id, now: now) {
                 return Radar6Friend(id: f.id, name: name, plot: r.plot, rssiDistanceM: peer?.estimatedMeters,
-                                    updatedAgeSec: r.ageSec, viaInternet: r.viaInternet, uwb: r.uwb)
+                                    updatedAgeSec: r.ageSec, viaInternet: r.viaInternet, uwb: r.uwb,
+                                    sources: r.sources, conflict: r.conflict)
             }
             guard let peer else { return nil }
             return Radar6Friend(id: f.id, name: name, plot: nil, rssiDistanceM: peer.estimatedMeters,
@@ -3288,6 +3618,24 @@ extension AppState {
             findUsedUWB = true
             radar6FindUWBUsed += 1
         }
+        radar6AdvanceFindTurn(now: now)
+        // FIND-WARMTH: a GPS-only friend sends no adverts, so the 1 s tick also samples the distance.
+        if findFriendId != nil { radar6StepFindWarmth(now: now) }
+    }
+
+    // MARK: LOC-RSSI-EST C2: Find body turn ("Turn 360° to find the direction")
+
+    /// Ends the capture once a full turn is in the bag (or the window closes) and fits the cardioid.
+    private func radar6AdvanceFindTurn(now: Date) {
+        guard let startedAt = findTurnStartedAt else { return }
+        let elapsed = now.timeIntervalSince1970 - startedAt
+        let covered = findTurnCoverageDeg
+        guard elapsed >= Self.findTurnDurationSec || covered >= 330 else { return }
+        findTurnStartedAt = nil
+        // A cone, never a position: a body-turn bearing does not enter LOC-FUSE (LOC-FUSE §1).
+        findTurnBearing = RssiEst.estimateBearingFromTurn(findTurnSamples.map {
+            RssiEst.HeadingSample(headingDeg: $0.headingDeg, rssi: $0.rssi)
+        })
     }
 
     // MARK: Find mode
@@ -3297,8 +3645,14 @@ extension AppState {
         guard isPaired(friendId) else { return }
         if findFriendId != nil { stopFind() }
         findFriendId = friendId
-        findRssiSamples = []
+        resetFindWarmth()
         findUsedUWB = false
+        findWalkEstimate = nil
+        findWalkEstimateAt = nil
+        findWalkEstimateKey = nil
+        findTurnStartedAt = nil
+        findTurnSamples = []
+        findTurnBearing = nil
         radar6FindSessions += 1
         headingMonitor.setFindMode(true)
         findUWBTask?.cancel()
@@ -3312,7 +3666,13 @@ extension AppState {
     func stopFind() {
         guard let id = findFriendId else { return }
         findFriendId = nil
-        findRssiSamples = []
+        resetFindWarmth()
+        findWalkEstimate = nil
+        findWalkEstimateAt = nil
+        findWalkEstimateKey = nil
+        findTurnStartedAt = nil
+        findTurnSamples = []
+        findTurnBearing = nil
         findUWBTask?.cancel()
         findUWBTask = nil
         uwbCoordinator.stopFind(for: id)
@@ -3320,9 +3680,62 @@ extension AppState {
         refreshRadar3BackgroundLocation()
     }
 
-    /// Warmer / colder from the RSSI trend of the found friend.
-    var findTrend: Radar6.Trend {
-        Radar6.rssiTrend(findRssiSamples)
+    // MARK: FIND-WARMTH (d4b9c76f, core/radar/warmth.mjs)
+
+    private func resetFindWarmth() {
+        findWarmthTracker = FindWarmth.Tracker()
+        findWarmthLastStepAt = nil
+        if findWarmth != nil { findWarmth = nil }
+    }
+
+    /// One warmth sample of the found friend: the best distance now (UWB, GPS/fused outside its halo, CAL-2 RSSI)
+    /// plus, on an advert, its Kalman RSSI. Called on each advert of the found friend and on the 1 s radar tick;
+    /// distance samples closer than 0.2 s apart are skipped (RSSI is still recorded for the trend).
+    func radar6StepFindWarmth(now: Date = Date(), kalmanRssi: Double? = nil) {
+        guard let id = findFriendId else { return }
+        let t = now.timeIntervalSince1970
+        var distance: Double?
+        if kalmanRssi == nil || findWarmthLastStepAt.map({ t - $0 >= 0.2 }) ?? true {
+            let friend = radar6Friends(now: now).first { $0.id == id }
+            distance = FindWarmth.bestDistance(
+                uwbM: friend?.uwb == true ? friend?.plot?.distanceM : nil,
+                gpsDistanceM: friend?.uwb == true ? nil : friend?.plot?.distanceM,
+                gpsHaloM: friend?.plot?.haloM,
+                rssiDistanceM: friend?.rssiDistanceM
+            )?.distanceM
+            findWarmthLastStepAt = t
+        }
+        let out = findWarmthTracker.step(now: t, distanceM: distance, rssi: kalmanRssi)
+        if out != findWarmth { findWarmth = out }
+    }
+
+    /// LOC-RSSI-EST C2: starts the "Turn 360° to find the direction" capture (finder turns with the phone
+    /// against the chest; body attenuation makes a cardioid whose peak points at the friend).
+    func startFindTurn(now: Date = Date()) {
+        guard findFriendId != nil else { return }
+        findTurnSamples = []
+        findTurnBearing = nil
+        findTurnStartedAt = now.timeIntervalSince1970
+    }
+
+    /// Cancels a running body turn without producing a cone.
+    func cancelFindTurn() {
+        findTurnStartedAt = nil
+        findTurnSamples = []
+        findTurnBearing = nil
+    }
+
+    var isFindingTurn: Bool { findTurnStartedAt != nil }
+
+    /// Heading coverage of the capture so far (deg of the 360°), so the UI can say "keep turning".
+    var findTurnCoverageDeg: Double {
+        guard findTurnStartedAt != nil, !findTurnSamples.isEmpty else { return 0 }
+        let width = 360.0 / RssiEst.turnSectorCount
+        let sectors = Set(findTurnSamples.map {
+            min(Int(RssiEst.turnSectorCount) - 1,
+                max(0, Int((RadarDirectionMath.normalizeDegrees($0.headingDeg) / width).rounded(.down))))
+        })
+        return Double(sectors.count) * width
     }
 
     // MARK: UI-test fixture (DEBUG only)

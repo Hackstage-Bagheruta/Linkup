@@ -73,7 +73,8 @@ class Radar6FixHistoryTest {
         val sm = history.smoothed(nowSec = 105L)
         assertNotNull(sm)
         assertTrue("200 m jump resets the average", sm!!.reset)
-        assertEquals(2, sm.samples)
+        // RADAR-6d: the fix discarded by the reset does not count towards `samples` (core 7e7e352).
+        assertEquals(1, sm.samples)
         assertEquals(43.967693609292134, sm.lat, 1e-9)
         assertEquals(10.0, sm.accuracyM, 1e-9)
     }

@@ -30,7 +30,7 @@ Environment:
 | `HEAT_SIGNING_SEED_HEX` | public Demo Test Key #1 seed | Ed25519 seed; must match `key_id` in the org-key table |
 | `HEAT_ORG_KEYS_PATH` | `ios/LinkUp/Resources/org_keys.json` | public-key trust table (see below) |
 | `HEAT_ZONES_PATH` | `fixtures/map/heat_zones.json` | fixed zone polygons |
-| `HEAT_REEMIT_SEC` | `90` | signed snapshot cache/re-emit interval |
+| `HEAT_REEMIT_SEC` | `90` | snapshot cache/re-emit interval; reported as `reemit_sec` by both `/health` and the `/heatmap` body (envelope metadata, not part of the signed frame) |
 | `HEAT_ORGANIZER_TOKEN` | unset (endpoint disabled) | bearer token for `POST /organizer` |
 | `HEAT_TRUSTED_PROXIES` | `127.0.0.1,::1` | hops allowed to speak for the client via `CF-Connecting-IP`; empty = trust none |
 
@@ -130,3 +130,17 @@ The tests start the server on an ephemeral port with a controllable clock and co
 accept + rate limit, bad signature, a verifiable signed HEATMAP frame, `/loc` round-trip/latest-wins/TTL,
 malformed `/loc` bodies/paths, `405`/`404` routing, the `413` body caps, the trusted-proxy client-IP rules
 (unit + end-to-end through the Sybil IP-prefix caps), and graceful `SIGTERM` shutdown behaviour of the worker.
+
+### End-to-end chain check (task `176ee670`)
+
+```bash
+node server/heatmap/verify_local_e2e.mjs
+```
+
+Spawns this server as a child process on a free loopback port and walks the crowd chain the way the phones
+do it — 3 signed `POST /crowd` from distinct `/24`s, `GET /heatmap`, verification of the 126 B frame against
+`fixtures/org_keys.test.json`, the BLE relay (`relayHeatmapFrame` at hop 1 and 2, hop 3 refused), an offline
+`HeatmapClientStore` applying the relayed frame, the Release `unknown_key_id` drop (AUDIT-1), the
+`reemit_sec` cache/re-sign cycle, expiry at `ttl+1`, and the `POST /organizer` override. Exit code 0 means
+every step passed; CI runs it after the unit tests, and its output is the evidence in
+`docs/ops/FIELD-HEATMAP-CHECKLIST.md` §1.

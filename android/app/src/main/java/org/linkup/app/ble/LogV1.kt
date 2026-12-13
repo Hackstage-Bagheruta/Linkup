@@ -2,6 +2,7 @@ package org.linkup.app.ble
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.FrameType
 import org.linkup.app.protocol.LinkUpFrame
@@ -33,6 +34,17 @@ enum class LogV1Event(val wireName: String) {
     BCAST_VERIFY("bcast_verify"),
     HLL_ESTIMATE("hll_estimate"),
     RELAY_STATS("relay_stats"),
+
+    /**
+     * PAIR-ACK (`513d0bd2`, iOS `fe31fd99`): a one-shot pairing frame (`FRIEND_ACK`, `RECEIPT`) was queued
+     * for a peer, with the transport facts that decide whether it can leave. Additive per the rules in
+     * `docs/spec/LOG-v1-relay-counters.md` §"New events".
+     */
+    PAIRING_ACK_QUEUED("pairing_ack_queued"),
+    PAIRING_ACK_TX_PATH("pairing_ack_tx_path"),
+
+    /** LOC-FAR (`6db53ab1`, LOC-FUSE §8): one r6 GPS point as buckets. Never coordinates. */
+    RADAR_PLOT("radar_plot"),
 }
 
 data class LogV1Record(
@@ -186,12 +198,16 @@ class JsonlRingLogStore(
 
 /**
  * Typed LOG-v1 event emitter backed by [JsonlRingLogStore].
+ *
+ * AUDIT-X: [enabled] defaults to `false` so a new construction site that forgets the gate cannot
+ * ship the peer log into a release build (AUDIT-5 wired the production site to
+ * `enabled = BuildConfig.DEBUG`; this makes the class fail closed instead of fail open).
  */
 class LogV1Logger(
     ownUserId: Bytes8,
     val store: JsonlRingLogStore,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
 ) {
     private val devHex: String = ownUserId.toHex()
 
@@ -389,6 +405,69 @@ class LogV1Logger(
     /** TE-0 addendum `relay_stats`: cumulative relay counters, written every 60 s while transport runs. */
     fun relayStats(detail: Map<String, Any?>): LogV1Record =
         emit(LogV1Event.RELAY_STATS, detail = detail)
+
+    /** LOC-FAR `radar_plot`: [detail] from `Radar6.logDetail` (buckets + label + rssi_override only). */
+    fun radarPlot(peerId: Bytes8, detail: Map<String, Any?>): LogV1Record =
+        emit(LogV1Event.RADAR_PLOT, peer = peerId, detail = detail)
+
+    /**
+     * PAIR-ACK: a `FRIEND_ACK` (or `RECEIPT`) was queued. `had_identified_link == false` is the case that
+     * failed in the field: nothing could connect to the initiator until it was discovered and its
+     * `IDENTITY` read. `active_sessions`/`free_slots` separate that from a saturated 4-connection budget
+     * and `background_scan` flags a throttled scan. Detail keys match iOS exactly.
+     */
+    fun pairingAckQueued(
+        frame: LinkUpFrame,
+        peerId: Bytes8,
+        hasIdentifiedLink: Boolean,
+        transportRunning: Boolean,
+        backgroundScan: Boolean,
+        activeSessions: Int,
+        windowSec: Int,
+    ): LogV1Record = emit(
+        LogV1Event.PAIRING_ACK_QUEUED,
+        msgId = frame.msgId,
+        type = frame.type,
+        hop = frame.hopCount,
+        src = frame.srcId,
+        dst = frame.dstId,
+        peer = peerId,
+        detail = linkedMapOf(
+            "had_identified_link" to hasIdentifiedLink,
+            "transport_running" to transportRunning,
+            "background_scan" to backgroundScan,
+            "active_sessions" to activeSessions,
+            "free_slots" to (BleSpec.MAX_OUTBOUND_CONNECTIONS - activeSessions).coerceAtLeast(0),
+            "window_s" to windowSec,
+        ),
+    )
+
+    /**
+     * PAIR-ACK: the pairing frame left the phone. `path` is `same-link` | `pull` | `identity-connect` (only
+     * `identity-connect` is implementable on the v1 GATT profile); `ms_since_req` is queue -> last-chunk
+     * write ack. An initiator that never gets the ACK leaves no `pairing_ack_tx_path` line: absence next to
+     * a `pairing_ack_queued` line is itself the signal.
+     */
+    fun pairingAckTxPath(
+        frame: LinkUpFrame,
+        peerId: Bytes8,
+        path: String,
+        hadIdentifiedLink: Boolean,
+        msSinceReq: Long,
+    ): LogV1Record = emit(
+        LogV1Event.PAIRING_ACK_TX_PATH,
+        msgId = frame.msgId,
+        type = frame.type,
+        hop = frame.hopCount,
+        src = frame.srcId,
+        dst = frame.dstId,
+        peer = peerId,
+        detail = linkedMapOf(
+            "path" to path,
+            "had_identified_link" to hadIdentifiedLink,
+            "ms_since_req" to msSinceReq,
+        ),
+    )
 
     /** Keeps all canonical keys in [base] intact while adding non-colliding keys from [extra]. */
     private fun mergeDetail(base: Map<String, Any?>, extra: Map<String, Any?>): Map<String, Any?> {
