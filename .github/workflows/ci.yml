@@ -133,13 +133,10 @@ jobs:
       # BUGHUNT-3 (fb8749a3) cross-platform parity gate: fails on a new iOS/Android divergence from core and on
       # a documented one that stops reproducing without the audit doc moving with it.
       - run: node --test tools/parity/parity.test.mjs
-<<<<<<< HEAD
-=======
       # VENUE-FALLBACK gate (halo P0 follow-on, 2722e9a4): the two in-app fallback catalogs hardcode the same
       # venue coordinates as fixtures/map/venues.json. The port suites cover venue ids and heatmap flags; the
       # coordinates were covered by nothing, so a venue move was a three-edit change with only two guarded.
       - run: node --test tools/venue_fallbacks.test.mjs
->>>>>>> origin/main
       # FIELD-HEATMAP (176ee670): the crowd chain end to end against the shipped server entry point
       # (crowd upload -> signed 126 B frame -> BLE relay -> offline client store). docs/ops/FIELD-HEATMAP-CHECKLIST.md §1.
       - run: node server/heatmap/verify_local_e2e.mjs
