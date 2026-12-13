@@ -91,6 +91,17 @@ class RelayEngine(
     private val random: SecureRandom = SecureRandom(),
     private val listener: RelayEventListener? = null,
     private val seenPersistence: SeenSetPersistence? = null,
+    /**
+     * BUGHUNT-2 (BH2-07): minimum spacing between persisted dedup writes, in seconds.
+     *
+     * `0` keeps the historical behaviour (rewrite the whole seen set on every inserted msg_id), which
+     * is what the durability unit tests assert. The Android service passes a non-zero value because
+     * `FileSeenSetStore.save` rewrites up to 4096 lines through a temp file **while `onReceiveRaw`
+     * holds the engine monitor** — the monitor the BLE client also needs on its handler thread to ask
+     * `eligibleFramesFor`. Under crowd traffic that is hundreds of kilobytes of I/O per second in the
+     * one place the app cannot afford to stall.
+     */
+    private val seenPersistMinIntervalSec: Long = 0L,
     policy: RelayPolicy = RelayPolicy.BASELINE,
     private val densityProvider: (() -> Int)? = null,
 ) {
@@ -117,6 +128,9 @@ class RelayEngine(
     private val dupReceptionsByMsgId = HashMap<Bytes8, Int>()
     // Origination time (unix sec) of own MSGs awaiting a RECEIPT (LOG-v1 `rtt_ms`), bounded
     private val ownMsgOriginatedAtSec = HashMap<Bytes8, Long>()
+    // BH2-07: deferred seen-set persistence state (guarded by the engine monitor like seenSet).
+    private var seenPersistDirty: Boolean = false
+    private var lastSeenPersistSec: Long = Long.MIN_VALUE
 
     init {
         require(ownUserId.isValidUserId()) { "Invalid ownUserId: $ownUserId" }
@@ -133,7 +147,7 @@ class RelayEngine(
         for (id in msgIds) {
             insertSeenLocked(id, expiresAtSec, persist = false)
         }
-        persistSeenLocked()
+        requestPersistSeenLocked()
     }
 
     /**
@@ -757,7 +771,7 @@ class RelayEngine(
         }
         seenSet[msgId] = expiresAtSec
         if (persist) {
-            persistSeenLocked()
+            requestPersistSeenLocked()
         }
     }
 
@@ -771,12 +785,48 @@ class RelayEngine(
             }
         }
         if (removed) {
-            persistSeenLocked()
+            requestPersistSeenLocked()
         }
     }
 
-    private fun persistSeenLocked() {
-        seenPersistence?.save(LinkedHashMap(seenSet))
+    /**
+     * Persists the seen set, honouring [seenPersistMinIntervalSec]: with a non-zero interval a burst of
+     * frames costs one file rewrite instead of one per frame. The first write after start is always
+     * immediate, and [flushSeenPersistence] forces the deferred one out.
+     */
+    private fun requestPersistSeenLocked() {
+        val store = seenPersistence ?: return
+        if (seenPersistMinIntervalSec <= 0L) {
+            persistSeenLocked(store)
+            return
+        }
+        val now = clockSec()
+        val last = lastSeenPersistSec
+        if (last == Long.MIN_VALUE || now - last >= seenPersistMinIntervalSec || now < last) {
+            persistSeenLocked(store, now)
+        } else {
+            seenPersistDirty = true
+        }
+    }
+
+    private fun persistSeenLocked(store: SeenSetPersistence, nowSec: Long = clockSec()) {
+        store.save(LinkedHashMap(seenSet))
+        lastSeenPersistSec = nowSec
+        seenPersistDirty = false
+    }
+
+    /**
+     * BH2-07: forces a deferred seen-set write out. Call from the service's stop/destroy path so
+     * dedup state survives an app kill even when the last frames landed inside the coalescing window.
+     *
+     * @return true when a write happened.
+     */
+    @Synchronized
+    fun flushSeenPersistence(): Boolean {
+        val store = seenPersistence ?: return false
+        if (!seenPersistDirty) return false
+        persistSeenLocked(store)
+        return true
     }
 
     private fun pruneOutboundLocked(nowSec: Long) {
