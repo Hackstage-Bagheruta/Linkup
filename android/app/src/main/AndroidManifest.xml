@@ -40,6 +40,13 @@
     <!-- RADAR-3 §3.1: active only while "Share my position" is ON and FINE_LOCATION is granted -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
+    <!--
+      ANDROID-INTERNET (817c5db3): explicit declaration for opt-in HTTPS uplink (HttpUplinkService
+      /crowd + /heatmap, NetLocClient /loc). Both toggles default OFF; zero network calls run while
+      OFF. Declared explicitly here so uplink does not rely implicitly on MapLibre's manifest merger.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
