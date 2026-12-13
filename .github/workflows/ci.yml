@@ -109,12 +109,13 @@ jobs:
         with:
           node-version: '22'
       # WARMTH-VECTORS (a46e2254): ONE auto-discovering guard instead of a hand-written step per generator.
-      # The old list covered 11 of the 13 generators that existed then (14 now — 2722e9a4 added
-      # gen_indoor_fix.mjs, which had no generator at all, so no list could ever have covered it) and could
-      # only check the ones someone remembered, which is how gen_warmth.mjs --check went red on main (ede0a54
-      # changed the distance maths and the vectors were never regenerated; the numbers were then fixed in
-      # d433384). tools/check_vectors.mjs discovers every core/<domain>/gen_*.mjs and fails on any drift, so a
-      # new generator is covered the moment it exists.
+      # The old list covered 11 of the generators that existed then — the total is whatever
+      # core/<domain>/gen_*.mjs says today, and it has already grown twice while this guard has been in use
+      # (gen_indoor_fix.mjs, 2722e9a4; gen_walk.mjs, RADAR-WALK-1), so no number is written down here. The old
+      # list could only check the ones someone remembered, which is how gen_warmth.mjs --check went red on
+      # main (ede0a54 changed the distance maths and the vectors were never regenerated; the numbers were
+      # then fixed in d433384). tools/check_vectors.mjs discovers every core/<domain>/gen_*.mjs and fails on
+      # any drift, so a new generator is covered the moment it exists.
       - run: node tools/check_vectors.mjs
       # ...and the guard is itself tested: discovery covers every generator, a dirty vectors file fails,
       # an empty tree cannot pass vacuously.
