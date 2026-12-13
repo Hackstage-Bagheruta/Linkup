@@ -9,6 +9,8 @@ import {
   ReportStore,
   canSendReport,
   decodeFrame,
+  inBounds,
+  resolveVenueId,
   shouldPrompt,
 } from './report.mjs';
 
@@ -59,6 +61,42 @@ test('store scenarios (threshold, voting, expiry, resolve, rate limit, dedup)', 
 test('prompt rule and sender rate limit', () => {
   for (const p of vectors.prompt) assert.equal(shouldPrompt(p.input), p.expected, p.id);
   for (const r of vectors.rate_limit) assert.equal(canSendReport(r.own_report_times, r.now), r.expected, r.id);
+});
+
+// MARK: - REPORT-3VENUES (task 4a5e5911): the Report button works at Nibiru, Sala Halo and Beach Please
+
+test('bounds vectors replay: every venue is accepted, outside all three is rejected', () => {
+  const byId = Object.fromEntries(vectors.bounds.map((v) => [v.id, v]));
+  for (const id of [
+    'report_inside_nibiru_ok',
+    'report_inside_halo_ok',
+    'report_inside_beach_please_ok',
+    'report_outside_all_three_rejected',
+  ]) {
+    assert.ok(byId[id], `missing bounds vector ${id}`);
+  }
+  for (const v of vectors.bounds) {
+    assert.equal(inBounds(v.lat_e6, v.lon_e6), v.expected.in_bounds, `${v.id} inBounds`);
+    assert.equal(resolveVenueId(v.lat_e6, v.lon_e6), v.expected.venue_id, `${v.id} venue_id`);
+  }
+  // The three venues the human lead named, each admitted by its own fix.
+  assert.deepEqual(
+    vectors.bounds.filter((v) => v.expected.in_bounds).map((v) => v.expected.venue_id).sort(),
+    ['beach_please', 'halo', 'nibiru'],
+  );
+  // A fix outside all three is rejected by the same call the Report button gates on.
+  const outside = byId.report_outside_all_three_rejected;
+  assert.equal(outside.expected.in_bounds, false);
+  assert.equal(outside.expected.venue_id, null);
+  // The beach fix is ALSO inside Nibiru (nested boxes) — admission is a union, attribution is the tie-break.
+  const beach = byId.report_inside_beach_please_ok;
+  assert.equal(inBounds(beach.lat_e6, beach.lon_e6, REPORT_CONSTANTS.bbox), true);
+});
+
+test('the bounds vectors are appended last, so earlier vectors keep their bytes', () => {
+  // gen_reports.mjs --check compares the whole file byte for byte; this keeps the growth rule honest for
+  // anyone adding a vector later: new sections go at the end, never inside an existing one.
+  assert.equal(Object.keys(vectors).at(-1), 'bounds');
 });
 
 test('server contract example is consistent with the BLE frames', () => {

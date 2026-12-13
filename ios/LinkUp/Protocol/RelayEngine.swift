@@ -212,13 +212,32 @@ public final class RelayEngine {
 
     deinit {
         if dedupStorageURL != nil {
+            // BUGHUNT-1 F4: coalescing must not become data loss on the way out. A change that landed while a
+            // snapshot was in flight owes one trailing write; write it before draining.
+            stateLock.lock()
+            let owed = dedupPersistDirty
+            let snapshot = dedupSet
+            let url = dedupStorageURL
+            dedupPersistDirty = false
+            stateLock.unlock()
+            if owed, let url {
+                persistenceQueue.async { Self.writeDedupSnapshot(snapshot, to: url) }
+            }
             persistenceQueue.sync {}
         }
     }
 
     /// Blocks until any queued atomic dedup persistence writes have completed on disk.
+    ///
+    /// BUGHUNT-1 F4: writes are coalesced now, so a change that landed while a snapshot was in flight owes one
+    /// more write; this drains that too, so the file matches memory when it returns.
     public func flushDedupPersistence() {
         persistenceQueue.sync {}
+        stateLock.lock()
+        let owed = dedupPersistDirty
+        if owed { schedulePersistDedupLocked() }
+        stateLock.unlock()
+        if owed { persistenceQueue.sync {} }
     }
 
     public var dedupCount: Int {
@@ -808,10 +827,43 @@ public final class RelayEngine {
 
     private func schedulePersistDedupLocked() {
         guard let url = dedupStorageURL else { return }
-        let snapshot = dedupSet
-        persistenceQueue.async {
-            Self.writeDedupSnapshot(snapshot, to: url)
+        // BUGHUNT-1 F4: one snapshot in flight at a time.
+        //
+        // `insertDedup` runs for every accepted frame, so this used to queue a full atomic rewrite of the whole
+        // seen-set (up to `BLEConstants.dedupCap` = 4 096 entries, ~100 KB of JSON, plus a 4 096-entry dictionary
+        // copy per queued block) per inbound frame. In a crowd that is a permanent disk write loop, and the
+        // queued copies are retained until the utility queue drains, so a burst grew memory without bound.
+        // Coalescing costs at most the entries added between two writes if the app is killed: the seen-set is
+        // advisory (it suppresses re-delivery of an already-delivered `msg_id`), not a correctness invariant.
+        guard !dedupPersistInFlight else {
+            dedupPersistDirty = true
+            return
         }
+        dedupPersistDirty = false
+        dedupPersistInFlight = true
+        let snapshot = dedupSet
+        persistenceQueue.async { [weak self] in
+            Self.writeDedupSnapshot(snapshot, to: url)
+            guard let self else { return }
+            self.stateLock.lock()
+            self.dedupPersistInFlight = false
+            self.dedupPersistWrites += 1
+            self.stateLock.unlock()
+        }
+    }
+
+    /// `true` while a dedup snapshot write is queued or running (guarded by `stateLock`).
+    private var dedupPersistInFlight = false
+    /// A change arrived while a snapshot was in flight, so one more write is owed (guarded by `stateLock`).
+    private var dedupPersistDirty = false
+    /// Snapshots actually written; test seam for the coalescing above (guarded by `stateLock`).
+    private var dedupPersistWrites = 0
+
+    /// Test seam (BUGHUNT-1 F4): number of dedup snapshot writes performed so far.
+    internal var dedupPersistWriteCount: Int {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return dedupPersistWrites
     }
 
     private static func loadDedupSnapshot(
