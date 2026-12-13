@@ -390,13 +390,6 @@ struct FindFriendView: View {
             #if DEBUG
             measuredDebugLine(compass)
             #endif
-            if let w = Radar6Wording.findWedge(compass?.wedgeDeg) {
-                Text(w)
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(LUColor.textSecondary)
-                    .accessibilityIdentifier("find.wedge")
-            }
-            precisionText(compass?.precisionM, uwb: friend?.uwb == true)
         case .lookAround:
             // No arrow, no flame: the honest "no direction" text and the approximate distance.
             Text(Radar6Wording.findDirectionUnknown)
@@ -409,7 +402,6 @@ struct FindFriendView: View {
             #if DEBUG
             measuredDebugLine(compass)
             #endif
-            precisionText(compass?.precisionM, uwb: friend?.uwb == true)
         case .noData:
             Image(systemName: "location.slash")
                 .font(.system(size: 90, weight: .semibold))
@@ -440,15 +432,6 @@ struct FindFriendView: View {
 
     /// FIND-COMPASS `precisionM` (the halo u the label refuses to print as a distance, F3); nothing for a list row.
     @ViewBuilder
-    private func precisionText(_ precisionM: Double?, uwb: Bool) -> some View {
-        if let text = Radar6Wording.findPrecision(precisionM, uwb: uwb) {
-            Text(text)
-                .font(.footnote.monospacedDigit())
-                .foregroundStyle(LUColor.textSecondary)
-                .accessibilityIdentifier("find.precision")
-        }
-    }
-
     /// FIND-DISTANCE-TRUTH (task 727cf0a4): the **measured** UWB distance as the lead ruled it — metres, one
     /// decimal, no sigma (`UWBFindDistance.copy`): `~2.3 m`, or `~2.3 m · 6 s old` when the last NI sample is stale.
     ///
@@ -613,19 +596,7 @@ enum Radar6Wording {
         guard let d = f.rssiDistanceM, d.isFinite else { return nil }
         return Radar6.rssiLabel(max(0, d)).label
     }
-    /// #9044: "arrow ±10°" under a wedge; nothing without one.
-    static func findWedge(_ deg: Double?) -> String? {
-        guard let d = deg, d.isFinite, d > 0 else { return nil }
-        return "arrow ±\(Int(d.rounded(.toNearestOrAwayFromZero)))°"
-    }
     static let noDataHint = "No distance or direction yet. Keep LinkUp open — Find updates as soon as your friend is in range."
-
-    /// `precisionM` → "Precision: ±8 m"; nil (list row / no plot) → no line. UWB has no halo: ±1 m as on the card.
-    static func findPrecision(_ precisionM: Double?, uwb: Bool) -> String? {
-        guard let p = precisionM, p.isFinite else { return nil }
-        if uwb { return "Precision: ±1 m" }
-        return "Precision: ±\(Int(p.rounded())) m"
-    }
 
     /// VoiceOver for the arrow: clock-face style ("ahead", "to your right", …).
     static func arrowAccessibility(_ deg: Double) -> String {
