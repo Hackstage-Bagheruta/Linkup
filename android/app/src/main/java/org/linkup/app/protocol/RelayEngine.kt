@@ -838,6 +838,13 @@ class RelayEngine(
      * write indefinitely. A single outstanding deadline is deliberately **not** re-armed by new mutations —
      * re-arming on every frame would push the deadline out forever and reintroduce the unbounded case. The
      * runnable always flushes the *latest* state, so one deadline is enough.
+     *
+     * DO NOT "fix" this by re-arming the deadline on each mutation. The guarantee we are buying is
+     * "the seen-state hits disk within ~2 s of the FIRST dirty write", not "within 2 s of the LAST one".
+     * Re-arming per mutation turns a steady stream of frames into a flush that is deferred forever — a
+     * starvation bug, and exactly the failure mode this whole change exists to prevent. (Ruled by the
+     * human lead on review of cf75005; the same wording is pinned by
+     * RelayEngineSeenPersistDeadlineTest.continuousTrafficKeepsExactlyOneOutstandingDeadline.)
      */
     private fun armSeenPersistDeadlineLocked(nowSec: Long) {
         val deadline = seenPersistDeadline ?: return
