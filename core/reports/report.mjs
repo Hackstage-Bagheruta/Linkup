@@ -7,6 +7,7 @@
  */
 
 import crypto from 'node:crypto';
+import { DEFAULT_VENUE_ID, VENUE_BOUNDS, defaultVenueBounds, inAnyVenueBounds, venueBounds } from './venue_bounds.mjs';
 
 // MARK: - Constants
 
@@ -40,8 +41,17 @@ export const REPORT_CONSTANTS = Object.freeze({
   resolveTtlSec: 21600,
   /** Votes travel at most until the report expires, and never longer than 1 h. */
   maxVoteTtlSec: 3600,
-  /** Same festival bounds as MEET-1 (docs/spec/MEET-1.md §1). Inclusive. */
-  bbox: Object.freeze({ minLat: 43.945, maxLat: 43.985, minLon: 28.61, maxLon: 28.665 }),
+  /**
+   * Default venue bounds (task 850023c5): the `selection_bbox` of `venues.json`'s `default_venue_id`, not a
+   * literal. Kept for the vectors and for callers that mean "the original Nibiru festival"; a report is
+   * accepted inside ANY venue by `inBounds` below.
+   */
+  bbox: Object.freeze({
+    minLat: defaultVenueBounds().minLat,
+    maxLat: defaultVenueBounds().maxLat,
+    minLon: defaultVenueBounds().minLon,
+    maxLon: defaultVenueBounds().maxLon,
+  }),
   rateLimitReports: 3,
   rateLimitWindowSec: 600,
   promptRadiusM: 50,
@@ -49,6 +59,9 @@ export const REPORT_CONSTANTS = Object.freeze({
   maxPendingVotes: 1024,
   broadcastId: 'ffffffffffffffff',
 });
+
+/** VENUE_BOUNDS (task 850023c5): re-exported so the report path has one named source of venue bounds. */
+export { VENUE_BOUNDS, DEFAULT_VENUE_ID, venueBounds, defaultVenueBounds, inAnyVenueBounds };
 
 export function category(code) {
   return CATEGORIES.find((c) => c.code === code) ?? null;
@@ -89,10 +102,17 @@ export function toMicro(deg) {
   return deg < 0 ? -m : m;
 }
 
-export function inBounds(latE6, lonE6, bbox = REPORT_CONSTANTS.bbox) {
-  const lat = latE6 / 1e6;
-  const lon = lonE6 / 1e6;
-  return lat >= bbox.minLat && lat <= bbox.maxLat && lon >= bbox.minLon && lon <= bbox.maxLon;
+/**
+ * True when the fix is inside a venue we accept reports/meet links for (task 850023c5, multi-venue).
+ * Pass `bbox` to pin one venue's degrees box (the original Nibiru-only behaviour).
+ */
+export function inBounds(latE6, lonE6, bbox = null) {
+  if (bbox) {
+    const lat = latE6 / 1e6;
+    const lon = lonE6 / 1e6;
+    return lat >= bbox.minLat && lat <= bbox.maxLat && lon >= bbox.minLon && lon <= bbox.maxLon;
+  }
+  return inAnyVenueBounds(latE6, lonE6);
 }
 
 // MARK: - Payloads

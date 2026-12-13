@@ -1,11 +1,18 @@
 /**
  * MEET-1 (584a9bee): "Meet here" link line carried inside an ordinary MSG text.
- * Reference implementation of docs/spec/MEET-1.md. Pure, zero-dependency, deterministic.
+ * Reference implementation of docs/spec/MEET-1.md. Deterministic; its bounds come from
+ * fixtures/map/venues.json (task 850023c5) instead of a literal, so `constants.bbox` stays the default venue's
+ * `selection_bbox`.
  *
  *   <sentence>\n linkup://meet?poi=<featureId>&lat=<6dp>&lon=<6dp>
  *
  * No wire-format change: old clients show the link line as text.
  */
+
+import { defaultVenueBounds } from '../reports/venue_bounds.mjs';
+
+/** The MEET-1 bounds are the default venue's `selection_bbox` from fixtures/map/venues.json (task 850023c5). */
+const defaultVenueBox = defaultVenueBounds();
 
 export const MEET_CONSTANTS = Object.freeze({
   scheme: 'linkup://meet?',
@@ -14,8 +21,13 @@ export const MEET_CONSTANTS = Object.freeze({
   /** Appended when the sentence is cut to fit (U+2026, 3 UTF-8 bytes). */
   ellipsis: '…',
   maxPoiIdBytes: 64,
-  /** Festival bounding box (nibiru.geojson extent, padded). Inclusive. */
-  bbox: Object.freeze({ minLat: 43.945, maxLat: 43.985, minLon: 28.61, maxLon: 28.665 }),
+  /** Default venue bounding box (`venues.json` selection_bbox, inclusive) — never a literal. */
+  bbox: Object.freeze({
+    minLat: defaultVenueBox.minLat,
+    maxLat: defaultVenueBox.maxLat,
+    minLon: defaultVenueBox.minLon,
+    maxLon: defaultVenueBox.maxLon,
+  }),
 });
 
 const POI_RE = /^[a-z0-9-]{1,64}$/;
