@@ -115,7 +115,9 @@ class VenueSelectionTest {
     @Test
     fun selectorGuardsNonFiniteGpsAndInvalidBbox() {
         val fallback = VenueCatalogDocument.fallbackDefault()
-        assertEquals(listOf("nibiru", "halo"), fallback.venues.map { it.id })
+        // 79c8c709: beach_please is part of the fallback catalog too — the asset-missing path has to
+        // admit a report at every venue, not only the two that were there first.
+        assertEquals(listOf("nibiru", "halo", "beach_please"), fallback.venues.map { it.id })
         assertTrue(fallback.venues[0].hasHeatmap)
         assertFalse(fallback.venues[1].hasHeatmap)
 

@@ -13,11 +13,12 @@
  * This gate reads the two Swift/Kotlin sources as text and compares the numbers they hardcode against
  * `fixtures/map/venues.json`. Node only, no build, no port code touched.
  *
- * Scope, deliberately: it compares every venue a catalog DECLARES (center, bbox, selection_bbox) and that the
- * catalog invents no venue id. It does NOT require both catalogs to declare every fixture venue — the Android
- * fallback today declares nibiru and halo but not beach_please, which is a real gap tracked separately
- * (`VenueCatalog.kt fallbackDefault()`); asserting presence here would make this gate red on an unrelated
- * defect and people would "fix" it by deleting the assertion.
+ * Scope: it compares every venue a catalog DECLARES (center, bbox, selection_bbox), that the catalog invents
+ * no venue id, and — since 79c8c709 closed the Android gap — that both catalogs declare EVERY venue in the
+ * fixture. The presence assertion was deliberately left out while `VenueCatalog.kt fallbackDefault()` was
+ * missing beach_please; it is in now that both ports declare all three venues, because a missing entry is
+ * exactly the defect that made a Beach Please report unacceptable on a device without map/venues.json, and a
+ * gate that cannot see it is a gate that cannot keep it closed.
  *
  * A parser that cannot find a block FAILS rather than reporting zero venues, so a refactor of either fallback
  * turns this red instead of silently checking nothing.
@@ -147,13 +148,38 @@ test('the Android fallback catalog hardcodes the fixture coordinates', () => {
   assertCatalogMatchesFixture('android fallbackDefault()', parseAndroidFallback(read(ANDROID)), fixtureVenues());
 });
 
+test('both fallback catalogs declare every venue in fixtures/map/venues.json', () => {
+  // 79c8c709: the catalogs are the asset-missing path. A venue the fixture has and a catalog does not is a
+  // venue the app cannot select or admit a report for when map/venues.json cannot be read.
+  const declared = [...fixtureVenues().keys()].sort();
+  const cases = [
+    ['ios fallbackDefault', parseIosFallback(read(IOS))],
+    ['android fallbackDefault()', parseAndroidFallback(read(ANDROID))],
+  ];
+  for (const [label, catalog] of cases) {
+    assert.deepEqual(
+      [...catalog.keys()].sort(),
+      declared,
+      `${label} declares ${JSON.stringify([...catalog.keys()].sort())} but fixtures/map/venues.json declares ` +
+        `${JSON.stringify(declared)}. Both fallback catalogs must list every fixture venue; a missing venue ` +
+        'is one the app cannot admit a report at with the venues asset unavailable.',
+    );
+  }
+});
+
 test('the parsers see the venues they are supposed to compare (negative control)', () => {
   // Without this, a rename in either source could make the two tests above pass by comparing nothing.
   const fixture = fixtureVenues();
   const ios = parseIosFallback(read(IOS));
   const android = parseAndroidFallback(read(ANDROID));
-  assert.ok(ios.has('halo') && ios.has('nibiru'), `ios fallback should declare nibiru and halo, saw ${[...ios.keys()]}`);
-  assert.ok(android.has('halo') && android.has('nibiru'), `android fallback should declare nibiru and halo, saw ${[...android.keys()]}`);
+  assert.ok(
+    ios.has('halo') && ios.has('nibiru') && ios.has('beach_please'),
+    `ios fallback should declare nibiru, halo and beach_please, saw ${[...ios.keys()]}`,
+  );
+  assert.ok(
+    android.has('halo') && android.has('nibiru') && android.has('beach_please'),
+    `android fallback should declare nibiru, halo and beach_please, saw ${[...android.keys()]}`,
+  );
   assert.ok(fixture.has('halo'), 'fixtures/map/venues.json must still declare halo');
   // And a deliberately wrong catalog must be rejected: the comparison is not a tautology.
   const wrong = new Map([['halo', { center: [0, 0], bbox: fixture.get('halo').bbox, selection_bbox: fixture.get('halo').selection_bbox }]]);

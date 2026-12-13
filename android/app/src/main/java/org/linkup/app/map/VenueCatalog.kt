@@ -6,7 +6,7 @@ import org.json.JSONObject
 import org.linkup.app.signal.GeoMath
 
 /**
- * VENUE-HALO (923ef7dc): shared multi-venue catalog and selection model (Nibiru + Sala Halo).
+ * VENUE-HALO (923ef7dc): shared multi-venue catalog and selection model (Nibiru + Sala Halo + Beach Please).
  * Pure Kotlin parity with `core/map/venues.mjs` and `ios/LinkUp/Map/VenueCatalog.swift`.
  */
 data class VenueEntry(
@@ -149,6 +149,22 @@ data class VenueCatalogDocument(
                     hasHeatmap = false,
                     heatZones = null,
                     isPlaceholderLocation = true,
+                ),
+                VenueEntry(
+                    id = "beach_please",
+                    name = "Beach Please",
+                    displayName = "BEACH PLEASE (Costinesti, Constanta)",
+                    geojson = "nibiru.geojson",
+                    centerLon = 28.647915,
+                    centerLat = 43.961921,
+                    defaultZoom = 17.5,
+                    bearingDeg = 0.0,
+                    bbox = listOf(28.646355, 43.960626, 28.649761, 43.963819),
+                    selectionBbox = listOf(28.645732, 43.960176, 28.650384, 43.964269),
+                    stages = listOf("Garden Stage", "Main Stage"),
+                    hasHeatmap = false,
+                    heatZones = null,
+                    isPlaceholderLocation = false,
                 ),
             ),
         )
