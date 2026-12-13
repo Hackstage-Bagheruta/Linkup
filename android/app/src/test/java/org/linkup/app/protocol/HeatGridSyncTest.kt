@@ -3,6 +3,7 @@ package org.linkup.app.protocol
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** HEAT-GRID v2 GET /grid: body parsing + signed-frame verification before any cell is trusted. */
