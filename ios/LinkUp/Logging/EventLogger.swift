@@ -32,6 +32,14 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     /// LOC-FAR (6db53ab1): one r6 GPS point as buckets (halo, GPS distance, fresh RSSI, label, RSSI override).
     /// Never coordinates (LOC-FUSE §8).
     case radarPlot = "radar_plot"
+    #if DEBUG
+    /// SPIKE-COPY-RESULTS (task b3f7d823): one Nearby Interaction sample from the two-phone UWB debug spike
+    /// (`docs/ops/IOS-UWB-SPIKE.md` §4.2). Additive LOG-v1 event under the same addendum rules as
+    /// `relay_stats`/`radar_plot`: Gate 2 tooling ignores an `ev` it does not grade
+    /// (`docs/spec/LOG-v1-relay-counters.md`). `#if DEBUG` because the spike — the only writer — does not exist
+    /// in a release build. Detail: `distance_cm`, `has_direction`, `age_ms`, and nothing else.
+    case uwbSample = "uwb_sample"
+    #endif
 }
 
 /// Typed JSON value for the `detail` dictionary of a `LOG-v1` record.
@@ -508,6 +516,29 @@ public final class EventLogger {
             detail: detail
         ))
     }
+
+    #if DEBUG
+    /// SPIKE-COPY-RESULTS `uwb_sample` (task b3f7d823, `docs/ops/IOS-UWB-SPIKE.md` §4.2): one UWB spike sample.
+    ///
+    /// `distanceB` is the raw distance the spike screen prints as `Distance (raw)`, **in integral centimetres** —
+    /// the same resolution as the screen's `%.2f m`, kept integral so the JSONL stays cheap to grep and diff.
+    /// `UWBSpikeSampleEvent.noFiniteDistance` (-1) means the OS reported no finite distance; it is never 0.
+    /// `hasDirection` is whether the OS measured a bearing **for that sample**, not whether the screen would draw
+    /// an arrow (`UWB-FINDING` REQ-C adds the 5 s hold and the gate on top). `ageMs` is how old that sample was
+    /// when this record was written. No coordinates, no token, no peer id — see `UWBSpikeSampleEvent`'s comment.
+    public func logUWBSample(distanceB: Int, hasDirection: Bool, ageMs: Int, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .uwbSample,
+            detail: [
+                UWBSpikeSampleEvent.distanceKey: .int(distanceB),
+                UWBSpikeSampleEvent.hasDirectionKey: .bool(hasDirection),
+                UWBSpikeSampleEvent.ageKey: .int(ageMs),
+            ]
+        ))
+    }
+    #endif
 
     /// LOW-2 responder prompt lifecycle. `state` is one of shown, confirmed, declined, timeout.
     public func logPairingPrompt(state: String, peerId: Data?, reqMsgId: Data?, nowMs: Int64? = nil) {

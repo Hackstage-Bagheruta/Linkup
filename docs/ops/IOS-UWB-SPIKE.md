@@ -177,12 +177,41 @@ If nothing appears within ~10 s, check in this order, and **do not** record dist
 ### 4.1 The measurement pass (tape marks from the field kit)
 
 **0.5 / 1 / 3 / 5 m** — same four marks as `docs/ops/UWB-FIELD-TEST.md` §4, plus an optional 8 m. Phone A stays
-put; B stands on each mark. At each mark wait ~5 s, then read on A:
+put; B stands on each mark. At each mark wait ~5 s, then **read on A**:
 
 - `Distance (raw)` in metres (a tape check needs the raw figure; the product label is next to it),
+- `Relative azimuth` (the OS-measured bearing) and `Age` (how old that bearing is),
 - whether an **arrow** is drawn,
-- `Samples with a direction` — **the decisive number**,
+- `Samples with a direction` — **the decisive number** — next to `Samples`,
 - the `label` text **verbatim** (`~3.2 m`, `~3.2 m · direction unknown`, `Close by`).
+
+**SPIKE-COPY-RESULTS (task `b3f7d823`) — one tap instead of transcribing.** Those six rows are exactly the six
+measured columns of the screen's `Field sheet` section, so nobody copies them by hand any more:
+
+1. Stand on the mark, wait ~5 s.
+2. Tap **`Record <mark> m and copy the sheet`** once. The button names the mark it is about to record (`0.5`, then
+   `1`, `3`, `5`, then the optional `8`), so the operator never has to hold the state in their head.
+3. That one tap freezes the six rows, appends them to the sheet **and puts the whole sheet on the pasteboard** —
+   no scrolling to the log, no per-field select-and-copy, no app switch to paste. Paste wherever the sheet belongs
+   (a `§4.1` table in a notes app, the bus, a GitHub issue).
+4. Walk to the next mark and repeat. **A four-mark run is four taps** and one paste, and `Copy sheet again`
+   re-copies at any time without touching the rows.
+
+What the tap refuses, so a pasted sheet cannot overstate the run (`UWBSpikeResultsSheet` enforces it, and the
+tests below pin it):
+
+| Case | Printed | Never |
+|---|---|---|
+| the OS reported no distance | `no sample` | `0.00 m` |
+| the OS measured no bearing | `azimuth_deg` = `nil`, `arrow` = `no` | `0.0°` |
+| a bearing the 5 s hold has expired (stale) | the raw angle **and** its `age_s`, `arrow` = `no` | a stale angle as an arrow |
+| a mark with no tap | `not captured` in the table | a silently shortened table |
+| a second tap at the same mark | a second row marked `(repeat N)` | an overwrite |
+| rows from a camera-assisted and a radio run | a `Warnings` line: *rows disagree on camera assistance* | a merged "one clean run" |
+| a row captured while the session was not `running` | a `Warnings` line | a distance from a stopped session |
+
+`mark_m` is the **operator's tape mark**, not a measurement — the app cannot measure the tape, which is why even
+the one-tap version still needs one tap per mark rather than one tap per run.
 
 Then two passes that exist to catch a lying arrow:
 
@@ -196,6 +225,49 @@ Then two passes that exist to catch a lying arrow:
 **Disable/unpair, screen lock, or Wi-Fi: irrelevant here.** Nothing in this path touches the network; airplane
 mode changes nothing.
 
+### 4.2 The measurements also land in the event log (`uwb_sample`)
+
+The screen used to be the *only* record of a two-phone run. On 13 Dec the three test iPhones each held ~25k
+`linkup-events.jsonl` lines and **zero** UWB lines, so a completed tape test left nothing machine-readable behind —
+and `radar_plot` reported `bearing: true` in only 12 of 769 plots (1.6 %), which is exactly the hole the UWB radio
+was supposed to fill. SPIKE-COPY-RESULTS closes it with one additive LOG-v1 event, written while the spike screen
+is open:
+
+| `detail` key | Value |
+|---|---|
+| `distance_cm` | the raw distance the screen prints as `Distance (raw)`, in **integer centimetres** — the screen's `%.2f m` resolution kept integral. `-1` = the OS reported no finite distance (never `0`) |
+| `has_direction` | `true` iff the OS delivered a horizontal bearing **for that sample**. Not the same question as an arrow: the arrow also needs the 5 s hold and the gate (`UWB-FINDING` REQ-C) |
+| `age_ms` | ms between the sample being observed and the record being written. ~0 at the current call site, because the record is written on arrival; the key exists so a future timer-driven writer cannot label a stale distance as fresh |
+
+Nothing else, and the set is pinned by a test. **No coordinates, no token, no token fingerprint, no peer id** — the
+spike's peer is deliberately unidentified (`UWB-FINDING` §3.3), and `peer`/`msg_id` are written as explicit JSON
+`null` like every other unused LOG-v1 field.
+
+Rate limit, per session (`UWBSpikeSampleRateLimit`): **the first sample of a run, then at most one record per
+second, plus one immediately whenever `has_direction` flips** — a flip is the transition the field check is looking
+for ("the arrow appeared" / "the direction went away") and throttling it away would delete the finding. At 10 Hz a
+5 s stream is 51 samples and ≤ 6 records; a 10-minute run is ~601 records, not 36 000. The limiter is reset by
+`start()` and by attaching the logger, so "first sample of this run" is literal.
+
+Additive-event rules (`docs/spec/LOC-FUSE.md` §8 pattern; `docs/spec/LOG-v1-relay-counters.md`): Gate 2 tooling
+ignores an `ev` it does not grade, no existing name changes meaning, and both the `LogEventName` case and the typed
+helper are inside `#if DEBUG` — a release build has neither.
+
+**How to get the file off a phone.** In the app: **Settings ▸ Developer ▸ Gate 2 Event Log (LOG-v1) ▸ Export log
+(.jsonl)** — that `ShareLink` hands over `appState.logFileURL`, which is `eventLogger.exportFileURL()`
+(`EventLogger.defaultFileName` = `linkup-events.jsonl` in the app's `Documents`). From a Mac with the phone
+connected, the same file is in the app container (`devicectl device copy from --domain-type appDataContainer`,
+Xcode 15+; not run here — no device on this host). Then:
+
+```bash
+grep '"ev":"uwb_sample"' linkup-events.jsonl | wc -l
+grep -o '"detail":{[^}]*}' <(grep '"ev":"uwb_sample"' linkup-events.jsonl) | head
+```
+
+Two honest limits: the writer is attached only while the spike screen is **open** (`onAppear` hands
+`AppState.eventLogger` to the session), and it is `UWBSpikeSession`-only — the product `RadarUWBCoordinator` path
+still logs nothing, which is a separate, non-spike change.
+
 ---
 
 ## 5. Verification: what ran, what could not, and why
@@ -204,23 +276,38 @@ mode changes nothing.
 
 ```
 $ tools/ios/uwb_spike_pure_tests.sh
-Test Suite 'UWBSpikeCodecTests' passed ... Executed 13 tests, with 0 failures
-Test Suite 'UWBSpikeGateTests'  passed ... Executed 15 tests, with 0 failures
-Test Suite 'All tests' passed      ... Executed 28 tests, with 0 failures (0 unexpected)
+Test Suite 'UWBSpikeCodecTests'     passed ... Executed 13 tests, with 0 failures
+Test Suite 'UWBSpikeGateTests'      passed ... Executed 15 tests, with 0 failures
+Test Suite 'UWBSpikeResultsTests'   passed ... Executed 23 tests, with 0 failures
+Test Suite 'UWBSpikeSampleLogTests' passed ... Executed 14 tests, with 0 failures
+Test Suite 'All tests'              passed ... Executed 65 tests, with 0 failures (0 unexpected)
    ↳ Testing Library Version: 6.3.2
    ↳ Target Platform: x86_64-unknown-linux-gnu
 ```
 
-How: the two pure sources and the two test files are copied byte-for-byte into a throwaway SwiftPM package
-named `LinkUp` (so the files' `@testable import LinkUp` needs no edit) and `swift test` runs the real XCTest
-cases with Swift **6.3.2** from Fedora's `swift-lang` package. `tools/ios/uwb_spike_pure_tests.sh` reproduces it.
+How: the pure sources and the four test files are copied byte-for-byte into a throwaway SwiftPM package named
+`LinkUp` (so the files' `@testable import LinkUp` needs no edit) and `swift test` runs the real XCTest cases with
+Swift **6.3.2** from Fedora's `swift-lang` package. `tools/ios/uwb_spike_pure_tests.sh` reproduces it.
+`ios/LinkUp/Logging/EventLogger.swift`'s record types, `uwb_sample` case and typed helper are copied in too, with
+one harness-only stub file transcribing the three types it borrows from files that import CoreBluetooth — the stub
+is named in the script and no test drives those paths.
 
 Source hashes at the verified revision:
 
 ```
 923aa067c8205bc846a638c3544a6ad299e2ca2fffce9ccd3e9718bbe3f30324  ios/LinkUp/Radar/UWBSpikeTokenCodec.swift
 b90367c6405017e301dd61f0d6df16ed34dc8a8ee513bcf2bd76862c5e53fb6f  ios/LinkUp/Radar/UWBSpikeFinding.swift
+71e0e7da552d4a8feb86723dfd46134738895a6d9039a56f07ce95d3ffaa3503  ios/LinkUp/Radar/UWBSpikeResultsSheet.swift
+1459307c9935a41f66121dfd6d163861538267c2dee2097a8456683fe2fc822c  ios/LinkUp/Radar/UWBSpikeSampleLog.swift
+8c5c8be697656a6e3bb02a31defac0a4701eb885a31ebd18534085f2d29324d0  ios/LinkUp/Logging/EventLogger.swift
 ```
+
+**The two files SPIKE-COPY-RESULTS wires into are NOT compiled here.** `ios/LinkUp/Views/UWBDebugSpikeView.swift`
+(the one-tap `Field sheet` section) and the additions to `ios/LinkUp/Radar/UWBSpikeSession.swift`
+(`attach(eventLogger:)`, `logSampleIfDue`) were checked with **`swiftc -parse` only** — the view was
+**parse-checked, not compiled**, because SwiftUI, UIKit and NearbyInteraction do not exist on Linux. So a SwiftUI
+type error in that section would surface on the first Mac/CI build, not here. What *is* proven here: the pure sheet
+and the event shape/limit, the record's exact JSON, and the syntax of every touched file.
 
 `ios/LinkUp/Radar/UWBSpikeSession.swift` was additionally **typechecked** against hand-written stubs of
 `NearbyInteraction`, `UIKit` and `Combine` plus a signature-only shim for the product's `UWBDirectionMath`
@@ -241,6 +328,8 @@ rather than rewritten to fit; the rest of the file typechecks as written.
 | `xcodebuild build-for-testing` | **NOT RUN** | This machine is Fedora Linux 45; `xcodebuild`, `xcrun` and Apple's `swiftc` do not exist. Xcode is macOS-only and cannot be installed here. |
 | Device build (`-destination generic/platform=iOS`) | **NOT RUN** | Same, plus an Apple Developer **signing team + provisioning profile**, a trusted iPhone and Developer Mode. There is no keychain, no `DEVELOPMENT_TEAM`, no registered device on this host. |
 | The two-phone run itself | **NOT RUN** | Needs two UWB iPhones with this Debug build installed — §3.2–§3.3 and §4. |
+| `UWBDebugSpikeView.swift` **compiled** | **PARSE ONLY** (`swiftc -parse`) | SwiftUI does not exist on Linux. The one-tap `Field sheet` section is syntactically checked and nothing more; the first real compile is the Mac/CI build. |
+| `uwb_sample` written on hardware | **NOT RUN** | Needs a live `NISession` between two iPhones; the record shape, the JSON and the rate limit are covered by the pure suite instead. |
 
 Commands that produce the missing evidence on a Mac (`ios/` directory):
 
@@ -290,9 +379,16 @@ run URL is the reviewer's to read (this host has no GitHub token, so it cannot r
 | `ios/LinkUp/Views/MessagesView.swift` | pairing sheet now calls `QRCodeImage.make(from:context:)`; body unchanged |
 | `ios/LinkUp/Views/QRScannerView.swift` | `#if DEBUG` `spikePayloadHandler` + explicit `init` (private stored properties make the memberwise one file-private); `QRScannerView()` behaviour unchanged |
 | `ios/LinkUp/Views/DeveloperView.swift` | one `NavigationLink` to the spike screen |
+| `ios/LinkUp/Radar/UWBSpikeResultsSheet.swift` | **SPIKE-COPY-RESULTS** new, `#if DEBUG` — the one-tap field sheet: the six §4.1 rows, the refusals (`no sample`, `nil`, `not captured`), the warnings, the paste-ready Markdown |
+| `ios/LinkUp/Radar/UWBSpikeSampleLog.swift` | **SPIKE-COPY-RESULTS** new, `#if DEBUG` — `uwb_sample`'s name + detail keys + centimetre conversion, and `UWBSpikeSampleRateLimit` (first sample, 1/s, every flip) |
+| `ios/LinkUp/Logging/EventLogger.swift` | **SPIKE-COPY-RESULTS** additive: `#if DEBUG case uwbSample = "uwb_sample"` + `#if DEBUG logUWBSample(distanceB:hasDirection:ageMs:nowMs:)`; no existing case, record or helper changed |
+| `ios/LinkUp/Radar/UWBSpikeSession.swift` | **SPIKE-COPY-RESULTS** additive instrumentation: `attach(eventLogger:)`, the `sampleLog` limiter (reset in `start()`), one `logSampleIfDue(sample)` call inside `record(sample:)`. Ranging, token and phase paths unchanged |
+| `ios/LinkUp/Views/UWBDebugSpikeView.swift` | **SPIKE-COPY-RESULTS** — `Field sheet` section (`uwbSpike.recordMark` / `copySheet` / `clearSheet` / `sheetPreview`), the sheet preview, and the logger hand-off in `onAppear`. Parse-checked, not compiled (§5.1) |
 | `ios/LinkUpTests/UWBSpikeCodecTests.swift` | new — 13 cases |
 | `ios/LinkUpTests/UWBSpikeGateTests.swift` | new — 15 cases, including the Android MUST-NOT guard |
-| `tools/ios/uwb_spike_pure_tests.sh` | new — runs the 28 cases with no Xcode |
+| `ios/LinkUpTests/UWBSpikeResultsTests.swift` | **SPIKE-COPY-RESULTS** new — 23 cases: marks, one tap per mark, repeats, the six columns, `no sample`/`nil`, the stale-bearing case, table escaping, warnings, no token in the sheet |
+| `ios/LinkUpTests/UWBSpikeSampleLogTests.swift` | **SPIKE-COPY-RESULTS** new — 14 cases: the event name, the exact detail key set, the JSON line (no coordinate/token/peer), the sentinel, the 5 s and 10-minute bounds, flips, reset, backwards clock |
+| `tools/ios/uwb_spike_pure_tests.sh` | new — runs the 65 cases with no Xcode (copies the four pure sources plus `EventLogger.swift`, one disclosed stub file) |
 | `docs/ops/IOS-UWB-SPIKE.md` | this file |
 
 Open items to the lead, in priority order:
@@ -310,3 +406,9 @@ Open items to the lead, in priority order:
    for the field check, it is a one-line change to `directionHoldSec` plus two test values.
 4. **`RANGE 0x08` is still the lead's yes/no** (`UWB-FINDING` §3.3). This branch does not answer it and does not
    implement it; it makes the *pair* measurable so that answer can be made on evidence.
+5. **`uwb_sample` is spike-only, by design.** The product `RadarUWBCoordinator` path still logs nothing, so a normal
+   attendee session will keep showing `radar_plot` without UWB detail. Moving the event to the product path is a
+   non-spike change (and would have to lose its `#if DEBUG`), and it should wait for `UWB-FINDING` §2.1 row 1.
+6. **The event is attached only while the spike screen is open.** If the lead wants a run logged while the tester
+   watches the Radar tab instead, the session needs to outlive the screen — say the word and it is a two-line change
+   in `DeveloperView`/`AppState`.

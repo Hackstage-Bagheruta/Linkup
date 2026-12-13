@@ -18,16 +18,30 @@ import UIKit
 /// The token exchange is out of band and **by hand**: this phone's code is drawn by the existing
 /// `QRCodeImage` renderer and read by the existing `QRScannerView`, or typed as a short code from
 /// `UWBSpikeTokenCodec`. `RANGE 0x08` is parked (`UWB-FINDING` §3.3) and nothing here emits a frame.
+///
+/// SPIKE-COPY-RESULTS (task `b3f7d823`) adds two things to the same screen, both `#if DEBUG` and neither in the
+/// ranging path: **`Field sheet`**, one tap per tape mark that records §4.1's six rows and copies the whole sheet
+/// (`UWBSpikeResultsSheet`), and a `uwb_sample` line in the app's own event log for every second of samples
+/// (`UWBSpikeSession.attach(eventLogger:)` + `UWBSpikeSampleEvent`, §4.2).
 struct UWBDebugSpikeView: View {
     /// The shared session, not a per-push object: pushing this screen again must not mint a new discovery
     /// token behind the other phone's back (`UWBSpikeSession.shared` documents why).
     @StateObject private var spike = UWBSpikeSession.shared
+
+    /// The app's own event logger, so a two-phone run writes `uwb_sample` records into `linkup-events.jsonl`
+    /// and not only onto this screen (`docs/ops/IOS-UWB-SPIKE.md` §4.2). Handed to the session in `onAppear`;
+    /// `DeveloperView` is the only route here and it already carries this object.
+    @EnvironmentObject private var appState: AppState
 
     @State private var peerCode = ""
     @State private var showingScanner = false
     @State private var showingManualCode = false
     @State private var now = ProcessInfo.processInfo.systemUptime
     @State private var copiedField: String?
+    /// SPIKE-COPY-RESULTS (task b3f7d823): the field sheet the one-tap button fills, and the timestamp printed in
+    /// it (captured at the tap, not at render, so a re-render cannot relabel an old row with a new time).
+    @State private var sheet = UWBSpikeResultsSheet()
+    @State private var capturedAt = ""
 
     /// 4 Hz: fast enough that a dropped direction shows up inside the 5 s hold, slow enough not to redraw
     /// a form constantly.
@@ -42,6 +56,7 @@ struct UWBDebugSpikeView: View {
             yourCodeSection
             peerCodeSection
             liveSection
+            recordSection
             logSection
         }
         .scrollContentBackground(.hidden)
@@ -49,7 +64,11 @@ struct UWBDebugSpikeView: View {
         .navigationTitle("UWB spike")
         .navigationBarTitleDisplayMode(.inline)
         .tint(LUColor.accent)
-        .onAppear { spike.prepareIfNeeded() }
+        .onAppear {
+            spike.prepareIfNeeded()
+            spike.attach(eventLogger: appState.eventLogger)
+            refreshSheetContext()
+        }
         .onReceive(ticker) { _ in
             // The tick exists for staleness: the 5 s hold in `UWBSpikeFinding` must expire even when NI
             // stops delivering samples, and nothing else would redraw this screen to notice.
@@ -340,6 +359,145 @@ struct UWBDebugSpikeView: View {
 
     private func describe(_ direction: SIMD3<Float>) -> String {
         String(format: "%.2f, %.2f, %.2f", direction.x, direction.y, direction.z)
+    }
+
+    // MARK: - Field sheet (SPIKE-COPY-RESULTS, task b3f7d823)
+
+    /// One tap per tape mark: freeze the six rows `docs/ops/IOS-UWB-SPIKE.md` §4.1 asks a person to read off the
+    /// screen, append them to the sheet, and put the **whole** sheet on the pasteboard — four marks are four taps
+    /// and the tester never leaves this screen to paste. The refusals (no invented distance, no invented angle, a
+    /// gap printed as a gap) live in `UWBSpikeResultsSheet`, where a test can hold them.
+    private var recordSection: some View {
+        Section {
+            Button {
+                record(at: sheet.nextMark)
+            } label: {
+                Label(recordButtonTitle, systemImage: "square.and.arrow.down.on.square")
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("uwbSpike.recordMark")
+
+            HStack(spacing: 12) {
+                Button {
+                    copySheet()
+                } label: {
+                    Label(copiedField == "sheet" ? "Copied" : "Copy sheet again", systemImage: "doc.on.doc")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("uwbSpike.copySheet")
+
+                Button(role: .destructive) {
+                    sheet.removeAll()
+                    capturedAt = ""
+                    refreshSheetContext()
+                    flash("clearSheet")
+                } label: {
+                    Label("Clear", systemImage: "trash")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("uwbSpike.clearSheet")
+
+                Spacer()
+            }
+
+            LabeledContent("Rows recorded", value: "\(sheet.rows.count)")
+                .font(.caption.monospaced())
+                .accessibilityIdentifier("uwbSpike.recordedRows")
+            LabeledContent("Next mark", value: sheet.nextMark?.labelledText ?? "none — every mark is in")
+                .font(.caption.monospaced())
+
+            if !sheet.rows.isEmpty {
+                ForEach(Array(sheet.rows.enumerated()), id: \.offset) { index, row in
+                    HStack {
+                        Text("\(row.markCell) m")
+                            .font(.caption.monospaced())
+                        Spacer()
+                        Text(row.distanceCell + " m · " + row.arrowCell)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(LUColor.textSecondary)
+                        Button(role: .destructive) {
+                            sheet.remove(at: index)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("uwbSpike.sheetRowDelete")
+                    }
+                }
+            }
+
+            DisclosureGroup("Copied text") {
+                ScrollView {
+                    Text(sheet.markdown(capturedAt: capturedAt.isEmpty ? "nothing captured yet" : capturedAt))
+                        .font(.caption2.monospaced())
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 220)
+                .accessibilityIdentifier("uwbSpike.sheetPreview")
+            }
+            .font(.caption)
+        } header: {
+            Text("Field sheet — one tap per mark")
+        } footer: {
+            Text("One tap records `docs/ops/IOS-UWB-SPIKE.md` §4.1's six rows at the next tape mark and copies the whole sheet: 0.5, 1, 3, 5 m, then the optional 8 m. A distance the OS never gave prints `no sample`, never 0.00; no bearing prints `nil`, never 0. A retake is a second row, never an overwrite, and a mark with no tap stays visible as `not captured`. The same samples reach `linkup-events.jsonl` as `uwb_sample` (§4.2) while this screen is open.")
+        }
+    }
+
+    private var recordButtonTitle: String {
+        guard let mark = sheet.nextMark else {
+            let last = sheet.rows.last?.mark.labelledText ?? "—"
+            return "Record a repeat at \(last) m and copy the sheet"
+        }
+        return "Record \(mark.labelledText) m and copy the sheet"
+    }
+
+    /// Freeze the current reading under `mark`, append it, and copy the whole sheet in the same tap.
+    private func record(at mark: UWBSpikeMark?) {
+        refreshSheetContext()
+        capturedAt = Self.timestamp()
+        let observation = UWBSpikeObservation(
+            reading: reading,
+            distanceMeters: spike.latest?.distanceMeters,
+            azimuthDegrees: spike.latest?.relativeAzimuthDegrees,
+            ageSeconds: spike.latest.map { now - $0.sampledAt },
+            directionSamples: spike.directionSampleCount,
+            samples: spike.sampleCount,
+            phase: phaseText,
+            cameraAssistance: spike.cameraAssistanceControlRun
+        )
+        sheet.capture(observation, at: mark)
+        UIPasteboard.general.string = sheet.markdown(capturedAt: capturedAt)
+        flash("sheet")
+    }
+
+    private func copySheet() {
+        refreshSheetContext()
+        if capturedAt.isEmpty { capturedAt = Self.timestamp() }
+        UIPasteboard.general.string = sheet.markdown(capturedAt: capturedAt)
+        flash("sheet")
+    }
+
+    /// The run's context, refreshed at every tap: device, both capability blocks, token size, fingerprint.
+    private func refreshSheetContext() {
+        sheet.device = Self.deviceDescription
+        sheet.localCapabilities = spike.localCapabilities
+        sheet.peerCapabilities = spike.peerCapabilities
+        sheet.tokenBytes = spike.archivedTokenBytes
+        sheet.tokenFitsRangeCap = spike.tokenFitsRangeFrame
+        sheet.codeFingerprint = spike.localCodeFingerprint
+    }
+
+    /// Model and iOS version — and deliberately not the owner-assigned device name, because this text is meant to
+    /// be pasted into a document that lives in the repo.
+    private static var deviceDescription: String {
+        UIDevice.current.model + " · " + UIDevice.current.systemName + " " + UIDevice.current.systemVersion
+    }
+
+    private static func timestamp() -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter.string(from: Date())
     }
 
     // MARK: - Log
