@@ -99,10 +99,10 @@ the post-merge shape and the exact command in §6. It is verified: a tree assemb
 
 ## 3. What it proves
 
-Last recorded run: ORG-BACKEND `348b546`, ORG-WEB-DESK `229a04c`, pinned doc
-`docs/organizer-platform-spec` `f33cfe4`, Chromium 160 headless, ≈4 s wall clock, 47 HTTP
-exchanges, **30/31 assertions passed, 1 failed, 0 uncovered**. The failure is in §5 (F-5) and it
-is a desk defect the server comments on by name.
+Last recorded run: ORG-BACKEND `ba73a3d` (alias-free), ORG-WEB-DESK `badf334`, pinned doc
+`docs/organizer-platform-spec` `011b7f4` (v1.4), Chromium 160 headless, ≈4 s wall clock, 47 HTTP
+exchanges, **30/31 assertions passed, 1 failed, 0 uncovered**. The failure is §5 F-5, and since v1.4
+it is a violation of a RULED paragraph (§6.3 "Desk lifecycle rendering"), not an observation.
 
 | run | backend | desk | verdict |
 | --- | --- | --- | --- |
@@ -111,6 +111,7 @@ is a desk defect the server comments on by name.
 | 3 | `348b546` | `229a04c` | **30/31** — enroll (`SEED-1`, `SEED-2`, `SEED-3`), `UI-4`, `UI-5` all green; the only failure is `UI-2b`, the lifecycle `state` the desk still ignores |
 | 4 | `348b546` | `badf334` (the desk branch **merged with main**, which is the one that lands) | **30/31**, identical failure — merging `main` into the desk does not change anything about the platform question, so F-5 travels with the branch |
 | 5 | `ba73a3d` (D4: `/org/v1/{login,logout,whoami,heatmap}` removed) | `badf334` | **30/31**, identical failure. The alias removal costs the desk nothing: it only ever called the canonical spellings (`/session`, `/heat`, `/venues`, `/reports`, `/announcements`), and 22/22 cross-origin calls stayed 2xx |
+| 6 | `ba73a3d` | `badf334` | **30/31** against pinned doc `011b7f4` (v1.4). `SEED-1`/`SEED-2` still pass — the v1.4 restructure of §5.0 (a shape table replacing prose) did not move the bytes — and `UI-2b` is now a cited violation of §6.3 rather than an observation |
 
 | # | assertion | proves |
 | --- | --- | --- |
@@ -126,7 +127,7 @@ is a desk defect the server comments on by name.
 | UI-1 | `#api-base` shows the injected org origin | `?api=` override works, so no reverse proxy is needed for the rehearsal |
 | AUTH-1 | the login form posts `/org/v1/session`, gets a token, desk view appears | scoped sign-in end to end (scrypt + role chip) |
 | UI-2 | both seeded report ids render as cards; `GET /org/v1/reports` was 200 | the desk's poller reads the real DTO |
-| UI-2b | the desk reflects the server's LOW-6 lifecycle: every row's rendered state must match the wire `state`, and the desk's "Escalated" counter must equal the server's `counts.escalated` | **FAIL** — the desk reads the workflow `status` and ignores `state`, so an escalated report renders as "New" and the strip reads 0 — see F-5 |
+| UI-2b | the desk renders the lifecycle from `state` (§6.3 "Desk lifecycle rendering [RULED]", doc `011b7f4`): every row's rendered state must match the wire `state` (state-or-`status` fallback) and the desk's "Escalated" counter must equal `counts.escalated` | **FAIL** — the desk reads the workflow `status` and ignores `state`, so an escalated report renders as "New" and the strip reads 0 — see F-5 |
 | UI-3 | the detail panel opens with its status actions | report→action wiring |
 | UI-4 | the desk offers **Resolve** for an active report | **PASS** at `229a04c` (2b43ae7): every non-terminal state offers `[resolved, dismissed]` — see F-3 (closed) |
 | UI-5 | the desk Resolve button writes `{status:"resolved"}`, is accepted, and **no** PATCH in the whole run carries `"ack"` | **PASS** at `229a04c` — see F-4 (closed) |
@@ -169,6 +170,14 @@ below was a disagreement between two artifacts — none of them was fixed by edi
 this task.
 
 ### F-5 (OPEN, ORG-WEB-DESK) — the desk reads the workflow status and ignores the LOW-6 lifecycle
+
+**Pinned, not opinion:** doc `011b7f4` (v1.4) added §6.3 item 5 and a "Desk lifecycle rendering [RULED]"
+paragraph that say exactly what `UI-2b` checks — a card carries the workflow chip **and** the lifecycle
+badge, read from `state` with a `state`-or-`status` fallback, `escalated` and `expired` each with their own
+presentation, neither normalised to "New", and the Escalated counter taken from `counts.escalated` rather
+than recomputed from the page of rows. It closes with: *"a reviewer who sees only one state word on a card
+should treat it as a defect, not as a wording preference."* Run 3/5 used doc `f33cfe4`, where the rule was
+only implied by the server's own comment; on `011b7f4` this is a violation of a RULED paragraph.
 
 - Server `348b546` (`server/org/reports.mjs` → `deskReportDto`) sends **two** fields per desk row and
   says so in a comment: `state` = `active | escalated | resolved | expired` (the LOW-6 lifecycle,

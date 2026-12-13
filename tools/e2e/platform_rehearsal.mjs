@@ -1287,11 +1287,13 @@ async function main() {
     });
 
 
-    await assertion('UI-2b', 'ui', "the desk reflects the server's LOW-6 lifecycle (an escalated report must not render as New)", async () => {
-      // The organizer service reports TWO independent facts per row: `state` = the LOW-6 lifecycle
-      // off the network (active | escalated | resolved | expired, read-only) and `status` = the
-      // organizer workflow (new | ack | resolved | dismissed). A desk that reads only `status`
-      // shows a threshold-crossing report as "New", which is the bug the split exists to kill.
+    await assertion('UI-2b', 'ui', "the desk renders the lifecycle from `state` (§6.3 'Desk lifecycle rendering [RULED]')", async () => {
+      // ORGANIZER-PLATFORM §6.3 item 5 + "Desk lifecycle rendering [RULED]" (doc 011b7f4): a card
+      // carries BOTH the workflow chip (from `status`) and the lifecycle badge (from `state`), read
+      // with a state-or-status fallback; `escalated` and `expired` each get their own presentation,
+      // neither may be normalised to "New"; and the Escalated counter comes from `counts.escalated`,
+      // never recomputed from the page of rows. The document calls rendering only one of them
+      // "exactly the bug this section exists to prevent ... a defect, not a wording preference".
       const listCall = browserCalls((e) => e.method === 'GET' && /\/org\/v1\/reports(\?|$)/.test(e.url) && e.responseBody).at(-1);
       if (!listCall) throw new Error('no captured GET /org/v1/reports response to read the lifecycle from');
       let body = null;
@@ -1302,6 +1304,7 @@ async function main() {
       }
       const rows = Array.isArray(body?.reports) ? body.reports : [];
       if (!rows.length) throw new Error('the desk received no reports');
+      // state-or-status fallback, exactly as §6.3 pins it for servers that pre-date the split.
       const lifecycle = new Map(rows.map((row) => [String(row.id ?? row.report_id), String(row.state ?? row.status ?? '')]));
       const countsEscalated = Number(body?.counts?.escalated);
       const rendered = await evaluate(page, `[...document.querySelectorAll('#report-list .report-card')].map((card) => ({
@@ -1332,7 +1335,7 @@ async function main() {
         problems.push(`counts disagree: server counts.escalated=${countsEscalated}, desk summary shows ${deskRow.escalated}`);
       }
       if (problems.length) {
-        throw new Error(`${problems.join(' | ')}. Server rows: ${jsonSnippet(rows.map((r) => ({ id: r.id ?? r.report_id, state: r.state, status: r.status, yes: r.yes, threshold: r.threshold })), 400)}`);
+        throw new Error(`ORGANIZER-PLATFORM §6.3 ("Desk lifecycle rendering [RULED]") violation: ${problems.join(' | ')}. Server rows: ${jsonSnippet(rows.map((r) => ({ id: r.id ?? r.report_id, state: r.state, status: r.status, yes: r.yes, threshold: r.threshold })), 400)}`);
       }
       return `${rows.length} rows: lifecycle ${jsonSnippet([...lifecycle.entries()])}, counts.escalated=${countsEscalated} matches the desk summary, no report claims a state it is not in`;
     });
