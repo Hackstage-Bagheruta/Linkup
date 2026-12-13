@@ -83,6 +83,14 @@ import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStore
 import org.linkup.app.protocol.ReportSyncService
+import org.linkup.app.protocol.ActiveReportsResponse
+import org.linkup.app.protocol.FileOrgOutboxPersistence
+import org.linkup.app.protocol.FileOrgSyncStatePersistence
+import org.linkup.app.protocol.OrgAnnouncement
+import org.linkup.app.protocol.OrgAnnouncementFeed
+import org.linkup.app.protocol.OrgCloudCoordinator
+import org.linkup.app.protocol.OrgOutbox
+import org.linkup.app.uplink.OrgDeviceSync
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.hexToBytes
 import org.linkup.app.signal.CrowdLevelConstants
@@ -172,8 +180,36 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     lateinit var reportKeyStore: AnonymousReportKeyStore
         private set
     val reportStore = ReportStore()
-    /** Optional online sync adapter (LOW-6 §6); ships OFF by default until hosting is chosen. */
+    /**
+     * LOW-6 §6 online sync adapter. ORG-ANDROID (`4971d189`) backs it with HTTPS
+     * ([OrgDeviceSync]) in `onCreate` when the build carries a usable origin.
+     */
     var reportSyncService: ReportSyncService? = null
+
+    /**
+     * ORG-ANDROID (`4971d189`): the LOW-6 §6 **offline outbox** — bounded, keyed by frame
+     * `msg_id`, exponential backoff 30 s..900 s, persisted to `filesDir` so process death loses
+     * nothing. It is drained on the worker executor only; the BLE path never waits for it.
+     */
+    private lateinit var orgOutbox: OrgOutbox
+
+    /** ORG-ANDROID: enroll + frame upload + reports/active + announcements (device side). */
+    @Volatile
+    private var orgCloud: OrgCloudCoordinator? = null
+    private val orgCloudRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Announcement `msg_id` -> desk `priority` (0..2). The priority is not in the signed frame, so
+     * it is parked here until the frame comes back out of the normal BLE receive path, which is
+     * where the priority-2 banner is raised.
+     */
+    private val orgAnnouncementPriorities = LinkedHashMap<Bytes8, Int>()
+
+    /**
+     * Frames that arrived from the server. They are already applied there, so re-posting them would
+     * be a pointless round trip (`?since=` would hand them back forever).
+     */
+    private val serverSourcedFrameIds = java.util.Collections.synchronizedSet(HashSet<Bytes8>())
     /**
      * UPLINK-ANDROID: HEAT-3 adapter bound to the build's cloud backend ([UplinkConfig]). Wired in
      * `onCreate` only when the build carries a usable HTTPS origin; uploads still require the user's
@@ -367,6 +403,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             runLocationSharingTick(nowSec)
             // NET-LOC §NET: foreground-only blind-mailbox PUT/GET (rate-limited inside NetLocProtocol).
             runNetLocationTick(nowSec)
+            // ORG-ANDROID: LOW-6 §6 enroll + frame upload + exact counts + announcements (foreground).
+            runOrgCloudTick(nowSec)
             if (changed) notifyUi()
             mainHandler.postDelayed(this, PAIRING_TICK_MS)
         }
@@ -629,12 +667,23 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                     if (kind == BcastKind.ALERT &&
                         NotificationPolicy.shouldNotifyBroadcast(isMuted = isNotificationsMuted(), isDuplicate = false)
                     ) {
-                        postOfflineOrganizerNotification(key.label, body, frame.hopCount)
+                        // ORG-ANDROID: an announcement fetched over HTTPS carries its desk priority
+                        // out of band, so a priority-2 alert raises the urgent banner instead of the
+                        // ordinary one. Everything else (including BLE-only alerts) is unchanged.
+                        val priority = synchronized(messagesLock) { orgAnnouncementPriorities.remove(frame.msgId) }
+                        if (priority != null && priority >= OrgAnnouncementFeed.MAX_PRIORITY) {
+                            postOrgAnnouncementBanner(key.label, body)
+                        } else {
+                            postOfflineOrganizerNotification(key.label, body, frame.hopCount)
+                        }
                     }
                 }
 
                 override fun onReportFrameDelivered(frame: LinkUpFrame) {
                     val event = ReportProtocol.extractVerifiedEvent(frame) ?: return
+                    // LOW-6 §6: posting frames received over BLE is what carries an offline
+                    // reporter's report to the organizers.
+                    offerOrgUpload(frame)
                     val result = reportStore.apply(event)
                     appendLog("RX REPORT_EVENT ${event.kindName} msg=${frame.msgId.shortHex()} -> $result")
                     notifyUi()
@@ -689,6 +738,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         // until the user opts in, and a build whose value is not a usable HTTPS origin binds nothing.
         netLocClient = NetLocClient.forBuild(UplinkOptIn.isNetLocationEnabled(this))
         heatmapSyncService = if (HeatmapSyncSettings.ENABLED) HttpUplinkService() else null
+        // ORG-ANDROID (4971d189): LOW-6 §6 frame sync + organizer feed. Wired only when this build
+        // carries a usable HTTPS origin; every request still requires the app in the foreground.
+        wireOrgCloud()
         appendLog(ReleaseLogPolicy.formatServiceInitLog(ownUserId, identityStore.getDisplayName()))
     }
 
@@ -1114,6 +1166,159 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
     fun setNetLocConfig(config: NetLocConfig) {
         netLocClient = NetLocClient(config)
+    }
+
+    // --- ORG-ANDROID (4971d189): LOW-6 §6 frame sync + organizer announcements ---------------
+
+    /**
+     * Binds the LOW-6 §6 transport to the build's cloud origin ([UplinkConfig]).
+     *
+     * The credential is the anonymous per-install Ed25519 key (LOW-6 §5): no `user_id`, no name, no
+     * organizer key, no account. The bearer token *is* that pubkey in hex, proven once by the
+     * `POST /device/v1/enroll` signature ([OrgEnroll], 55-byte preimage).
+     */
+    private fun wireOrgCloud() {
+        if (!UplinkConfig.isConfigured) return
+        val seedProvider: () -> ByteArray? = { runCatching { reportKeyStore.getOrCreateSeed32() }.getOrNull() }
+        val token = runCatching {
+            seedProvider()?.let { org.linkup.app.protocol.OrgEnroll.publicKeyHex(it) }
+        }.getOrNull() ?: return
+        val sync = OrgDeviceSync(installSeed32 = seedProvider)
+        reportSyncService = sync
+        orgOutbox = OrgOutbox(
+            persistence = FileOrgOutboxPersistence(File(filesDir, "org/outbox_v1.json")),
+        )
+        orgCloud = OrgCloudCoordinator(
+            service = sync,
+            announcements = sync,
+            enroll = sync,
+            orgKeys = { orgKeyStore },
+            nowSec = { System.currentTimeMillis() / 1000L },
+            outbox = orgOutbox,
+            statePersistence = FileOrgSyncStatePersistence(File(filesDir, "org/sync_state_v1.json")),
+            onServerView = { view -> applyOrgServerView(view) },
+            onVerifiedAnnouncements = { list -> acceptOrgAnnouncements(list) },
+            onAnnouncementRejected = { reason, msgId -> logV1.announcementVerify(ok = false, reason = reason, msgIdHex = msgId) },
+        )
+        appendLog("ORG sync bound: bearer=${token.take(8)}… pending=${orgOutbox.size}")
+    }
+
+    /**
+     * Foreground-only NET policy, identical to the HEAT and NET-LOC paths: no background cloud
+     * traffic, and the whole tick runs on the worker executor so a slow or dead network can never
+     * stall the BLE transport.
+     */
+    private fun runOrgCloudTick(nowSec: Long) {
+        val cloud = orgCloud ?: return
+        if (!isTransportRunning || !appInForeground || !isNetworkOnline()) return
+        if (!orgCloudRunning.compareAndSet(false, true)) return
+        val accepted = workerExecutor.executeSafe {
+            try {
+                cloud.tick()
+            } catch (_: Exception) {
+                // Best effort: a dead network must never disturb the BLE path.
+            } finally {
+                orgCloudRunning.set(false)
+            }
+        }
+        if (!accepted) orgCloudRunning.set(false)
+    }
+
+    /**
+     * LOW-6 §6: a frame this phone originated (or received) goes to the server when online, so an
+     * offline reporter still reaches the organizers. Queued — never sent inline, never awaited.
+     */
+    private fun offerOrgUpload(frame: LinkUpFrame) {
+        val cloud = orgCloud ?: return
+        if (serverSourcedFrameIds.remove(frame.msgId)) return
+        val raw = runCatching { FrameCodec.encode(frame) }.getOrNull() ?: return
+        cloud.offerFrame(raw)
+    }
+
+    /**
+     * Merges the server's authoritative view: exact `yes`/`no` (no "~" in the UI), `resolved` /
+     * `expired` transitions, and the server's own frames fed through the **normal receive path** so
+     * online and offline phones converge on the same bytes and the same `msg_id` dedup.
+     */
+    private fun applyOrgServerView(view: ActiveReportsResponse) {
+        val applied = if (view.reports.isEmpty()) 0 else reportStore.applyServerReports(view.reports)
+        val frames = orgCloud?.unpackFrames(view).orEmpty()
+        for (raw in frames) {
+            // Server-sourced: already applied upstream, so do not post it back.
+            frameIdOf(raw)?.let { serverSourcedFrameIds.add(it) }
+            runCatching { relayEngine.onReceiveRaw(raw, locallyFetched = true) }
+        }
+        if (applied > 0 || frames.isNotEmpty()) {
+            mainHandler.post { notifyUi() }
+        }
+    }
+
+    /** The frame's `msg_id` (bytes 6..13), i.e. the identity the whole app dedups and posts by. */
+    private fun frameIdOf(raw: ByteArray): Bytes8? =
+        if (raw.size >= 14) Bytes8(raw.copyOfRange(6, 14)) else null
+
+    /**
+     * Verified announcements. Each one is a real signed BCAST frame that was verified against the
+     * bundled `org_keys.json` by [OrgAnnouncementFeed] (same decode path as BLE). It is injected
+     * into the normal receive path — so it lands in Messages/Announcements, is relayed to offline
+     * phones and is deduped by `msg_id` — and its desk `priority` is parked so the priority-2
+     * banner fires when the frame comes back out of that path.
+     */
+    private fun acceptOrgAnnouncements(list: List<OrgAnnouncement>) {
+        if (list.isEmpty()) return
+        for (announcement in list) {
+            val raw = org.linkup.app.protocol.OrgDeviceJson.hexOrNull(announcement.frameHex) ?: continue
+            val msgId = msgIdOf(announcement.msgId)
+            if (msgId != null && announcement.priority > 0) {
+                synchronized(messagesLock) {
+                    orgAnnouncementPriorities[msgId] = announcement.priority
+                    while (orgAnnouncementPriorities.size > MAX_ORG_ANNOUNCEMENTS) {
+                        val oldest = orgAnnouncementPriorities.keys.firstOrNull() ?: break
+                        orgAnnouncementPriorities.remove(oldest)
+                    }
+                }
+            }
+            logV1.announcementVerify(ok = true, reason = null, keyId = announcement.keyId, msgIdHex = announcement.msgId)
+            runCatching { relayEngine.onReceiveRaw(raw, locallyFetched = true) }
+        }
+        mainHandler.post { notifyUi() }
+    }
+
+    private fun msgIdOf(hex: String): Bytes8? =
+        runCatching { Bytes8.fromHex(hex) }.getOrNull()
+
+    /**
+     * Priority-2 announcement: the urgent banner. Same organizer channel and the same release copy
+     * as an offline alert, with an explicit "Urgent" title so it is distinguishable at a glance.
+     */
+    @SuppressLint("MissingPermission")
+    private fun postOrgAnnouncementBanner(label: String, body: String) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val preview = NotificationPolicy.formatMessagePreview(body, isHideNotificationPreview())
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_ANNOUNCEMENTS, true)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            alertNotificationId.get(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val note = Notification.Builder(this, CHANNEL_ORGANIZER)
+            .setContentTitle(ReleaseWording.URGENT_ANNOUNCEMENT_TITLE)
+            .setContentText("$preview \u00B7 $label")
+            .setStyle(Notification.BigTextStyle().bigText("$preview\n$label"))
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(alertNotificationId.getAndIncrement(), note)
     }
 
     /**
@@ -2015,6 +2220,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         ReportProtocol.extractVerifiedEvent(frame)?.let { reportStore.apply(it) }
         reportKeyStore.recordOwnReportTime(nowSec)
         relayEngine.enqueueSignedBroadcast(frame)
+        // §6: post the same bytes we just broadcast, so the desk sees an online reporter at once.
+        offerOrgUpload(frame)
         notifyUi()
         return MapReportSendResult.Sent(msgId)
     }
@@ -2040,6 +2247,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         ReportProtocol.extractVerifiedEvent(frame)?.let { reportStore.apply(it) }
         reportKeyStore.markPrompted(reportIdHex, snap.expiresAt, nowSec)
         relayEngine.enqueueSignedBroadcast(frame)
+        offerOrgUpload(frame)
         notifyUi()
         return true
     }
@@ -2059,6 +2267,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         )
         ReportProtocol.extractVerifiedEvent(frame)?.let { reportStore.apply(it) }
         relayEngine.enqueueSignedBroadcast(frame)
+        offerOrgUpload(frame)
         notifyUi()
         return true
     }
@@ -2700,6 +2909,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         private const val CHANNEL_MESSAGES = "linkup_messages"
         private const val CHANNEL_ORGANIZER = "linkup_organizer_alerts"
         private const val NOTIFICATION_ID_FOREGROUND = 1001
+
+        /** Bounded msg_id -> priority memory for fetched announcements (never grows). */
+        private const val MAX_ORG_ANNOUNCEMENTS = 64
 
         /** Pure, unit-testable FGS type decision (RADAR-3 §3.1). */
         internal fun resolveForegroundServiceTypes(

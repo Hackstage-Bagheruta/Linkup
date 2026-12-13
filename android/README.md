@@ -64,6 +64,30 @@ with the network switched off entirely. No cloud traffic is generated in the bac
 ./android/gradlew -p android :app:testDebugUnitTest :app:testReleaseUnitTest
 ```
 
+## Organizer platform device sync (ORG-ANDROID, `4971d189`)
+
+The hosted organizer platform (`docs/ops/ORGANIZER-PLATFORM.md` §5 @ `d67ef9d`) adds **no new wire
+object**: reports, votes and resolutions are LOW-6 §6 frames, and announcements are the same signed
+BCAST a phone already trusts off the air.
+
+| Route | Direction | Notes |
+|---|---|---|
+| `POST /device/v1/enroll` | out, once per install | Ed25519 over `"linkup-device-enroll-v1" \|\| install_pubkey(32)` (55 B, `OrgEnroll`) |
+| `POST /device/v1/frames` | out | `{"frame":"<hex>"}` — the exact bytes `ReportProtocol` encoded for BLE |
+| `GET /device/v1/reports/active?since=` | in | `{server_time, reports[], frames[]}`; `lat`/`lon` are 6-dp strings |
+| `GET /device/v1/announcements?since=` | in | `frame_hex` verified with `org_keys.json` through the BLE decode path |
+
+- **Bearer** is the install's anonymous Ed25519 public key in hex (LOW-6 §5) — no account, no token.
+- **Report surface**: exactly the ten LOW-6 categories (codes `0..9`), no severity, no note, no
+  photo, no map picking; disabled with a stated reason without a fresh in-bbox GPS fix.
+- **Offline outbox** (`OrgOutbox`): bounded at 50 frames, keyed by `msg_id`, backoff
+  `min(900, 30·2^(n−1))`, persisted to `filesDir/org/outbox_v1.json` so process death loses nothing.
+  It drains on the worker executor only: the BLE transport never waits for the network.
+- **Announcements** land in Messages/Announcements (and relay onward) because the verified frame is
+  injected into the normal receive path; `priority = 2` raises the urgent banner; an unverifiable
+  frame is dropped and logged as one LOG-v1 `bcast_verify` event with `detail.kind = "announcement"`.
+- Nothing here is required for offline operation: with no network the app behaves exactly as before.
+
 ## Airplane-Mode 2/3-Phone Test (`A → B → C`)
 
 1. Enable **Airplane Mode** and turn **Bluetooth ON** on Phones A, B, and C.

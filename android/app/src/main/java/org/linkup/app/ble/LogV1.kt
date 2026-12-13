@@ -399,6 +399,31 @@ class LogV1Logger(
         )
     }
 
+    /**
+     * ORG-ANDROID (task `4971d189`): one `bcast_verify` event for an organizer **announcement**
+     * whose `frame_hex` arrived over HTTPS. Reuses the existing event name and adds only detail
+     * keys, so the LOG-v1 schema (`docs/spec/LOG-v1-relay-counters.md`) is unchanged: an
+     * announcement is verified with the same Ed25519 + `org_keys.json` trust path as a broadcast,
+     * and `ok = false` is the "unverifiable frame dropped" record with its stable `reason`.
+     */
+    fun announcementVerify(
+        ok: Boolean,
+        reason: String?,
+        keyId: Int = 0,
+        msgIdHex: String? = null,
+    ): LogV1Record {
+        val d = LinkedHashMap<String, Any?>()
+        d["kind"] = "announcement"
+        d["ok"] = ok
+        d["key_id"] = keyId
+        if (reason != null) d["reason"] = reason
+        return emit(
+            LogV1Event.BCAST_VERIFY,
+            msgId = msgIdHex?.let { hex -> runCatching { Bytes8.fromHex(hex) }.getOrNull() },
+            detail = d,
+        )
+    }
+
     fun hllEstimate(stage: String, est: Int): LogV1Record =
         emit(LogV1Event.HLL_ESTIMATE, detail = mapOf("stage" to stage, "est" to est))
 

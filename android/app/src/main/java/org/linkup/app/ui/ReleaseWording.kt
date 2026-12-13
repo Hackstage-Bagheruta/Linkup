@@ -177,6 +177,9 @@ object ReleaseWording {
     const val FGS_CHANNEL_NAME = "Offline connection"
     const val ANNOUNCEMENT_NOTIF_FOOTER = "Official \u00B7 no signal needed"
 
+    /** ORG-ANDROID (`4971d189`): title of the priority-2 announcement banner. */
+    const val URGENT_ANNOUNCEMENT_TITLE = "\u26A0 Urgent announcement"
+
     fun stripErrorPrefix(message: String): String =
         message.replaceFirst(Regex("^error:\\s*", RegexOption.IGNORE_CASE), "")
 

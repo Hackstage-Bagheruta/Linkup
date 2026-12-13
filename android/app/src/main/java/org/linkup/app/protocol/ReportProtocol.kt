@@ -40,7 +40,12 @@ enum class ReportStatus(val wireName: String) {
     ACTIVE("active"),
     ESCALATED("escalated"),
     EXPIRED("expired"),
-    RESOLVED("resolved"),
+    RESOLVED("resolved");
+
+    companion object {
+        /** ORG-ANDROID (`4971d189`): the server speaks the same wire names as the BLE model (§5.2). */
+        fun fromWire(value: String?): ReportStatus? = entries.firstOrNull { it.wireName == value }
+    }
 }
 
 object ReportConstants {
@@ -337,6 +342,29 @@ object ReportProtocol {
     }
 
     /**
+     * ORG-ANDROID (task `4971d189`): the BCAST payload `kind` byte of a raw frame, read with the
+     * same offsets [decodeFrame] uses (`payload[1]`, after the 38-byte header and the hop trace).
+     * Used only to decide *which* frames the online transport may post — the server decodes with
+     * `core/reports/report.mjs`, and this app decodes with [decodeFrame]: there is no second
+     * decoder anywhere.
+     */
+    fun frameKindByte(raw: ByteArray): Byte? {
+        if (raw.size <= BleSpec.HEADER_SIZE) return null
+        if (raw[0] != BleSpec.VERSION || raw[1] != BleSpec.TYPE_BCAST) return null
+        val hopCount = raw[3].toInt() and 0xFF
+        val kindOffset = BleSpec.HEADER_SIZE + BleSpec.ID_SIZE * hopCount + 1
+        if (raw.size <= kindOffset) return null
+        return raw[kindOffset]
+    }
+
+    /** True for the three kinds §6 frame sync transports (REPORT 0x03, VOTE 0x04, RESOLVE 0x05). */
+    fun isReportSyncFrame(raw: ByteArray): Boolean =
+        when (frameKindByte(raw)) {
+            ReportConstants.KIND_REPORT, ReportConstants.KIND_VOTE, ReportConstants.KIND_RESOLVE -> true
+            else -> false
+        }
+
+    /**
      * Exact decode + signature verification matching `core/reports/report.mjs#decodeFrame`
      * (including `41d63b1` `src_id_reserved` check).
      */
@@ -553,12 +581,20 @@ class ReportStore {
         val reporter: String,
         val votes: LinkedHashMap<String, Boolean> = LinkedHashMap(),
         var resolved: Boolean = false,
+        /** ORG-ANDROID (LOW-6 §6): the authoritative counts/status from the server, once seen. */
+        var server: ServerView? = null,
     )
+
+    /** The server's exact view of one report; [status] is a LOW-6 §4.4 wire name. */
+    private data class ServerView(val yes: Int, val no: Int, val status: String)
 
     private val reports = LinkedHashMap<String, Record>()
     private val acceptedByReporter = HashMap<String, MutableList<Long>>()
     private val pendingVotes = ArrayDeque<DecodedReportEvent.Vote>()
     private val resolvedIds = HashSet<String>()
+
+    /** Reports whose counts/status came from the server: the only ones shown without "~". */
+    private val exactIds = HashSet<String>()
 
     @Synchronized
     fun apply(event: DecodedReportEvent): String = when (event) {
@@ -628,6 +664,71 @@ class ReportStore {
     fun hasVoted(reportId: String, voterSrcId: String): Boolean =
         reports[reportId]?.votes?.containsKey(voterSrcId) == true
 
+    /**
+     * ORG-ANDROID (`4971d189`, LOW-6 §6 / §5.2): merges the server's authoritative view.
+     *
+     * This is the **only** path that sets `isServerExact`, which is what lets the UI drop the "~"
+     * prefix: counts learned over BLE are a subset (this phone hears some votes), the server's are
+     * the full set. A row the server knows and this phone does not is created here (no reporter
+     * identity — the server never exposes one), so an online phone also sees reports it never
+     * received over BLE. Returns how many rows were applied.
+     *
+     * Status transitions are the server's, first match wins (LOW-6 §4.4): `resolved` and `expired`
+     * rows therefore leave [visibleReports] on the very next UI refresh, which is the
+     * resolve/dismiss behaviour the desk's RESOLVE frame and auto-expiry produce.
+     */
+    @Synchronized
+    fun applyServerReports(items: List<ServerReportItem>): Int {
+        var applied = 0
+        for (item in items) {
+            val category = ReportCategory.fromCode(item.category) ?: continue
+            if (item.reportId.length != 16) continue
+            if (item.createdAt <= 0L) continue
+            val latE6 = e6FromDecimal(item.lat) ?: continue
+            val lonE6 = e6FromDecimal(item.lon) ?: continue
+            val view = ServerView(item.yes.coerceAtLeast(0), item.no.coerceAtLeast(0), item.status)
+            val existing = reports[item.reportId]
+            if (existing == null) {
+                reports[item.reportId] = Record(
+                    id = item.reportId,
+                    category = category,
+                    latE6 = latE6,
+                    lonE6 = lonE6,
+                    createdAt = item.createdAt,
+                    expiresAt = if (item.expiresAt > 0L) item.expiresAt else item.createdAt + category.ttlSec,
+                    reporter = "",
+                    resolved = ReportStatus.fromWire(item.status) == ReportStatus.RESOLVED,
+                    server = view,
+                )
+            } else {
+                existing.server = view
+                if (ReportStatus.fromWire(item.status) == ReportStatus.RESOLVED) existing.resolved = true
+            }
+            exactIds.add(item.reportId)
+            applied++
+        }
+        return applied
+    }
+
+    /** True once this report's counts/status came from the server (LOW-6 §6): exact, no "~". */
+    @Synchronized
+    fun isServerExact(reportId: String): Boolean = exactIds.contains(reportId)
+
+    /** Drops the exact-view markers (used when the online transport is turned off). */
+    @Synchronized
+    fun forgetServerViews() {
+        exactIds.clear()
+        for (r in reports.values) r.server = null
+    }
+
+    /** 6-decimal string -> microdegrees, half away from zero, exactly like [ReportProtocol.toMicro]. */
+    private fun e6FromDecimal(value: String): Int? {
+        if (value.isBlank()) return null
+        val d = value.toDoubleOrNull() ?: return null
+        if (!d.isFinite() || d < -180.0 || d > 180.0) return null
+        return ReportProtocol.toMicro(d)
+    }
+
     @Synchronized
     fun snapshot(reportId: String, nowSec: Long): ReportSnapshot? {
         val r = reports[reportId] ?: return null
@@ -643,6 +744,7 @@ class ReportStore {
             yes = st.yes,
             no = st.no,
             status = st.status,
+            isServerExact = exactIds.contains(r.id),
         )
     }
 
@@ -665,6 +767,7 @@ class ReportStore {
                         yes = st.yes,
                         no = st.no,
                         status = st.status,
+                        isServerExact = exactIds.contains(r.id),
                     )
                 )
             }
@@ -677,18 +780,33 @@ class ReportStore {
     }
 
     private fun computeState(r: Record, nowSec: Long): ReportStateSummary {
+        // LOW-6 §6: counts learned from the server are exact and already carry the §4.4 status.
+        r.server?.let { server ->
+            // An unknown wire status falls back to this phone's §4.4 rules over the *server's*
+            // counts, so a newer server status string can never invent a state in the UI.
+            val status = ReportStatus.fromWire(server.status)
+                ?: localStatus(r, nowSec, yes = server.yes, no = server.no)
+            return ReportStateSummary(yes = server.yes, no = server.no, status = status)
+        }
         var yes = 0
         var no = 0
         for (v in r.votes.values) {
             if (v) yes++ else no++
         }
-        val status = when {
-            r.resolved -> ReportStatus.RESOLVED
-            nowSec >= r.expiresAt || no > yes + 1 -> ReportStatus.EXPIRED
-            yes >= r.category.threshold -> ReportStatus.ESCALATED
-            else -> ReportStatus.ACTIVE
-        }
-        return ReportStateSummary(yes = yes, no = no, status = status)
+        return ReportStateSummary(yes = yes, no = no, status = localStatus(r, nowSec, yes, no))
+    }
+
+    /** LOW-6 §4.4 status rules applied to this phone's own BLE view (first match wins). */
+    private fun localStatus(
+        r: Record,
+        nowSec: Long,
+        yes: Int = r.votes.values.count { it },
+        no: Int = r.votes.values.count { !it },
+    ): ReportStatus = when {
+        r.resolved -> ReportStatus.RESOLVED
+        nowSec >= r.expiresAt || no > yes + 1 -> ReportStatus.EXPIRED
+        yes >= r.category.threshold -> ReportStatus.ESCALATED
+        else -> ReportStatus.ACTIVE
     }
 }
 

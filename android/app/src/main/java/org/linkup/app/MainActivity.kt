@@ -1316,11 +1316,33 @@ class MainActivity : Activity(), LinkUpUiListener {
         syncLocationUiState()
     }
 
+    /**
+     * LOW-6 report surface (ORG-ANDROID `4971d189`).
+     *
+     * Exactly the **ten** LOW-6 categories (`ReportCategory.entries`, codes 0..9) and nothing else:
+     * no severity, no free-text note, no photo, no map picking. The position is the phone's own GPS
+     * fix at 1e-6 — the same fix [ReportProtocol.buildReportFrame] encodes into the 44-byte REPORT
+     * payload that also goes out over BLE.
+     *
+     * With no fresh in-bbox fix the surface is **disabled with the reason**, never silently absent:
+     * missing permission offers the grant, a stale/absent fix says so, and a fix outside the venue
+     * bbox says the user has to be inside the festival area.
+     */
     private fun showReportCategoryPicker(freshFix: Pair<Double, Double>?) {
         val svc = bleService ?: return
         if (freshFix == null) {
-            when (festivalMapView?.currentReportFixState()) {
-                ReportProtocol.ReportFixState.NO_PERMISSION -> {
+            val reason = when (festivalMapView?.currentReportFixState()) {
+                ReportProtocol.ReportFixState.NO_PERMISSION -> "Allow location to report an issue here."
+                ReportProtocol.ReportFixState.OUTSIDE_VENUE -> "You need to be inside the event area to report."
+                ReportProtocol.ReportFixState.WAITING_FOR_GPS -> "Waiting for a fresh GPS fix. Try again in a few seconds."
+                ReportProtocol.ReportFixState.OK, null -> "Waiting for a fresh GPS fix. Try again in a few seconds."
+            }
+            val builder = AlertDialog.Builder(this, dialogTheme())
+                .setTitle("Report unavailable")
+                .setMessage(reason)
+                .setPositiveButton("OK", null)
+            if (festivalMapView?.currentReportFixState() == ReportProtocol.ReportFixState.NO_PERMISSION) {
+                builder.setPositiveButton("Allow location") { _, _ ->
                     requestPermissions(
                         arrayOf(
                             android.Manifest.permission.ACCESS_FINE_LOCATION,
@@ -1329,24 +1351,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                         FestivalMapView.REQ_CODE_MAP_LOCATION,
                     )
                 }
-                ReportProtocol.ReportFixState.OUTSIDE_VENUE -> {
-                    Toast.makeText(
-                        this,
-                        "Outside the event area",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
-                ReportProtocol.ReportFixState.WAITING_FOR_GPS,
-                ReportProtocol.ReportFixState.OK,
-                null,
-                -> {
-                    Toast.makeText(
-                        this,
-                        "Waiting for GPS",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
             }
+            builder.show()
             return
         }
         if (!svc.canSendMapReportNow()) {
@@ -1354,6 +1360,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             return
         }
         val (lat, lon) = freshFix
+        // Exactly the ten LOW-6 categories, in code order; a report is a category + this fix, and a
+        // free-text field does not exist anywhere in the contract.
         val labels = ReportCategory.entries.map { "${it.iconGlyph}  ${it.label}" }.toTypedArray()
         AlertDialog.Builder(this, dialogTheme())
             .setTitle("Report an issue here")
@@ -1384,15 +1392,19 @@ class MainActivity : Activity(), LinkUpUiListener {
             return
         }
         val remMin = ((report.expiresAt - System.currentTimeMillis() / 1000L) / 60L).coerceAtLeast(1L)
-        val statusLine = if (report.status == ReportStatus.ESCALATED) {
-            "Confirmed (${report.countLabel()} confirmations)"
-        } else {
-            "${report.countLabel()} confirmations"
+        val statusLine = when (report.status) {
+            ReportStatus.ESCALATED -> "Confirmed \u00B7 ${report.countLabel()} confirmations"
+            ReportStatus.ACTIVE -> "${report.countLabel()} confirmations"
+            ReportStatus.EXPIRED -> "Expired"
+            ReportStatus.RESOLVED -> "Resolved"
         }
         val isOwn = svc.isOwnMapReport(report)
         val voted = svc.hasVotedOnMapReport(report.id)
         val msg = buildString {
             append(statusLine)
+            // Exact yes/no when the server told us (§6 frame sync); "~" while counts come only
+            // from what this phone heard over BLE.
+            append("\nYes ${report.yes} \u00B7 No ${report.no}")
             append("\nExpires in ~$remMin min")
             if (isOwn) append("\nReported by you.")
             else if (voted) append("\nYou already voted.")
