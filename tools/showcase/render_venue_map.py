@@ -39,10 +39,19 @@ OUTPUT_PATHS: Sequence[Path] = (
     REPO_ROOT / "judges-showcase" / "assets" / "venue-map.svg",
 )
 
-# Same canvas and the same bounds as `project()` in organizer-web/app.js.
+# Same canvas, bounds and horizontal pad as the report map in organizer-web/app.js.
+#
+# PAD_X must track the DESK'S CALL SITE, not mapProjection()'s library default:
+# app.js:709 calls mapProjection(features, { width: 900, height: 600, padding: 44 }),
+# while organizer-web/domain.js:915 keeps `padding = 36` as the default for callers
+# that do not pass one. The shipped product is drawn with 44, so the generated art
+# is drawn with 44; if the two disagree the static picture stops representing the
+# product (task 31957869 — the pad sat at 36 here for ten commits after the desk
+# moved to 44, and nothing caught it because this file's guard was never in CI).
+# The test pins all three numbers so neither can move alone.
 CANVAS_WIDTH = 900
 CANVAS_HEIGHT = 600
-PAD_X = 36
+PAD_X = 44
 TOP_Y = 30
 PAD_X_TOTAL = PAD_X * 2
 MAP_HEIGHT = 540

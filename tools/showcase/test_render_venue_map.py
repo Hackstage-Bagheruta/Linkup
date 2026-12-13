@@ -24,6 +24,7 @@ import render_venue_map  # noqa: E402
 REPO_ROOT = render_venue_map.REPO_ROOT
 SHOWCASE_HTML = REPO_ROOT / "judges-showcase" / "index.html"
 DESK_JS = REPO_ROOT / "organizer-web" / "app.js"
+DESK_DOMAIN_JS = REPO_ROOT / "organizer-web" / "domain.js"
 DESK_HTML = REPO_ROOT / "organizer-web" / "index.html"
 KOTLIN_PALETTE = REPO_ROOT / "android" / "app" / "src" / "main" / "java" / "org" / "linkup" / "app" / "map" / "MapPalette.kt"
 SWIFT_PALETTE = REPO_ROOT / "ios" / "LinkUp" / "Map" / "FestivalMapData.swift"
@@ -65,23 +66,98 @@ class PaletteParityTest(unittest.TestCase):
         self.assertEqual(set(render_venue_map.PALETTE), set(render_venue_map.DRAW_ORDER))
 
 
+def fixture_bbox() -> dict:
+    """The lon/lat extent of the committed map fixture — the box `mapProjection()` derives."""
+    fixture = json.loads(render_venue_map.FIXTURE_PATH.read_text(encoding="utf-8"))
+
+    def walk(coords) -> list:
+        if not coords:
+            return []
+        if isinstance(coords[0], (int, float)):
+            return [tuple(coords)]
+        out = []
+        for item in coords:
+            out.extend(walk(item))
+        return out
+
+    points = []
+    for feature in fixture.get("features", []):
+        points.extend(walk((feature.get("geometry") or {}).get("coordinates")))
+    if not points:
+        raise AssertionError("fixtures/map/nibiru.geojson has no coordinates")
+    lons = [point[0] for point in points]
+    lats = [point[1] for point in points]
+    return {"minX": min(lons), "maxX": max(lons), "minY": min(lats), "maxY": max(lats)}
+
+
 class ProjectionParityTest(unittest.TestCase):
-    """The desk places its report pins with project(), so the bounds must agree."""
+    """The desk draws its report pins by projecting this same fixture, so the boxes must agree."""
 
     def test_bounds_and_canvas_match_the_organizer_desk(self):
+        # The desk no longer carries a literal `const bounds = {...}` to grep for: since 5be1f4b it
+        # derives the box from the feature geometry inside mapProjection() (organizer-web/domain.js).
+        # So the bounds invariant is asserted where it now lives — the projection frame must equal the
+        # committed fixture's extent, exactly. This is the part that must never drift.
         js = DESK_JS.read_text(encoding="utf-8")
-        bounds_line = re.search(r"const bounds = \{ minX: ([\d.]+), maxX: ([\d.]+), minY: ([\d.]+), maxY: ([\d.]+) \};", js)
-        self.assertIsNotNone(bounds_line, "projection bounds line not found in organizer-web/app.js")
-        min_x, max_x, min_y, max_y = (float(value) for value in bounds_line.groups())
+        self.assertIn("mapProjection(features", js, "the desk stopped projecting the fixtures it draws")
         self.assertEqual(
-            {"minX": min_x, "maxX": max_x, "minY": min_y, "maxY": max_y},
+            fixture_bbox(),
             render_venue_map.BOUNDS,
+            "projection bounds drift vs fixtures/map/nibiru.geojson",
         )
-        self.assertTrue(f"const pad = {render_venue_map.PAD_X};" in js, "horizontal pad drift")
-        self.assertTrue(f"const y = {render_venue_map.TOP_Y} +" in js, "top margin drift")
-        self.assertTrue(f"* {render_venue_map.MAP_HEIGHT};" in js, "vertical span drift")
-        width = render_venue_map.CANVAS_WIDTH
-        self.assertTrue(f"({width} - pad * 2)" in js, "horizontal span drift")
+
+        # These are the showcase renderer's own canvas constants now (the desk gets its vertical
+        # framing from mapProjection's centring, not from named literals), so assert they are
+        # self-consistent instead of grepping app.js for text that no longer exists.
+        self.assertEqual(
+            render_venue_map.PAD_X_TOTAL,
+            render_venue_map.PAD_X * 2,
+            "PAD_X_TOTAL must stay derived from PAD_X, never a second literal",
+        )
+        self.assertLessEqual(
+            render_venue_map.TOP_Y + render_venue_map.MAP_HEIGHT,
+            render_venue_map.CANVAS_HEIGHT,
+            "the map must fit inside the canvas vertically",
+        )
+        self.assertLess(
+            render_venue_map.PAD_X_TOTAL,
+            render_venue_map.CANVAS_WIDTH,
+            "the pad must leave a positive horizontal span",
+        )
+
+    def test_pad_matches_the_desk_call_site_and_not_the_library_default(self):
+        # THE RULE (task 31957869): the desk's CALL SITE is the truth. app.js passes `padding`
+        # explicitly; domain.js keeps a different number as the library default for other callers.
+        # The shipped map is drawn with the call-site value, so the generated art must use it too —
+        # and the library default must NOT be moved to match (it is intentional, and not ours to move).
+        # Both numbers are pinned, so neither can drift alone or in lockstep.
+        js = DESK_JS.read_text(encoding="utf-8")
+        call = re.search(r"mapProjection\(features,\s*\{[^}]*padding:\s*(\d+)", js)
+        self.assertIsNotNone(
+            call,
+            "mapProjection call with an explicit padding not found in organizer-web/app.js",
+        )
+        desk_padding = int(call.group(1))
+        self.assertEqual(desk_padding, 44, "the desk's call-site padding moved; confirm the art follows it")
+
+        domain = DESK_DOMAIN_JS.read_text(encoding="utf-8")
+        default = re.search(r"export function mapProjection\([^)]*padding = (\d+)", domain)
+        self.assertIsNotNone(
+            default,
+            "mapProjection's library default not found in organizer-web/domain.js",
+        )
+        self.assertEqual(int(default.group(1)), 36, "mapProjection's library default changed; it is intentional")
+        self.assertNotEqual(
+            desk_padding,
+            int(default.group(1)),
+            "call site and library default are meant to differ; collapsing them hides the product choice",
+        )
+
+        self.assertEqual(
+            render_venue_map.PAD_X,
+            desk_padding,
+            "render_venue_map.PAD_X must equal the desk's call-site padding, not the library default",
+        )
 
     def test_canvas_matches_the_desk_page(self):
         html = DESK_HTML.read_text(encoding="utf-8")
