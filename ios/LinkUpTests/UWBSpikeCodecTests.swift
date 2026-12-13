@@ -216,7 +216,7 @@ final class UWBSpikeCodecTests: XCTestCase {
     }
 
     func testSizeCeilingIsRefusedRatherThanTruncated() {
-        // UWB-FINDING §3.1: `token_len ≤ 420`; a larger archived token must be *reported*, not trimmed.
+        // The carrier refuses rather than truncates: a truncated token would decode into a *different* token.
         let tooLarge = token(UWBSpikeTokenCodec.maxTokenBytes + 1)
         XCTAssertEqual(failure(UWBSpikeTokenCodec.encodeURI(token: tooLarge)),
                        .tokenTooLarge(UWBSpikeTokenCodec.maxTokenBytes + 1))
@@ -228,8 +228,23 @@ final class UWBSpikeCodecTests: XCTestCase {
                        .invalidPayload("empty token"))
         // Exactly at the ceiling is still offered.
         guard case .success = UWBSpikeTokenCodec.encodeURI(token: token(UWBSpikeTokenCodec.maxTokenBytes)) else {
-            return XCTFail("a 420-byte token must be offered")
+            return XCTFail("a token at the carrier limit must be offered")
         }
+    }
+
+    func testATokenOverTheParkedRangeCapIsStillCarriedAndReported() {
+        // UWB-FINDING §3.1's `≤ 420` is a property of the parked RANGE frame, not of this debug carrier: if the
+        // carrier refused it, the field test that measures whether the cap binds could never run. So a 500-byte
+        // token is carried, round-trips byte for byte, and only *reports* that it would not fit a RANGE frame.
+        let overCap = token(UWBSpikeTokenCodec.rangeFrameCapBytes + 80)
+        XCTAssertFalse(UWBSpikeTokenCodec.fitsRangeFrame(overCap))
+        guard case let .success(uri) = UWBSpikeTokenCodec.encodeURI(token: overCap) else {
+            return XCTFail("a 500-byte token must still be offered by the debug carrier")
+        }
+        XCTAssertEqual(try? UWBSpikeTokenCodec.decodeURI(uri).get(), overCap)
+        // ...and the cap itself is exact at its boundary.
+        XCTAssertTrue(UWBSpikeTokenCodec.fitsRangeFrame(token(UWBSpikeTokenCodec.rangeFrameCapBytes)))
+        XCTAssertFalse(UWBSpikeTokenCodec.fitsRangeFrame(token(UWBSpikeTokenCodec.rangeFrameCapBytes + 1)))
     }
 
     // MARK: - Helpers

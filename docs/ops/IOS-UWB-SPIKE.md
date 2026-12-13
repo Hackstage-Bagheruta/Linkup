@@ -52,10 +52,16 @@ its QR. If the two people disagree about whether the right code was scanned, com
 A's `Code fingerprint` must equal the `k` inside the code B scanned. This exists because the classic two-phone
 failure is a *stale* token, not a broken radio.
 
-**The size measurement the spec wants.** `UWB-FINDING` §3.1 has `token_len ≤ 420` for the parked `RANGE` frame
-and records that no published archived-token size exists in any of the five sources — so it stayed a
-measurement. This screen prints `Archived token: <N> B (RANGE cap 420 B)` from the live token, and the codec
-refuses anything over the cap **without truncating** (§3.1's rule).
+**The size measurement the spec wants, and the two different caps.** `UWB-FINDING` §3.1 has `token_len ≤ 420`
+for the parked `RANGE` frame and records that no published archived-token size exists in any of the five
+sources — so it stayed a measurement. The screen prints `Archived token: <N> B` and
+`Fits the parked RANGE cap (420 B): yes | no — report this`, from the live token.
+
+The 420 B cap is **reported, never enforced**. Enforcing it here would be a category error — it belongs to a
+wire format this spike does not implement — and it would block the very field check that measures whether the
+cap binds. What *is* enforced is the carrier's own limit (`maxTokenBytes = 1200`, a shape rule: a
+level-M QR holds ~2000 bytes), and it refuses rather than truncates, because a truncated token decodes into a
+*different* token.
 
 ---
 
@@ -181,9 +187,9 @@ mode changes nothing.
 
 ```
 $ tools/ios/uwb_spike_pure_tests.sh
-Test Suite 'UWBSpikeCodecTests' passed ... Executed 12 tests, with 0 failures
+Test Suite 'UWBSpikeCodecTests' passed ... Executed 13 tests, with 0 failures
 Test Suite 'UWBSpikeGateTests'  passed ... Executed 15 tests, with 0 failures
-Test Suite 'All tests' passed      ... Executed 27 tests, with 0 failures (0 unexpected)
+Test Suite 'All tests' passed      ... Executed 28 tests, with 0 failures (0 unexpected)
    ↳ Testing Library Version: 6.3.2
    ↳ Target Platform: x86_64-unknown-linux-gnu
 ```
@@ -195,7 +201,7 @@ cases with Swift **6.3.2** from Fedora's `swift-lang` package. `tools/ios/uwb_sp
 Source hashes at the verified revision:
 
 ```
-ae0ccd7a410200fa55d179dc89242fad47a3db9be93791dface3d0984462e174  ios/LinkUp/Radar/UWBSpikeTokenCodec.swift
+923aa067c8205bc846a638c3544a6ad299e2ca2fffce9ccd3e9718bbe3f30324  ios/LinkUp/Radar/UWBSpikeTokenCodec.swift
 b90367c6405017e301dd61f0d6df16ed34dc8a8ee513bcf2bd76862c5e53fb6f  ios/LinkUp/Radar/UWBSpikeFinding.swift
 ```
 
@@ -267,9 +273,9 @@ run URL is the reviewer's to read (this host has no GitHub token, so it cannot r
 | `ios/LinkUp/Views/MessagesView.swift` | pairing sheet now calls `QRCodeImage.make(from:context:)`; body unchanged |
 | `ios/LinkUp/Views/QRScannerView.swift` | `#if DEBUG` `spikePayloadHandler` + explicit `init` (private stored properties make the memberwise one file-private); `QRScannerView()` behaviour unchanged |
 | `ios/LinkUp/Views/DeveloperView.swift` | one `NavigationLink` to the spike screen |
-| `ios/LinkUpTests/UWBSpikeCodecTests.swift` | new — 12 cases |
+| `ios/LinkUpTests/UWBSpikeCodecTests.swift` | new — 13 cases |
 | `ios/LinkUpTests/UWBSpikeGateTests.swift` | new — 15 cases, including the Android MUST-NOT guard |
-| `tools/ios/uwb_spike_pure_tests.sh` | new — runs the 27 cases with no Xcode |
+| `tools/ios/uwb_spike_pure_tests.sh` | new — runs the 28 cases with no Xcode |
 | `docs/ops/IOS-UWB-SPIKE.md` | this file |
 
 Open items to the lead, in priority order:
@@ -278,7 +284,7 @@ Open items to the lead, in priority order:
    If it stays 0 on both phones, `UWB-FINDING` §2.1 row 1 is distance-only in practice and the iPhone arrow
    needs either the camera (ruled out for v1) or a walk solve (Android-only today).
 2. **Archived token bytes.** If any real token exceeds 420 B, the parked `RANGE` cap binds and §3.1 changes
-   before any approval.
+   before any approval. The screen answers this in one line, and it does not stop the exchange either way.
 3. **The 5 s hold vs the field kit's "2–3 s".** This rig holds a measured bearing for 5 s, because that is
    FIND-COMPASS `arrowExitSec` — frozen, and the product's contract. `docs/ops/UWB-FIELD-TEST.md` §1.3 step 8
    asks for the arrow to go "within ~2–3 s" of an obstruction. Both can be true at once here only because the

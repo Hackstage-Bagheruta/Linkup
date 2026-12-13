@@ -185,9 +185,14 @@ struct UWBDebugSpikeView: View {
             }
 
             if let bytes = spike.archivedTokenBytes {
-                LabeledContent("Archived token",
-                               value: "\(bytes) B (RANGE cap \(UWBSpikeTokenCodec.maxTokenBytes) B)")
+                LabeledContent("Archived token", value: "\(bytes) B")
                     .font(.caption.monospaced())
+                // §5.1 asks for this number precisely because nobody has published it.
+                LabeledContent("Fits the parked RANGE cap (\(UWBSpikeTokenCodec.rangeFrameCapBytes) B)",
+                               value: spike.tokenFitsRangeFrame == true ? "yes" : "no — report this")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(spike.tokenFitsRangeFrame == true ? LUColor.textSecondary : LUColor.alert)
+                    .accessibilityIdentifier("uwbSpike.rangeCap")
             }
             if let fingerprint = spike.localCodeFingerprint {
                 LabeledContent("Code fingerprint", value: fingerprint)

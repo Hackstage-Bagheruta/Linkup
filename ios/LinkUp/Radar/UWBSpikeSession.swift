@@ -75,6 +75,10 @@ final class UWBSpikeSession: NSObject, ObservableObject {
     /// as `&k=` in the QR. Both screens show it, so "did you scan *my current* code?" is a 2-second check
     /// instead of a guess when a session refuses to produce samples.
     @Published private(set) var localCodeFingerprint: String?
+    /// Whether this phone's archived token would fit the **parked** `RANGE` frame cap (420 B). Reported, never
+    /// enforced: the debug carrier carries a larger token so the field check can measure whether the cap binds
+    /// (`UWB-FINDING` §3.1 / §5.1).
+    @Published private(set) var tokenFitsRangeFrame: Bool?
     @Published private(set) var latest: Sample?
     @Published private(set) var refusal: UWBSessionGate.Refusal?
     @Published private(set) var lastMessage: String?
@@ -154,6 +158,7 @@ final class UWBSpikeSession: NSObject, ObservableObject {
             let archived = try Self.archive(token)
             archivedTokenBytes = archived.count
             localCodeFingerprint = UWBSpikeTokenCodec.checksumHex(archived)
+            tokenFitsRangeFrame = UWBSpikeTokenCodec.fitsRangeFrame(archived)
             switch UWBSpikeTokenCodec.encodeURI(token: archived) {
             case let .success(uri): localTokenURI = uri
             case let .failure(error): lastMessage = Self.describe(error)
@@ -290,6 +295,7 @@ final class UWBSpikeSession: NSObject, ObservableObject {
         localManualCode = nil
         archivedTokenBytes = nil
         localCodeFingerprint = nil
+        tokenFitsRangeFrame = nil
         NotificationCenter.default.removeObserver(
             self, name: UIApplication.didEnterBackgroundNotification, object: nil
         )

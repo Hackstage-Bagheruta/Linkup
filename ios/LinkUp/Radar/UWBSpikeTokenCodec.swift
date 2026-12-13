@@ -40,8 +40,16 @@ public enum UWBSpikeTokenCodec {
     /// mistaken for a pairing or organizer code by an older build.
     public static let uriHost = "uwb-spike"
     public static let codeVersion = 1
-    /// `docs/spec/UWB-FINDING.md` §3.1 (`token_len ≤ 420`).
-    public static let maxTokenBytes = 420
+    /// The **carrier** limit: what this QR/typed form is willing to hold. It is deliberately *not* the parked
+    /// wire cap below — a debug carrier that refused a token the wire might reject would block the very field
+    /// test that measures whether the wire cap binds. A QR at correction level M carries ~2000 bytes, so 1200
+    /// is a shape rule, not a capacity one.
+    public static let maxTokenBytes = 1200
+    /// `docs/spec/UWB-FINDING.md` §3.1: `token_len ≤ 420` is what keeps a `RANGE` frame under 512 bytes, and a
+    /// sender that exceeds it "MUST report the exchange unavailable rather than truncate". That is a property of
+    /// a wire format this spike does not implement, so here it is **reported, never enforced**:
+    /// `fitsRangeFrame(_:)` is what the screen prints so §5.1 can record whether the cap would bind.
+    public static let rangeFrameCapBytes = 420
     public static let manualPrefix = "UWB1"
     public static let manualGroupSize = 4
     /// 8 hex digits: the FNV-1a 32 of the payload, the same string in both encodings.
@@ -191,6 +199,12 @@ public enum UWBSpikeTokenCodec {
         if token.isEmpty { return .invalidPayload("empty token") }
         if token.count > maxTokenBytes { return .tokenTooLarge(token.count) }
         return nil
+    }
+
+    /// Would this token fit the parked `RANGE` frame cap? Reported on screen; never a reason to refuse the
+    /// debug exchange (`UWB-FINDING` §3.1's refusal belongs to the wire, not to a measurement rig).
+    public static func fitsRangeFrame(_ token: Data) -> Bool {
+        token.count <= rangeFrameCapBytes
     }
 
     /// FNV-1a 32-bit, lowercase hex. Not a security primitive and not presented as one: it catches a
