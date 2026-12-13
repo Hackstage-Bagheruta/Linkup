@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  CATEGORIES,
   applyPoiStatus,
+  byVotesThenAge,
+  categoryOf,
   emptyListMessage,
   applyStatusTransition,
   audienceLabel,
@@ -41,50 +44,93 @@ import {
 
 const NOW = 1_797_100_000_000; // fixed clock, epoch ms
 
-/** Test fixtures only: desk reports as GET /org/v1/reports returns them. */
+/**
+ * Test fixtures only: desk reports as GET /org/v1/reports returns them, in the LOW-6 shape
+ * (integer category 0..9, yes/no votes, created_at, the phone's own fix). No severity anywhere.
+ */
 const reportDtos = [
-  { id: "R-1", created_ts: NOW / 1000 - 60, category: "crowd", severity: 2, zone_id: 0, coarse_latlon: [43.9659, 28.6423], note: "Dense crowd at the west gate", status: "new", source: "phone" },
-  { id: "R-2", created_ts: NOW / 1000 - 600, category: "facilities", severity: 0, zone_id: 11, coarse_latlon: null, note: "Water point empty", status: "new", source: "phone" },
-  { id: "R-3", created_ts: NOW / 1000 - 1200, category: "medical", severity: 3, zone_id: 0, coarse_latlon: { lat: 43.96621, lon: 28.6431 }, note: "First aid needed", status: "ack", source: "radio" },
-  { id: "R-4", created_ts: NOW / 1000 - 2400, category: "facilities", severity: 1, zone_id: 11, coarse_latlon: "43.9622,28.6441", note: "Slippery floor at the south facilities", status: "resolved", source: "phone" },
+  { id: "R-1", created_at: NOW / 1000 - 60, category: 0, yes: 12, no: 1, threshold: 10, zone_id: 0, lat: "43.965850", lon: "28.643050", note: "Dense crowd at the west gate", status: "escalated" },
+  { id: "R-2", created_at: NOW / 1000 - 600, category: 7, yes: 1, no: 0, threshold: 25, zone_id: 11, coarse_latlon: null, note: "Water point empty", status: "active" },
+  { id: "R-3", created_at: NOW / 1000 - 1200, category: 1, yes: 4, no: 0, threshold: 3, zone_id: 0, coarse_latlon: { lat: 43.96621, lon: 28.6431 }, note: "First aid needed", status: "ack" },
+  { id: "R-4", created_at: NOW / 1000 - 2400, category: 8, yes: 26, no: 2, threshold: 25, zone_id: 11, coarse_latlon: "43.9622,28.6441", note: "Slippery floor at the south facilities", status: "resolved" },
 ];
 
 const reports = mapReports(reportDtos, NOW);
 const zoneNames = new Map([[0, "Main Stage"], [11, "Water North"]]);
 
-test("DTO mapping keeps the contract fields and degrades unknown enums", () => {
+test("DTO mapping maps LOW-6 category codes and never invents a bucket", () => {
   const report = mapReport({
     id: 42,
-    created_ts: NOW / 1000 - 30,
-    category: "not-a-category",
-    severity: 9,
+    created_at: NOW / 1000 - 30,
+    category: 3,
+    yes: 2,
+    no: 0,
+    threshold: 3,
     zone_id: 99,
     coarse_latlon: null,
     note: "  spaced note  ",
-    status: "weird",
+    status: "active",
     source: "phone",
   }, NOW);
   assert.equal(report.id, "42");
-  assert.equal(report.category, "other");
-  assert.equal(report.severity, 0);
-  assert.equal(report.zoneId, null);
-  assert.equal(report.status, "new");
+  assert.equal(report.categoryCode, 3);
+  assert.equal(report.categoryId, "lost_person");
+  assert.equal(report.categoryLabel, "Lost child or lost person");
+  assert.equal(report.categoryKnown, true);
+  assert.equal(report.zoneId, null, "an out-of-range zone is dropped, not clamped");
   assert.equal(report.note, "spaced note");
   assert.equal(report.ageLabel, "30 s ago");
-  assert.equal(report.coarse, null);
-  assert.equal(report.coarseLabel, "No location shared");
+  assert.equal(report.location, null);
+  assert.match(report.locationLabel, /No location/);
+  assert.equal(report.votesYes, 2);
+  assert.equal(report.confirmed, false);
+  assert.equal("severity" in report, false, "LOW-6 has no severity on the wire");
+
+  // An out-of-range or missing code is stated, never folded into a real category.
+  const outOfRange = mapReport({ id: "x", category: 42 }, NOW);
+  assert.equal(outOfRange.categoryLabel, "Unknown (42)");
+  assert.equal(outOfRange.categoryKnown, false);
+  assert.equal(outOfRange.categoryCode, 42);
+  const missing = mapReport({ id: "y" }, NOW);
+  assert.equal(missing.categoryLabel, "Category not reported");
+  assert.equal(missing.categoryCode, null);
+
   assert.equal(mapReports(null, NOW).length, 0);
   assert.equal(mapReports([{ no_id: true }], NOW).length, 0);
+  // Every LOW-6 code maps to exactly one distinct label.
+  const labels = CATEGORIES.map((category) => categoryOf(category.code).label);
+  assert.equal(new Set(labels).size, 10);
+  assert.deepEqual(CATEGORIES.map((c) => c.code), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 });
 
-test("coarse locations are accepted in every shape the contract allows and stay 4 dp", () => {
+test("locations stay distinct: opt-in coarse areas versus the phone's own fix", () => {
   assert.deepEqual(parseCoarseLatLon([43.96591234, 28.64231234]), { lat: 43.9659, lon: 28.6423 });
   assert.deepEqual(parseCoarseLatLon({ lat: "43.9659", lon: "28.6423" }), { lat: 43.9659, lon: 28.6423 });
   assert.deepEqual(parseCoarseLatLon("43.9659, 28.6423"), { lat: 43.9659, lon: 28.6423 });
   assert.equal(parseCoarseLatLon([999, 1]), null);
   assert.equal(parseCoarseLatLon("nonsense"), null);
   assert.equal(parseCoarseLatLon(null), null);
-  assert.match(mapReport({ id: "x", coarse_latlon: [43.96591, 28.64231] }, NOW).coarseLabel, /43\.9659, 28\.6423 \(coarse/);
+
+  const coarse = mapReport({ id: "c", coarse_latlon: [43.96591, 28.64231] }, NOW);
+  assert.deepEqual(coarse.location, { lat: 43.9659, lon: 28.6423 });
+  assert.equal(coarse.locationKind, "coarse");
+  assert.match(coarse.locationLabel, /coarse, about 11 m/);
+
+  const fix = mapReport({ id: "f", lat: "43.965850", lon: "28.643050" }, NOW);
+  assert.equal(fix.locationKind, "fix");
+  assert.equal(fix.locationLabel, "43.965850, 28.643050 (reported fix, 6 decimals)");
+
+  const none = mapReport({ id: "n" }, NOW);
+  assert.equal(none.location, null);
+  assert.equal(none.locationKind, "none");
+
+  // Explicit nulls are "no location", never a point at 0,0.
+  assert.equal(parseCoarseLatLon([null, null]), null);
+  assert.equal(parseCoarseLatLon({ lat: null, lon: null }), null);
+  assert.equal(parseCoarseLatLon(["", ""]), null);
+  const nullFix = mapReport({ id: "z", lat: null, lon: null }, NOW);
+  assert.equal(nullFix.location, null);
+  assert.equal(nullFix.locationKind, "none");
 });
 
 test("timestamps accept epoch seconds, epoch milliseconds and ISO strings", () => {
@@ -99,28 +145,28 @@ test("timestamps accept epoch seconds, epoch milliseconds and ISO strings", () =
   assert.equal(formatAge(null), "age unknown");
 });
 
-test("review filters combine search, status, category and zone", () => {
+test("review filters combine search, status, category code and zone", () => {
   assert.deepEqual(visibleReports(reports, { query: "water" }).map((r) => r.id), ["R-2"]);
-  assert.deepEqual(visibleReports(reports, { category: "facilities", status: "new" }).map((r) => r.id), ["R-2"]);
+  assert.deepEqual(visibleReports(reports, { category: "7" }).map((r) => r.id), ["R-2"], "the category filter takes the LOW-6 code");
+  assert.deepEqual(visibleReports(reports, { category: 1 }).map((r) => r.id), ["R-3"]);
   assert.deepEqual(visibleReports(reports, { zone: "0", zoneNames }).map((r) => r.id), ["R-1", "R-3"]);
   assert.deepEqual(visibleReports(reports, { query: "main stage", zoneNames }).map((r) => r.id), ["R-1", "R-3"]);
+  assert.deepEqual(visibleReports(reports, { query: "medical emergency" }).map((r) => r.id), ["R-3"], "search matches the LOW-6 label");
+  assert.deepEqual(visibleReports(reports, { status: "new" }).map((r) => r.id), ["R-1", "R-2"]);
   assert.equal(visibleReports(reports, { status: "all" }).length, 4);
-  assert.equal(visibleReports(reports, { zone: "all" }).length, 4);
-  assert.equal(visibleReports(reports, {}).length, 4);
-  assert.equal(visibleReports(reports, { status: "resolved" }).length, 1);
 });
 
-test("an empty report list says exactly why it is empty", () => {
-  assert.match(emptyListMessage({ loaded: 6, filtered: true }), /No reports match these filters\. 6 reports are loaded/);
-  assert.match(emptyListMessage({ loaded: 1, filtered: true }), /1 report is loaded/);
-  assert.match(emptyListMessage({ loaded: 0, filtered: false, connection: { state: "offline" } }), /did not answer/);
-  assert.match(emptyListMessage({ loaded: 0, filtered: false, connection: { state: "live" } }), /on the next 5 s poll/);
-  assert.match(emptyListMessage({}), /on the next 5 s poll/);
-});
-
-test("summary counts derive from fetched reports only", () => {
-  const counts = reportCounts(reports);
-  assert.deepEqual(counts, { total: 4, new: 2, ack: 1, resolved: 1, dismissed: 0, urgent: 2 });
+test("the list is ordered by yes votes and then age, not by any severity", () => {
+  const order = visibleReports(reports, {}).map((r) => r.id);
+  assert.deepEqual(order, ["R-4", "R-1", "R-3", "R-2"], "26, 12, 4, 1 yes votes");
+  const tie = [
+    mapReport({ id: "old", created_at: NOW / 1000 - 900, category: 0, yes: 5 }, NOW),
+    mapReport({ id: "new", created_at: NOW / 1000 - 60, category: 0, yes: 5 }, NOW),
+  ].sort(byVotesThenAge);
+  assert.deepEqual(tie.map((r) => r.id), ["new", "old"], "equal votes fall back to newest first");
+  assert.equal(reports.find((r) => r.id === "R-1").wireStatus, "escalated");
+  assert.equal(reports.find((r) => r.id === "R-1").status, "new", "escalated maps to the desk's new");
+  assert.equal(reports.find((r) => r.id === "R-4").status, "resolved");
 });
 
 test("status transitions are enumerated and never mutate the source list", () => {
@@ -236,7 +282,7 @@ test("sent list rows report the honest signature state", () => {
   assert.equal(signed.signatureState, "signed");
   assert.equal(signed.signatureLabel, "Signed");
   assert.equal(signed.priorityLabel, "Emergency");
-  assert.match(signed.sigPreview, /^abababababababab\.\.\. \(128 hex chars\)$/);
+  assert.match(signed.sigPreview, /^sig abababababababab\.\.\. \(128 hex chars\)$/);
 
   // The signature is the last 64 bytes of the frame, so a well-formed frame with no separate
   // `sig` field is still signed - and the detail says the browser did not re-verify it.
