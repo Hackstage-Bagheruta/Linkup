@@ -310,11 +310,12 @@ client that clocks its `?since=` cursor from it has nothing to read.
 
 ### 8.3 What the device harness deliberately does **not** assert
 
-- **`frames[]` visibility.** An earlier reading of "device A cannot see device B frames" would forbid
-  A from receiving B's frames — but §5.2 makes `frames[]` the **shared convergence feed**, which is what
-  makes `yes`/`no` exact instead of "~N". The harness therefore asserts the **positive** (A *does*
-  receive B's frames) and enforces isolation on **identity** (A cannot post *as* B, item 22). If the lead
-  meant per-device visibility instead, that is a `SPEC_CHANGE` to §5.2, not a test edit.
+- **`frames[]` visibility — RULED.** An earlier reading of "device A cannot see device B frames" would
+  forbid A from receiving B's frames, but §5.2 makes `frames[]` the **shared convergence feed**, which is
+  what makes `yes`/`no` exact instead of "~N". The harness asserts the **positive** (A *does* receive B's
+  frames) and enforces isolation on **identity** (A cannot post *as* B, item 22). The lead ruled on
+  `1d93e33b` that this is the correct reading — **shared feed, isolation = identity, confirmed** — so
+  per-device visibility is not a defect and would need a `SPEC_CHANGE` to §5.2, not a test edit.
 - **`/device/v1/heatmap`.** §5.4 [RULED] removes it; phones read the uplink's `/heatmap`. The harness
   would report it as a deviation if the service added it.
 - **Reacting to BLE.** Devices are simulated keys: hop traces beyond hop 0, the 50 m "still valid?"
