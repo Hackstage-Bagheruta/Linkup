@@ -139,7 +139,7 @@ import kotlin.math.roundToInt
  * Three-tab LinkUp Android UI matching iOS visual parity (docs/ui-ref/ios/):
  * - Tab 0: Radar (status pills, 300dp concentric radar, Nearby Peers cards)
  * - Tab 1: Messages (Paired Friends list + iOS-style chat thread & composer sheet)
- * - Tab 2: Stages & Alerts (Live Stages cards w/ 4-bar crowd meter + HLL pill, Signed Broadcasts)
+ * - Tab 2: Alerts (Announcements + map; Live Stages/Up Next/wait pills removed, parity with iOS main)
  * Debug logs & demo tools live strictly inside modal Event Log / Pair & Keys sheets.
  */
 class MainActivity : Activity(), LinkUpUiListener {
@@ -285,7 +285,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var lastRenderedConversationMsgCount: Int = -1
     private var backInvokedCallback: Any? = null
 
-    // Tab 2: Stages & Alerts (List | Map segmented control)
+    // Tab 2: Alerts (List | Map segmented control)
     private lateinit var mainScrollView: ScrollView
     private lateinit var stagesSegmentBar: LinearLayout
     private lateinit var segListBtn: Button
@@ -1254,7 +1254,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         appTitle.text = when (idx) {
             0 -> "Compass"
             1 -> ConversationNavController.TAB_LABEL_CONVERSATIONS
-            else -> "Stages & Alerts"
+            else -> "Alerts"
         }
         compassChipView.visibility = if (idx == 0) View.VISIBLE else View.GONE
         radarToolPill.visibility = if (idx == 0) View.VISIBLE else View.GONE
@@ -2395,7 +2395,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         // Tab 1: Messages
         renderMessagesTab(svc, pairedLive)
 
-        // Tab 2: Stages & Alerts + LOW-6 map report markers
+        // Tab 2: Alerts + LOW-6 map report markers
         renderStagesTab(svc)
         festivalMapView?.let { mv ->
             mv.setReports(svc.activeMapReportsSnapshot())
@@ -3036,7 +3036,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
         }
-        val labels = listOf("Compass", ConversationNavController.TAB_LABEL_CONVERSATIONS, "Stages")
+        val labels = listOf("Compass", ConversationNavController.TAB_LABEL_CONVERSATIONS, "Alerts")
         val icons = listOf(R.drawable.ic_tab_radar, R.drawable.ic_tab_messages, R.drawable.ic_tab_stages)
         tabButtons = labels.mapIndexed { i, lbl ->
             Button(this).apply {
