@@ -102,11 +102,11 @@ class Radar6FindView(context: Context) : View(context) {
     }
 
     /**
-     * LOC-RSSI-EST C2: body-turn cone. [relativeDeg] is the cone centre on screen (0 = ahead),
+     * LOC-RSSI-EST C2: body-turn cone. [relativeBearingDeg] is the cone centre on screen (0 = ahead),
      * [spreadDeg] its half-width; null hides the cone (no estimate).
      */
-    fun setTurnCone(relativeDeg: Double?, spreadDeg: Double?) {
-        turnBearingDeg = relativeDeg?.takeIf { it.isFinite() }
+    fun setTurnCone(relativeBearingDeg: Double?, spreadDeg: Double?) {
+        turnBearingDeg = relativeBearingDeg?.takeIf { it.isFinite() }
         turnSpreadDeg = spreadDeg?.takeIf { it.isFinite() && it > 0.0 }
         invalidate()
     }
