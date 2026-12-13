@@ -1,0 +1,24 @@
+{
+  "_note": [
+    "DEVICE-ENROLL-IOS: the cross-language contract for POST /device/v1/enroll (ORGANIZER-PLATFORM §5.0).",
+    "One file, read by BOTH sides, so a change to the RULED 56-byte preimage, the request body or the 201 body",
+    "cannot pass on one platform alone:",
+    "  ios/LinkUpTests/DeviceEnrollTests.swift        builds preimage/body from install_pubkey+ts+sig_hex and",
+    "                                                 expects preimage_hex / request_body byte for byte; parses",
+    "                                                 enroll_201_body into the bearer.",
+    "  tools/ios/device_enroll_wire.test.mjs          asserts server/org/server.mjs computes preimage_hex, then",
+    "                                                 POSTs request_body verbatim to the repo's own",
+    "                                                 createOrgServer and expects enroll_201_body.",
+    "The private half is never stored: it is sha256(\"linkup-device-enroll-fixture-v1\"), derived by the node test",
+    "(and by nothing else), so the file carries published public bytes only.",
+    "Regenerate with: node tools/ios/device_enroll_wire.test.mjs --emit"
+  ],
+  "key_derivation": "sha256(utf8(\"linkup-device-enroll-fixture-v1\")) as the 32-byte Ed25519 seed",
+  "install_pubkey": "93861066728213e9044403e4f52ccd35e999c45ed23dc1247fee53a341897298",
+  "ts": 1797100000,
+  "preimage_hex": "6c696e6b75702d6f72672d656e726f6c6c2d76316b1d91e093861066728213e9044403e4f52ccd35e999c45ed23dc1247fee53a341897298",
+  "preimage_len": 56,
+  "sig_hex": "4880e205e59f1f2a4f1fefaf67f82140dc7d5690432fbafbb2ae39e312d757d852e2d337702134d5c7fdce59992e11d8ed0b44fa9acea93b14872a023c6ff700",
+  "request_body": "{\"install_pubkey\":\"93861066728213e9044403e4f52ccd35e999c45ed23dc1247fee53a341897298\",\"sig\":\"4880e205e59f1f2a4f1fefaf67f82140dc7d5690432fbafbb2ae39e312d757d852e2d337702134d5c7fdce59992e11d8ed0b44fa9acea93b14872a023c6ff700\",\"ts\":1797100000}",
+  "enroll_201_body": "{\"enrolled\":true,\"install_pubkey\":\"93861066728213e9044403e4f52ccd35e999c45ed23dc1247fee53a341897298\",\"device_token\":\"93861066728213e9044403e4f52ccd35e999c45ed23dc1247fee53a341897298\",\"token_kind\":\"install_pubkey\"}"
+}
