@@ -10,6 +10,9 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.protocol.Radar6Plot
 import org.linkup.app.signal.CompassAccuracy
@@ -37,6 +40,25 @@ import kotlin.math.sin
  */
 class RadarCanvasView(context: Context) : View(context) {
     private val compassGate = CompassGate()
+
+    /**
+     * PARITY `d3f30d7b`: TalkBack support for a self-drawn surface.
+     *
+     * iOS exposes every friend dot as a real button (`RadarView.swift:251-252`). Here everything is painted in
+     * [onDraw], so the dots only exist as hit-test targets. [a11yNodes] is filled at the end of each draw with
+     * the same positions the pills use, and [VirtualNodeAccessibilityProvider] publishes them as a virtual tree
+     * (framework `AccessibilityNodeProvider`; this app has no AndroidX to use `ExploreByTouchHelper`).
+     * Visual output is unchanged: nodes carry bounds, they draw nothing.
+     */
+    private var a11yNodes: List<AccessibilityLabels.A11yNode> = emptyList()
+    private var lastA11yKeys: List<String> = emptyList()
+    private val a11yProvider by lazy {
+        VirtualNodeAccessibilityProvider(
+            host = this,
+            nodes = { a11yNodes },
+            onNodeClick = { key -> activateA11yNode(key) },
+        )
+    }
     private var headingDeg: Double = 0.0
     private var headingAccuracy: Int = CompassAccuracy.MEDIUM
     private var headingUp: Boolean = true
@@ -49,6 +71,13 @@ class RadarCanvasView(context: Context) : View(context) {
     private var r6Names: Map<String, String> = emptyMap()
     private var r6ListCount: Int = 0
     private var r6RangeM: Int = 25
+
+    init {
+        // The canvas is one focusable node with virtual children; the summary text lives on the container.
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        isFocusable = true
+        contentDescription = ReleaseWording.a11yRadarSummary(0)
+    }
 
     /** RADAR-1b: tapping a dot opens the same friend screen as the list row. */
     var onPeerTap: ((PeerSnapshot) -> Unit)? = null
@@ -244,10 +273,16 @@ class RadarCanvasView(context: Context) : View(context) {
         val cx = w / 2f
         val cy = h / 2f
         val maxR = min(cx, cy) - 18f * density
-        if (maxR <= 20f) return
+        if (maxR <= 20f) {
+            // Nothing is drawn, so nothing is there for TalkBack either (no stale nodes from the last pass).
+            a11yNodes = emptyList()
+            contentDescription = ReleaseWording.a11yRadarSummary(0)
+            return
+        }
 
         if (r6Active) {
             drawR6(canvas, cx, cy, maxR, h)
+            publishA11yNodes()
             return
         }
 
@@ -346,7 +381,64 @@ class RadarCanvasView(context: Context) : View(context) {
             val y = cy - maxR - 4f * density
             canvas.drawText(label, cx, y, unknownFooterPaint)
         }
+        publishA11yNodes()
     }
+
+    /**
+     * PARITY `d3f30d7b`: turn the just-drawn hit targets into the virtual accessibility tree.
+     *
+     * Runs at the end of [onDraw] because that is where the real positions exist; the node **set** is published
+     * only when its keys change, so a friend drifting across the canvas does not spam `TYPE_WINDOW_CONTENT_CHANGED`.
+     */
+    private fun publishA11yNodes() {
+        val entries = hitTargets.map { target ->
+            val directionKnown = target.peer.directionReliable && target.peer.bearingDeg != null
+            Triple(target.peer, directionKnown, target.x to target.y)
+        }
+        val friendNodes = AccessibilityLabels.friendNodes(entries)
+        // r6 (GPS points): same node contract, distance label comes from the plotted point.
+        val r6Nodes = r6HitTargets.map { target ->
+            val point = r6Points[target.userIdHex]
+            val name = r6Names[target.userIdHex]
+                ?: pairedPeers.firstOrNull { it.userId.toHex() == target.userIdHex }?.displayName
+                ?: "Friend"
+            AccessibilityLabels.A11yNode(
+                key = target.userIdHex,
+                text = AccessibilityLabels.friendDotText(name, point?.label),
+                hint = ReleaseWording.A11Y_FRIEND_HINT,
+                left = target.x - AccessibilityLabels.touchRadiusPx(density),
+                top = target.y - AccessibilityLabels.touchRadiusPx(density),
+                right = target.x + AccessibilityLabels.touchRadiusPx(density),
+                bottom = target.y + AccessibilityLabels.touchRadiusPx(density),
+            )
+        }
+        a11yNodes = (friendNodes + r6Nodes).sortedWith(compareBy({ it.text.lowercase() }, { it.key }))
+        contentDescription = AccessibilityLabels.radarSummary(a11yNodes.size)
+        val keys = a11yNodes.map { it.key }
+        if (keys != lastA11yKeys) {
+            lastA11yKeys = keys
+            // Posted so no accessibility event is sent from inside a draw pass.
+            post { sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) }
+        }
+    }
+
+    /** TalkBack "double-tap to activate" on a friend node does what a finger tap on the dot does. */
+    private fun activateA11yNode(key: String): Boolean {
+        val peer = hitTargets.firstOrNull { it.peer.userId.toHex() == key }?.peer
+        if (peer != null) {
+            performClick()
+            onPeerTap?.invoke(peer)
+            return true
+        }
+        if (r6HitTargets.any { it.userIdHex == key }) {
+            performClick()
+            onR6PointTap?.invoke(key)
+            return true
+        }
+        return false
+    }
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = a11yProvider
 
     /**
      * RADAR-6 r6: GPS friend = point + halo (r6 §1/§2). Radius = distanceM / rangeM x maxR,

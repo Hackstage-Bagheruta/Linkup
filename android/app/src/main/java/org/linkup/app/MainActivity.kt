@@ -36,6 +36,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import android.view.Gravity
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -757,6 +758,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             text = "\u2726"
             textSize = 42f
             setTextColor(violet)
+            // PARITY d3f30d7b: decorative glyph -> hidden from TalkBack (it would otherwise read "four
+            // pointed star" before the welcome text).
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             gravity = Gravity.CENTER_HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -769,6 +773,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             setTextColor(textColor)
             textSize = 26f
             LinkUpTheme.styleHeading(this)
+            // PARITY d3f30d7b: first-run page heading role (iOS uses a header trait on the same text).
+            setA11yHeading()
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -810,6 +816,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         onboardingErrorView = TextView(this).apply {
             setTextColor(red)
             textSize = 12f
+            // PARITY d3f30d7b: a red-only error is invisible to TalkBack; make it a live region instead.
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -963,6 +971,10 @@ class MainActivity : Activity(), LinkUpUiListener {
      */
     private fun buildLimitedModeBanner(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
+        // PARITY d3f30d7b: the banner appears without a focus change, so it self-announces once (polite) and
+        // explains itself with a hint; its two actions stay individually focusable with their own labels.
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        setA11yHint(ReleaseWording.A11Y_LIMITED_MODE_HINT)
         background = rounded(surface, 14, withAlpha(orange, 0.55f))
         setPadding(dp(12), dp(10), dp(12), dp(10))
         visibility = View.GONE
@@ -976,6 +988,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             setTextColor(textColor)
             textSize = 12.5f
             setLineSpacing(dp(2).toFloat(), 1f)
+            // PARITY d3f30d7b: heading role, so TalkBack can jump to the banner instead of reading it mid-list.
+            setA11yHeading()
         })
 
         val actions = LinearLayout(this@MainActivity).apply {
@@ -1014,6 +1028,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun buildBluetoothOffBanner(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+        // PARITY d3f30d7b: appears on its own when Bluetooth drops -> announce once, politely.
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         background = rounded(surface, 14, withAlpha(red, 0.55f))
         setPadding(dp(12), dp(10), dp(12), dp(10))
         visibility = View.GONE
@@ -1730,7 +1746,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         val degInt = currentHeadingDeg.roundToInt()
         val card = cardinalDirection(currentHeadingDeg)
         compassChipView.text = "\u27A4 $card"
+        // PARITY d3f30d7b: glyph/degree chips read as words, never "arrow" or "degree sign".
+        compassChipView.contentDescription = "Facing $card"
         nearbyHeadingLabel.text = "$degInt\u00B0 $card"
+        nearbyHeadingLabel.contentDescription = "Heading $degInt degrees $card"
         updateRadar6FindOverlay()
     }
 
@@ -2080,11 +2099,19 @@ class MainActivity : Activity(), LinkUpUiListener {
             val place = svc.crowdStageName()?.let { "at $it" } ?: "near you"
             val srcSuffix = if (fusedCrowd.source == FusedCrowdLevel.Source.ORGANIZER) " \u00B7 from organizers" else ""
             crowdLevelChipView.text = "$levelWord $place$srcSuffix"
+            // PARITY d3f30d7b: iOS `RadarView.swift:125` -> "Crowd <place>: <label>, <level> of 4".
+            crowdLevelChipView.contentDescription = ReleaseWording.a11yCrowdChip(
+                place = place,
+                label = levelWord,
+                level = fusedCrowd.level,
+                fromOrganizers = fusedCrowd.source == FusedCrowdLevel.Source.ORGANIZER,
+            )
             crowdLevelChipView.setTextColor(chipColor)
             crowdLevelChipView.background = rounded(withAlpha(chipColor, 0.16f), 16)
             crowdLevelChipView.visibility = View.VISIBLE
         } else {
             crowdLevelChipView.visibility = View.GONE
+            crowdLevelChipView.contentDescription = null
         }
 
         val ownName = svc.identityStore.getDisplayName()
@@ -2116,7 +2143,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         val degInt = currentHeadingDeg.roundToInt()
         val card = cardinalDirection(currentHeadingDeg)
         compassChipView.text = "\u27A4 $card"
+        // PARITY d3f30d7b: glyph/degree chips read as words, never "arrow" or "degree sign".
+        compassChipView.contentDescription = "Facing $card"
         nearbyHeadingLabel.text = "$degInt\u00B0 $card"
+        nearbyHeadingLabel.contentDescription = "Heading $degInt degrees $card"
         nearbyHeaderTitle.text = ReleaseWording.friendsNearbyHeader(pairedLive.size)
         updateRadar6FindOverlay()
 
@@ -2619,6 +2649,9 @@ class MainActivity : Activity(), LinkUpUiListener {
         } else {
             announcementsBadgeView.visibility = View.GONE
         }
+        // PARITY d3f30d7b: "Announcements, N unread" instead of a bare badge digit next to an icon.
+        announcementsEntryCard.contentDescription = ReleaseWording.a11yAnnouncementsEntry(unread)
+        announcementsBadgeView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         if (announcementsNav.isOpen()) {
             svc.markAnnouncementsRead()
             announcementsBadgeView.visibility = View.GONE
@@ -2661,22 +2694,22 @@ class MainActivity : Activity(), LinkUpUiListener {
             gravity = Gravity.CENTER_VERTICAL
         }
         radarToolPill = toolbarIconPill(
-            R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+            R.drawable.ic_tb_qr_scan to ReleaseWording.A11Y_SCAN_QR to { scanQr() },
             R.drawable.ic_tb_logs to ReleaseWording.SETTINGS_TITLE to { openSettingsSheet() },
         )
         messagesToolPill = toolbarIconPill(
-            R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+            R.drawable.ic_tb_qr_scan to ReleaseWording.A11Y_SCAN_QR to { scanQr() },
             R.drawable.ic_tb_qr_code to "My QR" to { openPairAndKeysSheet() },
         )
         // AUDIT-1: organizer signing is a debug-only tool; release has no organizer entry point.
         stagesToolPill = if (DeveloperTools.IS_AVAILABLE) {
             toolbarIconPill(
-                R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+                R.drawable.ic_tb_qr_scan to ReleaseWording.A11Y_SCAN_QR to { scanQr() },
                 R.drawable.ic_tb_key to ReleaseWording.ORGANIZER_TOOLBAR_LABEL to { openPairAndKeysSheet() },
             )
         } else {
             toolbarIconPill(
-                R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+                R.drawable.ic_tb_qr_scan to ReleaseWording.A11Y_SCAN_QR to { scanQr() },
             )
         }
 
@@ -2685,6 +2718,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         compassChipView = TextView(this).apply {
             text = "\u27A4 N"
+            contentDescription = "Facing N"
             setTextColor(accent)
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
@@ -2706,6 +2740,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
 
         inlineBannerView = TextView(this).apply {
+            // PARITY d3f30d7b: a banner that appears is announced once, politely (iOS posts a banner).
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
             setPadding(dp(12), dp(8), dp(12), dp(8))
@@ -2956,9 +2992,13 @@ class MainActivity : Activity(), LinkUpUiListener {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { marginEnd = dp(8) }
+            // PARITY d3f30d7b: iOS `RadarView.swift:310-315` (label + "Switch between..." hint).
+            contentDescription = ReleaseWording.a11yOrientation(true)
+            setA11yHint(ReleaseWording.A11Y_ORIENTATION_HINT)
             setOnClickListener {
                 radarHeadingUp = !radarHeadingUp
                 text = if (radarHeadingUp) "Heading up" else "North up"
+                contentDescription = ReleaseWording.a11yOrientation(radarHeadingUp)
                 updateRadarOnly()
             }
         }
@@ -3000,6 +3040,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         nearbyHeadingLabel = TextView(this@MainActivity).apply {
             text = "0\u00B0 N"
+            contentDescription = "Heading 0 degrees N"
             setTextColor(secondary)
             typeface = Typeface.MONOSPACE
             textSize = 12f
@@ -3143,6 +3184,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         announcementsEntryCard = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            // PARITY d3f30d7b: new organizer announcements are announced politely, once (live region).
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             background = LinkUpTheme.announcementCard(this@MainActivity, hasUnread = false)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             layoutParams = LinearLayout.LayoutParams(
@@ -3270,6 +3313,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         header.addView(Button(this).apply {
             text = "\u2039 Back"
+            contentDescription = ReleaseWording.A11Y_BACK
             isAllCaps = false
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
@@ -3750,6 +3794,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         conversationBackBtn = Button(this).apply {
             text = "\u2039 Back"
+            contentDescription = ReleaseWording.A11Y_BACK
             isAllCaps = false
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
@@ -3790,6 +3835,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         val moreConvBtn = Button(this).apply {
             text = "\u22EF"
+            contentDescription = ReleaseWording.A11Y_MORE
             isAllCaps = false
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
@@ -3860,6 +3906,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         conversationSendBtn = Button(this).apply {
             text = "\u2191"
+            contentDescription = ReleaseWording.A11Y_SEND_MESSAGE
             isAllCaps = false
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
@@ -4762,6 +4809,29 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
 
     /** Icon-only toolbar capsule; each item is (drawableRes to contentDescription) to onClick. */
+    /**
+     * PARITY `d3f30d7b`: TalkBack hint. Android has no `accessibilityHint` modifier (iOS
+     * `.accessibilityHint(...)`); the platform equivalent is `AccessibilityNodeInfo.hintText`, set through a
+     * `View.AccessibilityDelegate`. No AndroidX in this app, so this is the idiomatic API.
+     */
+    /**
+     * PARITY `d3f30d7b`: heading role. `View#setAccessibilityHeading` only exists from API 28 and `minSdk` is 26,
+     * so the call is gated instead of relying on a runtime no-op.
+     */
+    private fun View.setA11yHeading() {
+        // Java getter is `isAccessibilityHeading()`, so the Kotlin property is `isAccessibilityHeading`.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isAccessibilityHeading = true
+    }
+
+    private fun View.setA11yHint(hint: String) {
+        accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.hintText = hint
+            }
+        }
+    }
+
     private fun toolbarIconPill(vararg items: Pair<Pair<Int, String>, () -> Unit>): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL

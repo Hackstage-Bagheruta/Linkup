@@ -14,7 +14,10 @@ import android.os.Bundle
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupMenu
@@ -29,6 +32,9 @@ import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStatus
 import org.linkup.app.protocol.HeatmapSnapshot
+import org.linkup.app.ui.AccessibilityLabels
+import org.linkup.app.ui.ReleaseWording
+import org.linkup.app.ui.VirtualNodeAccessibilityProvider
 import org.linkup.app.ui.theme.CrowdScale
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
@@ -111,6 +117,72 @@ class FestivalMapView @JvmOverloads constructor(
     private var anchorsSource: GeoJsonSource? = null
     private var ownLocationSource: GeoJsonSource? = null
     private var meetPinSource: GeoJsonSource? = null
+    /** MEET-1: where the highlighted meeting pin currently sits, for the TalkBack node (PARITY d3f30d7b). */
+    private var meetPinLatLon: Pair<Double, Double>? = null
+
+    /**
+     * PARITY `d3f30d7b`: report pins and the meeting-point pin are MapLibre style layers, not views, so TalkBack
+     * cannot see them (iOS gives each `MKAnnotationView` an `accessibilityLabel`,
+     * `FestivalMapView.swift:684/:768`). This virtual tree projects the pin coordinates through the live camera
+     * on demand, which keeps the labels correct after pan/zoom with no camera callbacks and no visual change.
+     * Labels only: pins are not activated by double-tap (iOS does not either).
+     */
+    private val a11yProvider by lazy {
+        VirtualNodeAccessibilityProvider(
+            host = this,
+            nodes = { buildA11yNodes() },
+            onNodeClick = { false },
+        )
+    }
+
+    private fun buildA11yNodes(): List<AccessibilityLabels.A11yNode> {
+        val projection = mapLibreMap?.projection ?: return emptyList()
+        val radius = dp(24).toFloat()
+        val nodes = ArrayList<AccessibilityLabels.A11yNode>()
+        for (report in lastReports) {
+            if (report.status == ReportStatus.EXPIRED || report.status == ReportStatus.RESOLVED) continue
+            val point = runCatching {
+                projection.toScreenLocation(LatLng(report.lat, report.lon))
+            }.getOrNull() ?: continue
+            nodes.add(
+                AccessibilityLabels.A11yNode(
+                    key = report.id,
+                    text = AccessibilityLabels.reportPinText(
+                        category = report.category.label,
+                        confirmations = report.countLabel(),
+                        confirmed = report.status == ReportStatus.ESCALATED,
+                    ),
+                    hint = null,
+                    left = point.x - radius,
+                    top = point.y - radius,
+                    right = point.x + radius,
+                    bottom = point.y + radius,
+                    clickable = false,
+                )
+            )
+        }
+        meetPinLatLon?.let { (lat, lon) ->
+            val point = runCatching { projection.toScreenLocation(LatLng(lat, lon)) }.getOrNull()
+            if (point != null) {
+                nodes.add(
+                    AccessibilityLabels.A11yNode(
+                        key = MEET_A11Y_KEY,
+                        // No id/title in the label: AUDIT-5 wording rules keep place ids out of TalkBack.
+                        text = ReleaseWording.a11yMeetingPoint(""),
+                        hint = null,
+                        left = point.x - radius,
+                        top = point.y - radius,
+                        right = point.x + radius,
+                        bottom = point.y + radius,
+                        clickable = false,
+                    )
+                )
+            }
+        }
+        return nodes
+    }
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = a11yProvider
     private var reportsSource: GeoJsonSource? = null
     private var heatSource: GeoJsonSource? = null
     private var heatSnapshot: HeatmapSnapshot? = null
@@ -179,6 +251,8 @@ class FestivalMapView @JvmOverloads constructor(
     }
 
     init {
+        // PARITY d3f30d7b: the map surface announces what it is; the report/meeting pins are virtual children.
+        contentDescription = ReleaseWording.A11Y_MAP_SUMMARY
         setBackgroundColor(Color.parseColor(MapPalette.backgroundHex(darkMode)))
 
         // Initialize MapLibre in strict offline mode BEFORE constructing MapView
@@ -213,6 +287,8 @@ class FestivalMapView @JvmOverloads constructor(
         }
         toggle3DButton = buildControlPill("3D").apply {
             contentDescription = "Toggle 3D and 2D map pitch"
+            // PARITY d3f30d7b: label unchanged (acceptance §3), state exposed so the current mode is spoken.
+            isSelected = is3D
             setOnClickListener { set3DMode(!is3D) }
         }
         recenterButton = buildControlPill("\u2316").apply {
@@ -274,6 +350,14 @@ class FestivalMapView @JvmOverloads constructor(
         // LOW-6 floating Report pill (bottom-end; enabled only with fresh GPS fix inside festival bounds)
         reportButton = TextView(context).apply {
             text = "\u26A0 Report"
+            // PARITY d3f30d7b: iOS `FestivalMapView.swift:195` label + hint; never reads the warning glyph.
+            contentDescription = ReleaseWording.A11Y_REPORT_ISSUE
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.hintText = ReleaseWording.A11Y_REPORT_ISSUE_HINT
+                }
+            }
             gravity = Gravity.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
@@ -510,6 +594,8 @@ class FestivalMapView @JvmOverloads constructor(
         if (reports == lastReports) return
         lastReports = reports
         reportsSource?.setGeoJson(buildReportsGeoJson(reports))
+        // PARITY d3f30d7b: the pin labels changed with the data.
+        if (reports.isNotEmpty()) sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
     }
 
     fun setHeatmap(snapshot: HeatmapSnapshot?) {
@@ -572,6 +658,7 @@ class FestivalMapView @JvmOverloads constructor(
     fun set3DMode(enabled: Boolean) {
         is3D = enabled
         toggle3DButton.text = if (is3D) "3D" else "2D"
+        toggle3DButton.isSelected = is3D
         val map = mapLibreMap ?: return
         val current = map.cameraPosition
         val next = CameraPosition.Builder(current)
@@ -628,6 +715,7 @@ class FestivalMapView @JvmOverloads constructor(
             return
         }
         pendingMeetFocus = null
+        // meetPinLatLon is set inside buildMeetPinGeoJson (single source, keeps the null case in one place).
         pinSrc.setGeoJson(buildMeetPinGeoJson(lon, lat))
         val pos = CameraPosition.Builder()
             .target(LatLng(lat, lon))
@@ -638,6 +726,7 @@ class FestivalMapView @JvmOverloads constructor(
     }
 
     private fun buildMeetPinGeoJson(lon: Double?, lat: Double?): String {
+        meetPinLatLon = if (lon == null || lat == null) null else lat to lon
         if (lon == null || lat == null) {
             return """{"type":"FeatureCollection","features":[]}"""
         }
@@ -1084,6 +1173,8 @@ class FestivalMapView @JvmOverloads constructor(
         private const val MENU_ID_AUTO = 1
         private const val MENU_ID_VENUE_BASE = 100
         private const val SOURCE_MEET_PIN = "linkup_meet_pin_src"
+        /** Stable virtual-node key for the meeting-point pin (PARITY d3f30d7b). */
+        const val MEET_A11Y_KEY = "meet_pin"
         private const val LAYER_MEET_PIN_HALO = "linkup_meet_pin_halo"
         private const val LAYER_MEET_PIN_DOT = "linkup_meet_pin_dot"
         private const val SOURCE_REPORTS = "linkup_reports_src"

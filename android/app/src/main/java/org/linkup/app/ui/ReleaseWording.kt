@@ -78,6 +78,70 @@ object ReleaseWording {
     const val CONNECTED_DIRECTLY = "Connected directly"
     const val SETTINGS_TITLE = "Settings"
 
+    // PARITY d3f30d7b: the Android accessibility layer (mirror of the iOS SwiftUI accessibility modifiers).
+    // Plain words only: TalkBack must never read a glyph, an id, a key type or a dBm value (AUDIT-5/AUDIT-7).
+    const val A11Y_SCAN_QR = "Scan QR"
+    const val A11Y_BACK = "Back"
+    const val A11Y_SEND_MESSAGE = "Send message"
+    const val A11Y_MORE = "More"
+    const val A11Y_REPORT_ISSUE = "Report an issue"
+    const val A11Y_REPORT_ISSUE_HINT = "Report an issue at your current position"
+    /** Radar friend dot hint, verbatim from iOS `RadarView.swift:252`. */
+    const val A11Y_FRIEND_HINT = "Show card"
+    const val A11Y_ORIENTATION_HEADING_UP = "Radar orientation: Heading up"
+    const val A11Y_ORIENTATION_NORTH_UP = "Radar orientation: North up"
+    /** iOS `RadarView.swift:313`. */
+    const val A11Y_ORIENTATION_HINT = "Switch between Heading up and North up"
+    const val A11Y_RADAR_SUMMARY = "Friend radar"
+    const val A11Y_RADAR_EMPTY = "Friend radar. No friends nearby yet."
+    const val A11Y_MAP_SUMMARY = "Festival map"
+    const val A11Y_LIMITED_MODE_HINT = "Bluetooth is off for LinkUp, so the radar cannot scan right now."
+
+    /** Radar canvas summary (container node), so TalkBack says something useful before the friend dots. */
+    fun a11yRadarSummary(nodeCount: Int): String =
+        if (nodeCount == 0) A11Y_RADAR_EMPTY
+        else "$A11Y_RADAR_SUMMARY, $nodeCount ${if (nodeCount == 1) "friend" else "friends"}"
+
+    /** iOS `RadarView.swift:125`: "Crowd <place>: <label>, <level> of 4[ · from organizers]". */
+    fun a11yCrowdChip(place: String, label: String, level: Int, fromOrganizers: Boolean): String =
+        "Crowd $place: $label, $level of 4" + if (fromOrganizers) " \u00B7 from organizers" else ""
+
+    /** iOS `RadarView.swift:251`: "<name>, <distance>"; Android adds the honest "direction unknown". */
+    fun a11yFriendDot(name: String, distance: String, directionUnknown: Boolean): String =
+        if (directionUnknown) {
+            // Mid-sentence: "Direction unknown" would break the spoken flow, so lower the first letter.
+            val phrase = DIRECTION_UNKNOWN_SHORT.replaceFirstChar { it.lowercase() }
+            "$name, $distance, $phrase"
+        } else {
+            "$name, $distance"
+        }
+
+    /** iOS `FestivalMapView.swift:768`: "Report: <category>, <n> confirmed[, Confirmed]". */
+    fun a11yReportPin(category: String, confirmations: String, confirmed: Boolean): String =
+        "Report: $category, $confirmations confirmed" + if (confirmed) ", Confirmed" else ""
+
+    /** iOS `FestivalMapView.swift:684`: "Meeting point: <title>". */
+    fun a11yMeetingPoint(title: String): String =
+        if (title.isBlank()) "Meeting point" else "Meeting point: $title"
+
+    /** Announcements entry card: unread count as words, so the badge digit is not read in isolation. */
+    fun a11yAnnouncementsEntry(unread: Int): String =
+        if (unread <= 0) "Announcements"
+        else "Announcements, $unread unread"
+
+    fun a11yOrientation(headingUp: Boolean): String =
+        if (headingUp) A11Y_ORIENTATION_HEADING_UP else A11Y_ORIENTATION_NORTH_UP
+
+    /**
+     * Live-region text for an organizer announcement banner: priority 2 is read out (iOS posts it as a banner),
+     * everything else stays silent so TalkBack is not spammed by the feed.
+     */
+    fun a11yAnnouncement(priority: Int, title: String, body: String = ""): String? {
+        if (priority < 2) return null
+        val head = title.ifBlank { "Organizer alert" }
+        return if (body.isBlank()) head else "$head. $body"
+    }
+
     // RADAR-1: honest direction wording (parity with iOS ReleaseWording).
     const val DIRECTION_UNKNOWN = "Direction unknown \u2014 move apart or go outdoors"
     const val DIRECTION_UNKNOWN_SHORT = "Direction unknown"
