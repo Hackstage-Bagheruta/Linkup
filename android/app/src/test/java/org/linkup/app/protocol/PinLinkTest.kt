@@ -183,11 +183,7 @@ class PinLinkTest {
                 "arrived" -> assertEquals(
                     "$id.arrived",
                     expected.getBoolean("arrived"),
-                    PinLinkCodec.isArrived(
-                        input.getDouble("d"),
-                        input.getDouble("ownAccM"),
-                        input.getInt("pinAcc"),
-                    ),
+                    PinLinkCodec.isArrived(input.getDouble("d")),
                 )
                 else -> error("$id: unknown rounding fn")
             }
@@ -216,6 +212,9 @@ class PinLinkTest {
                 assertNull("$id.distanceM", out.distanceM)
             } else {
                 assertEquals("$id.distanceM", expected.getInt("distanceM"), out.distanceM)
+            }
+            if (expected.has("bleCloseRange")) {
+                assertEquals("$id.bleCloseRange", expected.getBoolean("bleCloseRange"), out.bleCloseRange)
             }
             assertEquals("$id.label", expected.getString("label"), out.label)
         }

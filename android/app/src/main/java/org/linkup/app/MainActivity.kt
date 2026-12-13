@@ -2030,6 +2030,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         var compassMode = CompassMode.NO_DATA
         var compassLabel: String? = null
         var compassHint: String? = null
+        var compassAccuracyM: Double? = null
         val pin = radar6FindPeerBytes?.let { latestPin(it, radar6FindPeerName ?: "") }
         if (pin != null) {
             val own = (bleService as? LinkUpBleService)?.ownRadarFix(nowSec)
@@ -2041,18 +2042,25 @@ class MainActivity : Activity(), LinkUpUiListener {
                 now = nowSec.toDouble(),
             )
             compassLabel = guidance.label
+            // v1.1: accuracy is shown, never used to hide the arrow.
+            compassAccuracyM = own?.fix?.accuracyM?.plus(pin.acc.toDouble())
+            val bleNearby = guidance.bleCloseRange && point?.sources?.contains("ble") == true
             when (guidance.state) {
                 GuidanceState.ARROW -> {
                     val bearing = guidance.bearingDeg
                     if (bearing != null) {
                         compassMode = CompassMode.ARROW
                         compassArrowDeg = CompassMath.normalizeAngleDeg(bearing - currentHeadingDeg)
+                        compassHint = if (bleNearby) "Bluetooth nearby" else null
                     } else {
                         compassMode = CompassMode.LOOK_AROUND
                         compassHint = "Direction unknown here"
                     }
                 }
-                GuidanceState.ARRIVED,
+                GuidanceState.ARRIVED -> {
+                    compassMode = CompassMode.LOOK_AROUND
+                    compassHint = if (bleNearby) "Bluetooth nearby" else null
+                }
                 GuidanceState.EXPIRED,
                 GuidanceState.NO_FIX,
                 -> {
@@ -2116,7 +2124,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             relativeBearingDeg = compassArrowDeg,
             distanceM = snapshot?.distanceM ?: point?.distanceM,
             ageSec = snapshot?.ageSec,
-            accuracyM = snapshot?.accuracyM ?: point?.haloM,
+            accuracyM = compassAccuracyM ?: snapshot?.accuracyM ?: point?.haloM,
             label = compassLabel ?: snapshot?.label ?: point?.label,
             warmth = radar6FindWarmthState,
             sourceLabel = hints?.label,
