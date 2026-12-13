@@ -101,6 +101,10 @@ test_sources=(
     # DEBUG Find-path line.
     "ios/LinkUpTests/TurnGuidanceTests.swift"
     "ios/LinkUpTests/BearingLatchTests.swift"
+    # UWB-DIRECTION-ACCURACY (194edba9) borrowed the latch's travel budget for a red proof and left the suite
+    # Mac-only, so on this host the 25 deg hold contract had no guard at all. It is Foundation + XCTest only:
+    # `BearingLatch` is the whole dependency.
+    "ios/LinkUpTests/BearingLatchStalenessTests.swift"
     "ios/LinkUpTests/GuidedTurnLogTests.swift"
     "ios/LinkUpTests/FindPathStatusTests.swift"
     # OWN-VELOCITY's own suite, extended with the PDR travel accumulator the guidance reads.
