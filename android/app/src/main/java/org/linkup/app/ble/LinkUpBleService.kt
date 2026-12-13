@@ -469,7 +469,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 people < 1000 -> 3
                 else -> 4
             }
-            org.linkup.app.protocol.HeatmapUplink.sign(zone!!, level!!, bucket, now, reportKeyStore.getOrCreateSeed32())
+            val crowdSeed = org.linkup.app.protocol.CrowdKey.deriveCrowdSeed(reportKeyStore.getOrCreateSeed32())
+            org.linkup.app.protocol.HeatmapUplink.sign(zone!!, level!!, bucket, now, crowdSeed)
         }.getOrNull() else null
         val accepted = workerExecutor.executeSafe {
             try { heatmapSyncCoordinator.run(now, sharing, uplink) { acceptHeatmapFromSync(it) } }
