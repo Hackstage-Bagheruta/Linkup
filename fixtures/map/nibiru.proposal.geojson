@@ -1,0 +1,1329 @@
+{
+ "type": "FeatureCollection",
+ "metadata": {
+  "map_v": 1,
+  "venue": "NIBIRU / Beach, Please! (Costinesti-Tuzla, Constanta, Romania)",
+  "status": "PROPOSAL - NOT AUTHORITATIVE - for on-site correction",
+  "proposal_for": "task POI-1-INPUTS (37279ee6); input to POI-1 (1c868f8c) / MAP-6 on-site survey",
+  "authoritative": false,
+  "not_for_app": true,
+  "center": [
+   28.643109,
+   43.964301
+  ],
+  "bearing_deg": 0,
+  "default_zoom": 16.5,
+  "attribution": "© OpenStreetMap contributors (ODbL 1.0). NIBIRU / Beach, Please! public pages were consulted for names and descriptions only; no official map graphics were traced or copied.",
+  "generated_from": "OSM API 0.6 + Overpass mirror maps.mail.ru (map data 2026-12-13) and public web pages fetched 2026-12-13; method and per-POI sources in docs/MAP-POI-INPUTS.md",
+  "confidence_legend": {
+   "verified-public": "position is published public geometry (OSM) or an organizer-published coordinate; not field-checked",
+   "inferred-geometry": "position derived by a stated rule from verified geometry; the identity comes from a public source",
+   "guessed": "plausible placement with no direct evidence; must be corrected on site",
+   "guessed-from-imagery": "RESERVED - unused: public imagery for this site predates construction (see doc §5)"
+  },
+  "known_absences": [
+   "OSM has no toilets, drinking water, first aid, stage, bar or food feature inside the venue (checked 2026-12-13)",
+   "no public source places WC, water, medical, charging or egress points; those entries are guesses"
+  ]
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "site-perimeter",
+    "kind": "area",
+    "name": "NIBIRU site perimeter (reference extent)",
+    "source": [
+     "https://www.openstreetmap.org/way/1366545872",
+     "https://ro.wikipedia.org/wiki/Nibiru_(sta%C8%9Biune)"
+    ],
+    "confidence": "verified-public",
+    "method_note": "OSM way/1366545872 (name=Nibiru, alt_name=Beach Please, amenity=events_venue, landuse=commercial). Measured polygon area 204,987 m2 (55 nodes, closed ring of 56 coordinates) vs the organizers' stated ~210,000 m2 - 2.4 % apart, independent corroboration of the extent.",
+    "proposal": true
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.647005,
+       43.965271
+      ],
+      [
+       28.647551,
+       43.965109
+      ],
+      [
+       28.647439,
+       43.964916
+      ],
+      [
+       28.646894,
+       43.965075
+      ],
+      [
+       28.646638,
+       43.964631
+      ],
+      [
+       28.647173,
+       43.964483
+      ],
+      [
+       28.647028,
+       43.964217
+      ],
+      [
+       28.646489,
+       43.964355
+      ],
+      [
+       28.645387,
+       43.962492
+      ],
+      [
+       28.645244,
+       43.962251
+      ],
+      [
+       28.645162,
+       43.962123
+      ],
+      [
+       28.645775,
+       43.961957
+      ],
+      [
+       28.645696,
+       43.961816
+      ],
+      [
+       28.64561,
+       43.961675
+      ],
+      [
+       28.644827,
+       43.961898
+      ],
+      [
+       28.64492,
+       43.962063
+      ],
+      [
+       28.644679,
+       43.962143
+      ],
+      [
+       28.644819,
+       43.962395
+      ],
+      [
+       28.644674,
+       43.962433
+      ],
+      [
+       28.64398,
+       43.962609
+      ],
+      [
+       28.644499,
+       43.963524
+      ],
+      [
+       28.644136,
+       43.963619
+      ],
+      [
+       28.644083,
+       43.963509
+      ],
+      [
+       28.64392,
+       43.96355
+      ],
+      [
+       28.643462,
+       43.962748
+      ],
+      [
+       28.642907,
+       43.96289
+      ],
+      [
+       28.642357,
+       43.961875
+      ],
+      [
+       28.641669,
+       43.962058
+      ],
+      [
+       28.642216,
+       43.963067
+      ],
+      [
+       28.641977,
+       43.963129
+      ],
+      [
+       28.641396,
+       43.962132
+      ],
+      [
+       28.641127,
+       43.962196
+      ],
+      [
+       28.641711,
+       43.963198
+      ],
+      [
+       28.641457,
+       43.963264
+      ],
+      [
+       28.640898,
+       43.962261
+      ],
+      [
+       28.640407,
+       43.962403
+      ],
+      [
+       28.640959,
+       43.963393
+      ],
+      [
+       28.639961,
+       43.963654
+      ],
+      [
+       28.639817,
+       43.963405
+      ],
+      [
+       28.639589,
+       43.96347
+      ],
+      [
+       28.639133,
+       43.962706
+      ],
+      [
+       28.638666,
+       43.962838
+      ],
+      [
+       28.639325,
+       43.963896
+      ],
+      [
+       28.63959,
+       43.964322
+      ],
+      [
+       28.640954,
+       43.966539
+      ],
+      [
+       28.6411,
+       43.966781
+      ],
+      [
+       28.641119,
+       43.966813
+      ],
+      [
+       28.641137,
+       43.966844
+      ],
+      [
+       28.641182,
+       43.966928
+      ],
+      [
+       28.643532,
+       43.966333
+      ],
+      [
+       28.643391,
+       43.966052
+      ],
+      [
+       28.646304,
+       43.965313
+      ],
+      [
+       28.646529,
+       43.965706
+      ],
+      [
+       28.64687,
+       43.965609
+      ],
+      [
+       28.647141,
+       43.965532
+      ],
+      [
+       28.647005,
+       43.965271
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "entrance-main-faleza",
+    "kind": "entrance",
+    "name": "General Access Faleza (main gate)",
+    "source": [
+     "https://www.openstreetmap.org/node/12974139140",
+     "https://www.google.com/maps/place/NIBIRU+Costinesti/@43.9660657,28.6421524,2391m/data=!3m1!1e3!4m6!3m5!1s0x40bb21aa3e07076b:0xd9d46f0245785ac8!8m2!3d43.9618116!4d28.645624",
+     "https://www.google.com/maps/place/Beach,+Please!+Festival/@43.9595249,28.6320846,14.83z/data=!4m6!3m5!1s0x40bb214e1ecd4749:0xf7f48e83913e11e7!8m2!3d43.9617111!4d28.6455591"
+    ],
+    "confidence": "verified-public",
+    "method_note": "OSM node/12974139140 (entrance=yes, access=customers), exactly on the venue outline. The organizer-shared Google Maps pin for \"NIBIRU Costinesti\" (43.9618116,28.645624) is 5.8 m from this node and the \"Beach, Please! Festival\" pin (43.9617111,28.6455591) is 13.5 m away, so this is the published venue location: treat it as the main arrival gate, not the car-park one.",
+    "proposal": true
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.645696,
+     43.961816
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "entrance-parcare",
+    "kind": "entrance",
+    "name": "General Access Parcare (car-park side gate)",
+    "source": [
+     "https://www.openstreetmap.org/node/12974139141",
+     "https://www.openstreetmap.org/way/1366545872"
+    ],
+    "confidence": "verified-public",
+    "method_note": "OSM node/12974139141 (entrance=yes, access=customers) on the north-west boundary, where the mapped internal promenade starts (way/1545451093). No organizer-published coordinate exists for the parking-side gate itself.",
+    "proposal": true
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.6411,
+     43.966781
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "camping-beach-please",
+    "kind": "camping",
+    "name": "Beach Please Camping",
+    "source": [
+     "https://www.openstreetmap.org/way/1300278469",
+     "https://www.beach-please.ro/camping"
+    ],
+    "confidence": "verified-public",
+    "method_note": "OSM way/1300278469 (tourism=camp_site, name=\"Beach Please Camping\"), north-east of the venue. The Beach, Please! camping page publishes \"Camping Main entrance\" at 43.9679,28.6449 - 42 m from this polygon's centroid and 118 m from the venue outline - and states camping is ~200 m from the gates.",
+    "proposal": true
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.642338,
+       43.968796
+      ],
+      [
+       28.642059,
+       43.968269
+      ],
+      [
+       28.648412,
+       43.966679
+      ],
+      [
+       28.648691,
+       43.967182
+      ],
+      [
+       28.642338,
+       43.968796
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "parking-nibiru-west",
+    "kind": "area",
+    "name": "Nibiru Parking (west lot)",
+    "source": [
+     "https://www.openstreetmap.org/way/1300278466"
+    ],
+    "confidence": "verified-public",
+    "method_note": "OSM way/1300278466 (amenity=parking, operator=Nibiru Parking, parking=surface), ~1.0 km north-west of the venue. MAP-v1 has no parking kind: propose adding kind=parking, or keep kind=area. Decision for POI-1.",
+    "proposal": true
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.628387,
+       43.971961
+      ],
+      [
+       28.634715,
+       43.970326
+      ],
+      [
+       28.633835,
+       43.968625
+      ],
+      [
+       28.627518,
+       43.970272
+      ],
+      [
+       28.628387,
+       43.971961
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "parking-nibiru-north",
+    "kind": "area",
+    "name": "Nibiru Parking (north lot)",
+    "source": [
+     "https://www.openstreetmap.org/way/1300278467"
+    ],
+    "confidence": "verified-public",
+    "method_note": "OSM way/1300278467 (amenity=parking, operator=Nibiru Parking), ~0.9 km north of the venue. Same kind question.",
+    "proposal": true
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       28.634904,
+       43.970341
+      ],
+      [
+       28.636453,
+       43.973449
+      ],
+      [
+       28.639085,
+       43.972769
+      ],
+      [
+       28.637536,
+       43.969662
+      ],
+      [
+       28.634904,
+       43.970341
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "promenade-seafront",
+    "kind": "path",
+    "name": "Seafront walkway east of the site",
+    "source": [
+     "https://www.openstreetmap.org/way/232875213"
+    ],
+    "confidence": "verified-public",
+    "method_note": "OSM way/232875213 (highway=pedestrian, ~1,970 m along the shore). Outside the venue fence; NIBIRU describes its Promenada as \"on the seafront\", so this is the reference for the seaward edge.",
+    "proposal": true
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      28.646615,
+      43.960983
+     ],
+     [
+      28.646754,
+      43.961088
+     ],
+     [
+      28.64716,
+      43.9613
+     ],
+     [
+      28.647493,
+      43.961512
+     ],
+     [
+      28.647516,
+      43.961524
+     ],
+     [
+      28.647644,
+      43.961593
+     ],
+     [
+      28.647827,
+      43.961817
+     ],
+     [
+      28.648111,
+      43.962199
+     ],
+     [
+      28.648283,
+      43.962406
+     ],
+     [
+      28.64855,
+      43.96268
+     ],
+     [
+      28.648711,
+      43.962906
+     ],
+     [
+      28.648829,
+      43.963073
+     ],
+     [
+      28.648939,
+      43.96322
+     ],
+     [
+      28.649065,
+      43.963366
+     ],
+     [
+      28.649355,
+      43.963599
+     ],
+     [
+      28.649627,
+      43.963794
+     ],
+     [
+      28.650001,
+      43.96404
+     ],
+     [
+      28.650389,
+      43.964236
+     ],
+     [
+      28.650582,
+      43.964384
+     ],
+     [
+      28.650832,
+      43.964612
+     ],
+     [
+      28.650928,
+      43.964737
+     ],
+     [
+      28.65102,
+      43.964893
+     ],
+     [
+      28.651068,
+      43.965019
+     ],
+     [
+      28.651347,
+      43.965273
+     ],
+     [
+      28.651547,
+      43.96537
+     ],
+     [
+      28.651657,
+      43.965424
+     ],
+     [
+      28.652047,
+      43.965626
+     ],
+     [
+      28.652139,
+      43.965671
+     ],
+     [
+      28.65241,
+      43.965804
+     ],
+     [
+      28.652777,
+      43.965954
+     ],
+     [
+      28.653155,
+      43.966153
+     ],
+     [
+      28.653826,
+      43.966568
+     ],
+     [
+      28.654125,
+      43.966762
+     ],
+     [
+      28.654388,
+      43.967005
+     ],
+     [
+      28.65446,
+      43.967263
+     ],
+     [
+      28.654552,
+      43.967661
+     ],
+     [
+      28.654633,
+      43.9681
+     ],
+     [
+      28.65465,
+      43.968411
+     ],
+     [
+      28.654649,
+      43.968747
+     ],
+     [
+      28.654715,
+      43.968915
+     ],
+     [
+      28.654893,
+      43.969238
+     ],
+     [
+      28.655062,
+      43.969597
+     ],
+     [
+      28.655347,
+      43.970105
+     ],
+     [
+      28.655633,
+      43.970599
+     ],
+     [
+      28.65581,
+      43.970942
+     ],
+     [
+      28.6559,
+      43.971174
+     ],
+     [
+      28.656016,
+      43.971414
+     ],
+     [
+      28.656043,
+      43.971573
+     ],
+     [
+      28.656048,
+      43.971677
+     ],
+     [
+      28.65606,
+      43.971889
+     ],
+     [
+      28.656046,
+      43.972061
+     ],
+     [
+      28.656008,
+      43.972154
+     ],
+     [
+      28.655953,
+      43.972268
+     ],
+     [
+      28.655834,
+      43.97255
+     ],
+     [
+      28.655736,
+      43.972787
+     ],
+     [
+      28.655626,
+      43.973091
+     ],
+     [
+      28.655445,
+      43.973583
+     ],
+     [
+      28.655314,
+      43.974044
+     ],
+     [
+      28.655281,
+      43.975001
+     ],
+     [
+      28.655188,
+      43.975501
+     ],
+     [
+      28.65523,
+      43.975789
+     ],
+     [
+      28.655281,
+      43.975937
+     ],
+     [
+      28.655338,
+      43.976042
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "promenade-internal-spine",
+    "kind": "path",
+    "name": "Internal paved promenade spine",
+    "source": [
+     "https://www.openstreetmap.org/way/1539057617",
+     "https://nibiru.net/promenada"
+    ],
+    "confidence": "inferred-geometry",
+    "method_note": "Geometry copied verbatim from OSM way/1539057617 (highway=pedestrian, paving_stones, lit, ~468 m) - the longest mapped internal walkway. That this paved network IS the marketed \"Promenada NIBIRU\" is an inference.",
+    "proposal": true
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      28.644009,
+      43.965862
+     ],
+     [
+      28.643996,
+      43.965834
+     ],
+     [
+      28.643881,
+      43.965595
+     ],
+     [
+      28.643835,
+      43.965502
+     ],
+     [
+      28.64363,
+      43.965082
+     ],
+     [
+      28.6435,
+      43.96483
+     ],
+     [
+      28.64345,
+      43.964732
+     ],
+     [
+      28.643066,
+      43.963929
+     ],
+     [
+      28.642903,
+      43.963594
+     ],
+     [
+      28.642675,
+      43.963117
+     ],
+     [
+      28.642288,
+      43.962503
+     ],
+     [
+      28.642014,
+      43.96191
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "stage-arena",
+    "kind": "stage",
+    "name": "NIBIRU Arena",
+    "source": [
+     "https://nibiru.net/location/nibiru-arena",
+     "https://ro.wikipedia.org/wiki/Nibiru_(sta%C8%9Biune)",
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "inferred-geometry",
+    "method_note": "Legend A of the official 2026 map = NIBIRU Arena; the page calls it the largest open-air club in the world (published capacity ~30,000). Position = centroid of the largest area enclosed by mapped footways (30,441 m2), the only mapped space of that size. AMBIGUITY: Wikipedia also claims a 30,000 m2 VMax karting circuit; if that circuit is this enclosure instead, the Arena is elsewhere. Settle on site.",
+    "proposal": true,
+    "stage": "Main Stage",
+    "stage_note": "proposed link to the widget-seed stage value \"Main Stage\"",
+    "legend_id": "A",
+    "ambiguity": "largest enclosed area may be the VMax karting circuit"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.644512,
+     43.964374
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "stage-central",
+    "kind": "stage",
+    "name": "NIBIRU Central Stage",
+    "source": [
+     "https://nibiru.net/places/center-stage",
+     "https://ro.wikipedia.org/wiki/Nibiru_(sta%C8%9Biune)",
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "inferred-geometry",
+    "method_note": "Legend B = \"NIBIRU CENTRAL STAGE\" (the website URL and Wikipedia spell it \"Center Stage\"). Described as the promenade stage with daily concerts/dance/acrobatics/circus. Position = centroid of a 6,815 m2 enclosed area 68 m from the venue centroid.",
+    "proposal": true,
+    "stage_note": "no matching value in fixtures/widget-seed.json (only \"Main Stage\"/\"Garden Stage\") - needs a decision",
+    "legend_id": "B"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.642258,
+     43.964298
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "bar-beraria",
+    "kind": "bar",
+    "name": "Beraria NIBIRU by URSUS",
+    "source": [
+     "https://nibiru.net/location/the-beer-garden",
+     "https://ro.wikipedia.org/wiki/Nibiru_(sta%C8%9Biune)",
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "inferred-geometry",
+    "method_note": "Legend C; beer garden with ~1,000 seats and live concerts nightly. Position = centroid of a 9,130 m2 enclosed area 136 m inside the car-park gate - the largest enclosed area not assigned to a stage.",
+    "proposal": true,
+    "legend_id": "C"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.642612,
+     43.966218
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "stage-fool",
+    "kind": "stage",
+    "name": "The Fool - Stand-Up Comedy",
+    "source": [
+     "https://nibiru.net/location/the-fool",
+     "https://ro.wikipedia.org/wiki/Nibiru_(sta%C8%9Biune)",
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "inferred-geometry",
+    "method_note": "Legend D; an open-air stand-up amphitheatre and the official page calls it a \"locatie centrala\". Position = centroid of a 4,427 m2 enclosed area 15 m from the venue centroid, i.e. as central as the mapped network allows.",
+    "proposal": true,
+    "stage_note": "amphitheatre, not a music stage; widget-seed has no value for it",
+    "legend_id": "D"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.64296,
+     43.964226
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "area-hype-play",
+    "kind": "area",
+    "name": "Hype Play",
+    "source": [
+     "https://nibiru.net/location/hype-play",
+     "https://ro.wikipedia.org/wiki/Nibiru_(sta%C8%9Biune)",
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "inferred-geometry",
+    "method_note": "Legend E. Declared at ~5,000 m2 and \"aproape de Promenada NIBIRU\". Position = centroid of a 6,338 m2 enclosed area, the closest size match on site.",
+    "proposal": true,
+    "legend_id": "E"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.643092,
+     43.965469
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "area-parc-distractii",
+    "kind": "area",
+    "name": "Parc de Distractii",
+    "source": [
+     "https://nibiru.net/location/parc-de-distractii",
+     "https://nibiru.net/promenada",
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "inferred-geometry",
+    "method_note": "Legend F. Part of the promenade route. Position = centroid of a 2,988 m2 enclosed area next to Hype Play. The 30,000 m2 VMax karting circuit claimed by Wikipedia is not placed: no mapped space of that size is left.",
+    "proposal": true,
+    "legend_id": "F"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.642286,
+     43.965488
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "area-roata-panoramica",
+    "kind": "area",
+    "name": "Roata Panoramica (40 m wheel)",
+    "source": [
+     "https://nibiru.net/promenada",
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "inferred-geometry",
+    "method_note": "Legend H, listed separately from the amusement park; the wheel is quoted at 40 m. Position = centroid of a 1,594 m2 enclosed area (~45 m across, the right order for a 40 m wheel plus its base).",
+    "proposal": true,
+    "legend_id": "H"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.644075,
+     43.965304
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "area-space-theatre",
+    "kind": "area",
+    "name": "NIBIRU Space Theatre",
+    "source": [
+     "https://nibiru.net/harta",
+     "https://nibiru.net/despre"
+    ],
+    "confidence": "inferred-geometry",
+    "method_note": "Legend I. Listed as a venue in the official legend and in the \"Divertisment\" list of nibiru.net/despre. Position = centroid of a 1,537 m2 enclosed area on the seaward side, nearest to the Arena candidate region.",
+    "proposal": true,
+    "legend_id": "I"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.645638,
+     43.96509
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "food-corner-promenade",
+    "kind": "food",
+    "name": "Food Corner - Promenada (20+ concepts)",
+    "source": [
+     "https://nibiru.net/harta",
+     "https://nibiru.net/promenada",
+     "https://ro.wikipedia.org/wiki/Nibiru_(sta%C8%9Biune)"
+    ],
+    "confidence": "inferred-geometry",
+    "method_note": "The official legend carries a 48-entry \"FOOD CORNER\" list and a \"CAFENEA / BAR\" list, none with positions; NIBIRU describes 20+ culinary concepts on the promenade \"pe malul marii\". Position = centroid of a 2,594 m2 enclosed area on the seaward (east) side. Legend entries are named in the doc, not placed individually.",
+    "proposal": true
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.646109,
+     43.964817
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "area-muzeul-planetelor",
+    "kind": "area",
+    "name": "Muzeul Planetelor (planet trail)",
+    "source": [
+     "https://nibiru.net/location/muzeul-planetelor",
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "inferred-geometry",
+    "method_note": "Legend G. A trail of illuminated planet replicas, not a building, so a single point on the promenade is used (snapped to mapped pavement). Treat as the trail entrance, not its extent.",
+    "proposal": true,
+    "legend_id": "G",
+    "snap_m": 20.3,
+    "snapped_to": "https://www.openstreetmap.org/way/1539057613"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.643066,
+     43.963929
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "wc-north",
+    "kind": "wc",
+    "name": "WC North",
+    "source": [
+     "https://nibiru.net/harta",
+     "https://nibiru.net/promenada"
+    ],
+    "confidence": "guessed",
+    "method_note": "The official legend lists \"TOALETA\" as a facility type but publishes no positions, and OSM has zero amenity=toilets inside the venue (checked 2026-12-13). Placed on mapped pavement ~60 m inside the car-park gate. NOT verified.",
+    "proposal": true,
+    "snap_m": 7.1,
+    "snapped_to": "https://www.openstreetmap.org/way/1545451093"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.641877,
+     43.966468
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "wc-south",
+    "kind": "wc",
+    "name": "WC South",
+    "source": [
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "guessed",
+    "method_note": "Same reasoning, on mapped pavement ~85 m inside the main (Faleza) gate. NOT verified.",
+    "proposal": true,
+    "snap_m": 10.2,
+    "snapped_to": "https://www.openstreetmap.org/way/1539057599"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.644971,
+     43.962376
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "wc-central",
+    "kind": "wc",
+    "name": "WC Central",
+    "source": [
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "guessed",
+    "method_note": "Mid-site WC, because WC blocks are normally spaced ~150-200 m apart at a site this size. NOT verified.",
+    "proposal": true,
+    "snap_m": 58.7,
+    "snapped_to": "https://www.openstreetmap.org/way/1539057616"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.642903,
+     43.963594
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "medical-first-aid",
+    "kind": "medical",
+    "name": "First Aid / Medical point",
+    "source": [
+     "https://nibiru.net/harta",
+     "https://nibiru.net/despre"
+    ],
+    "confidence": "guessed",
+    "method_note": "The legend lists \"SPITAL\" and \"CARAVANA CU MEDICI\" (the latter is a real mobile-medical NGO) with no positions; OSM has zero amenity=first_aid here. Placed centrally so that both gates are reachable on foot. NOT verified.",
+    "proposal": true,
+    "snap_m": 79.0,
+    "snapped_to": "https://www.openstreetmap.org/way/1539057617"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.64345,
+     43.964732
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "info-help-desk",
+    "kind": "info",
+    "name": "Info / Help desk",
+    "source": [
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "guessed",
+    "method_note": "The legend lists \"HELP DESK\" and \"CHECK-IN\" with no positions. Placed just inside the main gate. NOT verified.",
+    "proposal": true,
+    "snap_m": 13.8,
+    "snapped_to": "https://www.openstreetmap.org/way/1539057598"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.645127,
+     43.961978
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "water-north",
+    "kind": "water",
+    "name": "Free drinking water - north",
+    "source": [
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "guessed",
+    "method_note": "The legend has facility icons but no positions; OSM has zero amenity=drinking_water in the whole bbox (checked 2026-12-13). NOT verified.",
+    "proposal": true,
+    "snap_m": 20.3,
+    "snapped_to": "https://www.openstreetmap.org/way/1539057603"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.643812,
+     43.965137
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "water-south",
+    "kind": "water",
+    "name": "Free drinking water - south",
+    "source": [
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "guessed",
+    "method_note": "Second water point on mapped pavement south of centre. NOT verified.",
+    "proposal": true,
+    "snap_m": 45.6,
+    "snapped_to": "https://www.openstreetmap.org/way/1539057604"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.644754,
+     43.963494
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "charging-hub",
+    "kind": "charging",
+    "name": "Charging hub / Top-up",
+    "source": [
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "guessed",
+    "method_note": "The legend lists \"TOP-UP\" and an ATM/facility cluster with no positions; OSM has no charging_station inside the venue. Placed on the north-west promenade. NOT verified.",
+    "proposal": true,
+    "snap_m": 20.0,
+    "snapped_to": "https://www.openstreetmap.org/way/1539057619"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.642534,
+     43.964666
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "exit-emergency-east",
+    "kind": "exit",
+    "name": "Emergency exit - east/seaward",
+    "source": [
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "guessed",
+    "method_note": "OSM maps only the two named gates on the perimeter, which cannot be the whole egress of a 206,000 m2 fenced site. Position is a guess snapped to the eastern promenade. MUST be confirmed - safety-critical.",
+    "proposal": true,
+    "snap_m": 53.7,
+    "snapped_to": "https://www.openstreetmap.org/way/1539057604"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.64622,
+     43.965103
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "exit-emergency-south",
+    "kind": "exit",
+    "name": "Emergency exit - south",
+    "source": [
+     "https://nibiru.net/harta"
+    ],
+    "confidence": "guessed",
+    "method_note": "Second guessed secondary opening, snapped to the southern promenade. MUST be confirmed - safety-critical.",
+    "proposal": true,
+    "snap_m": 35.0,
+    "snapped_to": "https://www.openstreetmap.org/way/1539057617"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.642288,
+     43.962503
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "backstage-arena",
+    "kind": "tent",
+    "name": "Backstage / artist compound",
+    "source": [
+     "https://nibiru.net/location/nibiru-arena"
+    ],
+    "confidence": "guessed",
+    "method_note": "No public source locates backstage. Placed on the promenade immediately west of the Arena candidate region, the conventional position behind a main stage (~100 m from its centroid). Pure guess - highest-priority correction.",
+    "proposal": true,
+    "snap_m": 50.4,
+    "snapped_to": "https://www.openstreetmap.org/way/1539057615"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.6435,
+     43.96483
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "vip-arena-west",
+    "kind": "area",
+    "name": "Arena VIP platform 1",
+    "source": [
+     "https://nibiru.net/location/nibiru-arena"
+    ],
+    "confidence": "guessed",
+    "method_note": "The Arena page states there are 2 VIP platforms but publishes no position. SW flank of the Arena candidate region. NOT verified.",
+    "proposal": true,
+    "snap_m": 74.7,
+    "snapped_to": "https://www.openstreetmap.org/way/1539057604"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.644886,
+     43.963498
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "vip-arena-north",
+    "kind": "area",
+    "name": "Arena VIP platform 2",
+    "source": [
+     "https://nibiru.net/location/nibiru-arena"
+    ],
+    "confidence": "guessed",
+    "method_note": "Second platform, NE flank of the Arena candidate region. NOT verified.",
+    "proposal": true,
+    "snap_m": 61.6,
+    "snapped_to": "https://www.openstreetmap.org/way/1539057603"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     28.644695,
+     43.965219
+    ]
+   }
+  }
+ ]
+}
