@@ -252,16 +252,20 @@ Independent gate for the phone teams writing against `/device/v1` (`feat/org-ios
 | Situation | Result | Reads as |
 |---|---|---|
 | **ORG-BACKEND absent** (this branch on its own, i.e. landed before the service) | `# tests 9 · pass 7 · fail 0 · skipped 2` | Both contract suites **skip with a reason**; only the self-check runs. Safe to land ahead of the service — and it can **never** pass silently. |
-| **ORG-BACKEND present** (`origin/feat/org-backend @ 049339c`, `fix(org): close the conformance verdict — first-vote-wins, resolve reaches phones, alerts, frozen routes`) | `# tests 61 · pass 56 · fail 5 · skipped 0 · 5.3 s` | The full verdict table below. |
+| **ORG-BACKEND present, current** (`origin/feat/org-backend @ ba73a3d`, D4: the `/org/v1/{login,logout,whoami,heatmap}` aliases are gone) | `# tests 61 · pass 61 · fail 0 · skipped 0 · 5.9 s` | **GATE GREEN.** Every item in §8.1 passes. |
+| ORG-BACKEND present, historical (`049339c`) | `# tests 61 · pass 56 · fail 5 · skipped 0` | The five device-side defects this document reported, all since closed. |
+| **Negative control**: the PRE-D4 suite against `ba73a3d` | `# tests 61 · pass 56 · fail 5` | The five D4 edits are load-bearing, not added tolerance. |
 
-Both measured with Node v22.23.4, a random port, a temp SQLite db and the SPEC §7.2 test org key.
+Measured with Node v22.23.4, a random port, a temp SQLite db and the SPEC §7.2 test org key.
 
-The desk suite and the self-check are **green on `049339c`** — every `/org` defect this document
-reported against `48f1709` (§4) is closed. The five failures are all device-side.
+The desk suite, the self-check and the whole `/device/v1` surface are **green on `ba73a3d`**: every
+defect this document reported against `48f1709` (§4) and `049339c` (§8) is closed. §8.1 is kept as the
+historical table it was measured on, with the current verdict added per row.
 
 ### 8.1 Verdict table
 
-| # | Contract item | Source | Verdict @ `049339c` |
+| # | Contract item | Source | Verdict @ `049339c` (historical) |
+|---|---|---|---|
 |---:|---|---|---|
 | 1 | Enroll preimage is exactly `"linkup-device-enroll-v1"`(23) ‖ `pubkey`(32) = **55 bytes**, Ed25519 pure, **no timestamp/nonce/header** | spec v2 §5.0 [RULED] | **FAIL** — the service still demands `ts` and verifies a timed 56/59-byte preimage: the RULED body answers `400 {"error":"ts_out_of_range"}` |
 | 2 | Valid enroll answers `201 {"enrolled":true,"install_pubkey":"<64 hex>"}` and the **bearer IS the pubkey hex** | §5.0 | **FAIL** — it mints an opaque `{"token","expires_at"}`; `Authorization: Bearer <install_pubkey>` is rejected |
@@ -286,8 +290,27 @@ reported against `48f1709` (§4) is closed. The five failures are all device-sid
 | 21 | An install token cannot `PATCH /org/v1/reports/{id}` (or read any `/org/v1` route) | §6 | **PASS** |
 | 22 | An install cannot post a frame signed by a **different** install key | §3 (one identity: install key = anonymous reporting key = HEAT `install_pubkey`) | **FAIL** — device A's bearer successfully posted a frame signed by device B (`200 {"accepted":true}`) |
 
-Counted: **18 PASS · 4 FAIL · 1 UNCOVERED** (item 3), plus the exact per-case enroll codes (item 4)
-as a sub-item once the RULED enroll lands.
+Counted at `049339c`: **18 PASS · 4 FAIL · 1 UNCOVERED** (item 3), plus the exact per-case enroll codes
+(item 4) as a sub-item once the RULED enroll lands.
+
+**Counted at `ba73a3d`: 22 PASS · 0 FAIL · 0 UNCOVERED**, and the suite is 61/61 with no deviations
+reported by the device surface. The four historical failures closed as follows:
+
+| # | Closed by | Evidence in the current run |
+|---:|---|---|
+| 1, 2, 3 | the ruled enroll (56-byte `"linkup-org-enroll-v1" ‖ ts ‖ pubkey`, validated before the signature; `201 {enrolled, install_pubkey}`, bearer = pubkey hex, no minted token) | a valid install answers 201 with `install_pubkey` echoed, `Bearer <install_pubkey>` reads `/device/v1/reports/active` 200, re-enroll is idempotent |
+| 16 | `priority` accepted on the ruled alert body | priorities 0..2 published and read back from the device feed; `priority 3` still `400 invalid_*`, now probed directly instead of through the happy-path helper (see §8.4) |
+| 19 | `server_time` in the device announcement envelope | envelope is `{server_time, announcements[…]}` |
+| 22 | the install-key binding on frame posts | device A's bearer posting a frame signed by device B is refused |
+
+One tolerance worth naming rather than asserting: `ba73a3d` accepts **both** enroll preimages — the
+ruled 56-byte timed form *and* the pre-ruling 55-byte `"linkup-device-enroll-v1" ‖ pubkey` form — on
+purpose, "so a client that sends an informational `ts` next to a 55-byte preimage is not locked out
+mid-rollout". The pinned doc (§5.0, `f33cfe4`) says a 55-byte preimage "is a different preimage, not a
+variant of this one". It is not a security hole (both still prove possession of the key), and this
+suite therefore proves the two are distinct messages and that the documented client works; the
+end-to-end assertion for the RULED form alone lives in `tools/e2e/platform_rehearsal.mjs`
+(`SEED-1`/`SEED-2`, which compare the server's own `enrollSignedBytes` against the pinned doc).
 
 ### 8.2 The three defects, precisely
 
@@ -308,6 +331,25 @@ as a sub-item once the RULED enroll lands.
 
 Plus one envelope detail: `GET /device/v1/announcements` omits `server_time` (§5.3) — cosmetic, but a
 client that clocks its `?since=` cursor from it has nothing to read.
+
+### 8.4 Two assertions that changed meaning in D4, and why
+
+D4 removed `/org/v1/{login,logout,whoami,heatmap}`. Removing the probes for them is mechanical; two
+edits are not, and they are recorded here because each one moves what the suite is measuring.
+
+1. **The auto-expire assertion reads `state` first, `status` as the fallback** (§6.3). A desk row now
+   carries two independent facts: `state` = the LOW-6 lifecycle (`active | escalated | resolved |
+   expired`, read-only) and `status` = the organizer workflow (`new | ack | resolved | dismissed`).
+   The assertion is about the lifecycle, so `entry.state ?? entry.status`. Status-first compared a
+   workflow word with a lifecycle word on every row, which is the same split defect the platform
+   rehearsal reports as `UI-2b` on the desk side.
+2. **The `priority: 3` rejection is probed with a direct `ctx.post`, not through `publish()`.** The
+   suite's `publish()` is the *happy-path* helper: on any non-2xx it records an "announcement publish
+   body" deviation **and retries with the legacy `{title, body, priority}` spelling**, returning the
+   retry's response. Probing a deliberate rejection through it therefore measured the legacy retry, not
+   the ruled body, and manufactured the very deviation it then reported. Android also clamps junk
+   priorities to 0 by ruling, so a phone never sends `priority: 3` — what remains to assert is that the
+   **desk route** refuses it, which is what the direct probe checks (`400` + `invalid_*`).
 
 ### 8.3 What the device harness deliberately does **not** assert
 
