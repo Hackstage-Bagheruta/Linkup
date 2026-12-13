@@ -1,8 +1,9 @@
 # RANGING-SOURCES — what phones can actually measure, per pair
 
 **Task:** `b283b88c` (research + spec only; no app code, no removal, nothing ported).
-**Question it answers:** the human lead's challenge — UWB, Wi-Fi RTT and fusion exist and Apple ships them for
-device-to-device and item finding, so what can *we* honestly draw, per hardware pair, in an offline festival?
+**Question it answers:** the human lead's challenge (relayed by the supervisor) — UWB, Wi-Fi RTT and fusion exist
+and Apple ships them for device-to-device and item finding, so what can *we* honestly draw, per hardware pair,
+in an offline festival?
 
 ---
 
@@ -21,6 +22,23 @@ device-to-device and item finding, so what can *we* honestly draw, per hardware 
 **The single number to remember:** in our own CAL-2 crowd model, **6 dB of shadowing multiplies the distance
 estimate by ×1.67** (and CAL-2's own σ = 5 dB ⇒ ×1.53 per standard deviation). RSSI therefore cannot be a
 distance measurement; it is a bound. Reproduced from `core/signal/cal2_rssi.mjs` — §4, §8.
+
+### 0.1 Rulings — alex-claude (supervisor), pending human lead review
+
+Provenance matters here: these four answers came from the supervisor while the human lead's UWB park is in
+force. They are recorded so the document states a default instead of asking an open question, but they are
+**not** the lead's decision and any of them may be reversed at review.
+
+| Question | Ruling | Consequence for the product |
+| --- | --- | --- |
+| Cross-platform arrow | **"No cross-platform arrow offline" is the DEFAULT.** The tier-2 iOS↔Android UWB experiment (§2.4) is **parked, not scheduled**: half a day, one iPhone + one UWB Android phone, and it is the single experiment that would change the verdict. | Nothing is planned around it. If it is ever run and goes green, it unlocks a *decision about MFi risk*, not an engineering ticket. |
+| Wi-Fi RTT | **Leaves the product conversation.** Requiring a venue to deploy three or more surveyed 802.11mc APs is asking a customer to buy our feature. | Recorded here as a **documented dead end** so it is not re-proposed. §3.3 stays as the evidence for *why* it is one. |
+| Android ↔ Android without AoA | **Ships the DISTANCE, never the arrow.** 10–30 cm UWB is a measurement, so showing it is honest; a bearing without AoA is the invention this whole thread exists to prevent. | Same rule as F2, applied to a better sensor. Already shipped: FIND-COMPASS shows `look_around` plus a distance/precision label. |
+| iPhone ↔ Android indoors | **Accepted and stated in the UI.** There is no arrow with today's public APIs, and the app says so rather than degrading quietly. | The shipped strings, quoted exactly: `"Close by, no direction"` (list row, `r6ListLabel` in `core/radar/radar.mjs:714`) and `"Look around — direction unknown, follow the warmth"` (`android/.../MainActivity.kt:2054`). Already shipped, not a TODO. |
+
+The rule underneath all four: **a source may only be used for the quantity it actually measures.** UWB measures
+distance honestly and a bearing only where the hardware reports angles; GPS measures position; RSSI bounds
+distance; none of them measure a direction by inference.
 
 ---
 
@@ -148,11 +166,12 @@ Both are partially right and each overstates once:
   page — the "both ends" samples I can find are third-party (e.g. `github.com/Cap-go/capacitor-uwb` [T3]), not
   Google's.
 
-**What would settle it** (one experiment, half a day on two devices, no product risk): take an iPhone and an
-Android phone that both advertise UWB, implement the documented Android raw-OOB parameter match against
-`NINearbyAccessoryConfiguration`, and see whether iOS completes a session with a *phone* as the accessory
-endpoint. Until that is green, treat tier 2 as unproven — and note that even if it works it is asymmetric,
-MFi-adjacent, and one iOS point release from breaking. **Do not put an arrow on it.**
+**What would settle it — PARKED (§0.1).** One experiment, half a day, two devices: an iPhone plus an Android
+phone that both advertise UWB, implementing the documented Android raw-OOB parameter match against
+`NINearbyAccessoryConfiguration`, to see whether iOS completes a session with a *phone* as the accessory
+endpoint. It is not scheduled; the default is "no cross-platform arrow offline". Until that experiment is green,
+treat tier 2 as unproven — and note that even if it works it is asymmetric, MFi-adjacent, and one iOS point
+release from breaking. **Do not put an arrow on it.**
 
 ---
 
@@ -187,9 +206,12 @@ RTT" as false until a ranging API appears in the docs.
 Note the asymmetry this creates: iOS and Android can now *find each other* over NAN, but only Android can
 *measure* over it. Transport is not ranging.
 
-### 3.3 What an offline festival deployment would need on the AP side
+### 3.3 What an offline festival deployment would need on the AP side — a documented dead end
 
-If Wi-Fi RTT is on the table at all, it is infrastructure, and infrastructure at a festival means:
+**Ruled out of the product conversation (§0.1).** The list below is kept as the evidence for that ruling, not as
+a plan: it is what a venue would have to buy and operate before Wi-Fi RTT existed for us at all.
+
+If Wi-Fi RTT were on the table, it is infrastructure, and infrastructure at a festival means:
 
 1. **FTM-responder capable APs** — 802.11mc (11az preferable) with the responder implemented in firmware, on
    both bands if you want 5 GHz accuracy [D].
@@ -384,11 +406,11 @@ correct product answer is a distance bound plus a trend, not an arrow.
 
 | If this shipped | Effect |
 | --- | --- |
-| An iOS ranging API over Wi-Fi Aware (NAN-RTT) | iPhone ↔ Android and iPhone ↔ iPhone indoors gain metre-class **distance** without UWB — still no bearing |
+| An iOS ranging API over Wi-Fi Aware (NAN-RTT) | iPhone ↔ Android and iPhone ↔ iPhone indoors gain metre-class **distance** without UWB — still no bearing, so §0.1's "distance, never the arrow" rule still governs |
 | Apple documenting phone-to-phone NAN/`NINearbyAccessoryConfiguration` use, or a vendor-neutral UWB peer spec | the cross-platform arrow becomes possible; today it is not |
 | BLE CS on iOS (`android.ranging.ble.cs` equivalent) | cross-platform centimetre distance; still no direction |
 | Android AoA on mainstream phones (not just flagships) | the Android pair stops needing UWB hardware to get a bearing |
-| An iPhone↔Android UWB accessory-mode field proof (§2.4 tier 2) | a *supported* asymmetric path — and a product decision about MFi risk, not an engineering one |
+| An iPhone↔Android UWB accessory-mode field proof (§2.4 tier 2) | a *supported* asymmetric path — and a product decision about MFi risk, not an engineering one. **Parked (§0.1):** it is the only experiment on this list that is cheap enough to run and unpromising enough not to schedule |
 
 ---
 
