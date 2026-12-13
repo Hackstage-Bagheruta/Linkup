@@ -93,6 +93,20 @@ CREATE TABLE IF NOT EXISTS poi_status (
   updated_by   TEXT NOT NULL
 );
 
+-- ORG-KEYS (announcement key distribution): the organizer PUBLIC key ring served by
+-- GET /org/v1/keys. PUBLIC material only — there is no seed column and no private key column, and
+-- there never may be one (server/org/keys.mjs assertPublicKeyShape fails the response if a
+-- secret-shaped field appears). One row per key_id: the id IS the slot (SPEC §3, 1..8), so a
+-- re-keyed slot replaces its pk_hex while a rotation to a DIFFERENT id keeps the old row as
+-- 'retired', which is what lets a frame signed before the rotation still verify.
+CREATE TABLE IF NOT EXISTS org_keys (
+  key_id       INTEGER PRIMARY KEY CHECK (key_id BETWEEN 1 AND 8),
+  pk_hex       TEXT NOT NULL,             -- 64 lowercase hex, Ed25519 PUBLIC key
+  src_id       TEXT NOT NULL,             -- SHA-256(pk_hex)[0..8] hex, derived, never hand-written
+  created_ts   INTEGER NOT NULL,          -- unix second this pk started being served
+  status       TEXT NOT NULL CHECK (status IN ('active','retired'))
+);
+
 CREATE TABLE IF NOT EXISTS audit (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   ts           INTEGER NOT NULL,

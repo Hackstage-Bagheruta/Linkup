@@ -45,6 +45,8 @@ final class DeskTrustAnchorTests: XCTestCase {
         let publicKey: Data
         let seed: Data
         let label: String
+        /// src_id = SHA-256(pk)[0..8] (SPEC §7.1), the same rule as `OrganizerKey.expectedSourceId`.
+        var expectedSourceId: Data { Data(SHA256.hash(data: publicKey).prefix(8)) }
     }
 
     private func testKey() throws -> TestKey {

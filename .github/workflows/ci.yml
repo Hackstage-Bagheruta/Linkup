@@ -130,6 +130,13 @@ jobs:
       - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs core/reports/venue_bounds.test.mjs
       # v2 global grid (task 488d678a): privacy floor first, then the generated vectors, then the invariants.
       - run: node --test core/heatmap/grid.test.mjs core/heatmap/crowd_key.test.mjs
+      # ANNOUNCE-PEER-RELAY: the announcement a phone relays to another PHONE must validate exactly like one
+      # fetched from the desk over HTTP. One ingest for both arrival paths (core/announce/ingest.mjs) over the
+      # shared frame decoder (core/reports/report.mjs#decodeFrame, extended for ALERT/STAGE_UPDATE kinds — no
+      # second codec, no new opcode). Proves a peer is a courier and not an authority, dedupe by msg_id across
+      # both paths, hop_count/ttl preserved by a relay, expiry, and "held until the keys arrive, then verified".
+      - name: "Announcement ingest: peer-relayed == web-fetched (signature, dedupe, hops, pending keys)"
+        run: node --test core/announce/ingest.test.mjs
       - run: node --test core/uwb/uwb.test.mjs tools/ranging/motion_bearing_sim.test.mjs
       - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js organizer-web/seed.test.mjs organizer-web/api.test.js organizer-web/poll.test.js organizer-web/labels.test.js organizer-web/a11y.test.js
       # BUGHUNT-3 (fb8749a3) cross-platform parity gate: fails on a new iOS/Android divergence from core and on
@@ -159,11 +166,26 @@ jobs:
         # that a debug anchor verifies the frame and rejects one tampered byte, and that no organizer key
         # ever reaches android/app/src/main or ios/LinkUp/Resources.
         run: node --test tools/org/org_trust_anchor.test.mjs
+      - name: "Announcement desk -> device E2E (task f02f3945)"
+        # The seam neither half's suite covers: a real desk session publishes, a real device token
+        # reads the SAME signed frame back, and text equality, ?since=, zone scoping and tamper
+        # rejection are asserted against an independent SPEC decoder (not announce.mjs verifying its
+        # own output). Mutation-checked: breaking the served bytes, the cursor, the zone filter, the
+        # verifier or the auth gate each turns a subtest red.
+        run: node --test server/org/announce.e2e.test.mjs
       - name: Organizer platform conformance (desk + device, independent harness)
         # One harness, both halves: /org/v1 desk surface and /device/v1 device surface (task 1d93e33b).
         # Skips-with-reason while server/org/server.mjs is absent (never a silent pass) and runs the
         # full contract suite as soon as ORG-BACKEND lands. See docs/ops/ORGANIZER-PLATFORM-CONFORMANCE.md.
         run: node --test server/org/conformance.test.mjs
+      - name: "iOS device enrollment wire (POST /device/v1/enroll, the bytes the Swift client builds)"
+        # DEVICE-ENROLL-IOS: `ios/LinkUpTests/DeviceEnrollTests.swift` builds the 56-byte preimage and the request
+        # body from `fixtures/device-enroll-v1.json`; this suite POSTs that same request, verbatim, at the repo's
+        # own `createOrgServer` and then reads a real signed announcement with the bearer it answers. The Swift
+        # half runs in the `ios` job (xcodebuild); the pure halves also run on Linux via
+        # `tools/ios/device_enroll_pure_tests.sh`. Named here because `core/vectors.test.mjs` fails the build on
+        # any test file on disk that no `run:` step names ("invisible red").
+        run: node --test tools/ios/device_enroll_wire.test.mjs
       - name: "Organizer platform rehearsal (real Chromium: desk lifecycle + enroll probe)"
         # docs/ops/PLATFORM-REHEARSAL.md: drives a real browser over the frozen contract end to end.
         # Exit 1 = an assertion failed; exit 2 = infrastructure (no Chromium) and is never a silent pass.

@@ -9,10 +9,12 @@ import Foundation
 // The DTO's `title`/`body` are never rendered (§5.3: "the authoritative value is inside the frame"), which is
 // also why the live desk's `title: null` rows are harmless.
 //
-// ANNOUNCE-TRUST-FETCH split: `AnnouncementsSyncSettings`, `AnnouncementAudience`, `AnnouncementDTO` and
-// `VerifiedAnnouncement` (the verification gate) moved to Models/AnnouncementVerification.swift, which has no
+// ANNOUNCE-TRUST-FETCH split: `AnnouncementsSyncSettings`, `AnnouncementAudience`, `AnnouncementDTO`,
+// `AnnouncementGate`, `AnnouncementRefusal` and `VerifiedAnnouncement` (the verification gate, including
+// ANNOUNCE-PEER-RELAY's `.awaitingKey`) live in Models/AnnouncementVerification.swift, which has no
 // SwiftUI/CoreBluetooth dependency and is therefore executable on Linux. What remains here is the transport side:
 // the `?since=` cursor, the `?zone=` query (needs `HeatZone`), the envelope and the URLSession seam.
+
 
 // MARK: - `?since=` cursor (§5.3 `server_time`)
 
@@ -72,8 +74,7 @@ public enum AnnouncementsQuery {
 
 // MARK: - Response envelope (§5.3)
 
-/// `200` body of `GET /device/v1/announcements`. The row type, the audience rule and the verification gate live in
-/// Models/AnnouncementVerification.swift (pure, so they run off-device); this file keeps the transport side.
+/// `200` body of `GET /device/v1/announcements` (§5.3).
 public struct AnnouncementsResponse: Codable, Equatable, Sendable {
     public let serverTime: UInt64
     public let announcements: [AnnouncementDTO]

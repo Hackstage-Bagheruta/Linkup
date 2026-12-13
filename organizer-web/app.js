@@ -966,6 +966,9 @@ function renderSent() {
   list.innerHTML = rows.map((row) => `
     <li class="sent-row">
       <span class="sent-title">${esc(row.title)}</span>
+      ${typeof row.body === "string" && row.body && row.kind !== "stage_update"
+        ? `<span class="sent-body">${esc(row.body)}</span>`
+        : ""}
       <span class="report-meta">
         <span class="sig-pill" data-state="${esc(row.signatureState)}">${esc(row.signatureLabel)}</span>
         <span>${esc(row.priorityLabel)}</span>

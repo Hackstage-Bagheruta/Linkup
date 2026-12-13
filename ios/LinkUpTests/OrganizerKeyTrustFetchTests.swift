@@ -218,6 +218,18 @@ final class OrganizerKeyTrustFetchTests: XCTestCase {
                 .verifiedAnnouncement(keyStore: store, nowSec: Self.frameNowSec),
             "R4: an unknown key must never reach the screen"
         )
+
+        // ANNOUNCE-TRUST-FETCH x ANNOUNCE-PEER-RELAY: the richer gate must call this `.awaitingKey` — the row is
+        // HELD for a re-check once the fetch lands (`OrganizerFrameKeyWaitlist`), never `refused`, and never shown.
+        // Both behaviours have to survive together: holding is what makes a fresh install's first announcement
+        // arrive a moment later, and the nil above is what keeps "held" from ever meaning "displayed unverified".
+        let raw = try XCTUnwrap(Data(hexString: Self.fixtureFrameHex))
+        XCTAssertEqual(
+            AnnouncementDTO(frameHex: Self.fixtureFrameHex).announcementGate(
+                keyStore: store, nowSec: Self.frameNowSec
+            ),
+            .awaitingKey(rawFrame: raw, keyId: 7)
+        )
     }
 
     func testFailedFetchAdmitsNothingAndLeavesTheStoreAlone() async throws {

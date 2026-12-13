@@ -70,11 +70,34 @@ sealed class BroadcastVerifyResult {
     data class Invalid(val reason: DropReason) : BroadcastVerifyResult()
 }
 
+/** What one [OrgKeyStore.trustFetched] call changed, so the caller can log it honestly. */
+data class FetchedTrustChange(
+    val added: List<OrganizerKey>,
+    val replaced: List<OrganizerKey>,
+    val unchanged: List<OrganizerKey>,
+    /** Keys dropped because the §7.2 cap of [BleSpec.MAX_ORG_KEYS] was already reached. */
+    val refused: List<OrganizerKey>,
+) {
+    val changed: Boolean get() = added.isNotEmpty() || replaced.isNotEmpty()
+}
+
 /**
  * §7.2 Key store holding up to 8 preloaded / QR-imported organizer Ed25519 public keys.
+ *
+ * ANNOUNCE-KEY-FETCH adds a **second, strictly additive** source: keys fetched from the desk origin
+ * over HTTPS ([trustFetched]). They live in their own slot-per-`key_id` table and are consulted by
+ * [verifyBroadcast] *after* the bundled/imported table, never in place of it, because the live desk
+ * signs with `key_id 1` and `key_id 1` is also the bundled demo key: an implicit replace would silently
+ * revoke the attendee's own demo/imported trust (AUDIT-2 forbids a silent replacement — that decision
+ * belongs to the confirmation dialog). Verification is the only reader, and `src_id` +
+ * `SHA-256(pk)[0..8]` binds a candidate to a frame, so "try the other key with the same id" cannot make
+ * a frame pass under a key it was not signed with.
  */
 class OrgKeyStore(initialKeys: Collection<OrganizerKey> = emptyList()) {
     private val keys = LinkedHashMap<Int, OrganizerKey>()
+
+    /** HTTPS-fetched candidates, at most one per `key_id`, never shadowing [keys]. */
+    private val fetchedKeys = LinkedHashMap<Int, OrganizerKey>()
 
     init {
         for (k in initialKeys) {
@@ -97,9 +120,64 @@ class OrgKeyStore(initialKeys: Collection<OrganizerKey> = emptyList()) {
     @Synchronized
     fun all(): List<OrganizerKey> = keys.values.toList()
 
-    /** key_id -> public key, for [ReportProtocol.decodeFrame] (RESOLVE verifies against the organizer key). */
+    /**
+     * ANNOUNCE-KEY-FETCH: install the key set the desk published over HTTPS.
+     *
+     * Additive by construction — [all] (the bundled + confirmed-import table) is never modified, so a
+     * fetch can never revoke a key the attendee confirmed, and a debug build keeps its demo key. A
+     * rotation at the same `key_id` replaces only a previously *fetched* key, which is the one identity
+     * the network is allowed to move. Each accepted key still passed `src_id == SHA-256(pk)[0..8]` in
+     * the fetcher's parser; the frame check repeats it.
+     *
+     * Calling this with an empty list clears the fetched set (the desk published no key), which can only
+     * narrow what verifies.
+     */
     @Synchronized
-    fun publicKeysById(): Map<Int, ByteArray> = keys.mapValues { it.value.publicKey }
+    fun trustFetched(fetched: Collection<OrganizerKey>): FetchedTrustChange {
+        val added = ArrayList<OrganizerKey>()
+        val replaced = ArrayList<OrganizerKey>()
+        val unchanged = ArrayList<OrganizerKey>()
+        val refused = ArrayList<OrganizerKey>()
+        val next = LinkedHashMap<Int, OrganizerKey>()
+        for (key in fetched) {
+            val existing = next[key.keyId]
+            if (existing != null) {
+                if (existing.publicKey.contentEquals(key.publicKey)) unchanged.add(key) else refused.add(key)
+                continue
+            }
+            if (next.size >= BleSpec.MAX_ORG_KEYS && !next.containsKey(key.keyId)) {
+                refused.add(key)
+                continue
+            }
+            when (val old = fetchedKeys[key.keyId]) {
+                null -> added.add(key)
+                else -> if (old.publicKey.contentEquals(key.publicKey)) unchanged.add(key) else replaced.add(key)
+            }
+            next[key.keyId] = key
+        }
+        fetchedKeys.clear()
+        fetchedKeys.putAll(next)
+        return FetchedTrustChange(added, replaced, unchanged, refused)
+    }
+
+    /** The HTTPS-fetched candidates currently trusted (one per `key_id`); read-only view. */
+    @Synchronized
+    fun fetched(): List<OrganizerKey> = fetchedKeys.values.toList()
+
+    /**
+     * key_id -> public key, for [ReportProtocol.decodeFrame] (RESOLVE verifies against the organizer key).
+     *
+     * The bundled/imported table wins a `key_id` collision (a fetched key only fills a gap), because this
+     * map is single-valued and the local, human-confirmed identity is the one that must keep meaning what
+     * it meant. Announcement/BCAST verification does not use this map and tries both candidates.
+     */
+    @Synchronized
+    fun publicKeysById(): Map<Int, ByteArray> {
+        val out = LinkedHashMap<Int, ByteArray>()
+        for ((id, key) in fetchedKeys) out[id] = key.publicKey
+        for ((id, key) in keys) out[id] = key.publicKey
+        return out
+    }
 
     /**
      * §7.1 Verification order:
@@ -132,16 +210,31 @@ class OrgKeyStore(initialKeys: Collection<OrganizerKey> = emptyList()) {
         if (keyId == ReportConstants.SELF_SIGNED_KEY_ID) {
             return BroadcastVerifyResult.Invalid(DropReason.UNKNOWN_KEY)
         }
-        val key = get(keyId) ?: return BroadcastVerifyResult.Invalid(DropReason.UNKNOWN_KEY)
-        if (frame.srcId != key.expectedSrcId) {
-            return BroadcastVerifyResult.Invalid(DropReason.ORGANIZER_SOURCE)
+        // Candidates: the bundled/imported key first (unchanged behaviour), then any HTTPS-fetched key
+        // for the same id. The first candidate whose src_id binds to the frame decides — a match that
+        // fails Ed25519 is BAD_SIGNATURE, exactly as before, so adding a candidate can only turn an
+        // UNKNOWN_KEY / ORGANIZER_SOURCE drop into a verified frame, never the other way round.
+        val primary = get(keyId)
+        val alternate = synchronized(this) { fetchedKeys[keyId] }
+        val candidates = ArrayList<OrganizerKey>(2).apply {
+            if (primary != null) add(primary)
+            if (alternate != null && (primary == null || !alternate.publicKey.contentEquals(primary.publicKey))) {
+                add(alternate)
+            }
+        }
+        if (candidates.isEmpty()) {
+            return BroadcastVerifyResult.Invalid(DropReason.UNKNOWN_KEY)
         }
         val signed = FrameCodec.signedBytes(frame)
-        return if (Ed25519Crypto.verify(key.publicKey, signed, sig)) {
-            BroadcastVerifyResult.Valid(key)
-        } else {
-            BroadcastVerifyResult.Invalid(DropReason.BAD_SIGNATURE)
+        for (key in candidates) {
+            if (frame.srcId != key.expectedSrcId) continue
+            return if (Ed25519Crypto.verify(key.publicKey, signed, sig)) {
+                BroadcastVerifyResult.Valid(key)
+            } else {
+                BroadcastVerifyResult.Invalid(DropReason.BAD_SIGNATURE)
+            }
         }
+        return BroadcastVerifyResult.Invalid(DropReason.ORGANIZER_SOURCE)
     }
 
     companion object {
