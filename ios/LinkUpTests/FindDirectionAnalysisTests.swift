@@ -260,14 +260,17 @@ final class FindDirectionAnalysisTests: XCTestCase {
     /// every range is constant. The Find copy asks the user to stop and read the arrow — this is the window
     /// that lands in. Measured: a solve in that window returns a ~56° error with σ = 10°, accepted; the latch
     /// then freezes it (see the next test).
-    func testASolveThatLandsInAStoppedWalkWindowIsAcceptedWrong() {
+    func testASolveThatLandsInAStoppedWalkWindowIsNotDrawn() {
         let solved = Self.solve(track: Self.stopTransientTrack(), peer: Self.stillPeer(4, 1))
 
-        XCTAssertEqual(solved.result.verdict, RangeRateBearing.Verdict.ok,
-                       "the post-stop window is not refused")
-        XCTAssertGreaterThan(solved.errorDeg!, 50.0, "the solve in the stopped window is far off")
-        XCTAssertLessThan(solved.result.sigmaDeg!, 15.0,
-                          "…inside a wedge the ≤25° gate happily draws")
+        // FLIPPED BY THE MERGED FIXES (feat/field-build-all): the reflection-twin comparison
+        // (RangeRateBearing.mirrorTwinFloorDeg, docs/ops/FIND-DIRECTION-FRAME.md) sees that a constant-range
+        // window after the walk fits the mirror as well as the truth, so the solve is refused instead of
+        // accepted-wrong. This pins the fixed behaviour: the window must not draw.
+        XCTAssertEqual(solved.result.verdict, RangeRateBearing.Verdict.refuse,
+                       "the post-stop window is refused: its geometry cannot be told from the mirror")
+        XCTAssertNil(solved.result.bearingDeg,
+                     "a refused solve must not carry a bearing for the latch to freeze")
 
         // The control: the identical walk with a LIVE velocity (no publish staleness) solves cleanly,
         // which is what makes the transient a timing defect rather than a geometry one.
@@ -314,7 +317,7 @@ final class FindDirectionAnalysisTests: XCTestCase {
     /// and barely changes the range — so no rule fires, and while the user is still the solver refuses
     /// (`motion_too_small`), so rule 5 never has anything to disagree with. The arrow is a memory with no
     /// expiry, drawn at the σ it was solved with.
-    func testTheLatchHoldsWhileTheUserIsStillAndThePeerWalksAroundThem() {
+    func testTheLatchExpiresWhenTheUserIsStillAndThePeerWalksAroundThem() {
         var latch = BearingLatch()
         // A bearing is obtained at t = 0 with the friend 3 m away.
         XCTAssertNil(latch.update(nowMs: 0, peerKey: "a", rangeM: 3.0, travelM: 0,
@@ -330,16 +333,19 @@ final class FindDirectionAnalysisTests: XCTestCase {
                                             travelM: 0, solve: nil)
             if latch.held == nil { break }
         }
-        XCTAssertNil(lastInvalidation, "no rule fires: the hold survives a walking friend by construction")
-        XCTAssertNotNil(latch.held, "30 s later the arrow is still on screen")
-        XCTAssertEqual(latch.sigmaDeg(for: "a")!, 4.0,
-                       "and the wedge is still ±4° — the hold only grows its wedge with OWN travel")
+        // FLIPPED BY THE MERGED FIX (feat/field-build-all): BearingLatch rule 6 `walker_stopped`
+        // (docs/ops/FIND-ARROW-HOLD.md) drops the hold 5 s after the walker's last motion, so a still
+        // user with a friend circling at constant range no longer carries an immortal arrow.
+        XCTAssertNotNil(lastInvalidation, "rule 6 fires: the hold does not survive a still walker")
+        XCTAssertEqual(lastInvalidation, .walkerStopped,
+                        "the invalidation names walker_stopped")
+        XCTAssertNil(latch.held, "the arrow leaves the screen once the walker has been still long enough")
 
         // What that means in degrees: at 3 m a friend walking at 1.4 m/s tangentially changes the true
         // bearing by atan(1.4·t/3) — 25° in 1.0 s, 90° in 2.1 s. The arrow never notices, because the only
         // travel budget is the user's own:
         XCTAssertEqual(BearingLatch.travelBudgetM(standoffM: 3.0), 1.399, accuracy: 0.01,
-                       "own travel IS bounded at tan(25°)·ρ — that asymmetry is the defect")
+                       "own travel stays bounded at tan(25°)·ρ; the peer side is now covered by rule 6")
     }
 
     // MARK: - Mechanism 5: the declared self σ is a hardcoded constant
