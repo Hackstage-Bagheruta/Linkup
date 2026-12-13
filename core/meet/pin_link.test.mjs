@@ -15,6 +15,7 @@ import {
   roundDistanceM,
   formatDistance,
   roundBearingDeg,
+  isArrived,
 } from './pin_link.mjs';
 import { VENUE_BOUNDS } from '../reports/venue_bounds.mjs';
 
@@ -34,7 +35,7 @@ function formatOne(input) {
 test('vector counts (the corpus cannot silently shrink)', () => {
   const total = ['format', 'format_errors', 'parse', 'status', 'guidance'].reduce((n, k) => n + vectors[k].length, 0);
   assert.ok(total >= 30, `only ${total} vectors`);
-  for (const k of ['format', 'format_errors', 'parse', 'status', 'guidance']) assert.ok(vectors[k].length > 0, k);
+  for (const k of ['format', 'format_errors', 'parse', 'status', 'rounding', 'guidance']) assert.ok(vectors[k].length > 0, k);
 });
 
 test('format vectors', () => {
@@ -141,4 +142,23 @@ test('arrived never shows an arrow; arrow always has a bearing in [0, 360)', () 
 
 test('guidance with no pin is expired, never an arrow', () => {
   assert.equal(pinGuidance({ ownLat: 43.96, ownLon: 28.64, ownAccM: 5, pin: null, now: 1 }).state, 'expired');
+});
+
+test('rounding group: exact ties round half away from zero, arrived is inclusive', () => {
+  for (const v of vectors.rounding) {
+    if (v.fn === 'distance') {
+      assert.equal(roundDistanceM(v.input.d), v.expected.distanceM, v.id);
+      assert.equal(formatDistance(roundDistanceM(v.input.d)), v.expected.text, v.id);
+    } else if (v.fn === 'bearing') {
+      assert.equal(roundBearingDeg(v.input.b), v.expected.bearingDeg, v.id);
+    } else if (v.fn === 'arrived') {
+      assert.equal(isArrived(v.input.d, v.input.ownAccM, v.input.pinAcc), v.expected.arrived, v.id);
+    } else assert.fail(`unknown fn ${v.fn}`);
+  }
+  const byId = Object.fromEntries(vectors.rounding.map((v) => [v.id, v]));
+  assert.equal(byId['distance_99.5'].expected.text, '100 m');
+  assert.equal(byId.distance_995.expected.text, '1.0 km');
+  assert.equal(byId.distance_145.expected.distanceM, 150);
+  assert.equal(byId['arrived_14_3_11'].expected.arrived, true);
+  assert.equal(byId['arrived_14.000001_3_11'].expected.arrived, false);
 });

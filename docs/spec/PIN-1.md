@@ -154,3 +154,10 @@ The whole MSG text stays within **280 UTF-8 bytes** (SPEC §5.3), with MEET-1's 
   tier, the arrived boundary, expiry, future skew and no fix. The generator rejects any case whose raw bearing
   or distance lies within 1e-6 of a rounding tie or of the arrived boundary, so the ports cannot differ by
   float noise.
+
+- `rounding` group: pure helper cases with **exact ties** (`roundDistanceM` + text, `roundBearingDeg`) and the
+  inclusive `arrived` boundary (`isArrived(d, ownAccM, pinAcc)`, `d == sum` → arrived). The `guidance` group
+  deliberately avoids ties (float haversine), so ports prove half-away-from-zero rounding and `<=` here.
+- **Future pins on display**: parsing is clock-independent; at display time a pin whose `pinStatus` is
+  `future` renders as plain text, `expired` renders the card in its "Pin expired" state (see `status` group).
+

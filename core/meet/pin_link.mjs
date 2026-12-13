@@ -170,6 +170,11 @@ export function roundBearingDeg(b) {
   return r >= 360 ? 0 : r;
 }
 
+/** The `arrived` rule on raw values: inclusive, `d <= ownAccM + pinAcc` (PIN-1 §5 row 3). */
+export function isArrived(d, ownAccM, pinAcc) {
+  return d <= ownAccM + pinAcc;
+}
+
 /**
  * Compass guidance from the receiver's LIVE position toward a static pin.
  *
@@ -200,7 +205,7 @@ export function pinGuidance({ ownLat = null, ownLon = null, ownAccM = null, pin,
   const pinLon = Number(pin.lon);
   const d = haversineMeters(ownLat, ownLon, pinLat, pinLon);
   const distanceM = roundDistanceM(d);
-  if (d <= ownAccM + pin.acc) {
+  if (isArrived(d, ownAccM, pin.acc)) {
     return {
       state: GUIDANCE_STATE.arrived,
       bearingDeg: null,

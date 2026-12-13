@@ -14,17 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  PIN_CONSTANTS,
-  GUIDANCE_LABELS,
-  formatPinLine,
-  formatPinMessage,
-  formatRequestMessage,
-  formatDeclineMessage,
-  parsePinMessage,
-  pinStatus,
-  pinGuidance,
-} from './pin_link.mjs';
+import { PIN_CONSTANTS, GUIDANCE_LABELS, formatPinLine, formatPinMessage, formatRequestMessage, formatDeclineMessage, parsePinMessage, pinStatus, pinGuidance, roundDistanceM, formatDistance, roundBearingDeg, isArrived } from './pin_link.mjs';
 import { haversineMeters, initialBearingDegrees } from '../radar/radar.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -216,6 +206,21 @@ const vectors = {
     statusCase('expired_hours_old', NOW - 7200, NOW),
     statusCase('fresh_future_skew_inclusive', NOW + PIN_CONSTANTS.futureSkewSec, NOW),
     statusCase('future_skew_plus_1', NOW + PIN_CONSTANTS.futureSkewSec + 1, NOW),
+  ],
+  // Pure helpers with exact ties and the inclusive arrived boundary (review follow-up): the guidance group
+  // avoids ties on purpose (float haversine), so ports prove their rounding and `<=` here instead.
+  rounding: [
+    ...[0.5, 2.5, 99.4, 99.5, 145, 155, 995, 1050, 1250, 12345].map((d) => ({
+      id: `distance_${d}`, fn: 'distance', input: { d },
+      expected: { distanceM: roundDistanceM(d), text: formatDistance(roundDistanceM(d)) },
+    })),
+    ...[12.25, 90.25, 359.75, 359.96, 0.04].map((b) => ({
+      id: `bearing_${b}`, fn: 'bearing', input: { b }, expected: { bearingDeg: roundBearingDeg(b) },
+    })),
+    ...[[14, 3, 11], [14.000001, 3, 11], [13.999999, 3, 11], [0, 1, 1]].map(([d, own, acc]) => ({
+      id: `arrived_${d}_${own}_${acc}`, fn: 'arrived', input: { d, ownAccM: own, pinAcc: acc },
+      expected: { arrived: isArrived(d, own, acc) },
+    })),
   ],
   guidance: [
     // Cardinal bearings ~1.1 km at Nibiru (pin 0.01° of latitude / longitude away).
