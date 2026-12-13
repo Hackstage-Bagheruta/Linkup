@@ -201,6 +201,39 @@ enum AppTab: Hashable {
     case stages
 }
 
+/// BUGHUNT-1 F5: serial off-main writer for the local conversation history.
+///
+/// `ConversationHistoryStore.save` encodes the whole document and rewrites the file atomically, so it must never
+/// run on the main actor (it used to, twice per message). It lives outside `AppState` so the write closure touches
+/// no main-actor state — `AppState` is `@MainActor`, and its stored properties are not reachable from a
+/// non-isolated `DispatchQueue` block.
+final class HistoryPersistenceWriter: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "org.linkup.history.persistence", qos: .utility)
+    private let lock = NSLock()
+    private var writesOffMain = 0
+
+    func write(fileURL: URL?, snapshot: ConversationHistoryStore.Snapshot) {
+        queue.async { [weak self] in
+            ConversationHistoryStore(fileURL: fileURL).save(snapshot)
+            guard let self else { return }
+            self.lock.lock()
+            self.writesOffMain += 1
+            self.lock.unlock()
+        }
+    }
+
+    /// Blocks until every queued write is on disk.
+    func flush() {
+        queue.sync {}
+    }
+
+    var writesOffMainCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return writesOffMain
+    }
+}
+
 @MainActor
 final class AppState: ObservableObject {
     // Identity
@@ -542,6 +575,16 @@ final class AppState: ObservableObject {
     private let autoStartsTransport: Bool
     private let headingMonitor = HeadingMonitor()
     private var seenNamesByUserId: [Data: String] = [:]
+    /// BUGHUNT-1 F1: a peer that has not advertised for this long is no longer "nearby".
+    ///
+    /// `discoveredPeers` was append-only: a friend who walked away kept the RSSI, the CAL-2 band and the derived
+    /// distance of their last advert, and the radar list ("Friends nearby") has no age gate of its own, so it
+    /// went on saying "Very close · About 1 m" hours later. 20 s is twice the CAL-2 10 s window and ~10 crowd
+    /// ticks, so a peer that is genuinely there is never dropped by a missed advert.
+    static let peerStaleAfterSec: TimeInterval = 20
+    /// BUGHUNT-1 F1: cap on the remembered `user_id → name` map (peer-controlled keys: any phone can present a
+    /// fresh `user_id`, and a name is cosmetic — hop traces fall back to hex when it is evicted).
+    static let maxRememberedPeerNames = 512
     private var cancellables: Set<AnyCancellable> = []
     private var started = false
     private var didRequestNotificationPermission = false
@@ -782,6 +825,20 @@ final class AppState: ObservableObject {
                     coordinator.scheduleIfNeeded()
                 }
             )
+            // BUGHUNT-1 F5/F6: the history and LOC-sequence writes no longer run inline, so termination is the
+            // last chance to drain them.
+            let historyWriter = self.historyWriter
+            let locationSharing = self.locationSharing
+            lifecycleObservers.append(
+                NotificationCenter.default.addObserver(
+                    forName: UIApplication.willTerminateNotification,
+                    object: nil,
+                    queue: nil
+                ) { _ in
+                    historyWriter.flush()
+                    locationSharing.flushSequencePersistence()
+                }
+            )
         }
 
         self.uwbCoordinator = uwbCoordinator ?? RadarUWBCoordinator(
@@ -1009,6 +1066,10 @@ final class AppState: ObservableObject {
     func stop() {
         guard started else { return }
         started = false
+        // BUGHUNT-1 F5/F6: both durable writes are now off the main actor, so drain them before the process can
+        // be suspended for good.
+        flushHistoryPersistence()
+        locationSharing.flushSequencePersistence()
         pairingTimer?.invalidate()
         pairingTimer = nil
         bleManager.stop()
@@ -1537,6 +1598,10 @@ final class AppState: ObservableObject {
                 self?.uwbStartTask?.cancel()
                 self?.uwbStartTask = nil
                 self?.uwbCoordinator.handleAppBackground()
+                // BUGHUNT-1 F5/F6: history and LOC-sequence writes are off the main actor now; drain them before
+                // iOS can suspend (or jetsam) the process.
+                self?.flushHistoryPersistence()
+                self?.locationSharing.flushSequencePersistence()
             }
             .store(in: &cancellables)
 
@@ -1643,13 +1708,21 @@ final class AppState: ObservableObject {
         )
     }
 
-    private func handlePeerDiscovered(userId: Data, name: String, rssi: Int, peripheralId: UUID) {
+    private func handlePeerDiscovered(
+        userId: Data,
+        name: String,
+        rssi: Int,
+        peripheralId: UUID,
+        now: Date = Date()
+    ) {
         guard userId != ownUserId else { return }
         if !name.isEmpty {
+            if seenNamesByUserId[userId] == nil, seenNamesByUserId.count >= Self.maxRememberedPeerNames {
+                seenNamesByUserId.removeAll(keepingCapacity: true)
+            }
             seenNamesByUserId[userId] = name
         }
 
-        let now = Date()
         #if DEBUG
         let t = now.timeIntervalSince1970
         // CAL-3 batching: the finished bucket's ambient adverts may still be in the batcher; feed them
@@ -1708,6 +1781,23 @@ final class AppState: ObservableObject {
             )
         }
         discoveredPeers.sort { $0.smoothedRSSI > $1.smoothedRSSI }
+    }
+
+    /// BUGHUNT-1 F1: drops peers whose last advert is older than `peerStaleAfterSec`, together with their CAL-2
+    /// filter state, so the radar list, `radar3SeenAgo` and the "Friends nearby" count all describe *now*.
+    ///
+    /// Called from the 2 s crowd tick (`refreshCrowdDisplay`), which is also the first thing that runs when the
+    /// app comes back to the foreground — exactly where the list used to stay frozen at the last background
+    /// advert. Peer-keyed state belonging to friends survives (a friend's history is managed by
+    /// `radar6PeerHistory` / `locationSharing`, not here).
+    private func pruneStalePeers(now: Date) {
+        guard !discoveredPeers.isEmpty else { return }
+        let before = discoveredPeers.count
+        discoveredPeers.removeAll { now.timeIntervalSince($0.lastSeen) > Self.peerStaleAfterSec }
+        let removed = before - discoveredPeers.count
+        guard removed > 0 else { return }
+        let live = Set(discoveredPeers.map(\.userId))
+        rssiTrackersByPeer = rssiTrackersByPeer.filter { live.contains($0.key) }
     }
 
     /// CAL-3: stage the phone is in, from the latest fresh location fix and the map's stage polygons.
@@ -1844,6 +1934,7 @@ final class AppState: ObservableObject {
 
     func refreshCrowdDisplay(now: Date = Date()) {
         let t = now.timeIntervalSince1970
+        pruneStalePeers(now: now)
         // CAL-3: geofenced stage (nil = "Near you") replaces stages.first.
         let stage = geofencedStageName(now: now)
         if stage != crowdStageName {
@@ -1943,6 +2034,19 @@ final class AppState: ObservableObject {
         eventLogger.clear()
         logByteCount = 0
         logEventCount = 0
+    }
+
+    // MARK: - BUGHUNT-1 test seams
+
+    /// Drives one peer discovery at an explicit `now`. CoreBluetooth cannot report a real advert in a unit test,
+    /// and the staleness rules below are about the clock, so `now` has to be injectable.
+    internal func registerPeerForTesting(userId: Data, name: String, rssi: Int, peripheralId: UUID, now: Date) {
+        handlePeerDiscovered(userId: userId, name: name, rssi: rssi, peripheralId: peripheralId, now: now)
+    }
+
+    /// Live entry counts of the peer-keyed caches (`discoveredPeers`, CAL-2 trackers, remembered names).
+    internal var peerCacheCountsForTesting: (peers: Int, trackers: Int, names: Int) {
+        (discoveredPeers.count, rssiTrackersByPeer.count, seenNamesByUserId.count)
     }
 
     #if DEBUG
@@ -2124,21 +2228,35 @@ final class AppState: ObservableObject {
                 // IDENTITY connect for this peer and record whether it already had a link, so the next field
                 // log names the cause.
                 let ackWindow = TimeInterval(PairingEngine.friendAckTTLSec)
-                let delivery = bleManager.requestUrgentDelivery(
-                    for: frame.srcId,
-                    windowSeconds: ackWindow
-                )
+                // BUGHUNT-1 F7: ask the transport off the main actor. This runs inside the inbound-frame
+                // pipeline; the synchronous variant takes `bleQueue.sync` and would park the main thread (the UI,
+                // and the SAS prompt that is about to appear) behind whatever the transport is doing right now.
+                // The pending entry is recorded first so a delivery that lands before the completion still
+                // matches, and the completion fills in `hadIdentifiedLink` for the log line.
                 pendingPairingAckByPeer[frame.srcId] = PendingPairingAck(
                     msgId: ackFrame.msgId,
-                    hadIdentifiedLink: delivery.hasIdentifiedLink,
+                    hadIdentifiedLink: false,
                     queuedAt: Date()
                 )
-                eventLogger.logPairingAckQueued(
-                    msgId: ackFrame.msgId,
-                    peerId: frame.srcId,
-                    context: delivery,
-                    windowSec: Int(ackWindow)
-                )
+                bleManager.requestUrgentDeliveryAsync(for: frame.srcId, windowSeconds: ackWindow) { [weak self] delivery in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        if let pending = self.pendingPairingAckByPeer[frame.srcId],
+                           pending.msgId == ackFrame.msgId {
+                            self.pendingPairingAckByPeer[frame.srcId] = PendingPairingAck(
+                                msgId: pending.msgId,
+                                hadIdentifiedLink: delivery.hasIdentifiedLink,
+                                queuedAt: pending.queuedAt
+                            )
+                        }
+                        self.eventLogger.logPairingAckQueued(
+                            msgId: ackFrame.msgId,
+                            peerId: frame.srcId,
+                            context: delivery,
+                            windowSec: Int(ackWindow)
+                        )
+                    }
+                }
                 activeResponderPrompt = prompt
                 pairingStatusBanner = nil
                 updatePairingTimerState()
@@ -2176,7 +2294,7 @@ final class AppState: ObservableObject {
                 relayEngine.originate(receiptFrame, now: UInt64(receiptFrame.createdAt))
                 // PAIR-ACK: the RECEIPT is the same one-shot situation as the ACK — `SPEC.md §7.4` says A keeps
                 // the friend only once this RECEIPT arrives, so it gets the same urgent delivery window.
-                bleManager.requestUrgentDelivery(
+                bleManager.requestUrgentDeliveryAsync(
                     for: frame.srcId,
                     windowSeconds: TimeInterval(PairingEngine.friendAckTTLSec)
                 )
@@ -2613,13 +2731,36 @@ final class AppState: ObservableObject {
         if !handedOffMessageIds.isSubset(of: existingIds) {
             handedOffMessageIds = handedOffMessageIds.filter { existingIds.contains($0) }
         }
-        conversationHistory.save(
-            ConversationHistoryStore.Snapshot(
-                messages: messages,
-                interactionSequenceByPeerId: lastInteractionSequence,
-                handedOffMessageIds: handedOffMessageIds
-            )
+        // BUGHUNT-1 F5: `ConversationHistoryStore.save` is a full-document JSON encode plus an atomic rewrite of
+        // the whole history, and it used to run on the main actor after every received message *and* after every
+        // hand-off mark (so twice per message). The history has no cap, so the per-message cost grew with it.
+        // Persist the newest `maxPersistedMessages` off the main actor, in order; in-memory keeps everything.
+        var persisted = messages
+        if persisted.count > Self.maxPersistedMessages {
+            persisted = Array(persisted.suffix(Self.maxPersistedMessages))
+        }
+        let snapshot = ConversationHistoryStore.Snapshot(
+            messages: persisted,
+            interactionSequenceByPeerId: lastInteractionSequence,
+            handedOffMessageIds: handedOffMessageIds
         )
+        let fileURL = conversationHistory.fileURL
+        historyWriter.write(fileURL: fileURL, snapshot: snapshot)
+    }
+
+    /// BUGHUNT-1 F5: off-main writer for history persistence (`save` is a whole-file atomic rewrite).
+    private let historyWriter = HistoryPersistenceWriter()
+    /// Newest messages kept on disk (the in-memory list is not trimmed).
+    static let maxPersistedMessages = 2_000
+
+    /// Blocks until queued history writes are on disk (background transition, tests).
+    internal func flushHistoryPersistence() {
+        historyWriter.flush()
+    }
+
+    /// Test seam (BUGHUNT-1 F5): history writes performed off the main actor.
+    internal var historyWritesOffMainForTesting: Int {
+        historyWriter.writesOffMainCount
     }
 
     /// Deletes local message history with `peerId` only (in memory and on disk).
@@ -2846,7 +2987,7 @@ final class AppState: ObservableObject {
             )
             relayEngine.originate(receiptFrame, now: UInt64(receiptFrame.createdAt))
             // PAIR-ACK: same one-shot RECEIPT situation as above (§7.4) — urgent, not just cooldown-bypassed.
-            bleManager.requestUrgentDelivery(
+            bleManager.requestUrgentDeliveryAsync(
                 for: peer.userId,
                 windowSeconds: TimeInterval(PairingEngine.friendAckTTLSec)
             )

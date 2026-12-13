@@ -72,6 +72,19 @@ public final class LinkUpBLEManager: NSObject,
     /// reconnect *unless a new frame became eligible for that peer* — a fresh `FRIEND_ACK` is exactly that.
     public static let urgentDeliveryRetryInterval: TimeInterval = 1.0
 
+    // MARK: - BUGHUNT-1 F2: per-peripheral state lifetime
+
+    /// A peripheral handle not seen for this long is dropped from every per-peripheral dictionary.
+    ///
+    /// CoreBluetooth reports a *new* `peripheral.identifier` whenever the peer rotates its resolvable private
+    /// address (Android does this every ~15 min, iOS on reinstall/restart), so `peripheralsById`,
+    /// `identityByPeripheralId`, `latestRSSIByPeripheralId`, `lastPeerSeenLogByPeripheralId` and
+    /// `lastAttemptByUnknownPeripheralId` otherwise grow for the whole session — and `peripheralsById` holds a
+    /// strong `CBPeripheral` for each one.
+    public static let stalePeripheralStateSec: TimeInterval = 300
+    /// How often the prune above runs (it walks a handful of dictionaries, so not on every advert).
+    public static let peripheralStatePruneIntervalSec: TimeInterval = 30
+
     // MARK: - Published UI State (updated on main queue)
 
     @Published public private(set) var centralState: CBManagerState = .unknown
@@ -183,6 +196,10 @@ public final class LinkUpBLEManager: NSObject,
     private var scheduledRedrainUserIds: Set<Data> = []
     /// Per-peripheral throttle timestamp for `peer_seen` LOG-v1 events (max 1 Hz per peer).
     private var lastPeerSeenLogByPeripheralId: [UUID: Date] = [:]
+    /// Last advert seen per peripheral handle (BUGHUNT-1 F2): the staleness clock for the prune below.
+    private var lastAdvertByPeripheralId: [UUID: Date] = [:]
+    /// Throttles `pruneStalePeripheralState` so it runs at most every `peripheralStatePruneIntervalSec`.
+    private var lastPeripheralStatePruneAt: Date = .distantPast
 
     // MARK: TE-1 relay policy state (`bleQueue`-only)
 
@@ -337,6 +354,9 @@ public final class LinkUpBLEManager: NSObject,
                 }
             }
             self.activeSessions.removeAll()
+            // BUGHUNT-1 F3: a stopped transport has no live links, so no half-reassembled frame can ever
+            // complete. Keeping them would let a later reconnect's chunk at the same `frame_seq` mix with them.
+            self.chunkReassembler.removeAll()
             self.publishState(isScanning: false, isAdvertising: false, connectedCount: 0)
             self.log("BLE transport stopped")
         }
@@ -428,24 +448,49 @@ public final class LinkUpBLEManager: NSObject,
     @discardableResult
     public func requestUrgentDelivery(for peerUserId: Data, windowSeconds: TimeInterval = 30) -> PairingDeliveryContext {
         bleQueue.sync {
-            let now = Date()
-            pruneUrgentDeliveries(now: now)
-            urgentDeliveryUntilByUserId[peerUserId] = now.addingTimeInterval(windowSeconds)
-            // `SPEC.md §3.3`: an immediate reconnect is allowed because a new frame became eligible.
-            cooldownBypassUserIds.insert(peerUserId)
-            let hasLink = latestPeripheralIdByUserId[peerUserId] != nil
-            if hasLink {
-                tryConnectKnownPeerIfNeeded(userId: peerUserId)
-            } else {
-                restartScanForUrgentDelivery()
-            }
-            return PairingDeliveryContext(
-                hasIdentifiedLink: hasLink,
-                isTransportRunning: isRunning,
-                isBackgroundScanMode: isBackgroundScanMode,
-                activeSessions: activeSessions.count
-            )
+            enqueueUrgentDelivery(for: peerUserId, windowSeconds: windowSeconds)
         }
+    }
+
+    /// BUGHUNT-1 F7: fire-and-forget variant for callers on the main actor.
+    ///
+    /// The synchronous variant above takes `bleQueue.sync`, i.e. it parks the caller's thread — the main thread
+    /// for every caller in `AppState` — behind whatever the transport is doing right then (an in-flight chunk
+    /// write, a frame reassembly, a LOG-v1 append, a relay-queue scan). `AppState` reaches this from inside the
+    /// inbound-frame pipeline, so that stall lands exactly when a pairing prompt has to appear. This variant
+    /// queues the same work on `bleQueue` and reports the context back on the main queue.
+    public func requestUrgentDeliveryAsync(
+        for peerUserId: Data,
+        windowSeconds: TimeInterval = 30,
+        completion: ((PairingDeliveryContext) -> Void)? = nil
+    ) {
+        bleQueue.async { [weak self] in
+            guard let self else { return }
+            let context = self.enqueueUrgentDelivery(for: peerUserId, windowSeconds: windowSeconds)
+            guard let completion else { return }
+            DispatchQueue.main.async { completion(context) }
+        }
+    }
+
+    /// Body of both `requestUrgentDelivery` variants. `bleQueue`-only: never blocks, never re-enters the queue.
+    private func enqueueUrgentDelivery(for peerUserId: Data, windowSeconds: TimeInterval) -> PairingDeliveryContext {
+        let now = Date()
+        pruneUrgentDeliveries(now: now)
+        urgentDeliveryUntilByUserId[peerUserId] = now.addingTimeInterval(windowSeconds)
+        // `SPEC.md §3.3`: an immediate reconnect is allowed because a new frame became eligible.
+        cooldownBypassUserIds.insert(peerUserId)
+        let hasLink = latestPeripheralIdByUserId[peerUserId] != nil
+        if hasLink {
+            tryConnectKnownPeerIfNeeded(userId: peerUserId)
+        } else {
+            restartScanForUrgentDelivery()
+        }
+        return PairingDeliveryContext(
+            hasIdentifiedLink: hasLink,
+            isTransportRunning: isRunning,
+            isBackgroundScanMode: isBackgroundScanMode,
+            activeSessions: activeSessions.count
+        )
     }
 
     private func pruneUrgentDeliveries(now: Date = Date()) {
@@ -639,6 +684,21 @@ public final class LinkUpBLEManager: NSObject,
         peripheral.respond(to: request, withResult: .success)
     }
 
+    /// BUGHUNT-1 F3: drop a central's half-reassembled frame as soon as its link goes away.
+    ///
+    /// `ChunkReassembler` used to hear about a disconnect only from a test: an abandoned assembly then sat in
+    /// `inFlight` until the 10 s timeout, and a reconnect from the same central starting again at `frame_seq 0`
+    /// could append its chunks to the stale partial (a mixed frame is then rejected by the §5 length check, so it
+    /// is wasted radio time, not a hole — but it is also one more way for `inFlight` to grow).
+    public func peripheralManager(
+        _ peripheral: CBPeripheralManager,
+        central: CBCentral,
+        didUnsubscribeFrom characteristic: CBCharacteristic
+    ) {
+        chunkReassembler.handleDisconnect(connectionId: central.identifier.uuidString)
+        log("Central \(central.identifier.uuidString.prefix(8)) left; dropped its partial frames")
+    }
+
     public func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
         guard let firstRequest = requests.first else { return }
 
@@ -762,6 +822,8 @@ public final class LinkUpBLEManager: NSObject,
         latestRSSIByPeripheralId[peripheralId] = rssiValue
 
         let now = Date()
+        lastAdvertByPeripheralId[peripheralId] = now
+        pruneStalePeripheralState(now: now)
         updateLinkUpDensity(seen: peripheralId, now: now)
         let lastPeerLog = lastPeerSeenLogByPeripheralId[peripheralId]
         if lastPeerLog == nil || now.timeIntervalSince(lastPeerLog!) >= 1.0 {
@@ -1085,9 +1147,12 @@ public final class LinkUpBLEManager: NSObject,
             }
             lastUrgentUnknownConnectAt = now
         } else {
-            if let lastAttempt = lastAttemptByUnknownPeripheralId[peripheralId],
-               now.timeIntervalSince(lastAttempt) < Self.unknownPeerRetryBackoffSeconds {
-                return false
+            if let lastAttempt = lastAttemptByUnknownPeripheralId[peripheralId] {
+                // BUGHUNT-1 F8: a negative elapsed time (wall clock moved back) is not a backoff.
+                let sinceAttempt = now.timeIntervalSince(lastAttempt)
+                if sinceAttempt >= 0, sinceAttempt < Self.unknownPeerRetryBackoffSeconds {
+                    return false
+                }
             }
 
             // TE-1 §4.6 (separate flag, default off): in a dense crowd, at most one IDENTITY-read connect per interval.
@@ -1155,8 +1220,13 @@ public final class LinkUpBLEManager: NSObject,
         let hasNewEligibleFrame = !eligibleIds.isSubset(of: previousIds) || cooldownBypassUserIds.contains(userId)
 
         // SPEC.md §3.3: MUST NOT reconnect to the same peer for 10 s unless a new frame becomes eligible.
-        if let lastDisconnect = lastDisconnectByUserId[userId],
-           Date().timeIntervalSince(lastDisconnect) < Self.peerCooldownSeconds,
+        // BUGHUNT-1 F8: the cooldown only applies to an elapsed time it can actually trust. `Date` is the wall
+        // clock, so after an NTP correction (or the user changing the date) that moves the clock back,
+        // `timeIntervalSince` is negative and a plain `< 10` comparison keeps the cooldown "unexpired" until the
+        // clock catches up — every queued frame for that peer stuck behind it. A negative elapsed time is not a
+        // cooldown, it is a broken measurement, so the reconnect is allowed.
+        let sinceDisconnect = lastDisconnectByUserId[userId].map { Date().timeIntervalSince($0) }
+        if let sinceDisconnect, sinceDisconnect >= 0, sinceDisconnect < Self.peerCooldownSeconds,
            !hasNewEligibleFrame {
             return nil
         }
@@ -1259,6 +1329,70 @@ public final class LinkUpBLEManager: NSObject,
         if a.eligibleCount != b.eligibleCount { return a.eligibleCount > b.eligibleCount }
         if a.rssi != b.rssi { return a.rssi > b.rssi }
         return a.userId.lexicographicallyPrecedes(b.userId)
+    }
+
+    /// BUGHUNT-1 F2: drops per-peripheral transport state for handles we have not seen for
+    /// `stalePeripheralStateSec`, so the RPA rotation of the crowd cannot grow these dictionaries for the whole
+    /// session (and hold a strong `CBPeripheral` per dead handle).
+    ///
+    /// Anything with a live outbound session is kept; a `user_id → peripheralId` mapping whose handle has just
+    /// been dropped is removed too, so `evaluateKnownPeer` never dials a handle that is minutes old (each such
+    /// attempt used to burn a §3.3 slot and a 10 s connect watchdog).
+    private func pruneStalePeripheralState(now: Date, force: Bool = false) {
+        guard force || now.timeIntervalSince(lastPeripheralStatePruneAt) >= Self.peripheralStatePruneIntervalSec else {
+            return
+        }
+        lastPeripheralStatePruneAt = now
+
+        let idleCutoff = Self.stalePeripheralStateSec
+        func lastSeen(_ peripheralId: UUID) -> Date? {
+            lastAdvertByPeripheralId[peripheralId] ?? lastPeerSeenLogByPeripheralId[peripheralId]
+        }
+
+        var staleIds: [UUID] = []
+        for peripheralId in Array(peripheralsById.keys) where activeSessions[peripheralId] == nil {
+            guard let seen = lastSeen(peripheralId) else {
+                staleIds.append(peripheralId) // never advertised since it was cached
+                continue
+            }
+            if now.timeIntervalSince(seen) >= idleCutoff { staleIds.append(peripheralId) }
+        }
+        for peripheralId in Array(latestRSSIByPeripheralId.keys)
+        where activeSessions[peripheralId] == nil && !staleIds.contains(peripheralId) {
+            guard let seen = lastSeen(peripheralId) else { continue }
+            if now.timeIntervalSince(seen) >= idleCutoff { staleIds.append(peripheralId) }
+        }
+        if !staleIds.isEmpty {
+            for peripheralId in staleIds {
+                peripheralsById.removeValue(forKey: peripheralId)
+                identityByPeripheralId.removeValue(forKey: peripheralId)
+                latestRSSIByPeripheralId.removeValue(forKey: peripheralId)
+                lastPeerSeenLogByPeripheralId.removeValue(forKey: peripheralId)
+                lastAdvertByPeripheralId.removeValue(forKey: peripheralId)
+                lastAttemptByUnknownPeripheralId.removeValue(forKey: peripheralId)
+                pairingErrorBackoffUntilByPeripheralId.removeValue(forKey: peripheralId)
+            }
+            let staleIdSet = Set(staleIds)
+            let staleUserIds = latestPeripheralIdByUserId
+                .filter { staleIdSet.contains($0.value) }
+                .map(\.key)
+            for userId in staleUserIds {
+                latestPeripheralIdByUserId.removeValue(forKey: userId)
+                lastSeenEligibleMsgIdsByUserId.removeValue(forKey: userId)
+                cooldownBypassUserIds.remove(userId)
+            }
+            log("Pruned \(staleIds.count) stale peripheral handle(s), \(staleUserIds.count) user_id link(s)")
+        }
+
+        // The 60 s stale-bond backoff also ends; keeping the flags forever would leave the banner on.
+        let expiredBonds = Set(staleBondPeripheralIds.filter { !isInStaleBondBackoff(peripheralId: $0, now: now) })
+        if !expiredBonds.isEmpty {
+            staleBondPeripheralIds.subtract(expiredBonds)
+            for peripheralId in expiredBonds {
+                staleBondPeerIdsByPeripheralId.removeValue(forKey: peripheralId)
+            }
+            publishStaleBondState()
+        }
     }
 
     private func updateLinkUpDensity(seen peripheralId: UUID, now: Date) {
@@ -1479,6 +1613,51 @@ public final class LinkUpBLEManager: NSObject,
 
     internal func flushBleQueueForTesting() {
         bleQueue.sync {}
+    }
+
+    // MARK: BUGHUNT-1 test seams
+
+    /// Records what `centralManager(_:didDiscover:…)` records, without a `CBPeripheral` (CoreBluetooth has no
+    /// public initializer for one).
+    internal func recordPeripheralAdvertForTesting(peripheralId: UUID, rssi: Int, at date: Date) {
+        bleQueue.sync {
+            latestRSSIByPeripheralId[peripheralId] = rssi
+            lastAdvertByPeripheralId[peripheralId] = date
+            lastPeerSeenLogByPeripheralId[peripheralId] = date
+        }
+    }
+
+    /// Runs the stale-peripheral prune at an explicit `now`.
+    internal func pruneStalePeripheralStateForTesting(now: Date) {
+        bleQueue.sync { self.pruneStalePeripheralState(now: now, force: true) }
+    }
+
+    /// `(rssi, seen, identity, lastAttempt)` entry counts of the per-peripheral dictionaries.
+    internal func peripheralStateCountsForTesting() -> (rssi: Int, seen: Int, identity: Int, attempts: Int) {
+        bleQueue.sync {
+            (latestRSSIByPeripheralId.count, lastAdvertByPeripheralId.count,
+             identityByPeripheralId.count, lastAttemptByUnknownPeripheralId.count)
+        }
+    }
+
+    /// `true` when `userId` is still mapped to a peripheral handle.
+    internal func hasKnownPeripheralForTesting(userId: Data) -> Bool {
+        bleQueue.sync { latestPeripheralIdByUserId[userId] != nil }
+    }
+
+    /// Number of half-reassembled inbound frames currently held.
+    internal var pendingFrameAssemblyCountForTesting: Int {
+        bleQueue.sync { chunkReassembler.pendingCount }
+    }
+
+    /// Stamps a disconnect for a known peer, so the §3.3 cooldown can be driven at an explicit clock value.
+    internal func stampDisconnectForTesting(peerId: Data, at date: Date) {
+        bleQueue.sync { lastDisconnectByUserId[peerId] = date }
+    }
+
+    /// Runs the real §3.3 gate for `userId` and reports whether a connect would be attempted.
+    internal func canConnectKnownPeerForTesting(userId: Data) -> Bool {
+        bleQueue.sync { evaluateKnownPeer(userId: userId) != nil }
     }
 
     /// Fires the pending connect watchdog for `peripheralId` now (instead of waiting for the timer), so

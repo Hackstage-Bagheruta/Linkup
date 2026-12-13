@@ -43,6 +43,8 @@ final class DeleteConversationTests: XCTestCase {
     /// Simulates an app restart: flushes the dedup set to disk and builds a fresh AppState.
     private func restart(_ appState: AppState) -> AppState {
         appState.relayEngine.flushDedupPersistence()
+        // BUGHUNT-1 F5: history persistence is off the main actor now, so a restart has to drain it first.
+        appState.flushHistoryPersistence()
         return makeAppState()
     }
 
