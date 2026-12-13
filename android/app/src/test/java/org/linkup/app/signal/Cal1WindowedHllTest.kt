@@ -23,18 +23,24 @@ import kotlin.math.max
  */
 class Cal1WindowedHllTest {
 
-    private fun loadVectorsJson(): JSONObject {
-        val repoFile = File("../core/signal/traces/windowed_hll_vectors.json")
-        val text = if (repoFile.exists()) {
-            repoFile.readText(Charsets.UTF_8)
-        } else {
-            val stream = requireNotNull(javaClass.classLoader?.getResourceAsStream("windowed_hll_vectors.json")) {
-                "Missing windowed_hll_vectors.json in test resources"
-            }
-            stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        }
-        return JSONObject(text)
+    /**
+     * Reads the shared file itself, never a copy. The single `../core/...` candidate this used to try
+     * never resolves under Gradle (cwd = `android/app`, so it looked for `android/core/...`), which is
+     * why the bundled `windowed_hll_vectors.json` in `app/src/test/resources/` was the de facto source;
+     * that copy is now deleted so a case added to core can no longer pass unnoticed here.
+     */
+    private fun resolveRepoFile(relativePath: String): File {
+        val candidates = listOf(
+            File("../../$relativePath"), // cwd = android/app (Gradle :app:testDebugUnitTest)
+            File("../$relativePath"),    // cwd = android
+            File(relativePath),          // cwd = repo root
+        )
+        return candidates.firstOrNull { it.exists() }
+            ?: error("Could not locate $relativePath in ${candidates.map { it.path }}")
     }
+
+    private fun loadVectorsJson(): JSONObject =
+        JSONObject(resolveRepoFile("core/signal/traces/windowed_hll_vectors.json").readText(Charsets.UTF_8))
 
     @Test
     fun parityRoundPeopleVectorsExact() {

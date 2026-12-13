@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * LOW-6c (b5f734cf) Android JUnit suite replaying EVERY vector in `core/reports/traces/report_vectors.json`
@@ -14,11 +15,23 @@ import org.junit.Test
  */
 class ReportProtocolTest {
 
-    private fun loadVectors(): JSONObject {
-        val stream = javaClass.classLoader!!.getResourceAsStream("report_vectors.json")
-            ?: error("Missing test resource report_vectors.json")
-        return JSONObject(stream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+    /**
+     * Reads the shared file itself, never a copy: a bundled duplicate of `report_vectors.json` used to
+     * live in `app/src/test/resources/` and had already fallen 4 cases behind (the `bounds` group added
+     * by REPORT-3VENUES), so every case core added after that point was silently skipped here.
+     */
+    private fun resolveRepoFile(relativePath: String): File {
+        val candidates = listOf(
+            File("../../$relativePath"), // cwd = android/app (Gradle :app:testDebugUnitTest)
+            File("../$relativePath"),    // cwd = android
+            File(relativePath),          // cwd = repo root
+        )
+        return candidates.firstOrNull { it.exists() }
+            ?: error("Could not locate $relativePath in ${candidates.map { it.path }}")
     }
+
+    private fun loadVectors(): JSONObject =
+        JSONObject(resolveRepoFile("core/reports/traces/report_vectors.json").readText(Charsets.UTF_8))
 
     private fun orgKeysFrom(vectors: JSONObject): Map<Int, ByteArray> {
         val pkHex = vectors.getJSONObject("keys").getString("org_key_id_1_pk")
