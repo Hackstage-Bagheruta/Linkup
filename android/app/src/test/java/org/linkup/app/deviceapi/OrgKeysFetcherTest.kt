@@ -7,19 +7,21 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.linkup.app.protocol.BroadcastVerifyResult
 import org.linkup.app.protocol.Ed25519Crypto
 import org.linkup.app.protocol.FrameCodec
 import org.linkup.app.protocol.FrameDecodeResult
 import org.linkup.app.protocol.OrgKeyStore
-import org.linkup.app.protocol.BroadcastVerifyResult
 import org.linkup.app.protocol.OrganizerKey
 import org.linkup.app.protocol.hexToBytes
 import org.linkup.app.protocol.toLowerHex
 import java.io.File
 
 /**
- * ANNOUNCE-KEY-FETCH: the four trust rules from `OrgKeysFetcher`'s docblock, asserted against the real
- * class through a fake transport (no socket, no Android).
+ * ANNOUNCE-KEY-FETCH: the trust rules from `OrgKeysFetcher`'s docblock, asserted against the real
+ * class through a fake transport (no socket, no Android). The rules and their refusals are aligned with
+ * the iOS half (`ios/LinkUp/Models/OrganizerKeyFetch.swift`, R1-R7) so both platforms produce the same
+ * **result**, even where the mechanism differs.
  *
  * The keys and frames used here are the repository's own fixtures, not invented ones:
  *  - `fixtures/org/desk_key.debug.json#test_key` — the key `sample_frame` is actually signed with;
@@ -128,6 +130,8 @@ class OrgKeysFetcherTest {
         val outcome = fetcher(transport).refresh()
         assertTrue("expected an accepted response, got $outcome", outcome is OrgKeyFetchOutcome.Fetched)
         outcome as OrgKeyFetchOutcome.Fetched
+        assertEquals(1, outcome.served)
+        assertEquals(0, outcome.skipped)
         assertEquals(listOf(1), outcome.keys.map { it.keyId })
         assertEquals(deskPk, outcome.keys.single().publicKey.toLowerHex())
         assertEquals("added must name the new key_id", listOf(1), outcome.added.map { it.keyId })
@@ -179,7 +183,7 @@ class OrgKeysFetcherTest {
         assertEquals(2, transport.requests.size)
     }
 
-    // --- rule 3: a failure never widens trust ---------------------------------------------------
+    // --- rule 3a: a FAILED fetch never widens trust ---------------------------------------------
 
     @Test
     fun aServerErrorKeepsThePreviouslyTrustedKey() {
@@ -225,72 +229,14 @@ class OrgKeysFetcherTest {
 
     @Test
     fun anUnparsableBodyTrustsNothing() {
-        for (body in listOf("", "   ", "<html>", "[{", "{}", "{\"keys\":\"nope\"}", "{\"schema\":\"other\",\"keys\":[]}")) {
+        // A captive portal / error page / broken JSON is a refusal, not a partial read.
+        for (body in listOf("", "   ", "<html>", "[{", "not json", "{\"keys\":\"nope\"}")) {
             val transport = FakeTransport(mutableListOf(DeviceApiHttpResult(200, body)))
             val f = fetcher(transport)
             val failed = f.refresh()
             assertTrue("body='$body' must not be accepted, got $failed", failed is OrgKeyFetchOutcome.Failed)
             assertTrue("body='$body' trusted something", f.cachedKeys().isEmpty())
         }
-    }
-
-    @Test
-    fun oneBadEntryRejectsTheWholeResponse() {
-        // A desk that publishes two keys, the second one with a 63-hex pk. Accepting the good half would
-        // be "the answer was partly believable", which is not a trust rule anyone can reason about.
-        val transport = FakeTransport(
-            mutableListOf(
-                DeviceApiHttpResult(
-                    200,
-                    deskBody(keyEntry(1, deskPk, deskSrcId), keyEntry(2, deskPk.dropLast(1))),
-                ),
-            ),
-        )
-        val f = fetcher(transport)
-        val failed = f.refresh()
-        assertEquals("invalid_pk_hex", (failed as OrgKeyFetchOutcome.Failed).reason)
-        assertTrue("a partly valid response must install nothing", f.cachedKeys().isEmpty())
-    }
-
-    @Test
-    fun aSrcIdThatDoesNotMatchThePublicKeyIsRejected() {
-        val transport = FakeTransport(
-            mutableListOf(DeviceApiHttpResult(200, deskBody(keyEntry(1, deskPk, "0123456789abcdef")))),
-        )
-        val f = fetcher(transport)
-        assertEquals("invalid_src_id", (f.refresh() as OrgKeyFetchOutcome.Failed).reason)
-        assertTrue(f.cachedKeys().isEmpty())
-    }
-
-    @Test
-    fun keyIdsOutsideTheSpecRangeAreRejected() {
-        for (id in listOf(0, 9, 255, -1)) {
-            val transport = FakeTransport(mutableListOf(DeviceApiHttpResult(200, deskBody(keyEntry(id, deskPk)))))
-            val f = fetcher(transport)
-            val failed = f.refresh()
-            assertEquals("key_id=$id", "invalid_key_id", (failed as OrgKeyFetchOutcome.Failed).reason)
-        }
-    }
-
-    @Test
-    fun aDuplicateKeyIdOrTooManyKeysIsRejected() {
-        val dup = FakeTransport(
-            mutableListOf(
-                DeviceApiHttpResult(200, deskBody(keyEntry(1, deskPk), keyEntry(1, demoPk))),
-            ),
-        )
-        assertEquals("invalid_duplicate_key_id", (fetcher(dup).refresh() as OrgKeyFetchOutcome.Failed).reason)
-
-        val arr = JSONArray()
-        for (i in 1..9) arr.put(keyEntry(i, deskPk))
-        val many = FakeTransport(mutableListOf(DeviceApiHttpResult(200, JSONObject().put("keys", arr).toString())))
-        assertEquals("invalid_too_many_keys", (fetcher(many).refresh() as OrgKeyFetchOutcome.Failed).reason)
-    }
-
-    @Test
-    fun anAbsurdTtlIsRejected() {
-        val transport = FakeTransport(mutableListOf(DeviceApiHttpResult(200, deskBody(keyEntry(1, deskPk), ttlSec = 999_999))))
-        assertEquals("invalid_ttl_sec", (fetcher(transport).refresh() as OrgKeyFetchOutcome.Failed).reason)
     }
 
     @Test
@@ -303,6 +249,138 @@ class OrgKeysFetcherTest {
         val failed = f.refresh()
         assertEquals("offline", (failed as OrgKeyFetchOutcome.Failed).reason)
         assertTrue(f.cachedKeys().isEmpty())
+    }
+
+    // --- rule 3b: a shorter/partial answer is not a revocation (iOS R6) + per-row leniency ------
+
+    @Test
+    fun anObjectWithoutAKeysArrayIsAValidNothingPublishedAnswer() {
+        // iOS parity: a host that answers `{}` while the route is being rolled out is "nothing
+        // published", not an error — and it changes nothing, so it can never revoke.
+        val transport = FakeTransport(
+            mutableListOf(
+                DeviceApiHttpResult(200, deskBody(keyEntry(1, deskPk, deskSrcId))),
+                DeviceApiHttpResult(200, "{}"),
+            ),
+        )
+        val f = fetcher(transport)
+        f.refresh()
+        val outcome = f.refresh(nowSec = now + 5000)
+        assertTrue("expected a valid answer, got $outcome", outcome is OrgKeyFetchOutcome.Fetched)
+        outcome as OrgKeyFetchOutcome.Fetched
+        assertEquals(0, outcome.served)
+        assertTrue("an empty answer revokes nothing", outcome.added.isEmpty() && outcome.replaced.isEmpty())
+        assertEquals("the key must still be trusted", listOf(1), f.cachedKeys().map { it.keyId })
+    }
+
+    @Test
+    fun anEmptyKeyListChangesNothing() {
+        val transport = FakeTransport(
+            mutableListOf(
+                DeviceApiHttpResult(200, deskBody(keyEntry(1, deskPk, deskSrcId))),
+                DeviceApiHttpResult(200, deskBody()),
+            ),
+        )
+        val f = fetcher(transport)
+        f.refresh()
+        val outcome = f.refresh(nowSec = now + 5000) as OrgKeyFetchOutcome.Fetched
+        assertEquals(0, outcome.served)
+        assertEquals("an empty answer is not a revocation", listOf(1), f.cachedKeys().map { it.keyId })
+    }
+
+    @Test
+    fun aShorterAnswerDoesNotRevokeAPreviouslyFetchedKey() {
+        // iOS R6: "the server returned fewer keys" is not "forget the key that signed the closing gate".
+        val otherPk = Ed25519Crypto.publicKeyFromSeed(testKey().publicKey.copyOf()).toLowerHex()
+        val transport = FakeTransport(
+            mutableListOf(
+                DeviceApiHttpResult(200, deskBody(keyEntry(1, deskPk, deskSrcId), keyEntry(5, otherPk))),
+                DeviceApiHttpResult(200, deskBody(keyEntry(1, deskPk, deskSrcId))),
+            ),
+        )
+        val f = fetcher(transport)
+        f.refresh()
+        val second = f.refresh(nowSec = now + 5000) as OrgKeyFetchOutcome.Fetched
+        assertEquals("only one row was served", 1, second.served)
+        assertEquals("both ids stay trusted", listOf(1, 5), f.cachedKeys().map { it.keyId }.sorted())
+    }
+
+    @Test
+    fun oneUnusableRowCostsOnlyItself() {
+        // iOS parity: a row with a 63-hex pk is skipped; the desk's good row is still admitted.
+        val transport = FakeTransport(
+            mutableListOf(
+                DeviceApiHttpResult(
+                    200,
+                    deskBody(keyEntry(1, deskPk, deskSrcId), keyEntry(2, deskPk.dropLast(1))),
+                ),
+            ),
+        )
+        val f = fetcher(transport)
+        val outcome = f.refresh()
+        assertTrue("the good row must survive a bad row, got $outcome", outcome is OrgKeyFetchOutcome.Fetched)
+        outcome as OrgKeyFetchOutcome.Fetched
+        assertEquals(1, outcome.served)
+        assertEquals(1, outcome.skipped)
+        assertEquals(listOf(1), outcome.keys.map { it.keyId })
+    }
+
+    @Test
+    fun aSrcIdThatDoesNotMatchThePublicKeyCostsOnlyItsRow() {
+        val transport = FakeTransport(
+            mutableListOf(
+                DeviceApiHttpResult(
+                    200,
+                    deskBody(keyEntry(1, deskPk, "0123456789abcdef"), keyEntry(2, deskPk, deskSrcId)),
+                ),
+            ),
+        )
+        val outcome = fetcher(transport).refresh() as OrgKeyFetchOutcome.Fetched
+        assertEquals("the mis-bound row is skipped", 1, outcome.skipped)
+        assertEquals(listOf(2), outcome.keys.map { it.keyId })
+
+        // ...and with nothing else in the body, the phone simply trusts nothing new.
+        val only = FakeTransport(
+            mutableListOf(DeviceApiHttpResult(200, deskBody(keyEntry(1, deskPk, "0123456789abcdef")))),
+        )
+        val f = fetcher(only)
+        val none = f.refresh()
+        assertTrue(none is OrgKeyFetchOutcome.Fetched)
+        assertEquals(0, (none as OrgKeyFetchOutcome.Fetched).served)
+        assertEquals(1, none.skipped)
+        assertTrue("a mis-bound row must never enter the trust set", f.cachedKeys().isEmpty())
+    }
+
+    @Test
+    fun keyIdsOutsideTheSpecRangeAreSkipped() {
+        for (id in listOf(0, 9, 255, -1)) {
+            val transport = FakeTransport(mutableListOf(DeviceApiHttpResult(200, deskBody(keyEntry(id, deskPk)))))
+            val f = fetcher(transport)
+            val outcome = f.refresh()
+            assertTrue("key_id=$id must be an answer, got $outcome", outcome is OrgKeyFetchOutcome.Fetched)
+            assertEquals("key_id=$id served", 0, (outcome as OrgKeyFetchOutcome.Fetched).served)
+            assertTrue("key_id=$id trusted", f.cachedKeys().isEmpty())
+        }
+    }
+
+    @Test
+    fun aDuplicateKeyIdKeepsTheLastRow() {
+        val transport = FakeTransport(
+            mutableListOf(DeviceApiHttpResult(200, deskBody(keyEntry(1, deskPk), keyEntry(1, demoPk)))),
+        )
+        val outcome = fetcher(transport).refresh() as OrgKeyFetchOutcome.Fetched
+        assertEquals(1, outcome.served)
+        assertEquals("last row wins, as in the store", demoPk, outcome.keys.single().publicKey.toLowerHex())
+    }
+
+    @Test
+    fun aTtlTheClientCannotUseFallsBackToTheDefault() {
+        val transport = FakeTransport(
+            mutableListOf(DeviceApiHttpResult(200, deskBody(keyEntry(1, deskPk), ttlSec = 999_999))),
+        )
+        val outcome = fetcher(transport).refresh() as OrgKeyFetchOutcome.Fetched
+        assertEquals("an absurd ttl must not cost the phone the keys", 1, outcome.served)
+        assertEquals(OrgKeysContract.DEFAULT_TTL_SEC, outcome.ttlSec)
     }
 
     // --- the shapes the desk may legitimately serve --------------------------------------------
@@ -325,21 +403,6 @@ class OrgKeysFetcherTest {
     }
 
     @Test
-    fun anEmptyKeyListIsAuthoritativeAndNarrowsTrust() {
-        val transport = FakeTransport(
-            mutableListOf(
-                DeviceApiHttpResult(200, deskBody(keyEntry(1, deskPk, deskSrcId))),
-                DeviceApiHttpResult(200, deskBody()),
-            ),
-        )
-        val f = fetcher(transport)
-        f.refresh()
-        val outcome = f.refresh(nowSec = now + 5000) as OrgKeyFetchOutcome.Fetched
-        assertTrue("an empty authoritative answer narrows the fetched set", outcome.keys.isEmpty())
-        assertTrue(f.cachedKeys().isEmpty())
-    }
-
-    @Test
     fun aRotationReplacesOnlyThePreviouslyFetchedKey() {
         val otherPk = Ed25519Crypto.publicKeyFromSeed(testKey().publicKey.copyOf()).toLowerHex()
         val transport = FakeTransport(
@@ -356,7 +419,7 @@ class OrgKeysFetcherTest {
         assertEquals(otherPk, rotated.keys.single().publicKey.toLowerHex())
     }
 
-    // --- rule 2 + 4 together: the fetched key is what makes a real frame verify ------------------
+    // --- rules 2 + 4 together: the fetched key is what makes a real frame verify ----------------
 
     @Test
     fun aFetchedKeyVerifiesTheRealSignedFrameAndSurvivesTtlAndAFailedRefresh() {
@@ -391,21 +454,19 @@ class OrgKeysFetcherTest {
     }
 
     @Test
-    fun aFetchedKeyNeverRevokesTheBundledKeyAtTheSameSlot() {
-        // The live desk signs with key_id 1, which is also the bundled demo slot: the fetch must let both
-        // verify (src_id tells them apart) instead of silently overwriting the attendee's own key.
+    fun aFetchedKeyTakesTheSlotFromTheBundledKeyButDoesNotDeleteIt() {
+        // Rule 5 / iOS R7, at the store level: the fetched key owns key_id 1, the bundled demo key stays
+        // in the table (so a later fetched set that drops the id restores it) but no longer wins.
         val demoKey = OrganizerKey(1, demoPk.hexToBytes(), "Demo Organizer")
         val store = OrgKeyStore(listOf(demoKey))
         val transport = FakeTransport(mutableListOf(DeviceApiHttpResult(200, deskBody(keyEntry(1, deskPk, deskSrcId)))))
         val f = fetcher(transport)
-        store.trustFetched((f.refresh() as OrgKeyFetchOutcome.Fetched).keys)
+        val change = store.trustFetched((f.refresh() as OrgKeyFetchOutcome.Fetched).keys)
 
-        assertEquals("the bundled table must be untouched", listOf(demoKey), store.all())
-        assertEquals("the fetched key lives in its own slot", listOf(1), store.fetched().map { it.keyId })
-        assertEquals(deskPk, store.fetched().single().publicKey.toLowerHex())
-        // The src_id of the live desk's key is the one recorded in the fixture; the demo key's is not.
+        assertEquals(listOf(1), change.added.map { it.keyId })
+        assertEquals("the bundled table is not deleted", listOf(demoKey), store.all())
+        assertEquals("but the fetched key owns the slot", deskPk, store.publicKeysById()[1]?.toLowerHex())
         assertEquals(deskSrcId, Ed25519Crypto.orgSrcId(deskPk.hexToBytes()).toHex())
-        assertFalse(Ed25519Crypto.orgSrcId(demoPk.hexToBytes()).toHex() == deskSrcId)
     }
 }
 

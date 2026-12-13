@@ -596,7 +596,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             is OrgKeyFetchOutcome.Fetched -> {
                 val change = orgKeyStore.trustFetched(outcome.keys)
                 appendLog(
-                    "ORG-KEYS fetched=${outcome.keys.size} added=${change.added.map { it.keyId }} " +
+                    "ORG-KEYS served=${outcome.served} skipped=${outcome.skipped} " +
+                        "trusted=${outcome.keys.size} added=${change.added.map { it.keyId }} " +
                         "replaced=${change.replaced.map { it.keyId }} ttl=${outcome.ttlSec}s"
                 )
                 if (change.changed) notifyUi()
