@@ -17,6 +17,13 @@ public enum Radar6 {
     public static let warmerColderMaxM: Double = 10
     /// Find: haptic tick for every 2 m of approach.
     public static let hapticStepM: Double = 2
+    /// LOC-FAR (6db53ab1): a fresh Kalman RSSI strictly above this (dBm) means "next to you", whatever an
+    /// indoor GPS says (core `RADAR6.closeRssiDbm`).
+    public static let closeRssiDbm: Double = -65
+    /// The RSSI must be at most this old (s) to override GPS.
+    public static let closeRssiMaxAgeSec: Double = 10
+    /// Only a GPS distance beyond this (m) is overridden; a near GPS point keeps its own distance.
+    public static let closeRssiMinGpsM: Double = 10
 
     public struct Fix: Equatable, Sendable {
         public var latitude: Double
@@ -118,6 +125,10 @@ public enum Radar6 {
         public var haloM: Double
         public var precision: Precision
         public var label: String
+        /// LOC-FAR: true when a strong fresh BLE RSSI replaced a far GPS distance (`distanceM` = RSSI distance).
+        public var rssiOverride: Bool = false
+        /// LOC-FAR: the GPS-to-GPS distance of the smoothed fixes (= reference `trueDistanceM`), nil for UWB.
+        public var gpsDistanceM: Double? = nil
     }
 
     public static func uncertaintyM(ownAccuracyM: Double, peerAccuracyM: Double) -> Double {
@@ -158,7 +169,8 @@ public enum Radar6 {
     /// A peer fix with no `t` (`rxAt`) is stamped with the newest `peerHistory.t` and rejected when the history
     /// has no timestamped fix either — falling back to `now` would keep a timestamp-less fix on the radar for ever.
     public static func plotGPS(now: Double, own: OwnNow?, peer: Fix?, ownHistory: [Fix] = [], peerHistory: [Fix] = [],
-                               peerMaxAgeSec: Double = peerFixTtlSec) -> Plot? {
+                               peerMaxAgeSec: Double = peerFixTtlSec, rssiDbm: Double? = nil,
+                               rssiAgeSec: Double? = nil, rssiDistanceM: Double? = nil) -> Plot? {
         guard let own, let p = peer,
               own.latitude.isFinite, own.longitude.isFinite, own.accuracyM.isFinite, own.accuracyM > 0,
               own.ageSec.isFinite, own.ageSec >= 0, own.ageSec <= Radar3.ownFixMaxAgeSec
@@ -176,8 +188,59 @@ public enum Radar6 {
         let d = RadarDirectionMath.haversineDistanceMeters(lat1: o.latitude, lon1: o.longitude, lat2: f.latitude, lon2: f.longitude)
         let bearing = RadarDirectionMath.initialBearingDegrees(lat1: o.latitude, lon1: o.longitude, lat2: f.latitude, lon2: f.longitude)
         let u = uncertaintyM(ownAccuracyM: o.accuracyM, peerAccuracyM: f.accuracyM)
+        if strongRssiOverridesGps(gpsDistanceM: d, rssiDbm: rssiDbm, rssiAgeSec: rssiAgeSec) {
+            // LOC-FAR: an indoor GPS can be confidently wrong by 100+ m; a strong fresh BLE signal cannot.
+            let r = rssiDistanceM.flatMap { $0.isFinite ? Swift.max(0, $0) : nil }
+            return Plot(bearingDeg: bearing, distanceM: r ?? 0, haloM: u, precision: .closeBy,
+                        label: r.map { "close by (~\(Int($0.rounded())) m)" } ?? "close by",
+                        rssiOverride: true, gpsDistanceM: d)
+        }
         return Plot(bearingDeg: bearing, distanceM: d, haloM: u, precision: precision(distanceM: d, haloM: u),
-                    label: label(distanceM: d, haloM: u))
+                    label: label(distanceM: d, haloM: u), gpsDistanceM: d)
+    }
+
+    // MARK: - LOC-FAR LOG-v1 radar_plot buckets (core RADAR_PLOT_LOG, LOC-FUSE §8)
+
+    public static let logMeterBounds: [Double] = [2, 5, 10, 20, 50, 100, 250]
+    public static let logMeterLabels = ["le2", "le5", "le10", "le20", "le50", "le100", "le250", "gt250"]
+    public static let logRssiBounds: [Double] = [-55, -65, -75]
+    public static let logRssiLabels = ["gt55", "gt65", "gt75", "le75"]
+    /// At most one `radar_plot` per friend per this many seconds, unless the detail changes.
+    public static let logMinIntervalSec: Double = 30
+
+    /// Inclusive upper bounds; above the last bound → `gt250`; not finite / negative → `none`.
+    public static func meterBucket(_ m: Double?) -> String {
+        guard let m, m.isFinite, m >= 0 else { return "none" }
+        guard let i = logMeterBounds.firstIndex(where: { m <= $0 }) else { return logMeterLabels[logMeterLabels.count - 1] }
+        return logMeterLabels[i]
+    }
+
+    /// Strict lower bounds, strongest first; nil / not finite → `none`.
+    public static func rssiBucket(_ dbm: Double?) -> String {
+        guard let dbm, dbm.isFinite else { return "none" }
+        guard let i = logRssiBounds.firstIndex(where: { dbm > $0 }) else { return logRssiLabels[logRssiLabels.count - 1] }
+        return logRssiLabels[i]
+    }
+
+    /// core `radarPlotLogDetail`: `freshRssiDbm` only when the RSSI is at most 10 s old.
+    public static func logDetail(_ plot: Plot, freshRssiDbm: Double?) -> [String: String] {
+        let kind: String
+        switch plot.precision {
+        case .precise: kind = "exact"
+        case .approximate: kind = "approx"
+        case .closeBy: kind = "close"
+        }
+        return ["halo_b": meterBucket(plot.haloM), "gps_dist_b": meterBucket(plot.gpsDistanceM),
+                "rssi_b": rssiBucket(freshRssiDbm), "label": kind,
+                "rssi_override": plot.rssiOverride ? "true" : "false"]
+    }
+
+    /// LOC-FAR (core `strongRssiOverridesGps`): RSSI > -65 dBm (strict), 0 ≤ age ≤ 10 s, GPS distance > 10 m.
+    public static func strongRssiOverridesGps(gpsDistanceM: Double, rssiDbm: Double?, rssiAgeSec: Double?) -> Bool {
+        guard gpsDistanceM.isFinite, gpsDistanceM > closeRssiMinGpsM,
+              let rssi = rssiDbm, rssi.isFinite, rssi > closeRssiDbm,
+              let age = rssiAgeSec, age.isFinite, age >= 0, age <= closeRssiMaxAgeSec else { return false }
+        return true
     }
 
     /// UWB point (RADAR-2 precedence UWB > GPS): exact, no halo.

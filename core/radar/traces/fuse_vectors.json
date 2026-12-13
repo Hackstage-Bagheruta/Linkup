@@ -494,6 +494,7 @@
           "labelKind": "close",
           "clamped": false,
           "rangeM": null,
+          "rssiOverride": false,
           "own": {
             "lat": 43.96585,
             "lon": 28.64305,
@@ -555,6 +556,7 @@
           "labelKind": "exact",
           "clamped": false,
           "rangeM": 250,
+          "rssiOverride": false,
           "own": {
             "lat": 43.96585,
             "lon": 28.64305,

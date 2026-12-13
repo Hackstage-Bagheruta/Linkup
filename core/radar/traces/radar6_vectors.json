@@ -13,7 +13,10 @@
     ],
     "peerFixTtlSec": 45,
     "findReqMaxAgeSec": 3,
-    "findMinTxIntervalSec": 2
+    "findMinTxIntervalSec": 2,
+    "closeRssiDbm": -65,
+    "closeRssiMaxAgeSec": 10,
+    "closeRssiMinGpsM": 10
   },
   "smooth": [
     {
@@ -497,6 +500,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 100,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -542,6 +546,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 250,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -587,6 +592,7 @@
         "labelKind": "approx",
         "clamped": false,
         "rangeM": 50,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -632,6 +638,7 @@
         "labelKind": "close",
         "clamped": false,
         "rangeM": 25,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -677,6 +684,7 @@
         "labelKind": "close",
         "clamped": false,
         "rangeM": 25,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -722,6 +730,7 @@
         "labelKind": "approx",
         "clamped": false,
         "rangeM": 100,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -767,6 +776,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 100,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -900,6 +910,7 @@
         "labelKind": "exact",
         "clamped": true,
         "rangeM": 25,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -945,6 +956,7 @@
         "labelKind": "exact",
         "clamped": true,
         "rangeM": 50,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -990,6 +1002,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 100,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1035,6 +1048,7 @@
         "labelKind": "exact",
         "clamped": true,
         "rangeM": 250,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1080,6 +1094,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": null,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1153,6 +1168,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 50,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1212,6 +1228,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 250,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1265,6 +1282,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 100,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1310,6 +1328,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 100,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1355,6 +1374,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 100,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1400,6 +1420,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 100,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1445,6 +1466,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 100,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1490,6 +1512,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 250,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1535,6 +1558,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 250,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1580,6 +1604,7 @@
         "labelKind": "approx",
         "clamped": false,
         "rangeM": 25,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1633,6 +1658,7 @@
         "labelKind": "exact",
         "clamped": true,
         "rangeM": 50,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1678,6 +1704,7 @@
         "labelKind": "exact",
         "clamped": true,
         "rangeM": 25,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1723,6 +1750,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 50,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1795,6 +1823,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 100,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1880,6 +1909,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 100,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1925,6 +1955,7 @@
         "labelKind": "close",
         "clamped": false,
         "rangeM": 25,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -1970,6 +2001,7 @@
         "labelKind": "approx",
         "clamped": false,
         "rangeM": 25,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -2022,6 +2054,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 50,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -2177,6 +2210,7 @@
         "labelKind": "exact",
         "clamped": false,
         "rangeM": 100,
+        "rssiOverride": false,
         "own": {
           "lat": 43.96585,
           "lon": 28.64305,
@@ -2191,6 +2225,471 @@
           "samples": 1,
           "reset": false
         }
+      }
+    },
+    {
+      "id": "indoor_poor_gps_close_rssi",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 40,
+          "age": 1
+        },
+        "peer": {
+          "lat": 44.474390594,
+          "lon": 26.070964651,
+          "accuracyM": 50,
+          "rxAt": 104
+        },
+        "rssiDbm": -52,
+        "rssiAgeSec": 1,
+        "rssiDistanceM": 1.8,
+        "rangeM": 250
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 119.999993,
+        "distanceM": 1.8,
+        "trueDistanceM": 179.999976,
+        "haloM": 64.031242,
+        "label": "close by (~2 m)",
+        "labelKind": "close",
+        "clamped": false,
+        "rangeM": 250,
+        "rssiOverride": true,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 40,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 44.474391,
+          "lon": 26.070965,
+          "accuracyM": 50,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "indoor_poor_gps_rssi_unknown_distance",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 40,
+          "age": 1
+        },
+        "peer": {
+          "lat": 44.474390594,
+          "lon": 26.070964651,
+          "accuracyM": 50,
+          "rxAt": 104
+        },
+        "rssiDbm": -52,
+        "rssiAgeSec": 1,
+        "rangeM": 250
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 119.999993,
+        "distanceM": 0,
+        "trueDistanceM": 179.999976,
+        "haloM": 64.031242,
+        "label": "close by",
+        "labelKind": "close",
+        "clamped": false,
+        "rangeM": 250,
+        "rssiOverride": true,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 40,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 44.474391,
+          "lon": 26.070965,
+          "accuracyM": 50,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "indoor_poor_gps_rssi_boundary_minus65_no_override",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 40,
+          "age": 1
+        },
+        "peer": {
+          "lat": 44.474390594,
+          "lon": 26.070964651,
+          "accuracyM": 50,
+          "rxAt": 104
+        },
+        "rssiDbm": -65,
+        "rssiAgeSec": 1,
+        "rssiDistanceM": 3,
+        "rangeM": 250
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 119.999993,
+        "distanceM": 179.999976,
+        "trueDistanceM": 179.999976,
+        "haloM": 64.031242,
+        "label": "180 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 250,
+        "rssiOverride": false,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 40,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 44.474391,
+          "lon": 26.070965,
+          "accuracyM": 50,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "indoor_poor_gps_rssi_just_over_minus65_override",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 40,
+          "age": 1
+        },
+        "peer": {
+          "lat": 44.474390594,
+          "lon": 26.070964651,
+          "accuracyM": 50,
+          "rxAt": 104
+        },
+        "rssiDbm": -64.9,
+        "rssiAgeSec": 1,
+        "rssiDistanceM": 3,
+        "rangeM": 250
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 119.999993,
+        "distanceM": 3,
+        "trueDistanceM": 179.999976,
+        "haloM": 64.031242,
+        "label": "close by (~3 m)",
+        "labelKind": "close",
+        "clamped": false,
+        "rangeM": 250,
+        "rssiOverride": true,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 40,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 44.474391,
+          "lon": 26.070965,
+          "accuracyM": 50,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "indoor_poor_gps_rssi_stale_11s_no_override",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 40,
+          "age": 1
+        },
+        "peer": {
+          "lat": 44.474390594,
+          "lon": 26.070964651,
+          "accuracyM": 50,
+          "rxAt": 104
+        },
+        "rssiDbm": -52,
+        "rssiAgeSec": 11,
+        "rssiDistanceM": 1.8,
+        "rangeM": 250
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 119.999993,
+        "distanceM": 179.999976,
+        "trueDistanceM": 179.999976,
+        "haloM": 64.031242,
+        "label": "180 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 250,
+        "rssiOverride": false,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 40,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 44.474391,
+          "lon": 26.070965,
+          "accuracyM": 50,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "indoor_poor_gps_rssi_age_10s_override",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 40,
+          "age": 1
+        },
+        "peer": {
+          "lat": 44.474390594,
+          "lon": 26.070964651,
+          "accuracyM": 50,
+          "rxAt": 104
+        },
+        "rssiDbm": -52,
+        "rssiAgeSec": 10,
+        "rssiDistanceM": 1.8,
+        "rangeM": 250
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 119.999993,
+        "distanceM": 1.8,
+        "trueDistanceM": 179.999976,
+        "haloM": 64.031242,
+        "label": "close by (~2 m)",
+        "labelKind": "close",
+        "clamped": false,
+        "rangeM": 250,
+        "rssiOverride": true,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 40,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 44.474391,
+          "lon": 26.070965,
+          "accuracyM": 50,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "near_gps_strong_rssi_keeps_gps",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 3,
+          "age": 1
+        },
+        "peer": {
+          "lat": 44.4752,
+          "lon": 26.069100827,
+          "accuracyM": 3,
+          "rxAt": 104
+        },
+        "rssiDbm": -50,
+        "rssiAgeSec": 1,
+        "rssiDistanceM": 1.5,
+        "rangeM": 25
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 89.999965,
+        "distanceM": 7.999973,
+        "trueDistanceM": 7.999973,
+        "haloM": 4.242641,
+        "label": "~8 m",
+        "labelKind": "approx",
+        "clamped": false,
+        "rangeM": 25,
+        "rssiOverride": false,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 3,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 44.4752,
+          "lon": 26.069101,
+          "accuracyM": 3,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "weak_rssi_far_gps_keeps_gps",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 10,
+          "age": 1
+        },
+        "peer": {
+          "lat": 44.475739585,
+          "lon": 26.067690202,
+          "accuracyM": 10,
+          "rxAt": 104
+        },
+        "rssiDbm": -80,
+        "rssiAgeSec": 1,
+        "rssiDistanceM": 20,
+        "rangeM": 250
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 299.999972,
+        "distanceM": 119.999995,
+        "trueDistanceM": 119.999995,
+        "haloM": 14.142136,
+        "label": "120 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 250,
+        "rssiOverride": false,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 44.47574,
+          "lon": 26.06769,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "both_acc_bigger_than_distance_close_by",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 65,
+          "age": 1
+        },
+        "peer": {
+          "lat": 44.474861966,
+          "lon": 26.068827576,
+          "accuracyM": 80,
+          "rxAt": 104
+        },
+        "rangeM": 50
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 200.000036,
+        "distanceM": 39.999952,
+        "trueDistanceM": 39.999952,
+        "haloM": 103.077641,
+        "label": "close by (~103 m)",
+        "labelKind": "close",
+        "clamped": false,
+        "rangeM": 50,
+        "rssiOverride": false,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 65,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 44.474862,
+          "lon": 26.068828,
+          "accuracyM": 80,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "stale_fix_far",
+      "input": {
+        "now": 160,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 44.477107718,
+          "lon": 26.071673676,
+          "accuracyM": 10,
+          "rxAt": 100
+        },
+        "rssiDistanceM": 2,
+        "rssiDbm": -55,
+        "rssiAgeSec": 1,
+        "rangeM": 250
+      },
+      "expected": {
+        "kind": "list",
+        "source": "rssi",
+        "distanceM": 2,
+        "label": "Nearby, no direction (~2 m)"
       }
     }
   ],
@@ -2393,5 +2892,234 @@
         "intervalSec": 2
       }
     }
-  ]
+  ],
+  "log_constants": {
+    "meterBounds": [
+      2,
+      5,
+      10,
+      20,
+      50,
+      100,
+      250
+    ],
+    "meterLabels": [
+      "le2",
+      "le5",
+      "le10",
+      "le20",
+      "le50",
+      "le100",
+      "le250",
+      "gt250"
+    ],
+    "rssiBounds": [
+      -55,
+      -65,
+      -75
+    ],
+    "rssiLabels": [
+      "gt55",
+      "gt65",
+      "gt75",
+      "le75"
+    ],
+    "minIntervalSec": 30
+  },
+  "log_buckets": {
+    "meters": [
+      {
+        "m": -1,
+        "bucket": "none"
+      },
+      {
+        "m": 0,
+        "bucket": "le2"
+      },
+      {
+        "m": 2,
+        "bucket": "le2"
+      },
+      {
+        "m": 2.01,
+        "bucket": "le5"
+      },
+      {
+        "m": 5,
+        "bucket": "le5"
+      },
+      {
+        "m": 9.99,
+        "bucket": "le10"
+      },
+      {
+        "m": 10,
+        "bucket": "le10"
+      },
+      {
+        "m": 20,
+        "bucket": "le20"
+      },
+      {
+        "m": 50,
+        "bucket": "le50"
+      },
+      {
+        "m": 64.03,
+        "bucket": "le100"
+      },
+      {
+        "m": 100,
+        "bucket": "le100"
+      },
+      {
+        "m": 180,
+        "bucket": "le250"
+      },
+      {
+        "m": 250,
+        "bucket": "le250"
+      },
+      {
+        "m": 250.5,
+        "bucket": "gt250"
+      },
+      {
+        "m": 1000,
+        "bucket": "gt250"
+      },
+      {
+        "m": null,
+        "bucket": "none"
+      }
+    ],
+    "rssi": [
+      {
+        "dbm": -40,
+        "bucket": "gt55"
+      },
+      {
+        "dbm": -55,
+        "bucket": "gt65"
+      },
+      {
+        "dbm": -54.9,
+        "bucket": "gt55"
+      },
+      {
+        "dbm": -59,
+        "bucket": "gt65"
+      },
+      {
+        "dbm": -65,
+        "bucket": "gt75"
+      },
+      {
+        "dbm": -64.9,
+        "bucket": "gt65"
+      },
+      {
+        "dbm": -70,
+        "bucket": "gt75"
+      },
+      {
+        "dbm": -75,
+        "bucket": "le75"
+      },
+      {
+        "dbm": -75.1,
+        "bucket": "le75"
+      },
+      {
+        "dbm": -90,
+        "bucket": "le75"
+      },
+      {
+        "dbm": null,
+        "bucket": "none"
+      }
+    ],
+    "plots": [
+      {
+        "id": "indoor_poor_gps_close_rssi",
+        "detail": {
+          "halo_b": "le100",
+          "gps_dist_b": "le250",
+          "rssi_b": "gt55",
+          "label": "close",
+          "rssi_override": true
+        }
+      },
+      {
+        "id": "indoor_poor_gps_rssi_unknown_distance",
+        "detail": {
+          "halo_b": "le100",
+          "gps_dist_b": "le250",
+          "rssi_b": "gt55",
+          "label": "close",
+          "rssi_override": true
+        }
+      },
+      {
+        "id": "indoor_poor_gps_rssi_boundary_minus65_no_override",
+        "detail": {
+          "halo_b": "le100",
+          "gps_dist_b": "le250",
+          "rssi_b": "gt75",
+          "label": "exact",
+          "rssi_override": false
+        }
+      },
+      {
+        "id": "indoor_poor_gps_rssi_just_over_minus65_override",
+        "detail": {
+          "halo_b": "le100",
+          "gps_dist_b": "le250",
+          "rssi_b": "gt65",
+          "label": "close",
+          "rssi_override": true
+        }
+      },
+      {
+        "id": "indoor_poor_gps_rssi_stale_11s_no_override",
+        "detail": {
+          "halo_b": "le100",
+          "gps_dist_b": "le250",
+          "rssi_b": "none",
+          "label": "exact",
+          "rssi_override": false
+        }
+      },
+      {
+        "id": "indoor_poor_gps_rssi_age_10s_override",
+        "detail": {
+          "halo_b": "le100",
+          "gps_dist_b": "le250",
+          "rssi_b": "gt55",
+          "label": "close",
+          "rssi_override": true
+        }
+      },
+      {
+        "id": "near_gps_strong_rssi_keeps_gps",
+        "detail": {
+          "halo_b": "le5",
+          "gps_dist_b": "le10",
+          "rssi_b": "gt55",
+          "label": "approx",
+          "rssi_override": false
+        }
+      },
+      {
+        "id": "weak_rssi_far_gps_keeps_gps",
+        "detail": {
+          "halo_b": "le20",
+          "gps_dist_b": "le250",
+          "rssi_b": "le75",
+          "label": "exact",
+          "rssi_override": false
+        }
+      }
+    ]
+  }
 }

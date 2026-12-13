@@ -137,3 +137,44 @@ Open, not needed for v1: whether the UI should name the methods it used (`"GPS·
 point, which is the honest presentation of "the methods disagree". The iOS port closes the first half of that
 question: the friend card shows the method list and, on `conflict`, "Imprecise location — the signals
 disagree"; the radar still draws one point.
+
+## 8. LOC-FAR: strong BLE beats a far indoor GPS (task `6db53ab1`)
+
+Field bug (Sala Halo, 12–13 Dec): two friends standing together were drawn 100+ m apart. Indoors the
+phone reports a **confident but wrong** fix (Wi-Fi / cell positioning, accuracy 30–65 m, error 100–300 m),
+so `distance > halo` and r6 printed a far `"~N m"`. The iPhone log of that session shows RSSI median
+−59 dBm, 70 % of 8424 `peer_seen` samples above −65 dBm, while LOC frames flowed both ways.
+
+Rule (`plotR6` / `plotR6Fused`, extra inputs `rssiDbm` = CAL-2 Kalman RSSI and `rssiAgeSec`):
+
+| Condition (all) | Value |
+|---|---|
+| GPS distance of the smoothed fixes | `> RADAR6.closeRssiMinGpsM` = 10 m |
+| Kalman RSSI | `> RADAR6.closeRssiDbm` = −65 dBm (strict: −65.0 does not override) |
+| RSSI age | `0 ≤ age ≤ RADAR6.closeRssiMaxAgeSec` = 10 s |
+
+→ the point is `labelKind: 'close'`, label `"close by (~N m)"` with `N` = the RSSI distance (`"close by"`
+when unknown), `distanceM` = RSSI distance (never on the rim), bearing and halo unchanged,
+`trueDistanceM` still the GPS one, `rssiOverride: true`. Every other point has `rssiOverride: false`.
+UWB keeps precedence over all of this. Already true before LOC-FAR and pinned by vectors: a fix older than
+its TTL is not used (`stale_fix_far` → list), and when both accuracies exceed the distance the label is
+`"close by (~halo m)"`, never far.
+
+Android also stops a coarser NETWORK / PASSIVE fix from replacing a fresher, better GPS fix in
+`SharedLocationController` (a fix replaces the current one only if it is at least as accurate, or the
+current one is older than `RADAR3.ownFixMaxAgeSec`).
+
+**LOG-v1 field proof** — new event `radar_plot` (additive, LOG-v1 addendum rules: gate 2 ignores unknown
+`ev`), `peer` = the friend's usual truncated id, never coordinates. Written for a plotted GPS point at most
+once per friend per 30 s, or at once when the detail changes:
+
+| `detail` key | Values |
+|---|---|
+| `halo_b` / `gps_dist_b` | metres bucket, inclusive upper bounds: `le2 le5 le10 le20 le50 le100 le250 gt250`, `none` |
+| `rssi_b` | fresh (≤ 10 s) Kalman RSSI: `gt55` (> −55), `gt65` (−65 < x ≤ −55), `gt75` (−75 < x ≤ −65), `le75`, `none` |
+| `label` | `exact` / `approx` / `close` |
+| `rssi_override` | bool |
+
+Vectors: `radar6_vectors.json` `plot` ids `indoor_*`, `near_gps_strong_rssi_keeps_gps`,
+`weak_rssi_far_gps_keeps_gps`, `both_acc_bigger_than_distance_close_by`, `stale_fix_far`; `log_constants`
+and `log_buckets` for the LOG detail.

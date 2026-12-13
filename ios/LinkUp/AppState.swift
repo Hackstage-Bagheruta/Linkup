@@ -419,6 +419,8 @@ final class AppState: ObservableObject {
     @Published private(set) var demoBlockedPeers: Set<Data> = []
     #endif
     private var crowdRefreshTimer: Timer?
+    /// LOC-FAR: last `radar_plot` detail + time per friend (RAM only, throttles the LOG-v1 record).
+    private var radar6PlotLogState: [Data: (detail: [String: String], at: Double)] = [:]
     /// TE-1 / LOG-v1 relay counters: `relay_stats` every 60 s while the transport runs.
     private var relayStatsTimer: Timer?
     /// RADAR-3: 1 s policy tick (cheap; sending is rate-limited per friend by `Radar3.senderDecision`).
@@ -3552,8 +3554,14 @@ extension AppState {
         let viaInternet = !fused.used.contains(LocFuse.Method.ble)
         let history = radar6PeerHistory[friendId] ?? []
         let peerHistory = history.filter { $0.viaInternet == viaInternet }.map(\.fix)
+        // LOC-FAR (6db53ab1): the friend's fresh BLE signal (CAL-2 Kalman RSSI) can override a far indoor GPS distance.
+        let blePeer = discoveredPeers.first { $0.userId == friendId }
         guard let plot = Radar6.plotGPS(now: t, own: ownNow, peer: peer, ownHistory: ownHistory,
-                                        peerHistory: peerHistory) else { return nil }
+                                        peerHistory: peerHistory,
+                                        rssiDbm: blePeer?.smoothedRSSI,
+                                        rssiAgeSec: blePeer.map { t - $0.lastSeen.timeIntervalSince1970 },
+                                        rssiDistanceM: blePeer?.estimatedMeters) else { return nil }
+        radar6LogPlot(friendId: friendId, plot: plot, blePeer: blePeer, now: t)
         // Age of the freshest method that contributed: the fused fix is stamped `now`, but the GPS reading
         // inside it may be tens of seconds old, and the card must say so.
         let contributing = sources.filter { fused.used.contains($0.source) }
@@ -3562,11 +3570,25 @@ extension AppState {
             // Distance-only UWB (bearing outside the NI field of view): GPS bearing, UWB distance.
             var p = plot
             p.distanceM = uwbDistance
+            p.rssiOverride = false // UWB ranging outranks the RSSI estimate
             p.precision = Radar6.precision(distanceM: uwbDistance, haloM: p.haloM)
             p.label = Radar6.label(distanceM: uwbDistance, haloM: p.haloM)
             return (p, ageSec, viaInternet, true, fused.used, fused.conflict)
         }
         return (plot, ageSec, viaInternet, false, fused.used, fused.conflict)
+    }
+
+    /// LOC-FAR (LOC-FUSE §8): LOG-v1 `radar_plot` buckets for a GPS point, at most once per friend per 30 s
+    /// unless the detail changes. Never coordinates.
+    private func radar6LogPlot(friendId: Data, plot: Radar6.Plot, blePeer: RadarPeer?, now t: Double) {
+        let rssiAge = blePeer.map { t - $0.lastSeen.timeIntervalSince1970 }
+        let fresh = (rssiAge.map { $0 >= 0 && $0 <= Radar6.closeRssiMaxAgeSec } ?? false) ? blePeer?.smoothedRSSI : nil
+        let detail = Radar6.logDetail(plot, freshRssiDbm: fresh)
+        if let last = radar6PlotLogState[friendId], last.detail == detail, t - last.at < Radar6.logMinIntervalSec { return }
+        radar6PlotLogState[friendId] = (detail, t)
+        var values: [String: LogDetailValue] = detail.mapValues { .string($0) }
+        values["rssi_override"] = .bool(plot.rssiOverride)
+        eventLogger.logRadarPlot(peerId: friendId, detail: values, nowMs: Int64(t * 1000))
     }
 
     /// Every paired friend the radar can show: a point (fused GPS / UWB) or, if only seen over BLE, a list row.
