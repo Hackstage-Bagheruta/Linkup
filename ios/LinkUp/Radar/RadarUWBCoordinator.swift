@@ -512,11 +512,17 @@ final class RadarUWBCoordinator {
 
     private func syncFromRanging() {
         var next: [Data: RadarDirectionSource] = [:]
+        // DIRFRAME (task b38e79f6): read the sample WITH its age, so the range-rate solver can stamp the range
+        // with the instant it was measured instead of the instant this function happened to run. `syncFromRanging`
+        // is called from every heading callback and every gravity tick as well as from every observation, and a
+        // re-read of one observation must not become a second range sample (see `RangeRateBearingTracker.note`).
         if ranging.state == .precision,
            let friendID = ranging.selectedFriend,
            isPairedFriend(friendID),
-           let obs = ranging.estimate(for: friendID),
-           let source = directionSource(for: obs, friendID: friendID) {
+           let sample = ranging.lastSample(for: friendID),
+           !sample.isStale(staleAfter: ranging.staleAfter),
+           let source = directionSource(for: sample.observation, friendID: friendID,
+                                        ageSeconds: sample.ageSeconds) {
             next[friendID] = source
         }
         uwbSources = next
@@ -534,7 +540,8 @@ final class RadarUWBCoordinator {
     /// Find screen already renders as "look around"; and if the walker is standing still, or the friend looks
     /// stationary because no peer velocity ever arrived, the solver refuses and this returns the same
     /// distance-only source it would have returned before.
-    private func directionSource(for observation: PrecisionObservation, friendID: Data) -> RadarDirectionSource? {
+    private func directionSource(for observation: PrecisionObservation, friendID: Data,
+                                 ageSeconds: Double = 0) -> RadarDirectionSource? {
         let native = UWBDirectionMath.directionSource(
             from: observation,
             deviceHeadingDegrees: headingDegrees,
@@ -562,7 +569,7 @@ final class RadarUWBCoordinator {
             guard speed.isFinite, speed >= 0 else { return latchedOr(native) }
             velocity = (x: speed * sin(headingRad), y: speed * cos(headingRad))
         }
-        rangeRate.note(rangeMeters: Double(distance), velocity: velocity)
+        rangeRate.note(rangeMeters: Double(distance), velocity: velocity, ageSeconds: ageSeconds)
         // Defect 1: the arrow is what the LATCH holds, never the tracker's last window directly. `solve` only fills
         // an empty latch; a held arrow is not replaced while it is still valid (see `BearingLatch.update`).
         let solved = rangeRate.bearing().map {

@@ -72,6 +72,10 @@ product_sources=(
     "ios/LinkUp/Signal/BearingLatch.swift"
     "ios/LinkUp/Signal/FindPathStatus.swift"
     "ios/LinkUp/Signal/OwnVelocityEstimator.swift"
+    # DIRFRAME (task b38e79f6): the bearing solver the Find arrow actually comes from on a phone with no native
+    # nearby-interaction direction (`direction = nil` on iPhone 15 Pro / 15 Pro Max). Foundation only, so the
+    # geometry — frame, handedness, the straight-walk reflection twin — is exercised here instead of on a device.
+    "ios/LinkUp/Signal/RangeRateBearing.swift"
 )
 for source in "${product_sources[@]}"; do
     cp "$repo_root/$source" "$work/Sources/LinkUp/"
@@ -95,6 +99,9 @@ test_sources=(
     "ios/LinkUpTests/FindPathStatusTests.swift"
     # OWN-VELOCITY's own suite, extended with the PDR travel accumulator the guidance reads.
     "ios/LinkUpTests/OwnVelocityEstimatorTests.swift"
+    # DIRFRAME: the synthetic bearing table (peer at a known bearing, walker at a known velocity) and the
+    # straight-walk geometries the solver must refuse instead of answering with the mirror.
+    "ios/LinkUpTests/FindBearingFrameTests.swift"
     # UWB-MEASURED-PITCH (31bc4253): the measured attitude, the pitch it recovers, the sigma it collapses, the safe
     # degradation when Motion & Fitness is denied or gravity is NaN, and the red proof that the old 45° constant was
     # 30°+ wrong for a phone held flat at 2 m.

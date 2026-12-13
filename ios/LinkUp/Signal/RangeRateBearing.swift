@@ -64,6 +64,20 @@ public enum RangeRateBearing {
     public static let nearFieldGridDeg = 0.5
     public static let nearFieldRefineIters = 40
     public static let mirrorSeparationDeg = 45.0
+    /// DIRFRAME (task b38e79f6): the smallest separation between the winner and its REFLECTION about the
+    /// delta-v axis for the two to count as different hypotheses, degrees.
+    ///
+    /// Why this exists next to `mirrorSeparationDeg`. A walk at constant velocity makes the cost exactly
+    /// symmetric about the walk axis, so the twin of `theta` is `2 * axis - theta`, and the two wells are
+    /// `2 * |theta - axis|` apart — i.e. the twin moves INTO the `mirrorSeparationDeg` window exactly when the
+    /// peer is near the walk axis, which is the most common Find geometry there is. The runner-up scan skips
+    /// everything inside that window and so never compared the twin there: it returned one side as a confident
+    /// bearing. Measured on the synthetic table in `FindBearingFrameTests` (stationary peer, 4 m, straight
+    /// walk): 27 deg wrong at 10 deg off the walk axis and 51 deg wrong at 210 deg, both with a sigma of ~1 deg.
+    /// So the reflection is compared explicitly, and this is the band inside which the twin is the SAME answer:
+    /// `2 * 5 = 10` deg of separation means at most 5 deg of side ambiguity, well inside the ±25 deg wedge
+    /// `FindCompass` already draws, so refusing there would cost an arrow and buy nothing.
+    public static let mirrorTwinFloorDeg = 10.0
     public static let ambiguousCostRatio = 1.1
     /// Below this RMS speed (m/s) a party is treated as not moving. A quarter of a slow walk.
     public static let minPeerSpeedMps = 0.15
@@ -229,6 +243,25 @@ public enum RangeRateBearing {
     /// Compass bearing of a vector: 0 = north (+y), 90 = east (+x).
     public static func bearingOfVector(_ ux: Double, _ uy: Double) -> Double {
         wrap360(atan2(ux, uy) * degPerRad)
+    }
+
+    /// The instant a peer-range sample belongs to, on the caller's clock.
+    ///
+    /// DIRFRAME (task b38e79f6): a range sample is ONE MEASUREMENT, not one read of the measurement. The tracker is
+    /// fed from `syncFromRanging()`, which runs on every Nearby Interaction observation, on every compass heading
+    /// callback and on every gravity tick — and all three re-read the same `PrecisionRanging` observation. Stamping
+    /// a re-read with `clock()` therefore writes a second copy of the same `rho` at a later instant: a
+    /// zero-slope sample in the window, and a zero slope means "the range is not changing", which is a different
+    /// bearing. Taking the observation's own arrival time (`now - ageSeconds`) makes every re-read of one
+    /// observation the SAME instant, so the tracker's existing `t > last.t` dedupe drops it.
+    ///
+    /// Pure arithmetic on purpose: the call site cannot be compiled on a Linux host, so the rule that it depends
+    /// on is pinned here instead (`FindBearingFrameTests.testOneObservationIsOneRangeSample`).
+    public static func sampleTime(now: Double, ageSeconds: Double) -> Double {
+        guard now.isFinite else { return 0 }
+        guard ageSeconds.isFinite, ageSeconds > 0 else { return now }
+        let t = now - ageSeconds
+        return t.isFinite ? t : now
     }
 
     /// Least-squares slope through `window` ranges centred on `centre`, m/s. NaN when the window does not fit.
@@ -481,6 +514,7 @@ public enum RangeRateBearing {
             }
         }
 
+
         // Curvature from a least-squares quadratic over cost at +-1, +-2, +-3 degrees, NOT from a three-point
         // second difference: that divides a difference of three noisy numbers by h^2 = 3e-4, amplifying the noise
         // by 3000 and under-reporting sigma by ~3x — in the direction that draws a confident wrong arrow.
@@ -502,6 +536,37 @@ public enum RangeRateBearing {
         let sigmaDeg = (2 * sigma2 / curvature).squareRoot() * degPerRad
         if !(sigmaDeg <= maxSigmaDeg) {
             return BearingEstimate(verdict: .refuse, reason: "uncertain", bearingDeg: nil, sigmaDeg: nil, n: n)
+        }
+        // Noise first, then geometry: the sigma gate above answers "this window is too noisy", which is a
+        // different and more specific complaint than "these data fit two bearings equally well". The twin is
+        // therefore compared last, so a merely noisy window still reports `uncertain`.
+        // DIRFRAME (task b38e79f6): the REFLECTION twin, compared explicitly.
+        //
+        // The runner-up scan above is blind exactly where a straight walk puts the twin: it skips everything
+        // within `mirrorSeparationDeg` (45 deg) of the winner, and a constant-velocity walk places the twin at
+        // `2 * |theta - axis|` from it — so for a peer within 22.5 deg of the walk axis, or within 22.5 deg of the
+        // reversed axis, the second basin was never compared and one SIDE was returned as a confident bearing
+        // (measured: 27 deg wrong at 10 deg off the walk axis, 51 deg wrong at 210 deg, both sigma ~1 deg).
+        //
+        // The reflection about the delta-v axis is the exact twin of the model, not a heuristic: every residual
+        // is `rho_dot - r_hat(theta) . delta_v`, so if the delta-v directions were parallel the cost would be
+        // invariant under reflecting `theta` about that axis. Comparing the reflection therefore answers the
+        // question the runner-up scan was trying to answer, in the one place it cannot look.
+        var axisX = 0.0
+        var axisY = 0.0
+        for pair in pairs {
+            if pair.dx.isFinite { axisX += pair.dx }
+            if pair.dy.isFinite { axisY += pair.dy }
+        }
+        if hypot(axisX, axisY) > 0 {
+            let axisDeg = wrap360(atan2(axisX, axisY) * degPerRad)
+            let twin = wrap360(2 * axisDeg - theta)
+            if abs(wrap180(twin - theta)) > mirrorTwinFloorDeg {
+                let twinCost = nearFieldCost(pairs, twin)
+                if twinCost - cost1 <= ambiguousCostRatio * cost1 + 1e-12 {
+                    return BearingEstimate(verdict: .refuse, reason: "mirror_ambiguous", bearingDeg: nil, sigmaDeg: nil, n: n)
+                }
+            }
         }
         return BearingEstimate(verdict: .ok, reason: "", bearingDeg: theta, sigmaDeg: sigmaDeg, n: n)
     }

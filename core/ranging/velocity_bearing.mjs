@@ -137,6 +137,18 @@ export const VB_CONSTANTS = Object.freeze({
   nearFieldRefineIters: 40,
   /** Two bearings this far apart that fit equally well (within ambiguousCostRatio) are a mirror pair. */
   mirrorSeparationDeg: 45,
+  /*
+   * DIRFRAME (task b38e79f6): the smallest separation between the winner and its REFLECTION about the
+   * delta-v axis for the two to count as different hypotheses, degrees.
+   *
+   * A constant-velocity walk makes the cost exactly symmetric about the walk axis, so the twin sits at
+   * 2 * |theta - axis| — which is INSIDE mirrorSeparationDeg exactly when the peer is near the walk axis,
+   * the most common Find geometry there is. The runner-up scan skips that window, so it never saw the twin
+   * and handed back one side as a confident bearing. The reflection is therefore compared explicitly; this
+   * is the band in which the twin is the SAME answer (10 deg of separation = at most 5 deg of side
+   * ambiguity, well inside the ±25 deg wedge FindCompass already draws).
+   */
+  mirrorTwinFloorDeg: 10,
   ambiguousCostRatio: 1.1,
 });
 
@@ -417,6 +429,7 @@ export function solveFarField(pairs, opts = {}) {
     out.reason = 'uncertain';
     return out;
   }
+
   out.verdict = 'ok';
   out.reason = '';
   return out;
@@ -614,6 +627,35 @@ export function solveNearField(pairs, opts = {}) {
     out.reason = 'uncertain';
     return out;
   }
+  // Noise first, then geometry: the sigma gate above answers "this window is too noisy", which is a
+  // different and more specific complaint than "these data fit two bearings equally well". The twin is
+  // therefore compared last, so a merely noisy window still reports `uncertain`.
+  // DIRFRAME (task b38e79f6): the REFLECTION twin, compared explicitly. See `mirrorTwinFloorDeg`: the
+  // runner-up scan above skips everything within `mirrorSeparationDeg` of the winner, and a constant-velocity
+  // walk places the twin `2 * |theta - axis|` from it — so it is blind exactly where the twin is. The
+  // reflection about the delta-v axis is the model's exact twin (every residual is rho_dot - r_hat . delta_v,
+  // so parallel delta-v directions make the cost invariant under that reflection), not a heuristic.
+  {
+    let axisX = 0;
+    let axisY = 0;
+    for (const p of pairs) {
+      if (Number.isFinite(p.dx)) axisX += p.dx;
+      if (Number.isFinite(p.dy)) axisY += p.dy;
+    }
+    if (Math.hypot(axisX, axisY) > 0) {
+      const axisDeg = wrap360(Math.atan2(axisX, axisY) * DEG_PER_RAD);
+      const twin = wrap360(2 * axisDeg - theta);
+      if (Math.abs(wrap180(twin - theta)) > c.mirrorTwinFloorDeg) {
+        const twinCost = nearFieldCost(pairs, twin);
+        if (twinCost - cost1 <= c.ambiguousCostRatio * cost1 + 1e-12) {
+          out.reason = 'mirror_ambiguous';
+          out.mirrorGap = twinCost - cost1;
+          return out;
+        }
+      }
+    }
+  }
+
   out.verdict = 'ok';
   out.reason = '';
   return out;
