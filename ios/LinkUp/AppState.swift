@@ -3399,8 +3399,12 @@ extension AppState {
         let viaInternet = !fused.used.contains(LocFuse.Method.ble)
         let history = radar6PeerHistory[friendId] ?? []
         let peerHistory = history.filter { $0.viaInternet == viaInternet }.map(\.fix)
+        // FIELD-LOC-FAR: a strong BLE RSSI overrides a far distance from poor indoor GPS.
+        let reading = discoveredPeers.first { $0.userId == friendId }
         guard let plot = Radar6.plotGPS(now: t, own: ownNow, peer: peer, ownHistory: ownHistory,
-                                        peerHistory: peerHistory) else { return nil }
+                                        peerHistory: peerHistory,
+                                        rssiDistanceM: reading?.estimatedMeters,
+                                        rssiDbm: reading?.smoothedRSSI) else { return nil }
         // Age of the freshest method that contributed: the fused fix is stamped `now`, but the GPS reading
         // inside it may be tens of seconds old, and the card must say so.
         let contributing = sources.filter { fused.used.contains($0.source) }
@@ -3562,8 +3566,10 @@ extension AppState {
             self.radarDirectionSources[ana] = .gps(selfLat: 43.9658, selfLon: 28.6430, selfAccuracyMeters: 5,
                                                    peerLat: 43.96592, peerLon: 28.64315, peerAccuracyMeters: 6)
             let now = Date()
+            // FIELD-LOC-FAR: Ana's RSSI matches her 18 m GPS distance (-72 dBm is weak), so the demo
+            // still shows a real distance instead of being overridden to "close by".
             self.discoveredPeers = [
-                RadarPeer(userId: ana, displayName: "Ana", rawRSSI: -60, smoothedRSSI: -60, estimatedMeters: 15,
+                RadarPeer(userId: ana, displayName: "Ana", rawRSSI: -72, smoothedRSSI: -72, estimatedMeters: 15,
                           lastSeen: now, peripheralId: UUID()),
                 RadarPeer(userId: bob, displayName: "Bob", rawRSSI: -70, smoothedRSSI: -70, estimatedMeters: 8,
                           lastSeen: now, peripheralId: UUID()),

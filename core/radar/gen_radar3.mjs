@@ -484,6 +484,46 @@ const r6Cases = [
   ['peer_negative_rxat_list', { now: 105, own: ownR6(), peer: peerR6(60, 45, 6.1, { rxAt: -5 }), rssiDistanceM: 12, rangeM: 100 }],
   ['peer_future_rxat_outside_window_list', { now: 105, own: ownR6(), peer: peerR6(60, 45, 6.1, { rxAt: 200 }), rssiDistanceM: 12, rangeM: 100 }],
   ['peer_future_rxat_minor_skew_point', { now: 105, own: ownR6(), peer: peerR6(60, 45, 6.1, { rxAt: 106 }), rangeM: 100 }],
+  // FIELD-LOC-FAR (human lead, indoors in Halo Arena): both fixes carry poor accuracy (65 m / 70 m) and
+  // the GPS pair claims 120 m for phones that are 1.5 m apart. A strong RSSI (-58 dBm) is direct
+  // evidence of proximity, so the label becomes "close by (~2 m)" instead of a far GPS number, while the
+  // raw GPS label is kept in gpsLabel/gpsLabelKind for diagnostics.
+  ['indoor_poor_gps_close_rssi', {
+    now: 105,
+    own: ownR6({ accuracyM: 65 }),
+    peer: peerR6(120, 20, 70),
+    rssiDistanceM: 1.5,
+    rssiDbm: -58,
+    rangeM: 250,
+  }],
+  // Same geometry, weak RSSI (-72 dBm): no override, the approximate GPS label stands.
+  ['indoor_poor_gps_weak_rssi_no_override', {
+    now: 105,
+    own: ownR6({ accuracyM: 65 }),
+    peer: peerR6(120, 20, 70),
+    rssiDistanceM: 1.5,
+    rssiDbm: -72,
+    rangeM: 250,
+  }],
+  // Exactly at the threshold is NOT strong: the override is `> -65 dBm`.
+  ['indoor_poor_gps_rssi_at_threshold_no_override', {
+    now: 105,
+    own: ownR6({ accuracyM: 65 }),
+    peer: peerR6(120, 20, 70),
+    rssiDistanceM: 1.5,
+    rssiDbm: -65,
+    rangeM: 250,
+  }],
+  // A 300 m fix older than the 45 s TTL is not a position: it must never be drawn as a far distance,
+  // only the RSSI distance (~2 m) may appear in the no-direction list.
+  ['stale_fix_far', {
+    now: 170,
+    own: ownR6({ age: 1 }),
+    peer: peerR6(300, 45, 10, { rxAt: 100 }),
+    rssiDistanceM: 2,
+    rssiDbm: -55,
+    rangeM: 250,
+  }],
 ];
 const r6plot = r6Cases.map(([id, raw]) => {
   const input = roundInputs(raw);

@@ -31,6 +31,12 @@ object Radar6 {
     // Phase 2: used by senderDecision lastReqAt wiring (2 s floor while a REQ is fresh).
     const val FIND_MIN_TX_INTERVAL_SEC = 2L
 
+    /**
+     * FIELD-LOC-FAR: an RSSI stronger than this (dBm) proves the phones are next to each other, so it
+     * overrides a far GPS distance computed from poor indoor accuracy. -65 dBm ~ 1-2 m on a phone radio.
+     */
+    const val STRONG_RSSI_DBM = -65.0
+
     /** One position sample; [at] is local seconds (receive clock). */
     data class Fix(val lat: Double, val lon: Double, val accuracyM: Double, val at: Long)
 
@@ -144,6 +150,8 @@ object Radar6 {
      * r6 §1/§2/§4/§5: point + halo, or a "Nearby, no direction" list entry without GPS.
      * [peerMaxAgeSec] is 45 s for BLE and 60 s for a NET-LOC mailbox fix (caller picks); a [peer]
      * without [PeerFix.rxAt] ages on the newest [peerHistory] stamp and is rejected without one.
+     * [rssiDbm] is the peer's smoothed RSSI: stronger than [STRONG_RSSI_DBM] it overrides a far GPS
+     * distance (FIELD-LOC-FAR) and the label becomes "close by" on [rssiDistanceM].
      */
     fun plotR6(
         now: Long,
@@ -152,6 +160,7 @@ object Radar6 {
         ownHistory: List<Fix> = emptyList(),
         peerHistory: List<Fix> = emptyList(),
         rssiDistanceM: Double? = null,
+        rssiDbm: Double? = null,
         rangeM: Int? = null,
         peerMaxAgeSec: Long = PEER_FIX_TTL_SEC,
     ): Radar6Plot {
@@ -177,19 +186,33 @@ object Radar6 {
                 val trueDistanceM = Radar3.haversineMeters(smOwn.lat, smOwn.lon, smPeer.lat, smPeer.lon)
                 val bearingDeg = Radar3.initialBearingDegrees(smOwn.lat, smOwn.lon, smPeer.lat, smPeer.lon)
                 val haloM = sqrt(smOwn.accuracyM * smOwn.accuracyM + smPeer.accuracyM * smPeer.accuracyM)
-                val labelKind = labelKind(trueDistanceM, haloM)
+                val gpsKind = labelKind(trueDistanceM, haloM)
+                // FIELD-LOC-FAR: indoors both fixes can carry 50-100 m of accuracy and still claim a
+                // 100 m+ distance for a friend standing next to me. A strong RSSI is direct evidence of
+                // proximity, so it wins over that distance and the label becomes "close by".
+                val rssiOverride = rssiDbm != null && rssiDbm.isFinite() &&
+                    rssiDbm > STRONG_RSSI_DBM && gpsKind != "close"
+                val nearM = if (rssiDistanceM != null && rssiDistanceM.isFinite()) {
+                    max(0.0, rssiDistanceM)
+                } else {
+                    haloM
+                }
                 val clamped = rangeM != null && rangeM > 0 && trueDistanceM > rangeM
                 return Radar6Plot.Point(
                     bearingDeg = bearingDeg,
                     distanceM = if (clamped) rangeM!!.toDouble() else trueDistanceM,
                     trueDistanceM = trueDistanceM,
                     haloM = haloM,
-                    label = labelFor(labelKind, trueDistanceM, haloM),
-                    labelKind = labelKind,
+                    label = if (rssiOverride) closeByLabel(nearM) else labelFor(gpsKind, trueDistanceM, haloM),
+                    labelKind = if (rssiOverride) "close" else gpsKind,
                     clamped = clamped,
                     rangeM = rangeM,
                     own = smOwn,
                     peer = smPeer,
+                    gpsLabel = labelFor(gpsKind, trueDistanceM, haloM),
+                    gpsLabelKind = gpsKind,
+                    rssiOverride = rssiOverride,
+                    rssiDbm = if (rssiDbm != null && rssiDbm.isFinite()) rssiDbm else null,
                 )
             }
         }
@@ -217,8 +240,10 @@ object Radar6 {
     private fun labelFor(kind: String, distanceM: Double, haloM: Double): String = when (kind) {
         "exact" -> "${jsRound(distanceM)} m"
         "approx" -> "~${jsRound(distanceM)} m"
-        else -> "close by (~${jsRound(haloM)} m)"
+        else -> closeByLabel(haloM)
     }
+
+    private fun closeByLabel(nearM: Double): String = "close by (~${jsRound(nearM)} m)"
 
     /** JS `Math.round` (ties towards +infinity); every r6 distance/halo is positive. */
     private fun jsRound(x: Double): Long = Math.round(x)
@@ -243,6 +268,13 @@ sealed class Radar6Plot {
         val rangeM: Int?,
         val own: Radar6.SmoothedFix,
         val peer: Radar6.SmoothedFix,
+        /** Label the raw GPS distance would give (FIELD-LOC-FAR keeps it for diagnostics). */
+        val gpsLabel: String = label,
+        val gpsLabelKind: String = labelKind,
+        /** True when a strong RSSI overrode a far GPS distance: [label] is then "close by (~rssi m)". */
+        val rssiOverride: Boolean = false,
+        /** Peer RSSI (dBm) that drove [rssiOverride], null when unknown. */
+        val rssiDbm: Double? = null,
     ) : Radar6Plot()
 
     data class ListEntry(val distanceM: Double?, val label: String) : Radar6Plot()

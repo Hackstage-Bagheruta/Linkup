@@ -96,6 +96,44 @@ test('label boundaries: d <= u close, u < d <= 2u approx, d > 2u exact', () => {
   }
 });
 
+test('strong RSSI overrides a far poor-GPS distance, weak or exactly-threshold RSSI does not', () => {
+  const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
+  const close = plotR6(byId.indoor_poor_gps_close_rssi.input);
+  assert.equal(close.kind, 'point');
+  assert.equal(close.rssiOverride, true);
+  assert.equal(close.labelKind, 'close');
+  assert.equal(close.label, 'close by (~2 m)');
+  // The far GPS number is still available for diagnostics, but it is not what the user reads.
+  assert.equal(close.gpsLabelKind, 'approx');
+  assert.equal(close.gpsLabel, '~120 m');
+  assert.ok(!close.label.includes('120'), 'the displayed label must not carry the far GPS distance');
+
+  for (const id of ['indoor_poor_gps_weak_rssi_no_override', 'indoor_poor_gps_rssi_at_threshold_no_override']) {
+    const got = plotR6(byId[id].input);
+    assert.equal(got.rssiOverride, false, id);
+    assert.equal(got.labelKind, 'approx', id);
+    assert.equal(got.label, got.gpsLabel, id);
+  }
+
+  // The override needs a peer RSSI: without one nothing changes.
+  const noRssi = plotR6({ ...byId.indoor_poor_gps_close_rssi.input, rssiDbm: null });
+  assert.equal(noRssi.rssiOverride, false);
+  assert.equal(noRssi.labelKind, 'approx');
+
+  // An already-close GPS label is never rewritten (the override only ever moves a far label closer).
+  const alreadyClose = plotR6(byId.close_10m.input);
+  assert.equal(alreadyClose.labelKind, 'close');
+  assert.equal(alreadyClose.label, alreadyClose.gpsLabel);
+});
+
+test('a fix older than the peer TTL is never drawn as a far distance', () => {
+  const stale = plotR6(V.plot.find((c) => c.id === 'stale_fix_far').input);
+  assert.equal(stale.kind, 'list');
+  assert.equal(stale.source, 'rssi');
+  assert.equal(stale.distanceM, 2); // RSSI distance, not the 300 m stale fix
+  assert.equal(stale.label, 'Nearby, no direction (~2 m)');
+});
+
 test('smoothing accuracy never beats the newest fix (correlated-error floor)', () => {
   const floor = V.smooth.find((c) => c.id === 'correlated_floor_five_10m');
   assert.equal(floor.expected.accuracyM, 10);

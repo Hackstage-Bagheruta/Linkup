@@ -76,6 +76,7 @@ class Radar6ModelTest {
         ownHistory = fixes(input.optJSONArray("ownHistory")),
         peerHistory = fixes(input.optJSONArray("peerHistory")),
         rssiDistanceM = if (input.isNull("rssiDistanceM")) null else input.getDouble("rssiDistanceM"),
+        rssiDbm = if (input.isNull("rssiDbm")) null else input.getDouble("rssiDbm"),
         rangeM = if (input.isNull("rangeM")) null else input.getInt("rangeM"),
         peerMaxAgeSec = if (input.has("peerMaxAgeSec")) {
             input.getLong("peerMaxAgeSec")
@@ -94,6 +95,7 @@ class Radar6ModelTest {
         assertEquals(constants.getLong("peerFixTtlSec"), Radar6.PEER_FIX_TTL_SEC)
         assertEquals(constants.getLong("findReqMaxAgeSec"), Radar6.FIND_REQ_MAX_AGE_SEC)
         assertEquals(constants.getLong("findMinTxIntervalSec"), Radar6.FIND_MIN_TX_INTERVAL_SEC)
+        assertEquals(constants.getDouble("strongRssiDbm"), Radar6.STRONG_RSSI_DBM, 0.0)
     }
 
     @Test
@@ -204,6 +206,9 @@ class Radar6ModelTest {
             if (exp.getString("kind") == "point") {
                 val point = plot as Radar6Plot.Point
                 assertEquals("$id labelKind", exp.getString("labelKind"), point.labelKind)
+                assertEquals("$id gpsLabelKind", exp.getString("gpsLabelKind"), point.gpsLabelKind)
+                assertEquals("$id gpsLabel", exp.getString("gpsLabel"), point.gpsLabel)
+                assertEquals("$id rssiOverride", exp.getBoolean("rssiOverride"), point.rssiOverride)
                 assertEquals("$id clamped", exp.getBoolean("clamped"), point.clamped)
                 assertNear(exp.getDouble("bearingDeg"), point.bearingDeg, "$id bearing", tolerance)
                 assertNear(exp.getDouble("distanceM"), point.distanceM, "$id distance", tolerance)
@@ -248,6 +253,48 @@ class Radar6ModelTest {
                 }
             }
         }
+    }
+
+    /**
+     * FIELD-LOC-FAR (human lead, Halo Arena): indoors a pair of 50-100 m fixes can claim 100 m+ for
+     * friends standing next to each other. A strong RSSI (> [Radar6.STRONG_RSSI_DBM]) overrides that
+     * distance; weak or exactly-threshold RSSI does not, and a fix older than the TTL is never a distance.
+     */
+    @Test
+    fun strongRssiOverridesAFarPoorGpsDistance() {
+        val cases = loadVectors().getJSONArray("plot")
+
+        fun input(id: String): JSONObject {
+            for (i in 0 until cases.length()) {
+                val c = cases.getJSONObject(i)
+                if (c.getString("id") == id) return c.getJSONObject("input")
+            }
+            error("missing vector $id")
+        }
+
+        val close = plotFor(input("indoor_poor_gps_close_rssi")) as Radar6Plot.Point
+        assertTrue("strong RSSI must override the GPS distance", close.rssiOverride)
+        assertEquals("close", close.labelKind)
+        assertEquals("close by (~2 m)", close.label)
+        // The far GPS number stays available for diagnostics, but it is not what the user reads.
+        assertEquals("approx", close.gpsLabelKind)
+        assertEquals("~120 m", close.gpsLabel)
+        assertFalse("label must not carry the far GPS distance", close.label.contains("120"))
+
+        for (id in listOf(
+            "indoor_poor_gps_weak_rssi_no_override",
+            "indoor_poor_gps_rssi_at_threshold_no_override",
+        )) {
+            val point = plotFor(input(id)) as Radar6Plot.Point
+            assertFalse("$id: no override", point.rssiOverride)
+            assertEquals("$id labelKind", "approx", point.labelKind)
+            assertEquals("$id label", point.gpsLabel, point.label)
+        }
+
+        // A stale far fix is never drawn as a distance: only the RSSI distance appears, in the list.
+        val stale = plotFor(input("stale_fix_far")) as Radar6Plot.ListEntry
+        assertEquals(2.0, stale.distanceM!!, 1e-6)
+        assertEquals("Nearby, no direction (~2 m)", stale.label)
     }
 
     @Test

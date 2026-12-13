@@ -17,6 +17,9 @@ public enum Radar6 {
     public static let warmerColderMaxM: Double = 10
     /// Find: haptic tick for every 2 m of approach.
     public static let hapticStepM: Double = 2
+    /// FIELD-LOC-FAR: an RSSI stronger than this (dBm) proves the phones are next to each other, so it
+    /// overrides a far GPS distance computed from poor indoor accuracy. -65 dBm ≈ 1-2 m on a phone radio.
+    public static let strongRssiDbm: Double = -65
 
     public struct Fix: Equatable, Sendable {
         public var latitude: Double
@@ -102,6 +105,13 @@ public enum Radar6 {
         public var haloM: Double
         public var precision: Precision
         public var label: String
+        /// Precision the raw GPS distance would give (FIELD-LOC-FAR keeps it for diagnostics).
+        public var gpsPrecision: Precision? = nil
+        public var gpsLabel: String? = nil
+        /// True when a strong RSSI overrode a far GPS distance: `label` is then "close by (~rssi m)".
+        public var rssiOverride: Bool = false
+        /// Peer RSSI (dBm) that drove `rssiOverride`, nil when unknown.
+        public var rssiDbm: Double? = nil
     }
 
     public static func uncertaintyM(ownAccuracyM: Double, peerAccuracyM: Double) -> Double {
@@ -119,8 +129,13 @@ public enum Radar6 {
         switch precision(distanceM: d, haloM: u) {
         case .precise: return "\(Int(d.rounded())) m"
         case .approximate: return "~\(Int(d.rounded())) m"
-        case .closeBy: return "close by (~\(Int(u.rounded())) m)"
+        case .closeBy: return closeByLabel(u)
         }
+    }
+
+    /// "close by (~N m)" — the r6 close label, on the halo or on an overriding RSSI distance.
+    public static func closeByLabel(_ nearM: Double) -> String {
+        "close by (~\(Int(max(0, nearM).rounded())) m)"
     }
 
     /// Current own fix as the reference gets it (age ≤ 10 s required).
@@ -139,7 +154,10 @@ public enum Radar6 {
 
     /// Port of `plotR6` (point branch): own fix ≤ 10 s and a peer fix (caller enforces 45 s BLE / 60 s NET) →
     /// point from the smoothed positions; nil → "Nearby, no direction" list. `history` excludes the current fix.
+    /// `rssiDbm` is the peer's smoothed RSSI: stronger than `strongRssiDbm` it overrides a far GPS distance
+    /// (FIELD-LOC-FAR) and the label becomes "close by" on `rssiDistanceM`.
     public static func plotGPS(now: Double, own: OwnNow?, peer: Fix?, ownHistory: [Fix] = [], peerHistory: [Fix] = [],
+                               rssiDistanceM: Double? = nil, rssiDbm: Double? = nil,
                                peerMaxAgeSec: Double = peerFixTtlSec) -> Plot? {
         guard let own, var p = peer,
               own.latitude.isFinite, own.longitude.isFinite, own.accuracyM.isFinite, own.accuracyM > 0,
@@ -155,8 +173,18 @@ public enum Radar6 {
         let d = RadarDirectionMath.haversineDistanceMeters(lat1: o.latitude, lon1: o.longitude, lat2: f.latitude, lon2: f.longitude)
         let bearing = RadarDirectionMath.initialBearingDegrees(lat1: o.latitude, lon1: o.longitude, lat2: f.latitude, lon2: f.longitude)
         let u = uncertaintyM(ownAccuracyM: o.accuracyM, peerAccuracyM: f.accuracyM)
-        return Plot(bearingDeg: bearing, distanceM: d, haloM: u, precision: precision(distanceM: d, haloM: u),
-                    label: label(distanceM: d, haloM: u))
+        let gpsPrecision = precision(distanceM: d, haloM: u)
+        let gpsLabel = label(distanceM: d, haloM: u)
+        // FIELD-LOC-FAR: indoors both fixes can carry 50-100 m of accuracy and still claim a 100 m+
+        // distance for a friend standing next to me. A strong RSSI is direct evidence of proximity, so it
+        // wins over that distance and the label becomes "close by", never a far number.
+        let rssiWins = (rssiDbm ?? -Double.infinity) > strongRssiDbm && gpsPrecision != .closeBy
+        let nearM = max(0, rssiDistanceM ?? u)
+        return Plot(bearingDeg: bearing, distanceM: d, haloM: u,
+                    precision: rssiWins ? .closeBy : gpsPrecision,
+                    label: rssiWins ? closeByLabel(nearM) : gpsLabel,
+                    gpsPrecision: gpsPrecision, gpsLabel: gpsLabel,
+                    rssiOverride: rssiWins, rssiDbm: rssiDbm?.isFinite == true ? rssiDbm : nil)
     }
 
     /// UWB point (RADAR-2 precedence UWB > GPS): exact, no halo.

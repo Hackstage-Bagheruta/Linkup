@@ -1109,6 +1109,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 ownHistory = ownHistory,
                 peerHistory = radar6History.history(peerIdHex),
                 rssiDistanceM = snap.distanceM,
+                rssiDbm = snap.filteredRssiDbm,
                 rangeM = null,
                 peerMaxAgeSec = source?.maxAgeSec ?: Radar6.PEER_FIX_TTL_SEC,
             )
@@ -1145,7 +1146,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         val own = ownRadarFix(nowSec)
         val ownFix = own?.let { Radar6.OwnFix(it.lat, it.lon, it.fix.accuracyM, it.fix.age) }
         val source = radar6PeerFix(peerId, nowSec)
-        val rssi = peerRegistry.snapshots().firstOrNull { it.userId == peerId }?.distanceM
+        val snap = peerRegistry.snapshots().firstOrNull { it.userId == peerId }
+        val rssi = snap?.distanceM
         val plot = Radar6.plotR6(
             now = nowSec,
             own = ownFix,
@@ -1153,6 +1155,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             ownHistory = radar6History.ownHistory(),
             peerHistory = radar6History.history(peerIdHex),
             rssiDistanceM = rssi,
+            rssiDbm = snap?.filteredRssiDbm,
             rangeM = null,
             peerMaxAgeSec = source?.maxAgeSec ?: Radar6.PEER_FIX_TTL_SEC,
         )
@@ -1471,6 +1474,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             ownHistory = radar6History.ownHistory(),
             peerHistory = radar6History.history(peerId.toHex()),
             rssiDistanceM = snap?.distanceM,
+            rssiDbm = snap?.filteredRssiDbm,
             rangeM = null,
             peerMaxAgeSec = source?.maxAgeSec ?: Radar6.PEER_FIX_TTL_SEC,
         )

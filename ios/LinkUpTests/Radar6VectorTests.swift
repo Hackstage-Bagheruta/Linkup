@@ -61,6 +61,52 @@ final class Radar6VectorTests: XCTestCase {
         }
     }
 
+    /// FIELD-LOC-FAR (human lead, Halo Arena): indoors a pair of 50-100 m fixes can claim 100 m+ for
+    /// friends standing next to each other. A strong RSSI (> `Radar6.strongRssiDbm`) overrides that
+    /// distance; weak or exactly-threshold RSSI does not, and a fix older than the TTL is never a distance.
+    func testStrongRssiOverridesAFarPoorGpsDistance() throws {
+        let cases = try XCTUnwrap(try vectors()["plot"] as? [[String: Any]])
+        func input(_ id: String) throws -> [String: Any] {
+            let match = try XCTUnwrap(cases.first { $0["id"] as? String == id }, id)
+            return try XCTUnwrap(match["input"] as? [String: Any], id)
+        }
+        func plot(_ id: String) throws -> Radar6.Plot? {
+            let i = try input(id)
+            let now = try XCTUnwrap(num(i["now"]))
+            let own = (i["own"] as? [String: Any]).map {
+                Radar6.OwnNow(latitude: num($0["lat"]) ?? .nan, longitude: num($0["lon"]) ?? .nan,
+                              accuracyM: num($0["accuracyM"]) ?? .nan, ageSec: num($0["age"]) ?? .nan)
+            }
+            let peer = (i["peer"] as? [String: Any]).map {
+                Radar6.Fix(latitude: num($0["lat"]) ?? .nan, longitude: num($0["lon"]) ?? .nan,
+                           accuracyM: num($0["accuracyM"]) ?? .nan, t: num($0["rxAt"]) ?? .nan)
+            }
+            return Radar6.plotGPS(now: now, own: own, peer: peer,
+                                  ownHistory: fixes(i["ownHistory"]), peerHistory: fixes(i["peerHistory"]),
+                                  rssiDistanceM: num(i["rssiDistanceM"]), rssiDbm: num(i["rssiDbm"]),
+                                  peerMaxAgeSec: num(i["peerMaxAgeSec"]) ?? Radar6.peerFixTtlSec)
+        }
+
+        let close = try XCTUnwrap(try plot("indoor_poor_gps_close_rssi"))
+        XCTAssertTrue(close.rssiOverride)
+        XCTAssertEqual(close.precision, .closeBy)
+        XCTAssertEqual(close.label, "close by (~2 m)")
+        XCTAssertEqual(close.gpsPrecision, .approximate)
+        XCTAssertEqual(close.gpsLabel, "~120 m")
+        XCTAssertFalse(close.label.contains("120"), "label must not carry the far GPS distance")
+
+        for id in ["indoor_poor_gps_weak_rssi_no_override", "indoor_poor_gps_rssi_at_threshold_no_override"] {
+            let point = try XCTUnwrap(try plot(id), id)
+            XCTAssertFalse(point.rssiOverride, id)
+            XCTAssertEqual(point.precision, .approximate, id)
+            XCTAssertEqual(point.label, point.gpsLabel, id)
+        }
+
+        // A stale far fix is never drawn as a distance: only the RSSI distance appears, in the list.
+        XCTAssertNil(try plot("stale_fix_far"), "a 300 m fix older than the TTL is not a position")
+        XCTAssertEqual(Radar6.listLabel(rssiDistanceM: 2), "Nearby, no direction (~2 m)")
+    }
+
     func testRangeVectors() throws {
         let cases = try XCTUnwrap(try vectors()["range"] as? [[String: Any]])
         XCTAssertGreaterThanOrEqual(cases.count, 10)
@@ -91,6 +137,7 @@ final class Radar6VectorTests: XCTestCase {
             let plot = Radar6.plotGPS(
                 now: now, own: own, peer: peer,
                 ownHistory: fixes(input["ownHistory"]), peerHistory: fixes(input["peerHistory"]),
+                rssiDistanceM: num(input["rssiDistanceM"]), rssiDbm: num(input["rssiDbm"]),
                 peerMaxAgeSec: num(input["peerMaxAgeSec"]) ?? Radar6.peerFixTtlSec
             )
             switch expected["kind"] as? String {
@@ -110,6 +157,9 @@ final class Radar6VectorTests: XCTestCase {
                 case .closeBy: kind = "close"
                 }
                 XCTAssertEqual(kind, expected["labelKind"] as? String, id)
+                // FIELD-LOC-FAR: the raw GPS label stays available for diagnostics.
+                XCTAssertEqual(plot.gpsLabel, expected["gpsLabel"] as? String, id)
+                XCTAssertEqual(plot.rssiOverride, expected["rssiOverride"] as? Bool, id)
                 // Rim clamp: screen radius at range R on a 100 px radar.
                 if let range = num(input["rangeM"]) {
                     let s = Radar6.screenRadius(distanceM: plot.distanceM, rangeM: range, maxRadius: 100)
