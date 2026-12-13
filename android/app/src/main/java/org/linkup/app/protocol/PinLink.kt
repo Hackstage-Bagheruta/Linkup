@@ -50,6 +50,10 @@ object PinConstants {
     const val MAX_T: Long = 9_999_999_999L
     const val TTL_SEC: Long = 1800
     const val FUTURE_SKEW_SEC: Long = 300
+    /** PIN-1 v1.1 (human-lead directive, matches iOS DirectPinNav): inside this radius "You're right here". */
+    const val ARRIVED_M: Double = 3.0
+    /** Inside this radius the friend's own BLE proximity may be shown next to the arrow. */
+    const val BLE_HANDOFF_M: Double = 15.0
     const val LABEL_EXPIRED: String = "Pin expired"
     const val LABEL_FUTURE: String = "Pin not valid yet"
     const val LABEL_NO_FIX: String = "Waiting for your location"
@@ -94,6 +98,8 @@ data class PinGuidance(
     val state: GuidanceState,
     val bearingDeg: Double?,
     val distanceM: Int?,
+    /** PIN-1 v1.1: true inside [PinConstants.BLE_HANDOFF_M] on the arrow/arrived rows. */
+    val bleCloseRange: Boolean = false,
     val label: String,
 )
 
@@ -209,8 +215,8 @@ object PinLinkCodec {
         return if (r >= 360.0) 0.0 else r
     }
 
-    /** The arrived rule on raw values: inclusive. */
-    fun isArrived(d: Double, ownAccM: Double, pinAcc: Int): Boolean = d <= ownAccM + pinAcc
+    /** PIN-1 v1.1: the arrived rule on the raw distance, against the fixed 3 m radius (inclusive). */
+    fun isArrived(d: Double): Boolean = d <= PinConstants.ARRIVED_M
 
     /**
      * Compass guidance from the receiver's LIVE position toward a STATIC pin, evaluated in the
@@ -229,31 +235,42 @@ object PinLinkCodec {
                 state = GuidanceState.EXPIRED,
                 bearingDeg = null,
                 distanceM = null,
+                bleCloseRange = false,
                 label = if (status == PinStatus.FUTURE) PinConstants.LABEL_FUTURE else PinConstants.LABEL_EXPIRED,
             )
         }
         val ownOk = ownLat != null && ownLon != null && ownAccM != null &&
             ownLat.isFinite() && ownLon.isFinite() && ownAccM.isFinite() && ownAccM > 0.0
         if (!ownOk) {
-            return PinGuidance(GuidanceState.NO_FIX, null, null, PinConstants.LABEL_NO_FIX)
+            return PinGuidance(
+                state = GuidanceState.NO_FIX,
+                bearingDeg = null,
+                distanceM = null,
+                bleCloseRange = false,
+                label = PinConstants.LABEL_NO_FIX,
+            )
         }
         val pinLat = pin.lat.toDouble()
         val pinLon = pin.lon.toDouble()
         val d = Radar3.haversineMeters(ownLat!!, ownLon!!, pinLat, pinLon)
         val distanceM = roundDistanceM(d)
-        if (isArrived(d, ownAccM!!, pin.acc)) {
+        // v1.1: BLE proximity is shown inside 15 m; the fixed 3 m radius is the only arrived rule.
+        val bleCloseRange = d <= PinConstants.BLE_HANDOFF_M
+        if (isArrived(d)) {
             return PinGuidance(
                 state = GuidanceState.ARRIVED,
                 bearingDeg = null,
                 distanceM = distanceM,
-                label = "You're there (~${formatDistance(distanceM)})",
+                bleCloseRange = bleCloseRange,
+                label = "You're right here (~${formatDistance(distanceM)})",
             )
         }
         return PinGuidance(
             state = GuidanceState.ARROW,
             bearingDeg = roundBearingDeg(Radar3.initialBearingDegrees(ownLat, ownLon, pinLat, pinLon)),
             distanceM = distanceM,
-            label = "${formatDistance(distanceM)} away",
+            bleCloseRange = bleCloseRange,
+            label = "~${formatDistance(distanceM)} away",
         )
     }
 }
