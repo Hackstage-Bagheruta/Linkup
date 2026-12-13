@@ -143,6 +143,15 @@ jobs:
       - name: "Announcement ingest: peer-relayed == web-fetched (signature, dedupe, hops, pending keys)"
         run: node --test core/announce/ingest.test.mjs
       - run: node --test core/uwb/uwb.test.mjs tools/ranging/motion_bearing_sim.test.mjs tools/ranging/bearing_error_budget.test.mjs
+      # ANNOUNCE-OFFLINE-RELAY (7ae700aa, P0): the chain a festival depends on, end to end. Boots the REAL
+      # organizer backend in-process on loopback (:memory:), publishes a REAL desk-signed announcement, has ONE
+      # phone fetch it over real HTTP (keys + announcements), then cuts the network for every other phone and
+      # requires the announcement to arrive over the BLE relay and verify there — including the phone that has
+      # never fetched the org keys, which must HOLD it and re-verify when the key arrives offline, never display
+      # it early. No live host is contacted and no report is posted: everything is 127.0.0.1 + :memory:.
+      - name: "Announcement offline relay: fetch on one phone → BLE → airplane-mode phone still verifies"
+        run: node --test tools/e2e/announce_offline_relay.test.mjs
+      - run: node --test core/uwb/uwb.test.mjs tools/ranging/motion_bearing_sim.test.mjs
       # UWB-DIRECTION-ALGO (563ada23): the bearing-from-range-rate solver. core/ is this repo's shared, pure,
       # ported-algorithm layer and ios/LinkUp/Signal/RangeRateBearing.swift replays the SAME vectors file
       # (core/ranging/traces/velocity_bearing_vectors.json) in RangeRateBearingTests, so this step is one half

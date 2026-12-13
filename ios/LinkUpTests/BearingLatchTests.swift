@@ -257,11 +257,18 @@ final class BearingLatchTests: XCTestCase {
                        .ttlExpired)
     }
 
-    func testDistanceIsReportedBeforeTravel() {
-        // Distance and travel can both be broken on the same call: the peer's motion is the more specific reason.
+    func testARangeJumpOwnTravelExplainsIsAttributedToTravel() {
+        // UWB-TANGENTIAL-INVALIDATION (rule 2 attribution): `distance_jumped` now means "the range moved by more
+        // than my own travel can account for". Here 7 m of own travel explains the 5 m range change, so the
+        // specific reason is that WE walked, not that the peer jumped - and the wedge term for own travel covers it.
         var latch = BearingLatch()
         obtain(&latch, at: 1_000, range: 4.0, travel: 2.0)
         XCTAssertEqual(latch.update(nowMs: 1_500, peerKey: "a", rangeM: 9.0, travelM: 9.0, solve: nil),
+                       .travelled)
+        // ...and an unexplained jump still reports the peer.
+        var still = BearingLatch()
+        obtain(&still, at: 1_000, range: 4.0, travel: 2.0)
+        XCTAssertEqual(still.update(nowMs: 1_500, peerKey: "a", rangeM: 9.0, travelM: 2.0, solve: nil),
                        .distanceJumped)
     }
 
