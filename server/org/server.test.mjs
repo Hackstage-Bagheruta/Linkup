@@ -13,6 +13,7 @@ import {
   buildResolveFrame,
   decodeFrame,
   signedBytes,
+  srcIdFor,
   voteTtlSec,
 } from '../../core/reports/report.mjs';
 import { keyFromSeed } from '../../core/reports/report.mjs';
@@ -25,6 +26,16 @@ import {
   enrollTimedSignedBytes,
 } from '../org/server.mjs';
 import { FRAME_DECODE_REASONS, e6ToDegString, frameRejectionCode } from '../org/reports.mjs';
+// ORG-KEYS: the public key ring module (GET /org/v1/keys).
+import {
+  DEBUG_BUNDLED_DEMO_KEY,
+  assertPublicKeyShape,
+  keyCollisions,
+  keyRecord,
+  keysResponse,
+  parseRetiredKeys,
+} from '../org/keys.mjs';
+import { all } from '../org/db.mjs';
 import { keyFromSeed as heatKeyFromSeed, buildHeatmapFrame } from '../../core/heatmap/heatmap.mjs';
 
 const DEMO_SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
@@ -78,12 +89,21 @@ function makeDevice(seedHex = crypto.randomBytes(32).toString('hex')) {
   };
 }
 
-async function boot(t, { dbPath = ':memory:' } = {}) {
-  let clock = T0;
+async function boot(t, {
+  dbPath = ':memory:',
+  // ORG-KEYS: a rotation test needs to boot the SAME database under a different signing key.
+  signingSeedHex = DEMO_SEED,
+  signingKeyId = 1,
+  retiredKeys = null,
+  now: startClock = T0,
+} = {}) {
+  let clock = startClock;
   const app = createOrgServer({
     port: 0,
     dbPath,
-    signingSeedHex: DEMO_SEED,
+    signingSeedHex,
+    signingKeyId,
+    retiredKeys,
     deskToken: 'test-bootstrap-lead-token-0123456789',
     now: () => clock,
     log: () => {},
@@ -1263,4 +1283,345 @@ test('HEAT honesty: a dead uplink is reported as NOT DEPLOYED, not as a plain ou
       app.close();
     }
   });
+});
+
+// =============================================================================================
+// ORG-KEYS (announcement key distribution): GET /org/v1/keys serves the PUBLIC key ring.
+//
+// Why these tests exist: both app trust stores ship EMPTY (android/app/src/main/assets/org_keys.json,
+// ios/LinkUp/Resources/org_keys.json), so before this endpoint NOTHING on a shipping build could
+// verify a desk announcement. The point of the endpoint is exactly one property — a frame the desk
+// really signed verifies under the keys it served, and nothing secret rides along — so that is what
+// is measured here, against the repo's own createOrgServer.
+// =============================================================================================
+
+test('ORG-KEYS: GET /org/v1/keys serves the PUBLIC key ring a phone needs to verify a desk frame', async (t) => {
+  const ctx = await boot(t);
+
+  /** Publish one REAL desk announcement and return its signed frame hex. */
+  async function publishAlert(text) {
+    const res = await ctx.call('POST', '/org/v1/announcements', {
+      token: ctx.leadToken,
+      body: { kind: 'alert', text, audience: { kind: 'all', zone_ids: [] }, expires_ts: ctx.nowSec() + 600 },
+    });
+    assert.equal(res.status, 201, JSON.stringify(res.json));
+    return res.json.frame_hex;
+  }
+
+  await t.test('unauthenticated 200, honest cache headers, 304 revalidation, 405 on a write', async () => {
+    // No Authorization header anywhere in this test: public key material, no credential.
+    const res = await ctx.call('GET', '/org/v1/keys');
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal(
+      res.headers.get('cache-control'),
+      'public, max-age=300, must-revalidate',
+      'public key material is cacheable and must be revalidated after max-age (never no-store, never stale-while-revalidate)',
+    );
+    assert.notEqual(res.headers.get('cache-control'), 'no-store', 'the rest of the service is no-store; this route is not');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    const etag = res.headers.get('etag');
+    assert.match(String(etag), /^"[0-9a-f]{32}"$/, 'a content-derived, quoted ETag');
+
+    // Revalidation is a bodyless 304 with the SAME cache policy: no second copy of the keys.
+    const again = await fetch(`${ctx.base}/org/v1/keys`, { headers: { 'if-none-match': String(etag) } });
+    assert.equal(again.status, 304);
+    assert.equal(again.headers.get('cache-control'), 'public, max-age=300, must-revalidate');
+    assert.equal(await again.text(), '');
+
+    // ...and a request without the tag still gets the keys (the tag is an optimisation, not a gate).
+    assert.equal((await fetch(`${ctx.base}/org/v1/keys`)).status, 200);
+
+    // A write is refused with the contract's 405 + Allow, not silently ignored.
+    const post = await ctx.call('POST', '/org/v1/keys', { token: ctx.leadToken, body: {} });
+    assert.equal(post.status, 405);
+    assert.equal(post.json.error, 'method_not_allowed');
+    assert.equal(post.headers.get('allow'), 'GET, OPTIONS');
+    assert.equal((await fetch(`${ctx.base}/org/v1/keys`, { method: 'OPTIONS' })).status, 204);
+
+    // /org/v1/health keeps working and still names the signing slot it serves.
+    const health = await ctx.call('GET', '/org/v1/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.json.org_key_id, 1);
+  });
+
+  await t.test('key_id, pk_hex and src_id agree with each other and with the desk signing key', async () => {
+    const res = await ctx.call('GET', '/org/v1/keys');
+    const body = res.json;
+    assert.ok(Array.isArray(body.keys), JSON.stringify(body));
+    assert.equal(typeof body.server_time, 'number');
+    assert.equal(body.server_time, ctx.nowSec(), 'server_time is the SERVER clock, like the device cursor');
+
+    const active = body.keys.filter((k) => k.status === 'active');
+    assert.equal(active.length, 1, 'exactly one key is active');
+    const key = active[0];
+    assert.equal(key.key_id, 1, 'the slot the desk signs with (ORG_SIGNING_KEY_ID)');
+    assert.equal(key.pk_hex, DEMO_PK, 'the public half of the seed the server was booted with');
+    // src_id is DERIVED: SHA-256(pk)[0..8], computed here from core/reports, not read from the response.
+    assert.equal(key.src_id, hex(srcIdFor(Buffer.from(key.pk_hex, 'hex'))));
+    assert.equal(key.src_id.length, 16);
+    assert.equal(typeof key.created_ts, 'number');
+    assert.ok(key.created_ts <= body.server_time);
+    assert.deepEqual(Object.keys(key).sort(), ['created_ts', 'key_id', 'pk_hex', 'src_id', 'status']);
+
+    // The tie-break travels with the keys: which ids this server is authoritative for, and which
+    // rule a client applies when its own bundle disagrees. With the DEMO seed this deployment IS
+    // the bundled demo key at id 1, so there is nothing to report as a collision.
+    assert.deepEqual(body.authoritative_key_ids, [1], 'every served slot is authoritative');
+    assert.equal(body.precedence, 'server_wins');
+    assert.deepEqual(body.collisions, [], 'a desk that signs with the demo seed collides with nothing');
+  });
+
+  await t.test('a real desk announcement verifies against ONLY the served keys (and fails if tampered)', async () => {
+    const frameHex = await publishAlert('Gate 3 is closed, use Gate 4');
+    const served = (await ctx.call('GET', '/org/v1/keys')).json;
+    // This is the whole phone contract in one line: build {key_id: pk_hex} from the response alone.
+    const keyTable = Object.fromEntries(served.keys.map((k) => [k.key_id, k.pk_hex]));
+
+    const verified = verifyAnnouncementFrame(frameHex, keyTable);
+    assert.equal(verified.ok, true, `a desk-signed frame must verify against the fetched key ring: ${verified.reason}`);
+    assert.equal(verified.keyId, 1);
+    assert.equal(verified.kind, 'alert');
+    assert.equal(verified.text, 'Gate 3 is closed, use Gate 4');
+
+    // One flipped byte of the signature is rejected — the served key is doing real work.
+    const bytes = Buffer.from(frameHex, 'hex');
+    bytes[bytes.length - 1] ^= 0x01;
+    assert.equal(verifyAnnouncementFrame(bytes.toString('hex'), keyTable).reason, 'signature');
+
+    // A different key at the same slot is rejected earlier, on src_id (SPEC §5.1), not on the sig.
+    const wrongKey = Buffer.from(keyFromSeed('11'.repeat(32)).publicKey).toString('hex');
+    assert.equal(verifyAnnouncementFrame(frameHex, { 1: wrongKey }).reason, 'src_id');
+    // An empty table is what a shipping build has today: nothing verifies.
+    assert.equal(verifyAnnouncementFrame(frameHex, {}).reason, 'unknown_key');
+  });
+
+  await t.test('no secret material anywhere in the response or in the key table', async () => {
+    const res = await ctx.call('GET', '/org/v1/keys');
+    const text = JSON.stringify(res.json);
+
+    // (1) The seed never appears — in any form the wire could carry it.
+    assert.ok(!text.includes(DEMO_SEED), 'the signing seed must never appear in the response');
+    assert.ok(!text.toLowerCase().includes(DEMO_SEED.toUpperCase().toLowerCase()));
+    // (2) No field is named like a secret, at any depth.
+    const walk = (value, path = '$') => {
+      if (Array.isArray(value)) return value.forEach((v, i) => walk(v, `${path}[${i}]`));
+      if (value && typeof value === 'object') {
+        for (const [name, inner] of Object.entries(value)) {
+          assert.doesNotMatch(name, /seed|priv|secret|scrypt|token/i, `${path}.${name} is a secret-shaped field name`);
+          walk(inner, `${path}.${name}`);
+        }
+      }
+    };
+    walk(res.json);
+
+    // (3) The stored table cannot leak either: the schema has no seed/private column at all.
+    const columns = all(ctx.app.db, 'PRAGMA table_info(org_keys)').map((c) => c.name);
+    assert.deepEqual(columns.sort(), ['created_ts', 'key_id', 'pk_hex', 'src_id', 'status']);
+    for (const column of columns) assert.doesNotMatch(column, /seed|priv|secret/i);
+
+    // (4) Every served pk really is a public key: the same bytes verify a frame the desk signed.
+    const frameHex = await publishAlert('Water point moved to zone 7');
+    const keyTable = Object.fromEntries(res.json.keys.map((k) => [k.key_id, k.pk_hex]));
+    assert.equal(verifyAnnouncementFrame(frameHex, keyTable).ok, true);
+  });
+
+  await t.test('the guard itself: a seed-shaped field or a contradictory tie-break is refused', () => {
+    const good = keysResponse({ entries: [keyRecord({ keyId: 1, pkHex: DEMO_PK, createdTs: T0 })], serverTime: T0 });
+    assert.equal(good.keys.length, 1);
+    assert.deepEqual(good.authoritative_key_ids, [1]);
+    assert.equal(good.precedence, 'server_wins');
+    assert.deepEqual(good.collisions, []);
+    assert.throws(
+      () => keysResponse({ entries: [{ ...good.keys[0], seed_hex: DEMO_SEED }], serverTime: T0 }),
+      /secret-shaped field/,
+      'a seed-shaped field must fail the response edge, not ship',
+    );
+    assert.throws(() => assertPublicKeyShape({ ...good, seed: DEMO_SEED }), /may not serve "seed"/);
+    assert.throws(() => assertPublicKeyShape({ ...good, keys: [{ ...good.keys[0], src_id: '0'.repeat(16) }] }), /src_id does not match/);
+    assert.throws(() => assertPublicKeyShape({ ...good, keys: [{ ...good.keys[0], status: 'retired' }] }), /exactly one key must be active/);
+    // A tie-break that disagrees with keys[] is not a tie-break: a client would apply it to a slot
+    // nothing serves, or resolve id 1 by a rule the payload contradicts.
+    assert.throws(() => assertPublicKeyShape({ ...good, authoritative_key_ids: [1, 2] }), /authoritative_key_ids must name exactly/);
+    assert.throws(() => assertPublicKeyShape({ ...good, authoritative_key_ids: [] }), /authoritative_key_ids must name exactly/);
+    assert.throws(() => assertPublicKeyShape({ ...good, precedence: 'client_wins' }), /precedence must be "server_wins"/);
+    assert.throws(() => assertPublicKeyShape({ ...good, collisions: [{ key_id: 1 }] }), /collisions must state the key_id 1 collision/);
+  });
+});
+
+test('ORG-KEYS rotation: a retired key stays served, and a frame signed before the rotation still verifies', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'linkup-org-keys-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'org.db');
+
+  // --- deploy #1: key_id 1, seed A -------------------------------------------------------------
+  const A = await boot(t, { dbPath, signingSeedHex: DEMO_SEED, signingKeyId: 1 });
+  const pkA = DEMO_PK;
+  const published = await A.call('POST', '/org/v1/announcements', {
+    token: A.leadToken,
+    body: { kind: 'alert', text: 'Gate 3 is closed, use Gate 4', audience: { kind: 'all', zone_ids: [] }, expires_ts: A.nowSec() + 3600 },
+  });
+  assert.equal(published.status, 201, JSON.stringify(published.json));
+  const oldFrameHex = published.json.frame_hex;
+  const firstRing = (await A.call('GET', '/org/v1/keys')).json;
+  assert.equal(firstRing.keys.length, 1);
+  const keyACreatedTs = firstRing.keys[0].created_ts;
+  A.app.server.close();
+  A.app.close();
+
+  // --- deploy #2: the desk is re-keyed to slot 2 with seed B, same database ---------------------
+  const SEED_B = '4b1f7c1a2d3e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8';
+  const pkB = Buffer.from(keyFromSeed(SEED_B).publicKey).toString('hex');
+  const B = await boot(t, { dbPath, signingSeedHex: SEED_B, signingKeyId: 2, now: T0 + 1000 });
+
+  const ring = (await B.call('GET', '/org/v1/keys')).json;
+  assert.equal(ring.keys.length, 2, `both slots must be served: ${JSON.stringify(ring)}`);
+  const [k1, k2] = ring.keys;
+  assert.equal(k1.key_id, 1);
+  assert.equal(k1.status, 'retired', 'the slot the desk no longer signs with is marked retired, not deleted');
+  assert.equal(k1.pk_hex, pkA, 'the OLD public key is still served');
+  assert.equal(k1.created_ts, keyACreatedTs, 'created_ts is "when this pk started being served", not the last restart');
+  assert.equal(k2.key_id, 2);
+  assert.equal(k2.status, 'active');
+  assert.equal(k2.pk_hex, pkB);
+  assert.equal(k2.src_id, hex(srcIdFor(Buffer.from(pkB, 'hex'))));
+
+  // A phone that fetched NOTHING before the rotation can still verify the pre-rotation frame.
+  const fetchedOnly = Object.fromEntries(ring.keys.map((k) => [k.key_id, k.pk_hex]));
+  const old = verifyAnnouncementFrame(oldFrameHex, fetchedOnly);
+  assert.equal(old.ok, true, `a rotated-away key must still verify historic frames: ${old.reason}`);
+  assert.equal(old.keyId, 1);
+  const flipped = Buffer.from(oldFrameHex, 'hex');
+  flipped[flipped.length - 1] ^= 0x01;
+  assert.equal(verifyAnnouncementFrame(flipped.toString('hex'), fetchedOnly).reason, 'signature');
+
+  // The desk's own history agrees: the pre-rotation row is still "Signed", not unknown_key.
+  const feed = await B.call('GET', '/org/v1/announcements', { token: B.leadToken });
+  assert.equal(feed.status, 200);
+  const row = feed.json.announcements.find((a) => a.id === published.json.id);
+  assert.equal(row.verify.ok, true, `a pre-rotation announcement must keep verifying on the desk: ${JSON.stringify(row.verify)}`);
+  assert.equal(row.verify.key_id, 1);
+
+  // New frames are signed with the NEW slot, and they verify against the served ring too.
+  const fresh = await B.call('POST', '/org/v1/announcements', {
+    token: B.leadToken,
+    body: { kind: 'alert', text: 'Stage 2 doors open', audience: { kind: 'all', zone_ids: [] }, expires_ts: B.nowSec() + 600 },
+  });
+  assert.equal(fresh.status, 201, JSON.stringify(fresh.json));
+  const freshVerified = verifyAnnouncementFrame(fresh.json.frame_hex, fetchedOnly);
+  assert.equal(freshVerified.ok, true, String(freshVerified.reason));
+  assert.equal(freshVerified.keyId, 2, 'a new frame carries the active slot');
+  B.app.server.close();
+  B.app.close();
+});
+
+test('ORG-KEYS import: ORG_RETIRED_KEYS serves an old key half this host never held the seed for', async (t) => {
+  // The realistic case: the desk was re-keyed on another host, and the old PUBLIC half is imported
+  // so frames already on phones still verify. There is no seed here for the retired key.
+  const retiredSeed = 'a1'.repeat(32);
+  const retiredPk = Buffer.from(keyFromSeed(retiredSeed).publicKey).toString('hex');
+  const ctx = await boot(t, { dbPath: ':memory:', retiredKeys: `5:${retiredPk}` });
+
+  const ring = (await ctx.call('GET', '/org/v1/keys')).json;
+  const served = Object.fromEntries(ring.keys.map((k) => [k.key_id, k]));
+  assert.equal(Object.keys(served).length, 2);
+  assert.equal(served[5].status, 'retired');
+  assert.equal(served[5].pk_hex, retiredPk);
+  assert.equal(served[5].src_id, hex(srcIdFor(Buffer.from(retiredPk, 'hex'))));
+
+  // A frame that key signed BEFORE the rotation verifies on this host, from the fetched ring only.
+  const oldFrame = buildAlertFrame({
+    signingSeedHex: retiredSeed, keyId: 5, text: 'Old sign, still readable', createdAt: T0 - 600, ttlSec: 1800,
+  }).frameHex;
+  const keyTable = Object.fromEntries(ring.keys.map((k) => [k.key_id, k.pk_hex]));
+  const verified = verifyAnnouncementFrame(oldFrame, keyTable);
+  assert.equal(verified.ok, true, `an imported retired key must verify its frames: ${verified.reason}`);
+  assert.equal(verified.keyId, 5);
+
+  // Parsing rules: accepted spellings, and malformed input THROWS (a silently dropped retired key
+  // means old frames stop verifying with no error anywhere).
+  assert.deepEqual(parseRetiredKeys(`5:${retiredPk}`), [{ key_id: 5, pk_hex: retiredPk }]);
+  assert.deepEqual(parseRetiredKeys(`5=${retiredPk}`), [{ key_id: 5, pk_hex: retiredPk }]);
+  assert.deepEqual(parseRetiredKeys([{ key_id: 5, pk_hex: retiredPk.toUpperCase() }]), [{ key_id: 5, pk_hex: retiredPk }]);
+  assert.deepEqual(parseRetiredKeys(''), []);
+  assert.throws(() => parseRetiredKeys('5:zz'), /not key_id:pk_hex/);
+  assert.throws(() => parseRetiredKeys(`9:${retiredPk}`), /outside 1\.\.8/);
+  assert.throws(() => parseRetiredKeys('[{"key_id":5,"pk_hex":'), /JSON array did not parse/);
+});
+
+// =============================================================================================
+// ORG-KEYS collision: key_id 1 is BOTH the live desk's slot and the slot DEBUG builds bundle the
+// RFC 8032 demo key into. The response must make that unambiguous — which key wins, and what a
+// client that guessed wrong actually observes.
+// =============================================================================================
+
+/** The live desk's public key (read-only from CT120; PUBLIC by design, the seed was never exposed). */
+const LIVE_DESK_PK = 'fc7eba49104204372c61ffc0228da2427e89de23bc103f316d01f9eee8da249b';
+const LIVE_DESK_SRC_ID = '332fdabfc91856f6';
+/** A desk seed that is NOT the demo seed — i.e. what every real deployment has. */
+const DESK_SEED = '5f2b9c1e4d8a7b6c0d3e1a9f8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c';
+const DESK_PK = Buffer.from(keyFromSeed(DESK_SEED).publicKey).toString('hex');
+
+test('ORG-KEYS collision: the response cannot be misread as "key_id 1 is the demo key"', async (t) => {
+  const ctx = await boot(t, { signingSeedHex: DESK_SEED, signingKeyId: 1 });
+
+  const body = (await ctx.call('GET', '/org/v1/keys')).json;
+  const [served] = body.keys;
+  assert.equal(served.key_id, 1);
+  assert.equal(served.pk_hex, DESK_PK, 'id 1 is the DESK key, because that is what this server signs with');
+  assert.notEqual(served.pk_hex, DEBUG_BUNDLED_DEMO_KEY.pk_hex, 'and it is not the demo key a debug build bundles');
+  assert.notEqual(served.src_id, DEBUG_BUNDLED_DEMO_KEY.src_id);
+
+  // The response states the tie-break instead of leaving it to be inferred from two hex strings.
+  assert.deepEqual(body.authoritative_key_ids, [1]);
+  assert.equal(body.precedence, 'server_wins');
+  assert.equal(body.collisions.length, 1, JSON.stringify(body));
+  const [collision] = body.collisions;
+  assert.equal(collision.key_id, 1);
+  assert.equal(collision.conflicts_with, 'debug_bundled_demo_key');
+  assert.equal(collision.bundled_pk_hex, DEBUG_BUNDLED_DEMO_KEY.pk_hex);
+  assert.equal(collision.bundled_src_id, DEBUG_BUNDLED_DEMO_KEY.src_id);
+  assert.equal(collision.served_pk_hex, DESK_PK);
+  assert.equal(collision.served_src_id, served.src_id);
+  assert.equal(collision.resolution, 'server_wins');
+
+  // Two clients, two outcomes — and the wrong one fails by NAME, not silently.
+  const published = await ctx.call('POST', '/org/v1/announcements', {
+    token: ctx.leadToken,
+    body: { kind: 'alert', text: 'Gate 3 is closed, use Gate 4', audience: { kind: 'all', zone_ids: [] }, expires_ts: ctx.nowSec() + 600 },
+  });
+  assert.equal(published.status, 201, JSON.stringify(published.json));
+  const frameHex = published.json.frame_hex;
+
+  const misread = { 1: DEBUG_BUNDLED_DEMO_KEY.pk_hex }; // "I already have key 1: the demo key"
+  assert.equal(verifyAnnouncementFrame(frameHex, misread).reason, 'src_id', 'the misreading build drops the desk frame on src_id');
+
+  const correct = Object.fromEntries(body.keys.map((k) => [k.key_id, k.pk_hex])); // "the response wins"
+  assert.deepEqual(correct, { 1: DESK_PK });
+  assert.equal(verifyAnnouncementFrame(frameHex, correct).ok, true, 'the client that applies the stated precedence verifies');
+
+  // A retired slot may carry a DISTINCT id (the escape hatch from the collision): re-key the desk to
+  // slot 2 and keep slot 1 served as retired only when its pk is not the demo key.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'linkup-org-collision-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'org.db');
+  const A = await boot(t, { dbPath, signingSeedHex: DESK_SEED, signingKeyId: 1 });
+  A.app.server.close();
+  A.app.close();
+  const B = await boot(t, { dbPath, signingSeedHex: DESK_SEED, signingKeyId: 2, now: T0 + 60 });
+  const ring = (await B.call('GET', '/org/v1/keys')).json;
+  assert.deepEqual(ring.keys.map((k) => [k.key_id, k.status]), [[1, 'retired'], [2, 'active']]);
+  assert.deepEqual(ring.authoritative_key_ids, [1, 2], 'every served slot is authoritative, retired slots included');
+  assert.equal(ring.collisions.length, 1, 'the colliding slot is still the retired one at id 1');
+  assert.equal(ring.collisions[0].served_pk_hex, DESK_PK);
+  B.app.server.close();
+  B.app.close();
+
+  // The real deployment: the live desk key collides with the demo key at slot 1 (this is why the
+  // demo phone showed nothing at the desk), and its src_id is the one CT120 reports.
+  const live = keyRecord({ keyId: 1, pkHex: LIVE_DESK_PK, createdTs: T0 });
+  assert.equal(live.src_id, LIVE_DESK_SRC_ID, 'SHA-256(pk)[0..8] of the live desk key, as recorded in ANNOUNCE-KEY-TRUST.md');
+  const [liveCollision] = keyCollisions([live]);
+  assert.equal(liveCollision.served_src_id, LIVE_DESK_SRC_ID);
+  assert.equal(liveCollision.bundled_src_id, '21fe31dfa154a261');
+  assert.equal(liveCollision.resolution, 'server_wins');
 });

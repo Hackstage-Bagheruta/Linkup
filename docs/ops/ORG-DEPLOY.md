@@ -160,6 +160,7 @@ nginx on the origin. `install.sh --preflight` checks all of it and changes nothi
 | `ORG_DB_PATH` | §4 + §9 row 22: SQLite WAL under the state dir |
 | `ORG_SITE_DIR` | the desk root nginx serves for `/` (§10) |
 | `ORG_SIGNING_KEY_ID`, `ORG_SIGNING_SEED_HEX` | §3, §7 (`key_id` 1..8, Ed25519 seed) |
+| `ORG_RETIRED_KEYS` (optional) | §6.4: PUBLIC keys of an earlier organizer key, `id:pk_hex` pairs, kept served by `GET /org/v1/keys` so frames signed before a rotation still verify. No seed, nothing signed with it; a malformed value refuses to start. `install.sh` does not write it — add it by hand after a `--rotate-key` that changed the slot |
 | `ORG_DESK_USER`, `ORG_DESK_ROLE` | the desk user `install.sh` provisions, role `organizer` \| `lead` (§3) |
 | `ORG_DESK_TOKEN` | the **bootstrap lead bearer** (32+ chars): the one-shot credential `install.sh --provision-desk` uses to mint the desk row. It is a bearer, never a password — `POST /org/v1/session` will not accept it |
 | `ORG_HEAT_URL`, `ORG_HEAT_TOKEN` | §3 "Service → heat", §6 desk route #7 |
