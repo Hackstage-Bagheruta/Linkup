@@ -29,6 +29,15 @@ class HeatmapProtocolTest {
         assertNull(HeatmapProtocol.decodePayload(valid.copyOf().apply { this[9] = 0x00 }, timestamp))
     }
 
+    @Test fun futureSnapshotsApplyOnlyWithinSixtySeconds() {
+        val createdAt = 1797100000L
+        assertTrue(HeatmapProtocol.isApplicable(createdAt, createdAt))
+        assertTrue(HeatmapProtocol.isApplicable(createdAt, createdAt - 60))
+        assertFalse(HeatmapProtocol.isApplicable(createdAt, createdAt - 61))
+        assertTrue("past snapshots are never rejected here", HeatmapProtocol.isApplicable(createdAt, createdAt + 3600))
+        assertEquals(60L, HeatmapProtocol.FUTURE_SKEW_SEC)
+    }
+
     @Test fun sharedFramesReplayAndVerify() {
         val vectors = JSONObject(File("../../core/heatmap/traces/heatmap_vectors.json").readText())
         val publicKey = bytes(vectors.getJSONObject("test_keys").getJSONObject("org_key_1").getString("pubkey_hex"))
@@ -82,7 +91,7 @@ class HeatmapProtocolTest {
             "invalid_level_nibble" to DropReason.PAYLOAD_LEN, "invalid_padding_nibble" to DropReason.PAYLOAD_LEN,
             "invalid_zone_count" to DropReason.PAYLOAD_LEN, "src_id_reserved" to DropReason.SOURCE,
             "bad_ttl" to DropReason.TTL, "bad_signature" to DropReason.BAD_SIGNATURE,
-            "expired" to DropReason.EXPIRED, "future_timestamp" to DropReason.CLOCK_SKEW)
+            "expired" to DropReason.EXPIRED)
         for (i in 0 until cases.length()) {
             val v = cases.getJSONObject(i); val raw = bytes(v.getString("frame_hex"))
             val expected = v.getString("expected_reason")
@@ -90,6 +99,20 @@ class HeatmapProtocolTest {
             if (expected == "bad_kind") {
                 val decoded = FrameCodec.decode(raw)
                 assertTrue(decoded !is FrameDecodeResult.Ok || decoded.frame.bcastKind != BcastKind.HEATMAP)
+                continue
+            }
+            if (expected == "future_timestamp") {
+                // PARITY-FIX-1 D4: the relay pipeline uses the generic 300 s skew, so a 61 s future
+                // HEATMAP is delivered/relayed; HEAT.md §5.5 rejects it where the snapshot is applied.
+                val frame = (FrameCodec.decode(raw) as FrameDecodeResult.Ok).frame
+                val nowSec = v.getLong("now_sec")
+                assertFalse("${v.getString("name")}: store gate", HeatmapProtocol.isApplicable(frame.createdAt, nowSec))
+                val outcome = RelayEngine(
+                    Bytes8(bytes("1111111111111111")),
+                    OrgKeyStore(listOf(OrganizerKey(1, pk, "test"))),
+                ).onReceiveRaw(raw, nowSec)
+                assertTrue("${v.getString("name")}: pipeline must not drop it", outcome is ReceiveOutcome.Deliver ||
+                    outcome is ReceiveOutcome.DeliverAndRelay)
                 continue
             }
             val engine = RelayEngine(Bytes8(bytes("1111111111111111")), OrgKeyStore(listOf(OrganizerKey(1, pk, "test"))))

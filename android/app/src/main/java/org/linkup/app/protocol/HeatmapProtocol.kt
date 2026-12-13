@@ -7,6 +7,16 @@ data class HeatmapSnapshot(val timestamp: Long, val levels: List<Int?>)
 
 /** Strict HEAT-0 payload parsing. Signature verification is performed by OrgKeyStore. */
 object HeatmapProtocol {
+    /**
+     * HEAT.md §5.5: a client applies a verified snapshot only when `created_at <= now + 60 s`.
+     * PARITY-FIX-1 D4: this is enforced HERE (apply time), so the relay pipeline can use the
+     * generic 300 s clock skew like iOS and still never let one future-dated frame block later
+     * snapshots via `snapshot_at > latest`.
+     */
+    const val FUTURE_SKEW_SEC = 60L
+
+    fun isApplicable(createdAt: Long, nowSec: Long): Boolean = createdAt <= nowSec + FUTURE_SKEW_SEC
+
     fun decodePayload(payload: ByteArray, createdAt: Long): HeatmapSnapshot? {
         if (payload.size < 9 || (payload[0].toInt() and 0xff) !in 1..8 ||
             payload[1] != BleSpec.BCAST_KIND_HEATMAP || payload[2].toInt() != 1) return null

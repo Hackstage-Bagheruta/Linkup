@@ -42,6 +42,49 @@ class ReportProtocolTest {
         assertNull(ReportCategory.fromCode(255))
     }
 
+    /**
+     * PARITY-FIX-1 D2/D3: the negative vectors through the SHIPPED pipeline (FrameCodec.decode ->
+     * RelayEngine -> ReportProtocol.decodeFrame), not only through the vector API. The reason is the
+     * port vocabulary iOS uses, so one tampered report has one name on both phones.
+     */
+    private fun wireReason(reason: String): DropReason = when (reason) {
+        "signature" -> DropReason.BAD_SIGNATURE
+        "unknown_key" -> DropReason.UNKNOWN_KEY
+        "src_id" -> DropReason.ORGANIZER_SOURCE
+        "src_id_reserved" -> DropReason.SOURCE
+        "dst_id" -> DropReason.DESTINATION
+        "length" -> DropReason.LENGTH_MISMATCH
+        "not_bcast" -> DropReason.TYPE
+        "unknown_kind", "key_id" -> DropReason.BROADCAST_KIND
+        "ttl" -> DropReason.TTL
+        else -> DropReason.PAYLOAD_LEN
+    }
+
+    @Test
+    fun negativeVectorsThroughTheShippedRelayPipelineMatchThePortVocabulary() {
+        val vectors = loadVectors()
+        val orgKeys = orgKeysFrom(vectors)
+        val engine = RelayEngine(
+            ownUserId = Bytes8(ByteArray(BleSpec.ID_SIZE) { 0x11.toByte() }),
+            orgKeyStore = OrgKeyStore(listOf(OrganizerKey(1, orgKeys.getValue(1), "Test Org"))),
+        )
+        val errors = vectors.getJSONArray("decode_errors")
+        assertTrue(errors.length() >= 16)
+        for (i in 0 until errors.length()) {
+            val v = errors.getJSONObject(i)
+            val id = v.getString("id")
+            val raw = v.getString("frame").hexToBytes()
+            val now = (FrameCodec.decode(raw) as? FrameDecodeResult.Ok)?.frame?.createdAt ?: 0L
+            val outcome = engine.onReceiveRaw(raw, now)
+            assertTrue("$id: expected a drop, got $outcome", outcome is ReceiveOutcome.Drop)
+            assertEquals(
+                "$id: shipped reason",
+                wireReason(v.getJSONObject("expected").getString("reason")),
+                (outcome as ReceiveOutcome.Drop).reason,
+            )
+        }
+    }
+
     @Test
     fun framesVectorsDecodeAndVerifyThroughBothReportProtocolAndFrameCodec() {
         val vectors = loadVectors()

@@ -152,37 +152,34 @@ export function iosReportVerifyFrame(f, orgKeys = {}) {
 
 // MARK: - Android: FrameCodec.decode BCAST branch + OrgKeyStore.verifyBroadcast
 
+// PARITY-FIX-1 D2/D3: the Android wire path now decodes LOW-6 with ReportProtocol.decodeFrame
+// (signature before category/bounds/ttl/vote), so its reason vocabulary is the same DropReason set
+// as iOS. `ANDROID_REASON` is the direct counterpart of IssueReportCodec.dropReason(for:).
+const ANDROID_REASON = {
+  signature: 'bad_signature',
+  unknown_key: 'unknown_key',
+  src_id: 'organizer_source',
+  src_id_reserved: 'source',
+  dst_id: 'destination',
+  length: 'length_mismatch',
+  not_bcast: 'type',
+  unknown_kind: 'broadcast_kind',
+  key_id: 'broadcast_kind',
+  payload_len: 'payload_len',
+  payload_version: 'payload_len',
+  category: 'payload_len',
+  out_of_bounds: 'payload_len',
+  vote_value: 'payload_len',
+  ttl: 'ttl',
+};
+const androidDrop = (e) => ({ decision: 'drop', reason: ANDROID_REASON[e], issueReason: e, where: 'ReportProtocol.kt' });
+
 export function androidReportVerify(frameHex, { orgKeys = {} } = {}) {
+  // FrameCodec.decode (generic §5 wire checks) then ReportProtocol.decodeFrame (the single LOW-6
+  // decoder; ReportProtocol.kt + RelayEngine.reportDropReason). This is what the phone runs.
   const dec = androidDecode(fromHex(frameHex));
   if (!dec.ok) return { decision: 'drop', reason: dec.reason, where: 'FrameCodec.kt:' + dec.where.split(':')[1] };
-  const f = dec.frame;
-  if (f.type !== 3) return { decision: 'drop', reason: 'type', where: 'OrgKeyStore.kt:108' };
-  const keyId = f.payload[0];
-  const kind = f.payload[1];
-  const sig = f.signature;
-  if (!sig) return { decision: 'drop', reason: 'bad_signature', where: 'OrgKeyStore.kt:112' };
-
-  // OrgKeyStore.kt:113-127 (REPORT / VOTE: self-signed). The payload-shape checks already ran in FrameCodec.
-  if (kind === K_REPORT || kind === K_VOTE) {
-    if (keyId !== SELF_SIGNED_KEY_ID || f.payload.length < 44)
-      return { decision: 'drop', reason: 'unknown_key', where: 'OrgKeyStore.kt:114' };
-    const pk = f.payload.subarray(12, 44);
-    if (!srcIdFor(pk).equals(f.srcId))
-      return { decision: 'drop', reason: 'organizer_source', where: 'OrgKeyStore.kt:118' };
-    return ed25519Verify(pk, signedOf(f), sig)
-      ? { decision: 'accept', reason: null, where: 'OrgKeyStore.kt:122' }
-      : { decision: 'drop', reason: 'bad_signature', where: 'OrgKeyStore.kt:125' };
-  }
-  // :128-141 organizer-signed (RESOLVE and the alert/stage/heatmap kinds).
-  if (keyId === SELF_SIGNED_KEY_ID) return { decision: 'drop', reason: 'unknown_key', where: 'OrgKeyStore.kt:129' };
-  const pkHex = orgKeys[keyId];
-  if (!pkHex) return { decision: 'drop', reason: 'unknown_key', where: 'OrgKeyStore.kt:131' };
-  const pk = fromHex(pkHex);
-  if (!srcIdFor(pk).equals(f.srcId))
-    return { decision: 'drop', reason: 'organizer_source', where: 'OrgKeyStore.kt:133' };
-  return ed25519Verify(pk, signedOf(f), sig)
-    ? { decision: 'accept', reason: null, where: 'OrgKeyStore.kt:136' }
-    : { decision: 'drop', reason: 'bad_signature', where: 'OrgKeyStore.kt:139' };
+  return androidVectorDecode(frameHex, { orgKeys });
 }
 
 export { androidInBounds, referenceInBounds };
@@ -196,55 +193,57 @@ export { androidInBounds, referenceInBounds };
 
 export function androidVectorDecode(frameHex, { orgKeys = {} } = {}) {
   const raw = fromHex(frameHex);
-  if (raw.length < 38) return { decision: 'drop', reason: 'length', where: 'ReportProtocol.kt:344' };
-  if (raw[0] !== 1 || raw[1] !== 3) return { decision: 'drop', reason: 'not_bcast', where: 'ReportProtocol.kt:345' };
+  if (raw.length < 38) return androidDrop('length'); // ReportProtocol.kt:344
+  if (raw[0] !== 1 || raw[1] !== 3) return androidDrop('not_bcast'); // ReportProtocol.kt:345
   const hopCount = raw[3];
   const payloadLen = u16(raw, 36);
   const traceEnd = 38 + 8 * hopCount;
   if (raw.length !== traceEnd + payloadLen + 64)
-    return { decision: 'drop', reason: 'length', where: 'ReportProtocol.kt:352' };
+    return androidDrop('length'); // ReportProtocol.kt:352
   const dstId = raw.subarray(28, 36);
-  if (!eq(dstId, Buffer.alloc(8, 0xff))) return { decision: 'drop', reason: 'dst_id', where: 'ReportProtocol.kt:356' };
+  if (!eq(dstId, Buffer.alloc(8, 0xff))) return androidDrop('dst_id'); // ReportProtocol.kt:356
   const srcId = raw.subarray(20, 28);
   if (eq(srcId, Buffer.alloc(8, 0)) || eq(srcId, Buffer.alloc(8, 0xff)))
-    return { decision: 'drop', reason: 'src_id_reserved', where: 'ReportProtocol.kt:358' };
+    return androidDrop('src_id_reserved'); // ReportProtocol.kt:358
   const payload = raw.subarray(traceEnd, traceEnd + payloadLen);
   const sig = raw.subarray(traceEnd + payloadLen);
-  if (payload.length < 3) return { decision: 'drop', reason: 'payload_len', where: 'ReportProtocol.kt:363' };
+  if (payload.length < 3) return androidDrop('payload_len'); // ReportProtocol.kt:363
   const keyId = payload[0];
   const kind = payload[1];
-  if (![3, 4, 5].includes(kind)) return { decision: 'drop', reason: 'unknown_kind', where: 'ReportProtocol.kt:372' };
-  if (payload[2] !== 1) return { decision: 'drop', reason: 'payload_version', where: 'ReportProtocol.kt:378' };
+  if (![3, 4, 5].includes(kind)) return androidDrop('unknown_kind'); // ReportProtocol.kt:372
+  // PARITY-FIX-1 D2/D3: REPORT/VOTE key_id before payload_version (iOS order).
+  if (kind !== 5 && keyId !== 0) return androidDrop('key_id'); // ReportProtocol.kt:378
+  if (payload[2] !== 1) return androidDrop('payload_version'); // ReportProtocol.kt:383
 
   const signed = Buffer.concat([raw.subarray(0, 38), payload]);
   signed[3] = 0;
 
   if (kind === 5) {
-    if (payloadLen !== 11) return { decision: 'drop', reason: 'payload_len', where: 'ReportProtocol.kt:388' };
+    if (payloadLen !== 11) return androidDrop('payload_len'); // ReportProtocol.kt:388
     const pkHex = orgKeys[keyId];
-    if (keyId === 0 || !pkHex) return { decision: 'drop', reason: 'unknown_key', where: 'ReportProtocol.kt:392' };
+    if (keyId === 0 || !pkHex) return androidDrop('unknown_key'); // ReportProtocol.kt:392
     const pk = fromHex(pkHex);
-    if (!srcIdFor(pk).equals(srcId)) return { decision: 'drop', reason: 'src_id', where: 'ReportProtocol.kt:395' };
-    if (!ed25519Verify(pk, signed, sig)) return { decision: 'drop', reason: 'signature', where: 'ReportProtocol.kt:396' };
+    if (!srcIdFor(pk).equals(srcId)) return androidDrop('src_id'); // ReportProtocol.kt:395
+    if (!ed25519Verify(pk, signed, sig)) return androidDrop('signature'); // ReportProtocol.kt:396
     return { decision: 'accept', reason: null, where: 'ReportProtocol.kt:398' };
   }
-  if (keyId !== 0) return { decision: 'drop', reason: 'key_id', where: 'ReportProtocol.kt:412' };
-  if (payloadLen !== 44) return { decision: 'drop', reason: 'payload_len', where: 'ReportProtocol.kt:418' };
+  if (keyId !== 0) return androidDrop('key_id'); // ReportProtocol.kt:412
+  if (payloadLen !== 44) return androidDrop('payload_len'); // ReportProtocol.kt:418
   const pk = payload.subarray(12, 44);
-  if (!srcIdFor(pk).equals(srcId)) return { decision: 'drop', reason: 'src_id', where: 'ReportProtocol.kt:421' };
-  if (!ed25519Verify(pk, signed, sig)) return { decision: 'drop', reason: 'signature', where: 'ReportProtocol.kt:422' };
+  if (!srcIdFor(pk).equals(srcId)) return androidDrop('src_id'); // ReportProtocol.kt:421
+  if (!ed25519Verify(pk, signed, sig)) return androidDrop('signature'); // ReportProtocol.kt:422
   if (kind === 3) {
     const cat = payload[3];
-    if (cat > 9) return { decision: 'drop', reason: 'category', where: 'ReportProtocol.kt:426' };
+    if (cat > 9) return androidDrop('category'); // ReportProtocol.kt:426
     const latE6 = i32(payload, 4);
     const lonE6 = i32(payload, 8);
     // :195 inBounds -> VENUE_BOUNDS (nibiru + halo), while core/iOS use nibiru only.
-    if (!androidInBounds(latE6, lonE6)) return { decision: 'drop', reason: 'out_of_bounds', where: 'ReportProtocol.kt:430' };
+    if (!androidInBounds(latE6, lonE6)) return androidDrop('out_of_bounds'); // ReportProtocol.kt:430
     const ttlSec = u16(raw, 18);
-    if (ttlSec !== CATEGORY_TTL[cat]) return { decision: 'drop', reason: 'ttl', where: 'ReportProtocol.kt:431' };
+    if (ttlSec !== CATEGORY_TTL[cat]) return androidDrop('ttl'); // ReportProtocol.kt:431
     return { decision: 'accept', reason: null, where: 'ReportProtocol.kt:432' };
   }
-  if (payload[3] > 1) return { decision: 'drop', reason: 'vote_value', where: 'ReportProtocol.kt:447' };
-  if (u16(raw, 18) > MAX_VOTE_TTL) return { decision: 'drop', reason: 'ttl', where: 'ReportProtocol.kt:449' };
+  if (payload[3] > 1) return androidDrop('vote_value'); // ReportProtocol.kt:447
+  if (u16(raw, 18) > MAX_VOTE_TTL) return androidDrop('ttl'); // ReportProtocol.kt:449
   return { decision: 'accept', reason: null, where: 'ReportProtocol.kt:450' };
 }

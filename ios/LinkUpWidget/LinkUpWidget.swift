@@ -61,15 +61,7 @@ struct LinkUpWidgetEntryView: View {
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.tint)
                 Spacer()
-                // The app writes the range to at most one stage, which need not be the first one.
-                if let range = entry.peopleRange {
-                    Label(range, systemImage: "person.3.fill")
-                        .accessibilityLabel(ReleaseWording.peopleRange(range))
-                        .font(.caption2.monospacedDigit().weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .foregroundStyle(.blue)
-                }
+
             }
 
             if let primary = entry.stages.first {
@@ -91,9 +83,6 @@ struct LinkUpWidgetEntryView: View {
                             .foregroundStyle(CrowdScale.color(forQueueMinutes: queue))
                     }
                     Spacer()
-                    if let crowd = primary.crowd {
-                        crowdDots(level: crowd)
-                    }
                 }
             } else {
                 Spacer()
@@ -115,13 +104,7 @@ struct LinkUpWidgetEntryView: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.tint)
                 Spacer()
-                if let range = entry.peopleRange {
-                    Label(ReleaseWording.peopleRange(range), systemImage: "person.3.fill")
-                        .font(.caption2.monospacedDigit().weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .foregroundStyle(.blue)
-                }
+
             }
 
             if entry.stages.isEmpty {
@@ -151,9 +134,6 @@ struct LinkUpWidgetEntryView: View {
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(CrowdScale.color(forQueueMinutes: queue))
                             }
-                            if let crowd = stage.crowd {
-                                crowdDots(level: crowd)
-                            }
                         }
                     }
                     if stage.id != entry.stages.prefix(2).last?.id {
@@ -165,21 +145,7 @@ struct LinkUpWidgetEntryView: View {
         .padding(12)
     }
 
-    private func crowdDots(level: Int) -> some View {
-        // CROWD-COLORS: same scale as the app's stage cards (CrowdScale, tokens crowd0..4).
-        let clamped = CrowdScale.clampedLevel(level)
-        let color = CrowdScale.color(forLevel: clamped)
-        return HStack(spacing: 2) {
-            ForEach(0..<4, id: \.self) { idx in
-                Circle()
-                    .fill(idx < clamped ? color : Color.secondary.opacity(0.25))
-                    .frame(width: 6, height: 6)
-            }
-            Text(CrowdScale.label(forLevel: clamped))
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(.secondary)
-        }
-    }
+
 }
 
 private struct WidgetBackgroundModifier: ViewModifier {
@@ -201,7 +167,7 @@ struct LinkUpWidget: Widget {
             LinkUpWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("LinkUp Stages")
-        .description("Live stages and how crowded they are.")
+        .description("Live stages and upcoming acts.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
