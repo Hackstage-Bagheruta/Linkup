@@ -28,13 +28,14 @@ node tools/e2e/platform_rehearsal.mjs \
 ```
 
 Both `--org` / `--web` are worktrees: the first of `feat/org-backend`, the second of
-`feat/org-web-desk`. They can be the same directory once both branches are merged
-(`--org=. --web=.`), which is the form this should take after the merge.
+`feat/org-web-desk`. **They may point at the same checkout** — `--org=. --web=.` — which is the form
+this takes once both branches are merged; it is exercised, not assumed (see §2.2).
 
 | flag | default | meaning |
 | --- | --- | --- |
 | `--org=<dir>` | `~/.cache/wt-orgqa-verify2`, then `~/.cache/wt-uplink-deploy`, `~/.cache/wt-orgbackend` | worktree that holds `server/org/server.mjs` + `core/reports` |
 | `--web=<dir>` | `~/.cache/wt-web-desk`, then `~/.cache/wt-orgweb` | worktree that holds `organizer-web/` + `fixtures/` |
+| `--spec-doc=<path>` | `docs/ops/ORGANIZER-PLATFORM.md` in the org/desk tree, then `~/.cache/wt-org-spec-e4`, `~/.cache/wt-org-spec` | the pinned enroll contract to compare the server against (see §2.1) |
 | `--out=<dir>` | `artifacts/e2e/<utc-stamp>/` (git-ignored) | screenshots + `rehearsal-report.json` |
 | `--chrome=<path>` | playwright's `chromium-1259`, then `/usr/bin/ungoogled-chromium`, `chromium`, `google-chrome` | browser binary |
 | `--timeout-ms=<n>` | `240000` | watchdog: the run is stopped and reported, not left hanging |
@@ -65,19 +66,57 @@ What the command does, in order:
 7. writes `rehearsal-report.json` (assertions, findings, the whole HTTP exchange, browser console) plus
    a PNG per step.
 
-## 2. What it proves
+## 2. Two things this tool refuses to guess
 
-Last recorded runs (twice in a row, identical verdicts): ORG-BACKEND `049339c`, ORG-WEB-DESK
-`be0de79`, Chromium 160 headless, ≈5 s wall clock, **27/30 assertions passed, 3 failed,
-0 uncovered**. The failure list is in §4.
+### 2.1 The enroll preimage — read from the server and from the pinned doc, then compared
+
+The harness does **not** carry the enroll domain string. For every run it:
+
+1. asks the server for its own bytes: `ORG_CONSTANTS.enrollDomain` plus
+   `enrollSignedBytes(ts, pubkey)`, an exported function in `server/org/server.mjs` that returns
+   exactly the preimage the server will verify, so the layout (`domain ‖ ts(u32 BE) ‖ pubkey` vs
+   `domain ‖ pubkey`) is *derived*, never typed in;
+2. finds every readable copy of `docs/ops/ORGANIZER-PLATFORM.md` — `--spec-doc`, the org/desk
+   worktree, then the local spec worktrees — and parses §5.0's own preimage expression, preferring
+   the expression over prose and flagging a copy whose declared byte count contradicts its own
+   expression. Each copy is recorded with its **path and commit**, and whether the working tree
+   copy is **dirty** (someone half-way through editing the ruling is precisely when a harness must
+   not trust the file);
+3. `SEED-1` fails when any copy disagrees with the server, and the message prints both layouts side
+   by side. `SEED-2` then drives the documented shape end to end (preimage accepted, install pubkey
+   honored as the bearer, no token minted) and says exactly which half is missing.
+
+The tool never fetches. A ref-based copy is used only when no worktree copy exists, because a
+silently fetched ref is a silently changed verdict — the resolved commit is printed every run.
+
+### 2.2 Two worktrees *or* one checkout
+
+`--org=. --web=.` runs the same rehearsal against a single tree that holds both halves, which is
+the post-merge shape and the exact command in §6. It is verified: a tree assembled from
+`git archive 049339c` plus `organizer-web/` from `be0de79` produced the identical verdict
+(`28/31`, same three failures), with the header printing `desk worktree : same checkout
+(post-merge mode)`.
+
+## 3. What it proves
+
+Last recorded run: ORG-BACKEND `049339c`, ORG-WEB-DESK `be0de79`, pinned doc
+`docs/organizer-platform-spec` `f33cfe4`, Chromium 160 headless, ≈5 s wall clock,
+**28/31 assertions passed, 3 failed, 0 uncovered** — and the same `28/31` through the
+single-checkout mode of §2.2. The failure list is in §5.
+
+History: before the pinned doc was committed the same tree read `27/30`; the numbers moved because
+`SEED-1` (doc vs server) and `SEED-2`/`SEED-3` (documented enroll end to end) replaced the old
+single `SEED-1`/`SEED-2` pair — a guess that either happens to work or does not is worth less than
+a comparison that says who is wrong.
 
 | # | assertion | proves |
 | --- | --- | --- |
 | BOOT-1 | server boots, random port, temp db, SPEC §7.2 key | the run is hermetic and signed by the spec key |
 | BOOT-2 | `GET /org/v1/health` → 200, `categories: 10` | the server is up and pins LOW-6's ten categories |
 | SEED-AUTH-1 | `POST /org/v1/users` with a lead token → 204 | role-gated provisioning works before any browser runs |
-| SEED-1 | enroll accepts `"linkup-device-enroll-v1" ‖ pubkey` (55 B, no timestamp) | **FAIL** — see F-1 |
-| SEED-2 | the issued device token can call `POST /device/v1/frames` | the phone half of the API is reachable |
+| SEED-1 | every readable copy of the pinned enroll contract agrees with the server's own `enrollSignedBytes` bytes | **PASS** at doc `f33cfe4` (both sides: `"linkup-org-enroll-v1" ‖ ts ‖ pubkey(32)`, 56 B); at doc `ff6ffd9` it printed the disagreement instead of guessing — see F-1 |
+| SEED-2 | enroll honors the documented contract end to end: documented preimage accepted, install pubkey honored as the bearer, no token minted | **FAIL** — the preimage half now passes, the bearer half does not — see F-2 |
+| SEED-3 | a device bearer can call `POST /device/v1/frames` (whichever bearer this server honors, fallback recorded) | the phone half of the API is reachable |
 | SEED-REPORT-R1/R2 | a real `REPORT` frame is accepted, `msg_id` echoed, `duplicate: false` | `core/reports` bytes and the server decoder agree in both directions |
 | SEED-VOTE-1 | 2 yes on a threshold-3 report stays `active`; the 3rd yes makes it `escalated` | thresholds land **exactly** at the boundary, per device counting |
 | BOOT-3 | the desk worktree serves `index.html` with the login form | what the browser loads is the desk branch, not main's prototype |
@@ -103,7 +142,7 @@ Last recorded runs (twice in a row, identical verdicts): ORG-BACKEND `049339c`, 
 | CORS-1 | every browser API response carries `access-control-allow-origin` | the two origins really do talk cross-origin |
 | HTTP-1 | no 5xx, no transport failure | nothing in the flow breaks or hangs |
 
-## 3. What it does NOT prove
+## 4. What it does NOT prove
 
 - **No phone.** Frames are built by `core/reports/report.mjs` in Node and posted over HTTP; Bluetooth
   transport, MTU chunking, the relay hop and the on-device store are untouched. A green rehearsal says
@@ -120,22 +159,35 @@ Last recorded runs (twice in a row, identical verdicts): ORG-BACKEND `049339c`, 
 - **Not a merge gate.** A failure here is a *finding about the pair of branches*; the gate for the
   contracts themselves is `server/org/conformance.test.mjs` on `test/org-conformance-device`.
 
-## 4. Findings from the recorded run (ORG-BACKEND `049339c` × ORG-WEB-DESK `be0de79`)
+## 5. Findings from the recorded run (ORG-BACKEND `049339c` × ORG-WEB-DESK `be0de79`, doc `f33cfe4`)
 
 Each finding is a disagreement between two artifacts, not a bug in one file. Nothing was patched.
 
-### F-1 — device enrollment does not use the frozen preimage (`SEED-1`, FAIL)
+### F-1 — the enroll preimage: closed, and how the harness behaves when it is not (`SEED-1`)
 
-- Contract / clients: preimage `"linkup-device-enroll-v1" ‖ pubkey(32)` = **55 bytes**, no timestamp;
-  the device then presents its install public key as the bearer.
-- Server `049339c`: `400 {"error":"ts_out_of_range"}` for that body. It wants
-  `"linkup-org-enroll-v1" ‖ ts(uint32 BE) ‖ pubkey(32)` (`enrollSignedBytes`) and answers
-  `201 {token, expires_at}` with an opaque server-issued token.
-- The rehearsal records the contract attempt **and** the fallback it used to seed the desk, so the
-  verdict table is not silently produced by a shape the contract does not have.
-- Owner: ORG-BACKEND (already on the backend's list: 55 B preimage + pubkey bearer).
+This is the case that motivated §2.1. At doc `ff6ffd9` the pinned contract said
+`"linkup-device-enroll-v1" ‖ pubkey(32)` (55 B, no `ts`) while the server wanted
+`"linkup-org-enroll-v1" ‖ ts(uint32 BE) ‖ pubkey(32)` (56 B). The rehearsal reported both layouts,
+with the doc's path and commit, and kept seeding the desk through the server's own shape (recorded
+as a fallback, never silently). At doc `f33cfe4` the ruling pins the 56-byte form and `SEED-1` is
+green — the harness flipped on its own, with no code change, which is the point.
 
-### F-2 — the desk has no path from an active report to a RESOLVE frame (`UI-4`, FAIL)
+Residual risk worth naming: the harness reads the doc from a local worktree because the spec branch
+is unmerged. It prints that path and commit on every run, and it never fetches, so the copy can be
+stale. A stale copy shows up as a disagreement, not as a false pass.
+
+### F-2 — the documented bearer is not implemented (`SEED-2`, FAIL)
+
+- Pinned contract (`docs/ops/ORGANIZER-PLATFORM.md` §3 + §5.0): the enroll answer is
+  `201 {"enrolled":true,"install_pubkey":"<64 hex>"}` and from then on the bearer on every
+  `/device/v1` call **is** the install pubkey hex — "no opaque token is minted and none expires".
+- Server `049339c`: the documented 56-byte preimage is now accepted, but
+  `Authorization: Bearer <install_pubkey>` gets `401` on `GET /device/v1/reports/active`, and the
+  `201` mints an opaque `token` instead. The rehearsal falls back to that token to seed the desk and
+  records the fallback (`SEED-3` reports `FALLBACK bearer = opaque server token`).
+- Owner: ORG-BACKEND — the remaining half of the enroll item. `SEED-2` is its regression test.
+
+### F-3 — the desk has no path from an active report to a RESOLVE frame (`UI-4`, FAIL)
 
 - Contract: `PATCH /org/v1/reports/{id} {"status":"resolved"|"dismissed"}` is one of the two writes the
   desk may make, and an escalated LOW-6 report is exactly what an organizer resolves.
@@ -145,15 +197,17 @@ Each finding is a disagreement between two artifacts, not a bug in one file. Not
   offers `[ack, dismissed]`; an `escalated` report also offers `[ack, dismissed]`.
 - Consequence: through the browser UI, an organizer **cannot resolve a report**, so the platform
   cannot emit a RESOLVE frame at all. `WIRE-1`/`WIRE-2` show the server side is fine.
-- Owner: ORG-WEB-DESK.
+- Owner: ORG-WEB-DESK (task 2b3001de). Adjudicated by the lead: the server keeps the frozen
+  spellings and **the desk moves**; `UI-4` and `UI-5` stand as the regression tests for that fix and
+  must not be softened.
 
-### F-3 — the desk PATCHes a status the server does not accept (`UI-5`, FAIL)
+### F-4 — the desk PATCHes a status the server does not accept (`UI-5`, FAIL)
 
 - Desk: the Acknowledge button sends `PATCH {"status":"ack"}`; the desk's own status vocabulary is
   `new | ack | resolved | dismissed`.
 - Server: `400 {"error":"invalid_status"}` — it accepts only `resolved`/`dismissed` (the frozen
   spelling). The desk surfaces `The server rejected the request: invalid_status.`
-- This is why F-2 is fatal rather than cosmetic: the only route into the desk's `ack` state is a write
+- This is why F-3 is fatal rather than cosmetic: the only route into the desk's `ack` state is a write
   the server refuses, so the missing Resolve button can never be unlocked from the UI.
 - Owner: both, but the fix belongs on whichever side the contract names — the desk's `ack` action has no
   wire counterpart today.
@@ -164,7 +218,7 @@ Each finding is a disagreement between two artifacts, not a bug in one file. Not
 fresh one; only the votes-pill tone and the "At threshold" summary count distinguish it. The assertion
 passes because *something* marks it, but an organizer scanning status pills alone will not see it.
 
-## 5. Reading the JSON when a step fails
+## 6. Reading the JSON when a step fails
 
 ```bash
 jq '.summary' artifacts/e2e/<stamp>/rehearsal-report.json
@@ -173,7 +227,11 @@ jq '.findings' artifacts/e2e/<stamp>/rehearsal-report.json
 ```
 
 - `sources.server` / `sources.desk` — the exact commit each half came from. A finding is only
-  meaningful with both SHAs attached.
+  meaningful with both SHAs attached. `sources.spec_doc` lists every copy of the pinned contract that
+  was read, with its commit and a `dirty` flag.
+- `enroll_layouts` — the two layouts side by side (doc vs server) for the run, and
+  `enroll_doc_sources[]` — per doc copy, whether it agreed and why not. That pair is the whole
+  argument of `SEED-1`, so it is in the JSON, not only in the console.
 - `ports` — org server, desk static server, heat stub. The ports are random per run; nothing is
   implied about `8788`/`8793`.
 - `assertions[]` — `{id, area, title, status: PASS|FAIL|UNCOVERED, detail}`. `UNCOVERED` means a
@@ -190,7 +248,7 @@ To reproduce one step in isolation, `--keep` keeps the SQLite db and the Chromiu
 `$TMPDIR/linkup-e2e-*`; the org server can then be started by hand on that db and driven with `curl`
 using the token printed in `http_exchange`.
 
-## 6. CI: deliberately workstation-only, and why
+## 7. CI: deliberately workstation-only, and why
 
 **Decision: the rehearsal does not run in `.github/workflows/ci.yml`.** Two reasons, both concrete:
 
@@ -208,7 +266,8 @@ The rehearsal is meant to be run by a human (or a reviewing agent) at the two mo
 a contract change lands on either branch, and immediately before the merge of ORG-BACKEND + ORG-WEB-DESK.
 
 **When both branches are merged**, this becomes a one-line CI step, because `--org=. --web=.` makes it
-run against the single checkout:
+run against the single checkout — that exact mode is verified (§2.2), so the step below is
+copy-pasteable rather than aspirational:
 
 ```yaml
       # PLATFORM-E2E: the real desk against the real org server, in headless Chromium.

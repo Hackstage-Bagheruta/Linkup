@@ -86,6 +86,7 @@ function parseArgs(argv) {
     web: process.env.LINKUP_WEB_WORKTREE || '',
     out: process.env.LINKUP_E2E_OUT || '',
     chrome: process.env.LINKUP_CHROME || '',
+    specDoc: process.env.LINKUP_SPEC_DOC || '',
     timeoutMs: Number(process.env.LINKUP_E2E_TIMEOUT_MS || 240000),
     keep: false,
     headed: false,
@@ -98,6 +99,7 @@ function parseArgs(argv) {
       case '--web': out.web = value; break;
       case '--out': out.out = value; break;
       case '--chrome': out.chrome = value; break;
+      case '--spec-doc': out.specDoc = value; break;
       case '--timeout-ms': out.timeoutMs = Number(value); break;
       case '--keep': out.keep = true; break;
       case '--headed': out.headed = true; break;
@@ -155,10 +157,17 @@ function record(id, area, title, status, detail, extra = {}) {
 /** Known contract disagreements: when the matching assertion fails, the report carries both sides. */
 const KNOWN_DISAGREEMENTS = {
   'SEED-1': {
-    title: 'device enrollment preimage differs from the frozen contract',
+    title: 'the pinned enroll contract and server/org disagree about the preimage bytes',
     sides: {
-      contract: 'preimage = "linkup-device-enroll-v1" || pubkey(32) = 55 bytes, no timestamp; the device then presents its public key as the bearer',
-      server: 'preimage = "linkup-org-enroll-v1" || ts(uint32 BE) || pubkey(32), sig over that; the server issues its own opaque token instead',
+      doc: 'docs/ops/ORGANIZER-PLATFORM.md §5.0 [RULED preimage]: "linkup-device-enroll-v1" || pubkey(32) = 55 bytes, no timestamp, no nonce',
+      server: "server/org/server.mjs: ORG_CONSTANTS.enrollDomain 'linkup-org-enroll-v1' and enrollSignedBytes(ts, pubkey) = domain || ts(uint32 BE) || pubkey, verified within ±ORG_CONSTANTS.enrollSkewSec",
+    },
+  },
+  'SEED-2': {
+    title: 'the documented enroll contract is not implemented (preimage and bearer)',
+    sides: {
+      doc: 'body {"install_pubkey","sig"}, answer 201 {"enrolled":true,"install_pubkey":"<64 hex>"}, and the bearer on every /device/v1 call IS the pubkey hex — no opaque token is minted and none expires',
+      server: 'body also needs ts, answer is 201 {token, expires_at}, and Bearer <install_pubkey> is rejected; the listed device token is the only working bearer',
     },
   },
   'UI-2b': {
@@ -330,6 +339,93 @@ function verifyBcastFrame(frameHex, orgKeys) {
 /** src_id = SHA-256(pk)[0..8] (LOW-6 §2). Recomputed here from the public key. */
 function srcIdOf(pkHex) {
   return crypto.createHash('sha256').update(fromHex(pkHex)).digest().subarray(0, 8);
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// The pinned enroll contract, read from the doc instead of guessed
+
+/**
+ * Pulls the enroll contract out of docs/ops/ORGANIZER-PLATFORM.md §5.0.
+ * Tolerant on formatting, strict about the two things that decide the bytes: the ASCII domain
+ * string and whether a timestamp takes part in the preimage. Returns null when the section is
+ * not findable, so the caller can report "no pinned contract" instead of inventing one.
+ */
+function parseEnrollDoc(docText) {
+  const headingAt = docText.search(/^\s*#+\s*5\.0\s.*\/device\/v1\/enroll/m);
+  const slice = headingAt >= 0 ? docText.slice(headingAt, headingAt + 6000) : docText;
+  const signedLine = slice.split('\n').find((line) => /Signed bytes/i.test(line)) || '';
+  // The preimage is decided by the expression itself, not by prose: take the quoted domain and
+  // read what sits between it and `pubkey`. `"<domain>" || pubkey(32)` = no ts;
+  // `"<domain>" ‖ ts ‖ pubkey(32)` = ts participates.
+  const domainMatch = /["'`]([a-z0-9][a-z0-9._-]{5,})["'`]/i.exec(signedLine)
+    || /["'`](linkup-[a-z0-9-]+)["'`]/i.exec(slice);
+  const hay = domainMatch && signedLine.includes(domainMatch[0]) ? signedLine : slice;
+  const between = domainMatch
+    ? hay.slice(domainMatch.index + domainMatch[0].length, domainMatch.index + domainMatch[0].length + 160).split(/pubkey/i)[0]
+    : '';
+  const hasTimestamp = /\bts\b|timestamp|uint\s*32|u32/i.test(between);
+  const bytesMatch = /(\d{2})\s*bytes/i.exec(signedLine) || /preimage is \*\*exactly (\d{2}) bytes/i.exec(slice);
+  const declaredBytes = bytesMatch ? Number(bytesMatch[1]) : null;
+  const impliedBytes = domainMatch ? domainMatch[1].length + 32 + (hasTimestamp ? 4 : 0) : null;
+  return {
+    headingFound: headingAt >= 0,
+    domain: domainMatch ? domainMatch[1] : null,
+    hasTimestamp,
+    declaredBytes,
+    impliedBytes,
+    // A doc that spells a byte count contradicting its own expression is worth reporting too.
+    inconsistent: declaredBytes !== null && impliedBytes !== null && declaredBytes !== impliedBytes,
+    expression: `${domainMatch ? `"${domainMatch[1]}"` : '(no domain)'}${between.replace(/\s+/g, ' ').slice(0, 40)}pubkey(32)`,
+    section: headingAt >= 0 ? 'docs/ops/ORGANIZER-PLATFORM.md §5.0' : 'docs/ops/ORGANIZER-PLATFORM.md (heading not found, searched the whole file)',
+  };
+}
+
+/**
+ * Collects every readable copy of the pinned enroll contract:
+ *   - --spec-doc=<path> if given;
+ *   - docs/ops/ORGANIZER-PLATFORM.md inside the org/desk worktree, if that tree carries it;
+ *   - the committed blob of origin/docs/organizer-platform-spec (always reproducible);
+ *   - a local spec worktree, marked `dirty` when the file has uncommitted edits — someone
+ *     editing the ruling is exactly the case where a harness must not silently trust the copy.
+ * Every entry records its path/ref and commit, because a doc-based verdict without a commit is
+ * not reproducible.
+ */
+function resolveSpecDocSources(explicit, roots, gitAnchor) {
+  const rel = 'docs/ops/ORGANIZER-PLATFORM.md';
+  const sources = [];
+  const candidates = [];
+  const addFile = (label, file) => {
+    candidates.push(file);
+    try {
+      const text = fs.readFileSync(file, 'utf8');
+      const dir = path.dirname(file);
+      const commit = (spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout || '').trim() || null;
+      const status = spawnSync('git', ['-C', dir, 'status', '--porcelain', '--', rel], { encoding: 'utf8' });
+      sources.push({ label, file, commit, dirty: status.status === 0 && Boolean((status.stdout || '').trim()), text });
+    } catch {
+      // not there
+    }
+  };
+  if (explicit) addFile(`--spec-doc ${path.resolve(explicit)}`, path.resolve(explicit));
+  for (const root of roots.filter(Boolean)) addFile(`worktree ${root}`, path.join(root, rel));
+  for (const dir of [path.join(HOME, '.cache/wt-org-spec-e4'), path.join(HOME, '.cache/wt-org-spec')]) {
+    addFile(`worktree ${dir}`, path.join(dir, rel));
+  }
+  // Last resort only: the ref may be stale because this tool never fetches (a harness that
+  // silently fetches is a harness that silently changes its own verdict). A worktree copy always
+  // wins, and the resolved commit is printed so staleness is visible.
+  if (!sources.length) {
+    const gitDir = gitAnchor || roots.filter(Boolean)[0] || REPO_ROOT;
+    const ref = 'origin/docs/organizer-platform-spec';
+    const show = spawnSync('git', ['-C', gitDir, 'show', `${ref}:${rel}`], { encoding: 'utf8' });
+    if (show.status === 0 && show.stdout) {
+      const commit = (spawnSync('git', ['-C', gitDir, 'rev-parse', ref], { encoding: 'utf8' }).stdout || '').trim() || null;
+      candidates.push(`git ${ref}:${rel}`);
+      sources.push({ label: `git ${ref} (no local copy found)`, file: `${ref}:${rel}`, commit, dirty: false, text: show.stdout });
+    }
+  }
+  return { sources, candidates };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -635,6 +731,18 @@ async function main() {
   };
   const orgGit = gitOf(orgWorktree);
   const webGit = gitOf(webWorktree);
+  const specDocResolved = resolveSpecDocSources(args.specDoc, [orgWorktree, webWorktree], orgWorktree);
+  const docSources = specDocResolved.sources;
+  const docCandidates = specDocResolved.candidates;
+  const docInfo = {
+    sources: docSources.map((src) => ({ label: src.label, commit: src.commit, dirty: src.dirty })),
+    candidates: docCandidates,
+  };
+  const parsedDocs = docSources
+    .map((src) => ({ ...src, parsed: parseEnrollDoc(src.text) }))
+    .filter((src) => src.parsed.domain);
+  const docEnroll = parsedDocs[0]?.parsed ?? null;
+  const docEnrollSource = parsedDocs[0]?.label ?? null;
 
   await fsp.mkdir(outDir, { recursive: true });
   const tmpRoot = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'linkup-e2e-'));
@@ -642,8 +750,13 @@ async function main() {
   const userDataDir = path.join(tmpRoot, 'chrome-profile');
   await fsp.mkdir(userDataDir, { recursive: true });
 
-  console.log(`  server worktree : ${orgWorktree} (${orgGit.head.slice(0, 7)})`);
-  console.log(`  desk worktree   : ${webWorktree} (${webGit.head.slice(0, 7)})`);
+  const sameTree = path.resolve(orgWorktree) === path.resolve(webWorktree);
+  const shortHead = (git) => (git.head ? git.head.slice(0, 7) : 'no git');
+  console.log(`  server worktree : ${orgWorktree} (${shortHead(orgGit)})`);
+  console.log(`  desk worktree   : ${sameTree ? 'same checkout (post-merge mode)' : webWorktree} (${shortHead(webGit)})`);
+  console.log(`  pinned spec doc : ${docSources.length
+    ? docSources.map((src) => `${src.label}${src.commit ? ` @ ${src.commit.slice(0, 7)}` : ''}${src.dirty ? ' (dirty working copy)' : ''}`).join(' | ')
+    : 'NOT FOUND'}`);
   console.log(`  chromium        : ${chromeBinary}`);
   console.log(`  artifacts       : ${outDir}`);
   console.log(`  temp db         : ${dbPath}\n`);
@@ -657,6 +770,7 @@ async function main() {
       desk: { worktree: webWorktree, head: webGit.head, branch: webGit.branch },
       spec_test_seed: SPEC_TEST_SEED_HEX,
       spec_test_pk: SPEC_TEST_PK_HEX,
+      spec_doc: docInfo,
     },
     ports: {},
     assertions,
@@ -779,54 +893,123 @@ async function main() {
       return `user ${deskUser} (role organizer) provisioned with the bootstrap lead token`;
     });
 
-    /** Enroll an install key the way the frozen contract says, then fall back and record. */
+    // ---- enrollment contract: never hardcode the preimage --------------------------------
+    // Two independent sources, compared instead of guessed:
+    //   (a) the server's own exported helper enrollSignedBytes(ts, pubkey) — by definition the
+    //       exact bytes it will verify — plus ORG_CONSTANTS.enrollDomain;
+    //   (b) the pinned doc, docs/ops/ORGANIZER-PLATFORM.md §5.0 "POST /device/v1/enroll".
+    // If the two disagree that IS the finding, so the rehearsal reports both layouts and keeps
+    // going with the shape the server actually accepts (recorded, never silent).
+    const probeTs = Math.floor(nowMs() / 1000);
+    const probePkHex = '11'.repeat(32);
+    const probePk = fromHex(probePkHex);
+    const serverDomain = serverModule.ORG_CONSTANTS?.enrollDomain ?? null;
+    let serverPreimage = null;
+    if (typeof serverModule.enrollSignedBytes === 'function') {
+      serverPreimage = serverModule.enrollSignedBytes(probeTs, probePkHex);
+    }
+    const serverGap = serverPreimage ? serverPreimage.length - (serverDomain ? serverDomain.length : 0) - 32 : null;
+    const serverHasTs = serverGap !== null && serverGap === 4;
+    report.sources.spec_doc = docInfo;
+
+    const enrollLayouts = {
+      doc: docEnroll
+        ? `${docEnroll.domain ? `"${docEnroll.domain}"` : '(domain not found in the doc)'}${docEnroll.hasTimestamp ? ' || ts(uint32 BE)' : ''} || pubkey(32), ${docEnroll.domain ? docEnroll.domain.length + 32 + (docEnroll.hasTimestamp ? 4 : 0) : '?'} bytes, ${docEnroll.hasTimestamp ? 'timestamp in the preimage' : 'no timestamp'}`
+        : 'no pinned doc found',
+      server: serverPreimage
+        ? `${serverDomain ? `"${serverDomain}"` : '(domain not exported)'}${serverHasTs ? ' || ts(uint32 BE)' : serverGap === 0 ? '' : ` || ${serverGap} unexpected byte(s)`} || pubkey(32), ${serverPreimage.length} bytes, skew ±${serverModule.ORG_CONSTANTS?.enrollSkewSec ?? '?'} s`
+        : 'the server exports no enrollSignedBytes()',
+    };
+    report.enroll_layouts = enrollLayouts;
+
+    /** One line per doc source: does it agree with the server's bytes? */
+    const docVerdicts = parsedDocs.map((src) => {
+      const problems = [];
+      if (serverDomain && src.parsed.domain !== serverDomain) problems.push(`domain "${src.parsed.domain}" != server "${serverDomain}"`);
+      if (src.parsed.hasTimestamp !== serverHasTs) problems.push(src.parsed.hasTimestamp ? 'signs a ts, the server does not' : 'signs no ts, the server does');
+      if (src.parsed.inconsistent) problems.push(`the doc declares ${src.parsed.declaredBytes} bytes but its own expression implies ${src.parsed.impliedBytes}`);
+      const where = `${src.label}${src.commit ? ` @ ${src.commit.slice(0, 7)}` : ''}${src.dirty ? ' (DIRTY working copy)' : ''}`;
+      return { where, problems, parsed: src.parsed };
+    });
+    report.enroll_doc_sources = docVerdicts;
+
+    await assertion('SEED-1', 'mobile', 'every readable copy of the pinned enroll contract agrees with the server on the preimage bytes', async () => {
+      if (!docVerdicts.length) {
+        throw skip(`no readable copy of docs/ops/ORGANIZER-PLATFORM.md (looked at ${docCandidates.join(', ')}); pass --spec-doc=<path>. SERVER layout: ${enrollLayouts.server}`);
+      }
+      if (!serverPreimage) throw new Error(`the server does not export enrollSignedBytes(), so its preimage cannot be read: ${enrollLayouts.server}`);
+      if (!serverPreimage.subarray(serverPreimage.length - 32).equals(probePk)) {
+        throw new Error(`the server preimage does not end with the install public key (${enrollLayouts.server})`);
+      }
+      const disagreeing = docVerdicts.filter((v) => v.problems.length);
+      const summary = docVerdicts.map((v) => `${v.where}: ${v.problems.length ? v.problems.join(', ') : `AGREES (${v.parsed.domain}${v.parsed.hasTimestamp ? ' || ts' : ''} || pubkey, ${v.parsed.domain.length + 32 + (v.parsed.hasTimestamp ? 4 : 0)} bytes)`}`).join(' | ');
+      if (disagreeing.length) {
+        throw new Error(`${disagreeing.length} of ${docVerdicts.length} doc cop${docVerdicts.length === 1 ? 'y' : 'ies'} disagree with the server. SERVER: ${enrollLayouts.server}. DOC: ${summary}`);
+      }
+      return `${docVerdicts.length} doc copy(ies) agree with the server: ${summary}`;
+    });
+
+    /** Enroll one install key. Tries the documented shape, falls back to the server's, records both. */
     const devices = [];
     async function enrollDevice(label) {
       const seedHex = crypto.randomBytes(32).toString('hex');
       const { publicKey } = keyFromSeed(seedHex);
       const pkHex = hex(publicKey);
-
-      // Contract shape first: 55-byte preimage "linkup-device-enroll-v1" || pubkey(32), no timestamp.
-      const contractPreimage = Buffer.concat([Buffer.from('linkup-device-enroll-v1', 'ascii'), publicKey]);
-      const contractSig = hex(ed25519Sign(seedHex, contractPreimage));
-      const contractRes = await httpCall({
-        step: `enroll-${label}-contract`,
-        method: 'POST',
-        url: `${orgBase}/device/v1/enroll`,
-        body: { install_pubkey: pkHex, sig: contractSig },
-      });
-
-      // Server-current shape: 'linkup-org-enroll-v1' || ts(4 BE) || pubkey, signed with the install key.
       const ts = Math.floor(nowMs() / 1000);
-      const legacyPreimage = Buffer.alloc('linkup-org-enroll-v1'.length + 4 + 32);
-      Buffer.from('linkup-org-enroll-v1', 'ascii').copy(legacyPreimage, 0);
-      legacyPreimage.writeUInt32BE(ts, 'linkup-org-enroll-v1'.length);
-      publicKey.copy(legacyPreimage, 'linkup-org-enroll-v1'.length + 4);
-      const legacySig = hex(ed25519Sign(seedHex, legacyPreimage));
-      const legacyRes = await httpCall({
-        step: `enroll-${label}-legacy`,
-        method: 'POST',
-        url: `${orgBase}/device/v1/enroll`,
-        body: { install_pubkey: pkHex, ts, sig: legacySig },
-      });
+
+      // (a) the documented shape, built from the doc's own domain string
+      let docAttempt = null;
+      if (docEnroll?.domain) {
+        const domainBytes = Buffer.from(docEnroll.domain, 'ascii');
+        const docPreimage = docEnroll.hasTimestamp
+          ? Buffer.concat([domainBytes, (() => { const b = Buffer.alloc(4); b.writeUInt32BE(ts >>> 0, 0); return b; })(), publicKey])
+          : Buffer.concat([domainBytes, publicKey]);
+        const body = { install_pubkey: pkHex, sig: hex(ed25519Sign(seedHex, docPreimage)) };
+        if (docEnroll.hasTimestamp) body.ts = ts;
+        const res = await httpCall({ step: `enroll-${label}-doc`, method: 'POST', url: `${orgBase}/device/v1/enroll`, body });
+        docAttempt = { preimageBytes: docPreimage.length, status: res.status, body: res.json };
+      }
+
+      // (b) the server's shape, derived from its own helper (no string in this file)
+      const serverPreimageFresh = typeof serverModule.enrollSignedBytes === 'function'
+        ? serverModule.enrollSignedBytes(ts, pkHex)
+        : null;
+      let serverAttempt = null;
+      if (serverPreimageFresh) {
+        const body = { install_pubkey: pkHex, sig: hex(ed25519Sign(seedHex, serverPreimageFresh)) };
+        if (serverHasTs) body.ts = ts;
+        const res = await httpCall({ step: `enroll-${label}-server`, method: 'POST', url: `${orgBase}/device/v1/enroll`, body });
+        serverAttempt = { preimageBytes: serverPreimageFresh.length, status: res.status, body: res.json };
+      }
 
       const device = {
         label,
         seedHex,
         pkHex,
         srcId: hex(srcIdFor(publicKey)),
-        installInstallPreimageBytes: contractPreimage.length,
-        contractEnroll: { status: contractRes.status, body: contractRes.json },
-        legacyEnroll: { status: legacyRes.status, body: legacyRes.json },
-        token: null,
-        tokenKind: null,
+        docAttempt,
+        serverAttempt,
+        bearer: null,
+        bearerKind: null,
+        docEnrollAccepted: docAttempt?.status === 201 || docAttempt?.status === 200,
       };
-      if (contractRes.status === 201 && typeof contractRes.json?.token === 'string') {
-        device.token = contractRes.json.token;
-        device.tokenKind = 'contract-201-token';
-      } else if (legacyRes.status === 201 && typeof legacyRes.json?.token === 'string') {
-        device.token = legacyRes.json.token;
-        device.tokenKind = 'legacy-201-token';
+
+      // The documented identity: the install pubkey IS the bearer. Test it, do not assume it.
+      const asPubkey = await httpCall({
+        step: `enroll-${label}-bearer-pubkey`,
+        url: `${orgBase}/device/v1/reports/active`,
+        token: pkHex,
+      });
+      device.pubkeyBearerStatus = asPubkey.status;
+      if (asPubkey.status === 200) {
+        device.bearer = pkHex;
+        device.bearerKind = 'install-pubkey (documented)';
+      } else {
+        const issued = docAttempt?.body?.token ?? serverAttempt?.body?.token;
+        if (typeof issued === 'string' && issued) {
+          device.bearer = issued;
+          device.bearerKind = 'opaque server token (server-current)';
+        }
       }
       devices.push(device);
       return device;
@@ -835,20 +1018,37 @@ async function main() {
     const enrolled = [];
     for (const label of ['A', 'B', 'C', 'D']) enrolled.push(await enrollDevice(label));
 
-    await assertion('SEED-1', 'mobile', 'enroll accepts the contract preimage "linkup-device-enroll-v1" || pubkey (55 bytes, no timestamp)', async () => {
+    await assertion('SEED-2', 'mobile', 'enroll honors the documented contract end to end: documented preimage accepted, install pubkey is the bearer', async () => {
+      if (!docEnroll?.domain) throw skip(`no pinned doc to test against (${docInfo.path || 'not found'})`);
       const dev = enrolled[0];
-      if (dev.installInstallPreimageBytes !== 55) throw new Error(`runner built a ${dev.installInstallPreimageBytes}-byte preimage, expected 55`);
-      if (dev.contractEnroll.status === 201) return `201 with a token (${dev.contractEnroll.body?.expires_at ? 'expires_at present' : 'no expires_at'})`;
-      throw new Error(`contract enroll rejected with ${dev.contractEnroll.status} ${jsonSnippet(dev.contractEnroll.body)}; the server also accepted the legacy timed preimage (${dev.legacyEnroll.status})`);
+      const problems = [];
+      if (!dev.docEnrollAccepted) {
+        problems.push(`the documented preimage (${dev.docAttempt?.preimageBytes} bytes) got ${dev.docAttempt?.status} ${jsonSnippet(dev.docAttempt?.body, 160)}`);
+      }
+      if (dev.pubkeyBearerStatus !== 200) {
+        problems.push(`Authorization: Bearer <install_pubkey> got ${dev.pubkeyBearerStatus} on GET /device/v1/reports/active, so the documented bearer is not honored`);
+      }
+      if (dev.docEnrollAccepted && dev.docAttempt?.body && dev.docAttempt.body.token) {
+        problems.push(`the 201 minted an opaque token (${String(dev.docAttempt.body.token).slice(0, 8)}…) although the documented answer is {"enrolled":true,"install_pubkey":…}`);
+      }
+      if (problems.length) {
+        throw new Error(`${problems.join('; ')}. DOC: ${enrollLayouts.doc}. SERVER: ${enrollLayouts.server}. The server's own shape answered ${dev.serverAttempt?.status}.`);
+      }
+      return `documented preimage accepted (${dev.docAttempt?.preimageBytes} B, from ${docEnrollSource}), install pubkey works as the bearer, no token minted`;
     });
 
-    await assertion('SEED-2', 'mobile', 'a device bearer token from /device/v1/enroll can POST /device/v1/frames', async () => {
+    await assertion('SEED-3', 'mobile', 'a device bearer can POST /device/v1/frames (whichever bearer this server honors)', async () => {
       const dev = enrolled[0];
-      if (!dev.token) throw new Error(`no device token: contract enroll ${dev.contractEnroll.status}, legacy enroll ${dev.legacyEnroll.status}`);
-      return `bearer kind = ${dev.tokenKind}`;
+      if (!dev.bearer) {
+        throw new Error(`no usable bearer: documented pubkey bearer got ${dev.pubkeyBearerStatus}, documented enroll ${dev.docAttempt?.status}, server-shape enroll ${dev.serverAttempt?.status}`);
+      }
+      if (dev.bearerKind !== 'install-pubkey (documented)') {
+        return `FALLBACK bearer = ${dev.bearerKind}; the documented one is not honored yet (pubkey bearer ${dev.pubkeyBearerStatus})`;
+      }
+      return `bearer = ${dev.bearerKind}`;
     });
 
-    if (enrolled.some((d) => !d.token)) {
+    if (enrolled.some((d) => !d.bearer)) {
       throw new Error('no device could enroll, so /device/v1 could not be seeded and the desk would have nothing to show');
     }
 
@@ -858,7 +1058,7 @@ async function main() {
         step,
         method: 'POST',
         url: `${orgBase}/device/v1/frames`,
-        token: device.token,
+        token: device.bearer,
         body: { frame: frameHex },
       });
       return res;
@@ -1182,7 +1382,7 @@ async function main() {
       const res = await httpCall({
         step: 'device-active-after-resolve',
         url: `${orgBase}/device/v1/reports/active`,
-        token: enrolled[0].token,
+        token: enrolled[0].bearer,
       });
       if (res.status !== 200) throw new Error(`expected 200, got ${res.status}`);
       const frames = Array.isArray(res.json?.frames) ? res.json.frames : null;
