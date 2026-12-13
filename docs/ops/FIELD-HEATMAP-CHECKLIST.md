@@ -38,7 +38,11 @@ Verifies the full crowd heatmap chain: **Online Phone A (internet + opt-in) → 
    - **Verify on Phone B:**
      - Zone 0 turns red (level 4) on the Nibiru map.
      - Legend updates from `No crowd data yet` to `Updated just now` (or `Updated X min ago`).
-     - In exported LOG-v1 JSONL (`Settings → Export logs`), confirm `bcast_verify` with `ok: true` and `deliver` + `relay_enqueue` (`hop_count: 1`).
+     - In the exported LOG-v1 JSONL, confirm `bcast_verify` with `ok: true` and `deliver` + `relay_enqueue`. The
+       export lives in **Settings → Developer → "Export log (.jsonl)"** (`ios/LinkUp/Views/DeveloperView.swift`,
+       DEBUG builds only — the Settings "Developer" row is inside `#if DEBUG`), not a top-level "Export logs" item.
+       The relay hop is recorded as **`hop_trace`** (an array of hop hex), there is no `hop_count` key in LOG-v1, so
+       grep for `hop_trace` and expect one entry for the direct A → B delivery.
 4. **2nd-hop relay (optional, Phone C in Airplane Mode + BT ON):**
    - Move Phone A out of range, bring Phone B near Phone C (also Airplane Mode + BT ON).
    - Phone C receives the hop-1 frame from Phone B, verifies the signature, and displays the same heatmap.

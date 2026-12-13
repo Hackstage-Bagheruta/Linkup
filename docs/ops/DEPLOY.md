@@ -56,14 +56,31 @@ Also confirmed at install time:
   IP-prefix Sybil rules collapse — see contract §13.5);
 - `/health` still answering after a restart, with mailboxes/aggregates/overrides empty by design (RAM only).
 
-## After the install — still not "enabled"
+## After the install — the URL is already in the apps; consent is not
 
-Deployment does **not** enable sync in the apps. `NetLoc.netLocEnabled`, `LinkUpNetLocBaseURL` (iOS) and
-`NetLocClient.Config` (Android) stay off/empty, and HEAT sync stays off, until (a) the install above is verified,
-(b) organizer/server public keys are provisioned, and (c) device attestation (App Attest / Play Integrity) is
-decided for `POST /crowd`. That client change is reviewed separately (contract §11, §13).
+The install does not flip a build flag. Both apps already ship the frozen host as of `main @ cd06f57` — iOS
+`LINKUP_CLOUD_BASE_URL` → Info.plist `LinkUpNetLocBaseURL` (`ios/project.yml`), Android
+`BuildConfig.UPLINK_BASE_URL` (`android/app/build.gradle.kts`, default `https://linkup.zuik.us.to`) read through
+`UplinkConfig` — so there is nothing left to "enable" in the binary. What gates traffic is **consent**:
+`CloudBackend.netLocEnabled(shareLocationNearby:netLocationOptIn:baseURL:)` and
+`CloudBackend.crowdSyncEnabled(shareCrowdData:isConfigured:)` on iOS (`ios/LinkUp/Services/CloudBackend.swift`,
+switches in `ios/LinkUp/Views/SettingsView.swift`), and `UplinkOptIn.isNetLocationEnabled` /
+`UplinkOptIn.isCrowdSharingEnabled` on Android — every one of them **default OFF**.
+
+**Privacy consequence:** after this install a user who has never touched Settings still uploads nothing; the app only
+starts talking to `linkup.zuik.us.to` once that user turns on "Share crowd data" or "Friend location over internet".
+
+Two things are still required before an opted-in user gets useful data, and neither is part of this install:
+
+1. organizer/server public keys provisioned into both `org_keys.json` files — until then a Release build drops every
+   `/heatmap` frame as an unknown `key_id` (contract §13.3);
+2. the device-attestation decision for `POST /crowd` (contract §13.1).
+
+Setting `UPLINK_BASE_URL`/`LINKUP_CLOUD_BASE_URL` to a different host remains a build-config change, reviewed
+separately (contract §11).
 
 ## Rollback
 
 Stop the Node process and remove the vhost: the API is stateless (RAM only), so there is nothing to restore. Every
-client then sees `404`/transport errors and must degrade to BLE-only behaviour, which is the shipped default.
+client then sees `404`/transport errors and must degrade to BLE-only behaviour, which is exactly what a user with
+both privacy switches OFF experiences — an opted-in user temporarily loses the cloud extras and nothing else.
