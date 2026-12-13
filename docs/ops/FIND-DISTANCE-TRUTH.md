@@ -36,6 +36,10 @@ so nothing in the ranging math changed here.
 - The two-decimal figure (`2.34 m`) stays where it belongs: the spike's `Distance (raw)` tape-check row.
 - The sigma stays where it is useful: `UWBBearingSigma` feeding `FindCompass.maxWedgeDeg` (does an arrow get drawn at
   all), and the DEBUG-only Find line (`find.measuredDebug`) that prints halo + wedge for a bug report.
+- **The pre-existing #9044 sigma copy is gone from Find** (human lead ruling, 2026-12-14): the `Precision: ±N m` line
+  (`find.precision`) and the `arrow ±N°` line (`find.wedge`), plus the `Radar6Wording.findPrecision`/`findWedge`
+  helpers that produced them, are removed. The ±σ *wedge shape* behind the needle stays — it is a picture, not a
+  number — and the internal wedge gate is unchanged. `Radar6UITests` now asserts both identifiers are absent.
 - A mark/sample older than `staleAfter` (2 s) keeps its number and gains ` · N s old`. The boundary is
   `age >= staleAfter`, identical to the rule `estimate(for:)` has always applied, so "old" in the copy and "not
   fresh" in the ranging layer cannot drift.
@@ -93,13 +97,13 @@ That lane compiles the **real** `FindCompass`, `UWBFindFeed` (`UWBFindBearing.sw
 - No device run, so **no real UWB distance has been compared against a tape** on this branch, and the field finding
   behind item 5 (Find's session never started) is unchanged: task `e97f4f81`.
 
-## 6. Open items for the lead
+## 6. Rulings applied, and what is still open
 
-1. **Pre-existing number copy in Find is untouched**: `find.precision` (`Radar6Wording.findPrecision`) and
-   `find.wedge` (`Radar6Wording.findWedge`) already print a ±σ-derived figure and a wedge angle from #9044. They are
-   older than this task and outside its file list, so I did not remove them; if "no sigma in Find" is meant to cover
-   them too, that is a two-line change plus a UI-test update.
-2. **The tilde** in `~2.3 m` (§3) — keep it or drop it, one line.
+1. **Sigma copy removed from Find** (ruling, 2026-12-14): `find.precision` and `find.wedge` are gone, with the two
+   `Radar6Wording` helpers that produced them and the UI-test assertion that expected them. The ±σ *wedge shape* and
+   the internal gate stay; the numbers are DEBUG-only now.
+2. **The tilde stays** (ruling, 2026-12-14): `~2.3 m` is a measurement, not a claim to the centimetre, and it is the
+   string the parity test pins. The spike keeps its two-decimal `Distance (raw)` instrument row.
 3. **Item 5 is the real blocker** for the field number: until Find's NI session starts (`e97f4f81`), the new copy has
    nothing to print and Find keeps showing GPS/RSSI. This change makes that state *honest* (no measured copy, no
    invented number), not fixed.
