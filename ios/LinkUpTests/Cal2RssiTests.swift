@@ -33,6 +33,7 @@ final class Cal2RssiTests: XCTestCase {
         XCTAssertEqual(c["txPowerIosDbm"] as? Double, Cal2Constants.txPowerIosDbm)
         XCTAssertEqual(c["pathLossShortN"] as? Double, Cal2Constants.pathLossShortN)
         XCTAssertEqual(c["pathLossCrowdN"] as? Double, Cal2Constants.pathLossCrowdN)
+        XCTAssertEqual(c["breakpointDistanceM"] as? Double, Cal2Constants.breakpointDistanceM)
     }
 
     func testHysteresisVectors() throws {
@@ -76,6 +77,9 @@ final class Cal2RssiTests: XCTestCase {
                     XCTAssertEqual(out.filteredRssiDbm, try XCTUnwrap((expected["filtered_rssi"] as? NSNumber)?.doubleValue), accuracy: 1e-6, where_)
                     XCTAssertEqual(out.band, try band(try XCTUnwrap(expected["band"] as? String)), where_)
                     XCTAssertEqual(out.displayText, expected["display_text"] as? String, where_)
+                    if let expectedDist = (expected["distance_m"] as? NSNumber)?.doubleValue {
+                        XCTAssertEqual(out.distanceM, expectedDist, accuracy: 1e-5, where_)
+                    }
                 case "check_timeout":
                     let now = try XCTUnwrap((step["now"] as? NSNumber)?.doubleValue)
                     XCTAssertEqual(tracker.bandAt(now), try band(try XCTUnwrap(expected["band"] as? String)), "\(id) step \(i)")
@@ -102,5 +106,36 @@ final class Cal2RssiTests: XCTestCase {
         XCTAssertEqual(Cal2Rssi.displayText(.near, distanceM: 4.7), "Nearby")
         XCTAssertEqual(Cal2Rssi.displayText(.far, distanceM: 18), "Far")
         XCTAssertEqual(Cal2Rssi.displayText(.outOfRange, distanceM: 50), "Not nearby")
+    }
+
+    func testPlatformTxPowerAndDistanceMonotonicityVectors() throws {
+        let root = try loadVectors()
+        let platformVectors = try XCTUnwrap(root["platform_tx_vectors"] as? [[String: Any]])
+        XCTAssertFalse(platformVectors.isEmpty)
+        for v in platformVectors {
+            let platform = v["peer_platform"] as? String
+            let expected = try XCTUnwrap((v["expected_tx_power_dbm"] as? NSNumber)?.doubleValue)
+            XCTAssertEqual(Cal2Rssi.txPowerForPlatform(platform), expected, "\(v)")
+        }
+
+        XCTAssertEqual(Cal2RssiTracker(peerPlatform: "ios").txPowerDbm, Cal2Constants.txPowerIosDbm)
+        XCTAssertEqual(Cal2RssiTracker(peerPlatform: "android").txPowerDbm, Cal2Constants.txPowerAndroidDbm)
+        XCTAssertEqual(Cal2RssiTracker(peerPlatform: nil).txPowerDbm, Cal2Constants.txPowerAndroidDbm)
+
+        let monoVectors = try XCTUnwrap(root["distance_monotonicity_vectors"] as? [[String: Any]])
+        for platform in ["android", "ios"] {
+            let rows = monoVectors.filter { ($0["peer_platform"] as? String) == platform }
+            XCTAssertGreaterThanOrEqual(rows.count, 10, "expected >= 10 monotonicity rows for \(platform)")
+            var prevDist = 0.0
+            for r in rows {
+                let rssi = try XCTUnwrap((r["filtered_rssi"] as? NSNumber)?.doubleValue)
+                let tx = try XCTUnwrap((r["tx_power_dbm"] as? NSNumber)?.doubleValue)
+                let expected = try XCTUnwrap((r["expected_distance_m"] as? NSNumber)?.doubleValue)
+                let actual = Cal2Rssi.cal2DistanceMeters(filteredRssiDbm: rssi, txPowerDbm: tx)
+                XCTAssertEqual(actual, expected, accuracy: 1e-5, "\(platform) @ \(rssi)")
+                XCTAssertGreaterThan(actual, prevDist, "distanceM must strictly increase as RSSI drops (\(platform) @ \(rssi))")
+                prevDist = actual
+            }
+        }
     }
 }

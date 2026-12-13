@@ -1687,9 +1687,9 @@ final class AppState: ObservableObject {
         calibrationRecorder.observePeer(idHex: EventLogger.hex16(userId), rssi: rssi, at: t)
         #endif
 
-        // RADAR-PRECISION F3: an iPhone hears mostly iPhones in the field and the advert carries no platform, so the
-        // iOS receiver uses the iOS tx power at 1 m (−60) instead of the Android prior (−56) for every peer.
-        var tracker = rssiTrackersByPeer[userId] ?? Cal2RssiTracker(txPowerDbm: Cal2Constants.txPowerIosDbm)
+        // RADAR-CAL-1 (91bddc30 Part A): resolve TX power via `txPowerForPlatform(peerPlatform)` so iOS and Android
+        // share the same core default when the peer platform is unknown (nil until carried on the wire).
+        var tracker = rssiTrackersByPeer[userId] ?? Cal2RssiTracker(peerPlatform: nil)
         let reading = tracker.update(rawRssiDbm: Double(rssi), at: now.timeIntervalSince1970)
         rssiTrackersByPeer[userId] = tracker
 
