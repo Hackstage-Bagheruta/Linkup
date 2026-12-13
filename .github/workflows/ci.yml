@@ -95,6 +95,26 @@ jobs:
       - run: python3 fixtures/generate.py --check
       - run: python3 fixtures/test_vectors.py
       - run: python3 -m unittest tools/test_calibrate.py tools/test_gate2_check.py tools/test_release_leak_sweep.py tools/test_field_check.py
+      # IOS-VECTORS-CERT (task 31957869): the Python half of the same hole "CI-TEST-LISTS" (a792f54) closed
+      # for Node. core/vectors.test.mjs enumerates only *.test.mjs|js, so a *Python* suite that no step names
+      # is invisible red. Three sat here unrun; one of them had already gone RED and nothing noticed.
+      # These two are green and are now gated:
+      - name: "Fixtures v1.3 vectors (fixtures/test_vectors_v13.py)"
+        run: python3 -m unittest fixtures/test_vectors_v13.py
+      - name: "Merge gate (tools/test_merge_gate.py)"
+        run: python3 -m unittest tools/test_merge_gate.py
+      # SHOWCASE-MAP-PARITY: asserts the showcase SVG and the organizer desk project pins identically.
+      # WIRED KNOWINGLY RED (task 31957869). It fails today for a real reason: the desk moved to
+      #   mapProjection(features, { width: 900, height: 600, padding: 44 })   (organizer-web/app.js:703,
+      #   helper at organizer-web/domain.js:887) in 5be1f4b, replace-the-mock, while
+      #   tools/showcase/render_venue_map.py still hardcodes PAD_X = 36 and the literal
+      #   `const bounds = { minX: ... }` this test greps for no longer exists at all. So the pad drifted
+      #   36 -> 44 and the guard that was written to catch exactly that ("horizontal pad drift") was never
+      #   running. It stays as a step rather than being dropped: an unrun red suite is how the drift
+      #   survived. Resolving it needs a product call (renderer 36 -> 44 to follow the desk, or the desk
+      #   back to 36), so this step goes red until that decision lands — do not merge this step away.
+      - name: "Showcase map parity (tools/test_render_venue_map.py)"
+        run: python3 -m unittest tools/showcase/test_render_venue_map.py
       # AUDIT-X: one cross-cutting check that demo keys, the LogV1 peer log, test hooks and
       # debug-only defaults stay out of release code on both platforms (source level; the
       # android job re-runs it with --strict against the release APK it just built).
