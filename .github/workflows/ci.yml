@@ -141,11 +141,22 @@ jobs:
       # FIELD-HEATMAP (176ee670): the crowd chain end to end against the shipped server entry point
       # (crowd upload -> signed 126 B frame -> BLE relay -> offline client store). docs/ops/FIELD-HEATMAP-CHECKLIST.md §1.
       - run: node server/heatmap/verify_local_e2e.mjs
+      # ORGANIZER-PLATFORM (task d2fa3447) backend suite: server/org/server.test.mjs. The desk half of the
+      # organizer stack is the organizer-web step above; this is the /org/v1 desk API + /device/v1 device API.
+      # It has to be named here explicitly: core/vectors.test.mjs fails the build on any test file on disk
+      # that no run: step names ("invisible red").
+      - name: Organizer backend (server/org: /org/v1 desk API, /device/v1 device API)
+        run: node --test server/org/server.test.mjs
       - name: Organizer platform conformance (desk + device, independent harness)
         # One harness, both halves: /org/v1 desk surface and /device/v1 device surface (task 1d93e33b).
         # Skips-with-reason while server/org/server.mjs is absent (never a silent pass) and runs the
         # full contract suite as soon as ORG-BACKEND lands. See docs/ops/ORGANIZER-PLATFORM-CONFORMANCE.md.
         run: node --test server/org/conformance.test.mjs
+      - name: Organizer platform rehearsal (real Chromium: desk lifecycle + enroll probe)
+        # docs/ops/PLATFORM-REHEARSAL.md: drives a real browser over the frozen contract end to end.
+        # Exit 1 = an assertion failed; exit 2 = infrastructure (no Chromium) and is never a silent pass.
+        # A runner without Chromium in ~/.cache/ms-playwright must install it or set LINKUP_CHROME.
+        run: node tools/e2e/platform_rehearsal.mjs
       - name: Naming guard (the product is called LinkUp)
         shell: bash
         run: |
