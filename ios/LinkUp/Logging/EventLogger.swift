@@ -29,6 +29,9 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     /// PAIR-ACK: the queued `FRIEND_ACK` actually left the phone, with the delivery path that carried it
     /// (`same-link` | `pull` | `identity-connect`) and the time since it was queued.
     case pairingAckTxPath = "pairing_ack_tx_path"
+    /// PAIR-ACK-STALE-BOND (632ae482): a connect to a peripheral in the 60 s stale-bond backoff was allowed early
+    /// because a pairing delivery is urgent. `detail.attempt` counts such retries on that peripheral.
+    case pairingAckRetry = "pairing_ack_retry"
     /// LOC-FAR (6db53ab1): one r6 GPS point as buckets (halo, GPS distance, fresh RSSI, label, RSSI override).
     /// Never coordinates (LOC-FUSE §8).
     case radarPlot = "radar_plot"
@@ -826,6 +829,23 @@ public final class EventLogger {
                 "path": .string(path),
                 "had_identified_link": .bool(hadIdentifiedLink),
                 "ms_since_req": .int(msSinceReq),
+            ]
+        ))
+    }
+
+    /// PAIR-ACK-STALE-BOND: one early retry against a stale-bond peripheral inside a pairing urgent window.
+    public func logPairingAckRetry(peerId: Data?, attempt: Int, msSinceFailure: Int, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .pairingAckRetry,
+            msgId: nil,
+            type: nil,
+            peer: peerId.map(Self.hex16),
+            detail: [
+                "reason": .string("stale_bond"),
+                "attempt": .int(attempt),
+                "ms_since_failure": .int(msSinceFailure),
             ]
         ))
     }

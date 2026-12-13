@@ -119,6 +119,57 @@ final class StaleBondBackoffTests: XCTestCase {
         XCTAssertLessThan(LinkUpBLEManager.urgentStaleBondRetryInterval, 30)
     }
 
+    /// Review of 9b14579, change 1: a pairing window for peer Z must not unblock peer Q's stale-bond peripheral,
+    /// and the RANGE carrier's window never shortens the backoff at all.
+    func testUrgentDeliveryForOnePeerDoesNotUnblockAnotherPeersStaleBond() throws {
+        let logURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("linkup-stale-bond-scope-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: logURL) }
+        let (manager, _) = try makeManager(logURL: logURL)
+        let peripheralQ = UUID()
+        let peerQ = try XCTUnwrap(Data(hexString: "16fd95ca245620af"))
+        let peerZ = try XCTUnwrap(Data(hexString: "b01d2ff0621614dd"))
+        let failedAt = Date()
+        manager.handleDisconnectError(for: peripheralQ, peerId: peerQ, error: staleBondNSError(),
+                                      defaultReason: "normal", now: failedAt)
+        let later = failedAt.addingTimeInterval(LinkUpBLEManager.urgentStaleBondRetryInterval + 0.5)
+
+        manager.requestUrgentDelivery(for: peerQ, windowSeconds: 15, isPairing: false)
+        XCTAssertTrue(manager.isStaleBondBlockingConnect(peripheralId: peripheralQ, now: later),
+                      "a RANGE carrier window is not a pairing window")
+
+        manager.requestUrgentDelivery(for: peerZ, windowSeconds: 30)
+        XCTAssertTrue(manager.isStaleBondBlockingConnect(peripheralId: peripheralQ, now: later),
+                      "Z's pairing window does not unblock Q's peripheral")
+
+        manager.requestUrgentDelivery(for: peerQ, windowSeconds: 30)
+        XCTAssertFalse(manager.isStaleBondBlockingConnect(peripheralId: peripheralQ, now: later),
+                       "Q's own pairing window does")
+    }
+
+    /// Review of 9b14579, change 3: no early retry is started in the last `urgentStaleBondDeadlineMargin` of the
+    /// pairing window, when the initiator has stopped waiting.
+    func testARetryAttemptIsNotStartedAfterTheInitiatorDeadline() throws {
+        let logURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("linkup-stale-bond-deadline-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: logURL) }
+        let (manager, _) = try makeManager(logURL: logURL)
+        let peripheral = UUID()
+        let initiator = try XCTUnwrap(Data(hexString: "16fd95ca245620af"))
+        let failedAt = Date()
+        manager.handleDisconnectError(for: peripheral, peerId: initiator, error: staleBondNSError(),
+                                      defaultReason: "normal", now: failedAt)
+        manager.requestUrgentDelivery(for: initiator, windowSeconds: 10)
+        XCTAssertFalse(manager.isStaleBondBlockingConnect(peripheralId: peripheral, now: failedAt.addingTimeInterval(4)))
+        XCTAssertTrue(
+            manager.isStaleBondBlockingConnect(
+                peripheralId: peripheral,
+                now: failedAt.addingTimeInterval(10 - LinkUpBLEManager.urgentStaleBondDeadlineMargin + 0.5)
+            ),
+            "inside the last margin of the window no retry starts"
+        )
+    }
+
     func testClearStaleBondBackoffOnConnectRemovesWindowImmediately() throws {
         let logURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("linkup-stale-bond-clear-\(UUID().uuidString).jsonl")
