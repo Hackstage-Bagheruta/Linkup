@@ -81,7 +81,7 @@ enum PermissionCopy {
         case .notifications: feature = "Notifications"
         }
         return Hint(title: "\(feature) is blocked on this phone",
-                    body: "A device restriction (Screen Time, a school or work profile, or missing hardware) blocks \(feature.lowercased()) for LinkUp. Settings cannot change this; the rest of the app keeps working.")
+                    body: "A device restriction (Screen Time, a school or work profile, or missing hardware) blocks \(feature.lowercased()) for LinkUp. Nothing in the app can change this; the rest of the app keeps working.")
     }
 
     /// Ask state: the action label that triggers the system prompt, per feature.
