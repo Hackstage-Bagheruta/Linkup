@@ -126,6 +126,9 @@ class FestivalMapView @JvmOverloads constructor(
     private lateinit var heatButton: TextView
     private lateinit var heatLegend: TextView
     private var lastReports: List<ReportSnapshot> = emptyList()
+    private var lastHeatmapRenderKey: MapHeatmapRenderKey? = null
+    private var lastReportButtonHasFix: Boolean? = null
+    private val locationThrottler = MapLocationUpdateThrottler()
     private var pendingMeetFocus: Triple<Double, Double, String?>? = null
     private var mapDocument: MapV1Document? = null
 
@@ -168,6 +171,9 @@ class FestivalMapView @JvmOverloads constructor(
         if (controller != null) {
             gpsTracker.stop()
             controller.addListener(sharedLocationListener)
+            controller.lastLon?.let { lon ->
+                controller.lastLat?.let { lat -> updateOwnLocationDot(lon, lat, force = true) }
+            }
             updateReportButtonState()
         }
     }
@@ -219,7 +225,7 @@ class FestivalMapView @JvmOverloads constructor(
         }
         controlsCol.addView(toggle3DButton, marginBottomParams(dp(8)))
         controlsCol.addView(recenterButton, marginBottomParams(dp(8)))
-        controlsCol.addView(locationButton, LinearLayout.LayoutParams(dp(44), dp(40)))
+        controlsCol.addView(locationButton, marginBottomParams(dp(8)))
         heatButton = buildControlPill("Heat").apply {
             contentDescription = "Toggle crowd heatmap"
             setOnClickListener { heatVisible = !heatVisible; refreshHeatmap() }
@@ -343,6 +349,8 @@ class FestivalMapView @JvmOverloads constructor(
         meetPinSource = null
         reportsSource = null
         heatSource = null
+        lastHeatmapRenderKey = null
+        locationThrottler.reset()
     }
 
     /** VENUE-HALO: updates GPS fix and auto-switches venue when in Auto (GPS) mode. */
@@ -403,10 +411,13 @@ class FestivalMapView @JvmOverloads constructor(
     private fun loadVenueGeoJson(venue: VenueEntry): MapV1Document? {
         val candidates = listOf(venue.assetPath, venue.geojson, MapV1Parser.ASSET_PATH).distinct()
         for (path in candidates) {
-            val parsed = runCatching {
-                val raw = context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
-                MapV1Parser.parseAndValidate(raw)
-            }.getOrNull()
+            val cacheKey = "${venue.id}:$path"
+            val parsed = MapVenueDocumentCache.getOrLoad(cacheKey) {
+                runCatching {
+                    val raw = context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    MapV1Parser.parseAndValidate(raw)
+                }.getOrNull()
+            }
             if (parsed != null) return parsed
         }
         return null
@@ -484,6 +495,8 @@ class FestivalMapView @JvmOverloads constructor(
 
     fun updateReportButtonState() {
         val hasFix = currentFreshFix() != null
+        if (lastReportButtonHasFix == hasFix) return
+        lastReportButtonHasFix = hasFix
         reportButton.alpha = if (hasFix) 1f else 0.48f
         reportButton.setTextColor(if (hasFix) Color.BLACK else Color.WHITE)
         reportButton.background = GradientDrawable().apply {
@@ -494,6 +507,7 @@ class FestivalMapView @JvmOverloads constructor(
     }
 
     fun setReports(reports: List<ReportSnapshot>) {
+        if (reports == lastReports) return
         lastReports = reports
         reportsSource?.setGeoJson(buildReportsGeoJson(reports))
     }
@@ -504,20 +518,24 @@ class FestivalMapView @JvmOverloads constructor(
     }
 
     private fun refreshHeatmap() {
-        val features = JSONArray()
         val snapshot = heatSnapshot
-        if (heatVisible && activeVenueHasHeatmap && snapshot != null) {
-            val zones = heatZones
-            if (zones != null) for (i in 0 until zones.length()) {
-                val zone = zones.getJSONObject(i)
-                val level = snapshot.levels.getOrNull(zone.getInt("id"))
-                val color = if (level == null) "#808080" else String.format("#%06X", CrowdScale.colorForLevel(level) and 0xffffff)
-                features.put(JSONObject().put("type", "Feature")
-                    .put("properties", JSONObject().put("color", color))
-                    .put("geometry", JSONObject().put("type", "Polygon").put("coordinates", zone.getJSONArray("polygon"))))
+        val renderKey = MapHeatmapRenderKey.of(heatVisible, activeVenueHasHeatmap, snapshot)
+        if (renderKey != lastHeatmapRenderKey) {
+            val features = JSONArray()
+            if (heatVisible && activeVenueHasHeatmap && snapshot != null) {
+                val zones = heatZones
+                if (zones != null) for (i in 0 until zones.length()) {
+                    val zone = zones.getJSONObject(i)
+                    val level = snapshot.levels.getOrNull(zone.getInt("id"))
+                    val color = if (level == null) "#808080" else String.format("#%06X", CrowdScale.colorForLevel(level) and 0xffffff)
+                    features.put(JSONObject().put("type", "Feature")
+                        .put("properties", JSONObject().put("color", color))
+                        .put("geometry", JSONObject().put("type", "Polygon").put("coordinates", zone.getJSONArray("polygon"))))
+                }
             }
+            heatSource?.setGeoJson(JSONObject().put("type", "FeatureCollection").put("features", features).toString())
+            if (heatSource != null) lastHeatmapRenderKey = renderKey
         }
-        heatSource?.setGeoJson(JSONObject().put("type", "FeatureCollection").put("features", features).toString())
         if (::heatButton.isInitialized) heatButton.visibility = if (activeVenueHasHeatmap) VISIBLE else GONE
         if (::heatLegend.isInitialized) {
             heatLegend.visibility = if (heatVisible && activeVenueHasHeatmap) VISIBLE else GONE
@@ -657,8 +675,10 @@ class FestivalMapView @JvmOverloads constructor(
         val styleJson = MapStyleBuilder.buildOfflineBaseStyleJson(darkMode)
         map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             populateOfflineStyle(style, doc)
-            gpsTracker.lastLon?.let { lon ->
-                gpsTracker.lastLat?.let { lat -> updateOwnLocationDot(lon, lat) }
+            val initLon = sharedLocation?.lastLon ?: gpsTracker.lastLon
+            val initLat = sharedLocation?.lastLat ?: gpsTracker.lastLat
+            if (initLon != null && initLat != null) {
+                updateOwnLocationDot(initLon, initLat, force = true)
             }
         }
 
@@ -710,15 +730,21 @@ class FestivalMapView @JvmOverloads constructor(
         val density = resources.displayMetrics.density
         val kindsNeeded = doc.features.map { it.kind }.toSet()
         for (kind in kindsNeeded) {
-            style.addImage("poi_$kind", MapIconFactory.createPoiBadgeBitmap(kind, density))
+            val id = "poi_$kind"
+            if (style.getImage(id) == null) {
+                style.addImage(id, MapIconFactory.createPoiBadgeBitmap(kind, density))
+            }
         }
         for (feat in doc.features) {
             val labelText = feat.name
             if (!labelText.isNullOrEmpty() && feat.kind != "area" && feat.kind != "fence" && feat.kind != "path") {
-                style.addImage(
-                    "lbl_${feat.id}",
-                    MapIconFactory.createLabelPillBitmap(labelText, feat.kind, darkMode, density),
-                )
+                val id = "lbl_${feat.id}"
+                if (style.getImage(id) == null) {
+                    style.addImage(
+                        id,
+                        MapIconFactory.createLabelPillBitmap(labelText, feat.kind, darkMode, density),
+                    )
+                }
             }
         }
     }
@@ -739,7 +765,10 @@ class FestivalMapView @JvmOverloads constructor(
         style.addSource(anchSrc)
         val locSrc = GeoJsonSource(
             MapStyleBuilder.SOURCE_OWN_LOCATION,
-            MapStyleBuilder.buildOwnLocationGeoJson(gpsTracker.lastLon, gpsTracker.lastLat),
+            MapStyleBuilder.buildOwnLocationGeoJson(
+                sharedLocation?.lastLon ?: gpsTracker.lastLon,
+                sharedLocation?.lastLat ?: gpsTracker.lastLat,
+            ),
         )
         ownLocationSource = locSrc
         style.addSource(locSrc)
@@ -945,7 +974,12 @@ class FestivalMapView @JvmOverloads constructor(
         style.addLayer(locDot)
     }
 
-    private fun updateOwnLocationDot(lon: Double, lat: Double) {
+    private fun updateOwnLocationDot(lon: Double, lat: Double, force: Boolean = false) {
+        if (!force && !locationThrottler.shouldEmit(System.currentTimeMillis(), lat, lon)) return
+        if (force) {
+            locationThrottler.reset()
+            locationThrottler.shouldEmit(System.currentTimeMillis(), lat, lon)
+        }
         ownLocationSource?.setGeoJson(MapStyleBuilder.buildOwnLocationGeoJson(lon, lat))
     }
 
