@@ -6,7 +6,7 @@ Adds `server/org/server.mjs` (desk API `/org/v1` + LOW-6 frame sync `/device/v1`
 
 ```
 phone ──HTTPS──▶ Cloudflare ──▶ nginx :443 ─┬─ /health /crowd /heatmap /loc/*   → 127.0.0.1:8787 (uplink)
-                                            ├─ /org/v1/health, /org/v1/login   → 127.0.0.1:8788 (org)
+                                            ├─ /org/v1/health, /org/v1/session → 127.0.0.1:8788 (org)
                                             ├─ /device/v1/enroll|frames|reports/active|announcements → 127.0.0.1:8788
                                             ├─ /org/v1/reports|announcements|heatmap|users → 404 (SSH tunnel only)
                                             └─ /                          → static organizer desk
@@ -44,7 +44,7 @@ text column at all**.
 
 ## Desk access
 
-`/org/v1/login` (username + password, scrypt) issues a 12 h bearer token; roles are `organizer` and
+`/org/v1/session` (desk secret or username + password, scrypt) issues a 12 h bearer token; roles are `organizer` and
 `lead`, and only `lead` may create users. `ORG_DESK_TOKEN` seeds a `bootstrap-lead` token at start so
 the first login can be provisioned. The desk **data** endpoints are not public: use the tunnel —
 `ssh -N -L 8788:127.0.0.1:8788 root@<origin>` and talk to `http://127.0.0.1:8788` with the bearer token.

@@ -144,7 +144,7 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     assert.equal((await ctx.call('GET', '/org/v1/reports')).status, 401);
     assert.equal((await ctx.call('GET', '/org/v1/reports', { token: 'x'.repeat(40) })).status, 401);
 
-    const lead = await ctx.call('POST', '/org/v1/login', { body: { username: 'nobody', password: 'wrong' } });
+    const lead = await ctx.call('POST', '/org/v1/session', { body: { user: 'nobody', pass: 'wrong' } });
     assert.equal(lead.status, 401);
 
     // bootstrap lead creates an organizer account (lead-only endpoint)
@@ -153,7 +153,7 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
       body: { username: 'desk1', password: 'organizer-password-1', role: 'organizer' },
     });
     assert.equal(created.status, 204);
-    const login = await ctx.call('POST', '/org/v1/login', { body: { username: 'desk1', password: 'organizer-password-1' } });
+    const login = await ctx.call('POST', '/org/v1/session', { body: { user: 'desk1', pass: 'organizer-password-1' } });
     assert.equal(login.status, 200);
     assert.equal(login.json.role, 'organizer');
     assert.equal(typeof login.json.expires_ts, 'number');
@@ -588,9 +588,9 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     assert.ok(feed.json.announcements.some((a) => a.id === res.json.id));
   });
 
-  await t.test('heatmap proxy: reachable with a desk token, never blocks', async () => {
-    assert.equal((await ctx.call('GET', '/org/v1/heatmap')).status, 401);
-    const res = await ctx.call('GET', '/org/v1/heatmap', { token: ctx.leadToken });
+  await t.test('heat proxy: reachable with a desk token, never blocks', async () => {
+    assert.equal((await ctx.call('GET', '/org/v1/heat')).status, 401);
+    const res = await ctx.call('GET', '/org/v1/heat', { token: ctx.leadToken });
     assert.equal(res.status, 200);
     assert.equal(typeof res.json.frame_hex, 'string');
     assert.equal(res.json.cached, true);
@@ -878,11 +878,12 @@ test('ORG-CONFORMANCE regressions: first vote wins, resolve reaches phones, aler
     assert.equal(typeof ok.json.expires_ts, 'number');
     assert.match(ok.json.token, /^[0-9a-f]{64}$/);
 
-    const who = await ctx.call('GET', '/org/v1/whoami', { token: ok.json.token });
-    assert.equal(who.status, 200);
-    assert.equal(who.json.user, 'desk2');
-    assert.equal(who.json.role, 'organizer');
-    assert.ok(who.json.key_id >= 1 && who.json.key_id <= 8);
+    // §6 #1: POST /org/v1/session is the ONLY place the session identity is returned — there is no
+    // GET /whoami in the frozen list, so this probe reads the sign-in answer itself.
+    assert.equal(ok.status, 200);
+    assert.equal(ok.json.username, 'desk2');
+    assert.equal(ok.json.role, 'organizer');
+    assert.ok(ok.json.key_id >= 1 && ok.json.key_id <= 8);
 
     // spec v2 §6 #1 [RULED]: {"secret"} -> 201 {token, expires_at, username, role, key_id}
     const ruled = await ctx.call('POST', '/org/v1/session', { body: { secret: 'organizer-password-2' } });
@@ -897,7 +898,7 @@ test('ORG-CONFORMANCE regressions: first vote wins, resolve reaches phones, aler
 
     const del = await ctx.call('DELETE', '/org/v1/session', { token: ok.json.token });
     assert.equal(del.status, 204);
-    assert.equal((await ctx.call('GET', '/org/v1/whoami', { token: ok.json.token })).status, 401, 'the token is revoked');
+    assert.equal((await ctx.call('GET', '/org/v1/reports', { token: ok.json.token })).status, 401, 'the token is revoked');
 
     // heat read carries zones[] derived from the signed frame
     const heat = await ctx.call('GET', '/org/v1/heat', { token: ctx.leadToken });
