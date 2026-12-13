@@ -13,7 +13,6 @@ import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
@@ -32,6 +31,7 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
+import org.linkup.app.BluetoothStateReceiverCompat
 import org.linkup.app.BuildConfig
 import org.linkup.app.MainActivity
 import org.linkup.app.protocol.BcastKind
@@ -201,7 +201,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     private fun registerAdapterStateReceiver() {
         if (adapterStateReceiverRegistered) return
         try {
-            registerReceiver(adapterStateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+            BluetoothStateReceiverCompat.register(this, adapterStateReceiver)
             adapterStateReceiverRegistered = true
         } catch (e: Exception) {
             appendLog("Bluetooth state receiver not registered: ${e.message}")
