@@ -1,0 +1,214 @@
+{
+  "spec_version": "1.2",
+  "section": "8 (QR payloads)",
+  "note": [
+    "Golden vectors for the linkup://pair and linkup://org QR payloads.",
+    "Unlike the BLE frame fixtures this file was added by the QR-PAIRING-AUDIT-IOS audit:",
+    "before it existed, no shared, machine-checkable QR contract was committed, which is",
+    "why the iOS/Android divergences listed in docs/ops/QR-PAIRING-AUDIT-IOS.md could sit",
+    "in the tree unnoticed. Declared expectations here are hand-written, never generated",
+    "by the code under test.",
+    "reason tokens are platform-neutral: the iOS enum is QRPayloadError (IdentityCodec.swift:168)",
+    "and Android returns QrParseResult.Error(message) (QrPayloadCodec.kt:23-26)."
+  ],
+  "identity": {
+    "A": "a1a1a1a1a1a1a1a1",
+    "B": "b2b2b2b2b2b2b2b2",
+    "C": "c3c3c3c3c3c3c3c3"
+  },
+  "organizer_test_key": {
+    "key_id": 1,
+    "public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+  },
+  "decode": [
+    {
+      "id": "qr-01-canonical",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21",
+      "expected": { "ok": true, "kind": "pair", "user_id_hex": "a1a1a1a1a1a1a1a1", "display_name": "Alex!" }
+    },
+    {
+      "id": "qr-02-space-is-percent20",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%20Doe%21",
+      "expected": { "ok": true, "kind": "pair", "user_id_hex": "a1a1a1a1a1a1a1a1", "display_name": "Alex Doe!" }
+    },
+    {
+      "id": "qr-03-multibyte-name",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan",
+      "expected": { "ok": true, "kind": "pair", "user_id_hex": "a1a1a1a1a1a1a1a1", "display_name": "Ana Ștefan" }
+    },
+    {
+      "id": "qr-04-raw-multibyte-name",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Ana Ștefan",
+      "expected": { "ok": true, "kind": "pair", "user_id_hex": "a1a1a1a1a1a1a1a1", "display_name": "Ana Ștefan" }
+    },
+    {
+      "id": "qr-05-padded-wrapped",
+      "uri": "  \n\t linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21 \n\n",
+      "expected": { "ok": true, "kind": "pair", "user_id_hex": "a1a1a1a1a1a1a1a1", "display_name": "Alex!" }
+    },
+    {
+      "id": "qr-06-plus-is-not-space",
+      "uri": "linkup://pair?v=1&id=b2b2b2b2b2b2b2b2&n=A+B",
+      "expected": { "ok": true, "kind": "pair", "user_id_hex": "b2b2b2b2b2b2b2b2", "display_name": "A+B" }
+    },
+    {
+      "id": "qr-07-name-exactly-32-bytes",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": { "ok": true, "kind": "pair", "user_id_hex": "a1a1a1a1a1a1a1a1", "display_name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }
+    },
+    {
+      "id": "qr-08-name-33-bytes-rejected",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": { "ok": false, "reason": "invalid_name" }
+    },
+    {
+      "id": "qr-09-literal-percent",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=100%25",
+      "expected": { "ok": true, "kind": "pair", "user_id_hex": "a1a1a1a1a1a1a1a1", "display_name": "100%" }
+    },
+    {
+      "id": "qr-10-unknown-parameter-ignored",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex&extra=1",
+      "expected": { "ok": true, "kind": "pair", "user_id_hex": "a1a1a1a1a1a1a1a1", "display_name": "Alex" }
+    },
+    {
+      "id": "qr-11-duplicate-name-last-wins",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=First&n=Second",
+      "expected": { "ok": true, "kind": "pair", "user_id_hex": "a1a1a1a1a1a1a1a1", "display_name": "Second" }
+    },
+    {
+      "id": "qr-12-version-2-rejected",
+      "uri": "linkup://pair?v=2&id=a1a1a1a1a1a1a1a1&n=Alex",
+      "expected": { "ok": false, "reason": "unsupported_version" }
+    },
+    {
+      "id": "qr-13-version-01-rejected",
+      "uri": "linkup://pair?v=01&id=a1a1a1a1a1a1a1a1&n=Alex",
+      "expected": { "ok": false, "reason": "unsupported_version" }
+    },
+    {
+      "id": "qr-14-version-missing-rejected",
+      "uri": "linkup://pair?id=a1a1a1a1a1a1a1a1&n=Alex",
+      "expected": { "ok": false, "reason": "missing_parameter" }
+    },
+    {
+      "id": "qr-15-version-key-case-sensitive",
+      "uri": "linkup://pair?V=1&id=a1a1a1a1a1a1a1a1&n=Alex",
+      "expected": { "ok": false, "reason": "missing_parameter" }
+    },
+    {
+      "id": "qr-16-uppercase-id-rejected",
+      "uri": "linkup://pair?v=1&id=A1A1A1A1A1A1A1A1&n=Alex",
+      "expected": { "ok": false, "reason": "invalid_id" }
+    },
+    {
+      "id": "qr-17-short-id-rejected",
+      "uri": "linkup://pair?v=1&id=a1a1&n=Alex",
+      "expected": { "ok": false, "reason": "invalid_id" }
+    },
+    {
+      "id": "qr-18-reserved-zero-id-rejected",
+      "uri": "linkup://pair?v=1&id=0000000000000000&n=Alex",
+      "expected": { "ok": false, "reason": "invalid_id" }
+    },
+    {
+      "id": "qr-19-reserved-broadcast-id-rejected",
+      "uri": "linkup://pair?v=1&id=ffffffffffffffff&n=Alex",
+      "expected": { "ok": false, "reason": "invalid_id" }
+    },
+    {
+      "id": "qr-20-trailing-slash-on-host-rejected",
+      "uri": "linkup://pair/?v=1&id=a1a1a1a1a1a1a1a1&n=Alex",
+      "expected": { "ok": false, "reason": "unknown_host" }
+    },
+    {
+      "id": "qr-21-empty-query-rejected",
+      "uri": "linkup://pair?",
+      "expected": { "ok": false, "reason": "invalid_uri" }
+    },
+    {
+      "id": "qr-22-trailing-ampersand-rejected",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex&",
+      "expected": { "ok": false, "reason": "invalid_uri" }
+    },
+    {
+      "id": "qr-23-raw-ampersand-in-name-rejected",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=A&B",
+      "expected": { "ok": false, "reason": "invalid_uri" }
+    },
+    {
+      "id": "qr-24-bad-percent-escape-rejected",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%2",
+      "expected": { "ok": false, "reason": "invalid_name" }
+    },
+    {
+      "id": "qr-25-invalid-utf8-rejected",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=%C0%AF",
+      "expected": { "ok": false, "reason": "invalid_name" }
+    },
+    {
+      "id": "qr-26-uppercase-scheme-rejected",
+      "uri": "LINKUP://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex",
+      "expected": { "ok": false, "reason": "unsupported_scheme" }
+    },
+    {
+      "id": "qr-27-unknown-host-rejected",
+      "uri": "linkup://friend?v=1&id=a1a1a1a1a1a1a1a1&n=Alex",
+      "expected": { "ok": false, "reason": "unknown_host" }
+    },
+    {
+      "id": "qr-28-org-canonical",
+      "uri": "linkup://org?v=1&kid=1&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Main%20Stage",
+      "expected": { "ok": true, "kind": "org", "key_id": 1, "label": "Main Stage" }
+    },
+    {
+      "id": "qr-29-org-kid-256-rejected",
+      "uri": "linkup://org?v=1&kid=256&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Ops",
+      "expected": { "ok": false, "reason": "invalid_key_id" }
+    },
+    {
+      "id": "qr-30-org-uppercase-pk-rejected",
+      "uri": "linkup://org?v=1&kid=1&pk=D75A980182B10AB7D54BFED3C964073A0EE172F3DAA62325AF021A68F707511A&l=Ops",
+      "expected": { "ok": false, "reason": "invalid_public_key" }
+    }
+  ],
+  "encode": [
+    {
+      "id": "qr-enc-01-plain",
+      "user_id_hex": "a1a1a1a1a1a1a1a1",
+      "display_name": "Alex!",
+      "expected_uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21"
+    },
+    {
+      "id": "qr-enc-02-space-and-bang",
+      "user_id_hex": "a1a1a1a1a1a1a1a1",
+      "display_name": "Alex Smith!",
+      "expected_uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%20Smith%21"
+    },
+    {
+      "id": "qr-enc-03-multibyte-percent-encoded",
+      "user_id_hex": "a1a1a1a1a1a1a1a1",
+      "display_name": "Ana Ștefan",
+      "expected_uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan"
+    },
+    {
+      "id": "qr-enc-04-percent-and-ampersand",
+      "user_id_hex": "a1a1a1a1a1a1a1a1",
+      "display_name": "A&B=C 100%",
+      "expected_uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=A%26B%3DC%20100%25"
+    },
+    {
+      "id": "qr-enc-05-truncated-at-32-bytes",
+      "user_id_hex": "a1a1a1a1a1a1a1a1",
+      "display_name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected_uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "id": "qr-enc-06-org",
+      "key_id": 1,
+      "public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "label": "Main Stage",
+      "expected_uri": "linkup://org?v=1&kid=1&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Main%20Stage"
+    }
+  ]
+}
