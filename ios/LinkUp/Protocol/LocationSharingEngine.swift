@@ -76,15 +76,6 @@ public final class LocationSharingEngine {
     /// Throttles persisted `rx_seq` writes to at most one per 10 s (SPEC §7.3 review nit).
     private var lastRxSeqPersistAt: UInt32? = nil
 
-    /// BUGHUNT-1 F6: serial queue for the durable sequence snapshot (Keychain + file), so the 1 s RADAR-3 tick
-    /// never waits on `SecItemUpdate` or an atomic rewrite.
-    private let sequencePersistenceQueue = DispatchQueue(
-        label: "org.linkup.loc.seq-persistence",
-        qos: .utility
-    )
-    private let sequenceWriteCountLock = NSLock()
-    private var sequenceWritesOffMain = 0
-
     public init(
         ownId: Data,
         deviceKeys: DeviceKeyStore,
@@ -491,36 +482,15 @@ public final class LocationSharingEngine {
             NSLog("RADAR3 LOC sequence snapshot encode failed: %@", String(describing: error))
             return
         }
-        // BUGHUNT-1 F6: the snapshot is taken synchronously (so `next_tx_seq` is durably recorded before the
-        // frame leaves the phone, SPEC §7.3) but the Keychain write and the atomic file rewrite happen off the
-        // caller's thread. `nextTxSeq` is on the main actor and runs for every outbound LOC (once per friend per
-        // send interval), and `SecItemUpdate` + a 4 KB file rewrite there is main-thread time for nothing.
-        // `flushSequencePersistence()` is called when the app goes to the background so nothing is left in
-        // flight at suspension.
-        let url = sequenceStorageURL
-        let service = sequenceKeychainService
-        sequencePersistenceQueue.async { [weak self] in
-            Self.writeSequenceSnapshot(data, url: url, keychainService: service)
-            self?.noteSequenceWriteOffMain()
-        }
-    }
-
-    /// Blocks until queued sequence writes are on disk. Safe to call from the main actor (nothing on the
-    /// persistence queue calls back into it).
-    public func flushSequencePersistence() {
-        sequencePersistenceQueue.sync {}
-    }
-
-    private static func writeSequenceSnapshot(_ data: Data, url: URL?, keychainService: String?) {
-        if let service = keychainService {
-            let status = DeviceKeyStore.writeKeychainData(
-                data, service: service, account: LocationSharingEngine.sequenceKeychainAccount
-            )
+        if let service = sequenceKeychainService {
+            let status = DeviceKeyStore.writeKeychainData(data, service: service, account: Self.sequenceKeychainAccount)
             if status != errSecSuccess {
                 NSLog("RADAR3 LOC sequence snapshot keychain write failed (status=%d)", Int(status))
             }
         }
-        guard let url else { return }
+        guard let url = sequenceStorageURL else {
+            return
+        }
         let dir = url.deletingLastPathComponent()
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -528,19 +498,6 @@ public final class LocationSharingEngine {
         } catch {
             NSLog("RADAR3 LOC sequence snapshot persist failed: %@", String(describing: error))
         }
-    }
-
-    private func noteSequenceWriteOffMain() {
-        sequenceWriteCountLock.lock()
-        sequenceWritesOffMain += 1
-        sequenceWriteCountLock.unlock()
-    }
-
-    /// Test seam (BUGHUNT-1 F6): sequence snapshots written off the main thread.
-    internal var sequenceWritesOffMainForTesting: Int {
-        sequenceWriteCountLock.lock()
-        defer { sequenceWriteCountLock.unlock() }
-        return sequenceWritesOffMain
     }
 
     private static func loadSequenceSnapshot(from url: URL) -> LocSequenceSnapshot {

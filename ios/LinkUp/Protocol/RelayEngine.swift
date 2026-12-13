@@ -212,6 +212,17 @@ public final class RelayEngine {
 
     deinit {
         if dedupStorageURL != nil {
+            // BUGHUNT-1 F4: coalescing must not become data loss on the way out. A change that landed while a
+            // snapshot was in flight owes one trailing write; write it before draining.
+            stateLock.lock()
+            let owed = dedupPersistDirty
+            let snapshot = dedupSet
+            let url = dedupStorageURL
+            dedupPersistDirty = false
+            stateLock.unlock()
+            if owed, let url {
+                persistenceQueue.async { Self.writeDedupSnapshot(snapshot, to: url) }
+            }
             persistenceQueue.sync {}
         }
     }

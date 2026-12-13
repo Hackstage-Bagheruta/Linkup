@@ -2,8 +2,13 @@ import Foundation
 import XCTest
 @testable import LinkUp
 
-/// BUGHUNT-1 — one test per finding, written so that each one is **red on `origin/main`** and green with the
-/// patches on `bugfix/ios-concurrency-hunt`.
+/// BUGHUNT-1 — one test per finding that this branch actually fixes, written so that each one is **red on
+/// `origin/main`** and green with the patches on `bugfix/ios-concurrency-hunt`.
+///
+/// F5 (history off the main actor), F6 (LOC-sequence persistence) and F7 (the ACK path's `bleQueue.sync`) are
+/// documented but deliberately **not** patched here: each of them changes a durability or diagnostic contract that
+/// `PairingAckDeliveryTests:226` and `Radar3VectorTests:341` encode, and none of those contracts should be traded
+/// for a latency win inside a bug hunt (see docs/audit/BUGHUNT-1-ios.md).
 ///
 /// Status: **UNRUN**. There is no Swift toolchain in the authoring environment, so none of these has been
 /// compiled or executed. Run them on a Mac with:
@@ -181,91 +186,6 @@ final class BugHunt1ConcurrencyTests: XCTestCase {
         )
         // Coalescing must still land the last change on disk.
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
-    }
-
-    // MARK: - F5 (perf, medium): the whole chat history was encoded and rewritten on the main actor
-
-    /// Red on main (needs the writer seam): every received message and every hand-off mark rewrote the entire
-    /// history file synchronously on the main actor, and the history has no cap, so the cost grew with it.
-    func testBug_conversationHistoryIsWrittenOffTheMainActor() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("linkup-bughunt1-history-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        let app = try makeApp("history", historyURL: url)
-        let friend = PairedFriend(
-            id: try XCTUnwrap(Data(hexString: "c3c3c3c3c3c3c3c3")),
-            displayName: "Friend"
-        )
-        app.pairedFriends = [friend]
-        XCTAssertTrue(app.sendMessage(to: friend, text: "Hello"))
-
-        app.flushHistoryPersistence()
-        XCTAssertGreaterThanOrEqual(app.historyWritesOffMainForTesting, 1)
-
-        let onDisk = ConversationHistoryStore(fileURL: url).load()
-        XCTAssertEqual(onDisk.messages.map(\.text), ["Hello"], "The queued write still lands on disk")
-    }
-
-    // MARK: - F6 (perf, low): Keychain + file write for the LOC sequence ran on the main actor, per LOC
-
-    /// Red on main (needs the writer seam): `nextTxSeq` persisted the sequence snapshot — a `SecItemUpdate` plus
-    /// an atomic file rewrite — inline on the main actor for every outbound LOC.
-    func testBug_locSequenceSnapshotIsPersistedOffTheCallerThread() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("linkup-bughunt1-locseq-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        let ownKeys = DeviceKeyStore()
-        let peerKeys = DeviceKeyStore()
-        let ownId = try XCTUnwrap(Data(hexString: "a1a1a1a1a1a1a1a1"))
-        let peerId = try XCTUnwrap(Data(hexString: "b2b2b2b2b2b2b2b2"))
-        let engine = LocationSharingEngine(
-            ownId: ownId,
-            deviceKeys: ownKeys,
-            sequenceStorageURL: url,
-            randomBytesProvider: { Data(repeating: 0x5A, count: $0) }
-        )
-
-        let frame = engine.makeFrame(
-            to: peerId,
-            peerXpk: peerKeys.x25519PublicKeyData,
-            flags: LocPlaintext.flagStop,
-            coords: nil,
-            now: 1_700_000_000
-        )
-        XCTAssertNotNil(frame)
-
-        engine.flushSequencePersistence()
-        XCTAssertGreaterThanOrEqual(engine.sequenceWritesOffMainForTesting, 1)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
-    }
-
-    // MARK: - F7 (perf, medium): the pairing-ACK path blocked the main thread on the BLE queue
-
-    /// Red on main (needs the async variant): `requestUrgentDelivery(for:)` takes `bleQueue.sync`, and `AppState`
-    /// calls it from inside the inbound-frame pipeline — the SAS prompt then waits for whatever the transport is
-    /// doing (a chunk write, a reassembly, a LOG-v1 append).
-    func testBug_urgentDeliveryDoesNotRunOnTheCallerThread() throws {
-        let manager = try makeBareManager(name: "TestPhone")
-        let peerId = try XCTUnwrap(Data(hexString: "d4d4d4d4d4d4d4d4"))
-        let peripheralId = UUID()
-        manager.registerKnownPeerForTesting(
-            peripheralId: peripheralId,
-            identity: try PeerIdentity(userId: peerId, displayName: "Peer")
-        )
-
-        let delivered = expectation(description: "context delivered on the main queue")
-        var completedInline = false
-        manager.requestUrgentDeliveryAsync(for: peerId) { context in
-            completedInline = true
-            XCTAssertTrue(context.hasIdentifiedLink, "The peer's handle is known, so the context reports a link")
-            delivered.fulfill()
-        }
-
-        XCTAssertFalse(completedInline, "The transport work must not run on the caller's thread")
-        wait(for: [delivered], timeout: 2)
-        XCTAssertTrue(completedInline)
     }
 
     // MARK: - F8 (wrongness, low): a backward wall-clock jump froze the per-peer reconnect cooldown

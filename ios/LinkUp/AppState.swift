@@ -201,39 +201,6 @@ enum AppTab: Hashable {
     case stages
 }
 
-/// BUGHUNT-1 F5: serial off-main writer for the local conversation history.
-///
-/// `ConversationHistoryStore.save` encodes the whole document and rewrites the file atomically, so it must never
-/// run on the main actor (it used to, twice per message). It lives outside `AppState` so the write closure touches
-/// no main-actor state — `AppState` is `@MainActor`, and its stored properties are not reachable from a
-/// non-isolated `DispatchQueue` block.
-final class HistoryPersistenceWriter: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "org.linkup.history.persistence", qos: .utility)
-    private let lock = NSLock()
-    private var writesOffMain = 0
-
-    func write(fileURL: URL?, snapshot: ConversationHistoryStore.Snapshot) {
-        queue.async { [weak self] in
-            ConversationHistoryStore(fileURL: fileURL).save(snapshot)
-            guard let self else { return }
-            self.lock.lock()
-            self.writesOffMain += 1
-            self.lock.unlock()
-        }
-    }
-
-    /// Blocks until every queued write is on disk.
-    func flush() {
-        queue.sync {}
-    }
-
-    var writesOffMainCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return writesOffMain
-    }
-}
-
 @MainActor
 final class AppState: ObservableObject {
     // Identity
@@ -832,20 +799,6 @@ final class AppState: ObservableObject {
                     coordinator.scheduleIfNeeded()
                 }
             )
-            // BUGHUNT-1 F5/F6: the history and LOC-sequence writes no longer run inline, so termination is the
-            // last chance to drain them.
-            let historyWriter = self.historyWriter
-            let locationSharing = self.locationSharing
-            lifecycleObservers.append(
-                NotificationCenter.default.addObserver(
-                    forName: UIApplication.willTerminateNotification,
-                    object: nil,
-                    queue: nil
-                ) { _ in
-                    historyWriter.flush()
-                    locationSharing.flushSequencePersistence()
-                }
-            )
         }
 
         self.uwbCoordinator = uwbCoordinator ?? RadarUWBCoordinator(
@@ -1084,10 +1037,6 @@ final class AppState: ObservableObject {
     func stop() {
         guard started else { return }
         started = false
-        // BUGHUNT-1 F5/F6: both durable writes are now off the main actor, so drain them before the process can
-        // be suspended for good.
-        flushHistoryPersistence()
-        locationSharing.flushSequencePersistence()
         pairingTimer?.invalidate()
         pairingTimer = nil
         bleManager.stop()
@@ -1630,10 +1579,6 @@ final class AppState: ObservableObject {
                 self?.uwbStartTask?.cancel()
                 self?.uwbStartTask = nil
                 self?.uwbCoordinator.handleAppBackground()
-                // BUGHUNT-1 F5/F6: history and LOC-sequence writes are off the main actor now; drain them before
-                // iOS can suspend (or jetsam) the process.
-                self?.flushHistoryPersistence()
-                self?.locationSharing.flushSequencePersistence()
             }
             .store(in: &cancellables)
 
@@ -2264,35 +2209,21 @@ final class AppState: ObservableObject {
                 // IDENTITY connect for this peer and record whether it already had a link, so the next field
                 // log names the cause.
                 let ackWindow = TimeInterval(PairingEngine.friendAckTTLSec)
-                // BUGHUNT-1 F7: ask the transport off the main actor. This runs inside the inbound-frame
-                // pipeline; the synchronous variant takes `bleQueue.sync` and would park the main thread (the UI,
-                // and the SAS prompt that is about to appear) behind whatever the transport is doing right now.
-                // The pending entry is recorded first so a delivery that lands before the completion still
-                // matches, and the completion fills in `hadIdentifiedLink` for the log line.
+                let delivery = bleManager.requestUrgentDelivery(
+                    for: frame.srcId,
+                    windowSeconds: ackWindow
+                )
                 pendingPairingAckByPeer[frame.srcId] = PendingPairingAck(
                     msgId: ackFrame.msgId,
-                    hadIdentifiedLink: false,
+                    hadIdentifiedLink: delivery.hasIdentifiedLink,
                     queuedAt: Date()
                 )
-                bleManager.requestUrgentDeliveryAsync(for: frame.srcId, windowSeconds: ackWindow) { [weak self] delivery in
-                    Task { @MainActor in
-                        guard let self else { return }
-                        if let pending = self.pendingPairingAckByPeer[frame.srcId],
-                           pending.msgId == ackFrame.msgId {
-                            self.pendingPairingAckByPeer[frame.srcId] = PendingPairingAck(
-                                msgId: pending.msgId,
-                                hadIdentifiedLink: delivery.hasIdentifiedLink,
-                                queuedAt: pending.queuedAt
-                            )
-                        }
-                        self.eventLogger.logPairingAckQueued(
-                            msgId: ackFrame.msgId,
-                            peerId: frame.srcId,
-                            context: delivery,
-                            windowSec: Int(ackWindow)
-                        )
-                    }
-                }
+                eventLogger.logPairingAckQueued(
+                    msgId: ackFrame.msgId,
+                    peerId: frame.srcId,
+                    context: delivery,
+                    windowSec: Int(ackWindow)
+                )
                 activeResponderPrompt = prompt
                 pairingStatusBanner = nil
                 updatePairingTimerState()
@@ -2330,7 +2261,7 @@ final class AppState: ObservableObject {
                 relayEngine.originate(receiptFrame, now: UInt64(receiptFrame.createdAt))
                 // PAIR-ACK: the RECEIPT is the same one-shot situation as the ACK — `SPEC.md §7.4` says A keeps
                 // the friend only once this RECEIPT arrives, so it gets the same urgent delivery window.
-                bleManager.requestUrgentDeliveryAsync(
+                bleManager.requestUrgentDelivery(
                     for: frame.srcId,
                     windowSeconds: TimeInterval(PairingEngine.friendAckTTLSec)
                 )
@@ -2767,36 +2698,13 @@ final class AppState: ObservableObject {
         if !handedOffMessageIds.isSubset(of: existingIds) {
             handedOffMessageIds = handedOffMessageIds.filter { existingIds.contains($0) }
         }
-        // BUGHUNT-1 F5: `ConversationHistoryStore.save` is a full-document JSON encode plus an atomic rewrite of
-        // the whole history, and it used to run on the main actor after every received message *and* after every
-        // hand-off mark (so twice per message). The history has no cap, so the per-message cost grew with it.
-        // Persist the newest `maxPersistedMessages` off the main actor, in order; in-memory keeps everything.
-        var persisted = messages
-        if persisted.count > Self.maxPersistedMessages {
-            persisted = Array(persisted.suffix(Self.maxPersistedMessages))
-        }
-        let snapshot = ConversationHistoryStore.Snapshot(
-            messages: persisted,
-            interactionSequenceByPeerId: lastInteractionSequence,
-            handedOffMessageIds: handedOffMessageIds
+        conversationHistory.save(
+            ConversationHistoryStore.Snapshot(
+                messages: messages,
+                interactionSequenceByPeerId: lastInteractionSequence,
+                handedOffMessageIds: handedOffMessageIds
+            )
         )
-        let fileURL = conversationHistory.fileURL
-        historyWriter.write(fileURL: fileURL, snapshot: snapshot)
-    }
-
-    /// BUGHUNT-1 F5: off-main writer for history persistence (`save` is a whole-file atomic rewrite).
-    private let historyWriter = HistoryPersistenceWriter()
-    /// Newest messages kept on disk (the in-memory list is not trimmed).
-    static let maxPersistedMessages = 2_000
-
-    /// Blocks until queued history writes are on disk (background transition, tests).
-    internal func flushHistoryPersistence() {
-        historyWriter.flush()
-    }
-
-    /// Test seam (BUGHUNT-1 F5): history writes performed off the main actor.
-    internal var historyWritesOffMainForTesting: Int {
-        historyWriter.writesOffMainCount
     }
 
     /// Deletes local message history with `peerId` only (in memory and on disk).
@@ -3023,7 +2931,7 @@ final class AppState: ObservableObject {
             )
             relayEngine.originate(receiptFrame, now: UInt64(receiptFrame.createdAt))
             // PAIR-ACK: same one-shot RECEIPT situation as above (§7.4) — urgent, not just cooldown-bypassed.
-            bleManager.requestUrgentDeliveryAsync(
+            bleManager.requestUrgentDelivery(
                 for: peer.userId,
                 windowSeconds: TimeInterval(PairingEngine.friendAckTTLSec)
             )

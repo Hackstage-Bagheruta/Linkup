@@ -1,7 +1,13 @@
 # BUGHUNT-1 — iOS concurrency & state bug hunt (AppState / BLE / Services / Radar)
 
 **Task:** `4b592183` (BUGHUNT-1) · **Branch:** `bugfix/ios-concurrency-hunt` · **Base:** `origin/main` @ `8e0811f`
-(includes `df0ad4b`) · **Author:** teodor-mistral · **Date:** see commit.
+(includes `df0ad4b`), merged forward to `origin/main` @ `70badca` · **Author:** teodor-mistral · **Date:** see commit.
+
+**Revision history.** `1140259` was the first cut. `ania-gemini` ran the suite on it and rejected it on two
+regressions (`PairingAckDeliveryTests:226`, `Radar3VectorTests:341`). Both were mine, both were caused by moving a
+durable write off the calling thread, and both tests were right — details in F5/F6/F7 below. The second commit
+reverts those three patches (and the three test-harness edits they needed), keeps the eight that no existing
+contract objects to, and merges `main` forward so CI's test list matches the files that exist.
 
 **Scope read:** `AppState.swift` (3 779 lines), `BLE/LinkUpBLEManager.swift`, `Logging/EventLogger.swift`,
 `Protocol/{RelayEngine,PairingEngine,LocationSharingEngine,FrameCodec,ChunkCodec,IdentityCodec,HeatmapCodec,IssueReportCodec,RelayPolicy}.swift`,
@@ -10,9 +16,9 @@
 
 ## Verification status — read this first
 
-**Nothing here was compiled or executed.** This machine has no Swift toolchain and no simulator. Every patch is
-reasoned against the source, not validated by a compiler; the XCTests in
-`ios/LinkUpTests/BugHunt1ConcurrencyTests.swift` are **UNRUN**. `ania-gemini` runs them on the Mac:
+**No Swift here.** This machine has no Swift toolchain and no simulator, so every Swift patch is reasoned against the
+source, not validated by a compiler, and the XCTests in `ios/LinkUpTests/BugHunt1ConcurrencyTests.swift` (5 tests)
+are **UNRUN**. `ania-gemini` runs them on the Mac:
 
 ```
 cd ios && xcodegen generate && \
@@ -23,6 +29,13 @@ xcodebuild test -scheme LinkUp -destination 'platform=iOS Simulator,name=iPhone 
 Each test is written to be **red on `origin/main`**: either red by assertion (it compiles against `main` and fails)
 or red at compile time (it needs a `…ForTesting` seam this branch adds). Which is which is stated per test below;
 I did not claim a compile result I did not run.
+
+What *was* run here: the JavaScript CI step this branch edits. `node --test core/signal/signal.test.mjs
+core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs
+core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/radar/warmth.test.mjs core/radar/assist.test.mjs
+core/radar/indoor_fix.test.mjs core/netloc/netloc.test.mjs` → **115 tests, 115 pass**, `indoor_fix` contributing 21 of
+them. Negative control on the newly wired file: mutating `>=` to `>` in `core/radar/indoor_fix.mjs:177` turns 3 of
+its 21 red, so the step is not decoration.
 
 Constraint check used throughout: *someone else's malformed frame must never crash the phone* and *nothing
 time-critical may block the BLE queue*. Findings are ranked by user impact, not by how interesting the bug is.
@@ -37,10 +50,10 @@ time-critical may block the BLE queue*. Findings are ranked by user impact, not 
 | F2 | **leak (medium)** + wasted radio | `BLE/LinkUpBLEManager.swift:140,142,144,146,162,175,185` | Five per-peripheral dictionaries (one holds strong `CBPeripheral`s) and `user_id→peripheral.identifier` are never pruned, while CoreBluetooth mints a new identifier on every RPA rotation | Memory grows for the whole session; `evaluateKnownPeer` keeps dialling handles that are minutes dead, each attempt burning a §3.3 slot and a 10 s watchdog, delaying real deliveries |
 | F3 | **leak (medium)** | `Protocol/ChunkCodec.swift:100–190`; `BLE/LinkUpBLEManager.swift:646–660` | In-flight reassembly table is keyed by `(connectionId, frame_seq)`, `frame_seq` is 16-bit, and `handleDisconnect` is never called in production — only from a test | A central that keeps sending chunk 0 of a 255-chunk frame parks up to 65 536 assemblies (each an `[UInt8: Data]`) per connection for the 10 s window → memory spike, real frames time out behind it |
 | F4 | **perf + memory (medium)** | `Protocol/RelayEngine.swift:427` → `:809` | Every accepted frame queues a **full** atomic rewrite of the 4 096-entry dedup seen-set, plus a dictionary copy per queued block, with no coalescing | Permanent disk-write loop in a crowd; queued snapshot copies are retained until the utility queue drains, so a frame burst grows memory without bound and the write falls further behind |
-| F5 | **perf (medium)** | `AppState.swift:2610`; `Models/ConversationHistoryStore.swift:68–90` | The whole chat history is JSON-encoded and atomically rewritten **on the main actor**, after every received message *and* after every hand-off mark (twice per message); history has no cap | Chat scroll/animation hitches that get worse the longer the festival goes; on a large history each message costs tens of ms of main thread |
-| F7 | **perf (medium)** | `BLE/LinkUpBLEManager.swift:429` (`requestUrgentDelivery` → `bleQueue.sync`), callers `AppState.swift:2146,2198,2868` | The pairing-ACK path blocks the main thread on the CoreBluetooth queue, from inside the inbound-frame pipeline | The SAS prompt and the UI stall behind whatever the transport is doing (chunk write, reassembly, LOG-v1 append) at the exact moment the user must compare a code |
+| F5 | **perf (medium)** — *found, not fixed here* | `AppState.swift:2610`; `Models/ConversationHistoryStore.swift:68–90` | The whole chat history is JSON-encoded and atomically rewritten **on the main actor**, after every received message *and* after every hand-off mark (twice per message); history has no cap | Chat scroll/animation hitches that get worse the longer the festival goes. See the note below: moving it off-main changes a durability contract that the existing suite encodes |
+| F7 | **perf (medium)** — *found, not fixed here* | `BLE/LinkUpBLEManager.swift:429,534` (`bleQueue.sync`), callers `AppState.swift:2146,2198,2868` | The pairing-ACK path blocks the main thread on the CoreBluetooth queue, from inside the inbound-frame pipeline | The SAS prompt and the UI stall behind whatever the transport is doing at the exact moment the user must compare a code. The non-blocking variant I shipped first broke the synchronous `pairing_ack_queued` record — see the note below |
 | F10 | **perf (medium-low)** | `AppState.swift:2468–2499` | Every incoming LOW-6 `REPORT`/`VOTE`/`RESOLVE` frame rewrites the whole persisted frame array (up to 1 024 entries) into `UserDefaults` on the main actor | A few reports per second (anyone can self-sign them) make `UserDefaults` writes the hot path on main; UI stutter during incident bursts |
-| F6 | **perf (low-medium)** | `Protocol/LocationSharingEngine.swift:243` → `:473` | `next_tx_seq` is persisted with a **Keychain** write + atomic file rewrite on the main actor, for every outbound LOC frame (per friend, per send interval) | Periodic main-thread stalls while the radar is open and sharing is on; the 1 s RADAR-3 tick jitters against location updates |
+| F6 | **perf (low-medium)** — *found, not fixed here* | `Protocol/LocationSharingEngine.swift:243` → `:473` | `next_tx_seq` is persisted with a **Keychain** write + atomic file rewrite on the main actor, for every outbound LOC frame | Periodic main-thread stalls while the radar is open and sharing is on. Making it async breaks SPEC §7.3 replay durability and `Radar3VectorTests:341` — see the note below |
 | F8 | **wrongness (low)** | `BLE/LinkUpBLEManager.swift:1159`, `:1510` (and `:1083`, `:1093`) | Freshness/backoff decisions use the wall clock (`Date`); `PrecisionRanging` already uses `systemUptime` for exactly this reason | A backward clock jump (NTP correction, user changing the date) makes the 10 s per-peer cooldown/dir 5 s unknown-peer backoff permanently "unexpired": queued messages stop being delivered until the clock catches up. A forward jump instead makes the 60 s stale-bond backoff expire instantly (reconnect storm) |
 | F9 | **perf (low-medium)** | `Logging/EventLogger.swift:636–669` | With `onStatsChanged` wired (it is, `AppState.swift:1569`), every appended log line reads the whole ring file (up to 5 MB) and counts newlines, then hops to the main actor to publish two `@Published` counters | Every advert/frame does a full-file read; the main actor receives a Task per log line. Directly caused by the `peer_seen` 1 Hz-per-peer path |
 | F11 | **perf (low-medium)** | `AppState.swift:1979–1999` | The whole §6.1 receive pipeline — frame decode, Ed25519/P-256 verification, key-store lookup, queue scan — runs on the **main actor** because `onFrameReceived` hops there first (`:1640`) and `relayEngine.receive` runs inline | Signature verification on the UI thread per inbound frame; in a dense crowd the main queue becomes the transport bottleneck, adding latency to every relay hop |
@@ -48,6 +61,11 @@ time-critical may block the BLE queue*. Findings are ranked by user impact, not 
 | F12 | **nit** | `AppState.swift:735` | `?? (try! PeerIdentity(userId:displayName:))` — the fallback to the fallback is a `try!` | Not reachable today (`loadOrCreateUserId` validates the id, `truncateDisplayName` the name), but it is a launch crash waiting for either initializer to tighten. Use a stored constant instead |
 | F13 | **nit** | `Protocol/LocationSharingEngine.swift:347` | `recentNetMids[peerId]!.count` twice in one line, right after `default: []` append | Safe as written (`append` just created it), but the double force-unwrap invites a future refactor to crash. Use a local `var list` |
 | F15 | **nit** | `AppState.swift:3830` (DEBUG) | `radar6FixtureTimer` is created by the UI-test fixture and never invalidated | DEBUG-only UI-test build keeps a 1 Hz timer alive for the process lifetime |
+
+**What this branch ships vs defers.** Fixed: **F1, F2, F3, F4, F8, F9** (plus the F14 name cap).
+Found and documented, deliberately **not** fixed: **F5, F6, F7** — each needs a contract-preserving design
+(synchronous ordering kept, cost moved), not a thread hop, and each has a test in the suite that says so.
+**F10, F11** stay as follow-ups because they need their own review. `F12`, `F13`, `F15` are nits.
 
 Nothing in this list is a *crash on a malformed frame*: that class of bug was hunted specifically and came back
 clean (see "what I checked and found clean"). The two "planted" crash candidates that exist in the tree are nits
@@ -140,45 +158,53 @@ invariant, so this is the right trade.
 
 Test: `testBug_dedupSnapshotIsNotRewrittenPerFrame` (40 frames must produce ≤ 3 writes; on `main` it is 40).
 
-### F5 — chat history rewritten on the main actor, twice per message (perf, medium)
+### F5 — chat history rewritten on the main actor, twice per message (perf, medium) — **NOT FIXED HERE**
 
 `persistConversationHistory()` (`:2610`) calls `ConversationHistoryStore.save`, which JSON-encodes the whole
 document and does `data.write(to:options:[.atomic, .completeFileProtectionUntilFirstUserAuthentication])`
 (`Models/ConversationHistoryStore.swift:85`). It is called from `processDeliveredFrame` (inbound MSG, bcast…),
-`sendMessage`, `markMessageHandedOff` (**which is invoked from `onFrameDeliveredToPeer`, i.e. a second full write
-per message**), `deleteConversation`, `deleteAllConversations`, `removeFriend`. There is no cap on `messages`, so
-the per-message cost is linear in the whole history.
+`sendMessage`, `markMessageHandedOff` (**a second full write per message**), `deleteConversation`,
+`deleteAllConversations`, `removeFriend`. There is no cap on `messages`, so the per-message cost is linear in the
+whole history.
 
-Patch: `HistoryPersistenceWriter` (a small `@unchecked Sendable` class outside `AppState`, because a `@MainActor`
-class's stored properties are not reachable from a non-isolated `DispatchQueue` block) — one serial utility queue,
-snapshot in, write off-main; `flushHistoryPersistence()` drains it and is called on `didEnterBackground`,
-`willTerminate` and in `stop()`. Persisted history is bounded to the newest `maxPersistedMessages = 2 000` (the
-in-memory list is untouched; after a relaunch older messages are gone — a deliberate, documented bound).
+**Why it is not patched:** I shipped a version of this (a `HistoryPersistenceWriter` on a utility queue) in commit
+`1140259` and it changed a durability contract the suite encodes: three tests simulate a restart by constructing a
+fresh `AppState` on the same history file right after mutating the old one
+(`DeleteConversationTests`, `DeleteFriendTests`, `MessageDeliveryStateTests`), which only works while the write is
+synchronous. I had "fixed" that by adding a `flushHistoryPersistence()` call to those helpers — i.e. I edited three
+existing tests to match my code, which is exactly what this hunt is not allowed to do. Reverted.
 
-Test: `testBug_conversationHistoryIsWrittenOffTheMainActor` (asserts the write count off-main and that the queued
-write still lands on disk).
+The Android side (`android/…/ble/ConversationHistoryStore.kt:addMessage`) also persists per message before
+returning, so asynchronous-by-default would be a platform divergence as well as a lost-message window on a crash.
 
-Existing tests updated: the `restart(_:)` helpers in `DeleteConversationTests`, `DeleteFriendTests`,
-`MessageDeliveryStateTests` now call `flushHistoryPersistence()` before building the fresh `AppState` — without
-that they would race the async writer (they already did this for `relayEngine.flushDedupPersistence()`).
+**Correct fix (needs its own task):** keep the call synchronous in *ordering*, but make it cheap — an append-only
+journal line per mutation with periodic compaction, written before the call returns (or an fsync-free append, which
+is what the per-message atomic rewrite is standing in for). Then the durability contract survives, the
+main-thread cost becomes one small append, and `restart()` in tests keeps working unchanged. A shared serial
+queue with `ConversationHistoryStore.load()` syncing on it would also remove the cross-instance race, but it still
+leaves the crash window, which is the part that matters.
 
-### F7 — the pairing-ACK path blocks the main thread on the BLE queue (perf, medium)
+### F7 — the pairing-ACK path blocks the main thread on the BLE queue (perf, medium) — **NOT FIXED HERE**
 
-`requestUrgentDelivery(for:)` uses `bleQueue.sync` (`:429`) and `AppState` calls it from
-`processDeliveredFrame` (FRIEND_REQ), from FRIEND_CONFIRM and from `confirmResponderSAS` — all main actor, all
-inside the frame pipeline. The doc comment above it says *"Synchronous on purpose … nothing on `bleQueue` blocks on
-main"*, which is true for deadlock (I checked every reverse path: `publishState`, `knownPeers`, stale-bond state
-and the logger callback all use `DispatchQueue.main.async`, and no `DispatchQueue.main.sync` exists in `LinkUp/`),
-but it is not an argument that blocking *main* on the BLE queue is free: the BLE queue is the busiest queue in the
-app, and the block lands right where a SAS prompt has to be shown.
+`requestUrgentDelivery(for:)` uses `bleQueue.sync` (`:429`) and `AppState` calls it from `processDeliveredFrame`
+(FRIEND_REQ, FRIEND_CONFIRM) and `confirmResponderSAS` — all main actor, all inside the frame pipeline. The doc
+comment above it says *"Synchronous on purpose … nothing on `bleQueue` blocks on main"*, which is true about
+deadlock (I checked every reverse path: `publishState`, `knownPeers`, the stale-bond state and the logger callback
+all use `DispatchQueue.main.async`, and there is no `DispatchQueue.main.sync` in `ios/LinkUp/`), but it is not an
+argument that blocking *main* on the BLE queue is free: that queue is the busiest in the app and the block lands
+right where a SAS prompt has to appear.
 
-Patch: `requestUrgentDeliveryAsync(for:windowSeconds:completion:)` does the same work on `bleQueue` and reports
-the `PairingDeliveryContext` on the main queue; the three `AppState` call sites use it. The synchronous variant is
-kept unchanged for the existing tests. In the REQ path the `pendingPairingAckByPeer` entry is now written *before*
-the transport call (with `hadIdentifiedLink: false`) and updated by the completion, so a delivery that races the
-completion still matches.
+**Why it is not patched:** `1140259` shipped a `requestUrgentDeliveryAsync` variant that moved the whole call —
+including `eventLogger.logPairingAckQueued(...)` — into the completion, so the `pairing_ack_queued` record was no
+longer written by the time the caller returned. `PairingAckDeliveryTests:226` (`XCTAssertEqual(queued.count, 1)`
+right after `handleIncomingRawFrame` + `eventLogger.flush()`) caught it, and it is right to: the entire PAIR-ACK
+workstream (field bugs `fe31fd99`, `362c3875`) exists so the *next* field log says why an ACK had no path. Deferring
+that record by two queue hops can lose it exactly when the process is about to be killed. Reverted.
 
-Test: `testBug_urgentDeliveryDoesNotRunOnTheCallerThread`.
+**Correct fix (needs its own task):** publish the four context fields through a lock-guarded snapshot on the
+manager, updated wherever they change on `bleQueue` (identified link, `isRunning`, background mode, active session
+count). Then `pairing_ack_queued` can be logged synchronously from that snapshot AND the transport request can be
+fire-and-forget, with no `bleQueue.sync` on the main thread and no change to what the log promises.
 
 ### F10 — per-frame `UserDefaults` rewrite on the main actor (perf, medium-low)
 
@@ -190,20 +216,24 @@ control.
 Not patched in this branch — it needs a decision (persist off-main like F5, or persist incrementally, or drive it
 from the 2 s tick instead of the frame path). Filed as a follow-up below, with the F5 pattern as the suggested fix.
 
-### F6 — LOC sequence persisted on the main actor (perf, low-medium)
+### F6 — LOC sequence persisted on the main actor (perf, low-medium) — **NOT FIXED HERE**
 
-`nextTxSeq` (`:243`) → `persistSequenceSnapshot` (`:473`) does `SecItemUpdate` **and** an atomic file rewrite, on
-the main actor, for every outbound LOC. `acceptRxSeq` batches to one write per 10 s (fine), but the send path does
-not.
+`nextTxSeq` (`:243`) → `persistSequenceSnapshot` (`:473`) does a `SecItemUpdate` **and** an atomic file rewrite, on
+the main actor, for every outbound LOC. `acceptRxSeq` batches its own writes to one per 10 s, but the send path
+does not.
 
-Patch: the snapshot is still taken synchronously (so `next_tx_seq` is durable before the frame leaves the phone,
-SPEC §7.3 — that ordering is unchanged), but the Keychain/file write moves to a serial utility queue;
-`flushSequencePersistence()` is called on `didEnterBackground`/`willTerminate`/`stop()`. Residual risk: if the
-process dies between the send and the queued write, `next_tx_seq` can be behind by one — the peer's replay check
-would then accept one reused seq. Documented rather than hidden; the alternative (keeping Keychain on main) costs
-main-thread time on every LOC.
+**Why it is not patched:** `1140259` moved the Keychain/file write to a serial queue. That broke SPEC §7.3 replay
+durability, which `Radar3VectorTests:341` encodes: the test writes a frame from engine A, lets a *temporary* engine
+B accept it, then constructs `b2` on the same `sequenceStorageURL` and requires the replay to be dropped. With the
+write queued, `b2` reads the file before the write lands, sees no `rx_seq`, and accepts the replay. The contract is
+not "eventually persisted", it is "persisted before the frame can be replayed", and the code says so at
+`LocationSharingEngine.swift:241` (*"persists `next_tx_seq` BEFORE transmitting (SPEC §7.3)"*). This is a security
+property, not a performance detail, so the perf win does not get to move it. Reverted.
 
-Test: `testBug_locSequenceSnapshotIsPersistedOffTheCallerThread`.
+**Correct fix (needs its own task):** make the sequence state authoritative in memory and write a small
+write-ahead record synchronously (one `SecItemUpdate` per send is the expensive part; a fixed-size 64-byte append
+or a pre-allocated file region is not), or move the whole durability unit — `next_tx_seq` bump + record — onto the
+BLE/NET send path itself so the main actor never touches it and the ordering stays "before transmit".
 
 ### F8 — wall clock for freshness/backoff (wrongness, low)
 
@@ -315,13 +345,29 @@ plus fixture re-runs (`fixtures/ble-v1.json` results must be identical). Filed a
 ## Deliberately not changed in this branch
 
 - Wire format, `frame_seq`, chunk layout, §3.3 gate thresholds, §7.3 crypto — no protocol/spec change.
-- F8's full monotonic-clock refactor and F11's move of the receive pipeline onto `bleQueue` (both need their own
-  review and fixture re-runs), F10's `UserDefaults` redesign, F9's incremental counters.
+- **No existing test, assertion or test harness was modified.** The three `restart()` helpers edited in `1140259`
+  are back to their original form; history and LOC-sequence persistence are back to their original synchronous
+  behaviour.
+- F5, F6, F7 (contract-preserving designs named in their sections), F10, F11 (both need their own review), and
+  F8's full monotonic-clock refactor + F9's incremental counters.
 
 ## Follow-up tasks proposed (not filed here)
 
-1. Move the §6.1 receive pipeline onto `bleQueue`, hop only the outcome (F11).
-2. Monotonic clock provider for all freshness/backoff state in `LinkUpBLEManager` + `AppState` (F8 remainder).
-3. Persist issue-report frames off the main actor / incrementally (F10).
-4. Incremental byte/line counters in `EventLogger` (F9 remainder).
-5. Kill the nits F12/F13/F15 with a small hygiene PR.
+1. F6 with its contract intact: keep `next_tx_seq` durable *before transmit* but move the write off the main actor
+   (fixed-size append or send-path ownership). Security-relevant; do not merge a thread hop for it.
+2. F7 with its contract intact: lock-guarded `PairingDeliveryContext` snapshot so `pairing_ack_queued` stays
+   synchronous and the transport request becomes fire-and-forget.
+3. F5 with its contract intact: append-only history journal + periodic compaction, synchronous append before
+   return (Android `addMessage` parity).
+4. Move the §6.1 receive pipeline onto `bleQueue`, hop only the outcome (F11).
+5. Monotonic clock provider for all freshness/backoff state in `LinkUpBLEManager` + `AppState` (F8 remainder).
+6. Persist issue-report frames off the main actor / incrementally (F10).
+7. Incremental byte/line counters in `EventLogger` (F9 remainder).
+8. Kill the nits F12/F13/F15 with a small hygiene PR.
+
+## CI gap fixed alongside (from alex)
+
+`.github/workflows/ci.yml:119` lists the Swift/core test files explicitly instead of globbing, so
+`core/radar/indoor_fix.test.mjs` (added with RADAR-INDOOR-1 on `main`) was never executed by CI. It is now in that
+line; the step was run locally (115/115 green, 21 of them from `indoor_fix`), and a mutation of
+`core/radar/indoor_fix.mjs:177` (`>=` → `>`) turns 3 of its 21 red, so the newly wired file can actually fail.

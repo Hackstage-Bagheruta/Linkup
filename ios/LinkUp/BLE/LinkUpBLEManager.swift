@@ -448,49 +448,24 @@ public final class LinkUpBLEManager: NSObject,
     @discardableResult
     public func requestUrgentDelivery(for peerUserId: Data, windowSeconds: TimeInterval = 30) -> PairingDeliveryContext {
         bleQueue.sync {
-            enqueueUrgentDelivery(for: peerUserId, windowSeconds: windowSeconds)
+            let now = Date()
+            pruneUrgentDeliveries(now: now)
+            urgentDeliveryUntilByUserId[peerUserId] = now.addingTimeInterval(windowSeconds)
+            // `SPEC.md §3.3`: an immediate reconnect is allowed because a new frame became eligible.
+            cooldownBypassUserIds.insert(peerUserId)
+            let hasLink = latestPeripheralIdByUserId[peerUserId] != nil
+            if hasLink {
+                tryConnectKnownPeerIfNeeded(userId: peerUserId)
+            } else {
+                restartScanForUrgentDelivery()
+            }
+            return PairingDeliveryContext(
+                hasIdentifiedLink: hasLink,
+                isTransportRunning: isRunning,
+                isBackgroundScanMode: isBackgroundScanMode,
+                activeSessions: activeSessions.count
+            )
         }
-    }
-
-    /// BUGHUNT-1 F7: fire-and-forget variant for callers on the main actor.
-    ///
-    /// The synchronous variant above takes `bleQueue.sync`, i.e. it parks the caller's thread — the main thread
-    /// for every caller in `AppState` — behind whatever the transport is doing right then (an in-flight chunk
-    /// write, a frame reassembly, a LOG-v1 append, a relay-queue scan). `AppState` reaches this from inside the
-    /// inbound-frame pipeline, so that stall lands exactly when a pairing prompt has to appear. This variant
-    /// queues the same work on `bleQueue` and reports the context back on the main queue.
-    public func requestUrgentDeliveryAsync(
-        for peerUserId: Data,
-        windowSeconds: TimeInterval = 30,
-        completion: ((PairingDeliveryContext) -> Void)? = nil
-    ) {
-        bleQueue.async { [weak self] in
-            guard let self else { return }
-            let context = self.enqueueUrgentDelivery(for: peerUserId, windowSeconds: windowSeconds)
-            guard let completion else { return }
-            DispatchQueue.main.async { completion(context) }
-        }
-    }
-
-    /// Body of both `requestUrgentDelivery` variants. `bleQueue`-only: never blocks, never re-enters the queue.
-    private func enqueueUrgentDelivery(for peerUserId: Data, windowSeconds: TimeInterval) -> PairingDeliveryContext {
-        let now = Date()
-        pruneUrgentDeliveries(now: now)
-        urgentDeliveryUntilByUserId[peerUserId] = now.addingTimeInterval(windowSeconds)
-        // `SPEC.md §3.3`: an immediate reconnect is allowed because a new frame became eligible.
-        cooldownBypassUserIds.insert(peerUserId)
-        let hasLink = latestPeripheralIdByUserId[peerUserId] != nil
-        if hasLink {
-            tryConnectKnownPeerIfNeeded(userId: peerUserId)
-        } else {
-            restartScanForUrgentDelivery()
-        }
-        return PairingDeliveryContext(
-            hasIdentifiedLink: hasLink,
-            isTransportRunning: isRunning,
-            isBackgroundScanMode: isBackgroundScanMode,
-            activeSessions: activeSessions.count
-        )
     }
 
     private func pruneUrgentDeliveries(now: Date = Date()) {
