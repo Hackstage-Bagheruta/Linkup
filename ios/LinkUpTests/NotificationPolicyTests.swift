@@ -6,30 +6,24 @@ final class NotificationPolicyTests: XCTestCase {
     private let friendId = Data(repeating: 0xB2, count: 8)
     private let otherId = Data(repeating: 0xC3, count: 8)
 
-    // MARK: First-run sequencer
+    // MARK: First-run order (P1 11a6cd45: username → Bluetooth only; notifications are just-in-time)
 
-    func testUsernameComesFirst() {
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: true, notificationStepDone: false, authStatus: .notDetermined), .username)
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: true, notificationStepDone: true, authStatus: .authorized), .username)
+    func testFirstRunIsUsernameThenBluetooth() {
+        XCTAssertEqual(FirstRunSequencer.step(needsUsername: true, bluetoothStepAnswered: false), .username)
+        XCTAssertEqual(FirstRunSequencer.step(needsUsername: true, bluetoothStepAnswered: true), .username)
+        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, bluetoothStepAnswered: false), .bluetooth)
+        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, bluetoothStepAnswered: true), .done)
     }
 
-    func testNotificationsStepAfterUsernameWhenNeverAsked() {
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, notificationStepDone: false, authStatus: .notDetermined), .notifications)
-    }
-
-    func testWaitsForStatusBeforeDecidingSoBluetoothDoesNotStartEarly() {
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, notificationStepDone: false, authStatus: nil), .waiting)
-    }
-
-    func testAskedOnlyOnce() {
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, notificationStepDone: true, authStatus: .notDetermined), .done,
-                       "'Not now' was answered: don't ask again")
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, notificationStepDone: true, authStatus: nil), .done)
-    }
-
-    func testSkipsCardWhenSystemAlreadyDecided() {
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, notificationStepDone: false, authStatus: .authorized), .done)
-        XCTAssertEqual(FirstRunSequencer.step(needsUsername: false, notificationStepDone: false, authStatus: .denied), .done)
+    /// Notifications are NOT a first-run step anymore (audit be1b09e0 §5.1): the permission is asked by
+    /// `requestAnnouncementNotificationPermissionIfNeeded()` from Announcements/Settings instead.
+    func testNotificationsAreNotPartOfTheFirstRun() {
+        let steps: [FirstRunStep] = [
+            FirstRunSequencer.step(needsUsername: true, bluetoothStepAnswered: false),
+            FirstRunSequencer.step(needsUsername: false, bluetoothStepAnswered: false),
+            FirstRunSequencer.step(needsUsername: false, bluetoothStepAnswered: true),
+        ]
+        XCTAssertEqual(steps, [.username, .bluetooth, .done])
     }
 
     func testOffBannerOnlyWhenDenied() {
@@ -107,18 +101,6 @@ final class NotificationPolicyTests: XCTestCase {
     }
 
     // MARK: AppState wiring
-
-    @MainActor
-    func testNotificationStepIsPersistedAfterNotNow() {
-        let name = "NotificationPolicyTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
-        let state = AppState(userDefaults: defaults)
-        XCTAssertFalse(state.notificationStepDone)
-        state.completeNotificationStep(allow: false)
-        XCTAssertTrue(state.notificationStepDone)
-        XCTAssertTrue(AppState(userDefaults: defaults).notificationStepDone, "asked once, across launches")
-    }
 
     @MainActor
     func testNotificationTapOpensConversationsTabForPairedFriendOnly() {

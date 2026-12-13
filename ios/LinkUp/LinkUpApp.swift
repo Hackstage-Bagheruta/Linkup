@@ -16,16 +16,16 @@ struct LinkUpApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                // NOTIF-1: username → notifications → Bluetooth. BLE (and its system prompt) starts only
-                // when the TabView appears, after both steps.
+                // P1 permission onboarding (11a6cd45, audit be1b09e0 §5.1): two steps only.
+                // Step 1 (LOW-8 username) asks nothing; step 2 is the single Bluetooth explainer, whose
+                // "Enable Bluetooth" is the only thing in the first run that can raise an OS prompt.
+                // Camera, location and notifications are asked just-in-time by the screens that need them.
                 switch appState.firstRunStep {
                 case .username:
                     // LOW-8: pick a username before BLE starts advertising IDENTITY.
                     UsernameOnboardingView()
-                case .notifications:
-                    NotificationPermissionView()
-                case .waiting:
-                    Color.clear
+                case .bluetooth:
+                    BluetoothOnboardingView()
                 case .done:
                     TabView(selection: $appState.selectedTab) {
                         RadarView()

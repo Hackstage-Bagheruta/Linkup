@@ -7,7 +7,9 @@
  *   node core/radar/gen_warmth.mjs --check  # verify, exit 1 on drift
  *
  * Ports replay: `level` (warmthLevel), `median`, `trend`, `best_distance` (findDistanceM) and `sequences`
- * (findWarmthStep step by step, inputs = distance + Kalman RSSI, outputs = level / median / trend / changed).
+ * (findWarmthStep step by step, inputs = distance + Kalman RSSI, outputs = level / median / trend / changed /
+ * startedAt). A step with `input.restart: true` is a new Find session: the port re-creates its tracker
+ * (newWarmthState / FindWarmth.Tracker()) BEFORE applying that step. `restart` is absent on other steps.
  */
 
 import fs from 'node:fs';
@@ -55,22 +57,26 @@ function oldRssiTrend(samples) {
   return 'steady';
 }
 
-/** Runs findWarmthStep over [{t, d, rssi}] and records every output. */
+/** Runs findWarmthStep over [{t, d, rssi, restart?}] and records every output. */
 function runSequence(id, description, inputs, extra = {}) {
   let state = newWarmthState();
   const steps = inputs.map((raw) => {
     // Inputs are rounded to 9 dp BEFORE the step, so a port replaying the JSON sees exactly these values.
     const inp = { t: r9(raw.t), d: r9(raw.d), rssi: r9(raw.rssi) };
+    if (raw.restart) state = newWarmthState(); // new Find session: fresh tracker, warm-up starts again
     const out = findWarmthStep(state, { now: inp.t, distanceM: inp.d, rssi: inp.rssi });
     state = out.state;
+    const input = { now: inp.t, distanceM: inp.d, rssi: inp.rssi };
+    if (raw.restart) input.restart = true;
     return {
-      input: { now: inp.t, distanceM: inp.d, rssi: inp.rssi },
+      input,
       expected: {
         level: out.level,
         levelName: out.levelName,
         medianM: r9(out.medianM),
         trend: out.trend,
         changed: out.changed,
+        startedAt: r9(out.state.startedAt),
       },
     };
   });
@@ -181,6 +187,27 @@ function trendApproach() {
   );
 }
 
+/**
+ * Find closed and reopened (teodor-mistral review F1/F5): session 1 approaches until the "closer" arrow shows;
+ * at t = 7020 Find restarts with the same RSSI history still rising, and the arrow is null again for 6 s
+ * (inclusive; steps at +5.9, +6.0 and +6.1 s pin the boundary), the level restarts with changed = false.
+ */
+function restartWarmup() {
+  const inputs = [];
+  const at = (t) => {
+    const d = Math.max(1, 40 - (t - 7000) * 1.5); // 1.5 m/s approach, steady RSSI rise
+    return { t, d, rssi: rssiAt(d) };
+  };
+  for (let t = 7000; t <= 7019.5; t += 0.5) inputs.push(at(t));
+  const restartTimes = [7020, 7020.5, 7021, 7022, 7023, 7024, 7025, 7025.9, 7026, 7026.1, 7026.5, 7027, 7028];
+  restartTimes.forEach((t, i) => inputs.push({ ...at(t), restart: i === 0 }));
+  return runSequence(
+    'restart_resets_warmup',
+    'Find closed and reopened at t=7020 while still approaching: fresh tracker, no arrow until > 6 s after the restart (7025.9 and 7026.0 null, 7026.1 closer), startedAt = 7020.',
+    inputs,
+  );
+}
+
 function buildVectors() {
   const levelCases = [];
   const addLevel = (distanceM, prevLevel) => {
@@ -247,6 +274,7 @@ function buildVectors() {
       flicker(50, 48, 52.5),
       gaps(),
       trendApproach(),
+      restartWarmup(),
     ],
   };
 }

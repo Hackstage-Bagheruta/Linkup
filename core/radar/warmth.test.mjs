@@ -57,6 +57,7 @@ test('sequences replay step by step', () => {
   for (const seq of V.sequences) {
     let state = newWarmthState();
     seq.steps.forEach((s, i) => {
+      if (s.input.restart) state = newWarmthState();
       const out = findWarmthStep(state, { now: s.input.now, distanceM: s.input.distanceM, rssi: s.input.rssi });
       state = out.state;
       const where = `${seq.id}[${i}]`;
@@ -65,6 +66,7 @@ test('sequences replay step by step', () => {
       near(out.medianM, s.expected.medianM, `${where} median`);
       assert.equal(out.trend, s.expected.trend, `${where} trend`);
       assert.equal(out.changed, s.expected.changed, `${where} changed`);
+      near(out.state.startedAt, s.expected.startedAt, `${where} startedAt`);
     });
   }
 });
@@ -108,4 +110,23 @@ test('approach shows the closer arrow only after the warm-up, as a secondary out
   assert.ok(withArrow.length > 0);
   assert.ok(withArrow.every((s) => s.input.now - seq.steps[0].input.now > FIND_WARMTH.trendWarmupSec));
   assert.ok(seq.steps.every((s) => s.expected.levelName != null));
+});
+
+test('restarting Find resets the warm-up: no arrow until > 6 s after the restart, then closer', () => {
+  const seq = V.sequences.find((s) => s.id === 'restart_resets_warmup');
+  const r = seq.steps.findIndex((s) => s.input.restart);
+  assert.ok(r > 0);
+  assert.equal(seq.steps[r - 1].expected.trend, 'closer', 'session 1 had the arrow just before the restart');
+  const t0 = seq.steps[r].input.now;
+  const after = seq.steps.slice(r);
+  assert.ok(after.every((s) => s.expected.startedAt === t0));
+  assert.equal(after[0].expected.changed, false, 'the first level of a new session is not a change');
+  for (const s of after) {
+    const dt = Math.round((s.input.now - t0) * 10) / 10;
+    if (dt <= FIND_WARMTH.trendWarmupSec) assert.equal(s.expected.trend, null, `dt ${dt}`);
+  }
+  const at = (dt) => after.find((s) => Math.abs(s.input.now - t0 - dt) < 1e-6).expected.trend;
+  assert.equal(at(5.9), null);
+  assert.equal(at(6.0), null);
+  assert.equal(at(6.1), 'closer');
 });
