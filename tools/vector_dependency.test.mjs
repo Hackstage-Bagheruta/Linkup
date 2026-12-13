@@ -33,9 +33,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { discoverGenerators } from './check_vectors.mjs';
+import { discoverGenerators, unclaimedVectorFiles } from './check_vectors.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
@@ -284,4 +285,27 @@ test('the "not merely echoing the constant" check rejects an echo-only change (n
     true,
     'a changed line that is not the literal is what proves the maths read it',
   );
+});
+
+/**
+ * Handoff note (a46e2254 -> venues3 -> here): the traces-claims assertion was assigned to venues3 because they
+ * own tools/check_vectors.mjs; venues3 is on the BUGHUNT-2 request-changes round, so it moved to this branch
+ * rather than waiting. The check itself lives in the guard (it is a guard property, not a probe property); this
+ * is the test that keeps it honest, and it is here rather than in core/vectors.test.mjs so venues3's file is
+ * untouched while they are mid-round.
+ */
+test('every core/*/traces/*.json is claimed by some generator (a vectors file no generator writes is invisible)', () => {
+  assert.deepEqual(unclaimedVectorFiles(REPO), [], 'these traces files have no gen_*.mjs, so --check never runs them');
+
+  // Negative control in a throw-away tree: an orphan is reported, and a claimed file is not.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vectors-claims-'));
+  try {
+    fs.mkdirSync(path.join(root, 'core', 'demo', 'traces'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'core', 'demo', 'gen_claimed.mjs'), "const p = './traces/claimed_vectors.json';\n");
+    fs.writeFileSync(path.join(root, 'core', 'demo', 'traces', 'claimed_vectors.json'), '{}\n');
+    fs.writeFileSync(path.join(root, 'core', 'demo', 'traces', 'orphan_vectors.json'), '{}\n');
+    assert.deepEqual(unclaimedVectorFiles(root), ['core/demo/traces/orphan_vectors.json']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
