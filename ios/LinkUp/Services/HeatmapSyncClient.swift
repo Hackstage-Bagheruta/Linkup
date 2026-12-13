@@ -11,7 +11,8 @@ enum HeatmapSyncError: Error, Equatable {
     case badResponse
 }
 
-/// HEAT-2 online transport (docs/spec/HEAT.md §3, §6): `POST /crowd` and `GET /heatmap` against the LinkUp cloud
+/// HEAT-2 online transport (docs/spec/HEAT.md §3, §6): `POST /crowd` and `GET /heatmap` (plus the HEAT-GRID v2
+/// `POST /grid` / `GET /grid?cell=`, docs/spec/HEAT-GRID.md §4) against the LinkUp cloud
 /// backend. Shares the single host with NET-LOC (`CloudBackend.baseURLInfoKey`) and the same privacy stance as
 /// `NetLocClient`: ephemeral `URLSession` (no cookies, no cache, no credentials), and only the six `CrowdUplink`
 /// fields of §3.1 leave the phone — never a username, `user_id`, coordinate or BLE address (§7.2).
@@ -70,6 +71,49 @@ final class HeatmapSyncClient: HeatmapSyncService {
         switch http.statusCode {
         case 200:
             do { return try decoder.decode(HeatmapResponse.self, from: data) } catch { throw HeatmapSyncError.badResponse }
+        case 404:
+            return nil
+        default:
+            throw HeatmapSyncError.server(status: http.statusCode)
+        }
+    }
+
+    /// HEAT-GRID §4.1: one signed anonymous crowd report per ~50 m cell, same response vocabulary as `/crowd`
+    /// (204 accepted, 429 rate limited). A server without `HEAT_GRID=1` answers 404, which is not an error.
+    func postGrid(_ uplink: GridUplink) async throws -> CrowdUplinkResponse {
+        var request = URLRequest(url: baseURL.appendingPathComponent("grid"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encoder.encode(uplink)
+        let (data, response) = try await send(request)
+        guard let http = response as? HTTPURLResponse else { throw HeatmapSyncError.badResponse }
+        switch http.statusCode {
+        case 200, 201, 202, 204:
+            return (try? decoder.decode(CrowdUplinkResponse.self, from: data)) ?? CrowdUplinkResponse(accepted: true)
+        case 429:
+            return CrowdUplinkResponse(accepted: false, reason: "rate_limited")
+        case 404:
+            return CrowdUplinkResponse(accepted: false, reason: "not_found")
+        default:
+            throw HeatmapSyncError.server(status: http.statusCode)
+        }
+    }
+
+    /// HEAT-GRID §4.2: the signed region frame for `cellId`. 404 (`not_found` without `HEAT_GRID=1`, or
+    /// `no_grid_data`) and a body that fails the v2 shape gate are "no grid", never an invented cell.
+    func fetchGrid(cellId: Int64) async throws -> HeatGridResponse? {
+        guard var components = URLComponents(url: baseURL.appendingPathComponent("grid"), resolvingAgainstBaseURL: false) else {
+            throw HeatmapSyncError.badResponse
+        }
+        components.queryItems = [URLQueryItem(name: "cell", value: String(cellId))]
+        guard let url = components.url else { throw HeatmapSyncError.badResponse }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        let (data, response) = try await send(request)
+        guard let http = response as? HTTPURLResponse else { throw HeatmapSyncError.badResponse }
+        switch http.statusCode {
+        case 200:
+            return HeatGridResponse.parse(data)
         case 404:
             return nil
         default:

@@ -88,9 +88,66 @@ public enum HeatmapCodec {
         nowSec: UInt64? = nil
     ) -> Result<HeatmapSnapshot, HeatmapDecodeError> {
         let buf = [UInt8](rawFrame)
+        let env: Envelope
+        switch envelope(buf, minPayloadLen: HeatConstants.payloadHeaderLen + 1) {
+        case let .success(e): env = e
+        case let .failure(error): return .failure(error)
+        }
+        let payload = env.payload
+        let createdAt = env.createdAt
+
+        let keyId = payload[0]
+        let snapshotAt = readUInt32BE(payload, at: 3)
+        guard (1...8).contains(keyId) else { return .failure(.badKeyId) }
+        guard payload[1] == BroadcastKind.heatmap.rawValue else { return .failure(.badKind) }
+        guard payload[2] == HeatConstants.payloadVersion else { return .failure(.badPayloadVer) }
+        guard snapshotAt == createdAt else { return .failure(.timestampMismatch) }
+
+        let levels: [UInt8?]
+        switch unpackLevels(Array(payload[HeatConstants.payloadHeaderLen...]), zoneCount: Int(payload[7])) {
+        case let .success(unpacked): levels = unpacked
+        case let .failure(error): return .failure(error)
+        }
+
+        if let error = verifySignatureAndTime(env, keyId: keyId, keyStore: keyStore, nowSec: nowSec) {
+            return .failure(error)
+        }
+
+        return .success(HeatmapSnapshot(
+            keyId: keyId,
+            msgId: env.msgId,
+            srcId: env.srcId,
+            hopCount: env.hopCount,
+            maxHops: env.maxHops,
+            trace: env.trace,
+            createdAt: createdAt,
+            snapshotAt: snapshotAt,
+            ttlSec: env.ttlSec,
+            levels: levels
+        ))
+    }
+
+    /// The HEATMAP BCAST envelope (header, hop trace, payload, signature) shared by v1 zones and v2 grid frames
+    /// (HEAT-GRID §3: a v2 payload travels in the unchanged v1 frame).
+    struct Envelope {
+        let header: [UInt8]
+        let hopCount: UInt8
+        let maxHops: UInt8
+        let msgId: Data
+        let createdAt: UInt32
+        let ttlSec: UInt16
+        let srcId: Data
+        let trace: [Data]
+        let payload: [UInt8]
+        let signature: Data
+    }
+
+    /// §5.2 header checks in the reference order, then the length split. `minPayloadLen` is the smallest payload
+    /// the caller's layout can have (v1: 9, v2 is re-checked by its own payload decoder).
+    static func envelope(_ buf: [UInt8], minPayloadLen: Int) -> Result<Envelope, HeatmapDecodeError> {
         let headerLen = BLEConstants.headerSize
         let sigLen = BLEConstants.signatureSize
-        guard buf.count >= headerLen + HeatConstants.payloadHeaderLen + 1 + sigLen else { return .failure(.frameTooShort) }
+        guard buf.count >= headerLen + minPayloadLen + sigLen else { return .failure(.frameTooShort) }
         guard buf.count <= BLEConstants.maxFrameSize else { return .failure(.frameTooLarge) }
 
         let flags = buf[2]
@@ -114,7 +171,7 @@ public enum HeatmapCodec {
 
         let traceLen = BLEConstants.userIdLength * Int(hopCount)
         guard buf.count == headerLen + traceLen + payloadLen + sigLen else { return .failure(.lengthMismatch) }
-        guard payloadLen >= HeatConstants.payloadHeaderLen + 1, payloadLen <= HeatConstants.maxPayloadLen else {
+        guard payloadLen >= minPayloadLen, payloadLen <= HeatConstants.maxPayloadLen else {
             return .failure(.badPayloadLen)
         }
 
@@ -123,51 +180,43 @@ public enum HeatmapCodec {
             return Data(buf[off..<(off + BLEConstants.userIdLength)])
         }
         let payloadStart = headerLen + traceLen
-        let payload = Array(buf[payloadStart..<(payloadStart + payloadLen)])
-        let signature = Data(buf[(payloadStart + payloadLen)...])
-
-        let keyId = payload[0]
-        let snapshotAt = readUInt32BE(payload, at: 3)
-        guard (1...8).contains(keyId) else { return .failure(.badKeyId) }
-        guard payload[1] == BroadcastKind.heatmap.rawValue else { return .failure(.badKind) }
-        guard payload[2] == HeatConstants.payloadVersion else { return .failure(.badPayloadVer) }
-        guard snapshotAt == createdAt else { return .failure(.timestampMismatch) }
-
-        let levels: [UInt8?]
-        switch unpackLevels(Array(payload[HeatConstants.payloadHeaderLen...]), zoneCount: Int(payload[7])) {
-        case let .success(unpacked): levels = unpacked
-        case let .failure(error): return .failure(error)
-        }
-
-        // Key lookup and the SPEC §7.1 binding check.
-        guard let orgKey = keyStore.key(for: keyId) else { return .failure(.unknownKeyId) }
-        guard srcId == orgKey.expectedSourceId else { return .failure(.srcIdMismatch) }
-        var signed = Array(buf[0..<headerLen])
-        signed[3] = 0
-        signed.append(contentsOf: payload)
-        guard let publicKey = try? Curve25519.Signing.PublicKey(rawRepresentation: orgKey.publicKey),
-              publicKey.isValidSignature(signature, for: Data(signed)) else {
-            return .failure(.badSignature)
-        }
-
-        if let nowSec {
-            // R2: a far-future frame must not block later snapshots through snapshot_at > latest.
-            if UInt64(createdAt) > nowSec + HeatConstants.maxClockSkewSec { return .failure(.futureTimestamp) }
-            if nowSec > UInt64(createdAt) + UInt64(ttlSec) { return .failure(.expired) }
-        }
-
-        return .success(HeatmapSnapshot(
-            keyId: keyId,
-            msgId: msgId,
-            srcId: srcId,
+        return .success(Envelope(
+            header: Array(buf[0..<headerLen]),
             hopCount: hopCount,
             maxHops: maxHops,
-            trace: trace,
+            msgId: msgId,
             createdAt: createdAt,
-            snapshotAt: snapshotAt,
             ttlSec: ttlSec,
-            levels: levels
+            srcId: srcId,
+            trace: trace,
+            payload: Array(buf[payloadStart..<(payloadStart + payloadLen)]),
+            signature: Data(buf[(payloadStart + payloadLen)...])
         ))
+    }
+
+    /// Key lookup, the SPEC §7.1 src_id binding, the Ed25519 signature over `header(hop 0) || payload`, then
+    /// (with `nowSec`) `future_timestamp` / `expired`. nil = verified.
+    static func verifySignatureAndTime(
+        _ env: Envelope,
+        keyId: UInt8,
+        keyStore: OrganizerKeyStore,
+        nowSec: UInt64?
+    ) -> HeatmapDecodeError? {
+        guard let orgKey = keyStore.key(for: keyId) else { return .unknownKeyId }
+        guard env.srcId == orgKey.expectedSourceId else { return .srcIdMismatch }
+        var signed = env.header
+        signed[3] = 0
+        signed.append(contentsOf: env.payload)
+        guard let publicKey = try? Curve25519.Signing.PublicKey(rawRepresentation: orgKey.publicKey),
+              publicKey.isValidSignature(env.signature, for: Data(signed)) else {
+            return .badSignature
+        }
+        if let nowSec {
+            // R2: a far-future frame must not block later snapshots through snapshot_at > latest.
+            if UInt64(env.createdAt) > nowSec + HeatConstants.maxClockSkewSec { return .futureTimestamp }
+            if nowSec > UInt64(env.createdAt) + UInt64(env.ttlSec) { return .expired }
+        }
+        return nil
     }
 
     /// Same checks on a frame that already passed SPEC §5 validation (relay pipeline §6.1 step 4).
@@ -308,7 +357,7 @@ public enum HeatmapCodec {
 
     // MARK: - Helpers
 
-    private static func readUInt32BE(_ bytes: [UInt8], at offset: Int) -> UInt32 {
+    static func readUInt32BE(_ bytes: [UInt8], at offset: Int) -> UInt32 {
         UInt32(bytes[offset]) << 24 | UInt32(bytes[offset + 1]) << 16 | UInt32(bytes[offset + 2]) << 8 | UInt32(bytes[offset + 3])
     }
 
