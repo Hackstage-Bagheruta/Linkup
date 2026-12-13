@@ -421,6 +421,8 @@ final class AppState: ObservableObject {
     private var crowdRefreshTimer: Timer?
     /// LOC-FAR: last `radar_plot` detail + time per friend (RAM only, throttles the LOG-v1 record).
     private var radar6PlotLogState: [Data: (detail: [String: String], at: Double)] = [:]
+    /// RADAR-PRECISION F1: per-friend "RSSI contradicts GPS" hysteresis (RAM only).
+    private var radar6Contradiction: [Data: Radar6.ContradictionState] = [:]
     /// TE-1 / LOG-v1 relay counters: `relay_stats` every 60 s while the transport runs.
     private var relayStatsTimer: Timer?
     /// RADAR-3: 1 s policy tick (cheap; sending is rate-limited per friend by `Radar3.senderDecision`).
@@ -1183,7 +1185,20 @@ final class AppState: ObservableObject {
         radar3NetTick(now: now, own: own, foreground: foreground)
         refreshRadar3Sources(now: now)
         refreshRadar3BackgroundLocation(now: now)
+        radar6StepContradictions(now: now)
         radar6CountTick(now: now)
+    }
+
+    /// RADAR-PRECISION F1: one hysteresis step per friend per radar tick (RAM only). The instantaneous rule runs on
+    /// the same GPS distance the plot uses; `radar6Plot` then reads the held `active` state.
+    private func radar6StepContradictions(now: Date) {
+        let t = now.timeIntervalSince1970
+        var next: [Data: Radar6.ContradictionState] = [:]
+        for friend in pairedFriends where friend.x25519PublicKey != nil {
+            let instant = radar6PlotCore(for: friend.id, now: now, rssiContradicted: nil)?.plot.rssiOverride ?? false
+            next[friend.id] = (radar6Contradiction[friend.id] ?? Radar6.ContradictionState()).step(now: t, contradicted: instant)
+        }
+        radar6Contradiction = next
     }
 
     // MARK: - NET-LOC (docs/spec/RADAR-3.md §NET): the same LOC ciphertext through a blind mailbox
@@ -1672,7 +1687,9 @@ final class AppState: ObservableObject {
         calibrationRecorder.observePeer(idHex: EventLogger.hex16(userId), rssi: rssi, at: t)
         #endif
 
-        var tracker = rssiTrackersByPeer[userId] ?? Cal2RssiTracker()
+        // RADAR-PRECISION F3: an iPhone hears mostly iPhones in the field and the advert carries no platform, so the
+        // iOS receiver uses the iOS tx power at 1 m (−60) instead of the Android prior (−56) for every peer.
+        var tracker = rssiTrackersByPeer[userId] ?? Cal2RssiTracker(txPowerDbm: Cal2Constants.txPowerIosDbm)
         let reading = tracker.update(rawRssiDbm: Double(rssi), at: now.timeIntervalSince1970)
         rssiTrackersByPeer[userId] = tracker
 
@@ -1690,7 +1707,9 @@ final class AppState: ObservableObject {
             }
             // LOC-RSSI-EST (method C): the walk aperture pairs the finder's RSSI series with the finder's own
             // GPS track, and a body-turn capture needs (heading, RSSI) while the finder rotates. RAM only.
-            radarRecordRssiSample(friendId: userId, t: now.timeIntervalSince1970, rssi: reading.filteredRssiDbm)
+            // RADAR-PRECISION F4: the body turn gets the RAW advert RSSI (CAL-2's lag biased the bearing ~60°).
+            radarRecordRssiSample(friendId: userId, t: now.timeIntervalSince1970, rssi: reading.filteredRssiDbm,
+                                  rawRssi: Double(rssi))
         } else {
             discoveredPeers.append(
                 RadarPeer(
@@ -3440,7 +3459,7 @@ extension AppState {
 
     /// One BLE RSSI sample of `friendId` on the finder's clock; keeps the walk window and, while a body turn
     /// is running for that friend, records the (heading, RSSI) pair the body-turn fit needs.
-    fileprivate func radarRecordRssiSample(friendId: Data, t: Double, rssi: Double) {
+    fileprivate func radarRecordRssiSample(friendId: Data, t: Double, rssi: Double, rawRssi: Double? = nil) {
         guard t.isFinite, rssi.isFinite else { return }
         var list = rssiSamplesByFriend[friendId] ?? []
         list.append((t: t, rssi: rssi))
@@ -3448,8 +3467,10 @@ extension AppState {
         rssiSamplesByFriend[friendId] = list
         if friendId == findFriendId {
             if findTurnStartedAt != nil, headingDegrees.isFinite, findTurnSamples.count < 240 {
-                // Body attenuation of the rotating finder: one (heading, RSSI) pair per sample.
-                findTurnSamples.append((headingDeg: headingDegrees, rssi: rssi))
+                // Body attenuation of the rotating finder: one (heading, RAW RSSI) pair per advert, the heading
+                // taken at that advert (F4: the Kalman-filtered value lags a 30°/s turn by ~2 s).
+                let sample = (rawRssi?.isFinite == true) ? rawRssi! : rssi
+                findTurnSamples.append((headingDeg: headingDegrees, rssi: sample))
             }
             refreshFindWalkEstimate(now: t)
         }
@@ -3530,6 +3551,29 @@ extension AppState {
     /// GPS point it draws today — it never invents a fix.
     func radar6Plot(for friendId: Data, now: Date = Date())
         -> (plot: Radar6.Plot, ageSec: Int?, viaInternet: Bool, uwb: Bool, sources: [String], conflict: Bool)? {
+        let held = radar6Contradiction[friendId]?.active ?? false
+        guard let r = radar6PlotCore(for: friendId, now: now, rssiContradicted: held) else { return nil }
+        if !r.uwb || r.plot.gpsDistanceM != nil {
+            let blePeer = discoveredPeers.first { $0.userId == friendId }
+            radar6LogPlot(friendId: friendId, plot: r.plot, blePeer: blePeer, now: now.timeIntervalSince1970)
+        }
+        return r
+    }
+
+    /// F2: compass accuracy for the bearing gate. A negative CLHeading accuracy means INVALID (or no heading yet)
+    /// on a device, so it is passed through and hides the bearing. The simulator has no compass at all: there it
+    /// counts as unknown (nil = usable) so the UI tests and demos still show bearings.
+    private var radar6HeadingAccuracyDeg: Double? {
+        #if targetEnvironment(simulator)
+        return headingAccuracyDegrees >= 0 ? headingAccuracyDegrees : nil
+        #else
+        return headingAccuracyDegrees
+        #endif
+    }
+
+    /// `radar6Plot` without the LOG side effect. `rssiContradicted` nil = the instantaneous F1 rule.
+    private func radar6PlotCore(for friendId: Data, now: Date, rssiContradicted: Bool?)
+        -> (plot: Radar6.Plot, ageSec: Int?, viaInternet: Bool, uwb: Bool, sources: [String], conflict: Bool)? {
         if case let .uwb(bearing, distance) = radarDirectionSources[friendId],
            let p = Radar6.plotUWB(bearingDeg: bearing, distanceM: distance) {
             // UWB outranks the fusion at Find range (LOC-FUSE §1): shown as a source, never fused.
@@ -3554,25 +3598,28 @@ extension AppState {
         let viaInternet = !fused.used.contains(LocFuse.Method.ble)
         let history = radar6PeerHistory[friendId] ?? []
         let peerHistory = history.filter { $0.viaInternet == viaInternet }.map(\.fix)
-        // LOC-FAR (6db53ab1): the friend's fresh BLE signal (CAL-2 Kalman RSSI) can override a far indoor GPS distance.
+        // LOC-FAR + RADAR-PRECISION F1: the friend's fresh BLE signal (CAL-2 Kalman RSSI) bounds the distance.
         let blePeer = discoveredPeers.first { $0.userId == friendId }
         guard let plot = Radar6.plotGPS(now: t, own: ownNow, peer: peer, ownHistory: ownHistory,
                                         peerHistory: peerHistory,
                                         rssiDbm: blePeer?.smoothedRSSI,
                                         rssiAgeSec: blePeer.map { t - $0.lastSeen.timeIntervalSince1970 },
-                                        rssiDistanceM: blePeer?.estimatedMeters) else { return nil }
-        radar6LogPlot(friendId: friendId, plot: plot, blePeer: blePeer, now: t)
+                                        rssiDistanceM: blePeer?.estimatedMeters,
+                                        rssiContradicted: rssiContradicted,
+                                        headingAccuracyDeg: radar6HeadingAccuracyDeg) else { return nil }
         // Age of the freshest method that contributed: the fused fix is stamped `now`, but the GPS reading
         // inside it may be tens of seconds old, and the card must say so.
         let contributing = sources.filter { fused.used.contains($0.source) }
         let ageSec = Int(max(0, (contributing.map { t - $0.at }.min()) ?? 0).rounded())
         if case let .uwb(_, uwbDistance) = radarDirectionSources[friendId], uwbDistance.isFinite {
-            // Distance-only UWB (bearing outside the NI field of view): GPS bearing, UWB distance.
+            // Distance-only UWB (bearing outside the NI field of view): UWB distance, and NO bearing (F2):
+            // a perfect distance must not be paired with a GPS direction that may be garbage indoors.
             var p = plot
             p.distanceM = uwbDistance
             p.rssiOverride = false // UWB ranging outranks the RSSI estimate
             p.precision = Radar6.precision(distanceM: uwbDistance, haloM: p.haloM)
             p.label = Radar6.label(distanceM: uwbDistance, haloM: p.haloM)
+            p.bearingKnown = false
             return (p, ageSec, viaInternet, true, fused.used, fused.conflict)
         }
         return (plot, ageSec, viaInternet, false, fused.used, fused.conflict)
@@ -3588,6 +3635,7 @@ extension AppState {
         radar6PlotLogState[friendId] = (detail, t)
         var values: [String: LogDetailValue] = detail.mapValues { .string($0) }
         values["rssi_override"] = .bool(plot.rssiOverride)
+        values["bearing"] = .bool(plot.bearingKnown)
         eventLogger.logRadarPlot(peerId: friendId, detail: values, nowMs: Int64(t * 1000))
     }
 
@@ -3744,10 +3792,12 @@ extension AppState {
     private func startRadar6Fixture() {
         let ana = Data(hexString: "a1a1a1a1a1a1a1a1")!
         let bob = Data(hexString: "b2b2b2b2b2b2b2b2")!
+        let cleo = Data(hexString: "c3c3c3c3c3c3c3c3")!
         let key = Data(repeating: 9, count: 32)
         pairedFriends = [
             PairedFriend(id: ana, displayName: "Ana", pairedAt: Date(), ed25519PublicKey: nil, x25519PublicKey: key),
             PairedFriend(id: bob, displayName: "Bob", pairedAt: Date(), ed25519PublicKey: nil, x25519PublicKey: key),
+            PairedFriend(id: cleo, displayName: "Cleo", pairedAt: Date(), ed25519PublicKey: nil, x25519PublicKey: key),
         ]
         let seed = { [weak self] in
             guard let self else { return }
@@ -3762,9 +3812,15 @@ extension AppState {
             ))
             self.radarDirectionSources[ana] = .gps(selfLat: 43.9658, selfLon: 28.6430, selfAccuracyMeters: 5,
                                                    peerLat: 43.96592, peerLon: 28.64315, peerAccuracyMeters: 6)
+            // RADAR-PRECISION F2: Cleo ~4 m away with an 18 m Wi-Fi-grade fix (d ≤ u) → "close by", direction
+            // unknown: drawn on the centre marker, never at a guessed bearing.
+            self.locationSharing.debugSetReceivedFix(for: cleo, Radar3.ReceivedFix(
+                latitude: 43.96583, longitude: 28.64303, accuracyMeters: 18, rxAt: UInt32(t)
+            ))
             let now = Date()
             self.discoveredPeers = [
-                RadarPeer(userId: ana, displayName: "Ana", rawRSSI: -60, smoothedRSSI: -60, estimatedMeters: 15,
+                // RSSI consistent with ~18 m (F1 bound at −82 dBm ≈ 65 m), so the GPS point is not contradicted.
+                RadarPeer(userId: ana, displayName: "Ana", rawRSSI: -82, smoothedRSSI: -82, estimatedMeters: 15,
                           lastSeen: now, peripheralId: UUID()),
                 RadarPeer(userId: bob, displayName: "Bob", rawRSSI: -70, smoothedRSSI: -70, estimatedMeters: 8,
                           lastSeen: now, peripheralId: UUID()),
