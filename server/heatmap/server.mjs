@@ -6,7 +6,11 @@
  *  - POST /crowd  -> HEAT-0 aggregation (core/heatmap/heatmap.mjs);
  *  - GET  /heatmap -> the exact signed HEATMAP BCAST frame (same bytes as BLE);
  *  - PUT/GET /loc/{mailbox} -> NET-LOC (docs/spec/RADAR-3.md §NET.2, TTL 120 s, RAM only);
- *  - POST /organizer -> organizer override, only when HEAT_ORGANIZER_TOKEN is set.
+ *  - POST /organizer -> organizer override, only when HEAT_ORGANIZER_TOKEN is set;
+ *  - POST /grid + GET /grid -> HEAT-GRID v2 (docs/spec/HEAT-GRID.md §4), only when HEAT_GRID=1.
+ *
+ * HEAT-GRID v2 is additive and off by default: with `HEAT_GRID` unset the two `/grid` routes do not exist (they
+ * fall through to the same 404 as any unknown path) and every v1 byte on every v1 route is unchanged.
  *
  * Signing key: HEAT_SIGNING_SEED_HEX (32-byte hex) + HEAT_SIGNING_KEY_ID (default 1).
  * If no seed is supplied the public demo test key #1 is used, so local clients can verify
@@ -29,9 +33,21 @@ import { fileURLToPath } from 'node:url';
 import {
   HEAT_CONSTANTS,
   HeatmapAggregator,
-  loadHeatZones,
+  encodeHeader,
+  isReservedSrcId,
   keyFromSeed,
+  loadHeatZones,
+  signedBytes,
+  srcIdFor,
 } from '../../core/heatmap/heatmap.mjs';
+import {
+  GRID,
+  aggregateCells,
+  cellBbox,
+  decodeGridPayload,
+  encodeGridPayload,
+  unpackCell,
+} from '../../core/heatmap/grid.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
@@ -261,6 +277,273 @@ const unb64u = (s) => {
 
 let ipPrefixSalt = crypto.randomBytes(32);
 
+// MARK: - HEAT-GRID v2 (docs/spec/HEAT-GRID.md §4; routes exist only with HEAT_GRID=1)
+//
+// The server is a thin shell around `core/heatmap/grid.mjs` here: the payload layout, the cell id scheme, the
+// aggregation and the privacy floor all live there (frozen by HEAT-GRID §3/§5) and are only *called*. What is
+// server-specific, and therefore lives in this file, is the envelope: the 63-byte uplink preimage of §4.1, the
+// v1 BCAST frame wrapper of §3 around a v2 payload, the read-side body of §4.2, and the region window.
+
+/** Domain separator of the v2 uplink signature: 17 ASCII bytes, disjoint from v1's `linkup-heat-up-v1`. */
+export const GRID_UPLINK_DOMAIN = 'linkup-heat-up-v2';
+
+/** Verbatim length of the §4.1 preimage; asserted below so a future edit cannot silently reshape it. */
+export const GRID_UPLINK_PREIMAGE_LEN = 63;
+
+/**
+ * Region geometry: one region is a 4x4 block of grid cells — exactly `GRID.maxCellsPerPayload` (16) cells, so a
+ * region frame is one payload that can hold every publishable cell of its region with nothing clipped and no
+ * arbitrary subset. The region of a cell is two integer divisions, so every port derives the same one from a cell
+ * id alone and the choice never needs to appear on the wire (see server/heatmap/README.md).
+ */
+export const GRID_REGION_CELLS_PER_SIDE = 4;
+
+/** §9 ruling 2: `cell_id` travels as a u64, but anything >= 2^40 is refused. */
+const GRID_CELL_ID_WIRE_LIMIT = 2 ** 40;
+
+/** Highest id the half-open domain can produce: the north-east corner, 319_999_999_999 (§2.2). */
+const GRID_MAX_CELL_ID =
+  (GRID.latCellMax - GRID.latCellMin) * GRID.lonSpan + (GRID.lonCellMax - GRID.lonCellMin);
+
+/** TTL of an emitted v2 region frame: the same 300 s the v1 HEATMAP frame carries. */
+const GRID_TTL_SEC = HEAT_CONSTANTS.ttlSec;
+
+/** RAM valves: inert reports and cached region frames must not grow without bound. */
+const GRID_MAX_REPORTS = 50_000;
+const GRID_MAX_REGION_FRAMES = 1024;
+
+const GRID_HEX_64_RE = /^[0-9a-f]{64}$/;
+const GRID_HEX_128_RE = /^[0-9a-f]{128}$/;
+
+/**
+ * `HEAT_GRID` -> whether the v2 routes exist. Only the exact value `1` enables them; unset, empty, `0`, `true`
+ * and every typo leave them off, because the default of a privacy-relevant feature must be "off".
+ * @param {string|undefined|null} raw
+ * @returns {boolean}
+ */
+export function parseGridFlag(raw) {
+  if (raw === undefined || raw === null) return false;
+  return String(raw).trim() === '1';
+}
+
+/** True for an id the half-open grid domain can actually produce (§2.1, §2.2 north-east corner). */
+export function isGridCellId(value) {
+  return Number.isInteger(value) && value >= 0 && value <= GRID_MAX_CELL_ID;
+}
+
+/**
+ * The region (4x4 block of cells) a cell belongs to. Integer division on the unpacked cell index, so negative
+ * indices floor toward the south-west exactly like the half-open cell scheme does.
+ * @param {number} cellId
+ * @returns {{latRegion:number, lonRegion:number}}
+ */
+export function regionOfCell(cellId) {
+  const { latCell, lonCell } = unpackCell(cellId);
+  return {
+    latRegion: Math.floor(latCell / GRID_REGION_CELLS_PER_SIDE),
+    lonRegion: Math.floor(lonCell / GRID_REGION_CELLS_PER_SIDE),
+  };
+}
+
+/** Stable map key for a region. */
+export function regionKeyOf({ latRegion, lonRegion }) {
+  return `${latRegion}:${lonRegion}`;
+}
+
+/**
+ * Canonical 63-byte preimage of the `POST /grid` Ed25519 signature (docs/spec/HEAT-GRID.md §4.1):
+ *
+ *   "linkup-heat-up-v2" (17 B ASCII)
+ *   || cell_id       u64 BE (8 B) — 5 significant bytes zero-extended, so a wider id scheme is free later
+ *   || level         u8     (1 B)
+ *   || people_bucket u8     (1 B)
+ *   || window_end    u32 BE (4 B)
+ *   || install_pubkey       (32 B)
+ *
+ * The `-v2` in the domain string is the scheme marker (§9 ruling 2), so a v1 signature can never be replayed as a
+ * v2 one: the two preimages differ in byte 16 and in nothing that could be confused.
+ */
+export function gridUplinkSignedBytes({ cell_id, level, people_bucket, window_end, install_pubkey }) {
+  const pk = Buffer.isBuffer(install_pubkey) ? install_pubkey : Buffer.from(String(install_pubkey), 'hex');
+  if (pk.length !== 32) throw new RangeError('install_pubkey must be 32 bytes');
+  const buf = Buffer.alloc(GRID_UPLINK_PREIMAGE_LEN);
+  Buffer.from(GRID_UPLINK_DOMAIN, 'ascii').copy(buf, 0);
+  const high = Math.floor(cell_id / 2 ** 32);
+  const low = cell_id - high * 2 ** 32;
+  buf.writeUInt32BE(high >>> 0, 17);
+  buf.writeUInt32BE(low >>> 0, 21);
+  buf[25] = level & 0xff;
+  buf[26] = people_bucket & 0xff;
+  buf.writeUInt32BE(window_end >>> 0, 27);
+  pk.copy(buf, 31);
+  return buf;
+}
+
+/** v2 twin of `signUplink`, used by the tests and `verify_local_e2e.mjs` to act as a phone. */
+export function signGridUplink({
+  cell_id,
+  level,
+  people_bucket = HEAT_CONSTANTS.bucketUnknown,
+  window_end,
+  privateKey,
+  publicKey,
+}) {
+  const pkHex = Buffer.isBuffer(publicKey) ? publicKey.toString('hex') : String(publicKey).toLowerCase();
+  const payload = { cell_id, level, people_bucket, window_end, install_pubkey: pkHex };
+  const sig = crypto.sign(null, gridUplinkSignedBytes({ ...payload, install_pubkey: Buffer.from(pkHex, 'hex') }), privateKey);
+  return { ...payload, sig: sig.toString('hex') };
+}
+
+/**
+ * Validates and verifies a `POST /grid` body. Same shape vocabulary as v1's `verifyUplink`, plus the two v2-only
+ * refusals §9 ruling 2 requires: `cell_id_range` (>= 2^40) and `invalid_cell_id` (not an id the half-open domain
+ * can produce). Every reason is a 400 except `bad_signature`, which is the 401 of §4.1.
+ * @returns {{ok:boolean, reason:string|null}}
+ */
+export function verifyGridUplink(uplink, { nowSec }) {
+  if (!uplink || typeof uplink !== 'object' || Array.isArray(uplink)) return { ok: false, reason: 'invalid_json' };
+  const { cell_id, level, people_bucket, window_end, install_pubkey, sig } = uplink;
+
+  if (!Number.isInteger(cell_id) || cell_id < 0) return { ok: false, reason: 'invalid_cell_id' };
+  if (cell_id >= GRID_CELL_ID_WIRE_LIMIT) return { ok: false, reason: 'cell_id_range' };
+  if (!isGridCellId(cell_id)) return { ok: false, reason: 'invalid_cell_id' };
+  if (!Number.isInteger(level) || level < HEAT_CONSTANTS.minLevel || level > HEAT_CONSTANTS.maxLevel) {
+    return { ok: false, reason: 'invalid_level' };
+  }
+  const bucketValid =
+    Number.isInteger(people_bucket) &&
+    ((people_bucket >= 0 && people_bucket <= 4) || people_bucket === HEAT_CONSTANTS.bucketUnknown);
+  if (!bucketValid) return { ok: false, reason: 'invalid_bucket' };
+  if (!Number.isInteger(window_end) || window_end < 0 || window_end > 0xffffffff) {
+    return { ok: false, reason: 'invalid_window_end' };
+  }
+  if (window_end < nowSec - HEAT_CONSTANTS.windowSec || window_end > nowSec + HEAT_CONSTANTS.maxClockSkewSec) {
+    return { ok: false, reason: 'window_out_of_range' };
+  }
+  if (typeof install_pubkey !== 'string' || !GRID_HEX_64_RE.test(install_pubkey)) {
+    return { ok: false, reason: 'invalid_pubkey' };
+  }
+  if (typeof sig !== 'string' || !GRID_HEX_128_RE.test(sig)) {
+    return { ok: false, reason: 'invalid_signature' };
+  }
+
+  const pkBuf = Buffer.from(install_pubkey, 'hex');
+  if (isReservedSrcId(srcIdFor(pkBuf))) return { ok: false, reason: 'src_id_reserved' };
+
+  const preimage = gridUplinkSignedBytes({ cell_id, level, people_bucket, window_end, install_pubkey: pkBuf });
+  if (!verifyEd25519(pkBuf, preimage, Buffer.from(sig, 'hex'))) return { ok: false, reason: 'bad_signature' };
+  return { ok: true, reason: null };
+}
+
+function verifyEd25519(pk32, message, sig64) {
+  try {
+    const spki = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), pk32]);
+    const key = crypto.createPublicKey({ key: spki, format: 'der', type: 'spki' });
+    return crypto.verify(null, message, key, sig64);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Wraps a v2 payload in the v1 BCAST frame (HEAT-GRID §3): 38-byte header + payload + 64-byte Ed25519 signature,
+ * signed over header-and-payload with hop_count = 0, exactly like a v1 HEATMAP frame. Nothing about the v1 encoder
+ * changes — the wrapper reuses `encodeHeader`/`signedBytes` from `core/heatmap/heatmap.mjs`; only the payload comes
+ * from `encodeGridPayload`. 116 B..206 B at hop 0, i.e. always inside the 512 B BLE cap.
+ */
+export function buildGridFrame({
+  keyId,
+  privateKey,
+  publicKey,
+  msgId,
+  snapshotAt,
+  ttlSec = GRID_TTL_SEC,
+  cells,
+}) {
+  const payload = encodeGridPayload({ cells, keyId, snapshotAt });
+  const srcId = srcIdFor(publicKey);
+  if (isReservedSrcId(srcId)) throw new Error('server key produces reserved src_id');
+  const header = encodeHeader({
+    hopCount: 0,
+    maxHops: HEAT_CONSTANTS.maxHops,
+    msgId,
+    createdAt: snapshotAt,
+    ttlSec,
+    srcId,
+    payloadLen: payload.length,
+  });
+  const sig = crypto.sign(null, signedBytes(header, payload), privateKey);
+  return Buffer.concat([Buffer.from(header), Buffer.from(payload), sig]);
+}
+
+/**
+ * Reference v2 read path, used by the tests and the local end-to-end check (the server itself never needs it):
+ * unwraps the v1 BCAST frame, verifies it against `orgKeys` exactly as a phone would, then decodes the v2 payload.
+ * A v1 frame fed to it fails with `wrong_version` and a v2 frame fed to `decodeHeatmapFrame` fails with
+ * `bad_payload_ver` — the two layouts are mutually unreadable rather than mutually corrupting (§3).
+ * @returns {{ok:true, frame:object}|{ok:false, reason:string}}
+ */
+export function decodeGridFrame(frameBytes, orgKeys, { nowSec = null } = {}) {
+  const buf = Buffer.isBuffer(frameBytes) ? frameBytes : Buffer.from(frameBytes ?? []);
+  if (buf.length < HEAT_CONSTANTS.headerLen + GRID.payloadHeaderLen + GRID.cellRecordLen + HEAT_CONSTANTS.signatureLen) {
+    return { ok: false, reason: 'frame_too_short' };
+  }
+  const hopCount = buf[3];
+  if (hopCount > HEAT_CONSTANTS.maxHops) return { ok: false, reason: 'bad_hops' };
+  const traceLen = 8 * hopCount;
+  const payloadStart = HEAT_CONSTANTS.headerLen + traceLen;
+  const payloadLen = buf.readUInt16BE(36);
+  const expected = payloadStart + payloadLen + HEAT_CONSTANTS.signatureLen;
+  if (buf.length !== expected) return { ok: false, reason: 'length_mismatch' };
+
+  if (buf[1] !== HEAT_CONSTANTS.typeBcast) return { ok: false, reason: 'bad_type' };
+  const header = buf.subarray(0, HEAT_CONSTANTS.headerLen);
+  const trace = [];
+  for (let i = 0; i < hopCount; i += 1) {
+    const at = HEAT_CONSTANTS.headerLen + 8 * i;
+    trace.push(buf.subarray(at, at + 8).toString('hex'));
+  }
+  const payload = buf.subarray(payloadStart, payloadStart + payloadLen);
+  const sig = buf.subarray(payloadStart + payloadLen);
+
+  const decoded = decodeGridPayload(payload);
+  if (!decoded.ok) return decoded;
+  const createdAt = buf.readUInt32BE(14);
+  const ttlSec = buf.readUInt16BE(18);
+  if (decoded.snapshotAt !== createdAt) return { ok: false, reason: 'timestamp_mismatch' };
+
+  let orgPk = orgKeys instanceof Map ? orgKeys.get(decoded.keyId) : orgKeys?.[decoded.keyId];
+  if (!orgPk) return { ok: false, reason: 'unknown_key_id' };
+  if (typeof orgPk === 'string') orgPk = Buffer.from(orgPk, 'hex');
+  if (!Buffer.isBuffer(orgPk) || orgPk.length !== 32) return { ok: false, reason: 'unknown_key_id' };
+  if (!buf.subarray(20, 28).equals(srcIdFor(orgPk))) return { ok: false, reason: 'src_id_mismatch' };
+  if (!verifyEd25519(orgPk, signedBytes(header, payload), sig)) return { ok: false, reason: 'bad_signature' };
+
+  if (nowSec !== null) {
+    if (createdAt > nowSec + HEAT_CONSTANTS.maxClockSkewSec) return { ok: false, reason: 'future_timestamp' };
+    if (nowSec > createdAt + ttlSec) return { ok: false, reason: 'expired' };
+  }
+
+  return {
+    ok: true,
+    frame: {
+      keyId: decoded.keyId,
+      kind: payload[1],
+      payloadVer: GRID.payloadVersion,
+      msgId: buf.subarray(6, 14).toString('hex'),
+      srcId: buf.subarray(20, 28).toString('hex'),
+      hopCount,
+      maxHops: buf[4],
+      trace,
+      createdAt,
+      snapshotAt: decoded.snapshotAt,
+      ttlSec,
+      cellCount: decoded.cells.length,
+      cells: decoded.cells,
+    },
+  };
+}
+
 /**
  * Build the HTTP server without listening. Tests use port 0 + a controllable clock.
  * @returns {{server: http.Server, aggregator: HeatmapAggregator, start: () => Promise<{port:number}>}}
@@ -277,6 +560,7 @@ export function createHeatServer({
   nowMs = () => Date.now(),
   organizerToken = process.env.HEAT_ORGANIZER_TOKEN || null,
   trustedProxies = parseTrustedProxies(process.env.HEAT_TRUSTED_PROXIES),
+  gridEnabled = parseGridFlag(process.env.HEAT_GRID),
   log = (...args) => console.log(...args),
 } = {}) {
   const zonesDoc = loadHeatZones(zonesPath);
@@ -301,6 +585,11 @@ export function createHeatServer({
   log(
     `[heat] trusted proxy hops: ${trustedProxies.length ? trustedProxies.join(',') : 'none'} ` +
       `(CF-Connecting-IP ${trustedProxies.length ? 'honoured from them only' : 'ignored'})`,
+  );
+  log(
+    gridEnabled
+      ? '[heat] HEAT-GRID v2 routes enabled (HEAT_GRID=1): POST /grid, GET /grid; v1 routes unchanged'
+      : '[heat] HEAT-GRID v2 routes OFF (set HEAT_GRID=1 to enable /grid)',
   );
 
   ipPrefixSalt = crypto.randomBytes(32);
@@ -366,6 +655,119 @@ export function createHeatServer({
     if (victim !== null) locMailboxes.delete(victim);
   }
 
+  // --- HEAT-GRID v2 state (RAM only, like everything else; nothing here is touched when the flag is off) ------
+
+  /**
+   * Accepted v2 uplinks. A cell id is the ONLY location the server ever holds: `cellBbox` re-anchors it to the
+   * cell's south-west corner before it reaches `aggregateCells`, and that corner maps back to the same cell id
+   * (§2.3 half-open), so no sub-cell geometry enters aggregation.
+   * @type {Array<{cellId:number, level:number, peopleBucket:number, installPubkey:string,
+   *               windowEnd:number, receivedAt:number, ipPrefix:string}>}
+   */
+  const gridReports = [];
+  /** @type {Map<number, {level:number, updatedAt:number}>} organizer override per cell id */
+  const gridOrganizer = new Map();
+  /** @type {Map<string, number>} install_pubkey -> last accepted second (the /crowd 60 s rule, per protocol) */
+  const gridRate = new Map();
+  /** @type {Map<string, {createdAt:number, httpResponse:object}>} region key -> cached signed frame */
+  const gridRegionFrames = new Map();
+
+  /** Drop reports that left the rolling window and rate-limit entries that expired. */
+  function pruneGrid(at) {
+    const cutoff = at - GRID.windowSec;
+    const horizon = at + HEAT_CONSTANTS.maxClockSkewSec;
+    let write = 0;
+    for (let i = 0; i < gridReports.length; i += 1) {
+      const report = gridReports[i];
+      if (report.windowEnd >= cutoff && report.windowEnd <= horizon) gridReports[write++] = report;
+    }
+    gridReports.length = write;
+    if (gridReports.length > GRID_MAX_REPORTS) {
+      gridReports.splice(0, gridReports.length - GRID_MAX_REPORTS);
+    }
+    for (const [install, lastAt] of gridRate) {
+      if (Math.abs(at - lastAt) >= HEAT_CONSTANTS.rateLimitSec) gridRate.delete(install);
+    }
+  }
+
+  /**
+   * One `aggregateCells` call over the whole store. The floor, the distinct-install dedup, MAD rejection, the
+   * IP-prefix Sybil rules and the organizer override all happen inside `core/heatmap/grid.mjs` — this function
+   * only translates the wire's cell ids into the report shape that module documents and hands over the clock.
+   */
+  function aggregateGrid(at) {
+    pruneGrid(at);
+    const reports = gridReports.map((report) => {
+      const box = cellBbox(report.cellId);
+      return {
+        latE6: box.minLatE6,
+        lonE6: box.minLonE6,
+        level: report.level,
+        peopleBucket: report.peopleBucket,
+        installPubkey: report.installPubkey,
+        windowEnd: report.windowEnd,
+        receivedAt: report.receivedAt,
+        ipPrefix: report.ipPrefix,
+      };
+    });
+    const organizer = [...gridOrganizer].map(([cellId, entry]) => ({
+      cellId,
+      level: entry.level,
+      updatedAt: entry.updatedAt,
+    }));
+    return aggregateCells(reports, { now: at, organizer });
+  }
+
+  /** Cells that may go on the wire: `status: 'ok'` with a real level. `insufficient`/`no_data` never do (§5.3). */
+  function publishableCells(aggregation) {
+    return aggregation.cells.filter(
+      (cell) => cell.status === 'ok' && cell.level !== null && cell.reporterBucket !== null,
+    );
+  }
+
+  /**
+   * The §4.2 body for one region, cached for `reemitSec` exactly like `/heatmap` caches its snapshot: `server.mjs`
+   * has no timer loop (re-emission is the lazy `at - createdAt >= reemitSec` rebuild), and the v2 region frames
+   * ride that same machinery, so one frame per active region per re-emit interval with TTL 300 s.
+   * @returns {object|null} null when the region has nothing publishable (there is no empty v2 frame: the encoder
+   *   refuses zero cells, and inventing a placeholder cell would put a made-up level on the wire)
+   */
+  function gridRegionResponse({ latRegion, lonRegion }) {
+    const at = now();
+    const key = regionKeyOf({ latRegion, lonRegion });
+    const cached = gridRegionFrames.get(key);
+    if (cached && at - cached.createdAt < reemitSec) return cached.httpResponse;
+
+    const inRegion = publishableCells(aggregateGrid(at)).filter(
+      (cell) => regionKeyOf(regionOfCell(cell.cellId)) === key,
+    );
+    if (inRegion.length === 0) return null;
+    const cells = inRegion.slice(0, GRID.maxCellsPerPayload);
+    const frame = buildGridFrame({
+      keyId: signingKeyId,
+      privateKey,
+      publicKey,
+      msgId: crypto.randomBytes(8),
+      snapshotAt: at,
+      ttlSec: GRID_TTL_SEC,
+      cells,
+    });
+    // `reemit_sec` is the EFFECTIVE interval this server evicts on (HEAT-REEMIT-FIELD): the same value /health
+    // reports and the same one the cache above compares against, never the bare 90 s constant.
+    const httpResponse = {
+      version: GRID.payloadVersion,
+      snapshot_at: at,
+      ttl_sec: GRID_TTL_SEC,
+      reemit_sec: reemitSec,
+      cell_count: cells.length,
+      frame_hex: frame.toString('hex'),
+      frame_b64: frame.toString('base64'),
+    };
+    if (gridRegionFrames.size >= GRID_MAX_REGION_FRAMES) gridRegionFrames.clear();
+    gridRegionFrames.set(key, { createdAt: at, httpResponse });
+    return httpResponse;
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost');
@@ -384,13 +786,22 @@ export function createHeatServer({
       }
 
       if (method === 'GET' && url.pathname === '/health') {
-        sendJson(res, 200, {
+        const health = {
           ok: true,
           service: 'linkup-uplink',
           zone_count: zoneCount,
           key_id: signingKeyId,
           reemit_sec: reemitSec,
-        });
+        };
+        if (gridEnabled) {
+          // v2 fields only with the flag on, so a v1-only deployment's /health body stays what it was.
+          const at = now();
+          const cells = publishableCells(aggregateGrid(at));
+          health.grid = true;
+          health.grid_cell_count = cells.length;
+          health.grid_region_count = new Set(cells.map((cell) => regionKeyOf(regionOfCell(cell.cellId)))).size;
+        }
+        sendJson(res, 200, health);
         return;
       }
 
@@ -432,6 +843,28 @@ export function createHeatServer({
           sendJson(res, bodyErrorStatus(e), { error: String(e.message || 'invalid_body') });
           return;
         }
+        if (gridEnabled && body.cell_id !== undefined) {
+          // HEAT-GRID §5.4 organizer override for a cell: the same endpoint, token and level vocabulary as the v1
+          // zone override, keyed by cell id instead of zone id. Additive: a body without `cell_id` (and every body
+          // when the flag is off) takes the zone path below unchanged.
+          if (!isGridCellId(body.cell_id)) {
+            sendJson(res, 400, { error: 'invalid_cell_id' });
+            return;
+          }
+          if (!(body.level === null || (Number.isInteger(body.level) && body.level >= 0 && body.level <= 4))) {
+            sendJson(res, 400, { error: 'invalid_level' });
+            return;
+          }
+          if (body.level === null) {
+            gridOrganizer.delete(body.cell_id);
+          } else {
+            const updatedAt = Number.isInteger(body.updated_at) ? body.updated_at : now();
+            gridOrganizer.set(body.cell_id, { level: body.level, updatedAt });
+          }
+          gridRegionFrames.clear(); // an override must be visible on the next GET /grid, like /heatmap
+          sendEmpty(res, 204);
+          return;
+        }
         if (!Number.isInteger(body.zone_id) || body.zone_id < 0 || body.zone_id >= zoneCount) {
           sendJson(res, 400, { error: 'invalid_zone' });
           return;
@@ -449,6 +882,83 @@ export function createHeatServer({
 
       if (method === 'GET' && url.pathname === '/heatmap') {
         sendJson(res, 200, currentSnapshot());
+        return;
+      }
+
+      // HEAT-GRID v2 (docs/spec/HEAT-GRID.md §4). With HEAT_GRID unset nothing here matches and `/grid` falls
+      // through to the same 404 as any unknown path, so the v1 surface is byte-identical.
+      if (gridEnabled && url.pathname === '/grid') {
+        if (method === 'POST') {
+          let body;
+          try {
+            body = parseJsonBody(await readBody(req, MAX_BODY_BYTES));
+          } catch (e) {
+            if (e instanceof BodyTooLargeError) req.resume();
+            sendJson(res, bodyErrorStatus(e), { error: String(e.message || 'invalid_body') });
+            return;
+          }
+          const at = now();
+          const verdict = verifyGridUplink(body, { nowSec: at });
+          if (!verdict.ok) {
+            // §4.1: 401 is reserved for a signature that does not verify; every shape refusal is 400.
+            sendJson(res, verdict.reason === 'bad_signature' ? 401 : 400, { error: verdict.reason });
+            return;
+          }
+          // The 60 s per-install rule of /crowd, over a v2-only table: sharing v1's table would let a v2 report
+          // spend a v1 budget and turn a v1 client's next /crowd into a 429, and v1 must not move.
+          pruneGrid(at);
+          const lastAt = gridRate.get(body.install_pubkey);
+          if (lastAt !== undefined && Math.abs(at - lastAt) < HEAT_CONSTANTS.rateLimitSec) {
+            sendJson(res, 429, { error: 'rate_limited' });
+            return;
+          }
+          gridRate.set(body.install_pubkey, at);
+          gridReports.push({
+            cellId: body.cell_id,
+            level: body.level,
+            peopleBucket: body.people_bucket,
+            installPubkey: body.install_pubkey,
+            windowEnd: body.window_end,
+            receivedAt: at,
+            ipPrefix: ipPrefixFor(client.ip),
+          });
+          // Like /crowd: no cache invalidation here. A new report shows up in the next re-emitted region frame,
+          // which is exactly the cadence the TTL and `reemit_sec` describe.
+          sendEmpty(res, 204);
+          return;
+        }
+
+        if (method === 'GET') {
+          const rawCell = url.searchParams.get('cell');
+          let region;
+          if (rawCell !== null) {
+            const cellId = /^\d{1,15}$/.test(rawCell) ? Number(rawCell) : null;
+            if (cellId === null || !isGridCellId(cellId)) {
+              sendJson(res, 400, { error: 'invalid_cell_id' });
+              return;
+            }
+            region = regionOfCell(cellId);
+          } else {
+            // No ?cell: the region of the lowest publishable cell id, i.e. the first active region in id order.
+            // Deterministic, derived from data only, and documented in server/heatmap/README.md.
+            const cells = publishableCells(aggregateGrid(now()));
+            if (cells.length === 0) {
+              sendJson(res, 404, { error: 'no_grid_data' });
+              return;
+            }
+            region = regionOfCell(cells[0].cellId);
+          }
+          const body = gridRegionResponse(region);
+          if (!body) {
+            // Nothing publishable in that region: absence, never a placeholder cell with a made-up level.
+            sendJson(res, 404, { error: 'no_grid_data' });
+            return;
+          }
+          sendJson(res, 200, body);
+          return;
+        }
+
+        sendJson(res, 405, { error: 'method_not_allowed' }, { allow: 'GET, POST, OPTIONS' });
         return;
       }
 

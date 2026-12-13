@@ -33,6 +33,7 @@ Environment:
 | `HEAT_REEMIT_SEC` | `90` | snapshot cache/re-emit interval; reported as `reemit_sec` by both `/health` and the `/heatmap` body (envelope metadata, not part of the signed frame). Anything that is not a positive integer is ignored with ONE startup warning and the 90 s default is used, so a typo cannot pin the cache |
 | `HEAT_ORGANIZER_TOKEN` | unset (endpoint disabled) | bearer token for `POST /organizer` |
 | `HEAT_TRUSTED_PROXIES` | `127.0.0.1,::1` | hops allowed to speak for the client via `CF-Connecting-IP`; empty = trust none |
+| `HEAT_GRID` | unset (routes absent) | HEAT-GRID v2: only the exact value `1` mounts `POST /grid` and `GET /grid` (docs/spec/HEAT-GRID.md §4) |
 
 > The fallback seed is the **public demo test key** already used by the app tests. Never use it for a real
 > deployment: set `HEAT_SIGNING_SEED_HEX` from a root-only EnvironmentFile. The server refuses to start when
@@ -104,6 +105,59 @@ Returns the exact signed HEATMAP BCAST frame per `docs/spec/HEAT.md` §6:
 
 Clients verify `frame_hex`/`frame_b64` through the same decode path and `org_keys.json` as BLE.
 
+### `POST /grid` and `GET /grid` — HEAT-GRID v2, off by default
+
+`docs/spec/HEAT-GRID.md` replaces the 32 fixed Nibiru zones with a venue-agnostic ~50 m grid, so the heatmap
+works at every location instead of only at Nibiru. The server side is **additive and dark by default**: with
+`HEAT_GRID` unset, `/grid` is an unknown path (`404 not_found`, exactly like any other), `/health` carries no
+grid fields, and every v1 byte on every v1 route is unchanged — a rollback is one environment variable.
+
+`POST /grid` (body per §4.1) is a v2 uplink: `cell_id` instead of `zone_id`, signed over the 63-byte v2 preimage
+(`"linkup-heat-up-v2"` domain, so a v1 signature can never be replayed as a v2 one).
+
+```json
+{"cell_id":239070057917,"level":3,"people_bucket":3,"window_end":1797128265,"install_pubkey":"<64 hex>","sig":"<128 hex>"}
+```
+
+- `204` accepted;
+- `400` `{ "error": "<reason>" }` — `invalid_cell_id`, `cell_id_range` (`cell_id >= 2^40`, §9 ruling 2),
+  `invalid_level`, `invalid_bucket`, `invalid_window_end`, `window_out_of_range`, `invalid_pubkey`,
+  `invalid_signature`, `src_id_reserved`;
+- `401` `{ "error": "bad_signature" }` — the one status reserved for a signature that does not verify;
+- `429` `{ "error": "rate_limited" }` — the same per-install 60 s rule as `/crowd`, on a separate table, so a v2
+  report cannot spend a v1 client's budget;
+- `413` above the 4 KiB cap, like every other JSON route.
+
+`GET /grid?cell=<id>` returns the signed region frame for the region that cell belongs to (§4.2):
+
+```json
+{"version":2,"snapshot_at":1797128291,"ttl_sec":300,"reemit_sec":2,"cell_count":1,
+ "frame_hex":"<lowercase hex>","frame_b64":"<base64>"}
+```
+
+- **Region**: a 4×4 block of cells — exactly `maxCellsPerPayload` (16), so one frame can hold every publishable
+  cell of its region with nothing clipped. It is two integer divisions on the unpacked cell index, so every port
+  derives the same region from a cell id alone and the choice never appears on the wire.
+- **Frame**: a v2 payload in the ordinary v1 BCAST envelope (38-byte header + payload + 64-byte Ed25519
+  signature), 116 B at hop 0 with one cell and at most 206 B in a full region — always inside the 512 B BLE cap.
+  Phones verify and relay it exactly like a v1 HEATMAP frame; the two payload versions are mutually unreadable
+  (`bad_payload_ver` / `wrong_version`) rather than mutually corrupting.
+- `404` `{ "error": "no_grid_data" }` when the region has nothing publishable. There is no empty v2 frame: the
+  encoder refuses zero cells and a placeholder cell would put a made-up level on the wire. `insufficient`
+  (fewer than 3 distinct installs) and `no_data` are states the client says, not levels the server ships (§5.3).
+- Without `?cell` the server answers for the region of the lowest publishable cell id — deterministic, derived
+  from data only.
+- The response is cached and re-signed on the same `reemit_sec` cycle as `/heatmap`, and `reemit_sec` in the body
+  is the **effective** value the server evicts on, the same one `/health` reports (HEAT-REEMIT-FIELD).
+- `405` + `Allow: GET, POST, OPTIONS` for any other method. `POST /organizer` accepts `cell_id` instead of
+  `zone_id` on the same token to override one cell (§5.4); a body without `cell_id`, or any body with the flag
+  off, takes the v1 zone path unchanged.
+
+With the flag on, `/health` adds `grid: true`, `grid_cell_count` and `grid_region_count`; with it off, the body
+is the v1 one above.
+
+---
+
 ### `PUT /loc/{mailbox}` and `GET /loc/{mailbox}`
 
 NET-LOC blind mailbox, `docs/spec/RADAR-3.md` §NET.2:
@@ -131,6 +185,13 @@ accept + rate limit, bad signature, a verifiable signed HEATMAP frame, `/loc` ro
 malformed `/loc` bodies/paths, `405`/`404` routing, the `413` body caps, the trusted-proxy client-IP rules
 (unit + end-to-end through the Sybil IP-prefix caps), and graceful `SIGTERM` shutdown behaviour of the worker.
 
+HEAT-GRID v2 (suite named `HEAT-GRID v2: /grid exists only with HEAT_GRID=1 and publishes from 3 distinct
+installs`) adds: the flag matrix (`1` vs unset vs `0`/`true`/typo), `/grid` absent as `404 not_found` with the
+flag off, the 63-byte v2 preimage and its refusals (`invalid_cell_id`, `cell_id_range`, `invalid_bucket`,
+`window_out_of_range`, `bad_signature` → `401`), the separate v2 rate table, region derivation, the empty region
+`404 no_grid_data`, the v2 frame decoding back to the reported level with `frame_b64 == base64(frame_hex)`, the
+`cell_id` organizer override, and the invariant that the v2 routes do not move the v1 byte stream.
+
 ### End-to-end chain check (task `176ee670`)
 
 ```bash
@@ -141,6 +202,9 @@ Spawns this server as a child process on a free loopback port and walks the crow
 do it — 3 signed `POST /crowd` from distinct `/24`s, `GET /heatmap`, verification of the 126 B frame against
 `fixtures/org_keys.test.json`, the BLE relay (`relayHeatmapFrame` at hop 1 and 2, hop 3 refused), an offline
 `HeatmapClientStore` applying the relayed frame, the Release `unknown_key_id` drop (AUDIT-1), the
-`reemit_sec` cache/re-sign cycle, expiry at `ttl+1`, and the `POST /organizer` override. Exit code 0 means
-every step passed; CI runs it after the unit tests, and its output is the evidence in
-`docs/ops/FIELD-HEATMAP-CHECKLIST.md` §1.
+`reemit_sec` cache/re-sign cycle, expiry at `ttl+1`, and the `POST /organizer` override. Steps 13 and 14 are the
+HEAT-GRID v2 half: `/grid` answering `404 not_found` with `HEAT_GRID` unset and no grid fields in `/health`, then
+a second server with `HEAT_GRID=1` taking three signed v2 uplinks from distinct `/24`s, a `429` for a repeat
+install, and `GET /grid?cell=` returning a 116 B region frame that verifies against `fixtures/org_keys.test.json`
+and carries the reported level. Exit code 0 means every step passed; CI runs it after the unit tests, and its
+output is the evidence in `docs/ops/FIELD-HEATMAP-CHECKLIST.md` §1.
