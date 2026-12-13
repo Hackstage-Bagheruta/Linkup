@@ -102,6 +102,22 @@ class HeatGridSyncTest {
     }
 
     @Test
+    fun frameCodecAcceptsBothPayloadVersions() {
+        // v2 (grid) and v1 (32 zones) coexist on the same BCAST kind; the version byte separates them.
+        assertTrue("v2 accepted", FrameCodec.decode(signedFrame()) is FrameDecodeResult.Ok)
+        val v1Payload = ByteArray(8 + 16)
+        v1Payload[0] = 1
+        v1Payload[1] = HeatGrid.KIND_HEATMAP.toByte()
+        v1Payload[2] = 1
+        v1Payload[3] = ((snapshotAt ushr 24) and 0xff).toByte()
+        v1Payload[4] = ((snapshotAt ushr 16) and 0xff).toByte()
+        v1Payload[5] = ((snapshotAt ushr 8) and 0xff).toByte()
+        v1Payload[6] = (snapshotAt and 0xff).toByte()
+        v1Payload[7] = 32
+        assertTrue("v1 still accepted", FrameCodec.decode(signedRawFor(v1Payload)) is FrameDecodeResult.Ok)
+    }
+
+    @Test
     fun coordinatorFetchesAtMostOncePerNinetySecondsAndNeverWithoutACell() {
         var gridCalls = 0
         val frame = signedFrame()

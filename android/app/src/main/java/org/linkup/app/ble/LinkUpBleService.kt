@@ -438,6 +438,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     }
     private var latestHeatmap: Pair<org.linkup.app.protocol.HeatmapSnapshot, Long>? = null
 
+    /** HEAT-GRID v2: the newest verified cell snapshot (BLE v2 BCAST or GET /grid), RAM only. */
+    private var latestHeatGrid: Pair<org.linkup.app.protocol.HeatGridSnapshot, Long>? = null
+
     private fun scheduleHeatmapSync() {
         // UPLINK-ANDROID privacy invariants: the HEAT path is opt-in (default OFF), foreground-only
         // (no background NET traffic) and skipped with no route, so a slow or dead network can never
@@ -473,11 +476,37 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             org.linkup.app.protocol.HeatmapUplink.sign(zone!!, level!!, bucket, now, crowdSeed)
         }.getOrNull() else null
         val accepted = workerExecutor.executeSafe {
-            try { heatmapSyncCoordinator.run(now, sharing, uplink) { acceptHeatmapFromSync(it) } }
-            finally { heatmapSyncRunning.set(false) }
+            try {
+                heatmapSyncCoordinator.run(now, sharing, uplink) { acceptHeatmapFromSync(it) }
+                // HEAT-GRID v2 read: our own ~50 m cell. A server without HEAT_GRID=1 answers 404 and
+                // nothing is stored (never a made-up cell).
+                val ownCell = if (::sharedLocation.isInitialized) {
+                    sharedLocation.lastLocation?.let { loc ->
+                        runCatching {
+                            org.linkup.app.protocol.HeatGrid.cellIdOf(
+                                Math.round(loc.latitude * 1_000_000.0),
+                                Math.round(loc.longitude * 1_000_000.0),
+                            )
+                        }.getOrNull()
+                    }
+                } else {
+                    null
+                }
+                if (ownCell != null) {
+                    heatmapSyncCoordinator.runGrid(now, ownCell) { acceptHeatmapFromSync(it) }
+                }
+            } finally {
+                heatmapSyncRunning.set(false)
+            }
         }
         if (!accepted) heatmapSyncRunning.set(false)
     }
+
+    /** HEAT-GRID v2 snapshot for the map layer; null when none is fresh. Any venue, unlike v1 zones. */
+    fun heatGridSnapshot(
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): org.linkup.app.protocol.HeatGridSnapshot? =
+        synchronized(messagesLock) { latestHeatGrid?.takeIf { nowSec <= it.second }?.first }
 
     fun heatmapSnapshot(nowSec: Long = System.currentTimeMillis() / 1000L): org.linkup.app.protocol.HeatmapSnapshot? {
         val base = synchronized(messagesLock) { latestHeatmap?.takeIf { nowSec <= it.second }?.first }
@@ -674,13 +703,34 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                             appendLog("drop:future_timestamp HEATMAP")
                             return
                         }
-                        val snapshot = org.linkup.app.protocol.HeatmapProtocol.decodePayload(frame.payload, frame.createdAt) ?: return
-                        synchronized(messagesLock) {
-                            if (latestHeatmap == null || snapshot.timestamp > latestHeatmap!!.first.timestamp) {
-                                latestHeatmap = snapshot to frame.expiresAt
+                        val snapshot = org.linkup.app.protocol.HeatmapProtocol.decodePayload(frame.payload, frame.createdAt)
+                        if (snapshot != null) {
+                            synchronized(messagesLock) {
+                                if (latestHeatmap == null || snapshot.timestamp > latestHeatmap!!.first.timestamp) {
+                                    latestHeatmap = snapshot to frame.expiresAt
+                                }
                             }
+                            notifyUi()
+                            return
                         }
-                        notifyUi()
+                        // HEAT-GRID v2 payload (version byte 2): a cell grid for any venue. FrameCodec already
+                        // accepted the payload and RelayEngine verified the organizer signature before this.
+                        val grid = org.linkup.app.protocol.HeatGrid.decodeGridPayload(frame.payload)
+                        if (grid is org.linkup.app.protocol.HeatGrid.DecodeResult.Ok) {
+                            val gridSnapshot = org.linkup.app.protocol.HeatGridSnapshot(
+                                timestamp = grid.snapshotAt,
+                                expiresAt = frame.expiresAt,
+                                cells = grid.cells,
+                            )
+                            synchronized(messagesLock) {
+                                if (latestHeatGrid == null ||
+                                    gridSnapshot.timestamp > latestHeatGrid!!.first.timestamp
+                                ) {
+                                    latestHeatGrid = gridSnapshot to frame.expiresAt
+                                }
+                            }
+                            notifyUi()
+                        }
                         return
                     }
                     val trace = FrameCodec.formatHopTrace(frame, ownUserId) { peerRegistry.resolveDisplayName(it) }

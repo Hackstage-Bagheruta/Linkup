@@ -243,7 +243,7 @@ class FestivalMapView @JvmOverloads constructor(
         controlsCol.addView(locationButton, marginBottomParams(dp(8)))
         heatButton = buildControlPill("Heat").apply {
             contentDescription = "Toggle crowd heatmap"
-            setOnClickListener { heatVisible = !heatVisible; refreshHeatmap() }
+            setOnClickListener { heatVisible = !heatVisible; refreshHeatmap(); refreshGridHeat() }
         }
         controlsCol.addView(heatButton, marginBottomParams(dp(8)))
         // AUDIT-7: parsed once per process (HeatZonesAsset), not on every FestivalMapView construction.

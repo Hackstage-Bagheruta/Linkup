@@ -1302,6 +1302,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         if (festivalMapView != null) return
         val mv = FestivalMapView(this).apply {
             heatmapProvider = { bleService?.heatmapSnapshot() }
+            gridHeatProvider = { bleService?.heatGridSnapshot() }
             onStageTap = { stageName -> showStageCardSheet(stageName) }
             onPoiFeatureTap = { feature -> showPoiSheet(feature.kind, feature.name, feature) }
             onPoiTap = { kind, name -> showPoiSheet(kind, name, null) }
@@ -2317,6 +2318,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         festivalMapView?.let { mv ->
             mv.setReports(svc.activeMapReportsSnapshot())
             mv.setHeatmap(svc.heatmapSnapshot())
+            mv.setHeatGrid(svc.heatGridSnapshot())
             mv.updateReportButtonState()
             mv.currentFreshFix()?.let { (lat, lon) -> maybePromptNearbyReport(lat, lon) }
         }
