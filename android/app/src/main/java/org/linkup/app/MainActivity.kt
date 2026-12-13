@@ -4437,6 +4437,33 @@ class MainActivity : Activity(), LinkUpUiListener {
                 textSize = 12f
             })
         }
+        // DEVICE-API (LOW-6 §6): "Share my reports with organizers". Same shape as the crowd switch
+        // above: offered only in a build that carries a usable HTTPS origin, OFF until the user says
+        // yes, and it uploads only the report the user filed (category + this phone's own GPS fix +
+        // the anonymous report key). No severity, no note, no photo, no name — the wire has no field
+        // for them. Turning it off stops the sync and never deletes a queued report.
+        if (svc?.isReportSharingOffered() ?: org.linkup.app.deviceapi.ReportSyncSettings.isOffered) {
+            panel.addView(sectionLabel("Reports"))
+            panel.addView(android.widget.Switch(this).apply {
+                text = "Share my reports with organizers"
+                setTextColor(textColor)
+                isChecked = svc?.isReportSharingEnabled()
+                    ?: org.linkup.app.deviceapi.ReportSyncSettings.isEnabled(this@MainActivity)
+                setOnCheckedChangeListener { _, checked ->
+                    val bound = svc
+                    if (bound != null) bound.setReportSharingEnabled(checked)
+                    else UplinkOptIn.setReportSyncEnabled(this@MainActivity, checked)
+                }
+            })
+            panel.addView(TextView(this).apply {
+                text = "Off by default. Sends the issue report you file (the category and your " +
+                    "phone's position inside the venue) to organizers, so they can see it on the " +
+                    "desk. Reports you file while offline are queued on this phone and sent when " +
+                    "you are back online. Never your name or your chats."
+                setTextColor(secondary)
+                textSize = 12f
+            })
+        }
         panel.addView(sectionLabel("Connection & Permissions"))
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
