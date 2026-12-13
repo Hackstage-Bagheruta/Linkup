@@ -15,19 +15,17 @@ import kotlin.math.min
  * RADAR-6 §Find: self-contained Find-mode view (no Activity wiring).
  *
  * Shows one friend as a big arrow (relative bearing, 0 deg = straight ahead), the r6 distance
- * label under it, an age/accuracy line, and a warmer/colder hint while the finder walks around.
+ * label under it and an age/accuracy line. FIND-WARMTH's level headline lives in the overlay,
+ * so the old RSSI "warmer/colder" sentence is gone from the main Find state.
  * The View owns no state beyond what the setters push; the caller decides when to show it.
  */
 class Radar6FindView(context: Context) : View(context) {
-
-    enum class WarmerColder { WARMER, COLDER, STEADY, ARRIVED }
 
     private var bearingDeg: Double? = null
     private var distanceM: Double? = null
     private var ageSec: Long? = null
     private var accuracyM: Double? = null
     private var distanceLabel: String? = null
-    private var warmerColder: WarmerColder? = null
     private var turnBearingDeg: Double? = null
     private var turnSpreadDeg: Double? = null
 
@@ -35,7 +33,6 @@ class Radar6FindView(context: Context) : View(context) {
     private val accent = LinkUpTheme.accent
     private val primaryText = LinkUpTheme.textPrimary
     private val secondary = LinkUpTheme.textSecondary
-    private val alert = LinkUpTheme.alert
 
     private val arrowFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -63,11 +60,6 @@ class Radar6FindView(context: Context) : View(context) {
         textSize = 12f * density
         textAlign = Paint.Align.CENTER
     }
-    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        textSize = 15f * density
-        textAlign = Paint.Align.CENTER
-    }
     private val coneFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = LinkUpTheme.withAlpha(accent, 0.22f)
@@ -93,11 +85,6 @@ class Radar6FindView(context: Context) : View(context) {
         this.ageSec = ageSec?.takeIf { it >= 0 }
         this.accuracyM = accuracyM?.takeIf { it.isFinite() && it > 0.0 }
         distanceLabel = label
-        invalidate()
-    }
-
-    fun setWarmerColder(state: WarmerColder?) {
-        warmerColder = state
         invalidate()
     }
 
@@ -177,18 +164,6 @@ class Radar6FindView(context: Context) : View(context) {
         val detail = detailLine()
         if (detail.isNotEmpty()) {
             canvas.drawText(detail, cx, distanceCy + 22f * density, detailPaint)
-        }
-
-        val hint = when (warmerColder) {
-            WarmerColder.WARMER -> "Warmer \u00B7 getting closer" to accent
-            WarmerColder.COLDER -> "Colder \u00B7 moving away" to alert
-            WarmerColder.STEADY -> "Steady \u00B7 keep walking" to secondary
-            WarmerColder.ARRIVED -> "You're here \u00B7 look around" to accent
-            null -> null
-        }
-        if (hint != null) {
-            hintPaint.color = hint.second
-            canvas.drawText(hint.first, cx, h - 14f * density, hintPaint)
         }
     }
 

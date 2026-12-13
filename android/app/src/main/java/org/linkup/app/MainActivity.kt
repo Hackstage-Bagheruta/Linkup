@@ -24,6 +24,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
@@ -68,6 +70,7 @@ import org.linkup.app.ble.OnboardingPermissionInput
 import org.linkup.app.ble.OnboardingPermissionPolicy
 import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.ble.Radar6FindBridge
+import org.linkup.app.ble.Radar6FindSnapshot
 import org.linkup.app.ble.Radar6ListEntry
 import org.linkup.app.ble.StageCardState
 import org.linkup.app.ble.radar6SourceHints
@@ -81,10 +84,12 @@ import org.linkup.app.map.MapV1Feature
 import org.linkup.app.map.MeetMapPreviewView
 import org.linkup.app.map.MeetMapClickBinder
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.FindWarmth
 import org.linkup.app.protocol.HeatmapSyncSettings
 import org.linkup.app.protocol.PairingPromptState
 import org.linkup.app.protocol.Radar3
-import org.linkup.app.protocol.Radar6FindController
+import org.linkup.app.protocol.WarmthLevel
+import org.linkup.app.protocol.WarmthState
 import org.linkup.app.protocol.ReportCategory
 import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
@@ -95,6 +100,8 @@ import org.linkup.app.signal.CompassAccuracy
 import org.linkup.app.signal.FusedCrowdLevel
 import org.linkup.app.signal.RadarHeading
 import org.linkup.app.ui.AnnouncementsNavController
+import org.linkup.app.ui.AnnouncementsNavSnapshot
+import org.linkup.app.widget.LinkUpAppWidgetProvider
 import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.ConversationNavController
 import org.linkup.app.ui.ConversationPreviewFormatter
@@ -228,6 +235,11 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var radar6TurnActive: Boolean = false
     private var radar6TurnRssiDbm: Int? = null
 
+    // FIND-WARMTH: the headline is a level by best distance; RSSI only feeds the secondary arrow.
+    private val radar6FindWarmth = FindWarmth()
+    private var radar6FindWarmthState: WarmthState? = null
+    private var radar6FindWarmthLastStepSec = 0.0
+
     // Tab 1: Conversations
     private lateinit var notificationsOffBanner: LinearLayout
     private lateinit var messagesBluetoothOffBanner: LinearLayout
@@ -280,6 +292,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var announcementsPageScroll: ScrollView
     private val announcementsNav = AnnouncementsNavController()
     private var pendingOpenAnnouncements = false
+    private var pendingOpenStages = false
 
     // Modal sheet views (hidden by default)
     private lateinit var pairingSheetView: LinearLayout
@@ -315,6 +328,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             festivalMapView?.bindSharedLocationSource(svc.sharedLocation)
             syncLocationUiState(svc)
             renderState()
+            if (pendingOpenStages) {
+                pendingOpenStages = false
+                selectTab(AnnouncementsNavSnapshot.TAB_STAGES)
+            }
             if (pendingOpenAnnouncements) {
                 pendingOpenAnnouncements = false
                 openAnnouncementsFromNotification()
@@ -472,6 +489,12 @@ class MainActivity : Activity(), LinkUpUiListener {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES, false)) {
+            // PARITY 7ba130d0: widget tap -> Stages tab (same tab for both widget sizes).
+            intent.removeExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES)
+            selectTab(AnnouncementsNavSnapshot.TAB_STAGES)
+            return
+        }
         if (intent.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false)) {
             if (bleService != null) {
                 openAnnouncementsFromNotification()
@@ -1850,6 +1873,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         radar6FindPeerBytes = peerId
         radar6TurnActive = false
         radar6TurnRssiDbm = null
+        // FIND-WARMTH: a new Find session starts a new median window and 6 s trend warm-up.
+        radar6FindWarmth.reset()
+        radar6FindWarmthState = null
+        radar6FindWarmthLastStepSec = 0.0
         radar6FindOverlay?.show(name)
         updateRadar6FindOverlay()
     }
@@ -1865,6 +1892,9 @@ class MainActivity : Activity(), LinkUpUiListener {
         radar6FindPeerName = null
         radar6FindPeerBytes = null
         radar6TurnRssiDbm = null
+        radar6FindWarmth.reset()
+        radar6FindWarmthState = null
+        radar6FindWarmthLastStepSec = 0.0
         radar6FindOverlay?.hide()
     }
 
@@ -1892,7 +1922,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         val snapshot = bridge.radar6FindSnapshot()?.takeIf { it.peerIdHex == peerIdHex }
         val point = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
             ?.points?.firstOrNull { it.peerIdHex == peerIdHex }
-        radar6TurnRssiDbm = snapshot?.rssiDbm
+        updateRadar6FindWarmth(snapshot)
+        radar6TurnRssiDbm = snapshot?.rssiDbm?.roundToInt()
         val gpsRelativeBearingDeg = point?.let {
             RadarHeading.relativeBearingDeg(it.bearingDeg, currentHeadingDeg, radarHeadingUp)
         }
@@ -1918,7 +1949,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             ageSec = snapshot?.ageSec,
             accuracyM = snapshot?.accuracyM ?: point?.haloM,
             label = snapshot?.label ?: point?.label,
-            warmerColder = snapshot?.warmerColder ?: Radar6FindController.WarmerColder.NONE,
+            warmth = radar6FindWarmthState,
             sourceLabel = hints?.label,
             impreciseHint = hints?.detail,
             turn = Radar6FindOverlay.TurnUi(
@@ -1929,6 +1960,36 @@ class MainActivity : Activity(), LinkUpUiListener {
                 bearingText = turnEstimate?.let { radar6TurnBearingText(it) },
             ),
         )
+    }
+
+    /**
+     * FIND-WARMTH at roughly the 1 s render cadence: feed the best distance ([trueDistanceM]
+     * first) plus the Kalman RSSI to the pure tracker. The tracker keeps the last level when a
+     * tick has no distance, so the overlay always renders the last state (Searching before any
+     * fix). One short vibration per actual level change, never on the first level.
+     */
+    private fun updateRadar6FindWarmth(snapshot: Radar6FindSnapshot?) {
+        val nowSec = System.currentTimeMillis() / 1000.0
+        if (radar6FindWarmthState != null && nowSec - radar6FindWarmthLastStepSec < 0.9) return
+        radar6FindWarmthLastStepSec = nowSec
+        val distanceM = snapshot?.trueDistanceM ?: snapshot?.distanceM
+        val state = radar6FindWarmth.update(nowSec, distanceM, snapshot?.rssiDbm)
+        radar6FindWarmthState = state
+        if (state.changed) state.level?.let { vibrateFindWarmth(it) }
+    }
+
+    /** Per-level buzz guarded by the normal VIBRATE permission and device capability. */
+    private fun vibrateFindWarmth(level: WarmthLevel) {
+        val durationMs = FindWarmth.hapticFor(level)
+        if (durationMs <= 0L) return
+        if (checkSelfPermission(Manifest.permission.VIBRATE) != PackageManager.PERMISSION_GRANTED) return
+        val vibrator = getSystemService(Vibrator::class.java) ?: return
+        if (!vibrator.hasVibrator()) return
+        try {
+            vibrator.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (_: Exception) {
+            // Vibrator can disappear (battery saver, OEM policy); Find continues silently.
+        }
     }
 
     /**
@@ -4086,7 +4147,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             )
             conversationNav.restoreFromStateMap(map)
         }
-        if (launchIntent?.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false) == true) {
+        if (launchIntent?.getBooleanExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES, false) == true) {
+            pendingOpenStages = true
+            launchIntent.removeExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES)
+        } else if (launchIntent?.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false) == true) {
             pendingOpenAnnouncements = true
         } else if (launchIntent != null) {
             handleDirectConversationIntent(launchIntent, applyUi = false)

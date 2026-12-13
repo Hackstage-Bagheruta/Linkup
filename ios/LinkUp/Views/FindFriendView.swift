@@ -109,8 +109,10 @@ struct FindFriendView: View {
                 .accessibilityIdentifier("find.close")
             }
             Spacer()
-            if let friend, let plot = friend.plot, !Radar6.usesWarmerColder(distanceM: plot.distanceM, haloM: plot.haloM) {
-                // Arrow relative to the compass: smoothed GPS bearing (or UWB) minus my heading.
+            if let friend, let plot = friend.plot, plot.bearingKnown,
+               !Radar6.usesWarmerColder(distanceM: plot.distanceM, haloM: plot.haloM) {
+                // Arrow relative to the compass: smoothed GPS bearing (or UWB) minus my heading. Only when the
+                // direction can be known (RADAR-PRECISION F2); otherwise warmth + "Turn 360°" below.
                 Image(systemName: "location.north.fill")
                     .font(.system(size: 160, weight: .bold))
                     .foregroundStyle(LUColor.violet)
@@ -138,6 +140,13 @@ struct FindFriendView: View {
                     .font(.title3.monospacedDigit())
                     .foregroundStyle(LUColor.textSecondary)
                     .accessibilityIdentifier("find.distance")
+                if friend.plot?.bearingKnown == false {
+                    Text(Radar6Wording.directionUnknownHint)
+                        .font(.footnote)
+                        .foregroundStyle(LUColor.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .accessibilityIdentifier("find.directionUnknown")
+                }
             } else {
                 Text(Radar6Wording.notNearby)
                     .font(.title3)
@@ -278,6 +287,8 @@ private struct FindTurnConeShape: Shape {
 /// RADAR-3 / r6 / LOC-FUSE user-facing text.
 enum Radar6Wording {
     static let notNearby = "Not nearby right now"
+    /// RADAR-PRECISION F2: no arrow when the direction cannot be known; the body turn is the indoor direction tool.
+    static let directionUnknownHint = "Direction unknown here. Turn 360° to find it."
 
     static func cardDistance(_ f: Radar6Friend) -> String {
         if let p = f.plot { return p.label }

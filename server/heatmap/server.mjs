@@ -186,6 +186,30 @@ export function parseTrustedProxies(raw) {
 }
 
 /**
+ * `HEAT_REEMIT_SEC` -> cache/re-emit interval in seconds.
+ *
+ * Unset (or empty) keeps the documented default. Anything that is not a positive integer would poison the
+ * cache comparison (`at - createdAt >= NaN` is always false, so the snapshot would be cached forever while
+ * `/health` printed `reemit_sec: null`), so a bad value falls back to the default and is reported **once**
+ * through `log` — an operator sees the typo without a stack trace and without a line per request.
+ * @param {string|undefined|null} raw
+ * @param {(message: string) => void} log called only when the value is rejected
+ * @returns {number} the effective interval, always a positive integer
+ */
+export function parseReemitSec(raw, log = () => {}) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return HEAT_CONSTANTS.reemitSec;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) {
+    log(
+      `[heat] WARNING: ignoring HEAT_REEMIT_SEC=${JSON.stringify(String(raw))} ` +
+        `(expected a positive integer); using ${HEAT_CONSTANTS.reemitSec} s`,
+    );
+    return HEAT_CONSTANTS.reemitSec;
+  }
+  return value;
+}
+
+/**
  * The IP used for the Sybil prefix and the /loc rate limit.
  * `CF-Connecting-IP` (set by nginx from the Cloudflare-verified address) is honoured **only**
  * when the TCP peer is a trusted proxy hop and the value is a real IP literal.
@@ -293,6 +317,9 @@ export function createHeatServer({
         publicKey,
         msgId: crypto.randomBytes(8),
         nowSec: at,
+        // The snapshot body must advertise the interval this server is actually evicting on, otherwise
+        // /health (which reports `reemitSec`) and /heatmap disagree as soon as HEAT_REEMIT_SEC is set.
+        reemitSec,
       });
       cachedSnapshot = { createdAt: at, httpResponse: built.httpResponse };
     }
@@ -509,7 +536,9 @@ if (isMain) {
   const port = Number(process.env.HEAT_PORT || process.env.PORT || 8787);
   const host = process.env.HEAT_HOST || '127.0.0.1';
   const keyId = Number(process.env.HEAT_SIGNING_KEY_ID || 1);
-  const reemitSec = Number(process.env.HEAT_REEMIT_SEC || HEAT_CONSTANTS.reemitSec);
+  // One validated value: a typo must not turn the cache cycle into a never-expiring snapshot (and /health
+  // into `reemit_sec: null`). The warning is emitted here, once, at boot.
+  const reemitSec = parseReemitSec(process.env.HEAT_REEMIT_SEC, (message) => console.log(message));
   // Deployment may keep the repo layout elsewhere (deploy/uplink/install.sh installs to
   // /opt/linkup-uplink), so both data files can be pointed at explicitly.
   const zonesPath = process.env.HEAT_ZONES_PATH || path.join(REPO_ROOT, 'fixtures/map/heat_zones.json');
