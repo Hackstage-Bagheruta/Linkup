@@ -1,0 +1,142 @@
+{
+  "spec": "TE-2 v1.4-session §5 device spike",
+  "task": "055fdf99",
+  "status": "NOT_RUN",
+  "status_values": ["NOT_RUN", "RUNNING", "MEASURED"],
+  "why_this_file_is_empty": "No radio, iPhone or Android device was available to the author of the spec. Every value below is null on purpose: the deliverable is the protocol to measure and the rows to fill, not a measurement. Filling a row without the run described in docs/spec/v1.4-session.md §5.2 would be a fabricated measurement.",
+  "question": "Does a backgrounded iPhone that connects out to an Android phone pull its waiting frames through OUTBOX, fast enough to beat the push-only model it replaces?",
+  "equipment_required": {
+    "iphone": "iOS 26+, bluetooth-central + bluetooth-peripheral + state restoration (LOW-9)",
+    "android": "API 31+, release build, connectedDevice foreground service",
+    "clock_sync_sec": 5,
+    "build": "spike harness only: OUTBOX/SUMMARY are not implemented in either app",
+    "results_json_schema": "rows[] with id, trials[], value, unit, notes"
+  },
+  "decision_rule": {
+    "go": "IOS-BG-PULL median T_discover->T_first_notify <= 15000 ms AND median frames_pulled >= 4 of 5 over 10 trials",
+    "conditional": "median >= 15000 ms but frames arrive: implement rec. 4 for duplicate suppression only, keep the token (rec. 3)",
+    "no_go": "frames_pulled <= 1 on most trials, or backgrounded iOS never connects out: do not implement OUTBOX, ship the token alone, record the negative result"
+  },
+  "rows": [
+    {
+      "id": "AND-SCAN-TOKEN",
+      "setup": "Android foreground scanning; iOS foreground advertising the full 19-char local name",
+      "trigger": "iOS starts advertising",
+      "metrics": ["T_discover_ms", "name_bytes_seen", "service_data_seen"],
+      "unit": "ms / count / bool",
+      "trials": [],
+      "value": null,
+      "notes": null
+    },
+    {
+      "id": "AND-SCAN-RESPONSE",
+      "setup": "iOS foreground scanning; Android foreground advertising the 31-byte scan response",
+      "trigger": "Android starts advertising",
+      "metrics": ["T_discover_ms", "service_data_bytes_seen", "token_hex_seen"],
+      "unit": "ms / count / hex",
+      "trials": [],
+      "value": null,
+      "notes": null
+    },
+    {
+      "id": "AND-CONNECT",
+      "setup": "Android foreground, iOS foreground peripheral",
+      "trigger": "scan callback -> connect",
+      "metrics": ["T_conn_ms", "T_discovery_ms", "T_mtu_ms", "negotiated_mtu"],
+      "unit": "ms / bytes",
+      "trials": [],
+      "value": null,
+      "notes": null
+    },
+    {
+      "id": "AND-SUMMARY-READ",
+      "setup": "connected, MTU negotiated, 255-id summary",
+      "trigger": "first summary read",
+      "metrics": ["T_summary_first_byte_ms", "reads_used", "bytes_read", "retries"],
+      "unit": "ms / count",
+      "trials": [],
+      "value": null,
+      "notes": null
+    },
+    {
+      "id": "AND-OUTBOX-THROUGHPUT",
+      "setup": "credit 16, 330-byte frames",
+      "trigger": "first notification",
+      "metrics": ["T_first_notify_ms", "T_frame_16_ms", "notifications_per_sec", "bytes_per_sec"],
+      "unit": "ms / rate",
+      "trials": [],
+      "value": null,
+      "notes": null
+    },
+    {
+      "id": "IOS-BG-ADVERT",
+      "setup": "iOS backgrounded (home, screen off, 60 s), Android foreground scanning",
+      "trigger": "iOS backgrounds",
+      "metrics": ["android_sees_uuid", "T_discover_ms"],
+      "unit": "bool / ms",
+      "trials": [],
+      "value": null,
+      "notes": null
+    },
+    {
+      "id": "IOS-BG-PULL",
+      "setup": "iOS backgrounded, Android foreground advertising has_work=1 with 5 frames queued for the iOS user_id",
+      "trigger": "iOS receives the Android advert and connects out",
+      "metrics": ["T_discover_to_conn_ms", "T_summary_ms", "T_first_notify_ms", "frames_pulled_of_5", "session_duration_ms", "session_ended_by"],
+      "unit": "ms / count / enum",
+      "trials": [],
+      "value": null,
+      "notes": "THE question of §5"
+    },
+    {
+      "id": "IOS-BG-PULL-WAKE",
+      "setup": "as IOS-BG-PULL, iOS backgrounded 15 min first (RPA rotation)",
+      "trigger": "as IOS-BG-PULL",
+      "metrics": ["T_discover_to_conn_ms", "T_first_notify_ms", "frames_pulled_of_5", "identity_reads_needed"],
+      "unit": "ms / count",
+      "trials": [],
+      "value": null,
+      "notes": null
+    },
+    {
+      "id": "IOS-BG-NOTIFY-DELIVERY",
+      "setup": "iOS peripheral backgrounded, Android central connected, 3 frames queued",
+      "trigger": "Android subscribes and writes credit",
+      "metrics": ["T_first_notify_ms", "notifications_lost", "notifications_sent"],
+      "unit": "ms / count",
+      "trials": [],
+      "value": null,
+      "notes": null
+    },
+    {
+      "id": "IOS-NAME",
+      "setup": "iOS foreground, 19-char and 11-char forms",
+      "trigger": "advertising",
+      "metrics": ["chars_received_full", "chars_received_short", "truncated"],
+      "unit": "count / bool",
+      "trials": [],
+      "value": null,
+      "notes": "decides §1.4 full vs short form"
+    },
+    {
+      "id": "SESSION-DOUBLE-LINK",
+      "setup": "both phones want to send at the same instant",
+      "trigger": "both scan->connect",
+      "metrics": ["links_opened", "arbiter_fired", "frames_double_sent"],
+      "unit": "count / bool",
+      "trials": [],
+      "value": null,
+      "notes": "§3.6"
+    },
+    {
+      "id": "LEGACY-MIXED",
+      "setup": "one v1.3 build, one v1.4 build",
+      "trigger": "v1.3 phone scans",
+      "metrics": ["mode", "new_bytes_on_wire", "identity_reads"],
+      "unit": "enum / count",
+      "trials": [],
+      "value": null,
+      "notes": "new_bytes_on_wire must be 0 (§4)"
+    }
+  ]
+}
