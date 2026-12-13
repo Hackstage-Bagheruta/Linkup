@@ -17,6 +17,29 @@ import kotlin.math.floor
  * bearing helpers (R = 6 371 000 m). Every vector in `core/meet/traces/pin_vectors.json` is
  * replayed by [PinLinkTest].
  */
+/** English copy shared with the iOS PIN-1 card/composer (docs/spec/PIN-1.md §2.4, §4). */
+object PinStrings {
+    const val SEND_LOCATION = "Send location"
+    const val REQUEST_LOCATION = "Request location"
+    const val REQUEST_SENTENCE = "Where are you?"
+    const val PIN_SENTENCE = "Here I am"
+    const val DECLINE_SENTENCE = "Not sharing my location right now."
+    const val ACCEPT = "Accept"
+    const val DECLINE = "Decline"
+    const val DECLINED = "Declined"
+    const val FIND = "Find"
+    const val WAITING_FOR_FIX = "Waiting for your location"
+    const val EXPIRED = "Pin expired"
+
+    fun venueName(id: String?): String = when (id) {
+        "nibiru" -> "Nibiru"
+        "halo" -> "Hala Halo"
+        "beach_please" -> "Beach Please"
+        null -> "the festival"
+        else -> id.replace('_', ' ').replaceFirstChar { it.titlecase() }
+    }
+}
+
 object PinConstants {
     const val PIN_SCHEME: String = "linkup://pin?"
     const val REQUEST_LINE: String = "linkup://pinreq"
