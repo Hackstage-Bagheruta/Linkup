@@ -32,4 +32,10 @@ object DeveloperTools {
         svc: LinkUpBleService?,
         onRefresh: () -> Unit,
     ) = Unit
+
+    /**
+     * UWB-SPIKE-ANDROID (`e05cecdc`): release no-op. The screen itself is compiled only from
+     * `src/debug/`, so in this variant the class does not exist and there is nothing to start.
+     */
+    fun openUwbSpikeScreen(activity: Activity?) = Unit
 }

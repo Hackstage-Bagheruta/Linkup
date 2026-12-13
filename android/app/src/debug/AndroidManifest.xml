@@ -4,5 +4,14 @@
             android:name=".map.MapDebugActivity"
             android:exported="true"
             android:label="LinkUp 3D Map (Debug)" />
+
+        <!--
+          UWB-SPIKE-ANDROID (e05cecdc): debug-only UWB ranging spike (Settings > Developer).
+          Declared here, not in src/main, so the release manifest never mentions it.
+        -->
+        <activity
+            android:name=".uwbspike.UwbSpikeActivity"
+            android:exported="false"
+            android:label="Android to Android UWB spike" />
     </application>
 </manifest>

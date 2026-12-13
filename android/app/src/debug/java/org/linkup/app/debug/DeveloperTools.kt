@@ -66,6 +66,21 @@ object DeveloperTools {
         row.addView(btn)
     }
 
+    /**
+     * UWB-SPIKE-ANDROID (`e05cecdc`): the only route to the debug UWB ranging screen.
+     *
+     * It lives on [DeveloperTools] on purpose: `src/release/` ships a stub of this object with
+     * [IS_AVAILABLE] = false and every method a no-op, so the release variant has no code path that
+     * can reach the screen even before ProGuard/R8 sees it. Guarded by
+     * `UwbSpikeReleaseRouteAbsentTest` (`src/testRelease`).
+     */
+    fun openUwbSpikeScreen(activity: Activity?) {
+        val target = activity ?: return
+        target.startActivity(
+            android.content.Intent(target, org.linkup.app.uwbspike.UwbSpikeActivity::class.java),
+        )
+    }
+
     fun openDeveloperScreen(
         activity: Activity,
         svc: LinkUpBleService?,
@@ -182,6 +197,16 @@ object DeveloperTools {
         })
 
         root.addView(feedback)
+
+        root.addView(section("UWB spike (debug build only)"))
+        root.addView(
+            pill("Android to Android UWB spike") { openUwbSpikeScreen(activity) }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(10) }
+            },
+        )
 
         root.addView(section("Demo & Diagnostic Tools"))
         root.addView(pill("Reset Passive HLL Counter") {
