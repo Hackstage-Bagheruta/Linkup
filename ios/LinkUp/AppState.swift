@@ -415,6 +415,8 @@ final class AppState: ObservableObject {
     /// CAL-4: per-15 s calibration records (DEBUG builds only), see docs/CALIBRATION_PLAN.md.
     private var calibrationRecorder = CalibrationRecorder()
     let calibrationLog = CalibrationLogFile()
+    /// 42c15e2f (DEBUG only): obstacle-blocked peer IDs mirrored from `bleManager` for DeveloperView.
+    @Published private(set) var demoBlockedPeers: Set<Data> = []
     #endif
     private var crowdRefreshTimer: Timer?
     /// TE-1 / LOG-v1 relay counters: `relay_stats` every 60 s while the transport runs.
@@ -1941,6 +1943,34 @@ final class AppState: ObservableObject {
         logEventCount = 0
     }
 
+    #if DEBUG
+    // MARK: - Debug Diagnostic Seams (42c15e2f, DEBUG only)
+
+    /// Mirrors Android `setDemoBlockedPeer`: drops direct RX from `id` (logged as LOG-v1 `demo_obstacle`)
+    /// and skips outbound transfers to `id` so 1–2 hop relay paths can be exercised on a 3-phone table.
+    func setDemoBlockedPeer(_ id: Data, _ blocked: Bool) {
+        bleManager.setDemoBlockedPeer(id, blocked)
+        demoBlockedPeers = bleManager.demoBlockedPeers
+    }
+
+    /// Mirrors Android `resetPassiveCrowdCounter`: resets the windowed passive HLL sketches, close-ring
+    /// estimator, hysteresis, pending advert batcher, published crowd count/display, and shared widget store.
+    func resetPassiveCrowdCounter() {
+        windowedCrowd = WindowedCrowdEstimator()
+        closeRingCrowd = WindowedCrowdEstimator()
+        crowdLevelHysteresis = CrowdLevelHysteresis()
+        _ = advertBatcher.drain()
+        hllCrowdCount = 0
+        crowdDisplay = .insufficient(devices: 0)
+        localCrowdLevel = nil
+        storedPeopleRange = nil
+        storedCrowdStage = nil
+        stages = stageStore.setLocalCrowd(0, peopleRange: nil, forStage: nil)
+        WidgetCenter.shared.reloadAllTimelines()
+        eventLogger.logHLLEstimate(stage: crowdStageName ?? "Near you", estimate: 0)
+    }
+    #endif
+
     // MARK: - Frame Handling
 
     @discardableResult
@@ -1950,6 +1980,20 @@ final class AppState: ObservableObject {
         now: UInt32? = nil
     ) -> ReceiveOutcome {
         let resolvedNow = now ?? UInt32(Date().timeIntervalSince1970)
+        #if DEBUG
+        let decodedForObstacle = try? LinkUpFrame.decode(rawFrame)
+        let directSenderId: Data? = fromPeerId ?? decodedForObstacle.flatMap { frame in
+            frame.hopCount == 0 ? frame.srcId : frame.hopTrace.last
+        }
+        if let directSenderId, bleManager.isDemoBlockedPeer(directSenderId) {
+            eventLogger.logDrop(
+                reason: DropReason.demoObstacle.rawValue,
+                frame: decodedForObstacle,
+                peerId: directSenderId
+            )
+            return .drop(.demoObstacle)
+        }
+        #endif
         let outcome = relayEngine.receive(rawFrame: rawFrame, now: resolvedNow, peerId: fromPeerId)
 
         if let delivered = outcome.deliveredFrame {
