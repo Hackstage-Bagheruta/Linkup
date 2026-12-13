@@ -21,6 +21,24 @@ object ReleaseWording {
         "Bluetooth is off. Turn it on to find friends and send nearby messages."
     const val BLUETOOTH_OFF_ACTION = "Turn on Bluetooth"
 
+    // P1 11a6cd45 first-run Step 2: the single Bluetooth explainer (docs/research/permission-onboarding-audit.md §3/§5)
+    const val BLUETOOTH_EXPLAINER_TITLE = "Find friends without signal"
+    const val BLUETOOTH_EXPLAINER_BODY =
+        "LinkUp connects directly to nearby phones over Bluetooth, so you can find friends, chat, and " +
+            "receive festival alerts with no cell signal or Wi-Fi."
+    const val BLUETOOTH_EXPLAINER_LOCATION_LEGACY =
+        "On this Android version the system also requires Location access to scan for nearby Bluetooth " +
+            "devices. LinkUp never tracks or shares your location."
+    const val BLUETOOTH_EXPLAINER_ENABLE = "Enable Bluetooth"
+    const val BLUETOOTH_EXPLAINER_NOT_NOW = "Not now"
+
+    // Limited Read-Only Mode (declined or denied): the app stays fully browsable, the mesh is paused.
+    const val LIMITED_MODE_BANNER =
+        "Bluetooth is off for LinkUp. You can still browse stages, the offline map, saved chats and your QR " +
+            "code."
+    const val LIMITED_MODE_ALLOW_AGAIN = "Allow again"
+    const val LIMITED_MODE_OPEN_SETTINGS = "Open settings"
+
     enum class RadarPillState {
         ACTIVE,
         PERMISSIONS_NEEDED,
@@ -103,6 +121,15 @@ object ReleaseWording {
     const val INVALID_LINK_ERROR = "That link didn't work. Ask your friend to show their LinkUp code again."
     const val SCAN_QR_HINT = "Point camera at a friend's LinkUp code or organizer code"
     const val SCAN_QR_CAMERA_DENIED = "Camera permission denied \u2013 paste an invite link on the previous screen."
+
+    // P1 11a6cd45: camera is optional, asked once, with a rationale and a Settings path (never a prompt loop).
+    const val SCAN_QR_CAMERA_RATIONALE =
+        "LinkUp uses the camera only to scan a friend's LinkUp code or an organizer code, all offline. " +
+            "Nothing is recorded or uploaded."
+    const val SCAN_QR_CAMERA_DENIED_SETTINGS =
+        "Camera is off for LinkUp \u2013 allow it in Settings, or paste an invite link on the previous screen."
+    const val SCAN_QR_TRY_AGAIN = "Try again"
+    const val SCAN_QR_OPEN_SETTINGS = "Open settings"
     // AUDIT-3: v1 QR and own-QR import policy (QrScanPolicy).
     const val OWN_QR_CODE = "That's your own LinkUp QR code."
     const val UPDATE_LINKUP_FRIEND = "Ask your friend to update LinkUp."

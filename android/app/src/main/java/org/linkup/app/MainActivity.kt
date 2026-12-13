@@ -62,6 +62,10 @@ import org.linkup.app.ble.LocalIdentityStore
 import org.linkup.app.ble.MessageDeliveryStatus
 import org.linkup.app.ble.MessageStatusMachine
 import org.linkup.app.ble.NotificationPolicy
+import org.linkup.app.ble.OnboardingDecision
+import org.linkup.app.ble.OnboardingFeature
+import org.linkup.app.ble.OnboardingPermissionInput
+import org.linkup.app.ble.OnboardingPermissionPolicy
 import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.ble.Radar6FindBridge
 import org.linkup.app.ble.Radar6ListEntry
@@ -123,6 +127,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var notificationsAskedOnce = false
     private var notifExplainerShowing = false
     private var usernameOnboardingShowing = false
+    /** P1 11a6cd45: Step 2 of the first run (the single Bluetooth explainer) is on screen. */
+    private var bluetoothExplainerShowing = false
     private var reportConfirmDialogShowing = false
     private var bluetoothRequestedThisSession = false
     private var lastQrUriRendered: String? = null
@@ -193,6 +199,10 @@ class MainActivity : Activity(), LinkUpUiListener {
     // Tab 0: Radar
     private lateinit var bleStatusPill: TextView
     private lateinit var radarBluetoothOffBanner: LinearLayout
+    /** P1 11a6cd45 Limited Read-Only Mode banner (Bluetooth declined/denied): Radar only, never blocking. */
+    private lateinit var radarLimitedModeBanner: LinearLayout
+    private lateinit var radarLimitedModeAction: TextView
+    private lateinit var radarLimitedModeSettings: TextView
     private lateinit var nearbyHllPill: TextView
     private lateinit var crowdLevelChipView: TextView
     private lateinit var meNameView: TextView
@@ -373,6 +383,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     override fun onResume() {
         super.onResume()
+        renderLimitedModeBanner()
         compassTracker.start()
         festivalMapView?.let {
             if (!mapLifecycleResumed) {
@@ -506,6 +517,69 @@ class MainActivity : Activity(), LinkUpUiListener {
             .apply()
     }
 
+    /** P1 `11a6cd45`: "Not now" on the Bluetooth explainer, or a denial, enters Limited Read-Only Mode. */
+    private fun isLimitedModeChosen(): Boolean =
+        getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_LIMITED_MODE, false)
+
+    private fun setLimitedModeChosen(chosen: Boolean) {
+        getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LIMITED_MODE, chosen)
+            .apply()
+    }
+
+    private fun hasPromptedBleOnce(): Boolean =
+        getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_BLE_PROMPTED_ONCE, false)
+
+    private fun markBlePromptedOnce() {
+        getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BLE_PROMPTED_ONCE, true)
+            .apply()
+    }
+
+    /**
+     * P1 `11a6cd45`: the single source of truth for "what should happen with the mesh permission now".
+     * Built from three cheap facts plus the two persisted user intents, then resolved by the pure matrix in
+     * [OnboardingPermissionPolicy] (granted / limited / prompt-once / settings-required).
+     */
+    private fun bluetoothPermissionDecision(): OnboardingDecision {
+        val missing = BlePermissions.missingBlePermissions(this)
+        val askedBefore = hasPromptedBleOnce()
+        return OnboardingPermissionPolicy.decide(
+            OnboardingPermissionInput(
+                feature = OnboardingFeature.BLUETOOTH,
+                granted = missing.isEmpty(),
+                askedBefore = askedBefore,
+                canAskAgain = !askedBefore || missing.any { shouldShowRequestPermissionRationale(it) },
+                optedOut = isLimitedModeChosen(),
+            )
+        )
+    }
+
+    /**
+     * The **only** place a denied Bluetooth permission may be requested again: an explicit user tap
+     * ("Allow again" on the Limited Mode banner or the status pill). The OS dialog never re-fires on its own,
+     * and once the OS stops offering it the tap goes straight to App Settings instead of doing nothing.
+     */
+    private fun requestBlePermissionsFromUserAction() {
+        val missing = BlePermissions.missingBlePermissions(this)
+        if (missing.isEmpty()) {
+            startBleService()
+            return
+        }
+        val canAsk = missing.any { shouldShowRequestPermissionRationale(it) }
+        if (!canAsk && hasPromptedBleOnce()) {
+            setLimitedModeChosen(true)
+            renderState()
+            openAppDetailsSettings()
+            return
+        }
+        setLimitedModeChosen(false)
+        markBlePromptedOnce()
+        requestPermissions(missing.toTypedArray(), REQ_BLE_PERMS)
+    }
+
     /** LOW-8: username counts as chosen once the user picked a name (or migrated from a real saved name). */
     private fun hasStoredUsername(): Boolean =
         !LocalIdentityStore(this).needsUsernameOnboarding()
@@ -514,28 +588,62 @@ class MainActivity : Activity(), LinkUpUiListener {
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
 
     /**
-     * NOTIF-1 first-run sequencer: username -> notifications card -> POST_NOTIFICATIONS -> Bluetooth.
-     * Each step starts only after the previous one finished, so prompts never overlap.
+     * P1 `11a6cd45` two-step first run (audit §5): username (LOW-8) -> one Bluetooth explainer -> done.
+     * Each step starts only after the previous one finished, so prompts never overlap, and nothing optional
+     * (camera / map location / notifications) is asked here: those are requested just in time from their own
+     * feature.
      */
     private fun advanceFirstRun() {
-        if (notifExplainerShowing || usernameOnboardingShowing) return
+        if (notifExplainerShowing || bluetoothExplainerShowing || usernameOnboardingShowing) return
+        // The Step 2 card is shown once ever, not once per launch: a returning user who already answered it
+        // (Enable -> OS dialog, or "Not now" -> Limited Mode) has the persisted flag and is not nagged again.
         val step = FirstRunSequencer.nextStep(
             hasUsername = hasStoredUsername(),
-            sdkInt = Build.VERSION.SDK_INT,
-            isNotificationPermissionGranted = isPostNotificationsGranted(),
-            notificationsAlreadyPrompted = hasPromptedNotificationsOnce(),
             hasBluetoothPermissions = BlePermissions.hasAllBlePermissions(this),
-            bluetoothRequestedThisSession = bluetoothRequestedThisSession,
+            bluetoothRequestedThisSession = bluetoothRequestedThisSession ||
+                hasPromptedBleOnce() || isLimitedModeChosen(),
         )
         when (step) {
             FirstRunStep.USERNAME -> showUsernameOnboarding()
-            FirstRunStep.NOTIFICATIONS -> showFirstLaunchNotificationExplainer()
-            FirstRunStep.BLUETOOTH -> {
-                bluetoothRequestedThisSession = true
-                startBleService()
-            }
+            FirstRunStep.BLUETOOTH -> showBluetoothExplainer()
             FirstRunStep.DONE -> Unit
         }
+    }
+
+    /**
+     * Step 2 of the first run: a single focused explainer instead of the old "up to five permissions at once"
+     * dump. "Enable Bluetooth" is the only place the first run touches the OS; "Not now" is a first-class
+     * choice that enters Limited Read-Only Mode and is never re-prompted automatically.
+     */
+    private fun showBluetoothExplainer() {
+        if (bluetoothExplainerShowing) return
+        bluetoothExplainerShowing = true
+        val needsLegacyLocation = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+        val message = buildString {
+            append(ReleaseWording.BLUETOOTH_EXPLAINER_BODY)
+            if (needsLegacyLocation) {
+                append("\n\n")
+                append(ReleaseWording.BLUETOOTH_EXPLAINER_LOCATION_LEGACY)
+            }
+        }
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle(ReleaseWording.BLUETOOTH_EXPLAINER_TITLE)
+            .setMessage(message)
+            .setCancelable(false)
+            .setPositiveButton(ReleaseWording.BLUETOOTH_EXPLAINER_ENABLE) { _, _ ->
+                bluetoothExplainerShowing = false
+                bluetoothRequestedThisSession = true
+                setLimitedModeChosen(false)
+                startBleService()
+            }
+            .setNegativeButton(ReleaseWording.BLUETOOTH_EXPLAINER_NOT_NOW) { _, _ ->
+                bluetoothExplainerShowing = false
+                bluetoothRequestedThisSession = true
+                setLimitedModeChosen(true)
+                renderLimitedModeBanner()
+                renderState()
+            }
+            .show()
     }
 
     private fun showUsernameOnboarding() {
@@ -723,6 +831,23 @@ class MainActivity : Activity(), LinkUpUiListener {
         return page
     }
 
+    /**
+     * P1 `11a6cd45` (audit §5.1 + §6.4): notifications are optional and **never** part of the first run. The
+     * single, non-looping offer happens just in time, the first time the user opens Announcements — that is the
+     * feature whose offline alerts actually need it.
+     */
+    private fun maybeOfferNotificationOptIn() {
+        val decision = OnboardingPermissionPolicy.notificationDecision(
+            sdkInt = Build.VERSION.SDK_INT,
+            granted = isPostNotificationsGranted(),
+            askedBefore = hasPromptedNotificationsOnce(),
+            canAskAgain = true,
+        )
+        if (OnboardingPermissionPolicy.shouldRequestNow(decision, requestedThisSession = false)) {
+            showFirstLaunchNotificationExplainer()
+        }
+    }
+
     private fun showFirstLaunchNotificationExplainer() {
         if (notifExplainerShowing) return
         notifExplainerShowing = true
@@ -815,6 +940,61 @@ class MainActivity : Activity(), LinkUpUiListener {
         runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
     }
 
+    /**
+     * P1 `11a6cd45` Limited Read-Only Mode banner: what the Radar shows when the mesh permission was declined
+     * ("Not now" or a denial). It never blocks a tab, never re-opens an OS dialog by itself, and swaps
+     * "Allow again" for the App Settings shortcut once the OS stops offering the dialog.
+     */
+    private fun buildLimitedModeBanner(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(surface, 14, withAlpha(orange, 0.55f))
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        visibility = View.GONE
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(10) }
+
+        addView(TextView(this@MainActivity).apply {
+            text = ReleaseWording.LIMITED_MODE_BANNER
+            setTextColor(textColor)
+            textSize = 12.5f
+            setLineSpacing(dp(2).toFloat(), 1f)
+        })
+
+        val actions = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        radarLimitedModeAction = TextView(this@MainActivity).apply {
+            text = ReleaseWording.LIMITED_MODE_ALLOW_AGAIN
+            setTextColor(LinkUpTheme.onAccent)
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            background = LinkUpTheme.pill(this@MainActivity, accent)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            isClickable = true
+            isFocusable = true
+            contentDescription = ReleaseWording.LIMITED_MODE_ALLOW_AGAIN
+            setOnClickListener { requestBlePermissionsFromUserAction() }
+        }
+        radarLimitedModeSettings = TextView(this@MainActivity).apply {
+            text = ReleaseWording.LIMITED_MODE_OPEN_SETTINGS
+            setTextColor(secondary)
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(12), dp(6), 0, dp(6))
+            isClickable = true
+            isFocusable = true
+            contentDescription = ReleaseWording.LIMITED_MODE_OPEN_SETTINGS
+            setOnClickListener { openAppDetailsSettings() }
+        }
+        actions.addView(radarLimitedModeAction)
+        actions.addView(radarLimitedModeSettings)
+        addView(actions)
+    }
+
     private fun buildBluetoothOffBanner(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -846,20 +1026,35 @@ class MainActivity : Activity(), LinkUpUiListener {
         })
     }
 
+    /**
+     * Starts the offline mesh, asking for the permissions it needs only when the user asked for it.
+     *
+     * P1 `11a6cd45`: the OS dialog fires **once** ([OnboardingDecision.PROMPT_ONCE]); a denial drops to Limited
+     * Read-Only Mode with an inline banner instead of re-prompting; a permanent denial leaves the banner with
+     * the App Settings shortcut. `startForegroundService` is only ever called with all BLE grants in place.
+     */
     private fun startBleService() {
         val missingBle = BlePermissions.missingBlePermissions(this)
         if (missingBle.isNotEmpty()) {
-            val prefs = getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
-            val promptedBefore = prefs.getBoolean(KEY_BLE_PROMPTED_ONCE, false)
-            val permanentlyDenied = promptedBefore && missingBle.none { shouldShowRequestPermissionRationale(it) }
-            if (permanentlyDenied) {
-                openAppDetailsSettings()
-            } else {
-                prefs.edit().putBoolean(KEY_BLE_PROMPTED_ONCE, true).apply()
-                requestPermissions(missingBle.toTypedArray(), REQ_BLE_PERMS)
+            when (bluetoothPermissionDecision()) {
+                OnboardingDecision.PROMPT_ONCE -> {
+                    markBlePromptedOnce()
+                    requestPermissions(missingBle.toTypedArray(), REQ_BLE_PERMS)
+                }
+                OnboardingDecision.SETTINGS_REQUIRED -> {
+                    setLimitedModeChosen(true)
+                    renderState()
+                }
+                OnboardingDecision.LIMITED -> {
+                    // Already declined once: stay in Limited Mode, never re-fire the dialog on our own.
+                    setLimitedModeChosen(true)
+                    renderState()
+                }
+                OnboardingDecision.ALLOWED -> Unit
             }
             return
         }
+        setLimitedModeChosen(false)
         val intent = Intent(this, LinkUpBleService::class.java)
         startForegroundService(intent)
         bleService?.startBleTransport()
@@ -872,13 +1067,22 @@ class MainActivity : Activity(), LinkUpUiListener {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_BLE_PERMS && BlePermissions.hasAllBlePermissions(this)) {
-            val intent = Intent(this, LinkUpBleService::class.java)
-            startForegroundService(intent)
-            bleService?.startBleTransport()
+        if (requestCode == REQ_BLE_PERMS) {
+            markBlePromptedOnce()
+            if (BlePermissions.hasAllBlePermissions(this)) {
+                setLimitedModeChosen(false)
+                val intent = Intent(this, LinkUpBleService::class.java)
+                startForegroundService(intent)
+                bleService?.startBleTransport()
+            } else {
+                // Granted partially or denied: Limited Read-Only Mode, no automatic re-request.
+                setLimitedModeChosen(true)
+            }
+            renderLimitedModeBanner()
+            renderState()
         } else if (requestCode == REQ_NOTIF_PERM) {
-            // Notifications step finished (granted or denied) -> continue with Bluetooth.
-            advanceFirstRun()
+            // Notifications are optional and just-in-time: refresh the in-app state, prompt nothing else.
+            renderState()
         } else if (requestCode == FestivalMapView.REQ_CODE_MAP_LOCATION &&
             grantResults.any { it == PackageManager.PERMISSION_GRANTED }
         ) {
@@ -1164,7 +1368,11 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     private fun maybePromptNearbyReport(lat: Double, lon: Double) {
-        if (reportConfirmDialogShowing || usernameOnboardingShowing || notifExplainerShowing) return
+        if (reportConfirmDialogShowing || usernameOnboardingShowing || notifExplainerShowing ||
+            bluetoothExplainerShowing
+        ) {
+            return
+        }
         val svc = bleService ?: return
         val report = svc.nextPromptableMapReport(lat, lon) ?: return
         reportConfirmDialogShowing = true
@@ -1704,6 +1912,23 @@ class MainActivity : Activity(), LinkUpUiListener {
             .show()
     }
 
+    /**
+     * P1 `11a6cd45`: the Limited Read-Only Mode notice on the Radar tab, driven purely by the permission matrix.
+     * Kept independent of the bound service so it renders right after the Step 2 card or a permission result,
+     * and refreshed on every `onResume` so returning from App Settings clears it without a restart.
+     */
+    private fun renderLimitedModeBanner() {
+        if (!::radarLimitedModeBanner.isInitialized) return
+        val decision = bluetoothPermissionDecision()
+        val visible = OnboardingPermissionPolicy.showsLimitedNotice(decision)
+        radarLimitedModeBanner.visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible) {
+            radarLimitedModeAction.visibility =
+                if (OnboardingPermissionPolicy.needsSettingsShortcut(decision)) View.GONE else View.VISIBLE
+            radarLimitedModeSettings.visibility = View.VISIBLE
+        }
+    }
+
     private fun renderState() {
         val svc = bleService ?: return
         val running = svc.isTransportRunning
@@ -1735,6 +1960,9 @@ class MainActivity : Activity(), LinkUpUiListener {
         radarBluetoothOffBanner.visibility = btBannerVis
         messagesBluetoothOffBanner.visibility = btBannerVis
         chatBluetoothOffBanner.visibility = btBannerVis
+
+        // P1 11a6cd45: Limited Read-Only Mode notice (see renderLimitedModeBanner).
+        renderLimitedModeBanner()
 
         val peopleCrowd = svc.crowdPeopleEstimate()
         nearbyHllPill.text = peopleCrowd.displayText
@@ -2553,6 +2781,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 when (ReleaseWording.radarStatusState(bleService?.isTransportRunning == true, hasPerms, btOn)) {
                     ReleaseWording.RadarPillState.ACTIVE -> bleService?.stopBleTransport()
                     ReleaseWording.RadarPillState.BLUETOOTH_OFF -> openBluetoothEnableFlow()
+                    // P1 11a6cd45: the pill is an explicit tap, so this is the one legal re-ask point.
+                    ReleaseWording.RadarPillState.PERMISSIONS_NEEDED -> requestBlePermissionsFromUserAction()
                     else -> startBleService()
                 }
             }
@@ -2575,6 +2805,8 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         radarBluetoothOffBanner = buildBluetoothOffBanner()
         addView(radarBluetoothOffBanner)
+        radarLimitedModeBanner = buildLimitedModeBanner()
+        addView(radarLimitedModeBanner)
 
         // CAL-3: crowd level where you are (fresh organizer stage level wins, else local close ring).
         crowdLevelChipView = TextView(this@MainActivity).apply {
@@ -3002,6 +3234,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     private fun openAnnouncementsPage(fromNotification: Boolean) {
+        maybeOfferNotificationOptIn()
         val svc = bleService ?: return
         if (conversationNav.isConversationOpen()) {
             conversationNav.closeConversation()
@@ -4502,6 +4735,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         private const val NOTIF_PREFS_NAME = "linkup_notification_prefs"
         private const val KEY_NOTIF_PROMPTED_ONCE = "notif_prompted_once"
         private const val KEY_BLE_PROMPTED_ONCE = "ble_prompted_once"
+        /** P1 11a6cd45: the user chose "Not now" or denied the mesh permission (Limited Read-Only Mode). */
+        private const val KEY_LIMITED_MODE = "limited_mode_chosen"
         const val EXTRA_OPEN_ANNOUNCEMENTS = "org.linkup.app.OPEN_ANNOUNCEMENTS"
         const val EXTRA_OPEN_CONVERSATION_PEER_HEX = "org.linkup.app.EXTRA_OPEN_CONVERSATION_PEER_HEX"
         const val EXTRA_OPEN_CONVERSATION_NAME = "org.linkup.app.EXTRA_OPEN_CONVERSATION_NAME"
