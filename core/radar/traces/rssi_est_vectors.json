@@ -5480,5 +5480,1995 @@
         "errorDeg": 67.69
       }
     }
+  ],
+  "turn360_bias": [
+    {
+      "id": "turn360_bias_raw_cw",
+      "input": "raw",
+      "rotation": "cw",
+      "trueBearingDeg": 90,
+      "advertsHz": 10,
+      "turnSec": 12,
+      "samples": [
+        {
+          "headingDeg": 0,
+          "rssi": -68.09
+        },
+        {
+          "headingDeg": 3,
+          "rssi": -65.93
+        },
+        {
+          "headingDeg": 6,
+          "rssi": -73.03
+        },
+        {
+          "headingDeg": 9,
+          "rssi": -67.26
+        },
+        {
+          "headingDeg": 12,
+          "rssi": -64.2
+        },
+        {
+          "headingDeg": 15,
+          "rssi": -74.49
+        },
+        {
+          "headingDeg": 18,
+          "rssi": -68
+        },
+        {
+          "headingDeg": 21,
+          "rssi": -66.56
+        },
+        {
+          "headingDeg": 24,
+          "rssi": -65.42
+        },
+        {
+          "headingDeg": 27,
+          "rssi": -68.04
+        },
+        {
+          "headingDeg": 30,
+          "rssi": -68.37
+        },
+        {
+          "headingDeg": 33,
+          "rssi": -68.18
+        },
+        {
+          "headingDeg": 36,
+          "rssi": -66.56
+        },
+        {
+          "headingDeg": 39,
+          "rssi": -69.27
+        },
+        {
+          "headingDeg": 42,
+          "rssi": -64.87
+        },
+        {
+          "headingDeg": 45,
+          "rssi": -66.44
+        },
+        {
+          "headingDeg": 48,
+          "rssi": -67.35
+        },
+        {
+          "headingDeg": 51,
+          "rssi": -59.71
+        },
+        {
+          "headingDeg": 54,
+          "rssi": -69.51
+        },
+        {
+          "headingDeg": 57,
+          "rssi": -61.98
+        },
+        {
+          "headingDeg": 60,
+          "rssi": -68.74
+        },
+        {
+          "headingDeg": 63,
+          "rssi": -56.99
+        },
+        {
+          "headingDeg": 66,
+          "rssi": -65.18
+        },
+        {
+          "headingDeg": 69,
+          "rssi": -66
+        },
+        {
+          "headingDeg": 72,
+          "rssi": -58.26
+        },
+        {
+          "headingDeg": 75,
+          "rssi": -58.97
+        },
+        {
+          "headingDeg": 78,
+          "rssi": -64.52
+        },
+        {
+          "headingDeg": 81,
+          "rssi": -61.74
+        },
+        {
+          "headingDeg": 84,
+          "rssi": -70.51
+        },
+        {
+          "headingDeg": 87,
+          "rssi": -62.92
+        },
+        {
+          "headingDeg": 90,
+          "rssi": -72.8
+        },
+        {
+          "headingDeg": 93,
+          "rssi": -69.3
+        },
+        {
+          "headingDeg": 96,
+          "rssi": -61.95
+        },
+        {
+          "headingDeg": 99,
+          "rssi": -56.32
+        },
+        {
+          "headingDeg": 102,
+          "rssi": -60.22
+        },
+        {
+          "headingDeg": 105,
+          "rssi": -58.95
+        },
+        {
+          "headingDeg": 108,
+          "rssi": -61.73
+        },
+        {
+          "headingDeg": 111,
+          "rssi": -64.81
+        },
+        {
+          "headingDeg": 114,
+          "rssi": -59.72
+        },
+        {
+          "headingDeg": 117,
+          "rssi": -63.33
+        },
+        {
+          "headingDeg": 120,
+          "rssi": -66.16
+        },
+        {
+          "headingDeg": 123,
+          "rssi": -64.45
+        },
+        {
+          "headingDeg": 126,
+          "rssi": -58.18
+        },
+        {
+          "headingDeg": 129,
+          "rssi": -62.01
+        },
+        {
+          "headingDeg": 132,
+          "rssi": -62.32
+        },
+        {
+          "headingDeg": 135,
+          "rssi": -70.59
+        },
+        {
+          "headingDeg": 138,
+          "rssi": -66.59
+        },
+        {
+          "headingDeg": 141,
+          "rssi": -58.7
+        },
+        {
+          "headingDeg": 144,
+          "rssi": -64.41
+        },
+        {
+          "headingDeg": 147,
+          "rssi": -66.91
+        },
+        {
+          "headingDeg": 150,
+          "rssi": -65.28
+        },
+        {
+          "headingDeg": 153,
+          "rssi": -65.7
+        },
+        {
+          "headingDeg": 156,
+          "rssi": -63.02
+        },
+        {
+          "headingDeg": 159,
+          "rssi": -66.97
+        },
+        {
+          "headingDeg": 162,
+          "rssi": -62.83
+        },
+        {
+          "headingDeg": 165,
+          "rssi": -69.1
+        },
+        {
+          "headingDeg": 168,
+          "rssi": -69
+        },
+        {
+          "headingDeg": 171,
+          "rssi": -69.04
+        },
+        {
+          "headingDeg": 174,
+          "rssi": -67.67
+        },
+        {
+          "headingDeg": 177,
+          "rssi": -64.42
+        },
+        {
+          "headingDeg": 180,
+          "rssi": -66.84
+        },
+        {
+          "headingDeg": 183,
+          "rssi": -70.13
+        },
+        {
+          "headingDeg": 186,
+          "rssi": -78.92
+        },
+        {
+          "headingDeg": 189,
+          "rssi": -70.42
+        },
+        {
+          "headingDeg": 192,
+          "rssi": -81.98
+        },
+        {
+          "headingDeg": 195,
+          "rssi": -71.83
+        },
+        {
+          "headingDeg": 198,
+          "rssi": -73.68
+        },
+        {
+          "headingDeg": 201,
+          "rssi": -68.08
+        },
+        {
+          "headingDeg": 204,
+          "rssi": -71.69
+        },
+        {
+          "headingDeg": 207,
+          "rssi": -77.4
+        },
+        {
+          "headingDeg": 210,
+          "rssi": -76.56
+        },
+        {
+          "headingDeg": 213,
+          "rssi": -73.81
+        },
+        {
+          "headingDeg": 216,
+          "rssi": -88.79
+        },
+        {
+          "headingDeg": 219,
+          "rssi": -78.16
+        },
+        {
+          "headingDeg": 222,
+          "rssi": -79.27
+        },
+        {
+          "headingDeg": 225,
+          "rssi": -77.03
+        },
+        {
+          "headingDeg": 228,
+          "rssi": -72.62
+        },
+        {
+          "headingDeg": 231,
+          "rssi": -71.08
+        },
+        {
+          "headingDeg": 234,
+          "rssi": -71.14
+        },
+        {
+          "headingDeg": 237,
+          "rssi": -71.93
+        },
+        {
+          "headingDeg": 240,
+          "rssi": -80.64
+        },
+        {
+          "headingDeg": 243,
+          "rssi": -76.9
+        },
+        {
+          "headingDeg": 246,
+          "rssi": -70.61
+        },
+        {
+          "headingDeg": 249,
+          "rssi": -77.53
+        },
+        {
+          "headingDeg": 252,
+          "rssi": -76.23
+        },
+        {
+          "headingDeg": 255,
+          "rssi": -81.81
+        },
+        {
+          "headingDeg": 258,
+          "rssi": -76.43
+        },
+        {
+          "headingDeg": 261,
+          "rssi": -73.52
+        },
+        {
+          "headingDeg": 264,
+          "rssi": -86.6
+        },
+        {
+          "headingDeg": 267,
+          "rssi": -76
+        },
+        {
+          "headingDeg": 270,
+          "rssi": -83.5
+        },
+        {
+          "headingDeg": 273,
+          "rssi": -80.72
+        },
+        {
+          "headingDeg": 276,
+          "rssi": -77.91
+        },
+        {
+          "headingDeg": 279,
+          "rssi": -78.98
+        },
+        {
+          "headingDeg": 282,
+          "rssi": -73.57
+        },
+        {
+          "headingDeg": 285,
+          "rssi": -70.75
+        },
+        {
+          "headingDeg": 288,
+          "rssi": -79.5
+        },
+        {
+          "headingDeg": 291,
+          "rssi": -77.97
+        },
+        {
+          "headingDeg": 294,
+          "rssi": -74.87
+        },
+        {
+          "headingDeg": 297,
+          "rssi": -74.67
+        },
+        {
+          "headingDeg": 300,
+          "rssi": -75.26
+        },
+        {
+          "headingDeg": 303,
+          "rssi": -74.89
+        },
+        {
+          "headingDeg": 306,
+          "rssi": -71.51
+        },
+        {
+          "headingDeg": 309,
+          "rssi": -75.63
+        },
+        {
+          "headingDeg": 312,
+          "rssi": -76.02
+        },
+        {
+          "headingDeg": 315,
+          "rssi": -73.17
+        },
+        {
+          "headingDeg": 318,
+          "rssi": -71.22
+        },
+        {
+          "headingDeg": 321,
+          "rssi": -79.91
+        },
+        {
+          "headingDeg": 324,
+          "rssi": -75.64
+        },
+        {
+          "headingDeg": 327,
+          "rssi": -73.76
+        },
+        {
+          "headingDeg": 330,
+          "rssi": -77.42
+        },
+        {
+          "headingDeg": 333,
+          "rssi": -72.09
+        },
+        {
+          "headingDeg": 336,
+          "rssi": -64.97
+        },
+        {
+          "headingDeg": 339,
+          "rssi": -72.16
+        },
+        {
+          "headingDeg": 342,
+          "rssi": -68.24
+        },
+        {
+          "headingDeg": 345,
+          "rssi": -70.87
+        },
+        {
+          "headingDeg": 348,
+          "rssi": -66.46
+        },
+        {
+          "headingDeg": 351,
+          "rssi": -65.3
+        },
+        {
+          "headingDeg": 354,
+          "rssi": -74.96
+        },
+        {
+          "headingDeg": 357,
+          "rssi": -74.15
+        }
+      ],
+      "expected": {
+        "bearingDeg": 94.5745,
+        "biasDeg": 4.575,
+        "absBiasDeg": 4.575,
+        "spreadDeg": 33.8345,
+        "samplesUsed": 120
+      }
+    },
+    {
+      "id": "turn360_bias_filtered_cw",
+      "input": "filtered",
+      "rotation": "cw",
+      "trueBearingDeg": 90,
+      "advertsHz": 10,
+      "turnSec": 12,
+      "samples": [
+        {
+          "headingDeg": 0,
+          "rssi": -68.09
+        },
+        {
+          "headingDeg": 3,
+          "rssi": -67.01
+        },
+        {
+          "headingDeg": 6,
+          "rssi": -66.65
+        },
+        {
+          "headingDeg": 9,
+          "rssi": -66.8
+        },
+        {
+          "headingDeg": 12,
+          "rssi": -66.63
+        },
+        {
+          "headingDeg": 15,
+          "rssi": -66.51
+        },
+        {
+          "headingDeg": 18,
+          "rssi": -66.42
+        },
+        {
+          "headingDeg": 21,
+          "rssi": -66.44
+        },
+        {
+          "headingDeg": 24,
+          "rssi": -66.38
+        },
+        {
+          "headingDeg": 27,
+          "rssi": -66.33
+        },
+        {
+          "headingDeg": 30,
+          "rssi": -66.29
+        },
+        {
+          "headingDeg": 33,
+          "rssi": -66.32
+        },
+        {
+          "headingDeg": 36,
+          "rssi": -66.34
+        },
+        {
+          "headingDeg": 39,
+          "rssi": -66.36
+        },
+        {
+          "headingDeg": 42,
+          "rssi": -66.32
+        },
+        {
+          "headingDeg": 45,
+          "rssi": -66.33
+        },
+        {
+          "headingDeg": 48,
+          "rssi": -66.34
+        },
+        {
+          "headingDeg": 51,
+          "rssi": -66.31
+        },
+        {
+          "headingDeg": 54,
+          "rssi": -66.28
+        },
+        {
+          "headingDeg": 57,
+          "rssi": -66.26
+        },
+        {
+          "headingDeg": 60,
+          "rssi": -66.24
+        },
+        {
+          "headingDeg": 63,
+          "rssi": -66.18
+        },
+        {
+          "headingDeg": 66,
+          "rssi": -66.12
+        },
+        {
+          "headingDeg": 69,
+          "rssi": -66.06
+        },
+        {
+          "headingDeg": 72,
+          "rssi": -65.99
+        },
+        {
+          "headingDeg": 75,
+          "rssi": -65.92
+        },
+        {
+          "headingDeg": 78,
+          "rssi": -65.83
+        },
+        {
+          "headingDeg": 81,
+          "rssi": -65.6
+        },
+        {
+          "headingDeg": 84,
+          "rssi": -65.39
+        },
+        {
+          "headingDeg": 87,
+          "rssi": -65.19
+        },
+        {
+          "headingDeg": 90,
+          "rssi": -65
+        },
+        {
+          "headingDeg": 93,
+          "rssi": -64.82
+        },
+        {
+          "headingDeg": 96,
+          "rssi": -64.66
+        },
+        {
+          "headingDeg": 99,
+          "rssi": -64.49
+        },
+        {
+          "headingDeg": 102,
+          "rssi": -64.25
+        },
+        {
+          "headingDeg": 105,
+          "rssi": -63.99
+        },
+        {
+          "headingDeg": 108,
+          "rssi": -63.75
+        },
+        {
+          "headingDeg": 111,
+          "rssi": -63.52
+        },
+        {
+          "headingDeg": 114,
+          "rssi": -63.3
+        },
+        {
+          "headingDeg": 117,
+          "rssi": -63.1
+        },
+        {
+          "headingDeg": 120,
+          "rssi": -62.91
+        },
+        {
+          "headingDeg": 123,
+          "rssi": -62.73
+        },
+        {
+          "headingDeg": 126,
+          "rssi": -62.57
+        },
+        {
+          "headingDeg": 129,
+          "rssi": -62.41
+        },
+        {
+          "headingDeg": 132,
+          "rssi": -62.26
+        },
+        {
+          "headingDeg": 135,
+          "rssi": -62.14
+        },
+        {
+          "headingDeg": 138,
+          "rssi": -62.12
+        },
+        {
+          "headingDeg": 141,
+          "rssi": -62.02
+        },
+        {
+          "headingDeg": 144,
+          "rssi": -61.92
+        },
+        {
+          "headingDeg": 147,
+          "rssi": -61.82
+        },
+        {
+          "headingDeg": 150,
+          "rssi": -61.73
+        },
+        {
+          "headingDeg": 153,
+          "rssi": -61.65
+        },
+        {
+          "headingDeg": 156,
+          "rssi": -61.57
+        },
+        {
+          "headingDeg": 159,
+          "rssi": -61.49
+        },
+        {
+          "headingDeg": 162,
+          "rssi": -61.51
+        },
+        {
+          "headingDeg": 165,
+          "rssi": -61.54
+        },
+        {
+          "headingDeg": 168,
+          "rssi": -61.58
+        },
+        {
+          "headingDeg": 171,
+          "rssi": -61.65
+        },
+        {
+          "headingDeg": 174,
+          "rssi": -61.71
+        },
+        {
+          "headingDeg": 177,
+          "rssi": -61.78
+        },
+        {
+          "headingDeg": 180,
+          "rssi": -61.85
+        },
+        {
+          "headingDeg": 183,
+          "rssi": -61.92
+        },
+        {
+          "headingDeg": 186,
+          "rssi": -61.98
+        },
+        {
+          "headingDeg": 189,
+          "rssi": -62.11
+        },
+        {
+          "headingDeg": 192,
+          "rssi": -62.24
+        },
+        {
+          "headingDeg": 195,
+          "rssi": -62.41
+        },
+        {
+          "headingDeg": 198,
+          "rssi": -62.56
+        },
+        {
+          "headingDeg": 201,
+          "rssi": -62.71
+        },
+        {
+          "headingDeg": 204,
+          "rssi": -62.88
+        },
+        {
+          "headingDeg": 207,
+          "rssi": -63.1
+        },
+        {
+          "headingDeg": 210,
+          "rssi": -63.3
+        },
+        {
+          "headingDeg": 213,
+          "rssi": -63.5
+        },
+        {
+          "headingDeg": 216,
+          "rssi": -63.73
+        },
+        {
+          "headingDeg": 219,
+          "rssi": -63.97
+        },
+        {
+          "headingDeg": 222,
+          "rssi": -64.25
+        },
+        {
+          "headingDeg": 225,
+          "rssi": -64.51
+        },
+        {
+          "headingDeg": 228,
+          "rssi": -64.76
+        },
+        {
+          "headingDeg": 231,
+          "rssi": -65.06
+        },
+        {
+          "headingDeg": 234,
+          "rssi": -65.35
+        },
+        {
+          "headingDeg": 237,
+          "rssi": -65.67
+        },
+        {
+          "headingDeg": 240,
+          "rssi": -65.97
+        },
+        {
+          "headingDeg": 243,
+          "rssi": -66.28
+        },
+        {
+          "headingDeg": 246,
+          "rssi": -66.58
+        },
+        {
+          "headingDeg": 249,
+          "rssi": -66.86
+        },
+        {
+          "headingDeg": 252,
+          "rssi": -67.13
+        },
+        {
+          "headingDeg": 255,
+          "rssi": -67.39
+        },
+        {
+          "headingDeg": 258,
+          "rssi": -67.64
+        },
+        {
+          "headingDeg": 261,
+          "rssi": -67.88
+        },
+        {
+          "headingDeg": 264,
+          "rssi": -68.14
+        },
+        {
+          "headingDeg": 267,
+          "rssi": -68.43
+        },
+        {
+          "headingDeg": 270,
+          "rssi": -68.71
+        },
+        {
+          "headingDeg": 273,
+          "rssi": -68.98
+        },
+        {
+          "headingDeg": 276,
+          "rssi": -69.23
+        },
+        {
+          "headingDeg": 279,
+          "rssi": -69.46
+        },
+        {
+          "headingDeg": 282,
+          "rssi": -69.69
+        },
+        {
+          "headingDeg": 285,
+          "rssi": -69.85
+        },
+        {
+          "headingDeg": 288,
+          "rssi": -70
+        },
+        {
+          "headingDeg": 291,
+          "rssi": -70.19
+        },
+        {
+          "headingDeg": 294,
+          "rssi": -70.38
+        },
+        {
+          "headingDeg": 297,
+          "rssi": -70.62
+        },
+        {
+          "headingDeg": 300,
+          "rssi": -70.85
+        },
+        {
+          "headingDeg": 303,
+          "rssi": -71.07
+        },
+        {
+          "headingDeg": 306,
+          "rssi": -71.27
+        },
+        {
+          "headingDeg": 309,
+          "rssi": -71.47
+        },
+        {
+          "headingDeg": 312,
+          "rssi": -71.65
+        },
+        {
+          "headingDeg": 315,
+          "rssi": -71.82
+        },
+        {
+          "headingDeg": 318,
+          "rssi": -71.92
+        },
+        {
+          "headingDeg": 321,
+          "rssi": -72.01
+        },
+        {
+          "headingDeg": 324,
+          "rssi": -72.15
+        },
+        {
+          "headingDeg": 327,
+          "rssi": -72.24
+        },
+        {
+          "headingDeg": 330,
+          "rssi": -72.33
+        },
+        {
+          "headingDeg": 333,
+          "rssi": -72.39
+        },
+        {
+          "headingDeg": 336,
+          "rssi": -72.44
+        },
+        {
+          "headingDeg": 339,
+          "rssi": -72.42
+        },
+        {
+          "headingDeg": 342,
+          "rssi": -72.4
+        },
+        {
+          "headingDeg": 345,
+          "rssi": -72.35
+        },
+        {
+          "headingDeg": 348,
+          "rssi": -72.31
+        },
+        {
+          "headingDeg": 351,
+          "rssi": -72.25
+        },
+        {
+          "headingDeg": 354,
+          "rssi": -72.19
+        },
+        {
+          "headingDeg": 357,
+          "rssi": -72.14
+        }
+      ],
+      "expected": {
+        "bearingDeg": 149.8492,
+        "biasDeg": 59.849,
+        "absBiasDeg": 59.849,
+        "spreadDeg": 36.8988,
+        "samplesUsed": 120
+      }
+    },
+    {
+      "id": "turn360_bias_raw_ccw",
+      "input": "raw",
+      "rotation": "ccw",
+      "trueBearingDeg": 90,
+      "advertsHz": 10,
+      "turnSec": 12,
+      "samples": [
+        {
+          "headingDeg": 0,
+          "rssi": -63.43
+        },
+        {
+          "headingDeg": 357,
+          "rssi": -63.98
+        },
+        {
+          "headingDeg": 354,
+          "rssi": -64.98
+        },
+        {
+          "headingDeg": 351,
+          "rssi": -70.72
+        },
+        {
+          "headingDeg": 348,
+          "rssi": -79.31
+        },
+        {
+          "headingDeg": 345,
+          "rssi": -75.25
+        },
+        {
+          "headingDeg": 342,
+          "rssi": -71.32
+        },
+        {
+          "headingDeg": 339,
+          "rssi": -76.32
+        },
+        {
+          "headingDeg": 336,
+          "rssi": -69.69
+        },
+        {
+          "headingDeg": 333,
+          "rssi": -74.08
+        },
+        {
+          "headingDeg": 330,
+          "rssi": -71.86
+        },
+        {
+          "headingDeg": 327,
+          "rssi": -74.04
+        },
+        {
+          "headingDeg": 324,
+          "rssi": -70.21
+        },
+        {
+          "headingDeg": 321,
+          "rssi": -73.79
+        },
+        {
+          "headingDeg": 318,
+          "rssi": -71.68
+        },
+        {
+          "headingDeg": 315,
+          "rssi": -68.78
+        },
+        {
+          "headingDeg": 312,
+          "rssi": -73.12
+        },
+        {
+          "headingDeg": 309,
+          "rssi": -74.21
+        },
+        {
+          "headingDeg": 306,
+          "rssi": -69.72
+        },
+        {
+          "headingDeg": 303,
+          "rssi": -71.72
+        },
+        {
+          "headingDeg": 300,
+          "rssi": -74.58
+        },
+        {
+          "headingDeg": 297,
+          "rssi": -72.91
+        },
+        {
+          "headingDeg": 294,
+          "rssi": -78.52
+        },
+        {
+          "headingDeg": 291,
+          "rssi": -75.27
+        },
+        {
+          "headingDeg": 288,
+          "rssi": -77.1
+        },
+        {
+          "headingDeg": 285,
+          "rssi": -79.58
+        },
+        {
+          "headingDeg": 282,
+          "rssi": -75.98
+        },
+        {
+          "headingDeg": 279,
+          "rssi": -72.25
+        },
+        {
+          "headingDeg": 276,
+          "rssi": -71.26
+        },
+        {
+          "headingDeg": 273,
+          "rssi": -86.43
+        },
+        {
+          "headingDeg": 270,
+          "rssi": -68.05
+        },
+        {
+          "headingDeg": 267,
+          "rssi": -76.87
+        },
+        {
+          "headingDeg": 264,
+          "rssi": -75.61
+        },
+        {
+          "headingDeg": 261,
+          "rssi": -76.74
+        },
+        {
+          "headingDeg": 258,
+          "rssi": -74.8
+        },
+        {
+          "headingDeg": 255,
+          "rssi": -75.26
+        },
+        {
+          "headingDeg": 252,
+          "rssi": -72.86
+        },
+        {
+          "headingDeg": 249,
+          "rssi": -76.44
+        },
+        {
+          "headingDeg": 246,
+          "rssi": -76.54
+        },
+        {
+          "headingDeg": 243,
+          "rssi": -76.84
+        },
+        {
+          "headingDeg": 240,
+          "rssi": -77.76
+        },
+        {
+          "headingDeg": 237,
+          "rssi": -80.82
+        },
+        {
+          "headingDeg": 234,
+          "rssi": -77.14
+        },
+        {
+          "headingDeg": 231,
+          "rssi": -67.92
+        },
+        {
+          "headingDeg": 228,
+          "rssi": -75.94
+        },
+        {
+          "headingDeg": 225,
+          "rssi": -74.03
+        },
+        {
+          "headingDeg": 222,
+          "rssi": -69.07
+        },
+        {
+          "headingDeg": 219,
+          "rssi": -71.86
+        },
+        {
+          "headingDeg": 216,
+          "rssi": -76.49
+        },
+        {
+          "headingDeg": 213,
+          "rssi": -77.25
+        },
+        {
+          "headingDeg": 210,
+          "rssi": -71.5
+        },
+        {
+          "headingDeg": 207,
+          "rssi": -72.09
+        },
+        {
+          "headingDeg": 204,
+          "rssi": -72.02
+        },
+        {
+          "headingDeg": 201,
+          "rssi": -74.01
+        },
+        {
+          "headingDeg": 198,
+          "rssi": -74.39
+        },
+        {
+          "headingDeg": 195,
+          "rssi": -74.94
+        },
+        {
+          "headingDeg": 192,
+          "rssi": -74.38
+        },
+        {
+          "headingDeg": 189,
+          "rssi": -72.46
+        },
+        {
+          "headingDeg": 186,
+          "rssi": -70.6
+        },
+        {
+          "headingDeg": 183,
+          "rssi": -71.36
+        },
+        {
+          "headingDeg": 180,
+          "rssi": -69.71
+        },
+        {
+          "headingDeg": 177,
+          "rssi": -70.75
+        },
+        {
+          "headingDeg": 174,
+          "rssi": -76.4
+        },
+        {
+          "headingDeg": 171,
+          "rssi": -65.99
+        },
+        {
+          "headingDeg": 168,
+          "rssi": -67.31
+        },
+        {
+          "headingDeg": 165,
+          "rssi": -68.18
+        },
+        {
+          "headingDeg": 162,
+          "rssi": -77.78
+        },
+        {
+          "headingDeg": 159,
+          "rssi": -68.52
+        },
+        {
+          "headingDeg": 156,
+          "rssi": -65.86
+        },
+        {
+          "headingDeg": 153,
+          "rssi": -64.14
+        },
+        {
+          "headingDeg": 150,
+          "rssi": -62.48
+        },
+        {
+          "headingDeg": 147,
+          "rssi": -64.17
+        },
+        {
+          "headingDeg": 144,
+          "rssi": -69.29
+        },
+        {
+          "headingDeg": 141,
+          "rssi": -72.5
+        },
+        {
+          "headingDeg": 138,
+          "rssi": -63.33
+        },
+        {
+          "headingDeg": 135,
+          "rssi": -63.18
+        },
+        {
+          "headingDeg": 132,
+          "rssi": -60.03
+        },
+        {
+          "headingDeg": 129,
+          "rssi": -67.73
+        },
+        {
+          "headingDeg": 126,
+          "rssi": -66.03
+        },
+        {
+          "headingDeg": 123,
+          "rssi": -57.15
+        },
+        {
+          "headingDeg": 120,
+          "rssi": -70.41
+        },
+        {
+          "headingDeg": 117,
+          "rssi": -69.39
+        },
+        {
+          "headingDeg": 114,
+          "rssi": -61.62
+        },
+        {
+          "headingDeg": 111,
+          "rssi": -74.04
+        },
+        {
+          "headingDeg": 108,
+          "rssi": -59.68
+        },
+        {
+          "headingDeg": 105,
+          "rssi": -60.55
+        },
+        {
+          "headingDeg": 102,
+          "rssi": -55.63
+        },
+        {
+          "headingDeg": 99,
+          "rssi": -65.56
+        },
+        {
+          "headingDeg": 96,
+          "rssi": -62.55
+        },
+        {
+          "headingDeg": 93,
+          "rssi": -55.54
+        },
+        {
+          "headingDeg": 90,
+          "rssi": -61.75
+        },
+        {
+          "headingDeg": 87,
+          "rssi": -63.82
+        },
+        {
+          "headingDeg": 84,
+          "rssi": -68.88
+        },
+        {
+          "headingDeg": 81,
+          "rssi": -55.86
+        },
+        {
+          "headingDeg": 78,
+          "rssi": -64.11
+        },
+        {
+          "headingDeg": 75,
+          "rssi": -58.92
+        },
+        {
+          "headingDeg": 72,
+          "rssi": -66.22
+        },
+        {
+          "headingDeg": 69,
+          "rssi": -64.68
+        },
+        {
+          "headingDeg": 66,
+          "rssi": -61.51
+        },
+        {
+          "headingDeg": 63,
+          "rssi": -57.28
+        },
+        {
+          "headingDeg": 60,
+          "rssi": -66.53
+        },
+        {
+          "headingDeg": 57,
+          "rssi": -65.87
+        },
+        {
+          "headingDeg": 54,
+          "rssi": -58.1
+        },
+        {
+          "headingDeg": 51,
+          "rssi": -67.14
+        },
+        {
+          "headingDeg": 48,
+          "rssi": -59.91
+        },
+        {
+          "headingDeg": 45,
+          "rssi": -54.95
+        },
+        {
+          "headingDeg": 42,
+          "rssi": -68.1
+        },
+        {
+          "headingDeg": 39,
+          "rssi": -61.3
+        },
+        {
+          "headingDeg": 36,
+          "rssi": -64.84
+        },
+        {
+          "headingDeg": 33,
+          "rssi": -65.42
+        },
+        {
+          "headingDeg": 30,
+          "rssi": -62.16
+        },
+        {
+          "headingDeg": 27,
+          "rssi": -66.62
+        },
+        {
+          "headingDeg": 24,
+          "rssi": -62.05
+        },
+        {
+          "headingDeg": 21,
+          "rssi": -66.62
+        },
+        {
+          "headingDeg": 18,
+          "rssi": -62.02
+        },
+        {
+          "headingDeg": 15,
+          "rssi": -68.87
+        },
+        {
+          "headingDeg": 12,
+          "rssi": -65.37
+        },
+        {
+          "headingDeg": 9,
+          "rssi": -66.87
+        },
+        {
+          "headingDeg": 6,
+          "rssi": -65.02
+        },
+        {
+          "headingDeg": 3,
+          "rssi": -70.12
+        }
+      ],
+      "expected": {
+        "bearingDeg": 83.221,
+        "biasDeg": -6.779,
+        "absBiasDeg": 6.779,
+        "spreadDeg": 34.0203,
+        "samplesUsed": 120
+      }
+    },
+    {
+      "id": "turn360_bias_filtered_ccw",
+      "input": "filtered",
+      "rotation": "ccw",
+      "trueBearingDeg": 90,
+      "advertsHz": 10,
+      "turnSec": 12,
+      "samples": [
+        {
+          "headingDeg": 0,
+          "rssi": -63.43
+        },
+        {
+          "headingDeg": 357,
+          "rssi": -63.43
+        },
+        {
+          "headingDeg": 354,
+          "rssi": -63.43
+        },
+        {
+          "headingDeg": 351,
+          "rssi": -63.57
+        },
+        {
+          "headingDeg": 348,
+          "rssi": -63.65
+        },
+        {
+          "headingDeg": 345,
+          "rssi": -63.71
+        },
+        {
+          "headingDeg": 342,
+          "rssi": -63.75
+        },
+        {
+          "headingDeg": 339,
+          "rssi": -63.91
+        },
+        {
+          "headingDeg": 336,
+          "rssi": -64.04
+        },
+        {
+          "headingDeg": 333,
+          "rssi": -64.14
+        },
+        {
+          "headingDeg": 330,
+          "rssi": -64.22
+        },
+        {
+          "headingDeg": 327,
+          "rssi": -64.74
+        },
+        {
+          "headingDeg": 324,
+          "rssi": -65.18
+        },
+        {
+          "headingDeg": 321,
+          "rssi": -65.56
+        },
+        {
+          "headingDeg": 318,
+          "rssi": -65.89
+        },
+        {
+          "headingDeg": 315,
+          "rssi": -66.18
+        },
+        {
+          "headingDeg": 312,
+          "rssi": -66.44
+        },
+        {
+          "headingDeg": 309,
+          "rssi": -66.68
+        },
+        {
+          "headingDeg": 306,
+          "rssi": -66.89
+        },
+        {
+          "headingDeg": 303,
+          "rssi": -67.08
+        },
+        {
+          "headingDeg": 300,
+          "rssi": -67.26
+        },
+        {
+          "headingDeg": 297,
+          "rssi": -67.45
+        },
+        {
+          "headingDeg": 294,
+          "rssi": -67.66
+        },
+        {
+          "headingDeg": 291,
+          "rssi": -67.89
+        },
+        {
+          "headingDeg": 288,
+          "rssi": -68.12
+        },
+        {
+          "headingDeg": 285,
+          "rssi": -68.34
+        },
+        {
+          "headingDeg": 282,
+          "rssi": -68.54
+        },
+        {
+          "headingDeg": 279,
+          "rssi": -68.74
+        },
+        {
+          "headingDeg": 276,
+          "rssi": -68.91
+        },
+        {
+          "headingDeg": 273,
+          "rssi": -69.08
+        },
+        {
+          "headingDeg": 270,
+          "rssi": -69.23
+        },
+        {
+          "headingDeg": 267,
+          "rssi": -69.37
+        },
+        {
+          "headingDeg": 264,
+          "rssi": -69.51
+        },
+        {
+          "headingDeg": 261,
+          "rssi": -69.63
+        },
+        {
+          "headingDeg": 258,
+          "rssi": -69.75
+        },
+        {
+          "headingDeg": 255,
+          "rssi": -69.89
+        },
+        {
+          "headingDeg": 252,
+          "rssi": -70.06
+        },
+        {
+          "headingDeg": 249,
+          "rssi": -70.22
+        },
+        {
+          "headingDeg": 246,
+          "rssi": -70.37
+        },
+        {
+          "headingDeg": 243,
+          "rssi": -70.51
+        },
+        {
+          "headingDeg": 240,
+          "rssi": -70.74
+        },
+        {
+          "headingDeg": 237,
+          "rssi": -70.97
+        },
+        {
+          "headingDeg": 234,
+          "rssi": -71.21
+        },
+        {
+          "headingDeg": 231,
+          "rssi": -71.41
+        },
+        {
+          "headingDeg": 228,
+          "rssi": -71.6
+        },
+        {
+          "headingDeg": 225,
+          "rssi": -71.73
+        },
+        {
+          "headingDeg": 222,
+          "rssi": -71.8
+        },
+        {
+          "headingDeg": 219,
+          "rssi": -71.82
+        },
+        {
+          "headingDeg": 216,
+          "rssi": -71.88
+        },
+        {
+          "headingDeg": 213,
+          "rssi": -72
+        },
+        {
+          "headingDeg": 210,
+          "rssi": -72.05
+        },
+        {
+          "headingDeg": 207,
+          "rssi": -72.09
+        },
+        {
+          "headingDeg": 204,
+          "rssi": -72.09
+        },
+        {
+          "headingDeg": 201,
+          "rssi": -72.09
+        },
+        {
+          "headingDeg": 198,
+          "rssi": -72.09
+        },
+        {
+          "headingDeg": 195,
+          "rssi": -72.09
+        },
+        {
+          "headingDeg": 192,
+          "rssi": -72.09
+        },
+        {
+          "headingDeg": 189,
+          "rssi": -72.09
+        },
+        {
+          "headingDeg": 186,
+          "rssi": -72.09
+        },
+        {
+          "headingDeg": 183,
+          "rssi": -72.08
+        },
+        {
+          "headingDeg": 180,
+          "rssi": -72.04
+        },
+        {
+          "headingDeg": 177,
+          "rssi": -72.01
+        },
+        {
+          "headingDeg": 174,
+          "rssi": -71.97
+        },
+        {
+          "headingDeg": 171,
+          "rssi": -71.9
+        },
+        {
+          "headingDeg": 168,
+          "rssi": -71.84
+        },
+        {
+          "headingDeg": 165,
+          "rssi": -71.77
+        },
+        {
+          "headingDeg": 162,
+          "rssi": -71.71
+        },
+        {
+          "headingDeg": 159,
+          "rssi": -71.65
+        },
+        {
+          "headingDeg": 156,
+          "rssi": -71.54
+        },
+        {
+          "headingDeg": 153,
+          "rssi": -71.37
+        },
+        {
+          "headingDeg": 150,
+          "rssi": -71.2
+        },
+        {
+          "headingDeg": 147,
+          "rssi": -70.98
+        },
+        {
+          "headingDeg": 144,
+          "rssi": -70.78
+        },
+        {
+          "headingDeg": 141,
+          "rssi": -70.59
+        },
+        {
+          "headingDeg": 138,
+          "rssi": -70.34
+        },
+        {
+          "headingDeg": 135,
+          "rssi": -70.09
+        },
+        {
+          "headingDeg": 132,
+          "rssi": -69.77
+        },
+        {
+          "headingDeg": 129,
+          "rssi": -69.46
+        },
+        {
+          "headingDeg": 126,
+          "rssi": -69.17
+        },
+        {
+          "headingDeg": 123,
+          "rssi": -68.89
+        },
+        {
+          "headingDeg": 120,
+          "rssi": -68.63
+        },
+        {
+          "headingDeg": 117,
+          "rssi": -68.38
+        },
+        {
+          "headingDeg": 114,
+          "rssi": -68.1
+        },
+        {
+          "headingDeg": 111,
+          "rssi": -67.84
+        },
+        {
+          "headingDeg": 108,
+          "rssi": -67.59
+        },
+        {
+          "headingDeg": 105,
+          "rssi": -67.3
+        },
+        {
+          "headingDeg": 102,
+          "rssi": -66.99
+        },
+        {
+          "headingDeg": 99,
+          "rssi": -66.7
+        },
+        {
+          "headingDeg": 96,
+          "rssi": -66.42
+        },
+        {
+          "headingDeg": 93,
+          "rssi": -66.09
+        },
+        {
+          "headingDeg": 90,
+          "rssi": -65.79
+        },
+        {
+          "headingDeg": 87,
+          "rssi": -65.5
+        },
+        {
+          "headingDeg": 84,
+          "rssi": -65.23
+        },
+        {
+          "headingDeg": 81,
+          "rssi": -64.94
+        },
+        {
+          "headingDeg": 78,
+          "rssi": -64.67
+        },
+        {
+          "headingDeg": 75,
+          "rssi": -64.4
+        },
+        {
+          "headingDeg": 72,
+          "rssi": -64.14
+        },
+        {
+          "headingDeg": 69,
+          "rssi": -63.89
+        },
+        {
+          "headingDeg": 66,
+          "rssi": -63.66
+        },
+        {
+          "headingDeg": 63,
+          "rssi": -63.4
+        },
+        {
+          "headingDeg": 60,
+          "rssi": -63.2
+        },
+        {
+          "headingDeg": 57,
+          "rssi": -63
+        },
+        {
+          "headingDeg": 54,
+          "rssi": -62.78
+        },
+        {
+          "headingDeg": 51,
+          "rssi": -62.57
+        },
+        {
+          "headingDeg": 48,
+          "rssi": -62.36
+        },
+        {
+          "headingDeg": 45,
+          "rssi": -62.13
+        },
+        {
+          "headingDeg": 42,
+          "rssi": -61.91
+        },
+        {
+          "headingDeg": 39,
+          "rssi": -61.74
+        },
+        {
+          "headingDeg": 36,
+          "rssi": -61.59
+        },
+        {
+          "headingDeg": 33,
+          "rssi": -61.44
+        },
+        {
+          "headingDeg": 30,
+          "rssi": -61.36
+        },
+        {
+          "headingDeg": 27,
+          "rssi": -61.28
+        },
+        {
+          "headingDeg": 24,
+          "rssi": -61.2
+        },
+        {
+          "headingDeg": 21,
+          "rssi": -61.13
+        },
+        {
+          "headingDeg": 18,
+          "rssi": -61.14
+        },
+        {
+          "headingDeg": 15,
+          "rssi": -61.15
+        },
+        {
+          "headingDeg": 12,
+          "rssi": -61.17
+        },
+        {
+          "headingDeg": 9,
+          "rssi": -61.19
+        },
+        {
+          "headingDeg": 6,
+          "rssi": -61.21
+        },
+        {
+          "headingDeg": 3,
+          "rssi": -61.25
+        }
+      ],
+      "expected": {
+        "bearingDeg": 22.3099,
+        "biasDeg": -67.69,
+        "absBiasDeg": 67.69,
+        "spreadDeg": 35.2651,
+        "samplesUsed": 120
+      }
+    }
   ]
 }

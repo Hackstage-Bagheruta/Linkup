@@ -104,6 +104,22 @@ test('label boundaries: d <= u close, u < d <= 2u approx, d > 2u exact', () => {
   }
 });
 
+test('RADAR-PRECISION F2xF3: a held RSSI contradiction hides the bearing and prints no number', () => {
+  const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
+  const got = plotR6(byId.bearing_hidden_override.input);
+  const exp = byId.bearing_hidden_override.expected;
+  assert.equal(got.kind, 'point');
+  assert.equal(got.rssiOverride, true, 'the held contradiction is what is plotted');
+  assert.equal(got.bearingKnown, false, 'no direction while the GPS is contradicted');
+  // F3: the override label is the short-range one, never a sub-5 m number derived from RSSI.
+  assert.equal(got.label, 'close by');
+  assert.equal(got.labelKind, 'close');
+  assert.doesNotMatch(got.label, /\d/, 'no digits in a close-by label');
+  assert.equal(got.distanceM, exp.distanceM);
+  assert.ok(got.trueDistanceM > 100, 'the GPS it replaced was 150 m away');
+  assert.equal(got.distanceM < RADAR6.rssiNumberMinM, true, 'RSSI distance stays under the number threshold');
+});
+
 test('smoothing accuracy never beats the newest fix (correlated-error floor)', () => {
   const floor = V.smooth.find((c) => c.id === 'correlated_floor_five_10m');
   assert.equal(floor.expected.accuracyM, 10);

@@ -70,6 +70,12 @@ function angleDiffDeg(a, b) {
   return d > 180 ? 360 - d : d;
 }
 
+/** Signed angular difference a - b in (-180, 180]: negative means b leads a. */
+function signedDiffDeg(a, b) {
+  const d = normalizeDegrees(a) - normalizeDegrees(b);
+  return ((d + 540) % 360) - 180;
+}
+
 /** Builds a synthetic walk-aperture trace around a known friend position `(fx, fy)`. */
 function makeWalkTrace({ id, seed, friendXY, waypoints, sampleCount, noiseSigmaDb, shadowProb = 0.1, shadowDipDb = 11, ownAccM = 4, t0 = 1_797_100_000 }) {
   const rng = mulberry32(seed);
@@ -208,7 +214,12 @@ function buildVectors() {
   // RADAR-PRECISION F4 (5151407c): the same 12 s turn at 10 adverts/s, fed RAW vs through CAL-2 (p75 2 s +
   // Kalman). The filter lag biases the bearing by tens of degrees in the turn direction; raw is unbiased.
   // Ports replay `samples` through estimateBearingFromTurn; the generator alone runs CAL-2.
+  // RADAR-PRECISION F4 (5151407c) contract gap: `turn_lag` pins the MAGNITUDE (raw <= 15 deg,
+  // filtered >= 30 deg) but its `errorDeg` is unsigned, so a port that mirrors the bias still passes.
+  // `turn360_bias` pins the SIGN on the same samples: filtering lags the truth along the direction of
+  // rotation (+cw, -ccw) — the RC6 finding — while the raw path stays inside +/-15 deg both ways.
   const turnLag = [];
+  const turn360Bias = [];
   for (const [dir, sign] of [['cw', 1], ['ccw', -1]]) {
     const rng = mulberry32(dir === 'cw' ? 501 : 502);
     const trueBearingDeg = 90;
@@ -239,6 +250,22 @@ function buildVectors() {
           errorDeg: round(angleDiffDeg(est.bearingDeg, trueBearingDeg), 3),
         },
       });
+      turn360Bias.push({
+        id: `turn360_bias_${kind}_${dir}`,
+        input: kind,
+        rotation: dir,
+        trueBearingDeg,
+        advertsHz: 10,
+        turnSec: 12,
+        samples,
+        expected: est && {
+          bearingDeg: round(est.bearingDeg, 4),
+          biasDeg: round(signedDiffDeg(est.bearingDeg, trueBearingDeg), 3),
+          absBiasDeg: round(angleDiffDeg(est.bearingDeg, trueBearingDeg), 3),
+          spreadDeg: round(est.spreadDeg, 4),
+          samplesUsed: est.samplesUsed,
+        },
+      });
     }
   }
 
@@ -249,6 +276,7 @@ function buildVectors() {
     walk: walkCases,
     turn: turnCases,
     turn_lag: turnLag,
+    turn360_bias: turn360Bias,
   };
 }
 

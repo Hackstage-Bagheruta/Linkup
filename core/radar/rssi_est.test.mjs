@@ -162,3 +162,28 @@ test('RADAR-PRECISION F4: turn 360 with raw RSSI is unbiased, CAL-2-filtered RSS
     else assert.ok(c.expected.errorDeg >= 30, `${c.id}: filtered must show the lag bias (regression proof)`);
   }
 });
+
+test('RADAR-PRECISION F4: the turn-360 bias follows the direction of rotation (+cw, -ccw)', () => {
+  // turn_lag pins the magnitude with an unsigned errorDeg, so a port that MIRRORS the bias would pass
+  // there; these cases pin the sign on the same 10 Hz / 12 s traces.
+  assert.equal(V.turn360_bias.length, 4);
+  const byId = Object.fromEntries(V.turn360_bias.map((c) => [c.id, c]));
+  for (const dir of ['cw', 'ccw']) {
+    const sign = dir === 'cw' ? 1 : -1;
+    const raw = byId[`turn360_bias_raw_${dir}`];
+    const filtered = byId[`turn360_bias_filtered_${dir}`];
+    assert.ok(raw && filtered, dir);
+    for (const c of [raw, filtered]) {
+      const est = estimateBearingFromTurn(c.samples);
+      assert.ok(est, c.id);
+      assert.ok(Math.abs(est.bearingDeg - c.expected.bearingDeg) < 1e-4, c.id);
+      assert.equal(c.rotation, dir, c.id);
+      // signed bias == estimate - truth, wrapped to (-180, 180]
+      const bias = ((est.bearingDeg - c.trueBearingDeg + 540) % 360) - 180;
+      assert.ok(Math.abs(bias - c.expected.biasDeg) < 1e-3, `${c.id}: bias ${bias}`);
+      assert.equal(Math.sign(c.expected.biasDeg), sign, `${c.id}: bias must follow the rotation`);
+    }
+    assert.ok(raw.expected.absBiasDeg <= 15, `raw ${dir} must stay unbiased: ${raw.expected.absBiasDeg}`);
+    assert.ok(filtered.expected.absBiasDeg >= 30, `filtered ${dir} must show the lag: ${filtered.expected.absBiasDeg}`);
+  }
+});

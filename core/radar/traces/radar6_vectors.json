@@ -3202,6 +3202,57 @@
       }
     },
     {
+      "id": "bearing_hidden_override",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 10,
+          "age": 1
+        },
+        "peer": {
+          "lat": 44.47587448,
+          "lon": 26.070637251,
+          "accuracyM": 10,
+          "rxAt": 104
+        },
+        "rssiDbm": -52,
+        "rssiAgeSec": 1,
+        "rssiDistanceM": 1.4,
+        "rssiContradicted": true,
+        "rangeM": 250
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 59.999984,
+        "bearingKnown": false,
+        "distanceM": 1.4,
+        "trueDistanceM": 150.000035,
+        "haloM": 14.142136,
+        "label": "close by",
+        "labelKind": "close",
+        "clamped": false,
+        "rangeM": 250,
+        "rssiOverride": true,
+        "own": {
+          "lat": 44.4752,
+          "lon": 26.069,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 44.475874,
+          "lon": 26.070637,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
       "id": "bearing_hidden_compass_invalid_negative",
       "input": {
         "now": 105,
@@ -3891,6 +3942,17 @@
           "label": "exact",
           "rssi_override": false,
           "bearing": true
+        }
+      },
+      {
+        "id": "bearing_hidden_override",
+        "detail": {
+          "halo_b": "le20",
+          "gps_dist_b": "le250",
+          "rssi_b": "gt55",
+          "label": "close",
+          "rssi_override": true,
+          "bearing": false
         }
       },
       {
