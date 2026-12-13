@@ -109,6 +109,9 @@ check is graded from (`docs/ops/UWB-FIELD-RUNBOOK.md` §3). It reads the additiv
 measured a direction for, and `age_ms` median/max.
 
 ```bash
+# the field command: no flags, the marks are the > 10 s gaps between uwb_sample records
+node tools/uwb/uwb_sample_report.mjs phoneA.jsonl phoneB.jsonl
+
 # four marks attributed by ts_ms (--mark LABEL or --mark LABEL=START..END; offsets are required)
 node tools/uwb/uwb_sample_report.mjs \
   --mark "0.5 m=2026-12-13T10:00:00Z..2026-12-13T10:00:20Z" \

@@ -38,6 +38,7 @@ import {
   UsageError,
   assertNoOverlap,
   buildReport,
+  detectMarks,
   labelMetres,
   parseArgs,
   parseMarkSpec,
@@ -424,16 +425,50 @@ function reportSampleTotalIs(report) {
   return report.marks.reduce((sum, mark) => sum + mark.totalSamples, 0);
 }
 
-test('bad usage never produces a table: no input, no mark, and a missing file all exit 2', () => {
+test('ONE command, no flags: the marks are the bursts in the log (the field path)', () => {
+  const { status, stdout } = run([sample('good_phone_a.jsonl'), sample('good_phone_b.jsonl')]);
+  assert.equal(status, 0, stdout);
+  // Four bursts in ts_ms -> the four field-kit marks, and the same numbers the explicit --mark run prints.
+  for (const label of ['0.5 m', '1 m', '3 m', '5 m']) assert.match(stdout, new RegExp(`## mark ${label} `));
+  assert.match(stdout, /\| a1b2c3d4e5f60718 \|\s+21 \|\s+52 \|\s+60 \|\s+68 \|\s+6\.2 \|/);
+  assert.match(stdout, /0\.5 m: PASS — 39\/39 samples carried a direction/);
+  assert.match(stdout, /3 m: PASS — 3\/29 samples carried a direction/);
+  assert.match(stdout, /RESULT: PASS/);
+  assert.match(stdout, /marks auto-detected from > 10 s gaps in ts_ms and assumed to be the field-kit order/);
+});
+
+test('auto mode does not invent a mark count: 3 bursts are M1…M3 and it says so', () => {
+  const { status, stdout } = run([sample('gap_phone_a.jsonl')]);
+  assert.equal(status, 1, 'the gap fixture has no direction at every burst, so this is not a pass');
+  assert.match(stdout, /## mark M1 \(graded\)/);
+  assert.match(stdout, /## mark M2 \(graded\)/);
+  assert.match(stdout, /## mark M3 \(graded\)/);
+  assert.doesNotMatch(stdout, /## mark 0\.5 m /);
+  assert.match(stdout, /3 burst\(s\) found in ts_ms, labelled M1…M3/);
+  assert.match(stdout, /leaves no burst, so this count cannot tell you how many marks the run had/);
+});
+
+test('detectMarks splits on the gap and refuses an input with no samples at all', () => {
+  const pull = readPull(path.join(REPO, sample('good_phone_a.jsonl')));
+  const marks = detectMarks([pull]);
+  assert.equal(marks.length, 4);
+  assert.deepEqual(
+    marks.map((mark) => mark.label),
+    ['0.5 m', '1 m', '3 m', '5 m'],
+  );
+  // Same split when the gap is named explicitly, but then the labels are neutral (the caller asked for a knob).
+  assert.deepEqual(
+    detectMarks([pull], { gapSec: 10 }).map((mark) => mark.label),
+    ['M1', 'M2', 'M3', 'M4'],
+  );
+  assert.throws(() => detectMarks([{ samples: [] }]), /no uwb_sample records in any input/);
+});
+
+test('bad usage never produces a table: no input, and a missing file, both exit 2', () => {
   const noFile = run(['--mark', '1 m']);
   assert.equal(noFile.status, 2);
   assert.match(noFile.stderr, /no input file/);
   assert.equal(noFile.stdout, '');
-
-  const noMark = run([sample('good_phone_a.jsonl')]);
-  assert.equal(noMark.status, 2);
-  assert.match(noMark.stderr, /no --mark given/);
-  assert.equal(noMark.stdout, '');
 
   const missing = run(['--mark', '1 m', 'tools/uwb/samples/does_not_exist.jsonl']);
   assert.equal(missing.status, 2);

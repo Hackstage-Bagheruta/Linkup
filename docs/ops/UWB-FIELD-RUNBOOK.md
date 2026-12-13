@@ -167,7 +167,20 @@ Two consequences worth stating in the finding:
 
 ## 3. Turning the pulls into the table
 
-### 3.1 Usage
+### 3.1 Usage — the field command first
+
+```bash
+# ONE COMMAND, no flags. The marks are the bursts in the log: a > 10 s gap between uwb_sample records is the
+# walk to the next mark, so four taps come back as four marks in field-kit order (0.5 / 1 / 3 / 5 m).
+node tools/uwb/uwb_sample_report.mjs phoneA.jsonl phoneB.jsonl
+```
+
+That prints, per mark and per phone: sample count, `distance_cm` p10/median/p90, `sigma`, `no_dist`, the
+`direction` count and share, `age_ms`, and the `PASS`/`FAIL` verdict. Nothing to copy out of a notebook, no
+timestamps to type, no Markdown to assemble. If the log does **not** split into four bursts it labels them
+`M1…Mn` and says so rather than guessing which mark is missing (a mark with no samples leaves no burst).
+
+Name the marks yourself when you want to:
 
 ```bash
 # four marks attributed by timestamp (the pull-once-per-run workflow)
@@ -200,6 +213,8 @@ node tools/uwb/uwb_sample_report.mjs --required 0.5,1,3,5 --mark "5 m" phoneA.js
 
 ### 3.3 Attribution, and what it refuses
 
+- **No `--mark` at all** = auto: marks are the `ts_ms` bursts (§3.1), graded in order, labels `M1…Mn` unless the
+  count is four.
 - **`--mark LABEL=START..END`** attributes by `ts_ms`. Timestamps are epoch ms or ISO-8601 **with an offset**
   (`Z`, `+02:00`). An offset-less "10:02" is refused rather than assumed to be UTC.
 - **`--mark LABEL`** (no window) means "every sample in every file is this mark" — the pull-per-mark workflow. Two

@@ -82,6 +82,17 @@ export const SAMPLE_DETAIL_KEYS = ['distance_cm', 'has_direction', 'age_ms'];
 /** Marks the run is graded on — `docs/ops/UWB-FIELD-RUNBOOK.md` §5: 0.5 / 1 / 3 m. Override with `--required`. */
 export const DEFAULT_REQUIRED_MARKS = ['0.5', '1', '3'];
 
+/**
+ * The tape marks, in field-kit order (`UWBSpikeMark.fieldKit`), assumed when `--mark` is not given and the log
+ * splits into exactly this many bursts. Auto mode exists so the one command a person runs in the field has no
+ * timestamps to copy out of a notebook; when the burst count disagrees, the labels are `M1…Mn` and the tool says
+ * so instead of guessing which mark is missing.
+ */
+export const FIELD_KIT_MARKS = ['0.5 m', '1 m', '3 m', '5 m'];
+
+/** A gap this long between consecutive `uwb_sample` records is the walk to the next mark, not one mark. */
+export const DEFAULT_MARK_GAP_SEC = 10;
+
 const USAGE = `usage: node tools/uwb/uwb_sample_report.mjs [options] <file.jsonl>...
 
   --mark SPEC        LABEL, or LABEL=START..END to attribute rows by ts_ms (repeatable)
@@ -250,6 +261,49 @@ export function parseArgs(argv) {
  * `--marks` and `--mark` are alternatives, not a merge: mixing two attribution schemes silently is how rows end
  * up on the wrong mark.
  */
+/**
+ * Split the samples from every pull into tape marks by the only thing the log actually carries: time.
+ *
+ * Within a mark the writer emits at most one record per second, so consecutive records are seconds apart; the walk
+ * to the next mark is tens of seconds. A gap longer than `gapSec` therefore starts a new mark. This is the
+ * zero-argument path (`node tools/uwb/uwb_sample_report.mjs phoneA.jsonl phoneB.jsonl`), which is the whole point:
+ * the operator taps four marks and runs one command.
+ *
+ * What it cannot know, and must not pretend to: how many marks the run had. A mark with no samples leaves no
+ * burst, so three bursts can be "marks 1-3 of 4, the 5 m mark produced nothing" or "a three-mark run". Labels
+ * are the field-kit order only when the count matches (4); otherwise `M1…Mn` plus a note.
+ */
+export function detectMarks(pulls, options = {}) {
+  const gapSec = Number.isFinite(options.gapSec) ? options.gapSec : DEFAULT_MARK_GAP_SEC;
+  const times = [];
+  for (const pull of pulls) for (const sample of pull.samples) times.push(sample.tsMs);
+  times.sort((a, b) => a - b);
+  if (times.length === 0) {
+    throw new UsageError(
+      'no uwb_sample records in any input: there is nothing to attribute. Pass --mark or pull the right log ' +
+        '(runbook §6 F0/F1).',
+    );
+  }
+  const bursts = [];
+  let start = times[0];
+  let previous = times[0];
+  for (const ts of times.slice(1)) {
+    if (ts - previous > gapSec * 1000) {
+      bursts.push([start, previous]);
+      start = ts;
+    }
+    previous = ts;
+  }
+  bursts.push([start, previous]);
+
+  const useFieldKitLabels = bursts.length === FIELD_KIT_MARKS.length && !options.gapSec;
+  return bursts.map(([startMs, endMs], index) => ({
+    label: useFieldKitLabels ? FIELD_KIT_MARKS[index] : `M${index + 1}`,
+    startMs,
+    endMs,
+  }));
+}
+
 export function resolveMarks(options) {
   if (options.marksFile && options.markSpecs.length > 0) {
     throw new UsageError('give either --marks FILE or --mark SPEC, not both');
@@ -751,9 +805,25 @@ export function main(argv = process.argv.slice(2)) {
   if (options.files.length === 0) {
     throw new UsageError('no input file: pass one pulled linkup-events.jsonl per phone');
   }
-  const marks = resolveMarks(options);
   const pulls = options.files.map((file) => readPull(path.resolve(file)));
-  const report = buildReport(pulls, marks, options.required);
+  // With no --mark/--marks, the marks ARE the bursts in the log. This is the field path: four taps, one command.
+  let marks;
+  let required = options.required;
+  let autoNote = null;
+  if (options.markSpecs.length === 0 && !options.marksFile) {
+    marks = detectMarks(pulls);
+    required = marks.slice(0, DEFAULT_REQUIRED_MARKS.length).map((mark) => mark.label);
+    autoNote =
+      marks.length === FIELD_KIT_MARKS.length
+        ? `marks auto-detected from > ${DEFAULT_MARK_GAP_SEC} s gaps in ts_ms and assumed to be the field-kit ` +
+          'order 0.5 / 1 / 3 / 5 m — pass --mark LABEL=START..END to name them yourself'
+        : `${marks.length} burst(s) found in ts_ms, labelled M1…M${marks.length}. A mark that produced no samples ` +
+          'leaves no burst, so this count cannot tell you how many marks the run had — pass --mark to name them';
+  } else {
+    marks = resolveMarks(options);
+  }
+  const report = buildReport(pulls, marks, required);
+  if (autoNote) report.notes.unshift(autoNote);
   process.stdout.write(options.json ? renderJson(report) : renderText(report));
   if (report.pass) return 0;
   return 1;
