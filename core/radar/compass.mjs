@@ -36,7 +36,56 @@ export const COMPASS = Object.freeze({
   arrowExitSec: 5,
   /** The arrow needs a current heading; unknown heading accuracy (null) counts as usable (F2 rule). */
   maxHeadingAccuracyDeg: RADAR6.compassMaxAccuracyDeg,
+  /** #9044 (approved by the human lead 2026-12-13): the arrow is drawn as a ±sigma wedge, sigma = atan(u / d);
+   *  above this the direction is too uncertain to draw and the screen says "Look around". */
+  maxWedgeDeg: 25,
+  /** #9044 distance bands, applied when the GPS distance is not reliable (d <= 2u), on the UPPER bound d + u so a
+   *  band never promises more than the error bar allows. Above `poorHaloM` the halo alone is "distance uncertain". */
+  bandRightHereM: 2,
+  bandNearbyM: 10,
+  bandSameAreaM: 25,
+  poorHaloM: 25,
 });
+
+export const DISTANCE_TEXT = Object.freeze({
+  rightHere: 'right here',
+  nearby: 'nearby',
+  sameArea: 'same area',
+  uncertain: 'distance uncertain',
+});
+
+/**
+ * #9044 honest distance copy for a GPS point (never "close by" for a 50 m error bar).
+ *  - d > 2u: the distance is a measurement -> "~N m";
+ *  - u > poorHaloM: "distance uncertain";
+ *  - otherwise bands on the upper bound d + u: <= 2 "right here", <= 10 "nearby", <= 25 "same area",
+ *    else "distance uncertain".
+ * A list row (BLE only, no geometry) keeps its RSSI label (F3), which already never prints a sub-5 m number.
+ */
+export function distanceText(plot) {
+  if (!plot) return null;
+  if (plot.kind !== 'point') return typeof plot.label === 'string' ? plot.label : null;
+  const d = plot.trueDistanceM;
+  const u = plot.haloM;
+  if (!Number.isFinite(d) || !Number.isFinite(u)) return DISTANCE_TEXT.uncertain;
+  if (d > 2 * u) return `~${Math.round(d)} m`;
+  if (u > COMPASS.poorHaloM) return DISTANCE_TEXT.uncertain;
+  const upper = d + u;
+  if (upper <= COMPASS.bandRightHereM) return DISTANCE_TEXT.rightHere;
+  if (upper <= COMPASS.bandNearbyM) return DISTANCE_TEXT.nearby;
+  if (upper <= COMPASS.bandSameAreaM) return DISTANCE_TEXT.sameArea;
+  return DISTANCE_TEXT.uncertain;
+}
+
+/** #9044 wedge half-angle in degrees (0.1° half away from zero), sigma = atan(u / d); null without geometry. */
+export function wedgeDeg(plot) {
+  if (!plot || plot.kind !== 'point') return null;
+  const d = plot.trueDistanceM;
+  const u = plot.haloM;
+  if (!Number.isFinite(d) || !Number.isFinite(u) || d <= 0 || u < 0) return null;
+  const s = (Math.atan(u / d) * 180) / Math.PI;
+  return Math.sign(s) * Math.floor(Math.abs(s) * 10 + 0.5) / 10;
+}
 
 export const COMPASS_MODE = Object.freeze({
   arrow: 'arrow',
@@ -67,7 +116,7 @@ function headingUsable(headingDeg, headingAccuracyDeg) {
  * @param {object} [input.prevState] state returned by the previous tick (`newCompassState()` to start)
  * @param {number} [input.now] local seconds
  * @returns {{mode:'arrow'|'look_around'|'no_data', arrowDeg:number|null, label:string|null,
- *            precisionM:number|null, state:object}}
+ *            precisionM:number|null, distanceText:string|null, wedgeDeg:number|null, state:object}}
  */
 export function findCompassState({ plot, headingDeg = null, headingAccuracyDeg = null, prevState, now = 0 } = {}) {
   const prev = prevState && typeof prevState === 'object' ? { ...newCompassState(), ...prevState } : newCompassState();
@@ -82,13 +131,17 @@ export function findCompassState({ plot, headingDeg = null, headingAccuracyDeg =
       arrowDeg: null,
       label: plot && typeof plot.label === 'string' ? plot.label : null,
       precisionM: null,
+      distanceText: plot && typeof plot.label === 'string' ? plot.label : null,
+      wedgeDeg: null,
       state: { ...prev, mode: COMPASS_MODE.noData, knownStreak: 0, lastKnownAt: null, lastBearingDeg: null },
     };
   }
 
   const isPoint = plot.kind === 'point';
   const headingOk = headingUsable(headingDeg, headingAccuracyDeg);
-  const bearingKnown = isPoint && plot.bearingKnown === true && headingOk;
+  const wedge = wedgeDeg(plot);
+  const text = distanceText(plot);
+  const bearingKnown = isPoint && plot.bearingKnown === true && headingOk && wedge != null && wedge <= COMPASS.maxWedgeDeg;
   const label = typeof plot.label === 'string' ? plot.label : null;
   // Precision = the halo radius u for a point (the uncertainty the label already refuses to print as a
   // distance, F3); a list row has no geometry, so no number.
@@ -104,6 +157,8 @@ export function findCompassState({ plot, headingDeg = null, headingAccuracyDeg =
       arrowDeg: showArrow ? arrowDeg : null,
       label,
       precisionM,
+      distanceText: text,
+      wedgeDeg: showArrow ? wedge : null,
       state: {
         mode: showArrow ? COMPASS_MODE.arrow : COMPASS_MODE.lookAround,
         knownStreak,
@@ -135,6 +190,8 @@ export function findCompassState({ plot, headingDeg = null, headingAccuracyDeg =
       arrowDeg: normalizeDegrees(prev.lastBearingDeg - headingDeg),
       label,
       precisionM,
+      distanceText: text,
+      wedgeDeg: wedge,
       state: { ...prev, mode: COMPASS_MODE.arrow, knownStreak: 0, lastBearingDeg: prev.lastBearingDeg },
     };
   }
@@ -143,6 +200,8 @@ export function findCompassState({ plot, headingDeg = null, headingAccuracyDeg =
     arrowDeg: null,
     label,
     precisionM,
+    distanceText: text,
+    wedgeDeg: null,
     state: { mode: COMPASS_MODE.lookAround, knownStreak: 0, lastKnownAt: null, lastBearingDeg: null },
   };
 }

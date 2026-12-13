@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { COMPASS, COMPASS_MODE, findCompassState, newCompassState } from './compass.mjs';
+import { COMPASS, COMPASS_MODE, DISTANCE_TEXT, distanceText, findCompassState, newCompassState, wedgeDeg } from './compass.mjs';
 import { plotR6, RADAR6 } from './radar.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -206,9 +206,38 @@ const cases = rawCases.map(([id, input]) => {
       now: input.now ?? NOW,
       prevState: input.prevState ?? newCompassState(),
     },
-    expected: { mode: out.mode, arrowDeg: out.arrowDeg, label: out.label, precisionM: out.precisionM, state: out.state },
+    expected: { mode: out.mode, arrowDeg: out.arrowDeg, label: out.label, precisionM: out.precisionM, distanceText: out.distanceText, wedgeDeg: out.wedgeDeg, state: out.state },
   };
 });
+
+/** #9044 (human lead 2026-12-13): honest distance bands + ±sigma wedge. A separate group so ports that predate it
+ *  keep replaying `cases`/`sequences` unchanged; every port of #9044 must replay this group too. */
+const bandPlots = [
+  ['measured_45m_halo8', point({ distanceM: 45, trueDistanceM: 45, haloM: 8 })],
+  ['measured_just_over_2u', point({ distanceM: 20.5, trueDistanceM: 20.5, haloM: 10, bearingKnown: true })],
+  ['right_here_upper_1_8m', point({ distanceM: 0.6, trueDistanceM: 0.6, haloM: 1.2, bearingKnown: false, label: 'close by', labelKind: 'close' })],
+  ['nearby_upper_9m', point({ distanceM: 4, trueDistanceM: 4, haloM: 5, bearingKnown: false, label: '~4 m', labelKind: 'approx' })],
+  ['same_area_upper_24m', point({ distanceM: 12, trueDistanceM: 12, haloM: 12, bearingKnown: false, label: 'close by', labelKind: 'close' })],
+  ['uncertain_upper_over_25m', point({ distanceM: 20, trueDistanceM: 20, haloM: 15, bearingKnown: false, label: '~20 m', labelKind: 'approx' })],
+  ['uncertain_poor_halo_50m_close_by_never', point({ distanceM: 40, trueDistanceM: 40, haloM: 50, bearingKnown: false, label: 'close by', labelKind: 'close' })],
+  ['uncertain_poor_halo_30m_small_d', point({ distanceM: 1, trueDistanceM: 1, haloM: 30, bearingKnown: false, label: 'close by', labelKind: 'close' })],
+  ['list_row_keeps_rssi_label', listRow(8)],
+];
+const bands = {
+  text: bandPlots.map(([id, plot]) => ({ id, input: { plot }, expected: { distanceText: distanceText(plot), wedgeDeg: wedgeDeg(plot) } })),
+  ticks: [
+    ['wedge_10deg_arrow', { plot: point({ bearingDeg: 30, distanceM: 45, trueDistanceM: 45, haloM: 8 }), headingDeg: 0, headingAccuracyDeg: 10, now: NOW,
+      prevState: { mode: COMPASS_MODE.arrow, knownStreak: 3, lastKnownAt: NOW - 1, lastBearingDeg: 30 } }],
+    ['wedge_26deg_too_wide_look_around', { plot: point({ bearingDeg: 30, distanceM: 41, trueDistanceM: 41, haloM: 20, bearingKnown: true }), headingDeg: 0, headingAccuracyDeg: 10, now: NOW,
+      prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 3, lastKnownAt: NOW - 1, lastBearingDeg: 30 } }],
+    ['wedge_24_9deg_still_arrow', { plot: point({ bearingDeg: 30, distanceM: 43, trueDistanceM: 43, haloM: 19.95, bearingKnown: true }), headingDeg: 0, headingAccuracyDeg: 10, now: NOW,
+      prevState: { mode: COMPASS_MODE.arrow, knownStreak: 3, lastKnownAt: NOW - 1, lastBearingDeg: 30 } }],
+  ].map(([id, input]) => {
+    const out = findCompassState(input);
+    return { id, input, expected: { mode: out.mode, arrowDeg: out.arrowDeg, distanceText: out.distanceText, wedgeDeg: out.wedgeDeg } };
+  }),
+};
+
 
 /** Ordered ticks, threading the state: this is where arrow ↔ look_around hysteresis is actually pinned. */
 const rawSequences = [
@@ -266,7 +295,7 @@ const sequences = rawSequences.map(([id, script]) => {
     return {
       tick: step.tick,
       input,
-      expected: { mode: out.mode, arrowDeg: out.arrowDeg, label: out.label, precisionM: out.precisionM },
+      expected: { mode: out.mode, arrowDeg: out.arrowDeg, label: out.label, precisionM: out.precisionM, distanceText: out.distanceText, wedgeDeg: out.wedgeDeg },
     };
   });
   return { id, ticks };
@@ -280,6 +309,7 @@ const doc = {
   constants: COMPASS,
   cases,
   sequences,
+  bands,
 };
 
 const text = JSON.stringify(doc, null, 2) + '\n';
