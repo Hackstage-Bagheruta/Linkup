@@ -1,0 +1,239 @@
+{
+  "spec": "docs/spec/HEAT.md §3.1 (PRIV-KEYLINK)",
+  "generated_by": "core/heatmap/gen_crowd_key.mjs",
+  "constants": {
+    "hkdf_hash": "sha256",
+    "hkdf_salt": "0000000000000000000000000000000000000000000000000000000000000000",
+    "hkdf_info_ascii": "linkup-crowd-key-v1",
+    "seed_bytes": 32
+  },
+  "derive": [
+    {
+      "id": "heat_install_0",
+      "input": {
+        "report_seed": "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
+      },
+      "expected": {
+        "report_pubkey": "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "crowd_seed": "0bfd00b2197afb4e6c288be00752a5f8e39b0e16944dd0c9751e57a846f8b1d6",
+        "crowd_pubkey": "91d7b1bf77c00778f2c359d9ffd6451f7de543b7ef7b9e3920c5fed5ebc86e32",
+        "crowd_uplink": {
+          "preimage": "6c696e6b75702d686561742d75702d76310302016b1d91e091d7b1bf77c00778f2c359d9ffd6451f7de543b7ef7b9e3920c5fed5ebc86e32",
+          "body": {
+            "zone_id": 3,
+            "level": 2,
+            "people_range_bucket": 1,
+            "window_end": 1797100000,
+            "install_pubkey": "91d7b1bf77c00778f2c359d9ffd6451f7de543b7ef7b9e3920c5fed5ebc86e32",
+            "sig": "59d24718dba7a155fb1840e83af1c3daad8eaa8b614984e468ad722ca6a00f23e4c218c80defba699172f276ad44a5949ab7903d0fa9d18aa3c9ad9f889e2404"
+          }
+        }
+      }
+    },
+    {
+      "id": "heat_install_1",
+      "input": {
+        "report_seed": "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7"
+      },
+      "expected": {
+        "report_pubkey": "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+        "crowd_seed": "7efb75012c5f21246140bc14f29ccaf9ab2abf2d5857ddba4099c8e7098bc495",
+        "crowd_pubkey": "3c7efae58b25a74e5a33fe64faa597ef023a81ac7ee7d6aa94604cea123b4423",
+        "crowd_uplink": {
+          "preimage": "6c696e6b75702d686561742d75702d76310302016b1d91e03c7efae58b25a74e5a33fe64faa597ef023a81ac7ee7d6aa94604cea123b4423",
+          "body": {
+            "zone_id": 3,
+            "level": 2,
+            "people_range_bucket": 1,
+            "window_end": 1797100000,
+            "install_pubkey": "3c7efae58b25a74e5a33fe64faa597ef023a81ac7ee7d6aa94604cea123b4423",
+            "sig": "4e60d42121a53f9fecb5f8de90acb28b1ba6a33e8860d4adb01c2f512ee34c20006da183e43f1abd6d8ad8cd5a33e4d80df1b5a0baa9ab56f4441cc2d049d70e"
+          }
+        }
+      }
+    },
+    {
+      "id": "heat_install_2",
+      "input": {
+        "report_seed": "f5e5767cf153319517630f226876b86c8160cc583bc013744c6bf255f5cc0ee5"
+      },
+      "expected": {
+        "report_pubkey": "278117fc144c72340f67d0f2316e8386ceffbf2b2428c9c51fef7c597f1d426e",
+        "crowd_seed": "3f0d1d7ef7f28a3caf0919465e5f3516d6785b2eecae45f4017db83e1fe76de4",
+        "crowd_pubkey": "862bd02a8ab2258579a3727a6e3029baf85f632fccdc0d0aa821d4280b51db52",
+        "crowd_uplink": {
+          "preimage": "6c696e6b75702d686561742d75702d76310302016b1d91e0862bd02a8ab2258579a3727a6e3029baf85f632fccdc0d0aa821d4280b51db52",
+          "body": {
+            "zone_id": 3,
+            "level": 2,
+            "people_range_bucket": 1,
+            "window_end": 1797100000,
+            "install_pubkey": "862bd02a8ab2258579a3727a6e3029baf85f632fccdc0d0aa821d4280b51db52",
+            "sig": "37264c867db10b4f306f7f166a6f0d57c1400e2a520c9621a84370757daffd0a7117d142add7dcd829dcae93734704bc8c7ed2c30413dbe98df4c4af2162de02"
+          }
+        }
+      }
+    },
+    {
+      "id": "heat_install_3",
+      "input": {
+        "report_seed": "833fe62409237b9d62ec77587520911e9a759cec1d19755b7da901b96dca3d42"
+      },
+      "expected": {
+        "report_pubkey": "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf",
+        "crowd_seed": "c15905d7156fbeb99dad9a3ba4caa002da0cc31b85d913a118b54d4ade980869",
+        "crowd_pubkey": "70e6f3649226b5d956d8ccf17f01a14204889429bac405121f6fefc9178c2922",
+        "crowd_uplink": {
+          "preimage": "6c696e6b75702d686561742d75702d76310302016b1d91e070e6f3649226b5d956d8ccf17f01a14204889429bac405121f6fefc9178c2922",
+          "body": {
+            "zone_id": 3,
+            "level": 2,
+            "people_range_bucket": 1,
+            "window_end": 1797100000,
+            "install_pubkey": "70e6f3649226b5d956d8ccf17f01a14204889429bac405121f6fefc9178c2922",
+            "sig": "467edfa2a6d665f3f8bdf70a6abc64834fbc4afccc657fe05d70e55ed9d975d872ac854a8f6778fcd647db4a2e101c9b679f83e846ce096c0aa0604d5131a907"
+          }
+        }
+      }
+    },
+    {
+      "id": "heat_install_4",
+      "input": {
+        "report_seed": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "expected": {
+        "report_pubkey": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "crowd_seed": "8b253694776c04fbc751bbb1b0af879d3aaf6cf1e21ef1658a06fcd5c5bfbd49",
+        "crowd_pubkey": "36bfcd208fa77e27d76e534139687bf4becb424cdec21e51ab96b103bd9e039b",
+        "crowd_uplink": {
+          "preimage": "6c696e6b75702d686561742d75702d76310302016b1d91e036bfcd208fa77e27d76e534139687bf4becb424cdec21e51ab96b103bd9e039b",
+          "body": {
+            "zone_id": 3,
+            "level": 2,
+            "people_range_bucket": 1,
+            "window_end": 1797100000,
+            "install_pubkey": "36bfcd208fa77e27d76e534139687bf4becb424cdec21e51ab96b103bd9e039b",
+            "sig": "f83b02cc0001f08f237d3ad90b942e87269b899cd48503ed460ade161e6f6971ab080b9f79ac73fcd3e382b7c639e2fed04083e9edba2e087b571b846b775306"
+          }
+        }
+      }
+    },
+    {
+      "id": "heat_install_5",
+      "input": {
+        "report_seed": "2222222222222222222222222222222222222222222222222222222222222222"
+      },
+      "expected": {
+        "report_pubkey": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+        "crowd_seed": "a774d8e8b30af828036a54e73d309c16f45f3567422a5e2f7e0b8e0c370a3477",
+        "crowd_pubkey": "55011d69eb60ce7f475e32510818cc082a168e7162c3fed1e1018cfeb85441c5",
+        "crowd_uplink": {
+          "preimage": "6c696e6b75702d686561742d75702d76310302016b1d91e055011d69eb60ce7f475e32510818cc082a168e7162c3fed1e1018cfeb85441c5",
+          "body": {
+            "zone_id": 3,
+            "level": 2,
+            "people_range_bucket": 1,
+            "window_end": 1797100000,
+            "install_pubkey": "55011d69eb60ce7f475e32510818cc082a168e7162c3fed1e1018cfeb85441c5",
+            "sig": "d88645de71c400c9ed517c4840b149d9b7987c4b19daa130c443160ae967bc660df2eb9bbe6ecf0b02cbdc5d9ec227452e623fe5b95c98704bc9c37a0c20f709"
+          }
+        }
+      }
+    },
+    {
+      "id": "low6_reporter_a",
+      "input": {
+        "report_seed": "17e94fdb99ebc269e5c550ac04ac44403fc61ce7cd4fd7137a268171f9da9f84"
+      },
+      "expected": {
+        "report_pubkey": "bbc72497a0c73be348c246da366685fa1ce4ec0f82d026de2cc51aa090bfee12",
+        "crowd_seed": "28086e6cc05b55d7cd9ac6e103e71a73e0e78d4d1c98f50a39dd305ed70b2051",
+        "crowd_pubkey": "d02787116b80fe88684ede00c173380541f6d6a38acf2f33c0d598c2f59c67df",
+        "crowd_uplink": {
+          "preimage": "6c696e6b75702d686561742d75702d76310302016b1d91e0d02787116b80fe88684ede00c173380541f6d6a38acf2f33c0d598c2f59c67df",
+          "body": {
+            "zone_id": 3,
+            "level": 2,
+            "people_range_bucket": 1,
+            "window_end": 1797100000,
+            "install_pubkey": "d02787116b80fe88684ede00c173380541f6d6a38acf2f33c0d598c2f59c67df",
+            "sig": "18b6773aa92cd1ac97c703979dbdc02b7b88ed754bd68057d4bb4f40bed176b9863914dbc6c5a71717411853c20304d36766be087f2e7ca951fcd62148500c0a"
+          }
+        }
+      }
+    },
+    {
+      "id": "all_zero",
+      "input": {
+        "report_seed": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "expected": {
+        "report_pubkey": "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29",
+        "crowd_seed": "daea492e9eb95b00142ce6acec9dfc7b31e8178fdb228c03d5859ee4470dafa2",
+        "crowd_pubkey": "aa7b3568f0f8f8b8fe0c9684aa9a16b13b34fea47fd0aabbaeaedc4986d8ffd2",
+        "crowd_uplink": {
+          "preimage": "6c696e6b75702d686561742d75702d76310302016b1d91e0aa7b3568f0f8f8b8fe0c9684aa9a16b13b34fea47fd0aabbaeaedc4986d8ffd2",
+          "body": {
+            "zone_id": 3,
+            "level": 2,
+            "people_range_bucket": 1,
+            "window_end": 1797100000,
+            "install_pubkey": "aa7b3568f0f8f8b8fe0c9684aa9a16b13b34fea47fd0aabbaeaedc4986d8ffd2",
+            "sig": "7978d65190ecaa256b3b1485cfd9b5bfc9ddd8bfe22ab0c493e4ddb661030643660636a1db7bcde90ffba1090d98644c2a106f17d26f3eb19fda324d5c57d40e"
+          }
+        }
+      }
+    },
+    {
+      "id": "all_ff",
+      "input": {
+        "report_seed": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "expected": {
+        "report_pubkey": "76a1592044a6e4f511265bca73a604d90b0529d1df602be30a19a9257660d1f5",
+        "crowd_seed": "5f1295b18df792c510a2684c43fac50aa85efa8c99cbc0de0e24ae873ecd5ea2",
+        "crowd_pubkey": "f6d30555a63d310bb52810b3f6195537036f027c28924c7f6a4e882f8ce38287",
+        "crowd_uplink": {
+          "preimage": "6c696e6b75702d686561742d75702d76310302016b1d91e0f6d30555a63d310bb52810b3f6195537036f027c28924c7f6a4e882f8ce38287",
+          "body": {
+            "zone_id": 3,
+            "level": 2,
+            "people_range_bucket": 1,
+            "window_end": 1797100000,
+            "install_pubkey": "f6d30555a63d310bb52810b3f6195537036f027c28924c7f6a4e882f8ce38287",
+            "sig": "ec82e84b9e2b0300c236a891533d0a93e068c9c1cf81a65523f7c80f05d8016c8f88bbe973883dc25ac5850cbd3a2a3580884bcdbf0e2ccead34a521ec66a307"
+          }
+        }
+      }
+    }
+  ],
+  "errors": [
+    {
+      "id": "seed_too_short",
+      "input": {
+        "report_seed": "ababababababababababababababababababababababababababababababab"
+      },
+      "expected": {
+        "error": "invalid_seed"
+      }
+    },
+    {
+      "id": "seed_uppercase",
+      "input": {
+        "report_seed": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB"
+      },
+      "expected": {
+        "error": "invalid_seed"
+      }
+    },
+    {
+      "id": "seed_not_hex",
+      "input": {
+        "report_seed": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+      },
+      "expected": {
+        "error": "invalid_seed"
+      }
+    }
+  ]
+}

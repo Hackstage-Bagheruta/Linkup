@@ -247,3 +247,4 @@ When online, a client posts the frames it originates and the frames it receives 
 1. **TTLs (§3):** proposed values, to be confirmed by the human lead.
 2. **Old clients do not relay** REPORT/VOTE/RESOLVE (§2.5). Reports reach only v1.4 phones and the server.
 3. **Anonymous key lifetime:** one per install, which keeps the rate limit meaningful. If the human lead prefers daily rotation, that is a client-only change.
+   The AnonymousReportKey signs REPORT/VOTE only. Crowd uplinks use a separate key derived from it one-way (HEAT.md §3.1, PRIV-KEYLINK).
