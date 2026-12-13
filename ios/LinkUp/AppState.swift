@@ -509,6 +509,11 @@ final class AppState: ObservableObject {
     private var crowdLevelHysteresis = CrowdLevelHysteresis()
     private let stageGeofence = StageGeofence.bundled
     private var lastLocation: CLLocation?
+    /// RADAR-INDOOR-1 (5f65ead9, F6): fold of the own fixes' accuracy / motion-accuracy fields (never coordinates).
+    private var indoorFixState = IndoorFix.State()
+    /// F6 "positioning is approximate here": >= 20 s of Wi-Fi-grade own fixes. While true the radar shows no
+    /// bearing (F2), distances come from the Bluetooth bands, and the friend row says "GPS imprecise here".
+    @Published private(set) var ownPositionApproximate = false
     /// LOC-ASSIST phase 1 (0fff0301): my approximate position from nearby friends when my own fix is missing,
     /// stale, poor or indoor-wrong. LOCAL ONLY: map dot + venue pick; never sent in LOC / NET-LOC / uploads.
     @Published private(set) var assistedOwnPosition: LocAssist.Estimate?
@@ -1356,6 +1361,8 @@ final class AppState: ObservableObject {
         guard let friend = pairedFriends.first(where: { $0.id == peer.userId }) else { return nil }
         let source = directionSource(for: peer)
         if case .uwb = source { return nil }
+        // F6: Wi-Fi-grade own fixes for >= 20 s — no direction can be trusted here, whatever the friend sends.
+        if ownPositionApproximate, friend.x25519PublicKey != nil { return .gpsImprecise }
         let ts = UInt32(Date().timeIntervalSince1970)
         let plot = RadarDirectionMath.evaluate(source: source, deviceHeadingDegrees: headingDegrees)
         var reliable = false
@@ -2337,6 +2344,15 @@ final class AppState: ObservableObject {
     /// REPORT when the user taps Report.
     func handleLocationFix(_ location: CLLocation, now: Date = Date()) {
         lastLocation = location
+        indoorFixState = IndoorFix.step(indoorFixState, IndoorFix.Sample(
+            at: location.timestamp.timeIntervalSince1970,
+            accuracyM: location.horizontalAccuracy,
+            speedAccuracy: location.speedAccuracy,
+            courseAccuracy: location.courseAccuracy
+        ))
+        if ownPositionApproximate != indoorFixState.approximate {
+            ownPositionApproximate = indoorFixState.approximate
+        }
         if location.horizontalAccuracy > 0 {
             radar6RecordOwnFix(Radar6.Fix(
                 latitude: location.coordinate.latitude,
@@ -3617,13 +3633,29 @@ extension AppState {
         let peerHistory = history.filter { $0.viaInternet == viaInternet }.map(\.fix)
         // LOC-FAR + RADAR-PRECISION F1: the friend's fresh BLE signal (CAL-2 Kalman RSSI) bounds the distance.
         let blePeer = discoveredPeers.first { $0.userId == friendId }
-        guard let plot = Radar6.plotGPS(now: t, own: ownNow, peer: peer, ownHistory: ownHistory,
+        guard let gpsPlot = Radar6.plotGPS(now: t, own: ownNow, peer: peer, ownHistory: ownHistory,
                                         peerHistory: peerHistory,
                                         rssiDbm: blePeer?.smoothedRSSI,
                                         rssiAgeSec: blePeer.map { t - $0.lastSeen.timeIntervalSince1970 },
                                         rssiDistanceM: blePeer?.estimatedMeters,
                                         rssiContradicted: rssiContradicted,
                                         headingAccuracyDeg: radar6HeadingAccuracyDeg) else { return nil }
+        // RADAR-INDOOR-1 (F6): my own position is approximate here → no bearing (F2) and the distance comes
+        // from the Bluetooth bands when the friend is heard (fresh RSSI); without RSSI the GPS distance stays,
+        // still without a direction. `rssiOverride` is left alone: it feeds the F1 hysteresis.
+        var plot = gpsPlot
+        if IndoorFix.effects(approximate: ownPositionApproximate).bearingKnown == false {
+            plot.bearingKnown = false
+            let rssiAge = blePeer.map { t - $0.lastSeen.timeIntervalSince1970 }
+            if let peer = blePeer, let age = rssiAge, age >= 0, age <= Radar6.closeRssiMaxAgeSec,
+               peer.estimatedMeters.isFinite {
+                let r = Swift.max(0, peer.estimatedMeters)
+                let l = Radar6.rssiLabel(r)
+                plot.distanceM = r
+                plot.precision = l.precision
+                plot.label = l.label
+            }
+        }
         // Age of the freshest method that contributed: the fused fix is stamped `now`, but the GPS reading
         // inside it may be tens of seconds old, and the card must say so.
         let contributing = sources.filter { fused.used.contains($0.source) }
