@@ -209,6 +209,13 @@ class DeviceApiClient(
     }
 
     /**
+     * The seam [AnnouncementPollCoordinator] polls through: same route, same one-shot 401 recovery, same
+     * verified-only body as [fetchAnnouncementsDetailed], named for the caller that owns the cursor.
+     */
+    fun fetchAnnouncements(sinceUnixSec: Long): AnnouncementsFetchOutcome =
+        fetchAnnouncementsDetailed(sinceUnixSec)
+
+    /**
      * The retry contract. Anything the decoder or the lifecycle refuses is TERMINAL: the server answered
      * about these exact bytes, so re-posting cannot change the verdict and the queue must drop the frame
      * instead of retrying it forever. `429 rate_limited` / `pending_limit`, 5xx and transport failures are
