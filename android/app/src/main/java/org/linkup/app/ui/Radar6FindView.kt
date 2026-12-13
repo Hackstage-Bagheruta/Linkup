@@ -28,6 +28,7 @@ class Radar6FindView(context: Context) : View(context) {
     private var distanceLabel: String? = null
     private var turnBearingDeg: Double? = null
     private var turnSpreadDeg: Double? = null
+    private var compassWedgeDeg: Double? = null
 
     private val density = resources.displayMetrics.density
     private val accent = LinkUpTheme.accent
@@ -64,6 +65,10 @@ class Radar6FindView(context: Context) : View(context) {
         style = Paint.Style.FILL
         color = LinkUpTheme.withAlpha(accent, 0.22f)
     }
+    private val wedgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = LinkUpTheme.withAlpha(accent, 0.18f)
+    }
     private val coneStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.5f * density
@@ -85,6 +90,12 @@ class Radar6FindView(context: Context) : View(context) {
         this.ageSec = ageSec?.takeIf { it >= 0 }
         this.accuracyM = accuracyM?.takeIf { it.isFinite() && it > 0.0 }
         distanceLabel = label
+        invalidate()
+    }
+
+    /** #9044: ±sigma wedge behind the compass arrow; null or <= 0 hides it. */
+    fun setCompassWedge(halfAngleDeg: Double?) {
+        compassWedgeDeg = halfAngleDeg?.takeIf { it.isFinite() && it > 0.0 }
         invalidate()
     }
 
@@ -137,6 +148,20 @@ class Radar6FindView(context: Context) : View(context) {
 
         val bearing = bearingDeg
         if (bearing != null) {
+            val wedge = compassWedgeDeg
+            if (wedge != null) {
+                val half = wedge.coerceIn(1.0, 90.0).toFloat()
+                val radius = min(w, h) * 0.32f
+                coneBounds.set(cx - radius, arrowCy - radius, cx + radius, arrowCy + radius)
+                canvas.save()
+                canvas.rotate(bearing.toFloat(), cx, arrowCy)
+                conePath.reset()
+                conePath.moveTo(cx, arrowCy)
+                conePath.arcTo(coneBounds, -90f - half, 2f * half, true)
+                conePath.close()
+                canvas.drawPath(conePath, wedgeFill)
+                canvas.restore()
+            }
             // Rotate only the arrow: 0 deg points up, +90 deg points right (canvas +90 = down).
             canvas.save()
             canvas.rotate(bearing.toFloat(), cx, arrowCy)
