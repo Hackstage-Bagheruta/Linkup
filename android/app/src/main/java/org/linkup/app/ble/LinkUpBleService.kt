@@ -8,9 +8,12 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.app.ForegroundServiceStartNotAllowedException
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
@@ -166,12 +169,43 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     private val binder = LocalBinder()
     private val mainHandler = Handler(Looper.getMainLooper())
     /**
+     * ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): the radio's own state broadcast. A radio that is off is a
+     * state, not a failure, so turning Bluetooth back on is what restarts the scan — not a poll, and not an
+     * invented scan failure. The decision of what a broadcast means lives in [BleAdapterEvents] (unit-tested);
+     * this only registers and dispatches.
+     */
+    private val adapterStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(receiverContext: Context?, intent: Intent?) {
+            val action = intent?.action
+            val state = intent?.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                ?: BluetoothAdapter.ERROR
+            if (BleAdapterEvents.isAdapterOff(action, state)) {
+                gattClient?.onAdapterTurnedOff()
+            } else if (BleAdapterEvents.isAdapterOn(action, state)) {
+                gattClient?.onAdapterTurnedOn()
+            }
+        }
+    }
+    private var adapterStateReceiverRegistered = false
+
+    /**
      * BUGHUNT-2 (BH2-07): dedicated thread for the deferred seen-set write. It is deliberately not
      * [mainHandler] (file I/O) and not the BLE handler thread (the engine monitor is shared with it, and a
      * write queued behind it would still stall delivery).
      */
     private val seenPersistThread = HandlerThread("LinkUpSeenPersist").apply { start() }
     private val seenPersistHandler = Handler(seenPersistThread.looper)
+
+    /** Idempotent: called from onCreate, and safe if the service is re-created after a process restart. */
+    private fun registerAdapterStateReceiver() {
+        if (adapterStateReceiverRegistered) return
+        try {
+            registerReceiver(adapterStateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+            adapterStateReceiverRegistered = true
+        } catch (e: Exception) {
+            appendLog("Bluetooth state receiver not registered: ${e.message}")
+        }
+    }
     private val workerExecutor = Executors.newSingleThreadExecutor()
     private val listeners = CopyOnWriteArrayList<LinkUpUiListener>()
     private val alertNotificationId = AtomicInteger(2000)
@@ -476,6 +510,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
+        // ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): registered as early as possible, because a radio that is
+        // already off when the service starts is exactly the case this trigger exists for.
+        registerAdapterStateReceiver()
 
         identityStore = LocalIdentityStore(this)
         reportKeyStore = AnonymousReportKeyStore(this)
@@ -758,6 +795,15 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         stopLocationUpdatesIfRegistered()
         stopBleTransport()
         gattClient?.shutdown()
+        // ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): no receiver may outlive the service.
+        if (adapterStateReceiverRegistered) {
+            try {
+                unregisterReceiver(adapterStateReceiver)
+            } catch (_: IllegalArgumentException) {
+            } finally {
+                adapterStateReceiverRegistered = false
+            }
+        }
         workerExecutor.shutdownNow()
         super.onDestroy()
     }

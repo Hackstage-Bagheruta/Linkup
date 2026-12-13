@@ -61,4 +61,18 @@ internal class ScanDesiredStateGuard {
     @Synchronized
     fun mayRunRecovery(scheduledGeneration: Long, isScanning: Boolean, hasPermissions: Boolean): Boolean =
         desiredRunning && scheduledGeneration == generation && !isScanning && hasPermissions
+
+    /**
+     * ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): may an **external** trigger (the adapter coming back on) start
+     * a scan now?
+     *
+     * Deliberately a separate predicate from [mayRunRecovery], because the trigger has no scheduled generation
+     * to match: the broadcast is current by definition. What it must still respect are the ruling's bounds —
+     * the scan must be wanted, nothing may already be scanning, the permissions must be there (no retry storm
+     * for a scan that cannot be granted), and the consecutive-failure cap must not be exhausted, so a flapping
+     * adapter cannot spin.
+     */
+    @Synchronized
+    fun mayRunAdapterRecovery(isScanning: Boolean, hasPermissions: Boolean, failureStreak: Int): Boolean =
+        desiredRunning && !isScanning && hasPermissions && ScanRestartPolicy.shouldKeepRetrying(failureStreak)
 }

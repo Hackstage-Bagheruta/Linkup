@@ -64,6 +64,13 @@ class ScanDesiredStateGuardTest {
         /** Deterministic clock for the ran-for evidence. */
         var nowMs: Long = 1_000L
 
+        /** Mirror of `adapter.isEnabled`: a radio that is off is a state, not a failure. */
+        var adapterEnabled: Boolean = true
+
+        /** How many recovery attempts an external trigger armed. */
+        var immediateArms: Int = 0
+            private set
+
         /** Backoff delay of every armed recovery, in order. */
         val delays: MutableList<Long> = ArrayList()
 
@@ -91,6 +98,7 @@ class ScanDesiredStateGuardTest {
             // re-proven by this scan. Both rules live in ScanFailureStreak, which is what this call drives.
             streak.noteStartRequested(isRecovery = isRecovery)
             if (!permissionsGranted) return // the permission gate returns before touching the radio
+            if (!adapterEnabled) return // "BLE scan failed: Bluetooth disabled" early return
             stopScanningInternal()
             if (radioStartFails) {
                 // BH2-02 sync-failure path: the start "succeeded" from the caller's view but the radio never
@@ -107,6 +115,30 @@ class ScanDesiredStateGuardTest {
 
         /** `ScanCallback.onScanResult`: the only unambiguous proof that the scan works. */
         fun deliverScanResult(): Unit = streak.noteResult()
+
+        /**
+         * ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): the adapter state broadcast, mirroring
+         * `LinkUpGattClient.onAdapterTurnedOff` / `onAdapterTurnedOn` exactly.
+         */
+        fun onAdapterTurnedOff(): Boolean {
+            if (!guard.isDesiredRunning()) return false
+            isScanning = false
+            return armImmediateRecovery("adapter_off")
+        }
+
+        fun onAdapterTurnedOn(): Boolean {
+            if (!guard.mayRunAdapterRecovery(isScanning, permissionsGranted, streak.current)) return false
+            return armImmediateRecovery("adapter_on")
+        }
+
+        private fun armImmediateRecovery(source: String): Boolean {
+            if (recoveryScheduled) return false // one armed attempt at a time: a flapping adapter cannot spin
+            recoveryScheduled = true
+            immediateArms += 1
+            recoveryGeneration = guard.currentGeneration()
+            pending.addLast { runRecovery() }
+            return true
+        }
 
         fun stopScanning(): Unit {
             // BH2-04: an explicit stop is also a new desired generation.
@@ -302,6 +334,90 @@ class ScanDesiredStateGuardTest {
         assertEquals(ScanRestartPolicy.MAX_RECOVERY_ATTEMPTS - 1, client.recoveryArms)
         assertEquals("the radio never actually started", 0, client.radioStarts)
         assertFalse(client.hasPendingRecovery())
+    }
+
+    @Test
+    fun adapterTurnedOffArmsExactlyOneAttemptAndTurningItBackOnScans() {
+        // cde45233 acceptance, first half: turning the radio off arms exactly one attempt — not one per
+        // broadcast, so a flapping adapter cannot spin.
+        val client = ClientHarness()
+        client.startScanning()
+        assertEquals(1, client.radioStarts)
+        assertTrue(client.isScanning)
+
+        client.adapterEnabled = false
+        assertTrue(client.onAdapterTurnedOff())
+        assertEquals(1, client.immediateArms)
+        assertFalse("a second OFF broadcast must not arm a second attempt", client.onAdapterTurnedOff())
+        assertEquals(1, client.immediateArms)
+        assertFalse("the radio is gone, so no scan is running", client.isScanning)
+
+        // The armed attempt runs and does nothing (the adapter is still off): no scan, and no re-arm.
+        client.runAllPendingRecoveries()
+        assertEquals(1, client.radioStarts)
+        assertFalse(client.hasPendingRecovery())
+
+        // cde45233 acceptance, second half: turning it back on runs a scan.
+        client.adapterEnabled = true
+        assertTrue(client.onAdapterTurnedOn())
+        client.runAllPendingRecoveries()
+        assertEquals("the adapter coming back must start a scan", 2, client.radioStarts)
+        assertTrue(client.isScanning)
+    }
+
+    @Test
+    fun adapterOnWithMissingPermissionsDoesNotEnterTheRetryChain() {
+        // cde45233 ruling 2: no retry storm for a scan that cannot be granted. The permission path belongs to
+        // the onboarding policy, which has one action per state.
+        val client = ClientHarness()
+        client.startScanning()
+        client.stopScanning() // the service is still running and wants to scan
+        client.startScanning()
+        client.permissionsGranted = false
+
+        assertFalse("no attempt without permissions", client.onAdapterTurnedOn())
+        assertEquals(0, client.immediateArms)
+        assertFalse("nothing may be queued", client.hasPendingRecovery())
+        // Crucially it must not consume the streak either: this is not a failure, so a later legitimate
+        // recovery is not pushed towards the cap by a permission the user has not granted yet.
+        assertEquals(0, client.failureStreak)
+        assertEquals(ScanRestartPolicy.failureBackoffMs(1), ScanRestartPolicy.failureBackoffMs(1))
+    }
+
+    @Test
+    fun adapterOnCannotSpinPastTheStreakCap() {
+        // cde45233 ruling 3: bounded by the same cap as every other trigger.
+        val client = ClientHarness()
+        client.failAsynchronously = true
+        client.startScanning()
+        client.runAllPendingRecoveries()
+        assertFalse("precondition: the streak is capped", client.streak.shouldKeepRetrying())
+
+        client.failAsynchronously = false
+        client.adapterEnabled = false
+        client.onAdapterTurnedOff()
+        client.runAllPendingRecoveries()
+        client.adapterEnabled = true
+
+        assertFalse("at the cap, an adapter broadcast must not restart the scan", client.onAdapterTurnedOn())
+        client.runAllPendingRecoveries()
+        // Only the deliberate, explicit start gets a fresh chance (which resets the streak).
+        client.startScanning()
+        assertTrue(client.isScanning)
+    }
+
+    @Test
+    fun adapterEventsDoNothingWhenTheUserHasStoppedScanning() {
+        val client = ClientHarness()
+        client.startScanning()
+        client.stopScanning() // user Stop: desired = stopped
+
+        client.adapterEnabled = false
+        assertFalse("a stopped service must not arm recovery", client.onAdapterTurnedOff())
+        client.adapterEnabled = true
+        assertFalse("and must not start scanning when the radio returns", client.onAdapterTurnedOn())
+        assertEquals(0, client.immediateArms)
+        assertEquals(1, client.radioStarts)
     }
 
     @Test

@@ -343,6 +343,55 @@ class LinkUpGattClient(
         onLog("BLE scan recovery in ${delayMs}ms (errorCode=$errorCode, streak=$streak)")
         handler.postDelayed(scanRecoveryRunnable, delayMs)
     }
+    /**
+     * ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): the radio came back.
+     *
+     * A radio that is off is a state, not a failure, so this is driven by `ACTION_STATE_CHANGED` rather than by
+     * inventing a scan failure. Bounded by the ruling: never on missing permissions, and never past the
+     * [ScanRestartPolicy.MAX_RECOVERY_ATTEMPTS] cap, so a flapping adapter cannot spin.
+     *
+     * @return true when a recovery attempt was armed.
+     */
+    fun onAdapterTurnedOn(): Boolean {
+        val hasPermissions = BlePermissions.hasScan(context) && BlePermissions.hasConnect(context)
+        if (!scanDesired.mayRunAdapterRecovery(isScanning, hasPermissions, scanFailures.current)) {
+            onLog(
+                "BLE adapter-on recovery skipped (desired=${scanDesired.isDesiredRunning()} " +
+                    "permissions=$hasPermissions scanning=$isScanning streak=${scanFailures.current})"
+            )
+            return false
+        }
+        return armImmediateRecovery("adapter_on")
+    }
+
+    /**
+     * ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): the radio went away.
+     *
+     * Arms exactly one attempt (the runnable will find the adapter off and do nothing, which is why this costs
+     * nothing) so the client is in a coherent "waiting for the radio" state instead of believing a scan is
+     * running that Android has already killed. Not counted against the streak: this is not a failure.
+     *
+     * @return true when a recovery attempt was armed.
+     */
+    fun onAdapterTurnedOff(): Boolean {
+        if (!scanDesired.isDesiredRunning()) return false
+        isScanning = false
+        return armImmediateRecovery("adapter_off")
+    }
+
+    /**
+     * Arms the existing recovery runnable with no delay, so an external trigger gets the same generation and
+     * desired-state checks a delayed attempt gets (a stop that lands in between still cancels it).
+     */
+    private fun armImmediateRecovery(source: String): Boolean {
+        if (scanRecoveryScheduled) return false // one armed attempt at a time: a flapping adapter cannot spin
+        scanRecoveryScheduled = true
+        scanRecoveryGeneration = scanDesired.currentGeneration()
+        onLog("BLE scan recovery armed immediately ($source)")
+        handler.post(scanRecoveryRunnable)
+        return true
+    }
+
     private val rankedPassRunnable = Runnable {
         rankedPassScheduled = false
         runRankedPass()
