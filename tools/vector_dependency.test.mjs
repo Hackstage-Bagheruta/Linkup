@@ -94,6 +94,11 @@ const PROBES = {
   'core/meet/gen_meet.mjs': [
     { file: 'core/meet/meet_link.mjs', from: 'maxMessageBytes: 280,', to: 'maxMessageBytes: 250,' },
   ],
+  'core/meet/gen_pin.mjs': [
+    // The TTL decides which status/guidance cases are fresh vs expired (and which sender fixes are stale), so
+    // shortening it must move computed states and labels, not just the echoed constant.
+    { file: 'core/meet/pin_link.mjs', from: 'ttlSec: 1800,', to: 'ttlSec: 1700,' },
+  ],
   'core/netloc/gen_netloc.mjs': [
     { file: 'core/netloc/netloc.mjs', from: "hkdfInfoPrefix: 'linkup-netloc-v1',", to: "hkdfInfoPrefix: 'linkup-netloc-probe'," },
   ],
