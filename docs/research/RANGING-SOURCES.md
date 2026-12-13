@@ -274,6 +274,12 @@ the choice decides the answer: 4 m walk at σ_r 0.5 m gives 7.8° from the true 
 start. Fix is one of two things, and the second is the one this document recommends: **either** report the
 ambiguity (multi-start from both sides of the claim, and refuse when both fit) **or** require the turn below.
 
+**Both fixes are now in the simulator** (`feat/rtt-motion-bearing-sim` `39d7fbb`, 7/7): it starts from both sides
+of the walk line and raises `ambiguous_geometry` when the two basins fit equally well, so a straight walk refuses
+instead of returning whichever basin its old start point favoured. The L-shaped numbers in (b) below are unaffected
+— a turn already breaks the mirror — and the straight-walk table above stands as the reason the refusal exists.
+The remaining gap is hardware, not method: `25b91a96` still owes the measured numbers.
+
 **(b) A turn breaks the mirror. An L-shaped walk is the minimum honest recipe.** Two legs at ~90°, 2° heading
 noise, peer 8 m away, median / p95 bearing error [R]:
 
