@@ -63,6 +63,13 @@ Every vector also records `errorToTruthM`; the test asserts the truth is always 
 - Not persisted; recomputed from RAM state.
 - Not logged with coordinates.
 
+### Ports
+
+| Port | Code | Tests |
+|---|---|---|
+| iOS | `ios/LinkUp/Signal/LocAssist.swift`; `AppState.refreshLocAssist` (runs with the radar sources refresh; anchors = paired friends with a BLE LOC or NET-LOC fix + a BLE sighting; `indoorWrong` = `Radar6.rssiContradictsGps` for any anchor); `FestivalMapView` dot + circle (`map.assistedPosition`); venue pick via `AppState.venueSelectionFix` | `LocAssistVectorTests`, `LocAssistUITests` (`-LinkUpUITestLocAssist`) |
+| Android | to do (same vectors) | — |
+
 ## Phase 2 — anonymous anchor beacons (DRAFT, needs approval; BLE + privacy change)
 
 Idea: non-friend LinkUp phones with a good fix advertise a **coarse** position so any phone nearby can

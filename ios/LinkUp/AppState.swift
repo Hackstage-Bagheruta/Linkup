@@ -469,6 +469,8 @@ final class AppState: ObservableObject {
     #if DEBUG
     /// UI tests: `-LinkUpUITestRadar6` seeds fake friends (no BLE, no location prompt).
     let radar6UITestFixture = ProcessInfo.processInfo.arguments.contains("-LinkUpUITestRadar6")
+    /// UI tests: `-LinkUpUITestLocAssist` (LOC-ASSIST 0fff0301): no own GPS, two friends at Sala Halo heard strongly.
+    let locAssistUITestFixture = ProcessInfo.processInfo.arguments.contains("-LinkUpUITestLocAssist")
     private var radar6FixtureTimer: Timer?
     #endif
     /// RADAR-3 §7 LOG-v1 counters (cumulative, in `relay_stats`; never coordinates).
@@ -815,7 +817,7 @@ final class AppState: ObservableObject {
     /// from an explicit button on step 2 (audit be1b09e0 §5.1).
     var firstRunStep: FirstRunStep {
         #if DEBUG
-        if radar6UITestFixture { return .done }
+        if radar6UITestFixture || locAssistUITestFixture { return .done }
         #endif
         return FirstRunSequencer.step(
             needsUsername: needsUsernameOnboarding,
@@ -1002,6 +1004,10 @@ final class AppState: ObservableObject {
         #if DEBUG
         if radar6UITestFixture {
             startRadar6Fixture()
+            return
+        }
+        if locAssistUITestFixture {
+            startLocAssistFixture()
             return
         }
         #endif
@@ -3677,13 +3683,13 @@ extension AppState {
         }
     }
 
-    /// LOC-FAR inside LOC-ASSIST: my GPS is "indoor-wrong" when a friend I hear strongly (fresh Kalman RSSI
-    /// > -65 dBm) is more than 10 m away by GPS — the same rule that turns the radar label into "close by".
+    /// LOC-FAR inside LOC-ASSIST: my GPS is "indoor-wrong" when a friend's fresh RSSI bounds the distance below
+    /// the GPS distance (RADAR-PRECISION F1 `rssiContradictsGps`, the rule behind the radar's "close by").
     private func ownFixIndoorWrong(own: CLLocation, anchors: [LocAssist.Anchor]) -> Bool {
         anchors.contains { a in
             let d = RadarDirectionMath.haversineDistanceMeters(lat1: own.coordinate.latitude, lon1: own.coordinate.longitude,
                                                                lat2: a.latitude, lon2: a.longitude)
-            return Radar6.strongRssiOverridesGps(gpsDistanceM: d, rssiDbm: a.rssiDbm, rssiAgeSec: a.rssiAgeSec)
+            return Radar6.rssiContradictsGps(gpsDistanceM: d, rssiDbm: a.rssiDbm, rssiAgeSec: a.rssiAgeSec)
         }
     }
 
@@ -3852,6 +3858,41 @@ extension AppState {
     // MARK: UI-test fixture (DEBUG only)
 
     #if DEBUG
+    /// LOC-ASSIST map fixture: my GPS is missing; Ana and Bob (good fixes inside Sala Halo) are heard at
+    /// −55 / −62 dBm, so the map shows "Approximate, via nearby friends" and the venue auto-selects Sala Halo.
+    private func startLocAssistFixture() {
+        let ana = Data(hexString: "a1a1a1a1a1a1a1a1")!
+        let bob = Data(hexString: "b2b2b2b2b2b2b2b2")!
+        let key = Data(repeating: 9, count: 32)
+        pairedFriends = [
+            PairedFriend(id: ana, displayName: "Ana", pairedAt: Date(), ed25519PublicKey: nil, x25519PublicKey: key),
+            PairedFriend(id: bob, displayName: "Bob", pairedAt: Date(), ed25519PublicKey: nil, x25519PublicKey: key),
+        ]
+        let seed = { [weak self] in
+            guard let self else { return }
+            let t = Date().timeIntervalSince1970
+            self.lastLocation = nil
+            self.locationSharing.debugSetReceivedFix(for: ana, Radar3.ReceivedFix(
+                latitude: 44.47522, longitude: 26.06903, accuracyMeters: 6, rxAt: UInt32(t)
+            ))
+            self.locationSharing.debugSetReceivedFix(for: bob, Radar3.ReceivedFix(
+                latitude: 44.47515, longitude: 26.06895, accuracyMeters: 8, rxAt: UInt32(t)
+            ))
+            let now = Date()
+            self.discoveredPeers = [
+                RadarPeer(userId: ana, displayName: "Ana", rawRSSI: -55, smoothedRSSI: -55, estimatedMeters: 2,
+                          lastSeen: now, peripheralId: UUID()),
+                RadarPeer(userId: bob, displayName: "Bob", rawRSSI: -62, smoothedRSSI: -62, estimatedMeters: 4,
+                          lastSeen: now, peripheralId: UUID()),
+            ]
+            self.refreshLocAssist(now: now)
+        }
+        seed()
+        radar6FixtureTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+            Task { @MainActor in seed() }
+        }
+    }
+
     private func startRadar6Fixture() {
         let ana = Data(hexString: "a1a1a1a1a1a1a1a1")!
         let bob = Data(hexString: "b2b2b2b2b2b2b2b2")!
