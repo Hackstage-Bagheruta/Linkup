@@ -76,9 +76,20 @@ struct FestivalMapView: View {
     @State private var selectedIssueReport: IssueReportSelection?
     @State private var showingOrganizerReports = false
 
-    /// HEAT-2: the heatmap exists for Nibiru only (VENUE-HALO: hidden when the venue has no heatmap).
+    /// HEAT-2: the v1 zone heatmap exists for Nibiru only (VENUE-HALO: hidden when the venue has no heatmap).
+    private var venueHasZoneHeatmap: Bool {
+        appState.heatZones != nil && appState.activeVenueHasHeatmap
+    }
+
     private var showsHeatmap: Bool {
-        appState.showsHeatmapLayer && appState.heatZones != nil && appState.activeVenueHasHeatmap
+        appState.showsHeatmapLayer && venueHasZoneHeatmap
+    }
+
+    /// HEAT-GRID v2: the ~50 m cell layer is drawn at ANY venue with a fresh grid snapshot (Android parity).
+    private var hasHeatGrid: Bool { appState.heatGridSnapshot != nil }
+
+    private var showsHeatGrid: Bool {
+        appState.showsHeatmapLayer && hasHeatGrid
     }
 
     var body: some View {
@@ -96,6 +107,7 @@ struct FestivalMapView: View {
                     issueReports: appState.issueReportPins,
                     heatZones: appState.heatZones?.zones ?? [],
                     heatmapLevels: showsHeatmap ? appState.heatmapZoneLevels : [],
+                    heatGridCells: showsHeatGrid ? (appState.heatGridSnapshot?.cells ?? []) : [],
                     assistedPosition: appState.assistedOwnPosition,
                     onSelectFeature: { feature in
                         selectedFeature = feature
@@ -315,7 +327,7 @@ struct FestivalMapView: View {
                     }
                     .accessibilityLabel("Show my location")
 
-                    if appState.heatZones != nil, appState.activeVenueHasHeatmap {
+                    if venueHasZoneHeatmap || hasHeatGrid {
                         HeatmapToggleButton(isOn: $appState.showsHeatmapLayer)
                     }
                 }
@@ -327,8 +339,11 @@ struct FestivalMapView: View {
             Spacer()
 
             HStack(alignment: .bottom) {
-                if showsHeatmap {
-                    HeatmapLegend(updatedAt: appState.heatmapUpdatedAt)
+                if showsHeatmap || showsHeatGrid {
+                    // Grid timestamp first, then the zone snapshot (Android `refreshHeatChrome`).
+                    HeatmapLegend(updatedAt: appState.heatGridSnapshot.map {
+                        Date(timeIntervalSince1970: TimeInterval($0.snapshotAt))
+                    } ?? appState.heatmapUpdatedAt)
                         .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
                 }
                 Spacer()
@@ -994,6 +1009,8 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
     /// HEAT-2: zone polygons and their levels; an empty `heatmapLevels` hides the layer.
     let heatZones: [HeatZone]
     let heatmapLevels: [HeatmapZoneLevel]
+    /// HEAT-GRID v2: verified ~50 m cells to draw; empty hides the grid layer.
+    var heatGridCells: [HeatGrid.PayloadCell] = []
     /// LOC-ASSIST (0fff0301): my approximate position from nearby friends (no usable GPS), local only.
     var assistedPosition: LocAssist.Estimate? = nil
     let onSelectFeature: (FestivalMapFeature) -> Void
@@ -1060,6 +1077,7 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
 
         // HEAT-2: crowd heatmap fill (applied now, or once the style finished loading).
         coordinator.syncHeatmap(zones: heatZones, levels: heatmapLevels, on: mapView)
+        coordinator.syncHeatGrid(heatGridCells, on: mapView)
 
         // LOC-ASSIST: "approximate, via nearby friends" dot + accuracy circle (never the GPS blue dot).
         coordinator.syncAssistedPosition(assistedPosition, on: mapView)
@@ -1128,6 +1146,8 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
         private var heatmapZones: [HeatZone] = []
         private var heatmapLevels: [HeatmapZoneLevel] = []
         private var appliedHeatmapLevels: [HeatmapZoneLevel]?
+        private var heatGridCells: [HeatGrid.PayloadCell] = []
+        private var appliedHeatGridCells: [HeatGrid.PayloadCell]?
 
         init(document: FestivalMapDocument, onSelectFeature: @escaping (FestivalMapFeature) -> Void) {
             self.document = document
@@ -1208,6 +1228,7 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
             recenterToVenue(on: mapView, is3D: currentIs3D, animated: false)
             applyPendingFocusIfReady(on: mapView, is3D: currentIs3D)
             applyHeatmap(on: mapView)
+            applyHeatGrid(on: mapView)
             applyAssistedCircle(on: mapView)
         }
 
@@ -1290,6 +1311,34 @@ private struct MapLibreCanvasRepresentable: UIViewRepresentable {
                 style.addLayer(fill)
             }
             style.layer(withIdentifier: Self.heatmapFillLayerId)?.isVisible = !heatmapLevels.isEmpty
+        }
+
+        static let heatGridSourceId = "heat-grid-cells"
+        static let heatGridFillLayerId = "heat-grid-fill"
+
+        /// HEAT-GRID v2: keeps the requested cells and applies them when the style is ready.
+        func syncHeatGrid(_ cells: [HeatGrid.PayloadCell], on mapView: MLNMapView) {
+            heatGridCells = cells
+            applyHeatGrid(on: mapView)
+        }
+
+        /// One fill layer of half-open cell boxes, same colours as the zone layer, at any venue.
+        private func applyHeatGrid(on mapView: MLNMapView) {
+            guard didConfigureLayers, let style = mapView.style, appliedHeatGridCells != heatGridCells else { return }
+            appliedHeatGridCells = heatGridCells
+            let shape = MLNShapeCollectionFeature(shapes: HeatmapStyle.gridFeatures(cells: heatGridCells))
+            if let source = style.source(withIdentifier: Self.heatGridSourceId) as? MLNShapeSource {
+                source.shape = shape
+            } else {
+                let source = MLNShapeSource(identifier: Self.heatGridSourceId, shape: shape, options: nil)
+                style.addSource(source)
+                let fill = MLNFillStyleLayer(identifier: Self.heatGridFillLayerId, source: source)
+                fill.fillColor = HeatmapStyle.fillColorExpression
+                fill.fillOpacity = HeatmapStyle.fillOpacityExpression
+                fill.fillOutlineColor = HeatmapStyle.fillColorExpression
+                style.addLayer(fill)
+            }
+            style.layer(withIdentifier: Self.heatGridFillLayerId)?.isVisible = !heatGridCells.isEmpty
         }
 
         /// VENUE-HALO: reload GeoJSON shape source, POI label annotations, and camera when switching venues.

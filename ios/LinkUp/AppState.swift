@@ -365,6 +365,8 @@ final class AppState: ObservableObject {
     @Published private(set) var heatmapZoneLevels: [HeatmapZoneLevel] = []
     /// HEAT-2: newest `updated_at` / `snapshot_at` behind the levels shown, nil with nothing to show.
     @Published private(set) var heatmapUpdatedAt: Date?
+    /// HEAT-GRID v2: the newest verified, unexpired ~50 m cell snapshot (BLE v2 BCAST or `GET /grid`), any venue.
+    @Published private(set) var heatGridSnapshot: HeatGridSnapshot?
     @Published private(set) var announcementNotificationStatus: AnnouncementNotificationAuthStatus = .notDetermined
     /// False until the system notification status was read once.
     @Published private(set) var notificationStatusKnown = false
@@ -555,6 +557,10 @@ final class AppState: ObservableObject {
     private var lastCrowdUplinkAt: UInt64?
     private var lastHeatmapFetchAt: UInt64?
     private var heatmapSyncInFlight = false
+    /// HEAT-GRID v2 (docs/spec/HEAT-GRID.md): verified grid snapshots (RAM only) and the v2 sync cadence.
+    private var heatGridStore = HeatGridClientStore()
+    private var lastGridUplinkAt: UInt64?
+    private var lastGridFetchAt: UInt64?
     /// A location fix older than this no longer places the phone at a stage.
     private static let maxLocationAgeSec: TimeInterval = 120
 
@@ -2210,10 +2216,14 @@ final class AppState: ObservableObject {
 
             case .heatmap:
                 // Verified at the §6.1 verify step (and relayed by the engine); the store adds the HEAT §5.5
-                // future_timestamp / expired / newer-than-latest rules.
+                // future_timestamp / expired / newer-than-latest rules. Payload version 2 is a HEAT-GRID cell grid.
                 guard let raw = try? frame.encode() else { return }
                 let t = now ?? UInt64(Date().timeIntervalSince1970)
-                applyHeatmapFrame(raw, nowSec: t)
+                if HeatGridCodec.isGridPayload(frame.payload) {
+                    applyHeatGridFrame(raw, nowSec: t)
+                } else {
+                    applyHeatmapFrame(raw, nowSec: t)
+                }
             }
 
         case .loc:
@@ -2329,9 +2339,17 @@ final class AppState: ObservableObject {
         return result
     }
 
-    /// Whether this phone may send a crowd report now (HEAT.md §2 rules 1–4 + the 60 s throttle).
-    func crowdUplinkPlan(now: Date) -> Result<HeatmapUplinkRules.Plan, HeatmapUplinkRules.Blocked> {
-        let fix = lastLocation.map {
+    /// HEAT-GRID v2: applies a BLE or `GET /grid` frame (same verify path) and refreshes the map snapshot.
+    @discardableResult
+    func applyHeatGridFrame(_ raw: Data, nowSec: UInt64) -> HeatGridClientStore.ApplyResult {
+        let result = heatGridStore.apply(rawFrame: raw, keyStore: keyStore, nowSec: nowSec)
+        updateHeatGridLayer(nowSec: nowSec)
+        return result
+    }
+
+    /// The phone's own fix as `HeatmapUplinkRules.Fix` (shared by the v1 and v2 uplink plans).
+    private var crowdUplinkFix: HeatmapUplinkRules.Fix? {
+        lastLocation.map {
             HeatmapUplinkRules.Fix(
                 lat: $0.coordinate.latitude,
                 lon: $0.coordinate.longitude,
@@ -2339,11 +2357,33 @@ final class AppState: ObservableObject {
                 timestampSec: $0.timestamp.timeIntervalSince1970
             )
         }
-        return HeatmapUplinkRules.plan(
+    }
+
+    /// HEAT-GRID v2: whether this phone may send a `POST /grid` now — the `/crowd` gates with its own cell instead
+    /// of a Nibiru zone, and its own 60 s floor (the server keeps a separate v2 rate table).
+    func gridUplinkPlan(now: Date) -> Result<HeatGridUplinkRules.Plan, HeatGridUplinkRules.Blocked> {
+        HeatGridUplinkRules.plan(
             sharingEnabled: shareCrowdData,
             crowd: crowdDisplay,
             crowdLevel: localCrowdLevel,
-            fix: fix,
+            fix: crowdUplinkFix,
+            lastUploadAt: lastGridUplinkAt,
+            nowSec: UInt64(now.timeIntervalSince1970)
+        )
+    }
+
+    /// PRIV-KEYLINK: `POST /grid` is signed with the crowd key, never with the anonymous report key.
+    func signGridUplink(_ plan: HeatGridUplinkRules.Plan) throws -> GridUplink {
+        try GridUplink.signed(plan, key: crowdSigningKey)
+    }
+
+    /// Whether this phone may send a crowd report now (HEAT.md §2 rules 1–4 + the 60 s throttle).
+    func crowdUplinkPlan(now: Date) -> Result<HeatmapUplinkRules.Plan, HeatmapUplinkRules.Blocked> {
+        HeatmapUplinkRules.plan(
+            sharingEnabled: shareCrowdData,
+            crowd: crowdDisplay,
+            crowdLevel: localCrowdLevel,
+            fix: crowdUplinkFix,
             zones: heatZones?.zones ?? [],
             lastUploadAt: lastCrowdUplinkAt,
             nowSec: UInt64(now.timeIntervalSince1970)
@@ -2357,7 +2397,8 @@ final class AppState: ObservableObject {
 
     /// One sync round: POST /crowd when the plan allows, GET /heatmap every re-emit period (90 s). A newer
     /// verified GET frame is also queued for BLE unchanged (hop 0, same signature), HEAT.md §6.
-    /// Both requests sit behind the opt-in gate: opted out (the default) → no network call at all.
+    /// Then the HEAT-GRID v2 round (`runHeatGridSync`). All requests sit behind the opt-in gate: opted out (the
+    /// default) → no network call at all.
     func runHeatmapSync(now: Date) async {
         guard let heatmapSync, heatmapSyncAllowed else { return }
         let t = UInt64(now.timeIntervalSince1970)
@@ -2368,17 +2409,59 @@ final class AppState: ObservableObject {
             _ = try? await heatmapSync.postCrowd(uplink)
         }
         // Symmetric window: a clock set back by more than the re-emit period must not block GET until it catches up.
-        if let last = lastHeatmapFetchAt, (t > last ? t - last : last - t) < UInt64(HeatConstants.reemitSec) { return }
-        lastHeatmapFetchAt = t
-        guard let response = try? await heatmapSync.fetchHeatmap(), let raw = response.frameData else { return }
-        if case .applied = applyHeatmapFrame(raw, nowSec: t), let frame = try? LinkUpFrame.decode(raw) {
-            relayEngine.originate(frame, now: t)
-            bleManager.notifyNewEligibleFrame(for: nil)
+        if Self.reemitDue(last: lastHeatmapFetchAt, now: t) {
+            lastHeatmapFetchAt = t
+            if let response = try? await heatmapSync.fetchHeatmap(), let raw = response.frameData,
+               case .applied = applyHeatmapFrame(raw, nowSec: t), let frame = try? LinkUpFrame.decode(raw) {
+                relayEngine.originate(frame, now: t)
+                bleManager.notifyNewEligibleFrame(for: nil)
+            }
         }
+        await runHeatGridSync(heatmapSync, now: now)
+    }
+
+    /// HEAT-GRID v2 round (Android `runGrid` + `runGridUplink`, same order): `GET /grid?cell=<own cell>` once per
+    /// re-emit period (90 s), then `POST /grid` when the plan allows (60 s floor). Runs only inside
+    /// `runHeatmapSync`, i.e. behind the same opt-in and foreground gates as `/crowd`. A verified, newer region
+    /// frame is also queued for BLE unchanged (hop 0, same signature), HEAT §6.
+    private func runHeatGridSync(_ heatmapSync: HeatmapSyncService, now: Date) async {
+        let t = UInt64(now.timeIntervalSince1970)
+        // Own cell from any last fix (no accuracy gate for a read, as on Android); no fix → no request.
+        if let location = lastLocation,
+           let ownCell = HeatGrid.cellIdOf(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude),
+           Self.reemitDue(last: lastGridFetchAt, now: t) {
+            lastGridFetchAt = t
+            if let response = try? await heatmapSync.fetchGrid(cellId: ownCell),
+               response.verifiedSnapshot(keyStore: keyStore, nowSec: t) != nil,
+               let raw = response.frameData,
+               case .applied = applyHeatGridFrame(raw, nowSec: t), let frame = try? LinkUpFrame.decode(raw) {
+                relayEngine.originate(frame, now: t)
+                bleManager.notifyNewEligibleFrame(for: nil)
+            }
+        }
+        if case let .success(plan) = gridUplinkPlan(now: now), let uplink = try? signGridUplink(plan) {
+            // Counted as an attempt either way, like /crowd.
+            lastGridUplinkAt = t
+            _ = try? await heatmapSync.postGrid(uplink)
+        }
+    }
+
+    /// GET cadence shared by `/heatmap` and `/grid`: once per re-emit period, symmetric so a clock set back does
+    /// not block fetching until it catches up.
+    private static func reemitDue(last: UInt64?, now t: UInt64) -> Bool {
+        guard let last else { return true }
+        return (t > last ? t - last : last - t) >= UInt64(HeatConstants.reemitSec)
+    }
+
+    /// HEAT-GRID v2: publishes the unexpired grid snapshot (nil once it expired, so nothing stale is drawn).
+    private func updateHeatGridLayer(nowSec: UInt64) {
+        let current = heatGridStore.current(nowSec: nowSec)
+        if current != heatGridSnapshot { heatGridSnapshot = current }
     }
 
     /// Fresh organizer STAGE_UPDATE crowd levels win on stage zones (HEAT.md §5.5); then one row per zone.
     private func updateHeatmapLayer(nowSec: UInt64) {
+        updateHeatGridLayer(nowSec: nowSec)
         guard let zones = heatZones?.zones else { return }
         for zone in zones {
             guard let stage = zone.stage,
