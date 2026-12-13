@@ -1067,6 +1067,9 @@ final class AppState: ObservableObject {
             self.uwbCoordinator.setLocalTokenHandler { friendID, token in
                 exchange.announce(localToken: token, for: friendID)
             }
+            self.uwbCoordinator.setLocalTokenRetractHandler {
+                exchange.retractLocalToken()
+            }
         }
         // UWB-FIND-GATE-DIAG: one `find_gate` record per Find start attempt. Without it the gate's verdict exists
         // only on the screen, and field run #2 could not say which of five conditions refused (find_sessions > 0,

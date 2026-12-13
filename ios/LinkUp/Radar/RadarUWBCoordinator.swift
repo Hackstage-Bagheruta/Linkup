@@ -308,7 +308,33 @@ final class RadarUWBCoordinator {
         latch?.reset()
         await ranging.start(friendID: friendID, ignoringFlag: true)
         syncFromRanging()
+        // UWB-TOKEN-RACE (field b9bbdee): the first phone to open Find used to give up for good after one 8 s wait
+        // if the friend had not opened Find yet. While Find stays open for this friend, retry an attempt that
+        // ended because the peer's token did not arrive; each retry mints a fresh session, so the token we answer
+        // with always belongs to a live one.
+        // Review B (RB-1): the loop also watches a session that is running — it may end later (silent, lost) while
+        // Find is still open, and then it is retried the same way.
+        var attempt = 1
+        while !Task.isCancelled, ranging.hasConsent(for: friendID), attempt < PrecisionRanging.findMaxAttempts {
+            try? await Task.sleep(nanoseconds: UInt64(PrecisionRanging.findRetryDelaySec * 1_000_000_000))
+            guard !Task.isCancelled, ranging.hasConsent(for: friendID) else { break }
+            switch ranging.state {
+            case .negotiating, .waiting, .precision:
+                continue
+            case .denied:
+                return
+            case .bluetooth:
+                guard PrecisionRanging.shouldRetryFind(attempt: attempt,
+                                                       consented: true,
+                                                       state: .bluetooth,
+                                                       lastRefusal: ranging.lastStartRefusal) else { return }
+                attempt += 1
+                await ranging.start(friendID: friendID, ignoringFlag: true)
+                syncFromRanging()
+            }
+        }
     }
+
 
     func stopFind(for friendID: Data) {
         ranging.setConsent(false, for: friendID)
@@ -332,6 +358,11 @@ final class RadarUWBCoordinator {
     /// DEBUG build, and the exchange never stores a token on disk.
     func setLocalTokenHandler(_ handler: ((Data, Data) -> Void)?) {
         ranging.onLocalToken = handler
+    }
+
+    /// UWB-TOKEN-RACE: forwards "the session behind the last token ended" to the exchange.
+    func setLocalTokenRetractHandler(_ handler: (() -> Void)?) {
+        ranging.onLocalTokenRetracted = handler
     }
 
     /// UWB-FIND-GATE-DIAG: one value per Find start attempt (which condition refused, and the capability answers that
