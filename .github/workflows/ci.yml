@@ -142,6 +142,12 @@ jobs:
       # FIELD-HEATMAP (176ee670): the crowd chain end to end against the shipped server entry point
       # (crowd upload -> signed 126 B frame -> BLE relay -> offline client store). docs/ops/FIELD-HEATMAP-CHECKLIST.md §1.
       - run: node server/heatmap/verify_local_e2e.mjs
+      # HEAT-SIDECAR (2c6d08ce, UPLINK-DEPLOY): the installer and the flip it produces, with no host.
+      # install.test.mjs pins what install.sh lays down (0600 env, public-only key table, no secret in the
+      # unit, symlinked ExecStart); selftest.mjs proves GET /org/v1/heat goes 503 heat_not_deployed -> 200
+      # zones[32] once the sidecar answers. docs/ops/HEAT-SIDECAR.md §3.
+      - run: node --test deploy/heat-sidecar/install.test.mjs
+      - run: node deploy/heat-sidecar/selftest.mjs
       # ORG-E2E-DEVICE fake-fire gate (review of c621606): tools/e2e/org_device_roundtrip.mjs writes a
       # real LOW-6 report (default category 4, fire_smoke) wherever it points, so it must never have a
       # default origin — a zero-argument run used to post a fabricated report at the production organizer.

@@ -367,6 +367,13 @@ keeps `heatmap_unavailable`. Neither ever invents a level: `zones`/`frame_hex` a
 error body, and the desk renders no row instead of an estimate. When an operator does deploy heat,
 nothing in the desk changes — the same panel starts showing the published levels.
 
+**Deploying it is one command now:** `deploy/heat-sidecar/` starts the heat service on the origin from
+*this* release payload (no second checkout) and supplies the `/health`, `/crowd`, `/heatmap`, `/loc/…`
+nginx locations this snippet does not have — `sudo deploy/heat-sidecar/install.sh`, then paste its
+include and reload. `docs/ops/HEAT-SIDECAR.md` has the runbook, the local proof (`503 heat_not_deployed`
+→ `200 zones[32]`) and the rollback. `deploy/org` still installs no heat service on its own; that ruling
+is unchanged.
+
 The seam between the two halves has its own runner, `tools/e2e/org_device_roundtrip.mjs`
 (device enroll → signed LOW-6 frame → device read-back → desk session → resolve → device observes).
 `--local` needs no credential and boots the server from the worktree; against this host the desk leg

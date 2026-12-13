@@ -1,0 +1,69 @@
+[Unit]
+# LinkUp heat SIDECAR — the crowd-heat service that runs next to the organizer backend on the same
+# origin: server/heatmap/server.mjs, loopback only, RAM only. Rendered and installed by
+# deploy/heat-sidecar/install.sh; see docs/ops/HEAT-SIDECAR.md.
+#
+# It reuses the organizer release payload (__RELEASE__), so this unit adds no second copy of the
+# code and a rollback of the org release moves the sidecar with it
+# (`deploy/org/rollback.sh` flips `current`, then `systemctl restart linkup-heat`).
+Description=LinkUp heat sidecar (HEAT-1 heatmap + NET-LOC mailbox, 127.0.0.1:__PORT__)
+Documentation=file:__RELEASE__/server/heatmap/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+Group=__USER__
+WorkingDirectory=__RELEASE__
+
+# Root-only, 0600: HEAT_SIGNING_SEED_HEX, HEAT_ORGANIZER_TOKEN, HEAT_TRUSTED_PROXIES, paths.
+# Never in this unit, never in the repository, never on a command line.
+EnvironmentFile=__ENV_FILE__
+Environment=NODE_ENV=production
+# The entry point is reached THROUGH the `current` symlink on purpose: that is the release layout
+# /opt/linkup-org uses, and server/heatmap/server.mjs resolves realpath before deciding it is the
+# main module (HEAT-SIDECAR/D6), so a symlinked start really serves instead of exiting 0.
+ExecStart=/usr/bin/node __RELEASE__/server/heatmap/server.mjs
+
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+KillSignal=SIGTERM
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=linkup-heat
+
+# --- hardening (same posture as deploy/uplink/linkup-uplink.service) -----------
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+# Nothing to write: every byte of state is in RAM (aggregator window, blind mailboxes).
+ReadWritePaths=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+# 32 zones + <= 50k blind mailboxes; RAM only, so a small cap is enough.
+MemoryMax=512M
+TasksMax=64
+LimitNOFILE=4096

@@ -30,8 +30,11 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://linkup.zuik.us.to/org/v1/healt
 curl -sS -o /dev/null -w '%{http_code}\n' https://linkup.zuik.us.to/org/v1/reports   # 404 (by design)
 ```
 
-`install.sh` inserts `include /etc/nginx/linkup-org.locations.conf;` into the uplink vhost's
-`server{}` block once (keeping a timestamped backup), then runs `nginx -t` before reloading.
+`install.sh` writes `current/kit/nginx/linkup-org.locations.rendered.conf` and **does not** edit a live
+vhost: paste the include into the `linkup.zuik.us.to` `server{}` block once, then `nginx -t` before
+reloading (docs/ops/ORG-DEPLOY.md §6). The include makes the desk and its API reachable; it does not
+make the heat service exist — `deploy/heat-sidecar/` is the kit that starts the second service and adds
+the `/health`, `/crowd`, `/heatmap` and `/loc/…` locations this diagram shows (docs/ops/HEAT-SIDECAR.md).
 
 ## Storage
 

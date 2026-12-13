@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -380,13 +382,13 @@ test('the trusted proxy IP feeds the Sybil IP-prefix rules', async (t) => {
  * Start the real CLI (`node server/heatmap/server.mjs`) on port 0 and resolve once it logs the bound port.
  * `stdout()` returns everything the child has printed so far, so a test can assert on single log lines.
  */
-async function spawnCli(t, extraEnv = {}) {
+async function spawnCli(t, extraEnv = {}, entry = SERVER_PATH) {
   const env = { ...process.env, HEAT_PORT: '0', HEAT_ORG_KEYS_PATH: TEST_ORG_KEYS_PATH };
   delete env.HEAT_REEMIT_SEC; // ambient env must not leak into the "nothing configured" case
   delete env.HEAT_GRID; // ... and must not switch the v2 routes on behind a test's back
   Object.assign(env, extraEnv);
 
-  const child = spawn(process.execPath, [SERVER_PATH], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [entry], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';
   child.stdout.setEncoding('utf8');
@@ -411,6 +413,29 @@ async function spawnCli(t, extraEnv = {}) {
   t.after(() => child.kill('SIGKILL'));
   return { base: `http://127.0.0.1:${port}`, stdout: () => stdout, output: () => stdout + stderr };
 }
+
+/**
+ * HEAT-SIDECAR [D6]: a deployment starts the entry point through a release symlink
+ * (`/opt/linkup-org/current/server/heatmap/server.mjs`, `deploy/heat-sidecar/linkup-heat.service.in`), and
+ * `current` -> `<release-id>`. Node only puts the entry point's realpath in `argv[1]` with
+ * `--preserve-symlinks-main`, so the old `path.resolve(argv[1]) === fileURLToPath(import.meta.url)` test
+ * was false through a symlink: the process started, opened no port, printed nothing and exited 0, which
+ * `Restart=always` reads as a healthy unit. This starts the CLI exactly that way and requires an answer.
+ */
+test('the CLI starts through a symlinked entry point (the release `current` layout)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'linkup-heat-symlink-'));
+  const linked = path.join(dir, 'server.mjs');
+  fs.symlinkSync(SERVER_PATH, linked);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const cli = await spawnCli(t, {}, linked);
+  const res = await fetch(`${cli.base}/health`);
+  assert.equal(res.status, 200);
+  const health = await res.json();
+  assert.equal(health.ok, true);
+  assert.equal(health.service, 'linkup-uplink');
+  assert.equal(health.zone_count, 32);
+});
 
 /**
  * HEAT-REEMIT-FIELD regression: `HEAT_REEMIT_SEC` used to reach the cache cycle and `/health` but not the

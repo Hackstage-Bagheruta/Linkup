@@ -2,13 +2,13 @@
 
 Verifies the full crowd heatmap chain: **Online Phone A (internet + opt-in) → `linkup.zuik.us.to` (`POST /crowd`, `GET /heatmap`) → signed `BCAST 0x06` frame (126 B) → BLE rebroadcast → Offline Phone B (Airplane Mode + Bluetooth ON) verifies and renders the heatmap on the map**.
 
-## Status — split by half (last checked 2026-12-13 00:36 UTC, teodor-mistral, task 176ee670)
+## Status — split by half (local half re-run 2026-12-13 05:12 UTC on `main@6dd666f`, live host re-probed 05:05 UTC)
 
 | Half of the chain | State | Evidence |
 |---|---|---|
-| Server + signed frame, local (no deploy needed) | **VERIFIED** | `node server/heatmap/verify_local_e2e.mjs` → 12/12 steps, §"Automated Local Verification" below |
-| Server suites (shipped) | **VERIFIED** | `node --test server/heatmap/server.test.mjs` → 20/20; `node --test core/heatmap/heatmap.test.mjs` → 9/9 |
-| Live host `linkup.zuik.us.to` | **BLOCKED — operator deploy** | `/health`, `/heatmap`, `/crowd` all `404` (re-checked 2026-12-13 00:36 UTC) |
+| Server + signed frame, local (no deploy needed) | **VERIFIED** | `node server/heatmap/verify_local_e2e.mjs` → **14/14** steps, §"Automated Local Verification" below |
+| Server suites (shipped) | **VERIFIED** | `node --test server/heatmap/server.test.mjs` → **41/41**; `node --test core/heatmap/heatmap.test.mjs` → **10/10** |
+| Live host `linkup.zuik.us.to` | **BLOCKED — operator deploy** | `/health`, `/heatmap`, `/crowd`, `/loc/*` all `404` and `/org/v1/health` reports `heat.lastError:"fetch failed"` (re-probed 2026-12-13 05:05 UTC). The missing piece is the **heat sidecar**, now installable: `deploy/heat-sidecar/`, `docs/ops/HEAT-SIDECAR.md` |
 | iOS simulator chain (`verify_ios_e2e.sh`) | **PENDING** — ania-gemini | needs a Mac with the iOS simulator; script is ready, no code change |
 | Android chain | **PENDING** — rares-gemini | `HttpUplinkService` against a local `server.mjs` (see §Android) |
 | 2–3 phone BLE + map render | **PENDING** — device owners | needs the physical phones and the venue; cannot be done from a workstation |
@@ -17,7 +17,7 @@ Verifies the full crowd heatmap chain: **Online Phone A (internet + opt-in) → 
 
 1. **Live server deployed (`deploy/uplink/RUNBOOK.md`):**
    - Run `curl -i https://linkup.zuik.us.to/health` → must return `HTTP/2 200` with `{"ok":true,"service":"linkup-uplink","zone_count":32,...}`.
-   - *Current status (re-checked 2026-12-13 00:36 UTC):* **BLOCKED on operator deploy** — `https://linkup.zuik.us.to/health`, `/heatmap` and `/crowd` all return `404` until `deploy/uplink/RUNBOOK.md` is executed on the host. Everything that does not need the live host is verified locally instead (§"Automated Local Verification").
+   - *Current status (re-probed 2026-12-13 05:05 UTC):* **BLOCKED on operator deploy** — `https://linkup.zuik.us.to/health`, `/heatmap`, `/crowd` and `/loc/<32 hex>` all return `404`, and `GET /org/v1/health` says `heat.lastError:"fetch failed"`: the desk is live, the heat service next to it is not. The install path for it is `deploy/heat-sidecar/install.sh` (`docs/ops/HEAT-SIDECAR.md`); the standalone `deploy/uplink/RUNBOOK.md` is the other deployment and is not needed for this one. Everything that does not need the live host is verified locally instead (§"Automated Local Verification").
 2. **Build & Organizer Key Provisioning:**
    - **Debug build:** `OrganizerKeyStore.loadBundled()` includes demo `key_id = 1` matching `server/heatmap/server.mjs` default demo key (`server/heatmap/fixtures/org_keys.test.json`). Use Debug builds for local/test verification.
    - **Release build (AUDIT-1):** `ios/LinkUp/Resources/org_keys.json` ships empty (`[]`), so Release builds drop `HEATMAP` frames with `unknown_key` until the human lead provisions the deployed server's public key (printed by `deploy/uplink/install.sh`) into the build or via organizer QR scan.
@@ -74,30 +74,32 @@ same modules the phones run (`core/heatmap/heatmap.mjs`, including the BLE path 
 node server/heatmap/verify_local_e2e.mjs
 ```
 
-Evidence, run 2026-12-13 on node v22.23.4 (linux/x64), branch `fix/heat-reemit-effective` (re-run after
-HEAT-REEMIT-FIELD: `reemit_sec` in the body now equals `/health`):
+Evidence, re-run 2026-12-13 05:12 UTC on `main@6dd666f` (node v22.23.4, linux/x64) — the same script, now
+including the HEAT-GRID v2 steps 13/14 that landed with `feat/heat-grid-server`:
 
 ```text
 PASS  1 GET /health                                        200 zone_count=32 key_id=1 reemit_sec=2
 PASS  2 POST /crowd rejects a bad signature                400 bad_signature
 PASS  3 POST /crowd accepts 3 signed uplinks (zone 0, level 3) 3x 204 from 198.51.1.10,198.51.2.10,198.51.3.10
 PASS  4 POST /crowd rate-limits one install (60 s)         429 rate_limited
-PASS  5 GET /heatmap returns the signed snapshot           200 frame=126 B snapshot_at=1797122583 (252 hex chars) reemit_sec=2 == /health
-PASS  6 frame verifies as the phones verify it             ok key_id=1 kind=0x06 zone0=3 msg_id=96074371ab7f6835 src_id=21fe31dfa154a261
-PASS  7 hop-1 and hop-2 relay stay verifiable (the BLE path) hop1=d1a613021b929d09 hop2=+82c4c3042d46fefd bytes=134/142 hop3 refused
+PASS  5 GET /heatmap returns the signed snapshot           200 frame=126 B snapshot_at=1797138693 (252 hex chars) reemit_sec=2 == /health
+PASS  6 frame verifies as the phones verify it             ok key_id=1 kind=0x06 zone0=3 msg_id=6add6d2cf6bc3b27 src_id=21fe31dfa154a261
+PASS  7 hop-1 and hop-2 relay stay verifiable (the BLE path) hop1=e6bfc50918b390e1 hop2=+09070ac2f66f19b9 bytes=134/142 hop3 refused
 PASS  8 an offline phone applies the relayed frame         applied zone0=3 hop=1; replay ignored (not_newer)
 PASS  9 an empty org_keys.json (Release, AUDIT-1) rejects the frame dropped with unknown_key_id, as AUDIT-1 predicts
-PASS 10 the snapshot is cached for reemit_sec, then re-signed cached within 2s, new msg_id=610155ee80e72c4b snapshot_at=1797122585
-PASS 11 the frame expires after ttl_sec=300               valid at snapshot_at+300, expired at +301
-PASS 12 POST /organizer overrides a zone in the next snapshot 403 without bearer; zone0 3 -> 4 immediately (cache invalidated)
+PASS  10 the snapshot is cached for reemit_sec, then re-signed cached within 2s, new msg_id=51ad66ff8f19b5cd snapshot_at=1797138695
+PASS  11 the frame expires after ttl_sec=300               valid at snapshot_at+300, expired at +301
+PASS  12 POST /organizer overrides a zone in the next snapshot 403 without bearer; zone0 3 -> 4 immediately (cache invalidated)
+PASS  13 HEAT_GRID unset: /grid is an unknown path         404 not_found on GET and POST /grid; /health has no grid fields
+PASS  14 HEAT_GRID=1: 3 v2 uplinks -> GET /grid region frame 204 x3 then 429; 200 cell=239070057917 level=3 bucket=0 frame=116 B ttl=300 reemit=2 grid_cell_count=1
 
-12/12 steps passed on node 22.23.4 (linux/x64), server pid 392203 closed
+14/14 steps passed on node 22.23.4 (linux/x64), server pid 1147823 closed
 ```
 
 Shipped suites, same revision:
 
 ```text
-$ node --test server/heatmap/server.test.mjs   # tests 23  pass 23  fail 0
+$ node --test server/heatmap/server.test.mjs   # tests 41  pass 41  fail 0
 $ node --test core/heatmap/heatmap.test.mjs    # tests 10  pass 10  fail 0
 ```
 
@@ -105,7 +107,8 @@ What this proves: upload `204`, `GET /heatmap` `200` with the exact 7-key body f
 `docs/ops/UPLINK-API.md` §6.3, a **126 B** hop-0 frame that verifies against the org-key table, the same
 frame still verifying after one and two BLE relays (134 B / 142 B, hop trace 1 and 2), a third relay
 refused, an offline client store applying the relayed frame (and ignoring the replay), expiry at `ttl+1`,
-and the organizer override reaching the next snapshot with the cache invalidated. What it does **not**
+the organizer override reaching the next snapshot with the cache invalidated, and both HEAT-GRID v2 states
+(the `/grid` routes absent with `HEAT_GRID` unset, then present and signing a 116 B region frame with it on). What it does **not**
 prove: a real BLE link, the map render, and the live host — those are the rows still PENDING in the status
 table above.
 

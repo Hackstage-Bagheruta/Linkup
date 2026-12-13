@@ -1041,7 +1041,27 @@ export function createHeatServer({
   return { server, aggregator, start, orgKeys, zoneCount };
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+/**
+ * CLI detection [D6, the trap `server/org/server.mjs` already fixed]: compare REAL paths.
+ *
+ * `node /opt/linkup-org/current/server/heatmap/server.mjs` is how the sidecar is started
+ * (`deploy/heat-sidecar/`), and `current` is a symlink to the release directory. Node only resolves
+ * the entry point's realpath with `--preserve-symlinks-main`, so `path.resolve(process.argv[1])`
+ * keeps the symlink and never equals this module's realpath: the process started, opened no port,
+ * logged nothing and exited 0 — while `Restart=always` reported the unit as healthy. A service must
+ * not depend on a flag for its very first line of behaviour.
+ */
+function realPathOrNull(value) {
+  if (!value) return null;
+  try {
+    return fs.realpathSync(value);
+  } catch {
+    return path.resolve(value);
+  }
+}
+
+const isMain = Boolean(process.argv[1])
+  && realPathOrNull(process.argv[1]) === realPathOrNull(fileURLToPath(import.meta.url));
 if (isMain) {
   const port = Number(process.env.HEAT_PORT || process.env.PORT || 8787);
   const host = process.env.HEAT_HOST || '127.0.0.1';
