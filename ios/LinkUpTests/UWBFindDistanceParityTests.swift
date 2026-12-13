@@ -298,4 +298,60 @@ final class UWBFindDistanceParityTests: XCTestCase {
         XCTAssertNil(UWBFindDistance.display(.nan))
         XCTAssertNil(UWBFindDistance.display(-1))
     }
+
+    // MARK: - REVIEW find-uwb-distance (cross-model review, glm): the seams the branch's one test does not pin
+
+    /// RED today: a raw range in [0.995, 1.0) is under a metre, so it takes the two-decimal path — and `%.2f`
+    /// rounds its centimetres up to `1.00 m`. That is a SECOND rendering of one metre: the whole-metre rule
+    /// already owns the figure and prints `1 m`. A user walking the last centimetres sees three formats in
+    /// ~1 cm of travel: `0.99 m` → `1.00 m` → `1 m` (probe run, swift 6.3.2: display(0.995)=="0.99 m",
+    /// display(0.996)=="1.00 m", display(1.004)=="1 m").
+    ///
+    /// This test pins the seam, not the fix: either clamp the sub-metre path (`0.99 m`) or hand the value to
+    /// the whole-metre rule (`1 m`) — but a two-decimal `1.00 m` is unruled and must go.
+    func testTheSubMetrePathNeverInventsASecondWholeMetreFormat() {
+        for meters in [0.995, 0.996, 0.999, 0.9999] {
+            XCTAssertNotEqual(UWBFindDistance.display(meters), "1.00 m",
+                              "raw \(meters) m renders a two-decimal whole metre the rule prints as '1 m'")
+        }
+    }
+
+    /// RED today: `display` guards against negative/NaN/infinite but not against a huge FINITE "range".
+    /// `display(1e18)` prints a 19-digit figure ("1000000000000000000 m", probe-verified), and `display(1e20)`
+    /// — still finite, still positive — TRAPS the process at `Int(meters.rounded())` (SIGILL, exit 132,
+    /// probe-verified; the same seam exists in `UWBFindFeed.plot`'s label on the base branch). A garbage
+    /// `NINearbyObject.distance` (a Float, so up to ~3.4e38) would kill the Find screen instead of falling
+    /// back to the bands. Pin: past a sane cap the range is not a range — nil, exactly like negative/NaN.
+    func testARangeBeyondAnySaneCapIsNotARange() {
+        XCTAssertNil(UWBFindDistance.display(1e18),
+                     "a 1e18 m 'distance' is the same class of garbage as NaN, and must not print 19 digits")
+    }
+
+    /// GREEN pins for the seams the review was asked about, so they stay deliberate:
+    /// 9.99 m and 10 m land on the same whole metre; zero is a number now (the old copy said "Close by");
+    /// +inf is refused like NaN; the age suffix switches on at exactly `staleAfterSeconds` and counts whole
+    /// floored seconds, however large.
+    func testReviewBoundariesStayDeliberate() {
+        XCTAssertEqual(UWBFindDistance.display(9.99), "10 m")
+        XCTAssertEqual(UWBFindDistance.display(9.5), "10 m")
+        XCTAssertEqual(UWBFindDistance.display(10.0), "10 m")
+        XCTAssertEqual(UWBFindDistance.display(0.0), "0.00 m")
+        XCTAssertEqual(UWBFindDistance.display(0.99), "0.99 m")
+        XCTAssertEqual(UWBFindDistance.display(1.004), "1 m")
+        XCTAssertNil(UWBFindDistance.display(.infinity))
+        XCTAssertEqual(UWBFindDistance.display(12.4, ageSeconds: 1.999), "12 m")
+        XCTAssertEqual(UWBFindDistance.display(12.4, ageSeconds: UWBFindDistance.staleAfterSeconds),
+                       "12 m · 2 s old")
+        // No minutes, no cap on the wording: an hour-quiet session says so in seconds.
+        XCTAssertEqual(UWBFindDistance.display(5.0, ageSeconds: 3599), "5 m · 3599 s old")
+        // The main number is a NUMBER: never the tilde form, never a band word, whatever the distance.
+        for meters in [0.0, 0.4, 0.99, 1.0, 2.34, 9.99, 24.96] {
+            let text = UWBFindDistance.display(meters, ageSeconds: 3.0)
+            XCTAssertNotNil(text)
+            XCTAssertFalse(text!.contains("~"), "the main number is the raw range, not the approximate copy")
+            XCTAssertFalse(text!.contains("Close by"))
+            XCTAssertFalse(text!.lowercased().contains("nearby"))
+            XCTAssertFalse(text!.contains("±") || text!.contains("°") || text!.lowercased().contains("sigma"))
+        }
+    }
 }
