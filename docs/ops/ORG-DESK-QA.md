@@ -205,6 +205,13 @@ Two defects, both visible to the operator (D3/D4):
   with no signature as `"signed"`. The badge is therefore structural, not cryptographic — it must not be
   read as "the server verified this signature".
 
+Both are fixed by ANNOUNCE-DESK-TEXT (br `feat/announce-desk-text`): the announcements DTOs carry `text`
+decoded out of the signed frame, `title`/`body` derived from exactly what was signed (plus `stage` for a
+stage update), and `verify: {ok, key_id}` — a real Ed25519 check against the desk's own key. The frame
+bytes are unchanged, so a phone sees the same wire artifact. On the desk side `mapAnnouncement()` and
+`describeSendResult()` show `signed` only when the service reports `verify.ok`, and `Signature unverified`
+with the server's reason when it reports a failure.
+
 ### 4.5 — 05 Venue and POI status: PASS
 
 Same endpoint as 4.2 (`GET /org/v1/venues`, 200, 4901 B):
@@ -236,8 +243,8 @@ Not a defect in the desk — the shipped client never calls it. `docs/ops/ORGANI
 |----|-----|---------|
 | D1 | **high (demo)** | `GET /org/v1/heat` → 503 `heatmap_unavailable` ×3; no crowd heat data. Upstream failure on CT120's side; the desk degrades correctly. |
 | D2 | med | Deployed desk == `main@24d743e`; `origin/main` is 2 desk commits ahead (`659e894`, `6327f6f`) including the `heat_not_deployed`/`heatError` distinction. Redeploy would give clearer heat wording. |
-| D3 | med | Announcement history shows no text: DTO `title`/`body` are `null`, text lives only in `frame_hex`, so rows read "alert announcement" with an empty body (§4.4). |
-| D4 | med | Frame state "Signed" is structure-only — no `sig`/`verify` in the DTO, and `structure_ok` + absent signature maps to `"signed"`. Not a cryptographic verification. |
+| D3 | med | **fixed** on br `feat/announce-desk-text` (ANNOUNCE-DESK-TEXT): announcement history showed no text — DTO `title`/`body` were `null` and the text lived only in `frame_hex`, so rows read "alert announcement" (§4.4). |
+| D4 | med | **fixed** on br `feat/announce-desk-text` (ANNOUNCE-DESK-TEXT): "Signed" was structure-only — the DTO now carries `verify: {ok, key_id}` from a real Ed25519 check and the desk refuses to show `signed` when the service reports a failure. |
 | D5 | low | `/org/v1/venues` venue name + 32-zone catalogue are discarded by `mapVenues()`; every POI's "Kind" renders as `poi` (the DTO ships `zone_id`, no `kind`). |
 | D6 | low | No GeoJSON in `/org/v1/venues`, so the map always draws the bundled fixture; attribution correctly says so. |
 | D7 | low (docs) | `ORGANIZER-QA.md` §2.3 expects `GET /org/v1/whoami` (404 live) and §3.1 a status filter of active/escalated/expired/resolved, but the shipped desk filters `new/escalated/expired/resolved/dismissed` client-side. Doc drift, not a code bug. |
