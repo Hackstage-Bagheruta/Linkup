@@ -1,0 +1,312 @@
+# IOS-UWB-SPIKE — two iPhones, one debug build, distance live, an arrow only when the OS measured one
+
+**Task `89220f17`.** Branch `feat/ios-uwb-spike-89220f17`, off `origin/main` @ `6b6f976`. **Debug-only. No wire
+change. Nothing merged.** Companion rules: `docs/spec/UWB-FINDING.md` (states + copy),
+`docs/research/uwb-repos-ios.md` (what the five mined sources actually do), `docs/spec/FIND-COMPASS.md` (frozen
+modes). Sibling field kit: `docs/ops/UWB-FIELD-TEST.md` (branch `docs/uwb-field-test`) — this document is the
+iOS half of its §1 and answers its §1.3 `[PENDING 89220f17]` steps.
+
+This is the rig that answers three questions in one sitting, on hardware, with two people and no laptop:
+
+1. Do two iPhones range at all (`NISession` running, distance live)?
+2. Does the OS hand us a **direction**, or only a distance?
+3. Does the screen stay honest when it does not — no arrow, "direction unknown", never a guess?
+
+---
+
+## 1. What this rig is, and the five things it refuses
+
+| Refusal | Why, with the citation |
+|---|---|
+| **No `RANGE 0x08` frame is ever sent** | `UWB-FINDING` §3.2: `0x08` is "Other → drop" in every shipped build; §3.3 is an unanswered yes/no; §3.4 keeps `RANGE` out of scope. The spike implements no frame, no key, no `session_id`, no sequence counter. The token never touches the LinkUp wire, so no phone, server or peer ever sees it outside the room. |
+| **No arrow without a measured direction** | `UWB-FINDING` REQ-C. `UWBSpikeFinding.declare` produces `arrowDeg` only from an OS-measured angle that is finite and ≤ 5 s old (FIND-COMPASS `arrowExitSec`); every other case is `look_around` + `… · direction unknown`. |
+| **No two-decimal metre figure in product copy** | `UWB-FINDING` §6.6 rule 1 / `uwb-repos-ios.md` §7.2 B7: Apple's sample and all four mined repos print `Distance %.2f m`; we are not entitled to it. The product-shaped label is `~3.2 m` or `Close by`. The **raw** two-decimal number exists on this screen, labelled `Distance (raw)`, because a tape check needs it — measurement instrument, not attendee copy. |
+| **No camera assistance in the v1 session** | Appendix R Q2 / `uwb-repos-ios.md` §7.1 V14, §7.3 D14. `isCameraAssistanceEnabled` is **off** by default; one explicit toggle turns it on for the §5.1 A/B control run, and the screen says so in red while it is on. A camera-assisted angle is never reported as a radio measurement. |
+| **Never an Android ↔ iPhone session** | `docs/ops/UWB-FIELD-TEST.md` §2 is a MUST-NOT: that pair must say "direction unknown", and an arrow there is our bug. An Android phone cannot mint or read an `NIDiscoveryToken` (`uwb-repos-ios.md` §6.1: the one both-platform codebase sets `discoveryToken = null` on Android), so this screen has no path for it: the codec refuses anything that is not a spike code, and the gate refuses a peer token that cannot measure distance. Guarded by `UWBSpikeGateTests.testAnAndroidStylePeerCodeNeverReachesASessionOrAnArrow`. |
+
+Two further limits, stated rather than implied:
+
+- **iPhone ↔ iPhone only.** There is no cross-platform arrow anywhere in this rig (`uwb-repos-ios.md` §6.2).
+- **Debug builds only.** Every file that can exchange a token is inside `#if DEBUG`; `tools/release_leak_sweep.py`
+  passes on this branch (11 PASS / 0 FAIL). In a release build the code does not exist.
+
+---
+
+## 2. How the token gets across (out of band, phone to phone)
+
+`NIDiscoveryToken` is serialised exactly one way — `NSKeyedArchiver.archivedData(withRootObject:requiringSecureCoding:)`,
+decoded with `NSKeyedUnarchiver.unarchivedObject(ofClass: NIDiscoveryToken.self, from:)` (`uwb-repos-ios.md`
+§7.1 V1/V2, three independent sources). `UWBSpikeTokenCodec` then renders the bytes two ways:
+
+| Form | Shape | Use |
+|---|---|---|
+| QR | `linkup://uwb-spike?v=1&c=<base64url>&k=<fnv1a32 hex>` | drawn by `QRCodeImage` (the same renderer as the attendee pairing code), read by the **existing** `QRScannerView` on the other phone |
+| Typed | `UWB1-XXXX-XXXX-…-XXXXXXXX` (Crockford base32, 4-char groups, checksum last) | read off the screen and typed, when the camera cannot see the other screen |
+
+**Phone to phone, no third device, no tether.** Nothing in this path needs a laptop, a network, a server or the
+LinkUp wire: the QR is on one screen, the camera on the other, and both phones are on the same Wi-Fi-less
+footing (airplane mode is fine; only Bluetooth/Location prompts belong to the rest of the app).
+
+**The fingerprint rule.** Each screen shows `Code fingerprint` — the 8 hex digits that also appear as `&k=` in
+its QR. If the two people disagree about whether the right code was scanned, compare those 8 characters: phone
+A's `Code fingerprint` must equal the `k` inside the code B scanned. This exists because the classic two-phone
+failure is a *stale* token, not a broken radio.
+
+**The size measurement the spec wants, and the two different caps.** `UWB-FINDING` §3.1 has `token_len ≤ 420`
+for the parked `RANGE` frame and records that no published archived-token size exists in any of the five
+sources — so it stayed a measurement. The screen prints `Archived token: <N> B` and
+`Fits the parked RANGE cap (420 B): yes | no — report this`, from the live token.
+
+The 420 B cap is **reported, never enforced**. Enforcing it here would be a category error — it belongs to a
+wire format this spike does not implement — and it would block the very field check that measures whether the
+cap binds. What *is* enforced is the carrier's own limit (`maxTokenBytes = 1200`, a shape rule: a
+level-M QR holds ~2000 bytes), and it refuses rather than truncates, because a truncated token decodes into a
+*different* token.
+
+---
+
+## 3. Which two phones, and how to install on both
+
+### 3.1 The phones
+
+**Any two iPhones from iPhone 11 onwards.** U1 or newer. **Not** iPhone SE (2nd/3rd gen) and **not** iPhone 16e:
+they have no UWB radio and this screen will say so (no `Precise distance`) instead of pretending.
+
+**Same iOS version: not required, but both on iOS 17 or later is what makes the run decisive.**
+
+| Combination | Result |
+|---|---|
+| both iOS 17+ | full run: each phone reads the *peer's* capabilities off the token (the `Peer …` rows), so a distance-only pair is known before the first sample. **Use this.** |
+| iOS 16 + iOS 17+ | session still runs and distance is still real, but the iOS 16 phone cannot read the peer's capability block, so the gate reports `directionExpected: false` → distance-only, no arrow. Record it as "unknown", not "no direction". |
+| both iOS 16 | same as above on both sides. The app's deployment target is iOS 16, so it installs, but treat results as capability-unknown. |
+
+The other two spare iPhones are worth having: if the pair produces no samples, swapping one phone distinguishes
+"the rig is broken" from "this unit is broken" in one minute.
+
+### 3.2 Scheduling, and why the spike must not overwrite the main build
+
+As of @alex-claude's 89220f17 note the physical iPhones stay on **`main`** for the Compass/PIN test, and a UWB
+spike build goes onto **two** of them only on the human lead's explicit request. That has one sharp build
+consequence: this app's bundle identifier is `org.linkup.app`, the **same** as the main build, so installing the
+spike over it *replaces* it — the phone then cannot run the Compass/PIN test until `main` is reinstalled.
+
+Two ways to avoid that, pick one before the trip:
+
+| Option | How | Cost |
+|---|---|---|
+| **Coexist (recommended)** | give the spike build its own identity: `sed -i '' -e 's/org\.linkup\.app\.tests/org.linkup.app.spike.tests/' -e 's/org\.linkup\.app\.uitests/org.linkup.app.spike.uitests/' -e 's/org\.linkup\.app\.widget/org.linkup.app.spike.widget/' -e 's/org\.linkup\.app/org.linkup.app.spike/' ios/project.yml` then `xcodegen generate`. Both apps stay installed; the two badges read **LinkUp** and **LinkUp** (the display name is unchanged), so rename the spike one: change `CFBundleDisplayName` to `LinkUp SPIKE` in the same file. **This edit is local to the spike checkout — never merge it.** | one `sed` + one label edit |
+| Replace, then restore | install over `org.linkup.app`, and after the UWB run `git switch main && cd ios && xcodegen generate` and run the main build again on both phones | a reinstall of `main` on two phones after the trip |
+
+The app and its widget extension must share a prefix, which is why the widget and the test bundles are rewritten
+in the same `sed`: an extension whose identifier does not prefix-match the host app fails to embed.
+
+### 3.3 Install the same build on both (for the person holding the phones, no build knowledge assumed)
+
+On the Mac, once:
+
+1. `git fetch origin feat/ios-uwb-spike-89220f17 && git switch feat/ios-uwb-spike-89220f17`
+2. `cd ios && xcodegen generate` (creates `LinkUp.xcodeproj` from `project.yml`)
+3. `open LinkUp.xcodeproj`
+
+Per phone (do it twice):
+
+4. Plug the iPhone in with a cable. Unlock it. If it asks "Trust This Computer?", tap **Trust** and enter the passcode.
+5. On the phone: **Settings ▸ Privacy & Security ▸ Developer Mode ▸ On**, then restart the phone. (Once per phone;
+   iOS 16+ requires it before Xcode can install.)
+6. In Xcode: top bar ▸ the scheme is **LinkUp** ▸ the destination dropdown ▸ pick the connected iPhone.
+7. **Signing & Capabilities** tab ▸ Team = your Apple Developer team ▸ bundle identifier stays `org.linkup.app`
+   (if it complains about the identifier, append a unique suffix, e.g. `org.linkup.app.spike`; the phones only
+   need to match each other in team, not in bundle id).
+8. Press **⌘R** (Run). First install asks the phone to trust the developer: **Settings ▸ General ▸ VPN & Device
+   Management ▸ Developer App ▸ Trust**, then run again.
+9. Repeat 4–8 on the second phone **with the same team and the same build** — same commit, same configuration
+   (Debug), so the two phones run identical code.
+
+Command-line equivalent (one phone at a time, phone connected and trusted):
+
+```bash
+cd ios
+xcodegen generate
+xcodebuild -project LinkUp.xcodeproj -scheme LinkUp \
+  -destination 'generic/platform=iOS' -configuration Debug \
+  DEVELOPMENT_TEAM=<team id> -allowProvisioningUpdates build
+# install (record the DerivedData path from the build log, or use -derivedDataPath ./build):
+xcrun devicectl device install app --device <phone udid> \
+  ./build/Build/Products/Debug-iphoneos/LinkUp.app
+```
+
+Sanity check before walking into the room: on **each** phone, **Settings (tab) ▸ Developer** must show
+**"iPhone to iPhone UWB spike"**. If that row is missing, the phone has a Release build — reinstall Debug.
+
+---
+
+## 4. The two-phone steps (order matters in exactly two places)
+
+Both people stand in the room. **Phone A and phone B are interchangeable; "A" is simply whoever scans second.**
+
+> **The two places order matters:**
+> **(i) Show before you scan** — a phone can only show its QR while its own screen is on this page; you cannot
+> scan and be scanned with the same camera at the same moment.
+> **(ii) Do not press `New code` after the exchange.** That mints a fresh discovery token, and the code the other
+> phone is holding becomes stale — the session then never produces samples and looks broken. Leaving the screen
+> is safe (the code stays alive); pressing `New code` is not. If you had to press it, rescan.
+
+| # | Phone A | Phone B |
+|---|---|---|
+| 1 | Open **Settings ▸ Developer ▸ iPhone to iPhone UWB spike**. Wait for the QR. | Same. |
+| 2 | Write down: model, iOS version, `Archived token: N B`, `Code fingerprint`, and the three rows `Precise distance` / `Direction` / `Extended distance`. | Same. |
+| 3 | Hold the phone up so B can see the QR. | Tap **Scan**, point the camera at A's QR → "Peer UWB code captured." appears in B's field. |
+| 4 | — | Confirm B's field contains a `linkup://uwb-spike?…` payload, then **keep B on this screen** (B's own QR is now hidden behind the scanner sheet: tap **Done** to get back to it). |
+| 5 | Tap **Scan** at B's QR → A's field fills. Tap **Done**. | — |
+| 6 | Tap **Start ranging**. Allow the **Nearby Interaction** prompt if it appears ("Allow LinkUp to find devices near you"). | Tap **Start ranging**. Allow the same prompt. |
+| 7 | Within 1–3 s `Samples` climbs and `Distance (raw)` shows metres. `Phase` reads `running · direction expected: true\|false`. | Same. |
+
+**Starting order:** either phone may tap **Start ranging** first — the samples begin when **both** are running,
+so the only wrong order is one of you never pressing it. What is *not* symmetric is the code exchange (steps
+3–5): whoever scans second must be shown a QR that is still current.
+
+If nothing appears within ~10 s, check in this order, and **do not** record distances from a dead session:
+
+1. Do both phones show `running`? (A phone still on `token ready` never tapped Start.)
+2. Do the fingerprints agree with the codes that were exchanged? (Stale token = rescan.)
+3. Did one phone go to the Home screen in between? **Backgrounding stops the session by design** (field kit
+   §1.3 step 10); bring it back, tap Start on both.
+4. `Phase: refused: peer_no_precise_distance` → the peer token says no precise distance; check the models (SE/16e?).
+5. `Checksum mismatch: expected … read …` → the typed code was mistyped; rescan instead of retyping.
+
+### 4.1 The measurement pass (tape marks from the field kit)
+
+**0.5 / 1 / 3 / 5 m** — same four marks as `docs/ops/UWB-FIELD-TEST.md` §4, plus an optional 8 m. Phone A stays
+put; B stands on each mark. At each mark wait ~5 s, then read on A:
+
+- `Distance (raw)` in metres (a tape check needs the raw figure; the product label is next to it),
+- whether an **arrow** is drawn,
+- `Samples with a direction` — **the decisive number**,
+- the `label` text **verbatim** (`~3.2 m`, `~3.2 m · direction unknown`, `Close by`).
+
+Then two passes that exist to catch a lying arrow:
+
+| Pass | Do | Must happen |
+|---|---|---|
+| **Obstruction** | at 1 m, step a body between the phones | the arrow disappears within the 5 s hold (FIND-COMPASS `arrowExitSec`) and the label gains `· direction unknown`. The `Age` row shows how old the last direction really is, which is the number to record — see §6 item 3 about the field kit's stricter "2–3 s" phrasing. |
+| **Overhead** | hold B directly above A | no arrow, `direction unknown`: the shipped `UWBDirectionMath` refuses below `minHorizontalProjection = 0.05` (`RadarUWBCoordinator.swift`) |
+| **Background** | Home on A, then back | `Phase` leaves `running`, the log records `app backgrounded: stopping the session`, and nothing resumes by itself |
+| **Camera A/B** | repeat the 0.5/1/3/5 walk with `Camera assist control run` **on** | a second set of numbers. Never report a camera-assisted angle as a radio measurement; if an arrow appears only in this pass, that is the answer for the product too (`UWB-FINDING` §2.1 caveat 1). |
+
+**Disable/unpair, screen lock, or Wi-Fi: irrelevant here.** Nothing in this path touches the network; airplane
+mode changes nothing.
+
+---
+
+## 5. Verification: what ran, what could not, and why
+
+### 5.1 Ran here (executed, not claimed)
+
+```
+$ tools/ios/uwb_spike_pure_tests.sh
+Test Suite 'UWBSpikeCodecTests' passed ... Executed 13 tests, with 0 failures
+Test Suite 'UWBSpikeGateTests'  passed ... Executed 15 tests, with 0 failures
+Test Suite 'All tests' passed      ... Executed 28 tests, with 0 failures (0 unexpected)
+   ↳ Testing Library Version: 6.3.2
+   ↳ Target Platform: x86_64-unknown-linux-gnu
+```
+
+How: the two pure sources and the two test files are copied byte-for-byte into a throwaway SwiftPM package
+named `LinkUp` (so the files' `@testable import LinkUp` needs no edit) and `swift test` runs the real XCTest
+cases with Swift **6.3.2** from Fedora's `swift-lang` package. `tools/ios/uwb_spike_pure_tests.sh` reproduces it.
+
+Source hashes at the verified revision:
+
+```
+923aa067c8205bc846a638c3544a6ad299e2ca2fffce9ccd3e9718bbe3f30324  ios/LinkUp/Radar/UWBSpikeTokenCodec.swift
+b90367c6405017e301dd61f0d6df16ed34dc8a8ee513bcf2bd76862c5e53fb6f  ios/LinkUp/Radar/UWBSpikeFinding.swift
+```
+
+`ios/LinkUp/Radar/UWBSpikeSession.swift` was additionally **typechecked** against hand-written stubs of
+`NearbyInteraction`, `UIKit` and `Combine` plus a signature-only shim for the product's `UWBDirectionMath`
+(the stub is my transcription of the API surface, not the SDK). That found two real defects before review — a
+main-actor `static` used as a default argument, and a missing `.unknown` case in the `didRemove` switch — both
+fixed. It does **not** prove the real API matches the stub.
+
+One feature is **not** covered by that check: the `didEnterBackground` observer (`observeBackgrounding()` +
+`@objc enteredBackground`), because Linux has neither Objective-C interop nor the selector-based
+`NotificationCenter` API. It is byte-for-byte the same pattern as the shipped
+`NearbyInteractionPeerRanging.enteredBackground`, and it was excluded from the typecheck run (1 222 characters)
+rather than rewritten to fit; the rest of the file typechecks as written.
+
+### 5.2 Could not run here, and exactly what is missing
+
+| Required | Status on this box | What is missing |
+|---|---|---|
+| `xcodebuild build-for-testing` | **NOT RUN** | This machine is Fedora Linux 45; `xcodebuild`, `xcrun` and Apple's `swiftc` do not exist. Xcode is macOS-only and cannot be installed here. |
+| Device build (`-destination generic/platform=iOS`) | **NOT RUN** | Same, plus an Apple Developer **signing team + provisioning profile**, a trusted iPhone and Developer Mode. There is no keychain, no `DEVELOPMENT_TEAM`, no registered device on this host. |
+| The two-phone run itself | **NOT RUN** | Needs two UWB iPhones with this Debug build installed — §3.2–§3.3 and §4. |
+
+Commands that produce the missing evidence on a Mac (`ios/` directory):
+
+```bash
+xcodegen generate
+# build-for-testing (compiles app + both test targets; no signing needed for a simulator destination):
+xcodebuild -project LinkUp.xcodeproj -scheme LinkUp -sdk iphonesimulator \
+           CODE_SIGNING_ALLOWED=NO build-for-testing
+# run the whole XCTest suite on a simulator:
+xcodebuild -project LinkUp.xcodeproj -scheme LinkUp \
+           -destination 'platform=iOS Simulator,name=iPhone 15' \
+           CODE_SIGNING_ALLOWED=NO test-without-building
+# device build (needs a team + a trusted iPhone + Developer Mode):
+xcodebuild -project LinkUp.xcodeproj -scheme LinkUp \
+           -destination 'generic/platform=iOS' -configuration Debug \
+           DEVELOPMENT_TEAM=<team> -allowProvisioningUpdates build
+```
+
+The push of this branch also triggers the repo's `ios` CI job (`runs-on: macos-latest`, `.github/workflows/ci.yml`),
+which runs `xcodegen generate`, a simulator build and `xcodebuild … test` over `LinkUpTests` — the two new test
+files run there on macOS too. That job is the first real compile of the SwiftUI + NearbyInteraction files; the
+run URL is the reviewer's to read (this host has no GitHub token, so it cannot read run status).
+
+### 5.3 What was deliberately not changed
+
+- `NearbyInteractionPeerRanging.swift` (the product adapter) is untouched. `UWB-FINDING` §4.2 calls its
+  `isAvailable` a "gate defect" because it tests only `supportsPreciseDistanceMeasurement`; it never *lies*,
+  though, because `UWBDirectionMath.directionSource` emits a `NaN` bearing whenever `direction` is `nil`. The
+  reporting gap is closed in the spike by `UWBSessionGate` (local **and** peer capability combined) — the shape
+  §4.2 asks for; moving the product adapter onto it is a separate, reviewable change.
+- `AppState.swift`, `QRPayload`, `docs/SPEC.md` §5.1 and `core/ranging/*`: untouched. No `0x08`; the spike's
+  `linkup://uwb-spike` host is refused by the shipped `QRPayload` on purpose, and only the DEBUG-only
+  `spikePayloadHandler` in `QRScannerView` sees it first.
+- Nothing attendee-facing changed: both new screens are reachable only from **Settings ▸ Developer**.
+
+---
+
+## 6. Files, and the open items this rig hands back
+
+| File | Change |
+|---|---|
+| `ios/LinkUp/Radar/UWBSpikeTokenCodec.swift` | new — URI + typed code, FNV-1a checksum, refusals, 420 B cap |
+| `ios/LinkUp/Radar/UWBSpikeFinding.swift` | new — `UWBPeerCapabilities`, `UWBSessionGate` (local+peer gate, V14 camera decision), `UWBSpikeFinding.declare` (arrow / `look_around` / `no_data` + reason) |
+| `ios/LinkUp/Radar/UWBSpikeSession.swift` | new, `#if DEBUG` — one `NISession`, V1–V12 lifecycle, background stop, sample counters, field log, fingerprint |
+| `ios/LinkUp/Views/UWBDebugSpikeView.swift` | new, `#if DEBUG` — the screen in §4 |
+| `ios/LinkUp/Views/QRCodeImage.swift` | new — QR renderer extracted verbatim from `QRPairingSheet` so both codes are drawn by one path |
+| `ios/LinkUp/Views/MessagesView.swift` | pairing sheet now calls `QRCodeImage.make(from:context:)`; body unchanged |
+| `ios/LinkUp/Views/QRScannerView.swift` | `#if DEBUG` `spikePayloadHandler` + explicit `init` (private stored properties make the memberwise one file-private); `QRScannerView()` behaviour unchanged |
+| `ios/LinkUp/Views/DeveloperView.swift` | one `NavigationLink` to the spike screen |
+| `ios/LinkUpTests/UWBSpikeCodecTests.swift` | new — 13 cases |
+| `ios/LinkUpTests/UWBSpikeGateTests.swift` | new — 15 cases, including the Android MUST-NOT guard |
+| `tools/ios/uwb_spike_pure_tests.sh` | new — runs the 28 cases with no Xcode |
+| `docs/ops/IOS-UWB-SPIKE.md` | this file |
+
+Open items to the lead, in priority order:
+
+1. **The decisive number** — `Samples with a direction` with camera assistance **off**, per phone, per mark.
+   If it stays 0 on both phones, `UWB-FINDING` §2.1 row 1 is distance-only in practice and the iPhone arrow
+   needs either the camera (ruled out for v1) or a walk solve (Android-only today).
+2. **Archived token bytes.** If any real token exceeds 420 B, the parked `RANGE` cap binds and §3.1 changes
+   before any approval. The screen answers this in one line, and it does not stop the exchange either way.
+3. **The 5 s hold vs the field kit's "2–3 s".** This rig holds a measured bearing for 5 s, because that is
+   FIND-COMPASS `arrowExitSec` — frozen, and the product's contract. `docs/ops/UWB-FIELD-TEST.md` §1.3 step 8
+   asks for the arrow to go "within ~2–3 s" of an obstruction. Both can be true at once here only because the
+   screen also prints `Age`: **record the measured time from obstruction to `direction unknown`** and treat the
+   difference as a FIND-COMPASS change (product) rather than a spike change. If the lead wants 2 s in the spike
+   for the field check, it is a one-line change to `directionHoldSec` plus two test values.
+4. **`RANGE 0x08` is still the lead's yes/no** (`UWB-FINDING` §3.3). This branch does not answer it and does not
+   implement it; it makes the *pair* measurable so that answer can be made on evidence.

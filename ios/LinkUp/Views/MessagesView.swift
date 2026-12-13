@@ -1,5 +1,4 @@
 import CoreImage
-import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UIKit
 
@@ -825,7 +824,7 @@ struct QRPairingSheet: View {
             Form {
                 Section("Show this code to a friend") {
                     VStack(spacing: 12) {
-                        if let qrImage = generateQRCode(from: activeQRURI) {
+                        if let qrImage = QRCodeImage.make(from: activeQRURI, context: ciContext) {
                             // Quiet zone stays white for scanners; pink corner brackets mark the QR (REDESIGN-3).
                             // QR-PAIR-FIX: a v=2 code is ~53 modules; at 210 pt each module was ~4 pt and the
                             // other phone had to come very close. Larger modules scan from arm's length.
@@ -1026,12 +1025,7 @@ struct QRPairingSheet: View {
     }
 
     private func generateQRCode(from string: String) -> UIImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(string.utf8)
-        filter.correctionLevel = "M"
-        guard let outputImage = filter.outputImage else { return nil }
-        let scaled = outputImage.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
-        guard let cgImage = ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
-        return UIImage(cgImage: cgImage)
+        // One QR renderer for the app (the UWB spike reuses this instead of writing a second one).
+        QRCodeImage.make(from: string, scale: 8, context: ciContext)
     }
 }

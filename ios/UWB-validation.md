@@ -27,3 +27,10 @@ Test permission denial and stale or invalid tokens on offline paired devices.
 Verify that switching friends never carries the old estimate forward. Retry
 only after a deliberate action with fresh consent and tokens. Do not retain a
 precise arrow when direction is missing or convert a distance to map coordinates.
+
+## Two-phone measurement rig (task 89220f17)
+
+`docs/ops/IOS-UWB-SPIKE.md` describes a debug-only rig that runs both roles of this table on hardware
+today: out-of-band discovery tokens (QR or a typed code — no `RANGE` frame), one live `NISession`,
+distance in metres, and an arrow only when the OS reported a direction. It records the archived token
+size and the `direction != nil` rate that the rows above need.
