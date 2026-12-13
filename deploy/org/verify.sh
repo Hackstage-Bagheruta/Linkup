@@ -339,10 +339,7 @@ if [ -s "${DEV_DIR}/unsigned-frame.txt" ]; then
   FRAME_CODE="$(json_reason "$HTTP_BODY")"
   case "$HTTP_CODE:$FRAME_CODE" in
     400:bad_signature) pass "frame-bad-signature" "unsigned REPORT frame -> 400 {\"error\":\"bad_signature\"} (§4)" ;;
-    400:signature)
-      pass "frame-bad-signature" "unsigned REPORT frame -> 400 at the signature check"
-      warnc "frame-bad-signature" "the service spells the reason 'signature' (core/reports/report.mjs decodeFrame); §4's table spells it 'bad_signature' — same rejection, two spellings, ORG-DEPLOY §7 D3"
-      ;;
+    400:signature) pass "frame-bad-signature" "unsigned REPORT frame -> 400 {\"error\":\"signature\"} (§4 D3: the decoder's own word)" ;;
     400:*) pass "frame-bad-signature" "unsigned REPORT frame -> 400 ${FRAME_CODE}" ;;
     200:*)
       if [ "$(json_field "$HTTP_BODY" accepted)" = "true" ]; then
@@ -572,6 +569,29 @@ fi
 # Routes the frozen list says must NOT exist (§6 "Deliberately absent", §5.4). A 2xx here is
 # a documented disagreement between the shipped service and the contract, so it is reported
 # as a WARN with the exact route — never as a pass, never as a silent failure.
+# The four v0 desk aliases ruling D4 removed: any answer but 404 is a FAILED gate, because a
+# superseded spelling that still resolves is exactly how a client keeps being written against it.
+say "superseded desk routes (must be absent)"
+SUPERSEDED_HITS=0
+while IFS=' ' read -r m p; do
+  [ -n "$m" ] || continue
+  http_req "$m" "${BASE_URL}${p}"
+  case "$HTTP_CODE" in
+    404) detail "${m} ${p} -> 404 (removed by ruling D4, §6 'Deliberately absent')" ;;
+    000) SUPERSEDED_HITS=$((SUPERSEDED_HITS + 1)); fail "route-removed" "${m} ${p} -> no answer" ;;
+    *) SUPERSEDED_HITS=$((SUPERSEDED_HITS + 1)); fail "route-removed" "${m} ${p} -> ${HTTP_CODE}: superseded by ruling D4 (§6) and must answer 404" ;;
+  esac
+done <<'ROUTES'
+POST /org/v1/login
+POST /org/v1/logout
+GET /org/v1/whoami
+GET /org/v1/heatmap
+ROUTES
+if [ "$SUPERSEDED_HITS" = 0 ]; then
+  pass "route-removed" "the four superseded desk routes answer 404"
+fi
+
+# Informational: routes §6 lists as absent that this build still serves pending a ruling.
 say "frozen route list (informational)"
 ABSENT_HITS=0
 while IFS=' ' read -r m p; do
@@ -582,15 +602,11 @@ while IFS=' ' read -r m p; do
     000) detail "${m} ${p} -> no answer" ;;
     *)
       ABSENT_HITS=$((ABSENT_HITS + 1))
-      warnc "route-absent" "${m} ${p} -> ${HTTP_CODE}: not in the frozen route list (§6/§5.4) — ORG-DEPLOY §7 D1"
+      warnc "route-absent" "${m} ${p} -> ${HTTP_CODE}: not in the frozen route list (§6/§5.4) — ORG-DEPLOY §7"
       ;;
   esac
 done <<'ROUTES'
-GET /org/v1/login
-POST /org/v1/logout
-GET /org/v1/whoami
 GET /org/v1/health
-GET /org/v1/heatmap
 GET /device/v1/heatmap
 ROUTES
 if [ "$ABSENT_HITS" = 0 ]; then
