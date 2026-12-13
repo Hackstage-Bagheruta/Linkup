@@ -9,6 +9,18 @@ final class NearbyInteractionPeerRanging: NSObject, NativePeerRanging {
     private var target: NIDiscoveryToken?
     private var events: ((PrecisionRangingEvent) -> Void)?
 
+    /// UWB-CAPS: the hardware answer, logged once per launch. Empty when Nearby Interaction is unavailable.
+    static func capabilitySnapshot() -> [String: Bool] {
+        guard #available(iOS 17.0, *) else { return [:] }
+        let c = NISession.deviceCapabilities
+        return [
+            "precise_distance": c.supportsPreciseDistanceMeasurement,
+            "direction": c.supportsDirectionMeasurement,
+            "camera_assistance": c.supportsCameraAssistance,
+            "extended_distance": c.supportsExtendedDistanceMeasurement,
+        ]
+    }
+
     var isAvailable: Bool {
         guard #available(iOS 17.0, *) else { return false }
         return UIApplication.shared.applicationState == .active

@@ -90,6 +90,11 @@ import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStore
 import org.linkup.app.protocol.ReportSyncService
+import org.linkup.app.deviceapi.DeviceApiClient
+import org.linkup.app.deviceapi.DirPendingFrameStore
+import org.linkup.app.deviceapi.ReportSyncCoordinator
+import org.linkup.app.deviceapi.ReportSyncQueue
+import org.linkup.app.deviceapi.ReportSyncSettings
 import org.linkup.app.protocol.SeenPersistDeadline
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.hexToBytes
@@ -223,6 +228,16 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     /** Optional online sync adapter (LOW-6 §6); ships OFF by default until hosting is chosen. */
     var reportSyncService: ReportSyncService? = null
     /**
+     * DEVICE-API (LOW-6 §6): the real `/device/v1` transport. Bound in `onCreate` only in a build whose
+     * [UplinkConfig] origin is a usable HTTPS base URL, and inert until the user turns on
+     * "Share my reports with organizers" (default OFF). Every call runs on [workerExecutor], so the BLE
+     * threads never wait for a socket and a captured report is never dropped while offline.
+     */
+    var reportSync: ReportSyncCoordinator? = null
+        private set
+    private val reportSyncRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var lastReportPullAtSec = 0L
+    /**
      * UPLINK-ANDROID: HEAT-3 adapter bound to the build's cloud backend ([UplinkConfig]). Wired in
      * `onCreate` only when the build carries a usable HTTPS origin; uploads still require the user's
      * "Share crowd data" opt-in (default OFF) and only ever run in the foreground.
@@ -324,6 +339,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             if (!isTransportRunning) return
             refreshCrowdWindow()
             scheduleHeatmapSync()
+            scheduleReportSync()
             mainHandler.postDelayed(this, CROWD_REFRESH_MS)
         }
     }
@@ -539,6 +555,82 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): org.linkup.app.protocol.HeatGridSnapshot? =
         synchronized(messagesLock) { latestHeatGrid?.takeIf { nowSec <= it.second }?.first }
+    /**
+     * DEVICE-API (LOW-6 §6): queue a REPORT/VOTE frame for `/device/v1/frames`.
+     *
+     * Called from the BLE path (its own report, its own vote, or a frame it carried), so it must stay
+     * cheap: one small file write, no socket, and nothing the transport could wait on. Returns false
+     * when sharing is off or the server would refuse the frame as not-this-install's
+     * (`403 frame_not_owned`), which is the server's own identity rule rather than a client guess.
+     */
+    internal fun captureReportForSync(frame: LinkUpFrame): Boolean {
+        val sync = reportSync ?: return false
+        if (!ReportSyncSettings.isEnabled(this)) return false
+        if (!sync.shouldPostRelayedFrame(frame, reportKeyStore.anonymousSrcIdHex())) return false
+        return sync.capture(frame)
+    }
+
+    /**
+     * DEVICE-API: one background pass - enroll if needed, drain due frames, and (at most once a minute)
+     * pull the desk's exact report state and the organizer announcements.
+     *
+     * Same three gates as the HEAT path: opt-in (default OFF), foreground only, and skipped with no
+     * route. Everything runs on [workerExecutor], so a dead network can never stall the BLE transport.
+     */
+    private fun scheduleReportSync(force: Boolean = false) {
+        if (!appInForeground || !isNetworkOnline()) return
+        if (!ReportSyncSettings.isEnabled(this)) return
+        val sync = reportSync ?: return
+        val now = System.currentTimeMillis() / 1000L
+        val due = sync.queue.hasDue(now)
+        val pullDue = force || now - lastReportPullAtSec >= REPORT_PULL_INTERVAL_SEC
+        if (!due && !pullDue) return
+        if (!reportSyncRunning.compareAndSet(false, true)) return
+        if (pullDue) lastReportPullAtSec = now
+        val accepted = workerExecutor.executeSafe {
+            try {
+                sync.enrollIfNeeded()
+                if (due) {
+                    val drained = sync.drain()
+                    if (drained.attempted > 0) {
+                        appendLog(
+                            "DEVICE-API drain attempted=${drained.attempted} ok=${drained.accepted} " +
+                                "rejected=${drained.rejected} retry=${drained.retryScheduled}" +
+                                if (drained.stoppedUnauthorized) " unauthorized" else ""
+                        )
+                    }
+                }
+                if (pullDue) {
+                    // since=0 on purpose: the desk feed is small (the server caps it at 200 rows) and a
+                    // cursor is one more thing that can be wrong on a handset with a bad clock.
+                    val applied = sync.pullActive(reportStore, orgKeyStore.publicKeysById(), 0L)
+                    if (applied != null && applied > 0) {
+                        appendLog("DEVICE-API feed applied=$applied")
+                        notifyUi()
+                    }
+                    // Announcements take the same verified path a radio copy takes: signature against the
+                    // organizer key table, deduped by msg_id, so the desk cannot inject unverified text.
+                    sync.pullAnnouncementFrames(0L)?.forEach { handleIncomingFrame(HTTP_ANNOUNCEMENT_SOURCE, it) }
+                }
+            } catch (t: Throwable) {
+                appendLog("DEVICE-API sync failed: ${t.javaClass.simpleName}")
+            } finally {
+                reportSyncRunning.set(false)
+            }
+        }
+        if (!accepted) reportSyncRunning.set(false)
+    }
+
+    /** "Share my reports with organizers" - the same opt-in shape as the crowd uplink. */
+    fun setReportSharingEnabled(enabled: Boolean) {
+        UplinkOptIn.setReportSyncEnabled(this, enabled)
+        if (enabled) scheduleReportSync(force = true)
+    }
+
+    fun isReportSharingEnabled(): Boolean = ReportSyncSettings.isEnabled(this)
+
+    /** True when this build can offer the switch at all (a build with no HTTPS origin cannot). */
+    fun isReportSharingOffered(): Boolean = ReportSyncSettings.isOffered
 
     fun heatmapSnapshot(nowSec: Long = System.currentTimeMillis() / 1000L): org.linkup.app.protocol.HeatmapSnapshot? {
         val base = synchronized(messagesLock) { latestHeatmap?.takeIf { nowSec <= it.second }?.first }
@@ -798,6 +890,10 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                     val event = ReportProtocol.extractVerifiedEvent(frame) ?: return
                     val result = reportStore.apply(event)
                     appendLog("RX REPORT_EVENT ${event.kindName} msg=${frame.msgId.shortHex()} -> $result")
+                    // DEVICE-API (§6): a REPORT/VOTE this phone carried is postable by it (the poster's
+                    // own src_id is in the hop trace), so the desk sees reports from phones that were
+                    // never online themselves. RESOLVE is organizer-signed and refused over HTTP.
+                    captureReportForSync(frame)
                     notifyUi()
                 }
 
@@ -850,6 +946,18 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         // until the user opts in, and a build whose value is not a usable HTTPS origin binds nothing.
         netLocClient = NetLocClient.forBuild(UplinkOptIn.isNetLocationEnabled(this))
         heatmapSyncService = if (HeatmapSyncSettings.ENABLED) HttpUplinkService() else null
+        // DEVICE-API (LOW-6 §6): the phone half of the organizer desk. Bound only when this build has a
+        // usable HTTPS origin; the queue lives in app-private storage so a report captured offline
+        // survives a process kill, and both directions still wait for the user's opt-in.
+        if (ReportSyncSettings.isOffered) {
+            val sync = ReportSyncCoordinator(
+                queue = ReportSyncQueue(DirPendingFrameStore(File(filesDir, REPORT_SYNC_DIR))),
+                client = DeviceApiClient(seedProvider = { reportKeyStore.getOrCreateSeed32() }),
+            )
+            reportSync = sync
+            reportSyncService = sync.client
+            appendLog("DEVICE-API ready: ${sync.queue.size} frame(s) queued")
+        }
         appendLog(ReleaseLogPolicy.formatServiceInitLog(ownUserId, identityStore.getDisplayName()))
     }
 
@@ -2308,6 +2416,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         ReportProtocol.extractVerifiedEvent(frame)?.let { reportStore.apply(it) }
         reportKeyStore.recordOwnReportTime(nowSec)
         relayEngine.enqueueSignedBroadcast(frame)
+        // DEVICE-API (§6): the very same signed bytes go to the organizer desk when the user shares
+        // reports. Captured before the UI is told, so an app kill right after filing loses nothing.
+        captureReportForSync(frame)
         notifyUi()
         return MapReportSendResult.Sent(msgId)
     }
@@ -2333,6 +2444,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         ReportProtocol.extractVerifiedEvent(frame)?.let { reportStore.apply(it) }
         reportKeyStore.markPrompted(reportIdHex, snap.expiresAt, nowSec)
         relayEngine.enqueueSignedBroadcast(frame)
+        captureReportForSync(frame)
         notifyUi()
         return true
     }
@@ -2995,6 +3107,19 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         private const val CROWD_REFRESH_MS = 2_000L
         private const val RELAY_STATS_INTERVAL_MS = 60_000L
         private const val WIDGET_RELOAD_MIN_MS = 60_000L
+
+        /** DEVICE-API: app-private directory holding one file per frame waiting for `/device/v1/frames`. */
+        private const val REPORT_SYNC_DIR = "report-sync"
+
+        /**
+         * DEVICE-API: how often the two GET feeds (`reports/active`, `announcements`) are polled while
+         * the app is in the foreground and the user shares reports. Once a minute is enough for a desk
+         * that a human is watching, and it keeps the phone's data use invisible.
+         */
+        private const val REPORT_PULL_INTERVAL_SEC = 60L
+
+        /** Frames[] from the announcement feed are not real peers; the log names the source instead. */
+        private const val HTTP_ANNOUNCEMENT_SOURCE = "http-announcements"
         /** BH2-06: cap on the RAM-only verified-announcement history (was unbounded). */
         private const val MAX_DELIVERED_BROADCASTS = 128
         /** BH2-07: at most one dedup rewrite per this window while frames are arriving. */

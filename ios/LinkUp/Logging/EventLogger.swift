@@ -32,6 +32,8 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     /// LOC-FAR (6db53ab1): one r6 GPS point as buckets (halo, GPS distance, fresh RSSI, label, RSSI override).
     /// Never coordinates (LOC-FUSE §8).
     case radarPlot = "radar_plot"
+    /// UWB-CAPS: once per launch, what this phone's Nearby Interaction hardware reports (no peer, no coordinates).
+    case uwbCaps = "uwb_caps"
 }
 
 /// Typed JSON value for the `detail` dictionary of a `LOG-v1` record.
@@ -505,6 +507,18 @@ public final class EventLogger {
             dev: deviceIdHex,
             ev: .radarPlot,
             peer: peerId.map(Self.hex16),
+            detail: detail
+        ))
+    }
+
+    /// UWB-CAPS: the four NIDeviceCapability booleans, so a field log answers "can this phone give a direction
+    /// without the camera?" without anyone reading the screen.
+    public func logUWBCaps(detail: [String: LogDetailValue], nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .uwbCaps,
+            peer: nil,
             detail: detail
         ))
     }

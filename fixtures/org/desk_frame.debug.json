@@ -1,0 +1,41 @@
+{
+  "schema": "linkup-org-frame-fixtures-v1",
+  "purpose": "Deterministic organizer BCAST bytes for the debug trust-anchor tests (SPEC §5.2/§5.3/§7.1). No production key is involved.",
+  "live_capture": {
+    "source": "docs/ops/ORG-DESK-QA.md §4.4, row msg_id 2ade93b8bb642440 (183 B), captured from the live desk 2026-12-13T03:20:47Z",
+    "hex": "0103000002002ade93b8bb6424406b1e0f0f0708332fdabfc91856f6ffffffffffffffff00510101576174657220706f696e74",
+    "bytes": 51,
+    "note": "TRUNCATED real capture: header + 13 of 81 payload bytes, no signature. Kept verbatim as the negative fixture; it must never verify.",
+    "header": {
+      "version": 1,
+      "type": 3,
+      "hop_count": 0,
+      "max_hops": 2,
+      "msg_id": "2ade93b8bb642440",
+      "created_at": 1797132047,
+      "ttl_sec": 1800,
+      "src_id": "332fdabfc91856f6",
+      "payload_len": 81,
+      "key_id": 1,
+      "kind": 1,
+      "text_prefix": "Water point"
+    },
+    "expected_total_bytes": 183,
+    "signer_src_id_matches_demo_key1": false
+  },
+  "sample_frame": {
+    "note": "Same header geometry and the same 79-byte body the live frame must carry (38 + 81 + 64 = 183 B), signed by fixtures/org/desk_key.debug.json#test_key so tests are reproducible.",
+    "signer": "fixtures/org/desk_key.debug.json#test_key",
+    "key_id": 7,
+    "text": "Water point at the Nibiru main gate is out of order - use the Garden Stage bar.",
+    "hex": "0103000002002ade93b8bb6424406b1e0f0f07085f3caaa427b891a6ffffffffffffffff00510701576174657220706f696e7420617420746865204e6962697275206d61696e2067617465206973206f7574206f66206f72646572202d20757365207468652047617264656e205374616765206261722ecbdb38b498845b63a990f0df0de5ed378facaa9431387db29eb035ea64dda2abd1aabfa2c2be0d9c13d0d3d47344d8ed120ee61026cad5277ec8392372b27700",
+    "bytes": 183,
+    "payload_len": 81,
+    "signature_bytes": 64,
+    "tamper": {
+      "offset": 40,
+      "xor": 1,
+      "note": "flips one payload byte (bit 0 of payload[2]); Ed25519 must reject"
+    }
+  }
+}

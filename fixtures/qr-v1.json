@@ -1,0 +1,663 @@
+{
+  "spec": "docs/SPEC.md §8.1 (linkup://pair?v=1 legacy) and §8.2 (linkup://org?v=1)",
+  "fixture_version": 1,
+  "note": [
+    "Golden vectors for the LEGACY v=1 pairing QR and the organizer key QR. v=2 vectors live in",
+    "fixtures/qr-v2.json: since AUDIT-3 (docs/SPEC.md §8.1, 2026-12-13) the apps generate and",
+    "accept v=2 only, so a fixture file that cannot see a v=1 QR is a detection gate, not a",
+    "pairing contract.",
+    "Hand-declared expectations, never produced by the code under test; the byte-level claims",
+    "are re-derived independently by fixtures/test_qr_vectors.py.",
+    "Consumed by android/app/src/test/java/org/linkup/app/protocol/QrFixturesReplayTest.kt",
+    "(executed: real QrPayloadCodec) and ios/LinkUpTests/QrFixturesReplayTests.swift",
+    "(real IdentityCodec.decodeURI, in the ios CI job).",
+    "CODEC CONTRACT ONLY, and that is exactly why v=1 vectors still matter. Above the codec",
+    "BOTH apps refuse to add a friend from a v1 QR (iOS AppState.handleScannedQRURI, Android",
+    "QrScanPolicy.decide -> V1NeedsUpdate, §8.2 visible error). The codec must therefore keep",
+    "PARSING v=1 correctly: if it stopped, an old build's QR would surface as 'malformed scan'",
+    "instead of 'ask your friend to update LinkUp'. The rows below pin that separation: codec",
+    "accepts, app refuses. Divergences between the two codecs are PINNED under `divergences`."
+  ],
+  "provenance": {
+    "organizer_public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+    "organizer_public_key_source": "RFC 8032 §7.1 TEST 1 public key — same value as fixtures/ble-v1.json organizer_test_key"
+  },
+  "identity": {
+    "A": "a1a1a1a1a1a1a1a1",
+    "B": "b2b2b2b2b2b2b2b2"
+  },
+  "accepted": [
+    {
+      "id": "qr-v1-01-canonical",
+      "why": "SPEC §8.1 canonical v=1 example shape; '!' is percent-encoded (%21).",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21",
+      "expected": {
+        "ok": true,
+        "kind": "pair",
+        "user_id_hex": "a1a1a1a1a1a1a1a1",
+        "display_name": "Alex!",
+        "display_name_utf8_bytes": 5
+      },
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v1-02-space-and-bang-f2-01",
+      "why": "The literal expectation of docs/TEST_MATRIX.md F2-01: space is %20, never '+'.",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%20Doe%21",
+      "expected": {
+        "ok": true,
+        "kind": "pair",
+        "user_id_hex": "a1a1a1a1a1a1a1a1",
+        "display_name": "Alex Doe!",
+        "display_name_utf8_bytes": 9
+      },
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v1-03-multibyte-f2-01",
+      "why": "The second F2-01 name: Ș is U+0218, %C8%98 in UTF-8. Percent-decoding must not mangle it.",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan",
+      "expected": {
+        "ok": true,
+        "kind": "pair",
+        "user_id_hex": "a1a1a1a1a1a1a1a1",
+        "display_name": "Ana Ștefan",
+        "display_name_utf8_bytes": 11
+      },
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v1-04-encoded-plus-is-literal",
+      "why": "%2B decodes to a literal '+', and a '%'-decoded '+' must never re-acquire the form-encoding meaning.",
+      "uri": "linkup://pair?v=1&id=b2b2b2b2b2b2b2b2&n=A%2BB",
+      "expected": {
+        "ok": true,
+        "kind": "pair",
+        "user_id_hex": "b2b2b2b2b2b2b2b2",
+        "display_name": "A+B",
+        "display_name_utf8_bytes": 3
+      },
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v1-05-literal-percent",
+      "why": "%25 decodes to '%'; a stray '%' in the result must not restart decoding.",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=100%25",
+      "expected": {
+        "ok": true,
+        "kind": "pair",
+        "user_id_hex": "a1a1a1a1a1a1a1a1",
+        "display_name": "100%",
+        "display_name_utf8_bytes": 4
+      },
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v1-06-encoded-ampersand-and-quote",
+      "why": "The two characters that would otherwise break the query parser, escaped.",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=O%27Brien%20%26%20Co",
+      "expected": {
+        "ok": true,
+        "kind": "pair",
+        "user_id_hex": "a1a1a1a1a1a1a1a1",
+        "display_name": "O'Brien & Co",
+        "display_name_utf8_bytes": 12
+      },
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v1-07-name-exactly-32-bytes",
+      "why": "Upper bound of the §2 name width: 32 UTF-8 bytes is legal.",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": {
+        "ok": true,
+        "kind": "pair",
+        "user_id_hex": "a1a1a1a1a1a1a1a1",
+        "display_name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "display_name_utf8_bytes": 32
+      },
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v1-08-unknown-parameter-ignored",
+      "why": "Forward compatibility: an unknown parameter with a well-formed value is ignored, not refused.",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex&extra=1",
+      "expected": {
+        "ok": true,
+        "kind": "pair",
+        "user_id_hex": "a1a1a1a1a1a1a1a1",
+        "display_name": "Alex",
+        "display_name_utf8_bytes": 4
+      },
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v1-09-duplicate-parameter-last-wins",
+      "why": "Both parsers build a map, so the last occurrence of 'n' wins. Pinned so a switch to first-wins is visible.",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=First&n=Second",
+      "expected": {
+        "ok": true,
+        "kind": "pair",
+        "user_id_hex": "a1a1a1a1a1a1a1a1",
+        "display_name": "Second",
+        "display_name_utf8_bytes": 6
+      },
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v1-10-org-canonical",
+      "why": "SPEC §8.2 organizer key QR: kid is decimal, pk is 64 lowercase hex chars, label percent-encoded.",
+      "uri": "linkup://org?v=1&kid=1&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Main%20Stage",
+      "expected": {
+        "ok": true,
+        "kind": "org",
+        "key_id": 1,
+        "public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "label": "Main Stage"
+      },
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    }
+  ],
+  "refusals": [
+    {
+      "id": "qr-v1-20-missing-version",
+      "reason": "missing_version",
+      "uri": "linkup://pair?id=a1a1a1a1a1a1a1a1&n=Alex%21",
+      "android_message": "Missing version parameter 'v'",
+      "ios_error": "missingParameter(\"v\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-21-unknown-version-3",
+      "reason": "unsupported_version",
+      "uri": "linkup://pair?v=3&id=a1a1a1a1a1a1a1a1&n=Alex%21",
+      "android_message": "Unsupported QR version: v=3",
+      "ios_error": "unsupportedVersion(\"3\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-22-org-version-2-not-allowed",
+      "reason": "unsupported_version",
+      "uri": "linkup://org?v=2&kid=1&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Ops",
+      "android_message": "Unsupported QR version: v=2",
+      "ios_error": "unsupportedVersion(\"2\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-23-unknown-host",
+      "reason": "unknown_host",
+      "uri": "linkup://friend?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21",
+      "android_message": "Unknown linkup host: friend",
+      "ios_error": "unsupportedHost(\"friend\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-24-host-trailing-slash",
+      "reason": "unknown_host",
+      "uri": "linkup://pair/?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21",
+      "android_message": "Unknown linkup host: pair/",
+      "ios_error": "unsupportedHost(\"pair/\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-25-empty-query",
+      "reason": "missing_query",
+      "uri": "linkup://pair?",
+      "android_message": "Missing query parameters",
+      "ios_error": "invalidURI",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-26-trailing-ampersand",
+      "reason": "malformed_query",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21&",
+      "android_message": "Malformed query parameters",
+      "ios_error": "invalidURI",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-27-raw-ampersand-in-name",
+      "reason": "malformed_query",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=A&B",
+      "android_message": "Malformed query parameters",
+      "ios_error": "invalidURI",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-28-missing-id",
+      "reason": "missing_id",
+      "uri": "linkup://pair?v=1&n=Alex%21",
+      "android_message": "Missing 'id'",
+      "ios_error": "missingParameter(\"id\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-29-uppercase-id",
+      "reason": "invalid_id",
+      "uri": "linkup://pair?v=1&id=A1A1A1A1A1A1A1A1&n=Alex%21",
+      "android_message": "Invalid 'id' (expected 16 lowercase hex chars)",
+      "ios_error": "invalidParameter(\"id\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-30-short-id",
+      "reason": "invalid_id",
+      "uri": "linkup://pair?v=1&id=a1a1&n=Alex%21",
+      "android_message": "Invalid 'id' (expected 16 lowercase hex chars)",
+      "ios_error": "invalidParameter(\"id\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-31-non-hex-id",
+      "reason": "invalid_id",
+      "uri": "linkup://pair?v=1&id=zzzzzzzzzzzzzzzz&n=Alex%21",
+      "android_message": "Invalid 'id' (expected 16 lowercase hex chars)",
+      "ios_error": "invalidParameter(\"id\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-32-reserved-zero-id",
+      "reason": "reserved_id",
+      "uri": "linkup://pair?v=1&id=0000000000000000&n=Alex%21",
+      "android_message": "Reserved user_id rejected",
+      "ios_error": "invalidParameter(\"id\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-33-reserved-broadcast-id",
+      "reason": "reserved_id",
+      "uri": "linkup://pair?v=1&id=ffffffffffffffff&n=Alex%21",
+      "android_message": "Reserved user_id rejected",
+      "ios_error": "invalidParameter(\"id\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-34-missing-name",
+      "reason": "missing_name",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1",
+      "android_message": "Missing 'n'",
+      "ios_error": "missingParameter(\"n\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-35-raw-space-in-name",
+      "reason": "name_raw_plus_or_whitespace",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Ana Ștefan",
+      "android_message": "Raw '+' or whitespace not allowed in 'n'; use RFC 3986 %20/%2B",
+      "ios_error": "invalidParameter(\"n\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-36-raw-plus-in-name",
+      "reason": "name_raw_plus_or_whitespace",
+      "uri": "linkup://pair?v=1&id=b2b2b2b2b2b2b2b2&n=A+B",
+      "android_message": "Raw '+' or whitespace not allowed in 'n'; use RFC 3986 %20/%2B",
+      "ios_error": "invalidParameter(\"n\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-37-bad-percent-escape",
+      "reason": "name_bad_percent_escape",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%2",
+      "android_message": "Invalid percent-encoding in 'n'",
+      "ios_error": "invalidParameter(\"n\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-38-invalid-utf8",
+      "reason": "name_invalid_utf8",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=%C0%AF",
+      "android_message": "Invalid percent-encoding in 'n'",
+      "ios_error": "invalidParameter(\"n\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-39-name-33-bytes",
+      "reason": "name_too_long",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "android_message": "Display name UTF-8 length must be 1..32 bytes",
+      "ios_error": "invalidParameter(\"n\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-40-org-missing-kid",
+      "reason": "missing_kid",
+      "uri": "linkup://org?v=1&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Ops",
+      "android_message": "Missing 'kid'",
+      "ios_error": "missingParameter(\"kid\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-41-org-kid-256",
+      "reason": "invalid_kid",
+      "uri": "linkup://org?v=1&kid=256&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Ops",
+      "android_message": "Invalid 'kid' (expected decimal 0..255)",
+      "ios_error": "invalidParameter(\"kid\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-42-org-kid-not-decimal",
+      "reason": "invalid_kid",
+      "uri": "linkup://org?v=1&kid=abc&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Ops",
+      "android_message": "Invalid 'kid' (expected decimal 0..255)",
+      "ios_error": "invalidParameter(\"kid\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-43-org-missing-pk",
+      "reason": "missing_org_pk",
+      "uri": "linkup://org?v=1&kid=1&l=Ops",
+      "android_message": "Missing 'pk'",
+      "ios_error": "missingParameter(\"pk\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-44-org-pk-uppercase-hex",
+      "reason": "invalid_org_pk",
+      "uri": "linkup://org?v=1&kid=1&pk=D75A980182B10AB7D54BFED3C964073A0EE172F3DAA62325AF021A68F707511A&l=Ops",
+      "android_message": "Invalid 'pk' (expected 64 lowercase hex chars)",
+      "ios_error": "invalidParameter(\"pk\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-45-org-pk-short",
+      "reason": "invalid_org_pk",
+      "uri": "linkup://org?v=1&kid=1&pk=deadbeef&l=Ops",
+      "android_message": "Invalid 'pk' (expected 64 lowercase hex chars)",
+      "ios_error": "invalidParameter(\"pk\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-46-org-missing-label",
+      "reason": "missing_label",
+      "uri": "linkup://org?v=1&kid=1&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "android_message": "Missing 'l'",
+      "ios_error": "missingParameter(\"l\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-47-org-label-bad-percent-escape",
+      "reason": "label_bad_percent_escape",
+      "uri": "linkup://org?v=1&kid=1&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Ops%2",
+      "android_message": "Invalid percent-encoding in 'l'",
+      "ios_error": "invalidParameter(\"l\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    },
+    {
+      "id": "qr-v1-48-org-kid-percent-escaped-plus",
+      "reason": "invalid_kid",
+      "why": "Both parsers read the query value WITHOUT percent-decoding it first, so an escaped sign is not a sign: '%2B5' is not a number to either platform. Contrast qr-v1-div-01 (raw '+5', Android accepts).",
+      "uri": "linkup://org?v=1&kid=%2B5&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Ops",
+      "android_message": "Invalid 'kid' (expected decimal 0..255)",
+      "ios_error": "invalidParameter(\"kid\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      }
+    }
+  ],
+  "divergences": [
+    {
+      "id": "qr-v1-div-01-org-kid-raw-plus-five",
+      "finding": "F-08 / F-10 — kid=+5 accepted on Android only",
+      "why": "RAW '+5' in the kid value. Android: toIntOrNull(\"+5\") == 5, inside 0..255, so the organizer key is accepted with key_id 5. iOS: UInt8(\"+5\") == nil and the digits-only guard fails. PINNED AS-IS — this is a real ACCEPT/REFUSE divergence between the platforms.",
+      "uri": "linkup://org?v=1&kid=+5&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Ops",
+      "android": {
+        "verdict": "accept",
+        "key_id": 5
+      },
+      "ios": {
+        "verdict": "refuse",
+        "error": "invalidParameter(\"kid\")"
+      }
+    },
+    {
+      "id": "qr-v1-div-02-org-raw-space-in-label",
+      "finding": "N-02 (QR-PAIRING-AUDIT-IOS §8.3) — the raw-whitespace rule was never ported to the org branch on iOS",
+      "why": "Android refuses raw whitespace in 'l'; the iOS org branch has no such check. PINNED AS-IS.",
+      "uri": "linkup://org?v=1&kid=1&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Main Stage",
+      "android": {
+        "verdict": "refuse",
+        "message": "Raw '+' or whitespace not allowed in 'l'; use RFC 3986 %20/%2B"
+      },
+      "ios": {
+        "verdict": "accept",
+        "label": "Main Stage"
+      }
+    },
+    {
+      "id": "qr-v1-div-03-org-raw-plus-in-label",
+      "finding": "N-02 — same rule, '+' class",
+      "why": "PINNED AS-IS.",
+      "uri": "linkup://org?v=1&kid=1&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=A+B",
+      "android": {
+        "verdict": "refuse",
+        "message": "Raw '+' or whitespace not allowed in 'l'; use RFC 3986 %20/%2B"
+      },
+      "ios": {
+        "verdict": "accept",
+        "label": "A+B"
+      }
+    },
+    {
+      "id": "qr-v1-div-04-org-encoded-blank-label",
+      "finding": "N-02 — blank organizer label refused on Android only",
+      "why": "Android isBlank() on the decoded label; iOS only checks !isEmpty. PINNED AS-IS.",
+      "uri": "linkup://org?v=1&kid=1&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=%20",
+      "android": {
+        "verdict": "refuse",
+        "message": "Organizer label 'l' must not be empty"
+      },
+      "ios": {
+        "verdict": "accept",
+        "label": " "
+      }
+    },
+    {
+      "id": "qr-v1-div-05-trailing-newline-trim",
+      "finding": "F-09 sibling — QrPayloadCodec.parse trims the whole URI, QRPayload.decodeURI does not",
+      "why": "Both ACCEPT, and the names differ by the un-trimmed newline. The iOS APP trims before calling the codec (AppState.handleScannedQRURI), so this asymmetry is invisible through the scanner but visible to any other caller. PINNED AS-IS.",
+      "uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%21\n",
+      "android": {
+        "verdict": "accept",
+        "display_name": "Alex!"
+      },
+      "ios": {
+        "verdict": "accept",
+        "display_name": "Alex!\n"
+      }
+    }
+  ],
+  "encode": [
+    {
+      "id": "qr-v1-enc-01-plain",
+      "why": "encodeFriendPair: '!' must be escaped, '%20' for space.",
+      "user_id_hex": "a1a1a1a1a1a1a1a1",
+      "display_name": "Alex Smith!",
+      "expected_uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%20Smith%21",
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v1-enc-02-multibyte",
+      "why": "Multibyte scalar escaped per UTF-8 byte; the QR content string stays pure ASCII.",
+      "user_id_hex": "a1a1a1a1a1a1a1a1",
+      "display_name": "Ana Ștefan",
+      "expected_uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Ana%20%C8%98tefan",
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v1-enc-03-structural-characters",
+      "why": "'&', '=' and '%' are all escaped, so an encoded name can never re-split the query.",
+      "user_id_hex": "a1a1a1a1a1a1a1a1",
+      "display_name": "A&B=C 100%",
+      "expected_uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=A%26B%3DC%20100%25",
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v1-enc-04-truncated-at-32-bytes",
+      "why": "40-byte input truncates to 32 on both platforms (code-point boundary, never inside a scalar).",
+      "user_id_hex": "a1a1a1a1a1a1a1a1",
+      "display_name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected_uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    },
+    {
+      "id": "qr-v1-enc-05-org",
+      "why": "encodeOrgKey: kid decimal, pk lowercase hex, label escaped.",
+      "key_id": 1,
+      "public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "label": "Main Stage",
+      "expected_uri": "linkup://org?v=1&kid=1&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Main%20Stage",
+      "verdicts": {
+        "android": "accept",
+        "ios": "accept"
+      }
+    }
+  ],
+  "encode_divergences": [
+    {
+      "id": "qr-v1-enc-div-01-leading-space",
+      "finding": "F-09 (QR-PAIRING-AUDIT-IOS §8.2) — encodeFriendPair trims, encodeURI does not",
+      "why": "PINNED AS-IS. Same human name, two different QR texts.",
+      "user_id_hex": "a1a1a1a1a1a1a1a1",
+      "display_name": " Alex",
+      "android_expected_uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex",
+      "ios_expected_uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=%20Alex"
+    },
+    {
+      "id": "qr-v1-enc-div-02-trailing-space",
+      "finding": "F-09 — same, trailing class",
+      "why": "PINNED AS-IS.",
+      "user_id_hex": "a1a1a1a1a1a1a1a1",
+      "display_name": "Alex ",
+      "android_expected_uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex",
+      "ios_expected_uri": "linkup://pair?v=1&id=a1a1a1a1a1a1a1a1&n=Alex%20"
+    }
+  ]
+}

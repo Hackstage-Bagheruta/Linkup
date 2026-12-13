@@ -72,10 +72,14 @@ import { keyFromSeed, srcIdFor } from '../../core/reports/report.mjs';
 // they MUST be decoded with the HEAT decoder, never with the LOW-6 one (one decoder per frame kind).
 import { HEAT_CONSTANTS, buildHeatmapFrame, decodeHeatmapFrame } from '../../core/heatmap/heatmap.mjs';
 import {
+  alertBodyFromText,
+  alertTitleFromText,
   buildAlertFrame,
   buildResolutionFrame,
   buildStageUpdateFrame,
+  stageTitleFromPayload,
   validateAnnouncement,
+  verifyAnnouncementFrame,
   verifyFrame,
 } from './announce.mjs';
 import { createHeatProxy, parseHeatmapLevels } from './heat.mjs';
@@ -331,6 +335,46 @@ export function createOrgServer({
   const orgSigningKey = keyFromSeed(signingSeedHex);
   const orgPublicKey = orgSigningKey.publicKey;
   const orgKeys = { [signingKeyId]: orgPublicKey.toString('hex') };
+
+  /**
+   * One stored announcement -> the desk/device view of it (ANNOUNCE-DESK-TEXT). The signed frame is
+   * the only copy of the message, so `text` is decoded out of it and `verify` is a real Ed25519 check
+   * against the desk's own key: the "Signed" badge is evidence, not structure. A row whose frame no
+   * longer verifies (a rotated key, a corrupt blob) falls back to its stored columns and reports
+   * `verify: {ok: false}` instead of failing the whole feed.
+   */
+  function announcementView(row) {
+    const claim = verifyAnnouncementFrame(row.frame_hex, orgKeys);
+    const text = claim.ok ? claim.text : null;
+    const stage = claim.ok && claim.kind === 'stage' ? safeJson(claim.text) : null;
+    const derived = row.kind === 'stage_update'
+      ? { title: stageTitleFromPayload(stage), body: text }
+      : { title: alertTitleFromText(text), body: alertBodyFromText(text) };
+    return {
+      title: row.title ?? derived.title,
+      body: row.body ?? derived.body,
+      text,
+      stage: stage && typeof stage === 'object' && !Array.isArray(stage) ? stage : null,
+      verify: claim.ok
+        ? { ok: true, key_id: claim.keyId }
+        : { ok: false, key_id: null, reason: claim.reason },
+    };
+  }
+
+  /**
+   * The title/body columns a POST persists. The v0 shape sends its own; the spec v2 shapes send one
+   * signed string (alert) or a JSON payload (stage update) — those are derived from the frame input so
+   * the desk history never renders "alert announcement".
+   */
+  function announcementColumns(announcement) {
+    if (announcement.kind === 'stage_update') {
+      return { title: stageTitleFromPayload(announcement.payload), body: JSON.stringify(announcement.payload) };
+    }
+    return {
+      title: announcement.title ?? alertTitleFromText(announcement.text),
+      body: announcement.body ?? alertBodyFromText(announcement.text),
+    };
+  }
 
   /** Bootstrap: ORG_DESK_TOKEN creates/refreshes a `lead` user's token at start (root-only env). */
   if (deskToken) {
@@ -660,10 +704,11 @@ export function createOrgServer({
         sendJson(res, 400, { error: 'invalid_announcement', reason: String(err?.message || err) });
         return;
       }
+      const columns = announcementColumns(announcement);
       run(db, `INSERT INTO announcements (id, kind, frame_hex, title, body, priority, audience, created_at, expires_ts, created_by)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        built.msgIdHex, announcement.kind, built.frameHex, announcement.title ?? null,
-        announcement.body ?? null, announcement.priority ?? 0,
+        built.msgIdHex, announcement.kind, built.frameHex, columns.title,
+        columns.body, announcement.priority ?? 0,
         JSON.stringify(announcement.audience), at, expiresTs, auth.username);
       run(db, 'INSERT INTO audit (ts, actor, action, target) VALUES (?, ?, ?, ?)', at, auth.username, `announce_${announcement.kind}`, built.msgIdHex);
       sendJson(res, 201, {
@@ -675,10 +720,11 @@ export function createOrgServer({
         expires_ts: expiresTs,
         ttl_sec: built.ttlSec,
         audience: announcement.audience,
-        title: announcement.title ?? null,
-        body: announcement.body ?? null,
+        title: columns.title,
+        body: columns.body,
         priority: announcement.priority ?? 0,
-        text: announcement.text ?? null,
+        text: announcement.kind === 'alert' ? announcement.text : JSON.stringify(announcement.payload),
+        verify: { ok: true, key_id: built.keyId },
         frame_hex: built.frameHex,
         signed_frame_b64: Buffer.from(built.frameHex, 'hex').toString('base64'),
       });
@@ -704,8 +750,7 @@ export function createOrgServer({
           kind: r.kind,
           created_at: r.created_at,
           expires_ts: r.expires_ts,
-          title: r.title,
-          body: r.body,
+          ...announcementView(r),
           priority: r.priority,
           audience: safeJson(r.audience) ?? { kind: 'all', zone_ids: [] },
           frame_hex: r.frame_hex,
@@ -1154,8 +1199,7 @@ export function createOrgServer({
           created_at: r.created_at,
           ttl_sec: Math.max(0, (r.expires_ts ?? r.created_at) - r.created_at),
           expires_ts: r.expires_ts,
-          title: r.title,
-          body: r.body,
+          ...announcementView(r),
           priority: r.priority,
           audience: safeJson(r.audience) ?? { kind: 'all', zone_ids: [] },
           frame_hex: r.frame_hex,

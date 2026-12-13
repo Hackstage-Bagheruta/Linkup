@@ -17,7 +17,10 @@ With --strict, a missing release artifact is a FAIL instead of a SKIP (what CI u
 
 Rules
   A1 android-src-demo-material     no RFC 8032 demo seed/public key in src/main or src/release
-  A2 android-flavor-pairing        every src/debug file has a src/release stub, and the stub is inert
+  A2 android-flavor-pairing        every src/debug file has a src/release stub, and the stub is inert;
+                                   a stub-less debug file fails only when src/main really references
+                                   a type it declares (qualified, imported, or unqualified and
+                                   unresolvable in src/main), never on a shared simple name
   A3 android-logv1-gated           LogV1Logger is only built with enabled = BuildConfig.DEBUG,
                                    and its default is fail-closed (false)
   A4 android-debug-defaults        no `isDebug`/`enabled` parameter defaulting to true in src/main
@@ -172,6 +175,197 @@ def find_unconditional(path: str, tokens: list[tuple[str, str]]) -> list[str]:
     return hits
 
 
+# --- Kotlin name resolution (A2) -----------------------------------------------------------
+#
+# A2 asks one question per stub-less src/debug file: does src/main really reference a type that
+# only exists in src/debug? Answering it needs name resolution, not a bare-word match.
+# `org.linkup.app.protocol.HeatGrid.DecodeResult` (a src/main nested type) and a spike's own
+# `SpikeDecode.SpikeDecodeResult.DecodeResult` (src/debug, no stub) share the simple name
+# `DecodeResult`, and a bare-word match cannot tell the two apart. The helpers below can:
+# a type is referenced when src/main names it package-qualified, imports it, or uses its simple
+# name unqualified *without* resolving that name to something of its own.
+
+_KT_PACKAGE = re.compile(r"(?:^|\n)\s*package\s+([\w.]+)")
+_KT_IMPORT = re.compile(r"(?:^|\n)\s*import\s+([\w.*]+)")
+_KT_DECL = re.compile(r"\b(?:class|object|interface|enum\s+class)\s+(\w+)")
+
+
+def _mask_kotlin(text: str) -> str:
+    """Blank comments, strings and char literals, keeping offsets and newlines intact.
+
+    A class name inside a comment or a log string is neither a declaration nor a reference, and
+    blanking keeps every offset aligned with the original text.
+    """
+    out = list(text)
+    index, length = 0, len(text)
+    while index < length:
+        if text.startswith("//", index):
+            end = text.find("\n", index)
+            end = length if end < 0 else end
+        elif text.startswith("/*", index):
+            depth, end = 0, index
+            while end < length:
+                if text.startswith("/*", end):
+                    depth += 1
+                    end += 2
+                elif text.startswith("*/", end):
+                    depth -= 1
+                    end += 2
+                    if depth == 0:
+                        break
+                else:
+                    end += 1
+        elif text.startswith('"""', index):
+            end = text.find('"""', index + 3)
+            end = length if end < 0 else end + 3
+        elif text[index] in ('"', "'"):
+            quote, end = text[index], index + 1
+            while end < length:
+                if text[end] == "\\":
+                    end += 2
+                    continue
+                if text[end] == quote:
+                    end += 1
+                    break
+                if text[end] == "\n":
+                    break
+                end += 1
+        else:
+            index += 1
+            continue
+        for offset in range(index, min(end, length)):
+            if text[offset] != "\n":
+                out[offset] = " "
+        index = end
+    return "".join(out)
+
+
+def _kt_package(masked: str) -> str:
+    match = _KT_PACKAGE.search(masked)
+    return match.group(1) if match else ""
+
+
+def _kt_imports(masked: str) -> list[str]:
+    return [match.group(1) for match in _KT_IMPORT.finditer(masked)]
+
+
+def _kt_declarations(masked: str) -> list[tuple[tuple[str, ...], int]]:
+    """Every declared type as (nesting path, offset).
+
+    `object A { sealed class B { data class C } }` yields `("A",)` and `("A", "B")` and
+    `("A", "B", "C")`, so each type keeps the outer chain that qualifies it.
+    """
+    depth, depths = 0, []
+    for char in masked:
+        depths.append(depth)
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth = max(0, depth - 1)
+    found: list[tuple[tuple[str, ...], int]] = []
+    stack: list[tuple[int, str]] = []
+    for match in _KT_DECL.finditer(masked):
+        here = depths[match.start()]
+        while stack and stack[-1][0] >= here:
+            stack.pop()
+        found.append((tuple(name for _d, name in stack) + (match.group(1),), match.start()))
+        stack.append((here, match.group(1)))
+    return found
+
+
+def _preceded_by_dot(masked: str, start: int) -> bool:
+    """True when the token at `start` is a member access (`x.Name`) rather than a bare name."""
+    index = start - 1
+    while index >= 0 and masked[index].isspace():
+        index -= 1
+    return index >= 0 and masked[index] == "."
+
+
+class MainSourceIndex:
+    """What src/main declares, imports and where — i.e. what a name in src/main resolves to.
+
+    Only used by A2: it decides whether a src/main use of a simple name belongs to the src/debug
+    type of that name or to a src/main type that happens to share the name.
+    """
+
+    def __init__(self, sources: dict[str, str]) -> None:
+        self.masked: dict[str, str] = {}
+        self.package: dict[str, str] = {}
+        self.imports: dict[str, list[str]] = {}
+        self.declared: dict[str, set[str]] = {}
+        self.top_level: dict[str, set[str]] = {}
+        for path, text in sources.items():
+            masked = _mask_kotlin(text)
+            self.masked[path] = masked
+            self.package[path] = _kt_package(masked)
+            self.imports[path] = _kt_imports(masked)
+            declarations = _kt_declarations(masked)
+            self.declared[path] = {decl[0][-1] for decl in declarations}
+            for decl_path, _offset in declarations:
+                if len(decl_path) == 1:
+                    self.top_level.setdefault(decl_path[0], set()).add(self.package[path])
+
+    def resolves_locally(self, path: str, name: str, debug_pkg: str) -> bool:
+        """True when src/main resolves `name` without needing the src/debug declaration of it."""
+        if name in self.declared[path]:
+            return True  # this very file declares the name (top-level or nested)
+        if self.package[path] in self.top_level.get(name, ()):
+            return True  # a top-level src/main type of the same package
+        for imported in self.imports[path]:
+            if not imported.endswith("." + name):
+                continue
+            owner = imported.rsplit(".", 1)[0]
+            if owner != debug_pkg:
+                return True  # explicit import of a src/main (or library) type of the same name
+        return False
+
+    def reference_for(self, debug_pkg: str, decl_path: tuple[str, ...]) -> tuple[str, str] | None:
+        """The first src/main (file, simple name) that really references this src/debug type."""
+        name = decl_path[-1]
+        fully_qualified = ".".join([part for part in ([debug_pkg] if debug_pkg else []) + list(decl_path) if part])
+        # Qualified spellings that name *this* type: the fully qualified name, plus the chain from
+        # any declared outer type down to it (`SpikeDecodeResult.DecodeResult`). The bare simple
+        # name is deliberately absent here: it is only a reference when src/main cannot resolve it
+        # to a declaration of its own, which the scan below decides per file.
+        qualified = [fully_qualified] + [
+            ".".join(decl_path[index:]) for index in range(len(decl_path) - 1)
+        ]
+        for path, masked in self.masked.items():
+            if fully_qualified in self.imports[path]:
+                return path, name
+            for candidate in qualified:
+                if not re.search(rf"(?<![\w.]){re.escape(candidate)}(?![\w])", masked):
+                    continue
+                head, _sep, rest = candidate.partition(".")
+                if head and rest and self.resolves_locally(path, head, debug_pkg) \
+                        and rest.rsplit(".", 1)[-1] in self.declared[path]:
+                    # `HeatGrid.DecodeResult`: an outer type of src/main followed by its own
+                    # nested type, whatever simple name that nested type happens to have.
+                    continue
+                return path, name
+            if self.resolves_locally(path, name, debug_pkg):
+                continue
+            for match in re.finditer(rf"\b{re.escape(name)}\b", masked):
+                if _preceded_by_dot(masked, match.start()):
+                    # A member access on some receiver: `HeatGrid.DecodeResult` names HeatGrid's
+                    # nested type, and the qualified spellings above already covered our own.
+                    continue
+                return path, name
+        return None
+
+
+def first_main_reference(
+    index: MainSourceIndex, debug_text: str
+) -> tuple[str | None, str | None]:
+    """The first (src/main file, type name) that references a type this src/debug file declares."""
+    masked = _mask_kotlin(debug_text)
+    debug_pkg = _kt_package(masked)
+    for decl_path, _offset in _kt_declarations(masked):
+        found = index.reference_for(debug_pkg, decl_path)
+        if found:
+            return found
+    return None, None
+
 # --- rules ---------------------------------------------------------------------------------
 
 
@@ -195,7 +389,9 @@ def rule_a2_android_flavor_pairing(root: str, rep: Report) -> None:
     if not debug_files:
         rep.add("A2 android-flavor-pairing", "SKIP", "no src/debug sources")
         return
-    main_sources = {path: _read(path) for path in _iter_files(root, ANDROID_MAIN, ("*.kt",))}
+    main_index = MainSourceIndex(
+        {path: _read(path) for path in _iter_files(root, ANDROID_MAIN, ("*.kt",))}
+    )
     hits: list[str] = []
     self_contained: list[str] = []
     for path in debug_files:
@@ -205,15 +401,11 @@ def rule_a2_android_flavor_pairing(root: str, rep: Report) -> None:
             # A debug-only file is fine when no src/main source references what it declares;
             # it then simply does not exist in release. It is a leak risk only when main
             # references the symbol, because then the symbol must come from somewhere.
-            declared = set(re.findall(r"\b(?:class|object|interface|enum class)\s+(\w+)", _read(path)))
-            referenced = [
-                (main_path, symbol)
-                for main_path, text in main_sources.items()
-                for symbol in declared
-                if re.search(rf"\b{re.escape(symbol)}\b", text)
-            ]
-            if referenced:
-                where, symbol = referenced[0]
+            # "References" is resolved by name (package-qualified, imported, or an unqualified use
+            # that resolves to no src/main declaration), never by a bare-word match: a src/main
+            # nested type that shares a simple name is a different type, not a reference.
+            where, symbol = first_main_reference(main_index, _read(path))
+            if where is not None:
                 hits.append(
                     f"{_rel(root, path)} has no src/release stub but {symbol} is used by {_rel(root, where)}"
                 )
@@ -604,6 +796,25 @@ NEGATIVE_CONTROL_INJECTIONS = [
         "import Foundation\n\n// negative control: a placeholder peer id hardcoded outside #if DEBUG (X1 class)\n"
         "public enum LeakProbePeerId {\n    public static let demoPeerIdHex = \"deadbeefdeadbeef\"\n}\n",
         "X1 no-demo-identity-literals",
+    ),
+    # A2 needs a pair: a stub-less src/debug type AND a src/main source that really names it. A
+    # name-AWARE rule must still fail here (a bare-word rule failed on names it merely collided
+    # with, which is what this pair proves is no longer the mechanism).
+    (
+        os.path.join("android", "app", "src", "debug", "java", "org", "linkup", "app", "debug",
+                     "LeakProbeDebugOnly.kt"),
+        "package org.linkup.app.debug\n\n"
+        "// negative control: a src/debug-only type with no src/release stub (A2 class)\n"
+        "internal object LeakProbeDebugOnly {\n    fun probe(): String = \"debug only\"\n}\n",
+        "A2 android-flavor-pairing",
+    ),
+    (
+        os.path.join("android", "app", "src", "main", "java", "org", "linkup", "app", "ble",
+                     "LeakProbeA2Reference.kt"),
+        "package org.linkup.app.ble\n\n"
+        "// negative control: src/main references a type that only src/debug declares (A2 class)\n"
+        "internal fun probeDebugOnly(): String = LeakProbeDebugOnly.probe()\n",
+        "A2 android-flavor-pairing",
     ),
 ]
 
