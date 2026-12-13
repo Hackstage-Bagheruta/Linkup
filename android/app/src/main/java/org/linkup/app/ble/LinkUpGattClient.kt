@@ -289,11 +289,25 @@ class LinkUpGattClient(
     @Volatile
     private var scanFailureStreak: Int = 0
 
+    // BUGHUNT-2 (BH2-04 review): generation + desired-state guard, so a late `onScanFailed` from a scan we
+    // already stopped cannot resurrect the scan after an explicit stop or service shutdown.
+    private val scanDesired = ScanDesiredStateGuard()
+    private var scanRecoveryGeneration: Long = 0L
+
     private val scanRecoveryRunnable = Runnable {
         scanRecoveryScheduled = false
-        if (isScanning) return@Runnable
-        if (!BlePermissions.hasScan(context) || !BlePermissions.hasConnect(context)) {
-            onLog("BLE scan recovery skipped: missing BLUETOOTH_SCAN/CONNECT permission")
+        // One predicate, shared with the unit test: desired state + generation + not already scanning +
+        // permissions. A callback alone can never make this true.
+        if (!scanDesired.mayRunRecovery(
+                scheduledGeneration = scanRecoveryGeneration,
+                isScanning = isScanning,
+                hasPermissions = BlePermissions.hasScan(context) && BlePermissions.hasConnect(context),
+            )
+        ) {
+            onLog(
+                "BLE scan recovery skipped (desired=${scanDesired.isDesiredRunning()} " +
+                    "generation=$scanRecoveryGeneration/${scanDesired.currentGeneration()} scanning=$isScanning)"
+            )
             return@Runnable
         }
         // A failed attempt re-enters onScanFailed, which re-arms the (longer) backoff.
@@ -304,8 +318,17 @@ class LinkUpGattClient(
     /** BH2-04: after `onScanFailed` nothing ever restarted the scan (silent dead relay). */
     private fun scheduleScanRecovery(errorCode: Int) {
         if (scanRecoveryScheduled) return
+        if (!ScanRestartPolicy.shouldKeepRetrying(scanFailureStreak)) {
+            onLog(
+                "BLE scan recovery giving up after $scanFailureStreak consecutive failures " +
+                    "(errorCode=$errorCode); the next explicit start re-arms it"
+            )
+            return
+        }
         scanRecoveryScheduled = true
         scanFailureStreak += 1
+        // Capture the generation this recovery belongs to: any later start/stop makes it stale.
+        scanRecoveryGeneration = scanDesired.currentGeneration()
         val delayMs = ScanRestartPolicy.failureBackoffMs(scanFailureStreak)
         onLog("BLE scan recovery in ${delayMs}ms (errorCode=$errorCode, streak=$scanFailureStreak)")
         handler.postDelayed(scanRecoveryRunnable, delayMs)
@@ -386,6 +409,9 @@ class LinkUpGattClient(
 
     @SuppressLint("MissingPermission")
     fun startScanning(): Boolean {
+        // BH2-04: an explicit start is a new desired generation; every recovery runnable armed before this
+        // point is stale and must not act (it belongs to a scan the caller has already replaced).
+        scanDesired.noteStartRequested()
         val adapter = bluetoothManager.adapter ?: run {
             onLog("BLE scan failed: no BluetoothAdapter")
             return false
@@ -399,7 +425,7 @@ class LinkUpGattClient(
             return false
         }
 
-        stopScanning()
+        stopScanningInternal()
 
         val leScanner = adapter.bluetoothLeScanner ?: run {
             onLog("BLE scanner unavailable")
@@ -438,6 +464,8 @@ class LinkUpGattClient(
         }
         isScanning = true
         lastScanStartMs = SystemClock.elapsedRealtime()
+        // BH2-04: a scan is live again, so the consecutive-failure streak restarts from zero.
+        scanFailureStreak = 0
         logV1?.scanStart()
         onLog("BLE scanning started (ScanFilter SERVICE_LINKUP + iOS overflow)")
 
@@ -458,6 +486,19 @@ class LinkUpGattClient(
 
     @SuppressLint("MissingPermission")
     fun stopScanning() {
+        // BH2-04: an explicit stop bumps the desired generation, so a late `onScanFailed` (or a recovery
+        // runnable already queued) can no longer tell us to scan again.
+        scanDesired.noteStopRequested()
+        stopScanningInternal()
+    }
+
+    /**
+     * BH2-04: the actual teardown, shared by [startScanning] (which re-arms a fresh scan right after) and
+     * [stopScanning]. Deliberately does NOT touch [scanDesired]: `startScanning` calls it *after* bumping the
+     * start generation, and the desired state there is "running", not "stopped".
+     */
+    @SuppressLint("MissingPermission")
+    private fun stopScanningInternal() {
         isScanning = false
         // BH2-04: a queued recovery must never outlive an explicit stop (user tapped Stop, or the
         // service is being destroyed).

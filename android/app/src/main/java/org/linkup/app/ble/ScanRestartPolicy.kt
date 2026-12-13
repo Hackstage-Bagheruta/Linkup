@@ -28,6 +28,20 @@ internal object ScanRestartPolicy {
     const val MAX_BACKOFF_MS: Long = 60_000L
 
     /**
+     * BH2-04 (review): recovery is **bounded**. Without a cap, a phone whose scan can never start
+     * (adapter stuck, vendor quota, revoked permission race) retries forever: 5 s, 10 s, 20 s, 40 s,
+     * 60 s, 60 s, … — radio churn for the rest of the service lifetime, and the streak never resets
+     * because no start ever succeeds. After [MAX_RECOVERY_ATTEMPTS] consecutive failures the client
+     * stops re-arming and leaves the transport down until the next explicit start (user Start, adapter
+     * back on, service restart), which is the honest state instead of a silent retry storm.
+     */
+    const val MAX_RECOVERY_ATTEMPTS: Int = 6
+
+    /** True while another recovery attempt is still justified for this consecutive-failure streak. */
+    fun shouldKeepRetrying(failureStreak: Int, maxAttempts: Int = MAX_RECOVERY_ATTEMPTS): Boolean =
+        failureStreak < maxAttempts.coerceAtLeast(1)
+
+    /**
      * True when a *voluntary* restart (urgent pairing delivery) may run now.
      *
      * @param lastStartMs elapsed-realtime stamp of the last scan start, or `null` if none yet.

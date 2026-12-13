@@ -54,4 +54,21 @@ class ScanRestartPolicyTest {
     fun recoveryDelayIsBoundedBelowToo() {
         assertTrue(ScanRestartPolicy.failureBackoffMs(1, baseMs = 0L) >= 1L)
     }
+
+    @Test
+    fun recoveryIsBoundedInAttemptsNotJustInDelay() {
+        // BH2-04 (review): a capped *delay* is not a capped *retry loop*. A phone whose scan can never
+        // start (adapter stuck, vendor quota) keeps doubling to 60 s and then retries every 60 s for the
+        // rest of the service lifetime, because no start ever succeeds to reset the streak.
+        assertTrue("first attempts are worth making", ScanRestartPolicy.shouldKeepRetrying(0))
+        assertTrue(ScanRestartPolicy.shouldKeepRetrying(1))
+        assertTrue(ScanRestartPolicy.shouldKeepRetrying(ScanRestartPolicy.MAX_RECOVERY_ATTEMPTS - 1))
+        assertFalse(
+            "at the cap the transport stays down until an explicit start",
+            ScanRestartPolicy.shouldKeepRetrying(ScanRestartPolicy.MAX_RECOVERY_ATTEMPTS),
+        )
+        assertFalse(ScanRestartPolicy.shouldKeepRetrying(1_000))
+        // Defensive: a nonsense cap must not disable recovery entirely.
+        assertTrue(ScanRestartPolicy.shouldKeepRetrying(0, maxAttempts = 0))
+    }
 }

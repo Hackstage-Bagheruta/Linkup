@@ -22,6 +22,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
@@ -83,6 +84,7 @@ import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStore
 import org.linkup.app.protocol.ReportSyncService
+import org.linkup.app.protocol.SeenPersistDeadline
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.hexToBytes
 import org.linkup.app.signal.CrowdLevelConstants
@@ -163,6 +165,13 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
     private val binder = LocalBinder()
     private val mainHandler = Handler(Looper.getMainLooper())
+    /**
+     * BUGHUNT-2 (BH2-07): dedicated thread for the deferred seen-set write. It is deliberately not
+     * [mainHandler] (file I/O) and not the BLE handler thread (the engine monitor is shared with it, and a
+     * write queued behind it would still stall delivery).
+     */
+    private val seenPersistThread = HandlerThread("LinkUpSeenPersist").apply { start() }
+    private val seenPersistHandler = Handler(seenPersistThread.looper)
     private val workerExecutor = Executors.newSingleThreadExecutor()
     private val listeners = CopyOnWriteArrayList<LinkUpUiListener>()
     private val alertNotificationId = AtomicInteger(2000)
@@ -546,6 +555,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             // monitor the BLE client also needs, is the one piece of disk I/O that can stall delivery.
             // Coalescing keeps it at most one rewrite per window; stop/destroy flushes the remainder.
             seenPersistMinIntervalSec = SEEN_PERSIST_MIN_INTERVAL_SEC,
+            // BH2-07: the deferred write fires on the deadline itself, so a process kill that skips
+            // onDestroy still costs at most one coalescing window.
+            seenPersistDeadline = SeenPersistDeadline { delayMs, action ->
+                seenPersistHandler.postDelayed(action, delayMs)
+            },
             policy = relayPolicy,
             listener = object : RelayEventListener {
                 override fun onMessageDelivered(frame: LinkUpFrame) {
@@ -732,6 +746,10 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     override fun onDestroy() {
         // BH2-07: hand over the dedup state that the coalescing window may still be holding.
         if (::relayEngine.isInitialized) relayEngine.flushSeenPersistence()
+        // BH2-07: the flush above is synchronous, so nothing is left to write; drop the armed deadline and
+        // stop the thread it would have run on.
+        seenPersistHandler.removeCallbacksAndMessages(null)
+        seenPersistThread.quitSafely()
         mainHandler.removeCallbacks(autoStartPollRunnable)
         mainHandler.removeCallbacks(expirySweepRunnable)
         mainHandler.removeCallbacks(pairingTickRunnable)
