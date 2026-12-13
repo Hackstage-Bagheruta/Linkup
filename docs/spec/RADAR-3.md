@@ -305,7 +305,10 @@ shape errors).
 
 Per friend per tick. Reference: `netDecision`; vectors: `decision`.
 
-1. NET disabled in the build, offline, or the friend has no `xpk` → nothing.
+1. NET disabled (no build host, or the user has not turned on **both** "Share my position with friends nearby" and
+   the separate **"Friend location over internet"** switch, OFF by default), offline, or the friend has no `xpk`
+   → nothing. Uploading to a server is its own consent even though the body is end-to-end encrypted (Android
+   `UplinkOptIn.KEY_NET_LOCATION`; iOS `netLocationOptIn`; ruling #7503).
 2. The friend is nearby over BLE (seen ≤ 60 s ago, §4 rule 2) → **BLE only, no NET for this friend** (less server exposure).
 3. **PUT**, at most once per **15 s** per mailbox:
    - when my radar is open or the friend's NET `FLAG_REQ` arrived < 60 s ago;
@@ -333,7 +336,9 @@ Per friend per tick. Reference: `netDecision`; vectors: `decision`.
 - `LocationSharingEngine`: `makeNetPut` / `makeNetStop` / `handleNetBody` / `netReaderPaths` share `K_send` and the
   persisted `seq` counters with BLE; `last_net_mid` skip; NET fixes in RAM only (`netEntries`).
 - `NetLocClient`: ephemeral `URLSession` (no cookies, no cache), `NWPathMonitor` for `online`. Enabled only when
-  `NetLoc.netLocEnabled` (false) **and** the Info key `LinkUpNetLocBaseURL` (empty in `project.yml`) is set.
+  `CloudBackend.netLocEnabled(shareLocationNearby:netLocationOptIn:baseURL:)` holds: both Settings switches ON
+  and the Info key `LinkUpNetLocBaseURL` set. Turning "Friend location over internet" OFF first PUTs one NET
+  `FLAG_STOP` (as the sharing switch does), then stops all NET traffic.
 - Radar: a friend drawn from a NET fix (not in BLE range) appears on the radar only, labelled "via internet · N s".
   `relay_stats` gains `net_tx` / `net_rx` / `net_drop` (counts only).
 
@@ -348,6 +353,9 @@ Per friend per tick. Reference: `netDecision`; vectors: `decision`.
   `deploy/uplink/RUNBOOK.md`) — nothing here deploys. The client base URL is a build setting, empty by default.
 
 ## Changelog
+
+- 2026-12-13 r7: §NET.4 rule 1 — separate "Friend location over internet" consent (default OFF) on both platforms,
+  Android authoritative (ruling #7503). No wire change.
 
 - 2026-12-13 r6: §NET host frozen — canonical base URL `https://linkup.zuik.us.to` per
   [`docs/ops/UPLINK-API.md`](../ops/UPLINK-API.md) v1 (human lead, task `ac613561`); §NET.2/§NET.5 point at the

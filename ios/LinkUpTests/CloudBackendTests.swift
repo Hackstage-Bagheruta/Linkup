@@ -71,16 +71,26 @@ final class CloudBackendTests: XCTestCase {
 
     // MARK: - Opt-in gates
 
-    func testNetLocGateNeedsTheSwitchAndAHost() throws {
+    func testNetLocGateNeedsBothSwitchesAndAHost() throws {
         let base = try XCTUnwrap(CloudBackend.baseURL(infoValue: Self.placeholderHost))
-        XCTAssertFalse(NetLoc.netLocEnabled(shareLocationNearby: false, baseURL: base), "off by default")
-        XCTAssertTrue(NetLoc.netLocEnabled(shareLocationNearby: true, baseURL: base))
-        XCTAssertFalse(NetLoc.netLocEnabled(shareLocationNearby: true, baseURL: nil), "no host = inert")
-        XCTAssertEqual(
-            NetLoc.netLocEnabled(shareLocationNearby: true, baseURL: base),
-            CloudBackend.netLocEnabled(shareLocationNearby: true, baseURL: base),
-            "NetLoc must delegate to the single rule in CloudBackend"
-        )
+        // netLocEnabled = shareLocationNearby && netLocationOptIn && baseURL != nil (Android parity, #7503).
+        for share in [false, true] {
+            for optIn in [false, true] {
+                for url in [nil, base] as [URL?] {
+                    XCTAssertEqual(
+                        NetLoc.netLocEnabled(shareLocationNearby: share, netLocationOptIn: optIn, baseURL: url),
+                        share && optIn && url != nil, "share=\(share) optIn=\(optIn) host=\(url != nil)"
+                    )
+                    XCTAssertEqual(
+                        NetLoc.netLocEnabled(shareLocationNearby: share, netLocationOptIn: optIn, baseURL: url),
+                        CloudBackend.netLocEnabled(shareLocationNearby: share, netLocationOptIn: optIn, baseURL: url),
+                        "NetLoc must delegate to the single rule in CloudBackend"
+                    )
+                }
+            }
+        }
+        XCTAssertFalse(NetLoc.netLocEnabled(shareLocationNearby: true, netLocationOptIn: false, baseURL: base),
+                       "sharing ON alone is not consent to the internet upload")
     }
 
     func testCrowdSyncGateNeedsTheSwitchAndAServer() {
@@ -117,6 +127,7 @@ final class CloudBackendTests: XCTestCase {
         let client = NetLocClient(
             baseURLString: Self.placeholderHost,
             optedIn: true,
+            netLocationOptIn: true,
             configuration: StubURLProtocol.configuration()
         )
         XCTAssertTrue(client.isEnabled)
@@ -139,6 +150,7 @@ final class CloudBackendTests: XCTestCase {
         let client = NetLocClient(
             baseURLString: Self.placeholderHost,
             optedIn: true,
+            netLocationOptIn: true,
             configuration: StubURLProtocol.configuration()
         )
         let done = expectation(description: "rejected locally")
@@ -154,7 +166,10 @@ final class CloudBackendTests: XCTestCase {
         StubURLProtocol.reset { _ in .success(.init(status: 200, body: Data())) }
         let client = NetLocClient(baseURLString: Self.placeholderHost, configuration: StubURLProtocol.configuration())
         client.setOptedIn(true)
+        XCTAssertFalse(client.isEnabled, "sharing ON without the internet opt-in sends nothing")
+        client.setNetLocationOptIn(true)
         XCTAssertTrue(client.isEnabled)
+        XCTAssertTrue(client.isNetLocationOptedIn)
         client.setOptedIn(false)
         XCTAssertFalse(client.isEnabled)
 
@@ -167,6 +182,54 @@ final class CloudBackendTests: XCTestCase {
         XCTAssertEqual(StubURLProtocol.requestCount, 0)
     }
 
+    func testNetLocationOptInOffStopsTrafficImmediately() {
+        StubURLProtocol.reset { _ in .success(.init(status: 200, body: Data())) }
+        let client = NetLocClient(baseURLString: Self.placeholderHost, optedIn: true, netLocationOptIn: true,
+                                  configuration: StubURLProtocol.configuration())
+        XCTAssertTrue(client.isEnabled)
+        client.setNetLocationOptIn(false)
+        XCTAssertFalse(client.isEnabled)
+        XCTAssertTrue(client.isOptedIn, "the radar sharing switch is untouched")
+
+        let done = expectation(description: "not sent")
+        client.get(path: Self.mailboxPath) { data in
+            XCTAssertNil(data)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 2)
+        XCTAssertEqual(StubURLProtocol.requestCount, 0)
+        // Flipping back ON re-enables without a second NWPathMonitor start (it may only be started once).
+        client.setNetLocationOptIn(true)
+        XCTAssertTrue(client.isEnabled)
+    }
+
+    /// AppState: "Friend location over internet" is OFF on a fresh install, persists, and gates the transport
+    /// together with "Share my position with friends nearby" (the build host is configured, see above).
+    @MainActor
+    func testAppStateNetLocationOptInIsSeparateDefaultOffAndPersisted() throws {
+        let suite = "org.linkup.tests.netlocoptin.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let app = AppState(userDefaults: defaults)
+        XCTAssertFalse(app.netLocationOptIn, "off by default")
+        XCTAssertFalse(app.netLocTransportEnabled)
+        app.shareLocationNearby = true
+        XCTAssertFalse(app.netLocTransportEnabled, "radar sharing alone never enables the internet upload")
+        app.netLocationOptIn = true
+        XCTAssertTrue(app.netLocTransportEnabled)
+        app.shareLocationNearby = false
+        XCTAssertFalse(app.netLocTransportEnabled, "and it still needs radar sharing")
+        app.shareLocationNearby = true
+        app.netLocationOptIn = false
+        XCTAssertFalse(app.netLocTransportEnabled)
+        app.netLocationOptIn = true
+
+        let relaunched = AppState(userDefaults: defaults)
+        XCTAssertTrue(relaunched.netLocationOptIn, "the choice survives a relaunch")
+        XCTAssertTrue(relaunched.netLocTransportEnabled)
+    }
+
     // MARK: - Offline / timeout
 
     func testNetLocTimeoutAndOfflineAreGraceful() {
@@ -175,6 +238,7 @@ final class CloudBackendTests: XCTestCase {
             let client = NetLocClient(
                 baseURLString: Self.placeholderHost,
                 optedIn: true,
+                netLocationOptIn: true,
                 configuration: StubURLProtocol.configuration()
             )
             let put = expectation(description: "put \(code.rawValue)")
