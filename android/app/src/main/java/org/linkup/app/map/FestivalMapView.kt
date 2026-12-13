@@ -840,17 +840,33 @@ class FestivalMapView @JvmOverloads constructor(
         }
         style.addLayer(poiLayer)
 
-        // 8. Feature name pill labels (stages prioritized & always visible)
-        val labelLayer = SymbolLayer(MapStyleBuilder.LAYER_LABELS, MapStyleBuilder.SOURCE_ANCHORS).apply {
-            setFilter(Expression.eq(Expression.get("has_label"), Expression.literal(true)))
+        // 8. Feature name pill labels (stages prioritized & always visible).
+        // `icon-allow-overlap` is NOT data-driven in MapLibre — a `get` / `==` expression there is
+        // rejected with "data expressions not supported" (MAP-LABELS 4b18ff82), so the old
+        // `match(is_stage, ...)` never applied. Per-feature overlap is expressed the only way the SDK
+        // allows: two layers with a LITERAL allow-overlap and complementary filters. POI labels go
+        // first so the always-visible stage labels are drawn above them.
+        val poiLabelLayer = SymbolLayer(MapStyleBuilder.LAYER_LABELS, MapStyleBuilder.SOURCE_ANCHORS).apply {
+            setFilter(MapStyleExpressions.poiLabelFilter())
             setProperties(
                 PropertyFactory.iconImage(Expression.get("label_id")),
                 PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
                 PropertyFactory.iconOffset(arrayOf(0f, -18f)),
-                PropertyFactory.iconAllowOverlap(MapStyleExpressions.stageLabelAllowOverlap()),
+                PropertyFactory.iconAllowOverlap(false),
             )
         }
-        style.addLayer(labelLayer)
+        style.addLayer(poiLabelLayer)
+        val stageLabelLayer = SymbolLayer(MapStyleBuilder.LAYER_LABELS_STAGE, MapStyleBuilder.SOURCE_ANCHORS).apply {
+            setFilter(MapStyleExpressions.stageLabelFilter())
+            setProperties(
+                PropertyFactory.iconImage(Expression.get("label_id")),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                PropertyFactory.iconOffset(arrayOf(0f, -18f)),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+            )
+        }
+        style.addLayer(stageLabelLayer)
 
         // 9. Own GPS blue dot + soft translucent accuracy halo
         val locHalo = CircleLayer(MapStyleBuilder.LAYER_OWN_LOCATION_HALO, MapStyleBuilder.SOURCE_OWN_LOCATION).apply {

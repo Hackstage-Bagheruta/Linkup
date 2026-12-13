@@ -18,6 +18,8 @@ object MapStyleBuilder {
     const val LAYER_BUILDINGS_3D = "linkup-buildings-3d"
     const val LAYER_POI_BADGES = "linkup-poi-badges"
     const val LAYER_LABELS = "linkup-labels"
+    /** Stage labels only: the layer that sets icon-allow-overlap = true (MAP-LABELS 4b18ff82). */
+    const val LAYER_LABELS_STAGE = "linkup-labels-stage"
     const val LAYER_OWN_LOCATION_HALO = "linkup-own-loc-halo"
     const val LAYER_OWN_LOCATION_DOT = "linkup-own-loc-dot"
 
@@ -25,6 +27,7 @@ object MapStyleBuilder {
         LAYER_BUILDINGS_3D,
         LAYER_POI_BADGES,
         LAYER_LABELS,
+        LAYER_LABELS_STAGE,
         LAYER_AREA_FILL,
     )
 
