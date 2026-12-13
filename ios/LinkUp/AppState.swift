@@ -360,6 +360,20 @@ final class AppState: ObservableObject {
     }
     /// RADAR-3 (docs/spec/RADAR-3.md §3): "Share my position with friends nearby". Default OFF until accepted.
     /// Turning it OFF sends one encrypted FLAG_STOP to nearby friends that recently got our position.
+    #if DEBUG
+    /// QR-MUTUAL-SCAN-FALLBACK: the human lead's demo fallback, **DEBUG builds only and OFF by default**.
+    ///
+    /// ON = a `v=2` QR scan adds the friend from the keys the code already carries (`id`, `n`, `pk`, `ik`) instead of
+    /// running `FRIEND_REQ` → `FRIEND_ACK` → SAS → `FRIEND_CONFIRM`. Each phone still scans the other's code; only the
+    /// round-trip that would re-deliver those four fields is skipped. Writes through `addOrUpdateFriend`, the same
+    /// writer a completed handshake uses, so the friend is indistinguishable afterwards. No frame, no new opcode.
+    /// Refusals (own code, v1 keyless, malformed) are unchanged. See `QRMutualScanFallback` and the "Pairing (debug)"
+    /// row in Settings › Developer.
+    @Published var qrMutualScanFallbackEnabled: Bool {
+        didSet { userDefaults.set(qrMutualScanFallbackEnabled, forKey: QRMutualScanFallback.defaultsKey) }
+    }
+    #endif
+
     @Published var shareLocationNearby: Bool {
         didSet {
             userDefaults.set(shareLocationNearby, forKey: DefaultsKey.shareLocationNearby)
@@ -783,6 +797,9 @@ final class AppState: ObservableObject {
         self.registerAnnouncementsDevice = userDefaults.object(forKey: DefaultsKey.registerAnnouncementsDevice) as? Bool ?? true
         let storedShareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
         self.shareLocationNearby = storedShareLocationNearby
+        #if DEBUG
+        self.qrMutualScanFallbackEnabled = QRMutualScanFallback.isEnabled(in: userDefaults)
+        #endif
         let storedNetLocationOptIn = userDefaults.bool(forKey: DefaultsKey.netLocationOptIn)
         self.netLocationOptIn = storedNetLocationOptIn
         // UPLINK-IOS: the host comes from the build (`LinkUpNetLocBaseURL` ← `LINKUP_CLOUD_BASE_URL`), the
@@ -3660,6 +3677,35 @@ final class AppState: ObservableObject {
                     errorMessage = message
                     return .failure(QRScanError(message: message))
                 }
+                // QR-MUTUAL-SCAN-FALLBACK (DEBUG, default OFF): add the friend from the keys this very code carries
+                // and skip only the handshake round-trip. `QRMutualScanFallback.decide` is a pure function: with the
+                // flag off it returns `.existingPath` and every line below runs exactly as it does today.
+                #if DEBUG
+                if qrMutualScanFallbackEnabled {
+                    switch QRMutualScanFallback.decide(payload: payload, ownUserId: ownUserId, enabled: true) {
+                    case let .addLocally(seed):
+                        // The same writer, with the same four fields, that a completed handshake calls.
+                        let friend = addOrUpdateFriend(
+                            userId: seed.userId,
+                            name: seed.displayName,
+                            ed25519PublicKey: seed.ed25519PublicKey,
+                            x25519PublicKey: seed.x25519PublicKey
+                        )
+                        // Nothing is in flight: no outbound session, no queued FRIEND_REQ, no SAS timer to run.
+                        activeInitiatorPairing = nil
+                        let success = QRScanSuccess.pairedFriend(friend)
+                        statusBanner = success.message
+                        return .success(success)
+                    case let .refuse(refusal):
+                        // Fail closed, with the wording the existing path already uses for the same failure.
+                        let message = QRMutualScanFallback.refusalMessage(refusal)
+                        errorMessage = message
+                        return .failure(QRScanError(message: message))
+                    case .existingPath:
+                        break
+                    }
+                }
+                #endif
                 switch pairingEngine.scanDecision(peerUserId: userId, token: token) {
                 case .alreadyResponding:
                     // QR-PAIR-FIX: the friend's request is already on screen; answering it pairs both ways.
