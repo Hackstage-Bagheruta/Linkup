@@ -21,6 +21,8 @@ final class LocAssistUITests: XCTestCase {
 
         let dot = app.descendants(matching: .any)["map.assistedPosition"]
         XCTAssertTrue(dot.waitForExistence(timeout: 15))
-        XCTAssertTrue(dot.label.contains("approximately"))
+        // MapLibre may expose the annotation title ("Approximate, via nearby friends") instead of the view's
+        // longer label ("You are here, approximately: …"); both say it is approximate, never a GPS fix.
+        XCTAssertTrue(dot.label.lowercased().contains("approximate"), dot.label)
     }
 }
