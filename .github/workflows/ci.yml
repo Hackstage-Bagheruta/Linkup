@@ -71,7 +71,7 @@ jobs:
           ANDROID=false
           IOS=false
 
-          if echo "${CHANGED}" | grep -Eq '^(docs/|fixtures/|core/|tools/|\.github/workflows/ci\.yml$)'; then
+          if echo "${CHANGED}" | grep -Eq '^(docs/|fixtures/|core/|tools/|server/|\.github/workflows/ci\.yml$)'; then
             FIXTURES=true
           fi
           if echo "${CHANGED}" | grep -Eq '^(android/|fixtures/|core/|\.github/workflows/ci\.yml$)'; then
@@ -139,6 +139,11 @@ jobs:
       # FIELD-HEATMAP (176ee670): the crowd chain end to end against the shipped server entry point
       # (crowd upload -> signed 126 B frame -> BLE relay -> offline client store). docs/ops/FIELD-HEATMAP-CHECKLIST.md §1.
       - run: node server/heatmap/verify_local_e2e.mjs
+      - name: Organizer platform conformance (desk + device, independent harness)
+        # One harness, both halves: /org/v1 desk surface and /device/v1 device surface (task 1d93e33b).
+        # Skips-with-reason while server/org/server.mjs is absent (never a silent pass) and runs the
+        # full contract suite as soon as ORG-BACKEND lands. See docs/ops/ORGANIZER-PLATFORM-CONFORMANCE.md.
+        run: node --test server/org/conformance.test.mjs
       - name: Naming guard (the product is called LinkUp)
         shell: bash
         run: |
