@@ -212,6 +212,62 @@ class OnboardingPermissionPolicyTest {
         )
     }
 
+    // MARK: - One action per state (device FAIL 49679ac1: "Allow again" + "Open settings" at once)
+
+    @Test
+    fun everyStateOffersExactlyOneAction() {
+        assertEquals(
+            OnboardingPermissionPolicy.PermissionAction.RETRY,
+            OnboardingPermissionPolicy.primaryAction(OnboardingDecision.LIMITED),
+        )
+        assertEquals(
+            "permanent denial routes to Settings, and the action says so",
+            OnboardingPermissionPolicy.PermissionAction.SETTINGS,
+            OnboardingPermissionPolicy.primaryAction(OnboardingDecision.SETTINGS_REQUIRED),
+        )
+        assertEquals(
+            "a device restriction offers no action at all",
+            OnboardingPermissionPolicy.PermissionAction.NONE,
+            OnboardingPermissionPolicy.primaryAction(OnboardingDecision.RESTRICTED),
+        )
+        assertEquals(
+            OnboardingPermissionPolicy.PermissionAction.NONE,
+            OnboardingPermissionPolicy.primaryAction(OnboardingDecision.ALLOWED),
+        )
+        assertEquals(
+            OnboardingPermissionPolicy.PermissionAction.NONE,
+            OnboardingPermissionPolicy.primaryAction(OnboardingDecision.PROMPT_ONCE),
+        )
+
+        // No state may ask for two actions, and RETRY/SETTINGS are mutually exclusive by construction.
+        for (decision in OnboardingDecision.entries) {
+            val retry = OnboardingPermissionPolicy.primaryAction(decision) ==
+                OnboardingPermissionPolicy.PermissionAction.RETRY
+            val settings = OnboardingPermissionPolicy.primaryAction(decision) ==
+                OnboardingPermissionPolicy.PermissionAction.SETTINGS
+            assertFalse("$decision must not offer retry AND settings", retry && settings)
+        }
+    }
+
+    @Test
+    fun pillLabelFollowsTheSingleAction() {
+        // The pill used to promise "Tap to allow" even when the tap opened App Settings.
+        assertEquals(
+            ReleaseWording.PERMISSIONS_NEEDED,
+            ReleaseWording.radarStatusText(false, hasBlePermissions = false),
+        )
+        assertEquals(
+            ReleaseWording.PERMISSIONS_SETTINGS_NEEDED,
+            ReleaseWording.radarStatusText(
+                isTransportRunning = false,
+                hasBlePermissions = false,
+                permissionSettingsRequired = true,
+            ),
+        )
+        assertTrue(ReleaseWording.PERMISSIONS_SETTINGS_NEEDED.contains("Open settings"))
+        assertFalse(ReleaseWording.PERMISSIONS_SETTINGS_NEEDED.contains("Tap to allow"))
+    }
+
     // MARK: - Restricted copy: exactly the iOS wording, and it must never offer Settings
 
     @Test

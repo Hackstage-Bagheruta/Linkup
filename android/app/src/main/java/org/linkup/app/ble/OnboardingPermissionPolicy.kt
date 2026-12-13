@@ -123,6 +123,26 @@ object OnboardingPermissionPolicy {
         decision == OnboardingDecision.LIMITED
 
     /**
+     * The single action the permission UI may offer for [decision] (device evidence `49679ac1`: the banner
+     * rendered "Allow again" AND "Open settings" at once, and after a permanent denial the button still said
+     * "Allow again" while routing to App Settings). One state, one action, one label:
+     * - [Action.RETRY] while the OS can still show the dialog,
+     * - [Action.SETTINGS] once only App Settings can help,
+     * - [Action.NONE] when the permission is granted or blocked by the device ([RESTRICTED]).
+     */
+    fun primaryAction(decision: OnboardingDecision): PermissionAction = when (decision) {
+        OnboardingDecision.LIMITED -> PermissionAction.RETRY
+        OnboardingDecision.SETTINGS_REQUIRED -> PermissionAction.SETTINGS
+        OnboardingDecision.ALLOWED,
+        OnboardingDecision.PROMPT_ONCE,
+        OnboardingDecision.RESTRICTED,
+        -> PermissionAction.NONE
+    }
+
+    /** The single user-facing action for a permission/feature state. */
+    enum class PermissionAction { NONE, RETRY, SETTINGS }
+
+    /**
      * Notifications are install-time before API 33, so there is nothing to ask: the feature is either
      * available (and `areNotificationsEnabled()` decides the banner) or the OS switch handles it.
      */
