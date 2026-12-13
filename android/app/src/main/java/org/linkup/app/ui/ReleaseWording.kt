@@ -144,6 +144,18 @@ object ReleaseWording {
 
     fun queueWait(minutes: Int): String = "~${max(0, minutes)} min wait"
 
+    /**
+     * Widget people-range caption. The CAL-1/CAL-3 formatter (`WindowedHll.formatPeopleAround`) already
+     * produces the release sentence ("About 120 people around"), the same shape as iOS
+     * `ReleaseWording.peopleRange`; this helper only decides whether there is anything to show, so the
+     * widget can hide the caption instead of printing the "no estimate" dash.
+     */
+    fun widgetPeopleRange(range: String?): String? {
+        val value = range?.trim().orEmpty()
+        if (value.isEmpty() || value == "\u2014") return null
+        return value
+    }
+
     fun peopleAround(count: Int): String {
         if (count <= 0) return CROWD_UNAVAILABLE
         val fmt = NumberFormat.getIntegerInstance(Locale.US)

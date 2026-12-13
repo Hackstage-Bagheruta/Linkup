@@ -87,6 +87,8 @@ import org.linkup.app.signal.CompassAccuracy
 import org.linkup.app.signal.FusedCrowdLevel
 import org.linkup.app.signal.RadarHeading
 import org.linkup.app.ui.AnnouncementsNavController
+import org.linkup.app.ui.AnnouncementsNavSnapshot
+import org.linkup.app.widget.LinkUpAppWidgetProvider
 import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.ConversationNavController
 import org.linkup.app.ui.ConversationPreviewFormatter
@@ -262,6 +264,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var announcementsPageScroll: ScrollView
     private val announcementsNav = AnnouncementsNavController()
     private var pendingOpenAnnouncements = false
+    private var pendingOpenStages = false
 
     // Modal sheet views (hidden by default)
     private lateinit var pairingSheetView: LinearLayout
@@ -297,6 +300,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             festivalMapView?.bindSharedLocationSource(svc.sharedLocation)
             syncLocationUiState(svc)
             renderState()
+            if (pendingOpenStages) {
+                pendingOpenStages = false
+                selectTab(AnnouncementsNavSnapshot.TAB_STAGES)
+            }
             if (pendingOpenAnnouncements) {
                 pendingOpenAnnouncements = false
                 openAnnouncementsFromNotification()
@@ -444,6 +451,12 @@ class MainActivity : Activity(), LinkUpUiListener {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES, false)) {
+            // PARITY 7ba130d0: widget tap -> Stages tab (same tab for both widget sizes).
+            intent.removeExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES)
+            selectTab(AnnouncementsNavSnapshot.TAB_STAGES)
+            return
+        }
         if (intent.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false)) {
             if (bleService != null) {
                 openAnnouncementsFromNotification()
@@ -3731,7 +3744,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             )
             conversationNav.restoreFromStateMap(map)
         }
-        if (launchIntent?.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false) == true) {
+        if (launchIntent?.getBooleanExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES, false) == true) {
+            pendingOpenStages = true
+            launchIntent.removeExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES)
+        } else if (launchIntent?.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false) == true) {
             pendingOpenAnnouncements = true
         } else if (launchIntent != null) {
             handleDirectConversationIntent(launchIntent, applyUi = false)
