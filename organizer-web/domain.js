@@ -750,16 +750,27 @@ export function mapHeat(dto) {
 /**
  * Honest freshness for the heat panel: the snapshot is stale when it is older than its own
  * `ttl_sec`, and unavailable when there is no snapshot at all. Nothing is extrapolated.
+ *
+ * `heatError` (optional) is the reason GET /org/v1/heat did not answer. Without it an absent
+ * snapshot reads as "not received yet", which is a lie on the shipped org stack: there is no heat
+ * service behind ORG_HEAT_URL at all. With it the panel can say which of the two it is — never
+ * deployed, or deployed and unwell — and neither wording invents a level.
  */
-export function heatFreshness(snapshot, now = Date.now()) {
+export function heatFreshness(snapshot, now = Date.now(), heatError = null) {
   if (!snapshot || snapshot.snapshotTs === null) {
+    const notDeployed = heatError?.code === "heat_not_deployed";
     return {
       available: false,
       stale: true,
-      reason: "no_snapshot",
+      reason: heatError ? (notDeployed ? "not_deployed" : "unavailable") : "no_snapshot",
+      error: heatError ?? null,
       ageSec: null,
       ttlSec: null,
-      label: "No heat snapshot received yet",
+      label: heatError
+        ? (notDeployed
+          ? "Heat is not deployed on this organizer origin"
+          : "Heat is unavailable right now")
+        : "No heat snapshot received yet",
     };
   }
   const ageSec = Math.max(0, Math.round((now - snapshot.snapshotTs) / 1000));
@@ -789,7 +800,24 @@ export function heatFreshness(snapshot, now = Date.now()) {
  * numbers are being updated, and the summary explains which part is uncertain.
  */
 export function heatBadge(freshness, connection = { state: "connecting" }) {
-  if (!freshness?.available) return { tone: "unknown", label: "No data", note: "" };
+  if (!freshness?.available) {
+    if (freshness?.reason === "not_deployed") {
+      // The honest chip: this is a deployment fact, not an outage, and not "No data".
+      return {
+        tone: "unknown",
+        label: "Not deployed",
+        note: " No heat service is running behind the organizer API on this host, so the crowd level per zone is not collected here. Nothing below is estimated; the panel fills in when an operator deploys heat.",
+      };
+    }
+    if (freshness?.reason === "unavailable") {
+      return {
+        tone: "stale",
+        label: "Unavailable",
+        note: " The heat service did not answer the last request. No level is shown rather than a stale or estimated one.",
+      };
+    }
+    return { tone: "unknown", label: "No data", note: "" };
+  }
   if (freshness.stale) return { tone: "stale", label: "Stale", note: "" };
   if (connection?.state !== "live") {
     return {
@@ -802,8 +830,8 @@ export function heatBadge(freshness, connection = { state: "connecting" }) {
 }
 
 /** Heat rows with zone names from the bundled catalogue; unknown levels stay unknown. */
-export function heatRows(snapshot, zoneNames = null, now = Date.now()) {
-  const freshness = heatFreshness(snapshot, now);
+export function heatRows(snapshot, zoneNames = null, now = Date.now(), heatError = null) {
+  const freshness = heatFreshness(snapshot, now, heatError);
   const zones = snapshot?.zones ?? [];
   const rows = zones.map((zone) => ({
     zoneId: zone.zoneId,
