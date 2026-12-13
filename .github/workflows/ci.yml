@@ -119,6 +119,12 @@ jobs:
       # ...and the guard is itself tested: discovery covers every generator, a dirty vectors file fails,
       # an empty tree cannot pass vacuously.
       - run: node --test core/vectors.test.mjs
+      # GENERATOR-DEPENDENCY probe: the guard above proves a generator reproduces its vectors; this proves it
+      # COMPUTES them. For each generator it mutates one input it reads, regenerates, and requires the committed
+      # vectors to change — a generator that copies its own output passes --check forever and would be
+      # certifying a stub. It mutates sources while it runs, so it gets its own step (never parallel with another
+      # suite) and restores every file byte-for-byte; the tree is re-hashed at the end.
+      - run: node --test tools/vector_dependency.test.mjs
       - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/radar/warmth.test.mjs core/radar/assist.test.mjs core/radar/indoor_fix.test.mjs core/radar/rssi_est.test.mjs core/radar/walk.test.mjs core/netloc/netloc.test.mjs
       - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs core/reports/venue_bounds.test.mjs
       - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js organizer-web/seed.test.mjs
