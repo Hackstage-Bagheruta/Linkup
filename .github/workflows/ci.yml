@@ -139,6 +139,10 @@ jobs:
       # FIELD-HEATMAP (176ee670): the crowd chain end to end against the shipped server entry point
       # (crowd upload -> signed 126 B frame -> BLE relay -> offline client store). docs/ops/FIELD-HEATMAP-CHECKLIST.md §1.
       - run: node server/heatmap/verify_local_e2e.mjs
+      # ORG-BACKEND (d2fa3447): the /org/v1 service's own suite. The task branch never named it in a CI step,
+      # so once it landed on this tree `core/vectors.test.mjs` ("every test file on disk is named by a CI step")
+      # went red - an invisible red suite is the failure mode that guard exists for.
+      - run: node --test server/org/server.test.mjs
       - name: Organizer platform conformance (desk + device, independent harness)
         # One harness, both halves: /org/v1 desk surface and /device/v1 device surface (task 1d93e33b).
         # Skips-with-reason while server/org/server.mjs is absent (never a silent pass) and runs the
