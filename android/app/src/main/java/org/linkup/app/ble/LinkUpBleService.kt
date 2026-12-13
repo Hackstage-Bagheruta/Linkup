@@ -2810,6 +2810,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     fun getMessagesForPeer(peerUserId: Bytes8, friendName: String): List<DeliveredMessageItem> =
         conversationStore.messagesForPeer(peerUserId, friendName)
 
+    /** F-02: every stored direct message, for the unpaired-sender row derivation. */
+    fun getAllMessagesSnapshot(): List<DeliveredMessageItem> = conversationStore.snapshot()
+
 
     /** Verified organizer announcements (`BcastKind.ALERT`), newest first (LOW-5). */
     fun getAnnouncementsSnapshot(): List<DeliveredBroadcastItem> = synchronized(messagesLock) {
