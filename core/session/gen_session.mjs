@@ -307,4 +307,7 @@ function main() {
   console.log(`wrote ${VECTORS_PATH}`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+// fileURLToPath, not a `file://` string compare: a checkout path with spaces is %20-encoded in import.meta.url,
+// so the compare never matched and main() never ran — the generator neither wrote nor checked anything on such
+// a path, and a stale session_vectors.json passed `--check` silently (same defect as core/uwb/gen_uwb.mjs, b834e90).
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) main();
