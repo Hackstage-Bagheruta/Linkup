@@ -23,7 +23,9 @@
 #  12  the shipped nftables guard is real: firewall-test.sh loads it into a throwaway network
 #      namespace, where the proxy source connects and everything else is rejected
 #  13  --bind/--upstream are parameters: a 0.0.0.0 install records the bind, renders the vhost
-#      for the proxy host, and verify.sh gates the deviation instead of warning about it
+#      for the proxy host, and verify.sh gates the deviation instead of warning about it.
+#      A non-loopback bind is REFUSED unless the shipped guard is already loaded (or the run
+#      opts in with --allow-unguarded-bind), and an IPv6 --upstream is bracketed in proxy_pass
 #
 # The service under test is deploy/org/selftest/contract-fixture-server.mjs — a labelled test
 # double, not the product backend (server/org lives on branch feat/org-backend). The kit is
@@ -420,10 +422,11 @@ NOTE "13. --bind/--upstream are parameters and verify.sh gates the split deploy"
 SPLIT_ROOT="${WORK}/split-root"
 SPLIT_PORT=$((PORT + 100))
 LINKUP_ORG_ROOT="$SPLIT_ROOT" "$INSTALL" --source "$SOURCE" --no-systemd --port "$SPLIT_PORT" \
-  --bind 0.0.0.0 --upstream 192.168.100.38 --payload organizer-web \
+  --bind 0.0.0.0 --upstream 192.168.100.38 --allow-unguarded-bind --payload organizer-web \
   --with deploy/org/selftest --service-entry deploy/org/selftest/contract-fixture-server.mjs \
   --release-id split-1 > "$WORK/split-install.out" 2>&1
-expect "install.sh --bind 0.0.0.0 --upstream ... exits 0" 0 "$?"
+expect "install.sh --bind 0.0.0.0 --upstream ... --allow-unguarded-bind exits 0" 0 "$?"
+expect_line "the opt-in is loud, not silent: it warns on stderr" 'warn --allow-unguarded-bind' "$WORK/split-install.out"
 SPLIT_ENV="${SPLIT_ROOT}/etc/linkup-org/org.env"
 SPLIT_REL="${SPLIT_ROOT}/opt/linkup-org"
 if grep -qE '^ORG_HOST=0\.0\.0\.0$' "$SPLIT_ENV" 2>/dev/null; then
@@ -453,6 +456,98 @@ LINKUP_ORG_ROOT="$SPLIT_ROOT" "$INSTALL" --source "$SOURCE" --no-systemd --bind 
   > "$WORK/split-bad.out" 2>&1
 expect "install.sh refuses a non-address --bind" 1 "$?"
 expect_line "it says what it wants" 'must be an IPv4 or IPv6 literal' "$WORK/split-bad.out"
+
+# --- 13a. the guard must be in front of the port BEFORE the unit starts ----------------------
+# The MED defect: install.sh printed "nothing is exposed yet: apply the shipped guard" as a
+# `note` and then started the unit with --bind 0.0.0.0 anyway, so from the first second the desk
+# answered anything that could route to the port — until an operator remembered `nft -f`. The
+# note is a refusal now. The two ways through it are checks as well, because a gate that refused
+# everything would also look green here.
+GUARD_ROOT="${WORK}/guard-root"
+GUARD_CMD=("$INSTALL" --source "$SOURCE" --no-systemd --port "$SPLIT_PORT" --bind 0.0.0.0
+           --payload organizer-web --with deploy/org/selftest
+           --service-entry deploy/org/selftest/contract-fixture-server.mjs)
+
+LINKUP_ORG_ROOT="$GUARD_ROOT" "${GUARD_CMD[@]}" --release-id guard-1 > "$WORK/guard-refuse.out" 2>&1
+expect "install.sh REFUSES --bind 0.0.0.0 while inet linkup_org_guard is not loaded" 1 "$?"
+expect_line "the refusal names the exact flag that overrides it" '--allow-unguarded-bind' "$WORK/guard-refuse.out"
+expect_line "the refusal says what to do instead: load the guard, then re-run" \
+  'sudo nft -f deploy/org/nftables/linkup-org.nft' "$WORK/guard-refuse.out"
+if [ -e "$GUARD_ROOT" ]; then
+  BAD "the refusal still created ${GUARD_ROOT}: it must stop before anything is written"
+else
+  OK "the refusal wrote nothing (no release tree, no org.env, no unit) and started nothing"
+fi
+printf '   ---- install.sh refusal (by design) ----\n'
+sed 's/^/   /' "$WORK/guard-refuse.out"
+printf '   ----------------------------------------\n'
+
+# The gate keys on the guard, not on the word "non-loopback": with the table loaded for this port
+# the same command goes through. `nft` is stubbed for those two (reading a real ruleset needs
+# root); deploy/org/firewall-test.sh is the check that loads the real file into a real namespace.
+write_nft_stub() { # $1 = the port whose guard the stub reports
+  mkdir -p "${WORK}/nft-stub/$1"
+  cat > "${WORK}/nft-stub/$1/nft" <<EOF
+#!/bin/sh
+[ "\$2 \$3 \$4" = "table inet linkup_org_guard" ] || exit 1
+cat <<'NFTTABLE'
+table inet linkup_org_guard {
+	chain input {
+		tcp dport $1 ip saddr @org_proxies accept
+		tcp dport $1 reject with tcp reset
+	}
+}
+NFTTABLE
+EOF
+  chmod +x "${WORK}/nft-stub/$1/nft"
+}
+write_nft_stub "$SPLIT_PORT"
+PATH="${WORK}/nft-stub/${SPLIT_PORT}:$PATH" LINKUP_ORG_ROOT="$GUARD_ROOT" "${GUARD_CMD[@]}" \
+  --release-id guard-2 > "$WORK/guard-loaded.out" 2>&1
+expect "the same command is let through when the guard is ALREADY loaded for the port" 0 "$?"
+expect_line "it reports the loaded guard instead of the window" \
+  "the guard for port ${SPLIT_PORT} is already loaded" "$WORK/guard-loaded.out"
+
+# A guard for a different port guards nothing: the shipped file defaults to ORG_PORT 8788.
+write_nft_stub 8788
+PATH="${WORK}/nft-stub/8788:$PATH" LINKUP_ORG_ROOT="${WORK}/guard-root-b" "${GUARD_CMD[@]}" \
+  --release-id guard-3 > "$WORK/guard-wrong-port.out" 2>&1
+expect "a loaded guard that does not cover the port is refused too" 1 "$?"
+expect_line "it says the table is loaded but covers another port" \
+  "does not cover port ${SPLIT_PORT}" "$WORK/guard-wrong-port.out"
+
+# --- 13b. an IPv6 --upstream is an authority, so it is bracketed in proxy_pass ---------------
+# `--upstream ::1` used to render `proxy_pass http://::1:PORT`, which is not a URL (RFC 3986
+# §3.2.2 wants the brackets) and which nginx rejects. IPv4 must stay byte-identical, so both
+# directions are pinned — a fix that bracketed everything would break the assert below.
+V6_ROOT="${WORK}/v6-root"
+LINKUP_ORG_ROOT="$V6_ROOT" "$INSTALL" --source "$SOURCE" --no-systemd --port "$SPLIT_PORT" \
+  --upstream ::1 --payload organizer-web --with deploy/org/selftest \
+  --service-entry deploy/org/selftest/contract-fixture-server.mjs --release-id v6-1 \
+  > "$WORK/v6-install.out" 2>&1
+expect "install.sh --upstream ::1 (an IPv6 literal) exits 0" 0 "$?"
+V6_VHOST="${V6_ROOT}/opt/linkup-org/v6-1/kit/nginx/linkup-org.locations.rendered.conf"
+if grep -qF "proxy_pass http://[::1]:${SPLIT_PORT};" "$V6_VHOST" 2>/dev/null; then
+  OK "the rendered vhost brackets the IPv6 upstream: proxy_pass http://[::1]:${SPLIT_PORT};"
+else
+  BAD "the IPv6 upstream is not bracketed: $(grep -m1 proxy_pass "$V6_VHOST" 2>/dev/null)"
+fi
+expect_line "no unbracketed IPv6 authority is rendered anywhere" 'proxy_pass http://::1:' "$V6_VHOST" absent
+if grep -qE '^vhost_upstream=\[::1\]$' "${V6_ROOT}/opt/linkup-org/v6-1/RELEASE" 2>/dev/null; then
+  OK "RELEASE records the bracketed authority ([::1]) that verify.sh compares"
+else
+  BAD "RELEASE does not record vhost_upstream=[::1]"
+fi
+LINKUP_ORG_ROOT="$V6_ROOT" "$VERIFY" --mode process --base-url "http://127.0.0.1:${SPLIT_PORT}" \
+  --pid-file "$WORK/none.pid" > "$WORK/v6-verify.out" 2>&1
+expect_line "verify.sh accepts the bracketed IPv6 upstream (the gate compares it literally)" \
+  'PASS +vhost-static' "$WORK/v6-verify.out"
+if grep -qF "proxy_pass http://192.168.100.38:${SPLIT_PORT};" "$SPLIT_VHOST" 2>/dev/null \
+   && ! grep -qF 'proxy_pass http://[192' "$SPLIT_VHOST"; then
+  OK "the IPv4 upstream is byte-identical and unbracketed (proxy_pass http://192.168.100.38:${SPLIT_PORT};)"
+else
+  BAD "the IPv4 upstream render changed: $(grep -m1 proxy_pass "$SPLIT_VHOST" 2>/dev/null)"
+fi
 
 # =========================================================================== summary
 stop_service

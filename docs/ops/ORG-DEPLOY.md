@@ -216,12 +216,31 @@ sudo deploy/org/install.sh --bind 0.0.0.0 --upstream 192.168.100.38
   bind address (`proxy_pass http://0.0.0.0:8788` is not a thing nginx can connect to, and
   `verify.sh` now fails it). It is recorded in `RELEASE` as `vhost_upstream=` and read back by the
   gate.
-* **Nothing is exposed by `--bind` alone.** Apply the shipped guard:
+* **`--bind` is refused while the guard is not loaded.** The installer used to print "nothing is
+  exposed yet: apply the shipped guard" as a note and start the unit anyway, so from the second
+  `systemctl restart` returned, the desk answered every network that could route to the port
+  until an operator remembered `nft -f`. That window is closed: when the bind is non-loopback
+  and `inet linkup_org_guard` is not already loaded *for that port*, `install.sh` stops with
+  exit 1, writes nothing, starts nothing, and prints the three ways forward — one of which is
+  the flag that overrides the refusal, `--allow-unguarded-bind`. Load the guard first:
 
 ```bash
 sudo nft -f deploy/org/nftables/linkup-org.nft      # check ORG_PORT + ORG_PROXIES first
 sudo nft list table inet linkup_org_guard
+sudo deploy/org/install.sh --bind 0.0.0.0 --upstream 192.168.100.38   # now it is allowed
 ```
+
+  The check is the same one `verify.sh` gates on (one definition, `lib.sh:org_guard_covers_port`),
+  it fails closed when the ruleset cannot be read, and it also refuses a table that is loaded but
+  does not cover `ORG_PORT` — a guard for another port guards nothing. When you genuinely cannot
+  load the guard first (a proxy container being built at the same time), `--allow-unguarded-bind`
+  accepts the window *by name* and turns the refusal into a warning on stderr: the unsafe path now
+  has to be typed.
+
+* **An IPv6 `--upstream` is bracketed.** `proxy_pass` takes an authority, so `--upstream ::1`
+  renders `proxy_pass http://[::1]:8788;` (RFC 3986 §3.2.2 requires the brackets — an unbracketed
+  `http://::1:8788` is not a URL and nginx rejects the config). IPv4 and hostnames render
+  byte-identically to before, and both directions are pinned by the self-test.
 
 The shipped `ORG_PROXIES` is `{ 127.0.0.1, 192.168.100.21 }` — the proxy of the deployment this
 kit was written for (CT100 `nginx-zuik-node`, the container behind `https://linkup.zuik.us.to`),
@@ -268,6 +287,7 @@ end of this section).
 | **D4** | the four superseded desk aliases still resolved, which is how a client keeps being written against them | **CLOSED — `eeea60d`** (removal), probes retargeted in `a9a8cbc`. Gated, not warned: `route-removed` **FAILS** if any of the four answers anything but `404` |
 | **D6** | `server.mjs` guarded its CLI branch on `path.resolve(argv[1]) === import.meta.url`, so behind the `current` symlink it started, logged nothing and exited 0 | **CLOSED — `58f8ba2`** (realpath comparison). The unit still passes `--preserve-symlinks-main`, which is now belt-and-braces rather than load-bearing |
 | **D7** | `ORG_HOST` was a constant in `lib.sh`, so any split deploy was a hand edit of `org.env` and `verify.sh` reported it by name as a §4 disagreement — while the same file shipped no rule to make the non-loopback port safe | **CLOSED — the kit changed** (task 847baae3): `--bind` / `--upstream` are parameters recorded in `RELEASE`, `deploy/org/nftables/linkup-org.nft` ships the port guard, `deploy/org/firewall-test.sh` proves it in a netns (proxy source connects, outsider rejected), and `verify.sh`'s `bind-guard` gate replaces the by-name warning |
+| **D8** | `install.sh` **advised** the nftables guard and started the unit anyway: with `--bind 0.0.0.0` the desk answered anything routing to the port from the first second, unguarded, until someone ran `nft -f` — the one window this kit exists to prevent (contract §4). Same file: `--upstream ::1` was interpolated unbracketed, rendering `proxy_pass http://::1:8788`, which is not a URL | **CLOSED — this branch** (task 7e363987): a non-loopback bind is refused (exit 1, nothing written, nothing started) unless `inet linkup_org_guard` already covers `ORG_PORT`; `--allow-unguarded-bind` is the explicit, warned opt-in; the check is shared with `verify.sh` (`lib.sh:org_guard_covers_port`) and fails closed. IPv6 `--upstream` is bracketed, IPv4 is byte-identical, and the self-test pins the refusal, both ways through it, and both render directions |
 | **D5** | how the desk password reaches the service. This kit wrote `ORG_DESK_SECRET_SCRYPT` and printed a password; the service never read the variable | **RULED — `ba73a3d`** (RUNBOOK §D5: *there is no `ORG_DESK_SECRET_SCRYPT`*; the hash is an `org_users` row with pinned scrypt parameters). The **kit** was wrong, so the **kit** changed: `install.sh` now provisions the row through `POST /org/v1/users` with the `ORG_DESK_TOKEN` bootstrap bearer, writes no password/hash into `org.env`, and proves the login before reporting success |
 
 What never disagreed, and is still gated every run: SQLite WAL at `ORG_DB_PATH` under the state dir
@@ -330,7 +350,7 @@ unprivileged.
 ## 9. The self-test (run it before trusting the kit)
 
 ```bash
-deploy/org/selftest.sh            # 101 checks, ~40 s, no root, no systemd, no nginx, no host
+deploy/org/selftest.sh            # 116 checks, ~40 s, no root, no systemd, no nginx, no host
 deploy/org/selftest.sh --keep     # keep the temp install root for inspection
 ```
 
@@ -356,10 +376,15 @@ unknown release. Then the three checks that close the gaps found on the first re
 * **12 — the firewall guard.** `deploy/org/firewall-test.sh` lints and syntax-checks
   `nftables/linkup-org.nft`, then loads it into a throwaway netns where loopback must reach the port,
   a non-allowlisted address must be **rejected**, and an allowlisted one must get through (§6.1).
-* **13 — the bind is a parameter.** `install.sh --bind 0.0.0.0 --upstream 192.168.100.38` must record
-  `ORG_HOST=0.0.0.0` and `vhost_upstream=` in `RELEASE`, render the snippet for the org host, keep
-  `verify.sh` green on the vhost, report the bind as `WARN bind-guard` (gated, not flagged by name),
-  and refuse a `--bind` that is not an address.
+* **13 — the bind is a parameter.** `install.sh --bind 0.0.0.0 --upstream 192.168.100.38
+  --allow-unguarded-bind` must record `ORG_HOST=0.0.0.0` and `vhost_upstream=` in `RELEASE`, render
+  the snippet for the org host, keep `verify.sh` green on the vhost, report the bind as
+  `WARN bind-guard` (gated, not flagged by name), warn about the accepted window, and refuse a
+  `--bind` that is not an address. Without the flag the same command must exit 1 and name
+  `--allow-unguarded-bind`; with the guard loaded (a stub `nft` stands in for root) it must go
+  through; with a guard loaded for another port it must still refuse. `--upstream ::1` must render
+  `proxy_pass http://[::1]:PORT;` and never `http://::1:PORT`, while the IPv4 render stays
+  byte-identical — four checks, both directions.
 
 The service under test is `deploy/org/selftest/contract-fixture-server.mjs` — a **test double** for the
 responses the gate asserts, clearly labelled as such. The product backend is `server/org/`.

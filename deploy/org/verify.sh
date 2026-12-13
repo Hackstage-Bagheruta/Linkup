@@ -99,7 +99,9 @@ if [ -z "$SERVICE_ENTRY" ] && [ -f "${CURRENT_LINK}/RELEASE" ]; then
   SERVICE_ENTRY="$(sed -n 's/^service_entry=//p' "${CURRENT_LINK}/RELEASE" | tail -n1)"
 fi
 # What install.sh rendered into the snippet's proxy_pass (RELEASE metadata). A release from an
-# older kit carries no such line: 127.0.0.1 is what those rendered.
+# older kit carries no such line: 127.0.0.1 is what those rendered. An IPv6 literal is stored
+# bracketed (`[::1]`) because that is the authority proxy_pass takes, so it is compared as a
+# literal below rather than interpolated into a regex.
 UPSTREAM_CFG="$(sed -n 's/^vhost_upstream=//p' "${CURRENT_LINK}/RELEASE" 2>/dev/null | tail -n1)"
 UPSTREAM_CFG="${UPSTREAM_CFG:-127.0.0.1}"
 SERVICE_ENTRY="${SERVICE_ENTRY:-server/org/server.mjs}"
@@ -148,7 +150,7 @@ case "$HOST_CFG" in 127.*|::1|localhost|"") HOST_IS_LOOPBACK=1 ;; esac
 if [ "$HOST_IS_LOOPBACK" = 1 ]; then
   pass "bind-guard" "ORG_HOST=${HOST_CFG:-$DEFAULT_HOST}: loopback only, nginx is the front door (§4)"
 elif command -v nft >/dev/null 2>&1 && [ "$(id -u)" -eq 0 ]; then
-  GUARD="$(nft list table inet linkup_org_guard 2>/dev/null || true)"
+  GUARD="$(org_guard_table || true)"
   if [ -z "$GUARD" ]; then
     fail "bind-guard" "ORG_HOST=${HOST_CFG} but the table inet linkup_org_guard is not loaded: the port answers anything that can route to it. Apply deploy/org/nftables/linkup-org.nft (sudo nft -f) or bind loopback"
   elif ! printf '%s' "$GUARD" | grep -qE "dport ${PORT}[^0-9]"; then
@@ -567,7 +569,10 @@ if [ -f "$VHOST" ]; then
   check_grep 'location = /org-healthz' 'vhost health location' "$VHOST"
   check_grep 'Cache-Control "no-store"' 'no-store on API responses' "$VHOST"
   check_grep 'client_max_body_size 4k' '4096 B body cap' "$VHOST"
-  check_grep "proxy_pass http://${UPSTREAM_CFG}:${PORT}" "proxy_pass to ${UPSTREAM_CFG}:${PORT}" "$VHOST"
+  # UPSTREAM_CFG is compared as characters, not as a pattern: an IPv6 literal arrives bracketed
+  # (`[::1]`) and grep -E would read the brackets as a character class.
+  UPSTREAM_RE="$(printf '%s' "$UPSTREAM_CFG" | sed -e 's/\./\\./g' -e 's/\[/\\[/g' -e 's/\]/\\]/g')"
+  check_grep "proxy_pass http://${UPSTREAM_RE}:${PORT}" "proxy_pass to ${UPSTREAM_CFG}:${PORT}" "$VHOST"
   if [ "$UPSTREAM_CFG" = "0.0.0.0" ]; then
     fail "vhost-static" "the snippet proxies to 0.0.0.0:${PORT}: that is a bind address, not something nginx can connect to (re-render with install.sh --upstream <org-host-ip>)"
     VHOST_FAIL=1
