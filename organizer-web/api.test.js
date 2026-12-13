@@ -278,9 +278,8 @@ test("one desk snapshot keeps the endpoints that answered and reports the ones t
   const { api } = apiWith((call) => {
     if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
     if (call.url.includes("/reports")) return okJson([{ id: "R-1", created_ts: NOW / 1000, category: "crowd", status: "new" }]);
-    if (call.url.includes("/heat")) return okJson({ snapshot_at: NOW / 1000, ttl_sec: 90, zones: [] });
-    if (call.url.includes("/venues")) return { status: 500, json: { error: "internal" } };
-    return okJson({ announcements: [] });
+    if (call.url.includes("/heat")) return { status: 500, json: { error: "internal" } };
+    return okJson({ pois: [] });
   });
   await api.login({ user: "ops", password: "x" });
   const snapshot = await fetchDeskSnapshot(api);
@@ -289,10 +288,12 @@ test("one desk snapshot keeps the endpoints that answered and reports the ones t
   assert.equal(snapshot.degraded, true);
   assert.deepEqual(snapshot.failedFeeds, ["heat"]);
   assert.equal(snapshot.reports.length, 1, "a partial failure keeps what did arrive");
-  assert.equal(snapshot.venues, null);
+  assert.equal(snapshot.heat, null);
   assert.equal(snapshot.errors.length, 1);
   assert.equal(snapshot.errors[0].status, 500);
-  assert.equal(snapshot.heatError, null, "heat answered, so nothing is flagged there");
+  // The same failure, addressable on its own: the heat panel reads this field, and it is the same
+  // error the generic lists carry (one failure, not two).
+  assert.equal(snapshot.heatError, snapshot.errors[0], "heatError is the same object, not a copy");
 
   const { api: healthy } = apiWith((call) => {
     if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
@@ -327,8 +328,13 @@ test("a heat 503 is a deployment fact, not a desk-wide outage", async () => {
   await api.login({ user: "ops", password: "x" });
   const snapshot = await fetchDeskSnapshot(api);
   assert.equal(snapshot.ok, true, "reports and venues answer: the desk is syncing");
-  assert.equal(snapshot.errors.length, 0, "heat is not counted as a failing core endpoint");
+  assert.equal(snapshot.errors.length, 1, "heat is a degraded panel, listed like any other failing feed");
+  assert.deepEqual(snapshot.failedFeeds, ["heat"]);
+  assert.equal(snapshot.degraded, true);
   assert.equal(snapshot.heat, null);
+  assert.equal(snapshotError(snapshot), null, "a degraded panel is not a failed refresh");
+  // The distinction that is heat-specific, and the one the desk wording depends on: this 503 says
+  // "no heat service on this origin", which is a deployment fact, not "deployed and unwell".
   assert.equal(snapshot.heatError.code, "heat_not_deployed");
   assert.equal(snapshot.heatError.status, 503);
   assert.equal(snapshot.reports.length, 1);
