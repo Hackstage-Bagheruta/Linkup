@@ -170,6 +170,32 @@ final class StaleBondBackoffTests: XCTestCase {
         )
     }
 
+    /// Review nit 2: a permanently stale bond under a persistently urgent window is retried at most
+    /// `urgentStaleBondMaxRetries` times, then the full 60 s backoff holds.
+    func testUrgentStaleBondRetriesAreCappedPerPeripheral() throws {
+        let logURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("linkup-stale-bond-cap-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: logURL) }
+        let (manager, _) = try makeManager(logURL: logURL)
+        let peripheral = UUID()
+        let initiator = try XCTUnwrap(Data(hexString: "16fd95ca245620af"))
+        manager.markRunningForTesting()
+        manager.testConnectOverride = { _, _ in }
+        manager.requestUrgentDelivery(for: initiator, windowSeconds: 30)
+        var t = Date()
+        var started = 0
+        for _ in 0..<8 {
+            manager.handleDisconnectError(for: peripheral, peerId: initiator, error: staleBondNSError(),
+                                          defaultReason: "normal", now: t)
+            t = t.addingTimeInterval(LinkUpBLEManager.urgentStaleBondRetryInterval + 0.1)
+            if manager.beginUnknownPeripheralConnect(peripheralId: peripheral, now: t) {
+                started += 1
+                manager.simulateConnectFailedForTesting(peripheralId: peripheral)
+            }
+        }
+        XCTAssertLessThanOrEqual(started, LinkUpBLEManager.urgentStaleBondMaxRetries)
+    }
+
     func testClearStaleBondBackoffOnConnectRemovesWindowImmediately() throws {
         let logURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("linkup-stale-bond-clear-\(UUID().uuidString).jsonl")

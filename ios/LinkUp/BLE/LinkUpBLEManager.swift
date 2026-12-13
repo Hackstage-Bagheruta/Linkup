@@ -82,6 +82,10 @@ public final class LinkUpBLEManager: NSObject,
     /// No early retry is started this close to the end of the pairing window: the initiator stops waiting at
     /// about the same instant (`outboundAckTimeoutSec == friendAckTTLSec`), so a send started later is wasted.
     public static let urgentStaleBondDeadlineMargin: TimeInterval = 2.0
+    /// Review nit 2 (dstid): every failed retry re-arms the 60 s backoff, so a permanently stale bond plus an
+    /// urgent window would retry every 3 s forever. At most this many early retries per peripheral until a
+    /// connect succeeds (`clearStaleBondBackoff`); after that the full 60 s backoff holds.
+    public static let urgentStaleBondMaxRetries = 3
 
     // MARK: - BUGHUNT-1 F2: per-peripheral state lifetime
 
@@ -1624,6 +1628,12 @@ public final class LinkUpBLEManager: NSObject,
 
     /// PAIR-ACK: marks the transport as started without touching CoreBluetooth (tests only; `start()` would
     /// create the real managers and ask for the Bluetooth permission).
+    /// A connect attempt that failed before `didConnect`: frees the slot the way the failure callback does.
+    internal func simulateConnectFailedForTesting(peripheralId: UUID) {
+        activeSessions.removeValue(forKey: peripheralId)
+        cancelConnectWatchdog(for: peripheralId)
+    }
+
     internal func markRunningForTesting() {
         bleQueue.sync { self.isRunning = true }
     }
@@ -1820,6 +1830,9 @@ public final class LinkUpBLEManager: NSObject,
     /// because there is no other way to tell which handle is the initiator.
     internal func isStaleBondBlockingConnect(peripheralId: UUID, now: Date = Date()) -> Bool {
         guard isInStaleBondBackoff(peripheralId: peripheralId, now: now) else { return false }
+        guard (staleBondRetryAttemptsByPeripheralId[peripheralId] ?? 0) < Self.urgentStaleBondMaxRetries else {
+            return true
+        }
         guard let deadline = pairingUrgentDeadline(forStaleBondPeripheral: peripheralId, now: now),
               now < deadline.addingTimeInterval(-Self.urgentStaleBondDeadlineMargin),
               let backoffUntil = pairingErrorBackoffUntilByPeripheralId[peripheralId] else { return true }
