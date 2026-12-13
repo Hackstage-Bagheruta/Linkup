@@ -84,6 +84,19 @@ frame sat in the outbox until its 30 s TTL and the initiator never saw a 6-digit
 | `pairing_ack_tx_path` | `ms_since_req` | int | Milliseconds from queueing the ACK to the write response of its last chunk. |
 
 Both events set `type` to `FRIEND_ACK`, `msg_id` to the ACK's `msg_id` and `peer` to the initiator's `user_id`.
+
+### `pairing_ack_retry` (PAIR-ACK-STALE-BOND, `632ae482`)
+
+Emitted when a connect is started to a peripheral that is still inside the 60 s stale-bond backoff (`CBError 14`)
+because a **pairing** delivery is urgent for that peer (or, when the peripheral is not identified yet, for any
+pairing peer). The RANGE carrier's urgent window never triggers it. `msg_id`/`type` are absent; `peer` is the
+peer recorded at the stale-bond failure when known.
+
+| `ev` | key | type | meaning |
+|---|---|---|---|
+| `pairing_ack_retry` | `reason` | string | Always `stale_bond` in v1. |
+| `pairing_ack_retry` | `attempt` | int | Early retries on this peripheral since its last stale-bond failure was cleared. |
+| `pairing_ack_retry` | `ms_since_failure` | int | Milliseconds since the stale-bond failure that started the backoff. |
 An initiator that never receives the ACK leaves no `pairing_ack_tx_path` line: absence of that event next to a
 `pairing_ack_queued` line is itself the signal.
 

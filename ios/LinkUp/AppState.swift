@@ -2388,6 +2388,9 @@ final class AppState: ObservableObject {
     let organizerKeyWaitlist = OrganizerFrameKeyWaitlist()
 
     @discardableResult
+    /// INVARIANT (RANGE-CARRIER-RX-PEER, review r2): this function must stay fully synchronous - no `await`, no
+    /// `Task {}`, no queue hop. `currentRxWriterCentralId` is ambient state set around this call by the BLE write
+    /// path; a suspension point here would let a LOC from central B bind central A.
     func handleIncomingRawFrame(
         _ rawFrame: Data,
         fromPeerId: Data? = nil,

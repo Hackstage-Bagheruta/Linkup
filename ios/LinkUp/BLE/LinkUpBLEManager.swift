@@ -72,6 +72,17 @@ public final class LinkUpBLEManager: NSObject,
     /// reconnect *unless a new frame became eligible for that peer* — a fresh `FRIEND_ACK` is exactly that.
     public static let urgentDeliveryRetryInterval: TimeInterval = 1.0
 
+    /// PAIR-ACK-STALE-BOND (632ae482, field trace 2026-12-13 07:55, Ania <- Rares): a `CBError 14` on the
+    /// initiator's peripheral starts the 60 s stale-bond backoff, and a `FRIEND_ACK` lives 30 s, so one stale-bond
+    /// failure just before the REQ meant the ACK was never even attempted (`pairing_ack_queued`, then 46 s with zero
+    /// `gatt_connect`). While a delivery is urgent the backoff shrinks to this interval since the last failure; the
+    /// same peripheral did connect between failures in the field (identity ok x12 vs stale_bond x33), so a retry is
+    /// worth a radio slot. Outside an urgent window the 60 s backoff is unchanged.
+    public static let urgentStaleBondRetryInterval: TimeInterval = 3.0
+    /// No early retry is started this close to the end of the pairing window: the initiator stops waiting at
+    /// about the same instant (`outboundAckTimeoutSec == friendAckTTLSec`), so a send started later is wasted.
+    public static let urgentStaleBondDeadlineMargin: TimeInterval = 2.0
+
     // MARK: - BUGHUNT-1 F2: per-peripheral state lifetime
 
     /// A peripheral handle not seen for this long is dropped from every per-peripheral dictionary.
@@ -180,6 +191,10 @@ public final class LinkUpBLEManager: NSObject,
     /// The `FRIEND_ACK` case is the one that matters: 30 s TTL, and the responder usually has **no** identified
     /// peripheral for the initiator, so `notifyNewEligibleFrame(for:)` alone connects nowhere.
     private var urgentDeliveryUntilByUserId: [Data: Date] = [:]
+    /// PAIR-ACK-STALE-BOND: which urgent windows belong to a pairing frame (FRIEND_ACK / RECEIPT). Only those may
+    /// shorten the stale-bond backoff; the DEBUG RANGE carrier's window must not spend radio on broken bonds.
+    private var urgentDeliveryIsPairingByUserId: [Data: Bool] = [:]
+    private var staleBondRetryAttemptsByPeripheralId: [UUID: Int] = [:]
     #if DEBUG
     /// 42c15e2f (DEBUG only): obstacle filter peer IDs for 3-phone 1–2 hop relay QA (mirrors Android `setDemoBlockedPeer`).
     private let demoBlockedLock = NSLock()
@@ -462,9 +477,13 @@ public final class LinkUpBLEManager: NSObject,
     ///
     /// Synchronous on purpose: the caller logs the returned context, and nothing on `bleQueue` blocks on main.
     @discardableResult
-    public func requestUrgentDelivery(for peerUserId: Data, windowSeconds: TimeInterval = 30) -> PairingDeliveryContext {
+    public func requestUrgentDelivery(
+        for peerUserId: Data,
+        windowSeconds: TimeInterval = 30,
+        isPairing: Bool = true
+    ) -> PairingDeliveryContext {
         bleQueue.sync {
-            requestUrgentDeliveryOnQueue(for: peerUserId, windowSeconds: windowSeconds)
+            requestUrgentDeliveryOnQueue(for: peerUserId, windowSeconds: windowSeconds, isPairing: isPairing)
         }
     }
 
@@ -472,10 +491,12 @@ public final class LinkUpBLEManager: NSObject,
     /// RANGE carrier queue), where `bleQueue.sync` would deadlock.
     @discardableResult
     private func requestUrgentDeliveryOnQueue(for peerUserId: Data,
-                                              windowSeconds: TimeInterval) -> PairingDeliveryContext {
+                                              windowSeconds: TimeInterval,
+                                              isPairing: Bool = true) -> PairingDeliveryContext {
         let now = Date()
         pruneUrgentDeliveries(now: now)
         urgentDeliveryUntilByUserId[peerUserId] = now.addingTimeInterval(windowSeconds)
+        urgentDeliveryIsPairingByUserId[peerUserId] = isPairing
         // `SPEC.md §3.3`: an immediate reconnect is allowed because a new frame became eligible.
         cooldownBypassUserIds.insert(peerUserId)
         let hasLink = latestPeripheralIdByUserId[peerUserId] != nil
@@ -494,6 +515,7 @@ public final class LinkUpBLEManager: NSObject,
 
     private func pruneUrgentDeliveries(now: Date = Date()) {
         urgentDeliveryUntilByUserId = urgentDeliveryUntilByUserId.filter { now < $0.value }
+        urgentDeliveryIsPairingByUserId = urgentDeliveryIsPairingByUserId.filter { urgentDeliveryUntilByUserId[$0.key] != nil }
     }
 
     private func hasUrgentDelivery(now: Date = Date()) -> Bool {
@@ -550,7 +572,7 @@ public final class LinkUpBLEManager: NSObject,
             debugRangeCarriersByUserId[peerUserId] = queue
             // A carrier is a reason to hold a link: reuse one, or let the urgent path relax the scan/connect gates
             // so the next advert from the peer becomes a connection immediately.
-            requestUrgentDeliveryOnQueue(for: peerUserId, windowSeconds: 15)
+            requestUrgentDeliveryOnQueue(for: peerUserId, windowSeconds: 15, isPairing: false)
             log("Queued a debug RANGE carrier \(carrier.count) B for a paired peer")
             return true
         }
@@ -1228,7 +1250,7 @@ public final class LinkUpBLEManager: NSObject,
             return false
         }
 
-        if isInStaleBondBackoff(peripheralId: peripheralId, now: now) {
+        if isStaleBondBlockingConnect(peripheralId: peripheralId, now: now) {
             return false
         }
 
@@ -1259,6 +1281,7 @@ public final class LinkUpBLEManager: NSObject,
             lastUnknownConnectAt = now
         }
 
+        noteStaleBondRetryIfAny(peripheralId: peripheralId, now: now)
         let session = OutboundSession(peripheralId: peripheralId, peripheral: peripheral, identity: nil)
         activeSessions[peripheralId] = session
         countConnectAttempt(session)
@@ -1326,8 +1349,8 @@ public final class LinkUpBLEManager: NSObject,
             return nil
         }
 
-        // Respect 60 s stale-bond backoff even when new frames are eligible.
-        if isInStaleBondBackoff(peripheralId: peripheralId) {
+        // Respect 60 s stale-bond backoff even when new frames are eligible (shortened only while urgent).
+        if isStaleBondBlockingConnect(peripheralId: peripheralId, now: Date()) {
             return nil
         }
 
@@ -1571,7 +1594,7 @@ public final class LinkUpBLEManager: NSObject,
             return false
         }
         guard let peripheralId = latestPeripheralIdByUserId[userId],
-              !isInStaleBondBackoff(peripheralId: peripheralId)
+              !isStaleBondBlockingConnect(peripheralId: peripheralId, now: Date())
         else {
             return false
         }
@@ -1788,9 +1811,49 @@ public final class LinkUpBLEManager: NSObject,
         return now < backoffUntil
     }
 
+    /// The connect gate: the 60 s stale-bond backoff, except while a delivery is urgent (a pairing `FRIEND_ACK` /
+    /// `RECEIPT`), when a retry is allowed `urgentStaleBondRetryInterval` after the last stale-bond failure.
+    ///
+    /// Scope (review of 9b14579): only a PAIRING window counts (never the RANGE carrier's). When the failed
+    /// peripheral's peer is known, only that peer's own window counts; when it is not (the field case: the
+    /// responder has no IDENTITY for the initiator yet, `had_identified_link=false`) any pairing window counts,
+    /// because there is no other way to tell which handle is the initiator.
+    internal func isStaleBondBlockingConnect(peripheralId: UUID, now: Date = Date()) -> Bool {
+        guard isInStaleBondBackoff(peripheralId: peripheralId, now: now) else { return false }
+        guard let deadline = pairingUrgentDeadline(forStaleBondPeripheral: peripheralId, now: now),
+              now < deadline.addingTimeInterval(-Self.urgentStaleBondDeadlineMargin),
+              let backoffUntil = pairingErrorBackoffUntilByPeripheralId[peripheralId] else { return true }
+        let failedAt = backoffUntil.addingTimeInterval(-Self.pairingErrorBackoffSeconds)
+        return now.timeIntervalSince(failedAt) < Self.urgentStaleBondRetryInterval
+    }
+
+    private func pairingUrgentDeadline(forStaleBondPeripheral peripheralId: UUID, now: Date) -> Date? {
+        pruneUrgentDeliveries(now: now)
+        let pairing = urgentDeliveryUntilByUserId.filter { urgentDeliveryIsPairingByUserId[$0.key] == true }
+        if let peer = staleBondPeerIdsByPeripheralId[peripheralId] ?? identityByPeripheralId[peripheralId]?.userId {
+            return pairing[peer]
+        }
+        return pairing.values.max()
+    }
+
+    /// Records + logs one early stale-bond retry (called where a connect is actually started).
+    private func noteStaleBondRetryIfAny(peripheralId: UUID, now: Date) {
+        guard isInStaleBondBackoff(peripheralId: peripheralId, now: now),
+              let backoffUntil = pairingErrorBackoffUntilByPeripheralId[peripheralId] else { return }
+        let attempt = (staleBondRetryAttemptsByPeripheralId[peripheralId] ?? 0) + 1
+        staleBondRetryAttemptsByPeripheralId[peripheralId] = attempt
+        let failedAt = backoffUntil.addingTimeInterval(-Self.pairingErrorBackoffSeconds)
+        eventLogger?.logPairingAckRetry(
+            peerId: staleBondPeerIdsByPeripheralId[peripheralId],
+            attempt: attempt,
+            msSinceFailure: Int(now.timeIntervalSince(failedAt) * 1000)
+        )
+    }
+
     /// Clears any active stale-bond backoff for `peripheralId` (invoked on successful `didConnect`).
     internal func clearStaleBondBackoff(for peripheralId: UUID) {
         pairingErrorBackoffUntilByPeripheralId.removeValue(forKey: peripheralId)
+        staleBondRetryAttemptsByPeripheralId.removeValue(forKey: peripheralId)
         staleBondPeripheralIds.remove(peripheralId)
         staleBondPeerIdsByPeripheralId.removeValue(forKey: peripheralId)
         publishStaleBondState()
