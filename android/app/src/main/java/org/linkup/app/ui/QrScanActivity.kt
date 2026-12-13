@@ -6,7 +6,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
@@ -34,6 +33,7 @@ import com.google.zxing.NotFoundException
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import org.linkup.app.ble.OnboardingDecision
+import org.linkup.app.ui.theme.LinkUpTheme
 import org.linkup.app.ble.OnboardingFeature
 import org.linkup.app.ble.OnboardingPermissionInput
 import org.linkup.app.ble.OnboardingPermissionPolicy
@@ -77,7 +77,7 @@ class QrScanActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val root = FrameLayout(this).apply { setBackgroundColor(LinkUpTheme.background) }
         textureView = TextureView(this)
         root.addView(
             textureView,
@@ -89,8 +89,8 @@ class QrScanActivity : Activity() {
 
         hintText = TextView(this).apply {
             text = ReleaseWording.SCAN_QR_HINT
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.argb(170, 11, 16, 32))
+            setTextColor(LinkUpTheme.textPrimary)
+            setBackgroundColor(LinkUpTheme.previewScrim)
             setPadding(24, 24, 24, 24)
             gravity = Gravity.CENTER
         }

@@ -154,8 +154,9 @@ class MainActivity : Activity(), LinkUpUiListener {
     private val night: Boolean
         get() = LinkUpTheme.IS_DARK
     private val canvasColor get() = LinkUpTheme.background
-    private val surface get() = LinkUpTheme.surface2
-    private val elevatedSurface get() = LinkUpTheme.surface3
+    // `surface` = tokens.md `surface1` (solid cards); `elevatedSurface` = `surface2` (pressed/nested).
+    private val surface get() = LinkUpTheme.surface1
+    private val elevatedSurface get() = LinkUpTheme.surface2
     private val dividerColor get() = LinkUpTheme.glassBorder
     private val textColor get() = LinkUpTheme.textPrimary
     private val secondary get() = LinkUpTheme.textSecondary
@@ -163,16 +164,16 @@ class MainActivity : Activity(), LinkUpUiListener {
     private val green get() = LinkUpTheme.accent
     private val violet get() = LinkUpTheme.violet
     private val violetSoft get() = LinkUpTheme.violetSoft
-    private val yellow get() = Color.parseColor("#FFD60A")
-    private val orange get() = Color.parseColor("#FF9F0A")
+    // REDESIGN-3: the only "warning" colours the palette allows are the CROWD-COLORS tokens
+    // (tokens.md §1c) — no stray #FFD60A/#FF9F0A system yellows/oranges.
+    private val yellow get() = CrowdScale.YELLOW
+    private val orange get() = CrowdScale.ORANGE
     private val red get() = LinkUpTheme.alert
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
-    private fun withAlpha(color: Int, alphaFraction: Float): Int {
-        val a = (alphaFraction.coerceIn(0f, 1f) * 255f).roundToInt()
-        return (color and 0x00FFFFFF) or (a shl 24)
-    }
+    private fun withAlpha(color: Int, alphaFraction: Float): Int =
+        LinkUpTheme.withAlpha(color, alphaFraction)
 
     private fun rounded(color: Int, radiusDp: Int = 14, strokeColor: Int? = null): GradientDrawable =
         GradientDrawable().apply {
@@ -1222,14 +1223,15 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         tabButtons.forEachIndexed { i, btn ->
             val selected = i == idx
-            val tabColor = LinkUpTheme.tabAccent(i)
+            // REDESIGN-3 (5c9b760d): every tab shares one active style — solid green pill with a
+            // black icon/label (tokens.md §6). No per-tab colour any more.
             btn.isSelected = selected
             btn.background = if (selected) {
                 LinkUpTheme.pill(this, LinkUpTheme.tabPillFill(i))
             } else {
                 rounded(Color.TRANSPARENT, 22)
             }
-            val tint = if (selected) tabColor else secondary
+            val tint = if (selected) LinkUpTheme.tabActiveInk(i) else secondary
             btn.setTextColor(tint)
             btn.compoundDrawables.filterNotNull().forEach { it.mutate().setTint(tint) }
         }
@@ -1482,7 +1484,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     private fun showPoiSheet(kind: String, name: String?, feature: MapV1Feature? = null) {
         val displayTitle = name?.takeIf { it.isNotBlank() } ?: MapPalette.humanKindLabel(kind)
-        val kindColor = Color.parseColor(MapPalette.hexForKind(kind, night))
+        val kindColor = MapPalette.colorOf(MapPalette.hexForKind(kind, night))
         val wrapper = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(canvasColor)
@@ -1497,7 +1499,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         val badge = TextView(this).apply {
             text = MapPalette.shortGlyphForKind(kind)
             gravity = Gravity.CENTER
-            setTextColor(if (kind == "charging" || kind == "info") Color.BLACK else Color.WHITE)
+            setTextColor(if (kind == "charging" || kind == "info") LinkUpTheme.onAccent else LinkUpTheme.textPrimary)
             textSize = 16f
             setTypeface(null, Typeface.BOLD)
             background = rounded(kindColor, 12)
@@ -1782,7 +1784,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             leftCol.addView(TextView(this).apply {
                 text = entry.name.ifBlank { "Friend" }
-                setTextColor(violet)
+                setTextColor(textColor)
                 textSize = 15f
                 setTypeface(null, Typeface.BOLD)
             })
@@ -2341,7 +2343,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
                 topRow.addView(TextView(this).apply {
                     text = name
-                    setTextColor(violet)
+                    // REDESIGN-3: titles are white; pink stays on the avatar/badge, never a whole row.
+                    setTextColor(textColor)
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
                     maxLines = 1
@@ -2434,7 +2437,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
                 topRow.addView(TextView(this).apply {
                     text = name
-                    setTextColor(violet)
+                    // REDESIGN-3: titles are white; pink stays on the avatar/badge, never a whole row.
+                    setTextColor(textColor)
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
                     maxLines = 1
@@ -2819,7 +2823,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         val tabPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = LinkUpTheme.pill(this@MainActivity, LinkUpTheme.surface1, LinkUpTheme.glassBorder)
+            background = LinkUpTheme.pill(this@MainActivity, LinkUpTheme.surface0, LinkUpTheme.glassBorder)
             setPadding(dp(5), dp(4), dp(5), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -3753,8 +3757,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             isAllCaps = false
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(violet)
-            background = rounded(surface, 18, withAlpha(violet, 0.40f))
+            // REDESIGN-3: structural control, not a people accent (rule 2).
+            setTextColor(textColor)
+            background = rounded(surface, 18, dividerColor)
             stateListAnimator = null
             minHeight = dp(38)
             minimumHeight = dp(38)
@@ -3770,7 +3775,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         conversationTitleView = TextView(this).apply {
             text = ""
-            setTextColor(violet)
+            setTextColor(textColor)
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
@@ -3863,8 +3868,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             isAllCaps = false
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = rounded(withAlpha(violet, 0.35f), 20)
+            setTextColor(LinkUpTheme.textPrimary)
+            // REDESIGN-3 (rule 2): a primary action is green, never pink.
+            background = rounded(withAlpha(accent, 0.35f), 20)
             isEnabled = false
             stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
@@ -3928,8 +3934,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         conversationByteCounter.setTextColor(if (bytes > 280) red else secondary)
         val valid = bytes in 1..280
         conversationSendBtn.isEnabled = valid
-        conversationSendBtn.background = rounded(if (valid) violet else withAlpha(violet, 0.35f), 20)
-        conversationSendBtn.setTextColor(if (valid) LinkUpTheme.onAccent else Color.WHITE)
+        conversationSendBtn.background = rounded(if (valid) accent else withAlpha(accent, 0.35f), 20)
+        conversationSendBtn.setTextColor(if (valid) LinkUpTheme.onAccent else LinkUpTheme.textPrimary)
     }
 
     private fun openConversationPage(recipient: Bytes8, friendName: String) {
@@ -4221,7 +4227,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                     text = m.text
                     setTextColor(textColor)
                     textSize = 15f
-                    background = if (m.isOutgoing) LinkUpTheme.violetBubble(this@MainActivity) else rounded(surface, 16)
+                    background = if (m.isOutgoing) LinkUpTheme.ownBubble(this@MainActivity) else rounded(surface, 16)
                     setPadding(dp(12), dp(8), dp(12), dp(8))
                 })
             }
@@ -4266,7 +4272,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     private fun buildMeetMessageBubble(card: ParsedMeetLink, isOutgoing: Boolean): LinearLayout {
-        val bubbleBg = if (isOutgoing) LinkUpTheme.violetBubble(this) else rounded(surface, 16)
+        val bubbleBg = if (isOutgoing) LinkUpTheme.ownBubble(this) else rounded(surface, 16)
         val buttonText = if (isOutgoing) textColor else accent
         val buttonBg = if (isOutgoing) withAlpha(violet, 0.28f) else withAlpha(accent, 0.14f)
 
@@ -4795,7 +4801,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         setTypeface(null, Typeface.BOLD)
         val bg = customBg ?: if (primary) accent else elevatedSurface
         val fg = when {
-            customBg != null -> Color.WHITE
+            customBg != null -> LinkUpTheme.textPrimary
             primary -> LinkUpTheme.onAccent
             else -> accent
         }

@@ -1,8 +1,8 @@
 package org.linkup.app.ui
 
 import android.graphics.Bitmap
-import android.graphics.Color
 import com.google.zxing.BarcodeFormat
+import org.linkup.app.ui.theme.LinkUpTheme
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 
@@ -20,7 +20,7 @@ object QrCodeRenderer {
         for (y in 0 until sizePx) {
             val rowOffset = y * sizePx
             for (x in 0 until sizePx) {
-                pixels[rowOffset + x] = if (matrix.get(x, y)) Color.BLACK else Color.WHITE
+                pixels[rowOffset + x] = if (matrix.get(x, y)) LinkUpTheme.qrInk else LinkUpTheme.qrPlate
             }
         }
         return Bitmap.createBitmap(pixels, sizePx, sizePx, Bitmap.Config.ARGB_8888)

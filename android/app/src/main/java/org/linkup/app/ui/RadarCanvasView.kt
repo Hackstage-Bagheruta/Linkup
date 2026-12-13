@@ -2,7 +2,6 @@ package org.linkup.app.ui
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
@@ -80,31 +79,31 @@ class RadarCanvasView(context: Context) : View(context) {
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1f * density
-        color = (accent and 0x00FFFFFF) or 0x48000000
+        color = LinkUpTheme.withAlpha(accent, 0.282f)
     }
     private val unknownRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.2f * density
-        color = (violet and 0x00FFFFFF) or 0x66000000
+        color = LinkUpTheme.withAlpha(violet, 0.4f)
         pathEffect = DashPathEffect(floatArrayOf(7f * density, 5f * density), 0f)
     }
     /** r5 (#4682): translucent wedge that shows "approximate direction" for GPS/NET blips. */
     private val wedgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = (violet and 0x00FFFFFF) or 0x2E000000
+        color = LinkUpTheme.withAlpha(violet, 0.18f)
     }
     private val axisPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1f * density
-        color = (accent and 0x00FFFFFF) or 0x26000000
+        color = LinkUpTheme.withAlpha(accent, 0.149f)
     }
     private val conePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = (accent and 0x00FFFFFF) or 0x1E000000
+        color = LinkUpTheme.withAlpha(accent, 0.118f)
     }
     private val coneInGatePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = (green and 0x00FFFFFF) or 0x33000000
+        color = LinkUpTheme.withAlpha(green, 0.2f)
     }
     private val ringLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = secondary
@@ -134,12 +133,12 @@ class RadarCanvasView(context: Context) : View(context) {
     }
     private val blipStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = Color.WHITE
+        color = primaryText
         strokeWidth = 1.6f * density
     }
     private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = if (night) Color.argb(210, 44, 44, 46) else Color.argb(225, 255, 255, 255)
+        color = if (night) LinkUpTheme.scrim else LinkUpTheme.scrimLight
     }
     private val blipTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = primaryText
@@ -152,7 +151,7 @@ class RadarCanvasView(context: Context) : View(context) {
         style = Paint.Style.FILL
     }
     private val selfStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+        color = primaryText
         style = Paint.Style.STROKE
         strokeWidth = 2f * density
     }

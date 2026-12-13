@@ -30,6 +30,7 @@ import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStatus
 import org.linkup.app.protocol.HeatmapSnapshot
 import org.linkup.app.ui.theme.CrowdScale
+import org.linkup.app.ui.theme.LinkUpTheme
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -179,7 +180,7 @@ class FestivalMapView @JvmOverloads constructor(
     }
 
     init {
-        setBackgroundColor(Color.parseColor(MapPalette.backgroundHex(darkMode)))
+        setBackgroundColor(MapPalette.colorOf(MapPalette.backgroundHex(darkMode)))
 
         // Initialize MapLibre in strict offline mode BEFORE constructing MapView
         MapLibre.getInstance(context.applicationContext)
@@ -245,12 +246,29 @@ class FestivalMapView @JvmOverloads constructor(
         attributionView = TextView(context).apply {
             text = parsed?.metadata?.attribution ?: "\u00A9 OpenStreetMap contributors"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextColor(if (darkMode) Color.parseColor("#D1D5DB") else Color.parseColor("#1F2937"))
+            setTextColor(
+                MapPalette.colorOf(
+                    if (darkMode) MapPalette.LABEL_MUTED_DARK_HEX else MapPalette.LABEL_MUTED_LIGHT_HEX,
+                ),
+            )
             setPadding(dp(10), dp(4), dp(10), dp(4))
             background = GradientDrawable().apply {
                 cornerRadius = dp(10).toFloat()
-                setColor(if (darkMode) Color.argb(205, 17, 19, 24) else Color.argb(225, 255, 255, 255))
-                setStroke(dp(1), if (darkMode) Color.argb(45, 255, 255, 255) else Color.argb(35, 0, 0, 0))
+                setColor(
+                    if (darkMode) {
+                        MapPalette.scrimOver(MapPalette.BG_DARK_HEX, 0.804f)
+                    } else {
+                        MapPalette.scrimOver(MapPalette.INK_ON_DARK_HEX, 0.882f)
+                    },
+                )
+                setStroke(
+                    dp(1),
+                    if (darkMode) {
+                        MapPalette.scrimOver(MapPalette.INK_ON_DARK_HEX, 0.176f)
+                    } else {
+                        MapPalette.scrimOver(MapPalette.SHADOW_HEX, 0.137f)
+                    },
+                )
             }
         }
         val attrParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
@@ -261,10 +279,10 @@ class FestivalMapView @JvmOverloads constructor(
         }
         addView(attributionView, attrParams)
         heatLegend = TextView(context).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(LinkUpTheme.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setPadding(dp(8), dp(4), dp(8), dp(4))
-            setBackgroundColor(Color.argb(210, 17, 19, 24))
+            setBackgroundColor(MapPalette.scrimOver(MapPalette.BG_DARK_HEX, 0.824f))
             visibility = GONE
         }
         addView(heatLegend, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
@@ -498,11 +516,19 @@ class FestivalMapView @JvmOverloads constructor(
         if (lastReportButtonHasFix == hasFix) return
         lastReportButtonHasFix = hasFix
         reportButton.alpha = if (hasFix) 1f else 0.48f
-        reportButton.setTextColor(if (hasFix) Color.BLACK else Color.WHITE)
+        // `crowd3` while a fresh fix exists (urgency), the dark scrim when disabled (tokens.md §1c + rule 2).
+        reportButton.setTextColor(if (hasFix) LinkUpTheme.onAccent else LinkUpTheme.textPrimary)
         reportButton.background = GradientDrawable().apply {
             cornerRadius = dp(20).toFloat()
-            setColor(if (hasFix) Color.parseColor("#FF9F1C") else Color.argb(210, 44, 44, 46))
-            setStroke(dp(1), if (hasFix) Color.parseColor("#FFB347") else Color.argb(65, 255, 255, 255))
+            setColor(if (hasFix) CrowdScale.ORANGE else LinkUpTheme.scrim)
+            setStroke(
+                dp(1),
+                if (hasFix) {
+                    MapPalette.colorOf(MapPalette.REPORT_STROKE_HEX)
+                } else {
+                    MapPalette.scrimOver(MapPalette.INK_ON_DARK_HEX, 0.255f)
+                },
+            )
         }
     }
 
@@ -527,7 +553,7 @@ class FestivalMapView @JvmOverloads constructor(
                 if (zones != null) for (i in 0 until zones.length()) {
                     val zone = zones.getJSONObject(i)
                     val level = snapshot.levels.getOrNull(zone.getInt("id"))
-                    val color = if (level == null) "#808080" else String.format("#%06X", CrowdScale.colorForLevel(level) and 0xffffff)
+                    val color = if (level == null) MapPalette.HEAT_UNKNOWN_HEX else MapPalette.hexOf(CrowdScale.colorForLevel(level))
                     features.put(JSONObject().put("type", "Feature")
                         .put("properties", JSONObject().put("color", color))
                         .put("geometry", JSONObject().put("type", "Polygon").put("coordinates", zone.getJSONArray("polygon"))))
@@ -544,7 +570,7 @@ class FestivalMapView @JvmOverloads constructor(
                 heatLegend.text = "Crowd: no current data"
             } else {
                 val labels = listOf("● Quiet / Easy", "● Busy", "● Crowded", "● Packed", "● Unknown")
-                val colors = listOf(CrowdScale.GREEN, CrowdScale.YELLOW, CrowdScale.ORANGE, CrowdScale.RED, Color.LTGRAY)
+                val colors = listOf(CrowdScale.GREEN, CrowdScale.YELLOW, CrowdScale.ORANGE, CrowdScale.RED, MapPalette.colorOf(MapPalette.HEAT_UNKNOWN_HEX))
                 val legend = android.text.SpannableStringBuilder()
                 labels.forEachIndexed { index, label ->
                     if (index > 0) legend.append("  ")
@@ -924,7 +950,7 @@ class FestivalMapView @JvmOverloads constructor(
         // 10. MEET-1 meeting-point highlight pin
         val meetHalo = CircleLayer(LAYER_MEET_PIN_HALO, SOURCE_MEET_PIN).apply {
             setProperties(
-                PropertyFactory.circleColor("#FF453A"),
+                PropertyFactory.circleColor(MapPalette.MEET_PIN_HEX),
                 PropertyFactory.circleOpacity(0.28f),
                 PropertyFactory.circleRadius(22f),
                 PropertyFactory.circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
@@ -932,9 +958,9 @@ class FestivalMapView @JvmOverloads constructor(
         }
         val meetDot = CircleLayer(LAYER_MEET_PIN_DOT, SOURCE_MEET_PIN).apply {
             setProperties(
-                PropertyFactory.circleColor("#FF453A"),
+                PropertyFactory.circleColor(MapPalette.MEET_PIN_HEX),
                 PropertyFactory.circleRadius(8.5f),
-                PropertyFactory.circleStrokeColor("#FFFFFF"),
+                PropertyFactory.circleStrokeColor(MapPalette.INK_ON_DARK_HEX),
                 PropertyFactory.circleStrokeWidth(2.5f),
                 PropertyFactory.circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
             )
@@ -945,7 +971,7 @@ class FestivalMapView @JvmOverloads constructor(
             setProperties(
                 PropertyFactory.circleColor(MapStyleExpressions.reportsDotColor()),
                 PropertyFactory.circleRadius(13f),
-                PropertyFactory.circleStrokeColor("#FFFFFF"),
+                PropertyFactory.circleStrokeColor(MapPalette.INK_ON_DARK_HEX),
                 PropertyFactory.circleStrokeWidth(2f),
             )
         }
@@ -966,7 +992,7 @@ class FestivalMapView @JvmOverloads constructor(
             setProperties(
                 PropertyFactory.circleColor(MapPalette.OWN_LOCATION_HEX),
                 PropertyFactory.circleRadius(7f),
-                PropertyFactory.circleStrokeColor("#FFFFFF"),
+                PropertyFactory.circleStrokeColor(MapPalette.INK_ON_DARK_HEX),
                 PropertyFactory.circleStrokeWidth(2.5f),
             )
         }
@@ -1026,11 +1052,24 @@ class FestivalMapView @JvmOverloads constructor(
         gravity = Gravity.CENTER
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        setTextColor(if (darkMode) Color.WHITE else Color.parseColor("#111318"))
+        setTextColor(if (darkMode) LinkUpTheme.textPrimary else MapPalette.colorOf(MapPalette.INK_ON_LIGHT_HEX))
         background = GradientDrawable().apply {
             cornerRadius = dp(12).toFloat()
-            setColor(if (darkMode) Color.argb(220, 28, 32, 42) else Color.argb(235, 255, 255, 255))
-            setStroke(dp(1), if (darkMode) Color.argb(55, 255, 255, 255) else Color.argb(40, 0, 0, 0))
+            setColor(
+                if (darkMode) {
+                    MapPalette.scrimOver(MapPalette.CONTROL_FILL_DARK_HEX, 0.863f)
+                } else {
+                    MapPalette.scrimOver(MapPalette.INK_ON_DARK_HEX, 0.922f)
+                },
+            )
+            setStroke(
+                dp(1),
+                if (darkMode) {
+                    MapPalette.scrimOver(MapPalette.INK_ON_DARK_HEX, 0.216f)
+                } else {
+                    MapPalette.scrimOver(MapPalette.SHADOW_HEX, 0.157f)
+                },
+            )
         }
     }
 
@@ -1069,7 +1108,7 @@ class FestivalMapView @JvmOverloads constructor(
         val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = LinkUpTheme.textPrimary
             textSize = 13f * density
             textAlign = Paint.Align.CENTER
         }
