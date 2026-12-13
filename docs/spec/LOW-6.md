@@ -180,11 +180,12 @@ These are `ReportStore` in `report.mjs`. Events are applied in arrival order.
     `selection_bbox` (§2.2).
   - The phone's own location is never sent in any other frame.
 - **Venue attribution:** a fix that is inside more than one venue belongs to the venue with the **tightest**
-  containing `selection_bbox` (`resolveVenueId`); if two containing boxes have exactly the same area, the
-  earlier row in `venues.json` wins. This is a label, never an admission rule, so it cannot reject a report.
-  The map's venue picker (`core/map/venues.mjs` `selectVenue`) uses nearest centre and can therefore name the
-  outer venue near the edge of a nested one; `core/reports/venue_bounds.test.mjs` pins exactly where the two
-  rules differ so neither drifts silently.
+  containing `selection_bbox`; if two containing boxes have exactly the same area, the earlier row in
+  `venues.json` wins. This is a label, never an admission rule, so it cannot reject a report.
+  The map's venue picker (`core/map/venues.mjs` `selectVenue`) uses the SAME rule
+  (`pickVenueForFix`), because a pill saying "Nibiru" while the report is filed under `beach_please` is a
+  field bug. Nearest-centre is no longer a selection rule anywhere; `core/reports/venue_bounds.test.mjs`
+  brute-forces the beach/resort overlap and asserts both paths return the same venue id on every point.
 - **Prompt:** "Is this still valid?" with Yes / No appears when `shouldPrompt` is true:
   - the report is active or escalated;
   - the haversine distance to it is ≤ 50 m;

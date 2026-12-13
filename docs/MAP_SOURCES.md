@@ -88,7 +88,8 @@ Result:
   a fix at the Main or Garden Stage keeps resolving to `nibiru`.
 - The result nests **entirely inside** Nibiru's `selection_bbox` (Area ratio ≈ 1 : 75). That overlap is
   stated, not incidental: admission (`inBounds`) is a union and needs no tie-break, while attribution
-  (`resolveVenueId`) picks the tightest containing box. Both facts are pinned by tests.
+  (`resolveVenueId`) picks the tightest containing box — the same rule the venue picker uses, so the pill and
+  the report label agree. Both facts are pinned by tests.
 
 - **License:** unchanged — ODbL 1.0, attribution `"© OpenStreetMap contributors"` already shipped in the map
   metadata. No new attribution obligation is introduced by the third venue.

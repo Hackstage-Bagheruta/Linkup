@@ -193,28 +193,66 @@ test('the beach box never reaches a Nibiru stage: the stages stay Nibiru', () =>
   }
 });
 
-test('where the map picker and report attribution disagree is pinned, not silently drifting', () => {
-  // The picker (core/map/venues.mjs selectVenue) picks the nearest CENTRE among the containing boxes; the
-  // report path picks the TIGHTEST box. For a nested venue they agree in the middle of the venue and differ
-  // near its edge. Both answers are recorded so a future "fix" to either rule shows up as a diff here.
-  // Middle of the sand: both say beach_please.
-  assert.equal(resolveVenueId(BEACH_LAT_E6, BEACH_LON_E6), 'beach_please');
-  assert.equal(selectVenue(venuesDoc, { gpsFix: { lat: BEACH_CENTER[1], lon: BEACH_CENTER[0] } }).venueId, 'beach_please');
-
-  // North-west corner of the beach box (the end that reaches back into the resort): attribution stays
-  // beach_please (tightest box); the picker prefers the Nibiru centre, which is ~95 m closer to that corner.
-  // Known divergence, pinned here; see the handoff note and the parity item in the task thread.
+test('the picker and the report attribution return the SAME venue id everywhere (one rule)', () => {
+  // Human-lead ruling (REPORT-3VENUES): the venue pill and the report label must never disagree, so the
+  // picker (core/map/venues.mjs selectVenue) and resolveVenueId now share one rule — the tightest containing
+  // selection_bbox, exact-area tie -> venues.json row order. This test walks the whole overlap.
   const beach = venueBounds('beach_please');
+
+  // 1. The historical divergence point: the north-west corner of the beach box, which reaches back into the
+  //    resort. It used to answer 'nibiru' from the picker (nearest centre) and 'beach_please' from the report
+  //    path. Both must now say beach_please.
   const corner = { lat: beach.maxLat - 1e-5, lon: beach.minLon + 1e-5 };
   assert.equal(resolveVenueId(toMicroE6(corner.lat), toMicroE6(corner.lon)), 'beach_please');
-  assert.equal(selectVenue(venuesDoc, { gpsFix: corner }).venueId, 'nibiru');
+  assert.equal(selectVenue(venuesDoc, { gpsFix: corner }).venueId, 'beach_please', 'NW corner: picker must agree');
 
-  // At the Nibiru festival centre the two rules agree.
+  // 2. Every other corner of the beach box agrees too.
+  for (const [lat, lon] of [
+    [beach.minLat + 1e-5, beach.minLon + 1e-5],
+    [beach.minLat + 1e-5, beach.maxLon - 1e-5],
+    [beach.maxLat - 1e-5, beach.maxLon - 1e-5],
+  ]) {
+    assert.equal(resolveVenueId(toMicroE6(lat), toMicroE6(lon)), 'beach_please');
+    assert.equal(selectVenue(venuesDoc, { gpsFix: { lat, lon } }).venueId, 'beach_please');
+  }
+
+  // 3. Brute force: a 41 x 41 grid across the whole beach box and a margin around it, plus the Nibiru centre
+  //    and both stage centres. Pickers and attribution must agree on every single point, and a fix inside
+  //    both boxes must never be labelled with the outer one.
+  const points = [];
+  for (let i = 0; i <= 40; i += 1) {
+    for (let j = 0; j <= 40; j += 1) {
+      points.push({
+        lat: beach.minLat - 0.005 + (0.02 * i) / 40,
+        lon: beach.minLon - 0.005 + (0.02 * j) / 40,
+      });
+    }
+  }
+  points.push({ lat: 43.964269, lon: 28.642998 }, { lat: 43.96585, lon: 28.64305 }, { lat: 43.963, lon: 28.645 });
+  for (const point of points) {
+    const attributed = resolveVenueId(toMicroE6(point.lat), toMicroE6(point.lon));
+    const picked = selectVenue(venuesDoc, { gpsFix: point }).venueId;
+    assert.equal(picked, attributed ?? DEFAULT_VENUE_ID, `disagreement at ${point.lat},${point.lon}`);
+    if (venueIdsInside(toMicroE6(point.lat), toMicroE6(point.lon)).includes('beach_please')) {
+      assert.equal(attributed, 'beach_please', `nested box lost at ${point.lat},${point.lon}`);
+    }
+  }
+
   const nibiru = venueBounds('nibiru');
-  const centre = { lat: 43.964269, lon: 28.642998 };
-  assert.equal(resolveVenueId(toMicroE6(centre.lat), toMicroE6(centre.lon)), 'nibiru');
-  assert.equal(selectVenue(venuesDoc, { gpsFix: centre }).venueId, 'nibiru');
-  assert.ok(nibiru.selectionAreaDeg2 > 0);
+  assert.ok(nibiru.selectionAreaDeg2 > beach.selectionAreaDeg2);
+});
+
+test('the E6 wire grid and the venues.json degree grid are the same grid', () => {
+  // resolveVenueIdIn delegates to pickVenueForFix, which compares in degrees; the report wire compares in
+  // integer microdegrees. That is only interchangeable while every fixture edge has <= 6 decimals, which
+  // tools/map/build_venues.py guarantees (COORD_DECIMALS = 6) and this pins.
+  for (const bounds of VENUE_BOUNDS) {
+    for (const field of ['minLat', 'maxLat', 'minLon', 'maxLon']) {
+      const e6 = toMicroE6(bounds[field]);
+      assert.equal(e6 / 1e6, bounds[field], `${bounds.venueId}.${field} does not survive the E6 round trip`);
+      assert.equal(e6, bounds[`${field}E6`], `${bounds.venueId}.${field}E6 disagrees with toMicroE6`);
+    }
+  }
 });
 
 test('a Sala Halo fix is inside the festival bounds and a Nibiru fix is too (task 850023c5)', () => {
