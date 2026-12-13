@@ -102,6 +102,33 @@ final class FindPathStatusTests: XCTestCase {
         XCTAssertTrue(refused.contains("exchange req 3/ans 3/ok 2 · last noTransport"), refused)
     }
 
+    /// UWB-RANGE-STALE-TOKEN: "asked, nobody answered in time" now has its own numbers on the line, next to the gate
+    /// refusal, so a walk that loses the mint-then-answer race reads `defer 2/stale 2 · last staleToken` instead of
+    /// the old `last wrongPeer` that said the wrong thing.
+    func testTheLineNamesDeferredAndStaleTokenWork() {
+        let lost = FindPathStatus.line(inputs {
+            $0.rangeRequestsDeferred = 2
+            $0.rangeStaleRefusals = 2
+            $0.lastRefusal = "staleToken"
+        })
+        XCTAssertTrue(lost.contains("exchange req 3/ans 3/ok 2/defer 2/stale 2 · last staleToken"), lost)
+        // The two segments are additive: a clean run keeps the short form the exact-line test pins.
+        XCTAssertTrue(FindPathStatus.line(inputs()).contains("exchange req 3/ans 3/ok 2"))
+        XCTAssertFalse(FindPathStatus.line(inputs()).contains("defer"))
+        XCTAssertFalse(FindPathStatus.line(inputs()).contains("stale"))
+    }
+
+    /// The refusal list, which is the one place both vocabularies meet, names the token stage with the exchange's own
+    /// word — `staleToken` and `unknownPeer` are two different failures and must not collapse into one.
+    func testTheTokenStageRefusalKeepsItsOwnWord() {
+        for name in ["staleToken", "unknownPeer", "wrongPeer", "noLocalTokenYet"] {
+            let listed = FindPathStatus.refusals(inputs { $0.lastRefusal = name })
+            XCTAssertEqual(listed.first { $0.stage == .tokenRequest }?.name, name)
+        }
+        XCTAssertTrue(FindPathStatus.refusals(inputs { $0.lastRefusal = "staleToken" })
+            .contains(FindPathStatus.Refusal(stage: .tokenRequest, name: "staleToken")))
+    }
+
     func testTheLineNamesAPeerThatIsNotTheOpenFriend() {
         XCTAssertTrue(FindPathStatus.line(inputs { $0.activePeerIsOpenFriend = false })
             .contains("peer not the open friend"))

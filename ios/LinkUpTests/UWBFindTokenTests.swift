@@ -303,7 +303,10 @@ final class UWBFindTokenTests: XCTestCase {
         let request = try! UWBRangeTokenFrame.encode(kind: .request,
                                                     nonce: UWBRangeTokenExchange.nonceData(from: nonce),
                                                     token: archivedToken(bytes: 40))[0]
-        XCTAssertEqual(b.accept(request, from: nil), .refused(.wrongPeer, peer: nil))
+        // UWB-RANGE-STALE-TOKEN: an unattributable carrier is `unknownPeer`, not `wrongPeer`. The old assertion here
+        // is exactly the conflation the field log suffered: "the transport could not name this link" printed as "the
+        // wrong phone answered". `wrongPeer` now means a phone we can NAME and that is not a friend.
+        XCTAssertEqual(b.accept(request, from: nil), .refused(.unknownPeer, peer: nil))
         // A message frame is handed back untouched: the ordinary path must still see it.
         XCTAssertEqual(b.accept(Data([0x01, 0x01, 0x02, 0x03]), from: friendA), .notACarrier)
     }
@@ -502,6 +505,178 @@ final class UWBFindTokenTests: XCTestCase {
                                encoding: .utf8)
         XCTAssertFalse(codec.contains("0x08"), "FrameCodec must not learn a RANGE (0x08) type")
         XCTAssertFalse(codec.contains("case range"), "FrameType must keep its seven shipped cases")
+    }
+
+    // MARK: - UWB-RANGE-STALE-TOKEN: deferred answered, stale named, wrongPeer un-conflated
+
+    /// A mutable clock the exchange reads, so a window can be *crossed* in a test instead of slept through.
+    private final class FakeClock {
+        var now: TimeInterval = 1_000
+        func advance(_ seconds: TimeInterval) { now += seconds }
+    }
+
+    /// An exchange wired to a captured send list and a controllable clock.
+    @MainActor
+    private func makeTimedExchange(_ clock: FakeClock,
+                                   isPaired: @escaping (Data) -> Bool = { _ in true },
+                                   sent: @escaping (Data) -> Void = { _ in }) -> UWBRangeTokenExchange {
+        UWBRangeTokenExchange(
+            isPaired: isPaired,
+            send: { carrier, _ in sent(carrier); return true },
+            responseWindowSec: 8,
+            requestWindowSec: 10,
+            localTokenMaxAgeSec: 30,
+            clock: { clock.now },
+            pause: { try await Task.sleep(nanoseconds: 1_000_000) }
+        )
+    }
+
+    /// The mint-then-answer race, lost: our token appears AFTER the request's 10 s window. The request is not
+    /// `wrongPeer` (nobody was wrong) and it is not `noLocalTokenYet` any more either — it is a request that was
+    /// asked and never answered in time, which is what `staleToken` means.
+    ///
+    /// RED on the pre-fix tree: `lastRefusal` stayed `noLocalTokenYet` and the deferred request was silently dropped
+    /// by `announce`, so the field log had no line at all for it.
+    @MainActor
+    func testADeferredRequestThatLosesTheMintRaceIsRefusedAsStaleToken() throws {
+        let clock = FakeClock()
+        var sentCarriers: [Data] = []
+        let exchange = makeTimedExchange(clock, sent: { sentCarriers.append($0) })
+
+        let outcome = exchange.accept(try requestCarrier(nonce: nonce, token: archivedToken(bytes: 90)), from: friendA)
+        XCTAssertEqual(outcome, .deferred(peer: friendA))
+        XCTAssertEqual(exchange.lastRefusal, .noLocalTokenYet)
+
+        clock.advance(11)                       // past `requestWindowSec`
+        exchange.announce(localToken: archivedToken(bytes: 200), for: friendA)
+
+        XCTAssertEqual(exchange.lastRefusal, .staleToken)
+        XCTAssertEqual(exchange.requestsAnswered, 0, "a request that expired must not be answered late")
+        XCTAssertTrue(sentCarriers.isEmpty, "nothing may go on the wire for an expired request")
+    }
+
+    /// We hold a token, but it was minted for ANOTHER friend: it cannot answer this request and never will. Pre-fix
+    /// the request was parked as "no local token yet" — a lie — and the peer watched its window close.
+    ///
+    /// RED on the pre-fix tree: outcome was `.deferred(peer:)` and `lastRefusal` was `noLocalTokenYet`.
+    @MainActor
+    func testARequestOnlyAnswerableWithAnotherFriendsTokenIsRefusedAsStaleToken() throws {
+        let clock = FakeClock()
+        let exchange = makeTimedExchange(clock)
+        exchange.announce(localToken: archivedToken(bytes: 220), for: friendB)
+
+        let outcome = exchange.accept(try requestCarrier(nonce: nonce, token: archivedToken(bytes: 90)), from: friendA)
+
+        XCTAssertEqual(outcome, .refused(.staleToken, peer: friendA))
+        XCTAssertEqual(exchange.lastRefusal, .staleToken)
+    }
+
+    /// The same, one step further along: the token we hold belongs to this friend but is older than
+    /// `localTokenMaxAgeSec`, i.e. the `NISession` that minted it is gone. Answering with it would hand the peer a
+    /// token that cannot range.
+    ///
+    /// RED on the pre-fix tree: outcome was `.deferred(peer:)` and `lastRefusal` was `noLocalTokenYet`.
+    @MainActor
+    func testARequestAnswerableOnlyWithAnExpiredLocalTokenIsRefusedAsStaleToken() throws {
+        let clock = FakeClock()
+        let exchange = makeTimedExchange(clock)
+        exchange.announce(localToken: archivedToken(bytes: 240), for: friendA)
+        clock.advance(31)                       // past `localTokenMaxAgeSec`
+
+        let outcome = exchange.accept(try requestCarrier(nonce: nonce, token: archivedToken(bytes: 90)), from: friendA)
+
+        XCTAssertEqual(outcome, .refused(.staleToken, peer: friendA))
+    }
+
+    /// The carrier arrived on a link the transport could not name (`identityByPeripheralId` missed, which is what
+    /// the field log showed before the binder existed). That is not "the wrong phone answered", and the log word
+    /// must say so: `unknownPeer`, never `wrongPeer`.
+    ///
+    /// Asserted on the raw value, which is exactly the string a field log and the Find path line print.
+    ///
+    /// RED on the pre-fix tree: `range_token_refused reason=wrongPeer`.
+    @MainActor
+    func testAnUnattributableLinkIsUnknownPeerNotEmptyWrongPeer() throws {
+        let clock = FakeClock()
+        let exchange = makeTimedExchange(clock)
+
+        let outcome = exchange.accept(try requestCarrier(nonce: nonce, token: archivedToken(bytes: 90)), from: nil)
+
+        XCTAssertEqual(outcome, .refused(.unknownPeer, peer: nil))
+        XCTAssertEqual(exchange.lastRefusal?.rawValue, "unknownPeer")
+        guard case let .refused(refusal, _) = outcome else { return XCTFail("expected a refusal") }
+        XCTAssertEqual(refusal.rawValue, "unknownPeer", "the log word must not be wrongPeer")
+    }
+
+    /// A named, paired friend is still accepted (no behaviour change on the happy path) and the counters name it.
+    @MainActor
+    func testAPairedNamedLinkIsStillAnsweredAndCounted() throws {
+        let clock = FakeClock()
+        var sentCarriers: [Data] = []
+        let exchange = makeTimedExchange(clock, sent: { sentCarriers.append($0) })
+        let token = archivedToken(bytes: 210)
+        exchange.announce(localToken: token, for: friendA)
+
+        let outcome = exchange.accept(try requestCarrier(nonce: nonce, token: archivedToken(bytes: 90)), from: friendA)
+
+        XCTAssertEqual(outcome, .replied(peer: friendA, bytes: token.count))
+        XCTAssertEqual(exchange.requestsAnswered, 1)
+        XCTAssertEqual(exchange.staleRequestsRefused, 0)
+        XCTAssertFalse(sentCarriers.isEmpty, "the answer must go on the wire")
+    }
+
+    /// The two counters, on the outcomes that produce them: one deferred-then-lost request and one unattributable
+    /// carrier. The Find path line prints these as `defer 1` / `stale 1`.
+    @MainActor
+    func testTheCountersSeparateNobodyAnsweredFromWrongPeer() throws {
+        let clock = FakeClock()
+        let exchange = makeTimedExchange(clock)
+
+        _ = exchange.accept(try requestCarrier(nonce: nonce, token: archivedToken(bytes: 90)), from: friendA)
+        XCTAssertEqual(exchange.requestsDeferred, 1)
+        XCTAssertEqual(exchange.staleRequestsRefused, 0)
+
+        clock.advance(11)
+        exchange.announce(localToken: archivedToken(bytes: 200), for: friendA)
+        XCTAssertEqual(exchange.staleRequestsRefused, 1)
+
+        // A phone we can name and that is not a friend stays `wrongPeer` — a different failure, not counted stale.
+        let strangerExchange = makeTimedExchange(clock, isPaired: { $0 != self.stranger })
+        let otherNonce = UUID()
+        let outcome = strangerExchange.accept(try requestCarrier(nonce: otherNonce,
+                                                                 token: archivedToken(bytes: 90)),
+                                              from: stranger)
+        XCTAssertEqual(outcome, .refused(.wrongPeer, peer: stranger))
+        XCTAssertEqual(strangerExchange.staleRequestsRefused, 0)
+        XCTAssertEqual(strangerExchange.lastRefusal, .wrongPeer)
+    }
+
+    /// A request that is answered when the token appears must be answered with the token that is current **then**,
+    /// not with a copy from when the request arrived.
+    @MainActor
+    func testADeferredRequestIsAnsweredWithTheFreshlyAnnouncedToken() throws {
+        let clock = FakeClock()
+        var sentCarriers: [Data] = []
+        let exchange = makeTimedExchange(clock, sent: { sentCarriers.append($0) })
+
+        _ = exchange.accept(try requestCarrier(nonce: nonce, token: archivedToken(bytes: 90)), from: friendA)
+        clock.advance(2)
+        exchange.announce(localToken: archivedToken(bytes: 200), for: friendA)
+        clock.advance(1)
+        exchange.announce(localToken: archivedToken(bytes: 230), for: friendA)   // a newer session's token
+
+        XCTAssertEqual(exchange.requestsAnswered, 1, "one request, one answer")
+        let answered = try sentCarriers.compactMap { try? UWBRangeTokenFrame.decode([$0]) }.last
+        XCTAssertEqual(answered?.kind, .response)
+        XCTAssertEqual(answered?.token, archivedToken(bytes: 200),
+                       "the answer carries the token that was current when the request was answered")
+    }
+
+    /// The carrier bytes for one request, so these tests read as "a peer asked" rather than as encoder plumbing.
+    private func requestCarrier(nonce: UUID, token: Data) throws -> Data {
+        try XCTUnwrap(UWBRangeTokenFrame.encode(kind: .request,
+                                               nonce: UWBRangeTokenExchange.nonceData(from: nonce),
+                                               token: token).first)
     }
 
     // MARK: - Helpers

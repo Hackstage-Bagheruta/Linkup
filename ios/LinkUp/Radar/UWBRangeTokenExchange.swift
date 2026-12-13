@@ -11,11 +11,18 @@ public enum UWBRangeTokenRefusal: String, Error, Equatable, Sendable, CaseIterab
     case noTransport
     /// Not a paired friend: the exchange only ever talks to a paired peer.
     case unpairedPeer
-    /// A carrier arrived from (or a response named) a phone that is not the friend we asked.
+    /// A carrier arrived from (or a response named) a phone we can NAME and that is not the friend we asked.
     case wrongPeer
+    /// The transport could not name the link that delivered the carrier, so it is not attributable to any friend.
+    /// Deliberately distinct from `wrongPeer`: "we do not know who this is" is not "this is the wrong phone", and
+    /// the field log used to print the second for the first (UWB-RANGE-STALE-TOKEN).
+    case unknownPeer
     /// A carrier claimed a token but carried zero bytes (or the peer answered with nothing).
     case noToken
-    /// The answer came too late (response window) or named a nonce that is no longer live.
+    /// The answer came too late (response window) or named a nonce that is no longer live; **or** a request we
+    /// could not answer while it was current — our token appeared after its `requestWindowSec`, or the only token we
+    /// hold was minted for another friend or is older than `localTokenMaxAgeSec`. One word for "asked, never
+    /// answered in time", so it is never reported as `wrongPeer` (UWB-RANGE-STALE-TOKEN).
     case staleToken
     /// The same request nonce arrived twice with different token bytes.
     case replayedNonce
@@ -114,6 +121,13 @@ final class UWBRangeTokenExchange: AuthenticatedRangingExchange {
     private(set) var requestsSent = 0
     private(set) var requestsAnswered = 0
     private(set) var responsesAccepted = 0
+    /// UWB-RANGE-STALE-TOKEN: how many peer requests we could not answer yet (`noLocalTokenYet`). Each one is a
+    /// request that is only answered if `announce(localToken:for:)` lands inside `requestWindowSec`.
+    private(set) var requestsDeferred = 0
+    /// How many refusals were `staleToken`: a deferred request that lost the race, a request with a token we cannot
+    /// use, or an answer that arrived after its window. This is the number that tells "nobody answered in time"
+    /// apart from "the wrong peer answered" without pulling a log.
+    private(set) var staleRequestsRefused = 0
 
     init(
         isPaired: @escaping (Data) -> Bool,
@@ -218,8 +232,12 @@ final class UWBRangeTokenExchange: AuthenticatedRangingExchange {
     }
 
     private func acceptRequest(nonce: Data, token: Data, from peerID: Data?) -> UWBRangeTokenAccept {
+        // UWB-RANGE-STALE-TOKEN: three different failures used to share one word. `wrongPeer` is now reserved for a
+        // phone the transport could NAME and that is not a paired friend; an unattributable link says `unknownPeer`;
+        // a request we cannot answer while it is current says `staleToken`. A field log that reads
+        // `range_token_refused reason=wrong_peer` therefore no longer means "nobody answered".
         guard let peerID else {
-            return refused(.wrongPeer, nonce: nonce, peer: nil)
+            return refused(.unknownPeer, nonce: nonce, peer: nil)
         }
         guard isPaired(peerID) else {
             return refused(.wrongPeer, nonce: nonce, peer: peerID)
@@ -235,12 +253,20 @@ final class UWBRangeTokenExchange: AuthenticatedRangingExchange {
         }
         seenRequests[nonce] = (token: token, at: now)
 
-        guard let localToken, let localTokenFriend, localTokenFriend == peerID,
-              now - localTokenAt <= localTokenMaxAgeSec, !localToken.isEmpty else {
+        // Nothing minted yet: this is the mint-then-answer race `announce` closes, not an error. Only this case is
+        // deferred — waiting is what fixes it.
+        guard let localToken, !localToken.isEmpty else {
             pendingRequests[nonce] = (peer: peerID, receivedAt: now)
+            requestsDeferred += 1
             onEvent?("range_token_request_deferred reason=no_local_token_yet")
             lastRefusal = .noLocalTokenYet
             return .deferred(peer: peerID)
+        }
+        // We hold a token, but it cannot answer THIS request: it was minted for another friend, or it is older than
+        // `localTokenMaxAgeSec` and no longer belongs to a live session. No amount of waiting fixes either, so say
+        // the truth now instead of parking the request until the peer's own window expires with no line in the log.
+        guard let localTokenFriend, localTokenFriend == peerID, now - localTokenAt <= localTokenMaxAgeSec else {
+            return refused(.staleToken, nonce: nonce, peer: peerID)
         }
         return answer(nonce: nonce, to: peerID, with: localToken)
     }
@@ -284,10 +310,23 @@ final class UWBRangeTokenExchange: AuthenticatedRangingExchange {
         localTokenFriend = friendID
         localTokenAt = clock()
         let now = localTokenAt
-        let answerable = pendingRequests.filter { now - $0.value.receivedAt <= requestWindowSec }
+        // UWB-RANGE-STALE-TOKEN: every deferred request is now settled one way or the other. It is answered with the
+        // token that is current *now* — never with a copy taken when the request arrived, which may belong to a
+        // session that has since ended — or it is refused as `staleToken`, because the only other outcomes were
+        // "silently dropped" (the field log's missing line) leaving the peer to time out.
+        let pending = pendingRequests
         pendingRequests = [:]
-        for (nonce, pending) in answerable where pending.peer == friendID {
-            _ = answer(nonce: nonce, to: pending.peer, with: token)
+        for (nonce, request) in pending {
+            guard now - request.receivedAt <= requestWindowSec else {
+                recordStaleToken()
+                continue
+            }
+            guard request.peer == friendID else {
+                // Our token was minted for another friend; it cannot answer this request and never will.
+                recordStaleToken()
+                continue
+            }
+            _ = answer(nonce: nonce, to: request.peer, with: token)
         }
     }
 
@@ -316,14 +355,24 @@ final class UWBRangeTokenExchange: AuthenticatedRangingExchange {
 
     private func refused(_ refusal: UWBRangeTokenRefusal, nonce: Data, peer: Data?) -> UWBRangeTokenAccept {
         lastRefusal = refusal
+        if refusal == .staleToken { staleRequestsRefused += 1 }
         refusalByNonce[nonce] = refusal
         onEvent?("range_token_refused reason=\(refusal.rawValue)")
         return .refused(refusal, peer: peer)
     }
 
     private func pruneExpired(now: TimeInterval) {
+        let expiredRequests = pendingRequests.filter { now - $0.value.receivedAt > requestWindowSec }
         pendingRequests = pendingRequests.filter { now - $0.value.receivedAt <= requestWindowSec }
+        for _ in expiredRequests { recordStaleToken() }
         seenRequests = seenRequests.filter { now - $0.value.at <= requestWindowSec }
+    }
+
+    /// Books one `staleToken` refusal: a request that was asked and will never be answered in time.
+    private func recordStaleToken() {
+        staleRequestsRefused += 1
+        lastRefusal = .staleToken
+        onEvent?("range_token_refused reason=stale_token")
     }
 
     /// `UUID` → the 16 nonce bytes on the wire.

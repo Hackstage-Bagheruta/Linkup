@@ -489,12 +489,13 @@ same room, and the flag below. Order matters in exactly one place (step 4).
 |---|---|---|
 | `noToken` | this phone has no token to send | `find_uwb_used` stays 0 |
 | `unpairedPeer` | the friend is not paired | nothing starts |
-| `wrongPeer` | a carrier arrived from, or named, a phone that is not the requested friend; also an unidentified (`IDENTITY` not read yet) sender | `range carrier refused: wrongPeer` |
-| `staleToken` | a response arrived after the window, or named a nonce that is no longer live | `range carrier refused: staleToken` |
+| `wrongPeer` | a carrier arrived from, or named, a phone the transport could **name** and that is not the requested friend | `range carrier refused: wrongPeer` |
+| `unknownPeer` | the transport could not name the link that delivered the carrier at all (`IDENTITY` not read yet / central id not bound). UWB-RANGE-STALE-TOKEN split this out of `wrongPeer`, which is what the field log's `wrongPeer (peer unknown)` was: not "the wrong phone", but "we do not know who this is" | `range carrier refused: unknownPeer` |
+| `staleToken` | a response arrived after the window or named a dead nonce; **or** a request we could not answer while it was current (our token appeared after its `requestWindowSec`, or the token we hold was minted for another friend / is older than `localTokenMaxAgeSec`). UWB-RANGE-STALE-TOKEN: this is the word for "asked, nobody answered in time", so it is never reported as `wrongPeer` | `range carrier refused: staleToken` |
 | `replayedNonce` | the same nonce arrived twice with different bytes | `range carrier refused: replayedNonce` |
 | `selfToken` | the peer echoed this phone's own token (NI cannot range against itself) | `range carrier refused: selfToken` |
 | `malformed` | a header that does not decode (version, kind, flags, length, chunk set) | `range carrier refused: malformed` |
-| `noLocalTokenYet` | a request arrived before this phone minted its token — deferred, answered when it does | `range request deferred` |
+| `noLocalTokenYet` | a request arrived before this phone minted its token — deferred, answered **with the token that is current when it appears**, and refused `staleToken` if that never happens inside `requestWindowSec` (10 s). Never dropped silently | `range request deferred` then `range_token_response_sent`, or `range_token_refused reason=stale_token` |
 | `timedOut` | no answer inside `responseWindowSec` (8 s) | `find_uwb_used` stays 0 |
 | `noTransport` | the radio is not running, so a carrier cannot be queued | `find_uwb_used` stays 0 |
 
@@ -527,6 +528,10 @@ Ran in this worktree, on Linux, with Swift 6.3.2 (`tools/ios/uwb_spike_pure_test
   `noLocalTokenYet` + `timedOut`, `noTransport`), each one asserted to end **without** a reply;
 * two phones exchanging **both** tokens over the carrier path, and the real `PrecisionRanging` reaching `.precision`
   with a fake NI adapter — versus staying `.bluetooth` with `exchange: nil` (the field bug, reproduced in a test);
+* UWB-RANGE-STALE-TOKEN: the mint-then-answer race answered with the freshly announced token, a deferred request
+  that loses the 10 s window refused as `staleToken` (not `noLocalTokenYet`, not `wrongPeer`), a request answered
+  only with another friend's token or with an expired one refused as `staleToken`, an unattributable link refused as
+  `unknownPeer`, and the `defer N`/`stale N` segments on the DEBUG Find path line;
 * the ≤25° wedge rule through the real `FindCompass.step`: 40° → *Look around* with no `arrowDeg`, 6° → arrow after
   two ticks, distance-only (`NaN` bearing) → never an arrow;
 * a grep-based guard (`testReleaseSourcesCarryNoTokenPath`) that every carrier/exchange symbol in

@@ -84,6 +84,11 @@ public enum FindPathStatus {
         public var rangeRequestsSent: Int
         public var rangeRequestsAnswered: Int
         public var rangeResponsesAccepted: Int
+        /// UWB-RANGE-STALE-TOKEN: peer requests this side had to defer (no local token yet) and refusals whose
+        /// reason was `staleToken`. Printed next to the request counters so one walk separates "nobody answered in
+        /// time" (`defer 1 · stale 1`) from "the wrong phone answered" (`last wrong_peer`).
+        public var rangeRequestsDeferred: Int
+        public var rangeStaleRefusals: Int
         /// The exchange's last refusal name, if any (never a token).
         public var lastRefusal: String?
         /// Is the live Nearby Interaction peer the friend Find is open for.
@@ -123,6 +128,8 @@ public enum FindPathStatus {
             rangeRequestsSent: Int = 0,
             rangeRequestsAnswered: Int = 0,
             rangeResponsesAccepted: Int = 0,
+            rangeRequestsDeferred: Int = 0,
+            rangeStaleRefusals: Int = 0,
             lastRefusal: String? = nil,
             activePeerIsOpenFriend: Bool = false,
             turnPhase: String = "walking",
@@ -144,6 +151,8 @@ public enum FindPathStatus {
             self.rangeRequestsSent = rangeRequestsSent
             self.rangeRequestsAnswered = rangeRequestsAnswered
             self.rangeResponsesAccepted = rangeResponsesAccepted
+            self.rangeRequestsDeferred = rangeRequestsDeferred
+            self.rangeStaleRefusals = rangeStaleRefusals
             self.lastRefusal = lastRefusal
             self.activePeerIsOpenFriend = activePeerIsOpenFriend
             self.turnPhase = turnPhase
@@ -310,9 +319,14 @@ public enum FindPathStatus {
     public static let assumedPitch = "assumed 45 deg"
 
     /// `off` when the exchange was never wired, else its counters and its last refusal name.
+    ///
+    /// UWB-RANGE-STALE-TOKEN: `defer` and `stale` are printed only when they are non-zero, so the line stays short in
+    /// the normal case and a run that lost the mint-then-answer race says so on the phone.
     static func exchangeText(_ i: Inputs) -> String {
         guard i.rangeExchangeWired else { return "off" }
-        let counters = "req \(i.rangeRequestsSent)/ans \(i.rangeRequestsAnswered)/ok \(i.rangeResponsesAccepted)"
+        var counters = "req \(i.rangeRequestsSent)/ans \(i.rangeRequestsAnswered)/ok \(i.rangeResponsesAccepted)"
+        if i.rangeRequestsDeferred > 0 { counters += "/defer \(i.rangeRequestsDeferred)" }
+        if i.rangeStaleRefusals > 0 { counters += "/stale \(i.rangeStaleRefusals)" }
         guard let refusal = i.lastRefusal, !refusal.isEmpty else { return counters }
         return "\(counters) · last \(refusal)"
     }

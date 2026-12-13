@@ -4499,6 +4499,8 @@ extension AppState {
             rangeRequestsSent: uwbRangeExchange?.requestsSent ?? 0,
             rangeRequestsAnswered: uwbRangeExchange?.requestsAnswered ?? 0,
             rangeResponsesAccepted: uwbRangeExchange?.responsesAccepted ?? 0,
+            rangeRequestsDeferred: uwbRangeExchange?.requestsDeferred ?? 0,
+            rangeStaleRefusals: uwbRangeExchange?.staleRequestsRefused ?? 0,
             lastRefusal: uwbRangeExchange?.lastRefusal?.rawValue,
             activePeerIsOpenFriend: debugActivePeerIsOpenFriend,
             turnPhase: findTurn.phase.rawValue,

@@ -129,12 +129,20 @@ protocol AuthenticatedRangingExchange {
     /// diagnostic read both vocabularies — "the session never started" (`StartRefusal`) and "the peer's token never
     /// arrived" — from the same place.
     var lastRefusalName: String? { get }
+    /// UWB-RANGE-STALE-TOKEN: how many peer requests this side could not answer *yet*, and how many refusals were
+    /// `staleToken` (a request that lost its window, or an answer that came too late). Both are Read-only counts so
+    /// the DEBUG Find path line can name "asked, never answered in time" without a log pull.
+    var deferredRequestCount: Int { get }
+    var staleRequestCount: Int { get }
     func exchangeToken(_ request: RangingExchangeRequest) async throws -> AuthenticatedRangingReply
 }
 
 extension AuthenticatedRangingExchange {
     /// Default for an adapter that does not track one: an unnamed token refusal reports as `nil`, never as a guess.
     var lastRefusalName: String? { nil }
+    /// Same rule for the counters: an adapter that keeps none reports 0, never a guess.
+    var deferredRequestCount: Int { 0 }
+    var staleRequestCount: Int { 0 }
 }
 
 @MainActor
@@ -204,6 +212,10 @@ final class PrecisionRanging {
         /// The **other** vocabulary: the exchange's peer-token refusal, as its own enum's raw value. A session can
         /// start and still never get the peer's token, and the two must not be confused on the screen.
         var tokenRefusal: String?
+        /// UWB-RANGE-STALE-TOKEN: peer requests deferred waiting for our token, and refusals whose reason was
+        /// `staleToken`. Together they separate "asked, nobody answered in time" from "the wrong phone answered".
+        var tokenDeferred: Int
+        var tokenStale: Int
     }
 
     private let native: NativePeerRanging
@@ -275,7 +287,9 @@ final class PrecisionRanging {
             lastRefusalAgeSec: lastStartRefusalAt.map { max(0, clock() - $0) },
             capabilities: native.capabilities,
             exchangePresent: exchange != nil,
-            tokenRefusal: exchange?.lastRefusalName
+            tokenRefusal: exchange?.lastRefusalName,
+            tokenDeferred: exchange?.deferredRequestCount ?? 0,
+            tokenStale: exchange?.staleRequestCount ?? 0
         )
     }
 
