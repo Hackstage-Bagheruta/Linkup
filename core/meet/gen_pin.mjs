@@ -187,6 +187,7 @@ const vectors = {
     parseCase('plain_5dp', pinMsg('43.96427', '28.64300', 12)),
     parseCase('plain_7dp', pinMsg('43.9642690', '28.6429980', 12)),
     parseCase('plain_leading_zero_lat', pinMsg('043.964269', '28.642998', 12)),
+    parseCase('plain_negative_zero_lat', pinMsg('-0.000000', '28.642998', 12)),
     parseCase('plain_acc_zero', pinMsg('43.964269', '28.642998', 0)),
     parseCase('plain_acc_1000', pinMsg('43.964269', '28.642998', 1000)),
     parseCase('plain_acc_leading_zero', pinMsg('43.964269', '28.642998', '012')),

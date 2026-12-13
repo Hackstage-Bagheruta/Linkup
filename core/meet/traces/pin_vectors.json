@@ -707,6 +707,13 @@
       }
     },
     {
+      "id": "plain_negative_zero_lat",
+      "text": "Here I am\nlinkup://pin?lat=-0.000000&lon=28.642998&acc=12&t=1786492795",
+      "expected": {
+        "card": false
+      }
+    },
+    {
       "id": "plain_acc_zero",
       "text": "Here I am\nlinkup://pin?lat=43.964269&lon=28.642998&acc=0&t=1786492795",
       "expected": {

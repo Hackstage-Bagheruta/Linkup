@@ -120,10 +120,19 @@ The whole MSG text stays within **280 UTF-8 bytes** (SPEC §5.3), with MEET-1's 
 - **`distanceM`** (half away from zero, on raw `d`): `d < 100` → nearest 1 m; `100 ≤ d < 1000` → nearest
   10 m; `d ≥ 1000` → nearest 100 m.
 - **`<dist>`**: `distanceM < 1000` → `"<n> m"`; otherwise kilometres with one decimal, `"1.2 km"`.
+- **Non-finite `now`** (caller without a clock) returns row 1 `expired` / `Pin expired` on purpose: fail closed,
+  never an arrow. Ports must do the same (no separate state).
+- **Tier crossing is intentional**: rounding happens before formatting, so `d = 995` rounds to `1000` and reads
+  `"1.0 km"`. Ports must not "fix" this.
 - The pin is static, the own position is live: call `pinGuidance` on every own-fix update and once a second
   for expiry. No hysteresis is needed (the target does not move).
 
 ## 6. Privacy
+
+- Only the last line is ever parsed. The sentence above it is rendered as plain text and is never linkified, so
+  a pin line typed into the sentence cannot become a second card.
+- Senders trim the sentence on both sides (`composeMessage`); receivers only trim the end. A sentence never
+  starts with whitespace on the wire, so the asymmetry has no visible effect.
 
 - A pin is one point in time, sent by a tap, to one friend, end-to-end encrypted, like any MSG. No background
   or repeated sending; no auto-accept.
