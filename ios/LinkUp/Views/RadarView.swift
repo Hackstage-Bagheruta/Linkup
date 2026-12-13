@@ -6,11 +6,17 @@ struct RadarView: View {
     @State private var showingSettings = false
     /// r6: friend whose card is open (tap on a list row).
     @State private var cardFriend: Radar6CardID?
+    /// COMPASS tab: the Find screen is hidden ("Back to Compass") while its Find keeps running; the dial reopens it.
+    @State private var findMinimized = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    // COMPASS tab (human lead 2026-12-13): the dial sits where the radar circle used to be.
+                    CompassDialView {
+                        findMinimized = false
+                    }
                     limitedModeCard
                     if appState.bluetoothAvailability.showsPersistentWarning {
                         BluetoothStatusBanner(availability: appState.bluetoothAvailability)
@@ -20,7 +26,7 @@ struct RadarView: View {
                 .padding()
             }
             .luScreenBackground()
-            .navigationTitle("RADAR")
+            .navigationTitle("COMPASS")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     Button {
@@ -70,18 +76,22 @@ struct RadarView: View {
             .sheet(item: $cardFriend) { card in
                 Radar6FriendCard(friendId: card.id) {
                     cardFriend = nil
-                    appState.startFind(card.id)
+                    openFind(card.id)
                 }
                 .environmentObject(appState)
                 .presentationDetents([.height(260)])
                 .luSheetChrome()
             }
             .fullScreenCover(isPresented: Binding(
-                get: { appState.findFriendId != nil },
-                set: { if !$0 { appState.stopFind() } }
+                get: { appState.findFriendId != nil && !findMinimized },
+                set: { if !$0 && !findMinimized { appState.stopFind() } }
             )) {
-                FindFriendView()
+                FindFriendView(onMinimize: { findMinimized = true })
                     .environmentObject(appState)
+            }
+            .onChange(of: appState.findFriendId) { _ in
+                // A new Find (or its end) always starts with the Find screen visible.
+                findMinimized = false
             }
             // RADAR-3: the radar is on screen (proximity sends faster and asks friends for theirs).
             .onAppear {
@@ -246,7 +256,7 @@ struct RadarView: View {
                 }
                 // One friend at a time: startFind closes any other Find first.
                 Button {
-                    appState.startFind(row.id)
+                    openFind(row.id)
                 } label: {
                     Label("Find", systemImage: "location.north.line.fill")
                         .font(.subheadline.weight(.semibold))
@@ -307,6 +317,12 @@ struct RadarView: View {
 
     // MARK: - Helpers
 
+    /// One friend at a time: startFind closes any other Find first; the Find screen is always shown.
+    private func openFind(_ id: Data) {
+        findMinimized = false
+        appState.startFind(id)
+    }
+
     private func cardinalDirection(for degrees: Double) -> String {
         let directions = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
         let normalized = RadarDirectionMath.normalizeDegrees(degrees)
@@ -353,7 +369,7 @@ struct RadarPlotEntries {
 enum Radar3Wording {
     static let toggleTitle = "Share my position with friends nearby"
     static let promptTitle = "Show your direction to friends nearby?"
-    static let promptMessage = "While a paired friend is close (Bluetooth range), your phones exchange encrypted positions so each of you sees the other's direction on the radar. Never on the map, never stored, never sent to anyone else."
+    static let promptMessage = "While a paired friend is close (Bluetooth range), your phones exchange encrypted positions so each of you sees the other's direction on Compass. Never on the map, never stored, never sent to anyone else."
     static let rePairHint = "Re-pair (scan the code again) to see the direction"
     static let gpsImpreciseHint = "GPS imprecise here"
     /// r5: shown before the name of a friend whose direction is approximate (uncertainty wedge).
@@ -369,5 +385,5 @@ enum Radar3Wording {
         case .gpsImprecise: return gpsImpreciseHint
         }
     }
-    static let settingsFooter = "Only paired friends nearby, end-to-end encrypted, shown on their radar only (never on the map, never stored). In the background this works only if you already allowed location \"Always\" in iOS Settings; otherwise only while LinkUp is open."
+    static let settingsFooter = "Only paired friends nearby, end-to-end encrypted, shown on their Compass only (never on the map, never stored). In the background this works only if you already allowed location \"Always\" in iOS Settings; otherwise only while LinkUp is open."
 }

@@ -30,19 +30,19 @@ final class Radar6UITests: XCTestCase {
         XCTAssertTrue(app.images["find.arrow"].waitForExistence(timeout: 8))
         XCTAssertEqual(app.staticTexts["find.name"].label, "Ana")
         XCTAssertTrue(app.staticTexts["find.distance"].exists)
+        // COMPASS tab (2026-12-13): arrow + approximate remaining distance, no warmth level / flame.
+        XCTAssertTrue(app.staticTexts["find.distance"].label.hasPrefix("~"))
         XCTAssertTrue(app.staticTexts["find.precision"].label.contains("±"))
         XCTAssertFalse(app.staticTexts["find.lookAround"].exists)
-        // FIND-WARMTH (d4b9c76f): Ana ~18 m by GPS → level by distance "Warm" under the arrow.
-        let anaLevel = app.staticTexts["find.levelTitle"]
-        XCTAssertTrue(anaLevel.waitForExistence(timeout: 5))
-        XCTAssertEqual(anaLevel.label, "Warm")
+        XCTAssertFalse(app.staticTexts["find.levelTitle"].exists)
+        XCTAssertFalse(app.images["find.level"].exists)
         app.buttons["find.close"].tap()
 
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["find.close"].exists)
     }
 
-    /// Bob is Bluetooth-only at ~8 m: a list row (no geometry) → "Look around" + the warmth level, never an arrow.
+    /// Bob is Bluetooth-only at ~8 m: a list row (no geometry) → "Direction unknown here" + distance, never an arrow.
     func testBluetoothOnlyRowCardThenFindIsLookAround() {
         let row = app.buttons["radar.friend.\(bob)"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))
@@ -55,9 +55,10 @@ final class Radar6UITests: XCTestCase {
         find.tap()
 
         XCTAssertTrue(app.staticTexts["find.lookAround"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts["find.lookAround"].label, "Look around")
-        XCTAssertTrue(app.images["find.level"].exists)
-        XCTAssertEqual(app.staticTexts["find.levelTitle"].label, "Hot")
+        XCTAssertEqual(app.staticTexts["find.lookAround"].label, "Direction unknown here")
+        XCTAssertTrue(app.staticTexts["find.distance"].label.contains("m"))
+        XCTAssertFalse(app.images["find.level"].exists, "no flame")
+        XCTAssertFalse(app.staticTexts["find.levelTitle"].exists, "no warmth level")
         XCTAssertFalse(app.staticTexts["Warmer"].exists)
         XCTAssertFalse(app.staticTexts["Colder"].exists)
         sleep(3) // several compass ticks: a list row never enters the arrow
@@ -67,7 +68,7 @@ final class Radar6UITests: XCTestCase {
     }
 
     /// RADAR-PRECISION F2/F3 (5151407c): Cleo is ~4 m away with an 18 m fix → "close by" (no halo number) and,
-    /// in Find, "Look around" — the bearing is unknown, so no arrow ever.
+    /// in Find, "Direction unknown here" — the bearing is unknown, so no arrow ever.
     func testUnknownBearingFriendIsLookAroundNotArrow() {
         let row = app.buttons["radar.friend.\(cleo)"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))
@@ -77,9 +78,40 @@ final class Radar6UITests: XCTestCase {
         app.buttons["radar.find.\(cleo)"].tap()
 
         XCTAssertTrue(app.staticTexts["find.lookAround"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["find.directionUnknown"].exists)
+        XCTAssertEqual(app.staticTexts["find.lookAround"].label, "Direction unknown here")
+        XCTAssertEqual(app.staticTexts["find.distance"].label, "close by")
         sleep(3)
         XCTAssertFalse(app.images["find.arrow"].exists)
         app.buttons["find.close"].tap()
+    }
+
+    /// COMPASS tab (human lead 2026-12-13): the tab is "Compass"; idle dial = north only + "Tap Find on a friend";
+    /// with Find minimised the dial shows the friend (arrow only in the arrow state) and reopens Find on tap.
+    func testCompassTabDialIdleThenFind() {
+        XCTAssertTrue(app.tabBars.buttons["Compass"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.tabBars.buttons["Radar"].exists)
+        XCTAssertTrue(app.navigationBars["COMPASS"].exists)
+        let dial = app.descendants(matching: .any)["compass.dial"]
+        XCTAssertTrue(dial.waitForExistence(timeout: 5))
+        XCTAssertTrue(dial.label.contains("Tap Find on a friend"))
+
+        app.buttons["radar.find.\(ana)"].tap()
+        XCTAssertTrue(app.images["find.arrow"].waitForExistence(timeout: 8))
+        app.buttons["find.minimize"].tap()
+        XCTAssertTrue(dial.waitForExistence(timeout: 5))
+        XCTAssertTrue(dial.label.contains("Finding Ana"))
+        XCTAssertFalse(dial.label.contains("Tap Find on a friend"))
+        dial.tap()
+        XCTAssertTrue(app.images["find.arrow"].waitForExistence(timeout: 5))
+        app.buttons["find.close"].tap()
+        XCTAssertTrue(dial.waitForExistence(timeout: 5))
+        XCTAssertTrue(dial.label.contains("Tap Find on a friend"))
+
+        // Bluetooth-only Bob: the dial never draws an arrow, the caption carries the Find text.
+        app.buttons["radar.find.\(bob)"].tap()
+        XCTAssertTrue(app.staticTexts["find.lookAround"].waitForExistence(timeout: 5))
+        app.buttons["find.minimize"].tap()
+        XCTAssertTrue(dial.waitForExistence(timeout: 5))
+        XCTAssertTrue(dial.label.contains("Direction unknown here"))
     }
 }

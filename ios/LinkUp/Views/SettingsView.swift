@@ -9,7 +9,7 @@ struct SettingsView: View {
     static let shareCrowdDataFooter = "When you're online, shares only an anonymous crowd level for your festival zone. Never your name or exact location."
     /// NET-LOC opt-in (Android parity: MainActivity "Friend location over internet", same copy).
     static let netLocationTitle = "Friend location over internet"
-    static let netLocationFooter = "Off by default. Lets friends outside Bluetooth range appear on the radar as encrypted blobs the server cannot read. Only while the app is open, and only when you share your position."
+    static let netLocationFooter = "Off by default. Lets friends outside Bluetooth range appear on Compass as encrypted blobs the server cannot read. Only while the app is open, and only when you share your position."
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -58,7 +58,7 @@ struct SettingsView: View {
                     Toggle(Radar3Wording.toggleTitle, isOn: $appState.shareLocationNearby)
                         .accessibilityIdentifier("settings.shareLocationNearby")
                 } header: {
-                    Text("Friends on the radar")
+                    Text("Friends on Compass")
                 } footer: {
                     Text(Radar3Wording.settingsFooter)
                 }

@@ -69,10 +69,14 @@ struct Radar6FriendCard: View {
 }
 
 /// Full-screen Find mode for ONE friend (FIND-COMPASS a72003be): a big arrow relative to the phone heading only
-/// when the bearing is known; otherwise "Look around" with the FIND-WARMTH level (Very hot ≤ 2 m … Cold > 50 m)
-/// and its small closer / farther arrow; nothing to point at → an honest empty state.
+/// when the bearing is known; otherwise "Direction unknown here"; nothing to point at → an honest empty state.
+/// COMPASS tab (human lead 2026-12-13, "arrow + approximate remaining distance"): both the arrow and the
+/// look_around states show the approximate distance ("~N m"); the FIND-WARMTH flame / "Very hot" level is no
+/// longer drawn (FindWarmth still runs: its level-change haptic is kept).
 struct FindFriendView: View {
     @EnvironmentObject private var appState: AppState
+    /// Hides the screen while Find keeps running (back to the Compass dial, which reopens it). nil → no button.
+    var onMinimize: (() -> Void)? = nil
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { context in
@@ -94,6 +98,17 @@ struct FindFriendView: View {
         let friend = id.flatMap { fid in appState.radar6Friends(now: now).first { $0.id == fid } }
         VStack(spacing: 24) {
             HStack {
+                if let onMinimize {
+                    Button {
+                        onMinimize()
+                    } label: {
+                        Image(systemName: "chevron.down.circle.fill")
+                            .font(.title)
+                            .foregroundStyle(LUColor.textSecondary)
+                    }
+                    .accessibilityLabel("Back to Compass")
+                    .accessibilityIdentifier("find.minimize")
+                }
                 Text(friend?.name ?? "Friend")
                     .font(.title2.weight(.bold))
                     .foregroundStyle(LUColor.textPrimary)
@@ -111,8 +126,9 @@ struct FindFriendView: View {
             }
             Spacer()
             // FIND-COMPASS (a72003be, docs/spec/FIND-COMPASS.md): the mode comes from `FindCompass.step`, stepped
-            // once per radar tick. Arrow only when the bearing is known; otherwise "Look around" + FIND-WARMTH.
+            // once per radar tick. Arrow only when the bearing is known; otherwise "Direction unknown here".
             let compass = appState.findCompass
+            let distance = Radar6Wording.findDistance(friend)
             // The arrow needs mode == .arrow AND a usable live heading; otherwise the look_around branch (REQ-1).
             switch FindCompass.screen(compass, hasFriend: friend != nil, headingDeg: appState.headingDegrees,
                                       headingAccuracyDeg: appState.findCompassHeadingAccuracyDeg) {
@@ -125,35 +141,17 @@ struct FindFriendView: View {
                     .animation(.easeOut(duration: 0.3), value: angle)
                     .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
                     .accessibilityIdentifier("find.arrow")
-                Text(compass?.label ?? "")
-                    .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(LUColor.textPrimary)
-                    .accessibilityIdentifier("find.distance")
+                distanceText(distance ?? compass?.label)
                 precisionText(compass?.precisionM, uwb: friend?.uwb == true)
-                if let level = appState.findWarmth?.level {
-                    warmthTitle(level: level, trend: appState.findWarmth?.trend, size: 22)
-                }
             case .lookAround:
-                let level = appState.findWarmth?.level
-                Text(Radar6Wording.lookAround)
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                // No arrow, no flame: the honest "no direction" text and the approximate distance.
+                Text(Radar6Wording.findDirectionUnknown)
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
                     .foregroundStyle(LUColor.textPrimary)
-                    .accessibilityIdentifier("find.lookAround")
-                Image(systemName: Radar6Wording.levelSymbol(level))
-                    .font(.system(size: 110, weight: .bold))
-                    .foregroundStyle(Radar6Wording.levelColor(level))
-                    .accessibilityIdentifier("find.level")
-                warmthTitle(level: level, trend: appState.findWarmth?.trend, size: 30)
-                Text(compass?.label ?? friend.map(Radar6Wording.cardDistance) ?? "")
-                    .font(.title3.monospacedDigit())
-                    .foregroundStyle(LUColor.textSecondary)
-                    .accessibilityIdentifier("find.distance")
-                precisionText(compass?.precisionM, uwb: friend?.uwb == true)
-                Text(Radar6Wording.directionUnknownHint)
-                    .font(.footnote)
-                    .foregroundStyle(LUColor.textSecondary)
                     .multilineTextAlignment(.center)
-                    .accessibilityIdentifier("find.directionUnknown")
+                    .accessibilityIdentifier("find.lookAround")
+                distanceText(distance ?? compass?.label)
+                precisionText(compass?.precisionM, uwb: friend?.uwb == true)
             case .noData:
                 Image(systemName: "location.slash")
                     .font(.system(size: 90, weight: .semibold))
@@ -197,6 +195,17 @@ struct FindFriendView: View {
         }
     }
 
+    /// The approximate remaining distance, big ("~18 m" / "close by").
+    @ViewBuilder
+    private func distanceText(_ text: String?) -> some View {
+        if let text, !text.isEmpty {
+            Text(text)
+                .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(LUColor.textPrimary)
+                .accessibilityIdentifier("find.distance")
+        }
+    }
+
     /// FIND-COMPASS `precisionM` (the halo u the label refuses to print as a distance, F3); nothing for a list row.
     @ViewBuilder
     private func precisionText(_ precisionM: Double?, uwb: Bool) -> some View {
@@ -209,6 +218,7 @@ struct FindFriendView: View {
     }
 
     /// Level title ("Hot") with the small secondary closer / farther arrow, which is never the main state.
+    /// Not drawn since the COMPASS tab decision (2026-12-13); kept for FIND-WARMTH.
     private func warmthTitle(level: FindWarmth.Level?, trend: FindWarmth.Trend?, size: CGFloat) -> some View {
         HStack(spacing: 10) {
             Text(Radar6Wording.levelTitle(level))
@@ -320,6 +330,20 @@ enum Radar6Wording {
 
     /// The honest "no direction" state: the arrow is never invented (docs/spec/FIND-COMPASS.md §1).
     static let lookAround = "Look around"
+    /// COMPASS tab (2026-12-13): the look_around title on the Find screen and the Compass dial.
+    static let findDirectionUnknown = "Direction unknown here"
+
+    /// COMPASS tab "approximate remaining distance": the r6 plot label with "~" on a plain number ("18 m" →
+    /// "~18 m"; "~18 m" and "close by" unchanged, F3: the halo is never printed as a distance); a Bluetooth-only
+    /// row gives its RSSI estimate ("~8 m" / "close by"); nil when nothing is known.
+    static func findDistance(_ f: Radar6Friend?) -> String? {
+        guard let f else { return nil }
+        if let p = f.plot {
+            return p.precision == .precise && !p.label.hasPrefix("~") ? "~" + p.label : p.label
+        }
+        guard let d = f.rssiDistanceM, d.isFinite else { return nil }
+        return Radar6.rssiLabel(max(0, d)).label
+    }
     static let noDataHint = "No distance or direction yet. Keep LinkUp open — Find updates as soon as your friend is in range."
 
     /// `precisionM` → "Precision: ±8 m"; nil (list row / no plot) → no line. UWB has no halo: ±1 m as on the card.
