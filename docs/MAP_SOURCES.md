@@ -63,6 +63,36 @@ Queried Overpass API on the venue + surroundings bbox `(43.9605, 28.6370, 43.968
 - **License:** **ODbL 1.0** — **Usable (Y)** for offline bundling and derived vector rendering in LinkUp, provided visible attribution `"© OpenStreetMap contributors"` is shown in-app and in `nibiru.geojson` metadata.
 - **Assessment:** Base geometry is **surprisingly strong** (venue boundary, paved pedestrian promenade network, internal gardens, 10+ building footprints, and both named access gates already exist in OSM), while festival POIs (stages, bars, WC, medical, water, charging) are absent and belong in our manual `tools/map/corrections.geojson` layer.
 
+### 3.3 `beach_please` venue extent (REPORT-3VENUES, `4a5e5911`)
+
+The human lead asked for the Report button to work at **Beach Please** as a third venue. Its admitted extent
+(`selection_bbox` in `fixtures/map/venues.json`) is derived **only** from our own ODbL copy
+`tools/map/osm_export.json` — no official festival map, no Beach Please logo, no Beach Please asset, nothing
+traced from a copyrighted image. Derivation lives in `tools/map/build_venues.py`
+(`build_beach_please_venue`) and is re-derivable with `python3 tools/map/build_venues.py`.
+
+| Fact used | Value in our export | Role |
+| --- | --- | --- |
+| `way/1366545872` — `name=Nibiru`, `alt_name=Beach Please`, `amenity=events_venue`, `landuse=commercial` | parcel bbox 28.638666…28.647551 E, 43.961675…43.966928 N | The resort parcel carries **both** names, so OSM has no separate Beach Please polygon. It is `nibiru.geojson`, i.e. the document both venues render. It is **not** used as an extent. |
+| `way/32534053` — `natural=beach`, `surface=sand` | bbox 28.646355…28.649761 E, 43.960626…43.963819 N | The sand the resort fronts onto (SE of the parcel, behind the `General Access Faleza` gate). **This is the extent.** |
+| `way/1300278469` — `name=Beach Please Camping`, `tourism=camp_site` | bbox 28.642059…28.648691 E, 43.966679…43.968796 N | Deliberately **excluded**: its bbox reaches the festival stages and would steal Main/Garden Stage attribution. Reports there are still accepted through Nibiru's box. |
+
+Result:
+
+- `bbox` = the sand polygon's bbox = `[28.646355, 43.960626, 28.649761, 43.963819]` (raw OSM fact, 6 dp).
+- `center` = the sand ring's area-weighted (shoelace) centroid = `[28.647915, 43.961921]` — computed, not
+  typed by hand.
+- `selection_bbox` = that bbox padded by **50 m** = `[28.645732, 43.960176, 28.650384, 43.964269]`. The padding
+  is bounded by a hard rule, enforced in `tools/map/build_venues.py` and re-checked from the other side in
+  `core/reports/venue_bounds.test.mjs`: **the beach box must not touch any Nibiru `kind=stage` footprint**, so
+  a fix at the Main or Garden Stage keeps resolving to `nibiru`.
+- The result nests **entirely inside** Nibiru's `selection_bbox` (Area ratio ≈ 1 : 75). That overlap is
+  stated, not incidental: admission (`inBounds`) is a union and needs no tie-break, while attribution
+  (`resolveVenueId`) picks the tightest containing box. Both facts are pinned by tests.
+
+- **License:** unchanged — ODbL 1.0, attribution `"© OpenStreetMap contributors"` already shipped in the map
+  metadata. No new attribution obligation is introduced by the third venue.
+
 ---
 
 ## 4. Aerial / Satellite Imagery Options for Tracing

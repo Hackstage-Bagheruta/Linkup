@@ -1,5 +1,5 @@
 /**
- * VENUE-HALO (923ef7dc): shared multi-venue selection model (Nibiru + Sala Halo).
+ * VENUE-HALO (923ef7dc): shared multi-venue selection model (Nibiru + Sala Halo + Beach Please).
  * Pure, zero-dependency reference for iOS (cleo-gemini) and Android (calin).
  *
  * Selection precedence:
@@ -8,6 +8,13 @@
  *     contains `(lon, lat)` inclusively, and pick the nearest by Haversine distance to `venue.center`
  *     (tie-break: earlier entry in `venues`). -> mode = 'auto_gps'.
  *  3. Fallback: `venuesDoc.default_venue_id` -> mode = 'default'.
+ *
+ * REPORT-3VENUES (`4a5e5911`) NOTE: `beach_please` (Costinești sand) nests entirely inside `nibiru`'s box, so
+ * for a fix in both this picker answers with the nearest CENTRE, while the report path attributes it with the
+ * TIGHTEST box (`core/reports/venue_bounds.mjs` `resolveVenueId`). They agree in the middle of the sand and on
+ * the resort centre, and differ near the north-west corner of the beach box — `venue_bounds.test.mjs` pins that
+ * exact point. The behaviour here is intentionally unchanged: this module stays pure and doc-agnostic, and the
+ * divergence is documented rather than silently "fixed" on one side.
  */
 
 const EARTH_RADIUS_M = 6371008.8;
