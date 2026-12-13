@@ -43,6 +43,21 @@ targets:
         NSMotionUsageDescription: LinkUp uses motion and step activity to know how you are walking, so a nearby friend's precise distance can be turned into a direction while you walk toward them.
         NSLocationWhenInUseUsageDescription: LinkUp uses compass heading and location to orient the friend radar and show your position on the offline festival map.
         UILaunchScreen: {}
+        # UWB-DIRECTION-ACCURACY follow-up (194edba9), human lead decision: PORTRAIT ONLY.
+        #
+        # The Nearby Interaction direction vector is expressed in the device frame and `UWBDirectionMath`
+        # projects it with +x = the right edge and +y = the top edge, which is a PORTRAIT description. Nothing
+        # in the app locked the orientation and this file declared nothing, so a phone held sideways rotated
+        # every UWB azimuth by a hard +/-90 deg: a whole error class, with no way to tell from the logs which
+        # convention the OS meant. Rather than guess the UIDeviceOrientation vs UIInterfaceOrientation mapping
+        # (the two are swapped, and guessing wrong turns 90 deg into 180), the app is portrait-only and the
+        # ambiguity is DELETED. The Find and Radar layouts are portrait by design.
+        #
+        # WHAT THIS FORECLOSES: a landscape Find. That needs the measured-attitude path (CoreMotion attitude
+        # feeding a real pitch/roll into the projection), not a 90-degree patch on the azimuth. `tools/
+        # test_ios_orientation.py` fails the build if this key or a landscape declaration comes back.
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
         # NET-LOC (docs/spec/RADAR-3.md §NET) and the crowd heatmap (docs/spec/HEAT.md §3/§6) both use this
         # key. Expanded from LINKUP_CLOUD_BASE_URL (settings.base, so Debug and Release get the same host) —
         # resolved by CloudBackend.baseURL(). Empty would mean "no cloud backend": both features stay inert.
