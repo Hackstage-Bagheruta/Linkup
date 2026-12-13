@@ -884,10 +884,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         if (notifExplainerShowing) return
         notifExplainerShowing = true
         AlertDialog.Builder(this, dialogTheme())
-            .setTitle("Stay in the loop")
+            .setTitle(ReleaseWording.NOTIF_EXPLAINER_TITLE)
             .setMessage(
-                "Get notified when friends message you \u2014 even without signal.\n\n" +
-                    "Works while the app is closed as long as Bluetooth is active (not after Force stop)."
+                ReleaseWording.NOTIF_EXPLAINER_BODY + "\n\n" +
+                    ReleaseWording.NOTIF_EXPLAINER_FOOTER
             )
             .setCancelable(false)
             .setPositiveButton("Allow notifications") { _, _ ->
