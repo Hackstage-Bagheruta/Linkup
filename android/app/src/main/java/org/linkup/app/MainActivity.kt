@@ -274,7 +274,6 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var festivalMapView: FestivalMapView? = null
     private var mapLifecycleStarted = false
     private var mapLifecycleResumed = false
-    private lateinit var stageCardsContainer: LinearLayout
     private lateinit var announcementsEntryCard: LinearLayout
     private lateinit var announcementsIconView: TextView
     private lateinit var announcementsSubtitleView: TextView
@@ -2545,7 +2544,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
         }
 
-        // Row 1: Stage title + queue minutes
+        // Row 1: Stage title
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2557,17 +2556,6 @@ class MainActivity : Activity(), LinkUpUiListener {
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        card.queueMin?.let { q ->
-            val qColor = CrowdScale.colorForQueueMinutes(q)
-            topRow.addView(TextView(this).apply {
-                text = "\u25F7 ${ReleaseWording.queueWait(q)}"
-                setTextColor(qColor)
-                textSize = 11f
-                setTypeface(null, Typeface.BOLD)
-                background = rounded(withAlpha(qColor, 0.16f), 10)
-                setPadding(dp(8), dp(2), dp(8), dp(2))
-            })
-        }
         item.addView(topRow)
 
         // Row 2: Now / Next
@@ -2625,21 +2613,6 @@ class MainActivity : Activity(), LinkUpUiListener {
             svc.markAnnouncementsRead()
             announcementsBadgeView.visibility = View.GONE
             renderAnnouncementsList(announcementsPageListBox, svc)
-        }
-
-        stageCardsContainer.removeAllViews()
-        val cards = svc.stageCardsSnapshot()
-        cards.forEachIndexed { idx, card ->
-            stageCardsContainer.addView(buildStageCardItemView(card, clickable = true))
-            if (idx < cards.lastIndex) {
-                stageCardsContainer.addView(View(this).apply {
-                    setBackgroundColor(dividerColor)
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        dp(1),
-                    ).apply { marginStart = dp(16) }
-                })
-            }
         }
     }
 
@@ -3162,30 +3135,6 @@ class MainActivity : Activity(), LinkUpUiListener {
             textSize = 20f
         })
         addView(announcementsEntryCard)
-
-        // Header row: Live Stages + Passive HLL: ~N (matches iOS stages.png)
-        val headerRow = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(8), dp(4), dp(8))
-        }
-        headerRow.addView(TextView(this@MainActivity).apply {
-            text = "Live Stages"
-            setTextColor(secondary)
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        addView(headerRow)
-
-        // Grouped stage cards container
-        stageCardsContainer = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(surface, 14)
-        }
-        addView(stageCardsContainer)
-
-
     }
 
 
