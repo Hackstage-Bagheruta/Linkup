@@ -151,6 +151,17 @@ final class RadarUWBCoordinator {
     private var pitchRadians: Double = UWBDirectionMath.defaultPitchRadians
     private var isRadarVisible: Bool = false
 
+    /// UWB-DIRECTION-ALGO (563ada23): bearing from the peer's UWB RANGE plus the walker's own velocity, for the
+    /// case the platform cannot serve — a Nearby Interaction session with no native direction. Nil unless
+    /// `linkup.uwbRangeRateBearing.v1` is on (the `RadarUWBPolicy` pattern, default OFF).
+    private let rangeRate: RangeRateBearingTracker?
+    /// The walker's own velocity source. Also nil unless that flag is on: a phone that never reports a walking
+    /// speed simply never gets a range-rate arrow, which is the honest outcome rather than a guessed one.
+    private let pedometer: PedometerVelocitySource?
+    /// True once a compass heading has actually arrived. Until it has, the direction of travel is unknown, and
+    /// feeding a default of 0 deg would be "you are walking due north" invented from nothing.
+    private var hasHeading = false
+
     /// Active fresh `.uwb` sources keyed by friend `userId` (empty whenever no fresh NI fix exists).
     private(set) var uwbSources: [Data: RadarDirectionSource] = [:]
     /// Called whenever `uwbSources` or `state` changes (e.g. to refresh `AppState.radarDirectionSources`).
@@ -158,10 +169,13 @@ final class RadarUWBCoordinator {
 
     init(
         ranging: PrecisionRanging,
-        isPairedFriend: @escaping (Data) -> Bool
+        isPairedFriend: @escaping (Data) -> Bool,
+        rangeRateEnabled: Bool = false
     ) {
         self.ranging = ranging
         self.isPairedFriend = isPairedFriend
+        self.rangeRate = rangeRateEnabled ? RangeRateBearingTracker() : nil
+        self.pedometer = rangeRateEnabled ? PedometerVelocitySource() : nil
         self.ranging.onChange = { [weak self] in
             self?.syncFromRanging()
         }
@@ -179,7 +193,13 @@ final class RadarUWBCoordinator {
             exchange: exchange,
             enabled: enabled
         )
-        self.init(ranging: ranging, isPairedFriend: isPairedFriend)
+        self.init(
+            ranging: ranging,
+            isPairedFriend: isPairedFriend,
+            // Find mode starts a session regardless of `linkup.radar2Uwb.v1` (r6 `startFind`), so the range-rate
+            // arrow is gated on its own key: it is a different claim about the same session.
+            rangeRateEnabled: RangeRateBearingPolicy.isEnabled(in: userDefaults)
+        )
     }
 
     var isEnabled: Bool { ranging.isEnabled }
@@ -225,6 +245,8 @@ final class RadarUWBCoordinator {
 
     func stop() {
         ranging.stop()
+        rangeRate?.reset()
+        pedometer?.stop()
         syncFromRanging()
     }
 
@@ -234,6 +256,9 @@ final class RadarUWBCoordinator {
     func startFind(for friendID: Data) async {
         guard isPairedFriend(friendID) else { return }
         ranging.setConsent(true, for: friendID)
+        // UWB-DIRECTION-ALGO: the range-rate solver needs the walker's own velocity, so the pedometer runs for
+        // exactly as long as the Find session does (and is inert when it has no motion permission).
+        pedometer?.start()
         await ranging.start(friendID: friendID, ignoringFlag: true)
         syncFromRanging()
     }
@@ -241,6 +266,8 @@ final class RadarUWBCoordinator {
     func stopFind(for friendID: Data) {
         ranging.setConsent(false, for: friendID)
         ranging.stop()
+        rangeRate?.reset()
+        pedometer?.stop()
         syncFromRanging()
     }
 
@@ -274,6 +301,7 @@ final class RadarUWBCoordinator {
     func updateHeading(degrees: Double, pitchRadians: Double = UWBDirectionMath.defaultPitchRadians) {
         headingDegrees = degrees
         self.pitchRadians = pitchRadians
+        if degrees.isFinite { hasHeading = true }
         if ranging.state == .precision {
             syncFromRanging()
         }
@@ -360,11 +388,7 @@ final class RadarUWBCoordinator {
         let freshUWB: RadarDirectionSource?
         if ranging.state == .precision,
            let obs = ranging.estimate(for: friendID) {
-            freshUWB = UWBDirectionMath.directionSource(
-                from: obs,
-                deviceHeadingDegrees: deviceHeadingDegrees,
-                devicePitchRadians: pitchRadians
-            )
+            freshUWB = directionSource(for: obs)
         } else {
             freshUWB = nil
         }
@@ -382,14 +406,56 @@ final class RadarUWBCoordinator {
            let friendID = ranging.selectedFriend,
            isPairedFriend(friendID),
            let obs = ranging.estimate(for: friendID),
-           let source = UWBDirectionMath.directionSource(
-               from: obs,
-               deviceHeadingDegrees: headingDegrees,
-               devicePitchRadians: pitchRadians
-           ) {
+           let source = directionSource(for: obs) {
             next[friendID] = source
         }
         uwbSources = next
         onChange?()
     }
+
+    /// UWB-DIRECTION-ALGO (563ada23): THE CALL SITE. The UWB direction source for one observation.
+    ///
+    /// A native direction is used whenever the platform measured one. When it did not — `direction == nil`, which
+    /// on our phones is every session without camera assistance, because `uwb_caps` logs
+    /// `direction=false, camera_assistance=true` — the peer RANGE is fed to the range-rate solver together with
+    /// the walker's own velocity, and a recovered bearing fills in the arrow the platform could not produce.
+    ///
+    /// Nothing is invented. With no recovered bearing the source stays distance-only (`NaN` bearing), which the
+    /// Find screen already renders as "look around"; and if the walker is standing still, or the friend looks
+    /// stationary because no peer velocity ever arrived, the solver refuses and this returns the same
+    /// distance-only source it would have returned before.
+    private func directionSource(for observation: PrecisionObservation) -> RadarDirectionSource? {
+        let native = UWBDirectionMath.directionSource(
+            from: observation,
+            deviceHeadingDegrees: headingDegrees,
+            devicePitchRadians: pitchRadians
+        )
+        guard let native else { return nil }
+        guard case let .uwb(bearing, distance) = native else { return native }
+        // A finite bearing is the platform's own measurement: it wins, and no work is done.
+        if bearing.isFinite { return native }
+        guard let rangeRate, let pedometer, hasHeading, headingDegrees.isFinite else { return native }
+
+        let speed = pedometer.speedMps
+        let headingRad = headingDegrees * Double.pi / 180
+        // x is EAST and y is NORTH — the convention core/ranging/velocity_bearing.mjs and the Swift port share.
+        guard speed.isFinite, speed >= 0 else { return native }
+        rangeRate.note(
+            rangeMeters: Double(distance),
+            velocity: (x: speed * sin(headingRad), y: speed * cos(headingRad))
+        )
+        guard let recovered = rangeRate.bearing() else { return native }
+        return .uwb(bearingDegrees: recovered.bearingDeg, distanceMeters: distance)
+    }
+
+    /// Whatever the last range-rate window decided, usable or not. Nil when the feature is off. The Find screen
+    /// can use `reason` to say why there is no arrow instead of silently showing nothing.
+    var rangeRateOutcome: RangeRateBearingTracker.Outcome? { rangeRate?.outcome }
+
+    #if DEBUG
+    /// DEBUG seam (the `setDemoBlockedPeer` pattern): drive the range-rate arrow without UWB hardware.
+    func debugInjectRangeRateBearing(_ bearingDeg: Double?, sigmaDeg: Double?, reason: String = "") {
+        rangeRate?.debugInject(bearingDeg: bearingDeg, sigmaDeg: sigmaDeg, reason: reason)
+    }
+    #endif
 }

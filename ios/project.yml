@@ -38,6 +38,9 @@ targets:
         NSBluetoothAlwaysUsageDescription: LinkUp uses Bluetooth to discover nearby friends, measure proximity, and relay festival messages offline.
         NSNearbyInteractionUsageDescription: LinkUp uses Nearby Interaction to share relative distance with the paired friend you choose.
         NSCameraUsageDescription: LinkUp uses the camera offline to scan friend pairing and festival organizer QR codes.
+        # UWB-DIRECTION-ALGO (563ada23): CMPedometer reads the walker's own walking distance to build the
+        # velocity vector the range-rate solver needs. Without this key startUpdates terminates the app.
+        NSMotionUsageDescription: LinkUp uses motion and step activity to know how you are walking, so a nearby friend's precise distance can be turned into a direction while you walk toward them.
         NSLocationWhenInUseUsageDescription: LinkUp uses compass heading and location to orient the friend radar and show your position on the offline festival map.
         NSMotionUsageDescription: LinkUp uses your steps and heading while Find is open to work out which way your friend is.
         UILaunchScreen: {}
