@@ -49,11 +49,17 @@ public enum UWBFindDistance {
     /// FIND-UWB-DISTANCE (human lead 2026-12-13): the Find screen's MAIN distance when a UWB range exists — the raw
     /// Nearby Interaction distance the spike showed, taken as the source of truth. Whole metres from 1 m up
     /// (`3 m`), two decimals under a metre (`0.85 m`), and the age suffix when the last sample is stale.
+    /// Review (glm, d04c030): a "range" past this is garbage, not a distance (UWB ranges tens of metres); it is
+    /// refused like NaN, which also keeps `Int(_:)` from trapping on a huge finite Float.
+    public static let displayMaxMeters: Double = 1_000
+
     public static func display(_ meters: Double?, ageSeconds: Double? = nil,
                                staleAfter: Double = staleAfterSeconds) -> String? {
-        guard let meters, meters.isFinite, meters >= 0 else { return nil }
-        let text = meters < closestMeters
-            ? String(format: "%.2f m", meters)
+        guard let meters, meters.isFinite, meters >= 0, meters <= displayMaxMeters else { return nil }
+        // Decide on the ROUNDED centimetres, so 0.996 m is "1 m" (the whole-metre rule), never "1.00 m".
+        let centimetres = (meters * 100).rounded()
+        let text = centimetres < 100
+            ? String(format: "%.2f m", centimetres / 100)
             : "\(Int(meters.rounded())) m"
         guard isStale(ageSeconds: ageSeconds, staleAfter: staleAfter), let age = ageSeconds, age.isFinite else {
             return text
