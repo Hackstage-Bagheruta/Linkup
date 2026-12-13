@@ -64,7 +64,8 @@ CREATE INDEX IF NOT EXISTS reports_reporter_ts ON reports(reporter, created_at);
 
 CREATE TABLE IF NOT EXISTS votes (
   report_id    TEXT NOT NULL,
-  voter        TEXT NOT NULL,             -- install_pk of the voter
+  voter        TEXT NOT NULL,             -- LOW-6 voter src_id (anonymous voter key)
+  install_pk   TEXT,                      -- the enrolled device that carried the vote (BUGHUNT-4)
   yes          INTEGER NOT NULL CHECK (yes IN (0,1)),
   created_at   INTEGER NOT NULL,
   pending      INTEGER NOT NULL DEFAULT 0, -- 1 = the vote arrived before its report
@@ -103,6 +104,19 @@ CREATE TABLE IF NOT EXISTS audit (
 `;
 
 /**
+ * In-place migrations for databases created by an earlier build. `CREATE TABLE IF NOT EXISTS`
+ * never adds a column, so a pre-BUGHUNT-4 file keeps a `votes` table without `install_pk` and
+ * the per-device vote rule would fail with "no such column".
+ */
+function migrate(db) {
+  const columns = new Set(db.prepare('PRAGMA table_info(votes)').all().map((c) => c.name));
+  if (!columns.has('install_pk')) {
+    db.exec('ALTER TABLE votes ADD COLUMN install_pk TEXT');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS votes_install ON votes(report_id, install_pk)');
+}
+
+/**
  * @param {string} dbPath file path, or ':memory:'
  * @returns {{db: DatabaseSync, path: string, close: () => void, checkpoint: () => void}}
  */
@@ -116,6 +130,7 @@ export function openDb(dbPath = ':memory:') {
   if (dbPath !== ':memory:') db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(SCHEMA);
+  migrate(db);
 
   return {
     db,

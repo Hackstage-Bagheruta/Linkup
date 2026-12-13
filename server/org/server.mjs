@@ -74,6 +74,19 @@ export const ORG_CONSTANTS = Object.freeze({
   orgTokenTtlSec: 12 * 3600,
   deviceTokenTtlSec: 30 * 24 * 3600,
   enrollSkewSec: 300,
+  /**
+   * BUGHUNT-4: enrollment is free (any Ed25519 keypair proves itself), so the per-key limit is
+   * not a ceiling on new devices. This is the server-wide budget for NEW install keys per hour.
+   */
+  maxNewDevicesPerHour: 240,
+  /** Hard ceiling on any in-RAM rate-limit / bookkeeping table (attacker-chosen keys!). */
+  maxTrackedKeys: 4096,
+  /** Phone-facing HTTP timeouts: 4 KB JSON bodies never need a 5 min request window. */
+  requestTimeoutMs: 30_000,
+  headersTimeoutMs: 20_000,
+  keepAliveTimeoutMs: 5_000,
+  maxHeadersCount: 64,
+  maxRequestsPerSocket: 512,
   enrollDomain: 'linkup-org-enroll-v1',
   scrypt: Object.freeze({ N: 16384, r: 8, p: 1, keylen: 32 }),
   /** Devices may not read other devices' reports; the desk sees aggregates only. */
@@ -174,6 +187,19 @@ const safeJson = (text) => {
   }
 };
 
+/**
+ * Upstream/heatmap errors as a small public vocabulary. The raw message of a failed fetch names
+ * hosts, ports and status lines, which is internal topology no browser needs.
+ */
+const HEAT_REASONS = Object.freeze(['timeout', 'invalid_body', 'unverified', 'upstream_error']);
+function publicHeatReason(raw) {
+  if (typeof raw !== 'string' || raw === '') return 'upstream_error';
+  if (raw === 'timeout') return 'timeout';
+  if (raw === 'heatmap_invalid') return 'invalid_body';
+  if (HEAT_REASONS.includes(raw)) return raw;
+  return raw.startsWith('heatmap_status_') ? 'upstream_error' : 'upstream_error';
+}
+
 const parseJson = (buf) => {
   if (!buf || buf.length === 0) throw new Error('empty_body');
   try {
@@ -228,6 +254,13 @@ export function createOrgServer({
   signingSeedHex = process.env.ORG_SIGNING_SEED_HEX || null,
   signingKeyId = Number(process.env.ORG_SIGNING_KEY_ID || 1),
   deskToken = process.env.ORG_DESK_TOKEN || null,
+  /**
+   * BUGHUNT-4: off by default. When off, a heatmap snapshot whose Ed25519 signature this
+   * deployment cannot verify is refused (503 heat_upstream_unverified) instead of being
+   * re-signed with the organizer key. Set ORG_HEAT_ALLOW_UNVERIFIED=1 only for a local uplink
+   * you control that genuinely signs with a foreign key.
+   */
+  heatAllowUnverified = process.env.ORG_HEAT_ALLOW_UNVERIFIED === '1',
   now = nowSecDefault,
   log = (...args) => console.log(...args),
   heatProxy = null,
@@ -285,28 +318,62 @@ export function createOrgServer({
   const orgHits = new Map();
   const deviceReportTimes = new Map();
   const deviceVoteTimes = new Map();
+  /** New install keys enrolled in the last hour (BUGHUNT-4: enrollment itself needs a ceiling). */
+  let newDeviceTimes = [];
+
+  /**
+   * Keep an attacker-chosen-key table bounded: drop windows that have fully expired, then the
+   * oldest insertions. A flood of distinct keys must cost a constant amount of memory, never
+   * an unbounded Map (BUGHUNT-4: 60k enroll requests added 60 MB and were never released).
+   */
+  function trimRateMap(map) {
+    const at = now();
+    if (map.size <= ORG_CONSTANTS.maxTrackedKeys) return;
+    for (const [key, times] of map) {
+      const newest = Array.isArray(times) && times.length ? times[times.length - 1] : 0;
+      if (!newest || at - newest >= 3600) map.delete(key);
+      if (map.size <= ORG_CONSTANTS.maxTrackedKeys) return;
+    }
+    for (const key of map.keys()) {
+      map.delete(key);
+      if (map.size <= ORG_CONSTANTS.maxTrackedKeys) return;
+    }
+  }
 
   function rateLimited(map, key, limit, windowSec) {
     const at = now();
     const times = (map.get(key) ?? []).filter((t) => at - t < windowSec);
     if (times.length >= limit) {
       map.set(key, times);
+      trimRateMap(map);
       return true;
     }
     times.push(at);
     map.set(key, times);
+    trimRateMap(map);
     return false;
+  }
+
+  function newDeviceBudgetExceeded() {
+    const at = now();
+    newDeviceTimes = newDeviceTimes.filter((t) => at - t < 3600);
+    return newDeviceTimes.length >= ORG_CONSTANTS.maxNewDevicesPerHour;
   }
 
   // --- auth ---------------------------------------------------------------
   function authOrg(req) {
     const token = bearer(req);
     if (!token) return { ok: false, reason: 'unauthorized' };
-    const row = one(db, 'SELECT token_hash, username, expires_at, revoked FROM org_tokens WHERE token_hash = ?', sha256Hex(token));
+    const tokenHash = sha256Hex(token);
+    const row = one(db, 'SELECT token_hash, username, expires_at, revoked FROM org_tokens WHERE token_hash = ?', tokenHash);
     if (!row || row.revoked || row.expires_at <= now()) return { ok: false, reason: 'unauthorized' };
     const user = one(db, 'SELECT username, role, disabled FROM org_users WHERE username = ?', row.username);
     if (!user || user.disabled) return { ok: false, reason: 'unauthorized' };
-    if (rateLimited(orgHits, 'org', ORG_CONSTANTS.orgRateLimitPerMin, 60)) return { ok: false, reason: 'rate_limited' };
+    // BUGHUNT-4: the budget is PER TOKEN. A single shared bucket let one desk (or one leaked
+    // token) answer 429 for every other organizer, which is a one-request-per-second staff DoS.
+    if (rateLimited(orgHits, `tok:${tokenHash}`, ORG_CONSTANTS.orgRateLimitPerMin, 60)) {
+      return { ok: false, reason: 'rate_limited' };
+    }
     return { ok: true, username: user.username, role: user.role };
   }
 
@@ -325,6 +392,7 @@ export function createOrgServer({
   async function handle(req, res, url, method) {
     // ---------- organizer desk ----------
     if (method === 'GET' && url.pathname === '/org/v1/health') {
+      const heatStatus = heat.status() ?? {};
       sendJson(res, 200, {
         ok: true,
         service: ORG_CONSTANTS.service,
@@ -333,7 +401,12 @@ export function createOrgServer({
         org_key_id: signingKeyId,
         categories: CATEGORIES.length,
         reports: one(db, 'SELECT COUNT(*) AS n FROM reports')?.n ?? 0,
-        heat: heat.status(),
+        // Unauthenticated surface: no upstream base URL (that is internal topology), only liveness.
+        heat: {
+          configured: Boolean(heatUrl),
+          cached: Boolean(heatStatus.hasCache),
+          last_error: heatStatus.lastError ? publicHeatReason(heatStatus.lastError) : null,
+        },
       });
       return;
     }
@@ -346,7 +419,12 @@ export function createOrgServer({
         sendJson(res, 400, { error: 'invalid_credentials_body' });
         return;
       }
-      if (rateLimited(orgHits, 'login', 10, 60)) {
+      // BUGHUNT-4: the attempt budget is per ACCOUNT (10/min) plus a generous server-wide ceiling
+      // that only bounds the scrypt CPU. Before this, ten attempts at any name answered 429 for
+      // every account, so one anonymous request loop locked the whole staff out for 60 s.
+      const accountLimited = rateLimited(orgHits, `login:${user}`, 10, 60);
+      const cpuLimited = rateLimited(orgHits, 'login:*', 100, 60);
+      if (accountLimited || cpuLimited) {
         sendJson(res, 429, { error: 'rate_limited' });
         return;
       }
@@ -369,7 +447,14 @@ export function createOrgServer({
     if ((method === 'POST' || method === 'DELETE') && (url.pathname === '/org/v1/logout' || url.pathname === '/org/v1/session')) {
       const token = bearer(req);
       if (!token) { sendJson(res, 401, { error: 'unauthorized' }); return; }
-      run(db, 'UPDATE org_tokens SET revoked = 1 WHERE token_hash = ?', sha256Hex(token));
+      // BUGHUNT-4: only a live organizer token may be revoked. A device token (or any random
+      // string) used to answer 204 "signed out", which told the caller it had ended a session it
+      // never had and hid a wrong-token client bug.
+      const revoked = run(db, 'UPDATE org_tokens SET revoked = 1 WHERE token_hash = ?', sha256Hex(token));
+      if (!revoked || Number(revoked.changes ?? 0) === 0) {
+        sendJson(res, 401, { error: 'unauthorized' });
+        return;
+      }
       sendEmpty(res, 204);
       return;
     }
@@ -493,7 +578,7 @@ export function createOrgServer({
         return;
       }
       const body = parseJson(await readBody(req));
-      const valid = validateAnnouncement(body);
+      const valid = validateAnnouncement(body, { zoneCount });
       if (!valid.ok) {
         sendJson(res, 400, { error: valid.reason });
         return;
@@ -661,7 +746,8 @@ export function createOrgServer({
           return;
         }
       } catch (err) {
-        sendJson(res, 504, { error: 'heat_write_timeout', reason: String(err?.message || err) });
+        // Never echo the upstream error text (host, port, ECONNREFUSED, status line) to a browser.
+        sendJson(res, 504, { error: 'heat_write_timeout', reason: 'upstream_timeout' });
         return;
       }
       // The override must be visible on the very next desk read, so drop the proxied snapshot.
@@ -679,7 +765,7 @@ export function createOrgServer({
       }
       const result = await heat.get({ nowMs: now() * 1000 });
       if (!result.ok) {
-        sendJson(res, 503, { error: 'heatmap_unavailable', reason: result.error });
+        sendJson(res, 503, { error: 'heatmap_unavailable', reason: publicHeatReason(result.error) });
         return;
       }
       const upstream = result.body;
@@ -697,19 +783,29 @@ export function createOrgServer({
           decodedReason = decoded.reason;
         }
       } catch (err) {
-        decodedReason = String(err?.message || err);
+        decodedReason = err?.name ?? 'decode_error';
       }
       if (!upstreamVerified) {
-        // The uplink may sign with a key this deployment does not carry. The levels are still the
-        // authority for the map, so re-sign exactly those levels with the organizer key: every frame
-        // the desk or a phone receives verifies against org_keys.json.
+        // BUGHUNT-4: the uplink may sign with a key this deployment does not carry. The old code
+        // read the levels out of that unauthenticated frame and RE-SIGNED them with the organizer
+        // key, so anything that could answer ORG_HEAT_URL became organizer-authentic crowd data
+        // for every desk and phone. Structure-only parsing is still used, but only to REPORT the
+        // levels, and only when the deployment explicitly opts in (ORG_HEAT_ALLOW_UNVERIFIED=1).
         const parsed = parseHeatmapLevels(upstream.frame_hex);
-        if (parsed.ok) levels = parsed.levels;
+        if (parsed.ok && heatAllowUnverified) levels = parsed.levels;
+        if (!heatAllowUnverified) {
+          sendJson(res, 503, {
+            error: 'heat_upstream_unverified',
+            reason: decodedReason ?? 'signature',
+            upstream_frame_verified: false,
+          });
+          return;
+        }
       }
       let frameHex = upstream.frame_hex;
       let resigned = false;
-      let snapshotAt = upstream.snapshot_at ?? null;
-      let ttlSec = upstream.ttl_sec ?? HEAT_CONSTANTS.ttlSec;
+      let snapshotAt = typeof upstream.snapshot_at === 'number' ? upstream.snapshot_at : null;
+      let ttlSec = Number.isInteger(upstream.ttl_sec) ? upstream.ttl_sec : HEAT_CONSTANTS.ttlSec;
       if (Array.isArray(levels) && !upstreamVerified) {
         try {
           frameHex = Buffer.from(buildHeatmapFrame({
@@ -731,17 +827,20 @@ export function createOrgServer({
       const zoneLevels = Array.isArray(levels)
         ? levels.map((level, zoneId) => ({ zone_id: zoneId, level: level === null ? 'unknown' : level }))
         : [];
+      // Whitelisted envelope only: the upstream body used to be spread into this response, so any
+      // field the uplink invented (HTML, extra objects) travelled to the browser untouched.
       sendJson(res, 200, {
-        ...upstream,
+        ok: true,
         frame_hex: frameHex,
         snapshot_at: snapshotAt,
         ttl_sec: ttlSec,
+        zone_count: zoneCount,
         zones: zoneLevels,
         upstream_frame_verified: upstreamVerified,
         upstream_decode_error: decodedReason,
         resigned,
         cached: result.cached,
-        stale_reason: result.stale_reason ?? null,
+        stale_reason: result.stale_reason ? publicHeatReason(result.stale_reason) : null,
       });
       return;
     }
@@ -762,8 +861,16 @@ export function createOrgServer({
         sendJson(res, 400, { error: 'invalid_signature' });
         return;
       }
+      // BUGHUNT-4: enrollment only proves possession of a freshly generated key, so the per-key
+      // window is not a ceiling — 60k distinct keys were accepted in 12 s and each one left an
+      // entry behind. The per-key window stays (retry comfort), a server-wide hourly budget bounds
+      // how many devices a fleet (or an attacker) can mint.
       if (rateLimited(deviceReportTimes, `enroll:${pk}`, 10, 3600)) {
         sendJson(res, 429, { error: 'rate_limited' });
+        return;
+      }
+      if (newDeviceBudgetExceeded()) {
+        sendJson(res, 429, { error: 'enroll_budget_exhausted' });
         return;
       }
       const spki = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(pk, 'hex')]);
@@ -778,10 +885,15 @@ export function createOrgServer({
         sendJson(res, 401, { error: 'bad_signature' });
         return;
       }
+      const known = one(db, 'SELECT install_pk FROM devices WHERE install_pk = ?', pk);
+      if (!known) newDeviceTimes.push(now());
       run(db, `INSERT INTO devices (install_pk, pubkey_hex, created_at, last_seen) VALUES (?, ?, ?, ?)
                ON CONFLICT(install_pk) DO UPDATE SET last_seen = excluded.last_seen`,
         pk, pk, now(), now());
       const token = randomToken();
+      // One live token per install: a device re-enrolling replaces its token instead of adding a
+      // row per call (the table used to grow without bound, one row per successful enroll).
+      run(db, 'DELETE FROM device_tokens WHERE install_pk = ?', pk);
       run(db, 'INSERT INTO device_tokens (token_hash, install_pk, created_at, expires_at, revoked) VALUES (?, ?, ?, ?, 0)',
         sha256Hex(token), pk, now(), now() + ORG_CONSTANTS.deviceTokenTtlSec);
       sendJson(res, 201, { token, expires_at: now() + ORG_CONSTANTS.deviceTokenTtlSec });
@@ -822,8 +934,10 @@ export function createOrgServer({
           sendJson(res, 429, { error: 'rate_limited' });
           return;
         }
-        // A device may only originate reports under its OWN install key (the frame's src_id is
-        // derived from the anonymous reporter key, so this is a real identity check).
+        // LOW-6 §5: a device signs REPORT frames with ITS OWN anonymous key, but the frame only
+        // proves possession of that key — it does NOT prove the device owns it. The install token
+        // (auth.installPk) is the only server-side device identity, so the per-device rules below
+        // are keyed on the token, never on the frame's src_id alone.
         const already = one(db, 'SELECT id FROM reports WHERE id = ?', frame.msgId);
         if (!already) {
           const cat = CATEGORIES.find((c) => c.code === frame.category);
@@ -848,16 +962,21 @@ export function createOrgServer({
       }
       const report = one(db, 'SELECT * FROM reports WHERE id = ?', frame.reportId);
       if (!report) {
-        // Unknown report yet: remember the vote as pending (the report may still arrive), dedup by voter.
-        const existingPending = one(db, 'SELECT 1 AS x FROM votes WHERE report_id = ? AND voter = ?', frame.reportId, frame.srcId);
+        // Unknown report yet: remember the vote as pending (the report may still arrive), deduped
+        // by voter src_id AND by install: one device contributes at most one vote per report.
+        const existingPending = one(
+          db,
+          'SELECT 1 AS x FROM votes WHERE report_id = ? AND (voter = ? OR install_pk = ?)',
+          frame.reportId, frame.srcId, auth.installPk,
+        );
         if (!existingPending) {
           const n = one(db, 'SELECT COUNT(*) AS n FROM votes WHERE pending = 1')?.n ?? 0;
           if (n >= ORG_REPORT_CONSTANTS.maxPendingVotes) {
             sendJson(res, 429, { error: 'pending_limit' });
             return;
           }
-          run(db, 'INSERT INTO votes (report_id, voter, yes, created_at, pending) VALUES (?, ?, ?, ?, 1)',
-            frame.reportId, frame.srcId, frame.yes ? 1 : 0, at);
+          run(db, 'INSERT INTO votes (report_id, voter, install_pk, yes, created_at, pending) VALUES (?, ?, ?, ?, ?, 1)',
+            frame.reportId, frame.srcId, auth.installPk, frame.yes ? 1 : 0, at);
         }
         sendJson(res, 200, { accepted: true, msg_id: frame.msgId, pending: true });
         return;
@@ -874,13 +993,20 @@ export function createOrgServer({
         sendJson(res, 409, { error: 'expired', msg_id: frame.msgId });
         return;
       }
-      const existing = one(db, 'SELECT yes FROM votes WHERE report_id = ? AND voter = ?', frame.reportId, frame.srcId);
+      // LOW-6 §4.2 first vote wins, per voter AND per device: a second frame from the same
+      // install (even with a fresh anonymous key, which costs nothing) never counts twice.
+      // BUGHUNT-4: before the install_pk term a single device token escalated a report to
+      // its threshold by minting one throwaway voter key per vote.
+      const existing = one(
+        db,
+        'SELECT yes FROM votes WHERE report_id = ? AND (voter = ? OR install_pk = ?)',
+        frame.reportId, frame.srcId, auth.installPk,
+      );
       if (existing) {
-        // LOW-6 §4.2 first vote wins: a later, even contrary, vote from the same device is accepted
-        // over HTTP but never re-counted and never flips the tally.
+        // Accepted over HTTP (phones retry) but never re-counted and never flipping the tally.
       } else {
-        run(db, 'INSERT INTO votes (report_id, voter, yes, created_at, pending) VALUES (?, ?, ?, ?, 0)',
-          frame.reportId, frame.srcId, frame.yes ? 1 : 0, at);
+        run(db, 'INSERT INTO votes (report_id, voter, install_pk, yes, created_at, pending) VALUES (?, ?, ?, ?, ?, 0)',
+          frame.reportId, frame.srcId, auth.installPk, frame.yes ? 1 : 0, at);
       }
       const votes = countVotes(all(db, 'SELECT yes FROM votes WHERE report_id = ? AND pending = 0', frame.reportId));
       const state = reportState({
@@ -1019,6 +1145,15 @@ export function createOrgServer({
       else res.end();
     }
   });
+
+  // BUGHUNT-4: explicit connection budget. Node's defaults (300 s request, 60 s headers, no cap on
+  // requests per socket) let a handful of slow sockets hold the acceptor for minutes; every request
+  // on this surface is a <=4 KB JSON body, so a 30 s request window is already generous.
+  server.requestTimeout = ORG_CONSTANTS.requestTimeoutMs;
+  server.headersTimeout = ORG_CONSTANTS.headersTimeoutMs;
+  server.keepAliveTimeout = ORG_CONSTANTS.keepAliveTimeoutMs;
+  server.maxHeadersCount = ORG_CONSTANTS.maxHeadersCount;
+  server.maxRequestsPerSocket = ORG_CONSTANTS.maxRequestsPerSocket;
 
   return {
     server,

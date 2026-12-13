@@ -41,16 +41,26 @@ export const ANNOUNCE_LIMITS = Object.freeze({
 const AUDIENCES = new Set(['all', 'zones']);
 
 /**
- * Validate an audience object (msg 7313): {kind:"all"|"zones", zone_ids?:number[]}.
- * Absent audience means "all".
+ * BUGHUNT-4: C0/C1 control characters belong to no announcement. They reach a signed BCAST that
+ * every phone and every client renderer has to cope with (and any log a receiver writes), so
+ * NUL/BEL/ESC and friends are refused instead of being signed. `\n` and `\t` stay legal.
  */
-export function validateAudience(audience) {
+const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+const hasControlChars = (text) => typeof text === 'string' && CONTROL_CHARS.test(text);
+
+/**
+ * Validate an audience object (msg 7313): {kind:"all"|"zones", zone_ids?:number[]}.
+ * Absent audience means "all". `zoneCount` (when known) bounds the ids to real zones: the frame
+ * carries zone ids that phones compare against the venue catalogue, so 40..63 are not "harmless".
+ */
+export function validateAudience(audience, { zoneCount = null } = {}) {
   if (audience === undefined || audience === null) return { ok: true, value: { kind: 'all', zone_ids: [] } };
   if (typeof audience !== 'object' || Array.isArray(audience)) return { ok: false, reason: 'invalid_audience' };
   const kind = audience.kind ?? 'all';
   if (!AUDIENCES.has(kind)) return { ok: false, reason: 'invalid_audience' };
   const ids = audience.zone_ids ?? [];
-  if (!Array.isArray(ids) || ids.some((id) => !Number.isInteger(id) || id < 0 || id > 63)) {
+  const maxZone = Number.isInteger(zoneCount) && zoneCount > 0 ? Math.min(63, zoneCount - 1) : 63;
+  if (!Array.isArray(ids) || ids.some((id) => !Number.isInteger(id) || id < 0 || id > maxZone)) {
     return { ok: false, reason: 'invalid_audience' };
   }
   return { ok: true, value: { kind, zone_ids: [...ids] } };
@@ -69,12 +79,15 @@ export function validateStageUpdate(body) {
   if (typeof body.stage !== 'string' || body.stage.trim() === '' || body.stage.length > 32) {
     return { ok: false, reason: 'invalid_stage' };
   }
+  if (hasControlChars(body.stage)) return { ok: false, reason: 'invalid_stage' };
   if (typeof body.act !== 'string' || body.act.trim() === '' || body.act.length > 48) {
     return { ok: false, reason: 'invalid_act' };
   }
+  if (hasControlChars(body.act)) return { ok: false, reason: 'invalid_act' };
   if (body.next !== undefined && (typeof body.next !== 'string' || body.next.length > 48)) {
     return { ok: false, reason: 'invalid_next' };
   }
+  if (hasControlChars(body.next)) return { ok: false, reason: 'invalid_next' };
   if (body.queue_min !== undefined && (!Number.isInteger(body.queue_min) || body.queue_min < 0)) {
     return { ok: false, reason: 'invalid_queue_min' };
   }
@@ -98,9 +111,9 @@ export function validateStageUpdate(body) {
  *   {type:"stage_update", stage, act, ..., audience?, expires_ts?}     -> STAGE_UPDATE 0x02
  *   {title, body, priority, audience, expires_ts}                      -> v0 alert (title||body text)
  */
-export function validateAnnouncement(body) {
+export function validateAnnouncement(body, { zoneCount = null } = {}) {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return { ok: false, reason: 'body_type' };
-  const audience = validateAudience(body.audience);
+  const audience = validateAudience(body.audience, { zoneCount });
   if (!audience.ok) return audience;
   const expiresTs = body.expires_ts;
   if (expiresTs !== undefined && (!Number.isInteger(expiresTs) || expiresTs < 0)) {
@@ -109,6 +122,7 @@ export function validateAnnouncement(body) {
 
   if (body.kind === 'alert' || (body.kind === undefined && typeof body.text === 'string' && body.title === undefined && body.stage === undefined)) {
     if (typeof body.text !== 'string' || body.text.trim() === '') return { ok: false, reason: 'invalid_text' };
+    if (hasControlChars(body.text)) return { ok: false, reason: 'invalid_text' };
     if (Buffer.byteLength(body.text, 'utf8') > ANNOUNCE_LIMITS.alertBytes) return { ok: false, reason: 'text_too_long' };
     const allowed = new Set(['kind', 'text', 'audience', 'expires_ts']);
     for (const key of Object.keys(body)) {
@@ -125,8 +139,10 @@ export function validateAnnouncement(body) {
 
   if (typeof body.title === 'string' || typeof body.body === 'string') {
     if (typeof body.title !== 'string' || body.title.trim() === '') return { ok: false, reason: 'invalid_title' };
+    if (hasControlChars(body.title)) return { ok: false, reason: 'invalid_title' };
     if (body.title.length > ANNOUNCE_LIMITS.titleChars) return { ok: false, reason: 'title_too_long' };
     if (typeof body.body !== 'string' || body.body.trim() === '') return { ok: false, reason: 'invalid_body' };
+    if (hasControlChars(body.body)) return { ok: false, reason: 'invalid_body' };
     if (body.body.length > ANNOUNCE_LIMITS.bodyChars) return { ok: false, reason: 'body_too_long' };
     const priority = body.priority ?? 0;
     if (!Number.isInteger(priority) || priority < 0 || priority > ANNOUNCE_LIMITS.priorityMax) {
