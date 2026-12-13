@@ -84,7 +84,11 @@ extension NearbyInteractionPeerRanging: NISessionDelegate {
             let direction = object.direction.flatMap { value in
                 value.x.isFinite && value.y.isFinite && value.z.isFinite ? value : nil
             }
-            events?(.observation(PrecisionObservation(meters: distance, direction: direction)))
+            // UWB-FIND-TOKEN: the OS reports no angular error, so the sigma is derived from the vector itself
+            // (`UWBBearingSigma`): the sensitivity of the azimuth to the 45° pitch model this app assumes.
+            let sigma = direction.flatMap { UWBBearingSigma.degrees(from: $0) }
+            events?(.observation(PrecisionObservation(meters: distance, direction: direction,
+                                                      bearingSigmaDeg: sigma)))
         }
     }
 

@@ -17,6 +17,13 @@
 # Packages must be built in **debug** configuration: the new sources are inside `#if DEBUG`, and `swift test`
 # defaults to debug, which defines it. `swift test -c release` would silently compile none of them.
 #
+# UWB-FIND-TOKEN (task 9f2d80e4) extends the same sandbox with the `RANGE` (0x08) token carrier
+# (`ios/LinkUp/Radar/UWBRangeTokenFrame.swift`), the exchange that answers it (`UWBRangeTokenExchange.swift`), the
+# honest `±σ` bearing model used by Find (`UWBFindBearing.swift`), the real `PrecisionRanging` and the real
+# `FindCompass` — so the wedge rule (`≤ 25°`) is exercised on the product code, not on a copy of it.
+# Two more harness-only stubs are transcribed for that: `RadarDirectionMath.normalizeDegrees` and the members of
+# `Radar6` that `FindCompass` reads (see FIND_STUBS below).
+#
 # Usage:  tools/ios/uwb_spike_pure_tests.sh
 # Needs:  a `swift` executable (Swift 5.9+). On Fedora: dnf download swift-lang swift-lang-runtime,
 #         extract with rpm2cpio, then export PATH/LD_LIBRARY_PATH/LIBRARY_PATH to it.
@@ -34,11 +41,20 @@ fi
 mkdir -p "$work/Sources/LinkUp" "$work/Tests/LinkUpTests"
 
 # Byte-identical copies of product sources. Nothing in this list is edited to make it compile.
+#
+# UWB-FIND-TOKEN (task 9f2d80e4) added the RANGE carrier and the exchange that lets `RadarUWBCoordinator` stop
+# being constructed with `exchange: nil`. Both are inside `#if DEBUG` and need `swift test` (debug) exactly like the
+# spike files above; `swift test -c release` would compile neither them nor their tests.
 product_sources=(
     "ios/LinkUp/Radar/UWBSpikeTokenCodec.swift"
     "ios/LinkUp/Radar/UWBSpikeFinding.swift"
     "ios/LinkUp/Radar/UWBSpikeResultsSheet.swift"
     "ios/LinkUp/Radar/UWBSpikeSampleLog.swift"
+    "ios/LinkUp/Radar/UWBRangeTokenFrame.swift"
+    "ios/LinkUp/Radar/UWBRangeTokenExchange.swift"
+    "ios/LinkUp/Radar/UWBFindBearing.swift"
+    "ios/LinkUp/Radar/PrecisionRanging.swift"
+    "ios/LinkUp/Signal/FindCompass.swift"
     "ios/LinkUp/Logging/EventLogger.swift"
 )
 for source in "${product_sources[@]}"; do
@@ -50,6 +66,10 @@ test_sources=(
     "ios/LinkUpTests/UWBSpikeGateTests.swift"
     "ios/LinkUpTests/UWBSpikeResultsTests.swift"
     "ios/LinkUpTests/UWBSpikeSampleLogTests.swift"
+    "ios/LinkUpTests/UWBFindTokenTests.swift"
+    # The existing RADAR-2 suite for `PrecisionRanging`: it guards the two DEBUG-only additions to that file
+    # (`onLocalToken`, `PrecisionObservation.bearingSigmaDeg`) and needs nothing Linux cannot compile.
+    "ios/LinkUpTests/PrecisionRangingTests.swift"
 )
 for source in "${test_sources[@]}"; do
     cp "$repo_root/$source" "$work/Tests/LinkUpTests/"
@@ -137,6 +157,56 @@ public enum LinkUpBLEManager {
 }
 STUBS
 
+cat >> "$work/Sources/LinkUp/HarnessStubs.swift" <<'FIND_STUBS'
+
+// Transcribed from `ios/LinkUp/Signal/RadarDirection.swift` (imports CoreGraphics, which Linux has no Swift
+// module for). Three lines, kept literally identical so `FindCompass` behaves as it does on a phone.
+public enum RadarDirectionMath {
+    public static func normalizeDegrees(_ degrees: Double) -> Double {
+        guard degrees.isFinite else { return 0.0 }
+        let rem = degrees.truncatingRemainder(dividingBy: 360.0)
+        let positive = rem < 0 ? rem + 360.0 : rem
+        if positive >= 360.0 || positive == 0.0 {
+            return 0.0
+        }
+        return positive
+    }
+}
+
+// Transcribed from `ios/LinkUp/Signal/Radar6.swift` — only the members `FindCompass` reads. `Radar6` itself pulls
+// in LOC-FUSE, RADAR-3 and the indoor-fix model, none of which this harness needs; the real `radar6_vectors.json`
+// replay lives in `Radar6VectorTests` on a Mac.
+public enum Radar6 {
+    public static let compassMaxAccuracyDeg: Double = 45
+
+    public struct Plot: Equatable, Sendable {
+        public var bearingDeg: Double
+        public var distanceM: Double
+        public var haloM: Double
+        public var label: String
+        public var rssiOverride: Bool = false
+        public var gpsDistanceM: Double? = nil
+        public var bearingKnown: Bool = true
+
+        public init(bearingDeg: Double, distanceM: Double, haloM: Double, label: String,
+                    rssiOverride: Bool = false, gpsDistanceM: Double? = nil, bearingKnown: Bool = true) {
+            self.bearingDeg = bearingDeg
+            self.distanceM = distanceM
+            self.haloM = haloM
+            self.label = label
+            self.rssiOverride = rssiOverride
+            self.gpsDistanceM = gpsDistanceM
+            self.bearingKnown = bearingKnown
+        }
+    }
+
+    public static func listLabel(rssiDistanceM: Double?) -> String {
+        guard let d = rssiDistanceM, d.isFinite else { return "close by" }
+        return "~\(Int(max(0, d).rounded())) m"
+    }
+}
+FIND_STUBS
+
 cat > "$work/Package.swift" <<'MANIFEST'
 // swift-tools-version:5.9
 import PackageDescription
@@ -159,4 +229,7 @@ for source in "${product_sources[@]}"; do
 done
 echo "not copied (harness-only stubs): Sources/LinkUp/HarnessStubs.swift"
 cd "$work"
-swift test 2>&1 | tail -n 40
+# `UWBFindTokenTests.testReleaseSourcesCarryNoTokenPath` greps the real checkout (it is the release-path claim),
+# so it needs to know where the checkout is; the copies in this sandbox are not the repo.
+# `UWB_PURE_TAIL=200` when a failure scrolls past the default tail.
+LINKUP_REPO_ROOT="$repo_root" swift test 2>&1 | tail -n "${UWB_PURE_TAIL:-40}"

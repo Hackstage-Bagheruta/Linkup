@@ -201,6 +201,15 @@ public final class LinkUpBLEManager: NSObject,
     /// Throttles `pruneStalePeripheralState` so it runs at most every `peripheralStatePruneIntervalSec`.
     private var lastPeripheralStatePruneAt: Date = .distantPast
 
+    #if DEBUG
+    // UWB-FIND-TOKEN: carriers waiting for a link to `user_id` (`bleQueue`-only). Bounded on purpose — a token
+    // exchange is two carriers, and a queue that grew here would be a leak on a busy festival radar.
+    private var debugRangeCarriersByUserId: [Data: [Data]] = [:]
+    private static let debugRangeCarrierQueueLimit = 4
+    internal private(set) var debugRangeCarriersReceived = 0
+    internal private(set) var debugRangeCarriersSent = 0
+    #endif
+
     // MARK: TE-1 relay policy state (`bleQueue`-only)
 
     /// Local relay policy (`RelayPolicy.baseline` unless the TE-1 flag is on). Only the connection rules live here;
@@ -231,6 +240,9 @@ public final class LinkUpBLEManager: NSObject,
         let dstId: Data?
         let chunks: [Data]
         var nextChunkIndex: Int = 0
+        /// UWB-FIND-TOKEN (DEBUG only): an opaque `RANGE` carrier, not a `LinkUpFrame`. It is written on the same
+        /// `INBOX` path but never reported as `sent_to`, never logged as a relay frame, and never relayed.
+        var isDebugCarrier: Bool = false
     }
 
     private final class OutboundSession {
@@ -448,24 +460,32 @@ public final class LinkUpBLEManager: NSObject,
     @discardableResult
     public func requestUrgentDelivery(for peerUserId: Data, windowSeconds: TimeInterval = 30) -> PairingDeliveryContext {
         bleQueue.sync {
-            let now = Date()
-            pruneUrgentDeliveries(now: now)
-            urgentDeliveryUntilByUserId[peerUserId] = now.addingTimeInterval(windowSeconds)
-            // `SPEC.md §3.3`: an immediate reconnect is allowed because a new frame became eligible.
-            cooldownBypassUserIds.insert(peerUserId)
-            let hasLink = latestPeripheralIdByUserId[peerUserId] != nil
-            if hasLink {
-                tryConnectKnownPeerIfNeeded(userId: peerUserId)
-            } else {
-                restartScanForUrgentDelivery()
-            }
-            return PairingDeliveryContext(
-                hasIdentifiedLink: hasLink,
-                isTransportRunning: isRunning,
-                isBackgroundScanMode: isBackgroundScanMode,
-                activeSessions: activeSessions.count
-            )
+            requestUrgentDeliveryOnQueue(for: peerUserId, windowSeconds: windowSeconds)
         }
+    }
+
+    /// The `bleQueue` half of `requestUrgentDelivery`, for callers that are already on the queue (the DEBUG
+    /// RANGE carrier queue), where `bleQueue.sync` would deadlock.
+    @discardableResult
+    private func requestUrgentDeliveryOnQueue(for peerUserId: Data,
+                                              windowSeconds: TimeInterval) -> PairingDeliveryContext {
+        let now = Date()
+        pruneUrgentDeliveries(now: now)
+        urgentDeliveryUntilByUserId[peerUserId] = now.addingTimeInterval(windowSeconds)
+        // `SPEC.md §3.3`: an immediate reconnect is allowed because a new frame became eligible.
+        cooldownBypassUserIds.insert(peerUserId)
+        let hasLink = latestPeripheralIdByUserId[peerUserId] != nil
+        if hasLink {
+            tryConnectKnownPeerIfNeeded(userId: peerUserId)
+        } else {
+            restartScanForUrgentDelivery()
+        }
+        return PairingDeliveryContext(
+            hasIdentifiedLink: hasLink,
+            isTransportRunning: isRunning,
+            isBackgroundScanMode: isBackgroundScanMode,
+            activeSessions: activeSessions.count
+        )
     }
 
     private func pruneUrgentDeliveries(now: Date = Date()) {
@@ -502,6 +522,40 @@ public final class LinkUpBLEManager: NSObject,
             demoBlockedPeerIds.remove(id)
         }
         demoBlockedLock.unlock()
+    }
+
+    /// UWB-FIND-TOKEN (DEBUG only): one reassembled `RANGE` carrier arrived on the `INBOX` path, with the paired
+    /// `user_id` behind that link when the `IDENTITY` read already completed (nil otherwise — an unidentified peer
+    /// can never be authenticated, so the exchange refuses it). Invoked on `bleQueue`.
+    public var onDebugRangeCarrier: ((_ carrier: Data, _ peerUserId: Data?) -> Void)?
+
+    /// UWB-FIND-TOKEN (DEBUG only): queues one opaque `RANGE` carrier for `peerUserId` on the existing `INBOX`
+    /// write path and asks the transport to open (or reuse) a link to that peer.
+    ///
+    /// Returns `false` when the radio is not running, so the caller refuses the exchange (`noTransport`) instead of
+    /// silently waiting for a link that will never come. Nothing here is compiled in a Release build.
+    @discardableResult
+    public func sendDebugRangeCarrier(_ carrier: Data, to peerUserId: Data) -> Bool {
+        bleQueue.sync {
+            guard isRunning, carrier.count <= Self.maxFrameBytes, !carrier.isEmpty else { return false }
+            var queue = debugRangeCarriersByUserId[peerUserId] ?? []
+            queue.append(carrier)
+            if queue.count > Self.debugRangeCarrierQueueLimit {
+                queue.removeFirst(queue.count - Self.debugRangeCarrierQueueLimit)
+            }
+            debugRangeCarriersByUserId[peerUserId] = queue
+            // A carrier is a reason to hold a link: reuse one, or let the urgent path relax the scan/connect gates
+            // so the next advert from the peer becomes a connection immediately.
+            requestUrgentDeliveryOnQueue(for: peerUserId, windowSeconds: 15)
+            log("Queued a debug RANGE carrier \(carrier.count) B for a paired peer")
+            return true
+        }
+    }
+
+    /// Drains every queued carrier for `userId` (`bleQueue`-only, called by the outbound drain).
+    private func takeDebugRangeCarriers(for userId: Data) -> [Data] {
+        defer { debugRangeCarriersByUserId[userId] = nil }
+        return debugRangeCarriersByUserId[userId] ?? []
     }
 
     public func isDemoBlockedPeer(_ id: Data) -> Bool {
@@ -691,6 +745,18 @@ public final class LinkUpBLEManager: NSObject,
             let centralId = request.central.identifier
             if let completeFrame = chunkReassembler.ingest(chunk: chunk, from: centralId, now: now) {
                 if completeFrame.count <= Self.maxFrameBytes {
+                    #if DEBUG
+                    // UWB-FIND-TOKEN: a `RANGE` (0x08) token carrier is not a `LinkUpFrame` — no `dst_id`, no hop
+                    // trace, no relay, no dedup. It leaves the ordinary path here, before any frame decoding, and a
+                    // Release build compiles none of this: `0x08` stays "Other → drop" (docs/SPEC.md §5.1).
+                    if UWBRangeCarrier.looksLikeCarrier(completeFrame) {
+                        let peerUserId = identityByPeripheralId[centralId]?.userId
+                        debugRangeCarriersReceived += 1
+                        log("Debug RANGE carrier \(completeFrame.count) B (peer known: \(peerUserId != nil))")
+                        onDebugRangeCarrier?(completeFrame, peerUserId)
+                        continue
+                    }
+                    #endif
                     let decoded = try? LinkUpFrame.decode(completeFrame)
                     let peerId = identityByPeripheralId[centralId]?.userId
                     eventLogger?.logRxFrame(
@@ -1045,20 +1111,28 @@ public final class LinkUpBLEManager: NSObject,
 
         if session.pendingFrames[0].nextChunkIndex >= session.pendingFrames[0].chunks.count {
             let completed = session.pendingFrames.removeFirst()
-            session.framesTx += 1
-            transportCounters.txFrames += 1
-            // SPEC.md §6.2: mark `sent_to` only when the write response for the frame's LAST chunk arrives.
-            onFrameDeliveredToPeer?(completed.msgId, identity.userId)
-            eventLogger?.logTxDone(
-                msgId: completed.msgId,
-                type: completed.type,
-                hop: completed.hop,
-                srcId: completed.srcId,
-                dstId: completed.dstId,
-                peerId: identity.userId,
-                extra: txDoneDetailProvider?(completed.msgId, identity.userId) ?? [:]
-            )
-            log("Delivered frame \(completed.msgId.prefix(4).map { String(format: "%02x", $0) }.joined()) to '\(identity.displayName)'")
+            if completed.isDebugCarrier {
+                #if DEBUG
+                // UWB-FIND-TOKEN: a carrier is not a relayed frame, so it earns no `sent_to` and no `tx_done`.
+                debugRangeCarriersSent += 1
+                log("Delivered a debug RANGE carrier to '\(identity.displayName)'")
+                #endif
+            } else {
+                session.framesTx += 1
+                transportCounters.txFrames += 1
+                // SPEC.md §6.2: mark `sent_to` only when the write response for the frame's LAST chunk arrives.
+                onFrameDeliveredToPeer?(completed.msgId, identity.userId)
+                eventLogger?.logTxDone(
+                    msgId: completed.msgId,
+                    type: completed.type,
+                    hop: completed.hop,
+                    srcId: completed.srcId,
+                    dstId: completed.dstId,
+                    peerId: identity.userId,
+                    extra: txDoneDetailProvider?(completed.msgId, identity.userId) ?? [:]
+                )
+                log("Delivered frame \(completed.msgId.prefix(4).map { String(format: "%02x", $0) }.joined()) to '\(identity.displayName)'")
+            }
         }
 
         if !session.pendingFrames.isEmpty {
@@ -1743,8 +1817,17 @@ public final class LinkUpBLEManager: NSObject,
         cooldownBypassUserIds.remove(identity.userId)
         lastSeenEligibleMsgIdsByUserId[identity.userId] = Set(eligibleFrames.map(\.msgId))
 
+        #if DEBUG
+        // UWB-FIND-TOKEN: a queued `RANGE` carrier is work for this link exactly like an eligible frame is, so it
+        // must be taken *before* the "nothing to send → disconnect" rule below.
+        let debugCarriers = takeDebugRangeCarriers(for: identity.userId)
+        let hasWork = !eligibleFrames.isEmpty || !debugCarriers.isEmpty
+        #else
+        let hasWork = !eligibleFrames.isEmpty
+        #endif
+
         // SPEC.md §3.3: disconnect immediately once 0 eligible frames remain.
-        guard !eligibleFrames.isEmpty else {
+        guard hasWork else {
             // PAIR-ACK: nothing left for this peer — the ACK (if any) is delivered, stop relaxing the gates.
             clearUrgentDelivery(for: identity.userId)
             disconnect(peripheral)
@@ -1794,6 +1877,28 @@ public final class LinkUpBLEManager: NSObject,
                 )
             )
         }
+
+        #if DEBUG
+        // One task per carrier: the `ChunkEncoder` fragments it for the negotiated MTU, so a token larger than one
+        // GATT write still travels. `isDebugCarrier` keeps it out of `sent_to` and out of the relay logs.
+        for carrier in debugCarriers {
+            guard !carrier.isEmpty, carrier.count <= Self.maxFrameBytes else { continue }
+            let seq = nextFrameSeq(for: identity.userId)
+            let chunks = ChunkEncoder.encode(frame: carrier, frameSeq: seq, maxWriteSize: session.writeSize)
+            guard !chunks.isEmpty else { continue }
+            tasks.append(
+                OutboundFrameTask(
+                    msgId: Data(),
+                    type: "range",
+                    hop: nil,
+                    srcId: localIdentity.userId,
+                    dstId: identity.userId,
+                    chunks: chunks,
+                    isDebugCarrier: true
+                )
+            )
+        }
+        #endif
 
         guard !tasks.isEmpty else {
             disconnect(peripheral)

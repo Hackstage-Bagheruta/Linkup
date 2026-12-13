@@ -412,3 +412,139 @@ Open items to the lead, in priority order:
 6. **The event is attached only while the spike screen is open.** If the lead wants a run logged while the tester
    watches the Radar tab instead, the session needs to outlive the screen — say the word and it is a two-line change
    in `DeveloperView`/`AppState`.
+
+## 7. UWB-FIND-TOKEN — the token over the BLE link, and an arrow from the OS's own direction (DEBUG only)
+
+**Task** `9f2d80e4` (human lead, 2026-12-13): *"make iPhone-to-iPhone UWB ranging actually produce a direction
+inside Find"*, DEBUG-gated, no change to the shipped release path. This section is the two-phone procedure, the
+carrier format, and exactly what was verified here versus what needs a Mac and two phones.
+
+### 7.1 What already existed, and what was missing
+
+Nothing in this repository could ever start a Nearby Interaction session from Find, and the reason was one line:
+
+| Piece | Before this task | After |
+|---|---|---|
+| `RadarUWBCoordinator` (RADAR-2) | Existed: flag gate, consent, `start`/`startFind`, fresh-observation expiry, `UWB > GPS > RSSI` precedence, `uwbSources` | unchanged behaviour, plus `bearingFix(for:)` / `bearingSigmaDegrees(for:)` |
+| `PrecisionRanging` | Existed: `negotiating → waiting → precision`, generation counter, 15 s reply check, freshness window | single addition: `PrecisionObservation.bearingSigmaDeg` and a `#if DEBUG` `onLocalToken` seam |
+| `AuthenticatedRangingExchange` | Protocol existed, **no implementation anywhere** | `UWBRangeTokenExchange` (`#if DEBUG`) |
+| `AppState` | `RadarUWBCoordinator(…, exchange: nil, …)` — `startFind()` called `ranging.start`, which hit `guard … let exchange` and returned silently. `relay_stats.find_uwb_used` therefore stayed 0 | a DEBUG build with `linkup.uwbRangeTokenExchange.v1` constructs the coordinator with a real exchange; every other build keeps `exchange: nil` |
+| `RANGE 0x08` frame | **Did not exist in code.** `FrameType` has exactly `0x01…0x07`; `0x08` is "Other → drop" in `docs/SPEC.md` §5.1. Appendix R / `UWB-FINDING` §3.2 describe it as a **draft**, and §3.3 is an unanswered yes/no | a `0x08` carrier that is **not** a `LinkUpFrame` and exists only inside `#if DEBUG`: it rides the existing GATT `INBOX` write path and its `ChunkEncoder`/`ChunkReassembler`, never `RelayEngine` |
+| Token handoff | Out of band, by hand: QR or a typed code between two humans (`UWBSpikeSession`, §2 above) | in band over the BLE link already between the two paired phones, DEBUG only. The QR/typed-code rig is untouched and still the fallback if the carrier misbehaves |
+| Find arrow | `Radar6`/`FindCompass` already consumed `.uwb` sources and the #9044 ≤25° wedge — but a UWB plot used `haloM: 0`, i.e. an infinitely thin wedge | UWB carries an honest `±σ` derived from the NI vector, so the same ≤25° rule now gates a UWB arrow |
+
+Nothing was deleted, and no shipped wire type, key, frame layout or `SPEC.md` §5.1 row changed: the lead's
+`RANGE` decision (§3.3 of `UWB-FINDING`) is still open, and this work does not answer it.
+
+### 7.2 The carrier, and why it is not a frame
+
+24-byte header + payload, big-endian:
+
+| offset | size | field |
+|---|---|---|
+| 0 | 1 | `0x08` — the parked RANGE byte (unknown → drop in every shipped build) |
+| 1 | 1 | version `0x01` |
+| 2 | 1 | kind: `0x01` request · `0x02` response |
+| 3 | 1 | flags, MUST be `0x00` |
+| 4 | 16 | nonce: **the request's `UUID`, byte for byte**, echoed by the responder |
+| 20 | 1 | chunk index |
+| 21 | 1 | chunk count |
+| 22 | 2 | total token bytes |
+| 24 | n | that chunk of the archived `NIDiscoveryToken` |
+
+* A **420 B** token (the parked cap) is `444 B` with the header: one carrier, one chunk group, no extra round trip.
+* A larger token is chunked at 488 B of payload per carrier; `LinkUpBLEManager`'s existing chunker then fragments
+  each carrier for the negotiated MTU, and the reassembler's 512 B frame cap holds. Tokens above 4 KiB are refused.
+* The token is the only payload: no distance, no bearing, no position, no `src_id` beyond the link that carried it
+  (`UWB-FINDING` §3.4). It is never stored, never relayed, never re-addressed, and never logged — the debug line
+  carries byte counts and refusal names only.
+* No AEAD. That is the honest state of a DEBUG carrier: its authentication is the paired BLE link plus the human
+  who pressed *Find* on both phones — exactly the trust model the QR handoff already had. `UWB-FINDING` §3.2's
+  `K_rng` construction stays unimplemented and belongs to the release decision.
+
+### 7.3 The two-phone start procedure
+
+Both phones need: a **DEBUG** build (Xcode Run, not a Release archive), Bluetooth on, pairing done, both in the
+same room, and the flag below. Order matters in exactly one place (step 4).
+
+1. On **both** phones, pass the launch argument (Xcode ▸ Scheme ▸ Arguments, or `-linkup.uwbRangeTokenExchange.v1 YES`):
+   `-linkup.uwbRangeTokenExchange.v1 YES`.
+   It is checked in `AppState` when the coordinator is constructed, so a change needs a relaunch.
+2. Phone A: Radar → tap the paired friend → **Find**. Phone B: the same friend, same way. Find is what starts NI;
+   the `linkup.radar2Uwb.v1` radar toggle is *not* required for Find.
+3. Watch `relay_stats` (`find_uwb_used`) or the `uwbPreciseFriendId` badge: it must go non-zero on **both** phones.
+   `find_uwb_used` staying 0 means the exchange refused — read `uwbTokenExchangeLog` on the friend's Find screen
+   (`range carrier refused: <reason>`), see §7.4.
+4. **Do not** leave Find on one phone and expect the other to range: an NI session needs both sides. The responder
+   answers with **its own live token**, and a phone that is not in Find has none — that is a `timedOut` on the
+   asking side by design, not a bug.
+5. Walk the tape marks exactly as §4.1 and §5.1 describe; the arrow appears only when the OS measured a direction
+   *and* the ±σ wedge is ≤25°.
+6. Expect `range_token_request_sent`, `range_token_response_sent`, `range_token_response_accepted` lines in the BLE
+   log on each phone, in that order or the deferred one (`range_token_request_deferred` then an answer).
+
+### 7.4 Refusals — every one of them ends without a session
+
+| Refusal | When | What the operator sees |
+|---|---|---|
+| `noToken` | this phone has no token to send | `find_uwb_used` stays 0 |
+| `unpairedPeer` | the friend is not paired | nothing starts |
+| `wrongPeer` | a carrier arrived from, or named, a phone that is not the requested friend; also an unidentified (`IDENTITY` not read yet) sender | `range carrier refused: wrongPeer` |
+| `staleToken` | a response arrived after the window, or named a nonce that is no longer live | `range carrier refused: staleToken` |
+| `replayedNonce` | the same nonce arrived twice with different bytes | `range carrier refused: replayedNonce` |
+| `selfToken` | the peer echoed this phone's own token (NI cannot range against itself) | `range carrier refused: selfToken` |
+| `malformed` | a header that does not decode (version, kind, flags, length, chunk set) | `range carrier refused: malformed` |
+| `noLocalTokenYet` | a request arrived before this phone minted its token — deferred, answered when it does | `range request deferred` |
+| `timedOut` | no answer inside `responseWindowSec` (8 s) | `find_uwb_used` stays 0 |
+| `noTransport` | the radio is not running, so a carrier cannot be queued | `find_uwb_used` stays 0 |
+
+### 7.5 The arrow: `±σ` from the vector, and the ≤25° rule
+
+NI reports a distance and a direction, never an angular error. `UWBBearingSigma` derives the sigma from the
+vector itself: the azimuth is computed through an *assumed* 45° phone pitch (`UWBDirectionMath`), so the sigma is
+how far that azimuth moves when the assumption is off by ±10° —
+
+    σ = max |atan2(x, cos(p±δ)·y − sin(p±δ)·z) − atan2(x, cos p·y − sin p·z)|,  δ = 10°
+
+* peer level with the phone → σ ≈ 3° (the documented floor: NI's resolution is finite), the wedge is narrow, the
+  arrow is allowed after `arrowEnterTicks = 2`;
+* peer almost overhead → the horizontal projection collapses inside the band, σ = 90°, the wedge is wider than
+  `FindCompass.maxWedgeDeg = 25` and Find says *Look around* — a phone cannot say which way is "that way" about
+  something above your head;
+* `haloM = d · tan σ`, so `FindCompass.wedgeDeg` reads back exactly the sigma, and the #9044 distance copy bands on
+  the honest upper bound instead of a bare "4 m".
+
+Find takes the UWB fix **only** when the fix belongs to the friend Find is open for *and* that friend is this
+phone's live NI peer (`UWBFindFeed.admits`). Otherwise the existing GPS → fused → BLE-RSSI ladder is untouched.
+
+### 7.6 Verification: what ran here, and what cannot
+
+Ran in this worktree, on Linux, with Swift 6.3.2 (`tools/ios/uwb_spike_pure_tests.sh`, extended, now 100 cases):
+
+* carrier round trip (1 B, 120 B, 420 B at the parked cap, 700 B and 1000 B chunked, out-of-order reassembly);
+* nine malformed-header and chunk-set refusals, plus `badNonce`/`emptyToken`/`notACarrier`;
+* every refusal path above (`noToken`, `unpairedPeer`, `wrongPeer`, `staleToken`, `replayedNonce`, `selfToken`,
+  `noLocalTokenYet` + `timedOut`, `noTransport`), each one asserted to end **without** a reply;
+* two phones exchanging **both** tokens over the carrier path, and the real `PrecisionRanging` reaching `.precision`
+  with a fake NI adapter — versus staying `.bluetooth` with `exchange: nil` (the field bug, reproduced in a test);
+* the ≤25° wedge rule through the real `FindCompass.step`: 40° → *Look around* with no `arrowDeg`, 6° → arrow after
+  two ticks, distance-only (`NaN` bearing) → never an arrow;
+* a grep-based guard (`testReleaseSourcesCarryNoTokenPath`) that every carrier/exchange symbol in
+  `ios/LinkUp/**/*.swift` sits inside `#if DEBUG`, plus `testShippedFrameTypeListHasNoRangeCarrier`
+  (`FrameCodec.swift` has no `0x08` and no `case range`);
+* `swiftc -parse` on every touched file, and `python3 tools/release_leak_sweep.py` → 11 PASS / 0 FAIL / 1 SKIP.
+
+**Could not run here — needs a Mac and two phones:**
+
+| Item | Why | What would settle it |
+|---|---|---|
+| `xcodebuild build-for-testing` / the XCTest suite under Xcode | no Apple SDK on Linux | `xcodebuild test -scheme LinkUp -destination 'platform=iOS Simulator,name=iPhone 15'` |
+| `CBPeripheralManager`/`CBCentralManager` carrier send + reassembly | CoreBluetooth | install on two iPhones, §7.3 steps 1–6 |
+| a real `NISession` and a real `NIDiscoveryToken` (**archived size**, direction, `didInvalidateWith`) | NearbyInteraction | the measurement pass |
+| whether `find_uwb_used` actually increments in Find | needs the above | read `relay_stats` on both phones after step 3 |
+| whether the 3–8 s window is long enough on a cold radio | needs the above | a timed two-phone run; adjust `responseWindowSec` if a first attempt times out |
+
+Two things in this section are decisions, not measurements: **σ's ±10° pitch band and the 3°/90° clamps** are a
+documented model (not calibrated on a device), and **the 8 s response window** is a guess that a cold BLE connect
+may invalidate. Both are single constants (`UWBBearingSigma.pitchSigmaRadians`, `responseWindowSec`) with tests
+pinned around them, so a field run can move them without touching anything else.

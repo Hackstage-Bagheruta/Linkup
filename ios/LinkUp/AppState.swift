@@ -232,6 +232,13 @@ final class AppState: ObservableObject {
     private var headingSmoother = HeadingSmoother()
     /// RADAR-2: coordinates Nearby Interaction UWB behind `linkup.radar2Uwb.v1` (default OFF).
     private(set) var uwbCoordinator: RadarUWBCoordinator!
+    #if DEBUG
+    /// UWB-FIND-TOKEN: the in-band `RANGE` token exchange, when `linkup.uwbRangeTokenExchange.v1` turned it on.
+    /// `nil` in every Release build (the type does not exist there) and nil in Debug unless the flag is set.
+    private var uwbRangeExchange: UWBRangeTokenExchange?
+    /// Last line from the exchange, for a bug report. Byte counts and refusal names only — never a token.
+    @Published private(set) var uwbTokenExchangeLog: String?
+    #endif
     private var uwbStartTask: Task<Void, Never>?
     @Published var discoveredPeers: [RadarPeer] = []
     @Published var peerHopTraces: [Data: [Data]] = [:]
@@ -860,11 +867,42 @@ final class AppState: ObservableObject {
             )
         }
 
-        self.uwbCoordinator = uwbCoordinator ?? RadarUWBCoordinator(
+        // UWB-FIND-TOKEN (task 9f2d80e4, lead 2026-12-13): this used to be `exchange: nil` unconditionally, which is
+        // why `startFind()` could never start an NI session and `relay_stats.find_uwb_used` stayed 0. A DEBUG build
+        // with `linkup.uwbRangeTokenExchange.v1` set gets the in-band RANGE exchange over the existing BLE link;
+        // every other build — including every Release build — takes the same `exchange: nil` path as before.
+        var resolvedCoordinator = uwbCoordinator
+        #if DEBUG
+        if resolvedCoordinator == nil, RadarUWBPolicy.isRangeExchangeEnabled(in: userDefaults) {
+            let exchange = UWBRangeTokenExchange(
+                isPaired: { [weak self] id in self?.isPaired(id) ?? false },
+                send: { [weak self] carrier, dst in
+                    self?.bleManager.sendDebugRangeCarrier(carrier, to: dst) ?? false
+                }
+            )
+            exchange.onEvent = { [weak self] line in self?.uwbTokenExchangeLog = line }
+            self.uwbRangeExchange = exchange
+            resolvedCoordinator = RadarUWBCoordinator(
+                userDefaults: userDefaults,
+                exchange: exchange,
+                isPairedFriend: { [weak self] id in self?.isPaired(id) ?? false }
+            )
+        }
+        #endif
+        self.uwbCoordinator = resolvedCoordinator ?? RadarUWBCoordinator(
             userDefaults: userDefaults,
             exchange: nil,
             isPairedFriend: { [weak self] id in self?.isPaired(id) ?? false }
         )
+        #if DEBUG
+        if let exchange = uwbRangeExchange {
+            // A peer's RANGE request can arrive before this phone's own session minted a token; announcing it is
+            // what lets the exchange answer with a token that belongs to the session that is really running.
+            uwbCoordinator.setLocalTokenHandler { friendID, token in
+                exchange.announce(localToken: token, for: friendID)
+            }
+        }
+        #endif
 
         configureCallbacks()
         refreshAnnouncementNotificationStatus()
@@ -1731,6 +1769,18 @@ final class AppState: ObservableObject {
                 self?.handleIncomingRawFrame(rawFrame, fromPeerId: nil)
             }
         }
+
+        #if DEBUG
+        // UWB-FIND-TOKEN: a `RANGE` (0x08) carrier never enters `handleIncomingRawFrame` — it is not a LinkUpFrame
+        // and must not touch the relay/dedup path. It goes straight to the token exchange, which owns every
+        // refusal decision.
+        bleManager.onDebugRangeCarrier = { [weak self] carrier, peerId in
+            Task { @MainActor in
+                guard let self, let exchange = self.uwbRangeExchange else { return }
+                self.noteUWBRangeCarrier(exchange.accept(carrier, from: peerId))
+            }
+        }
+        #endif
     }
 
     /// PAIR-ACK: the transport wrote the `FRIEND_ACK` to the initiator (`SPEC.md §6.2` `sent_to` arrived), so the
@@ -3913,7 +3963,8 @@ extension AppState {
     private func radar6PlotCore(for friendId: Data, now: Date, rssiContradicted: Bool?)
         -> (plot: Radar6.Plot, ageSec: Int?, viaInternet: Bool, uwb: Bool, sources: [String], conflict: Bool)? {
         if case let .uwb(bearing, distance) = radarDirectionSources[friendId],
-           let p = Radar6.plotUWB(bearingDeg: bearing, distanceM: distance) {
+           let p = Radar6.plotUWB(bearingDeg: bearing, distanceM: distance,
+                                  bearingSigmaDeg: uwbCoordinator.bearingSigmaDegrees(for: friendId)) {
             // UWB outranks the fusion at Find range (LOC-FUSE §1): shown as a source, never fused.
             return (p, nil, false, true, ["uwb"], false)
         }
@@ -4265,12 +4316,47 @@ extension AppState {
         if findCompass != nil { findCompass = nil }
     }
 
-    /// FIND-COMPASS input for one friend: its r6 point, its Bluetooth-only list row, or nil (not nearby).
+    /// FIND-COMPASS input for one friend: its live UWB fix, its r6 point, its Bluetooth-only list row, or nil
+    /// (not nearby).
+    ///
+    /// UWB first (LOC-FUSE §1 already ranks a UWB fix above the fusion at Find range): the OS's own distance and
+    /// direction for the friend Find is open for beat a GPS bearing derived from two error bars, and the ±σ wedge
+    /// is the one `UWBBearingSigma` derived from that same vector. Everything else is unchanged: with no UWB fix
+    /// this returns exactly what it returned before.
     func findCompassPlot(for friend: Radar6Friend?) -> FindCompass.PlotInput? {
         guard let friend else { return nil }
+        if let uwb = uwbFindPlot(for: friend.id) { return uwb }
         if let plot = friend.plot { return FindCompass.PlotInput(point: plot) }
         return .list(rssiDistanceM: friend.rssiDistanceM)
     }
+
+    /// The UWB fix for the Find screen, or nil when the live NI peer is not the friend Find is open for.
+    private func uwbFindPlot(for friendID: Data) -> FindCompass.PlotInput? {
+        guard UWBFindFeed.admits(fixFriendID: friendID,
+                                 activePeerID: uwbCoordinator.activeFriendID,
+                                 findFriendID: findFriendId),
+              let fix = uwbCoordinator.bearingFix(for: friendID) else { return nil }
+        return UWBFindFeed.plot(bearingDeg: fix.bearingDeg, distanceM: fix.distanceM,
+                                bearingSigmaDeg: fix.bearingSigmaDeg)
+    }
+
+    #if DEBUG
+    /// One line of the DEBUG RANGE exchange for a bug report: which outcome, how many bytes, never which token.
+    private func noteUWBRangeCarrier(_ outcome: UWBRangeTokenAccept) {
+        switch outcome {
+        case .notACarrier:
+            uwbTokenExchangeLog = "range carrier: not a carrier"
+        case let .refused(refusal, peer):
+            uwbTokenExchangeLog = "range carrier refused: \(refusal.rawValue) (peer \(peer == nil ? "unknown" : "known"))"
+        case .deferred:
+            uwbTokenExchangeLog = "range request deferred: no local token yet"
+        case let .replied(_, bytes):
+            uwbTokenExchangeLog = "range request answered (\(bytes) B token)"
+        case let .accepted(_, bytes):
+            uwbTokenExchangeLog = "range response accepted (\(bytes) B token)"
+        }
+    }
+    #endif
 
     /// Heading accuracy the compass gate reads: the same value the r6 bearing gate uses (F2).
     var findCompassHeadingAccuracyDeg: Double? { radar6HeadingAccuracyDeg }
