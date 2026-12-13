@@ -30,7 +30,7 @@ struct LinkUpApp: App {
                     TabView(selection: $appState.selectedTab) {
                         RadarView()
                             .tabItem {
-                                Label("Radar", systemImage: "dot.radiowaves.left.and.right")
+                                Label("Compass", systemImage: "location.north.circle")
                             }
                             .tag(AppTab.radar)
 
