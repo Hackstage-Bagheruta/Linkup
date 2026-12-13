@@ -10,6 +10,10 @@ struct SettingsView: View {
     /// NET-LOC opt-in (Android parity: MainActivity "Friend location over internet", same copy).
     static let netLocationTitle = "Friend location over internet"
     static let netLocationFooter = "Off by default. Lets friends outside Bluetooth range appear on Compass as encrypted blobs the server cannot read. Only while the app is open, and only when you share your position."
+    /// ANNOUNCE-IOS (§5.3): the desk's announcements are signed BCAST frames the organizer server holds; this
+    /// switch is what asks for them. No name, no location, no message — only the anonymous install key.
+    static let announcementsOnlineTitle = "Get announcements online"
+    static let announcementsOnlineFooter = "Asks the organizer server for the official announcements while the app is open. Sends only this phone's anonymous key, never your name or location. Verified announcements also reach you over Bluetooth."
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -81,6 +85,19 @@ struct SettingsView: View {
                     Text("Crowd heatmap")
                 } footer: {
                     Text(Self.shareCrowdDataFooter)
+                }
+
+                // ANNOUNCE-IOS (4a890f62): the desk publishes signed BCAST frames and `GET /device/v1/announcements`
+                // serves them (§5.3). ON by default — that is the whole point of the task: before it, nothing under
+                // `ios/` called `/device/v1`, so a phone on the network still received no announcement. This switch
+                // is the opt-out, and a build without an organizer host never shows traffic.
+                Section {
+                    Toggle(Self.announcementsOnlineTitle, isOn: $appState.fetchAnnouncementsOnline)
+                        .accessibilityIdentifier("settings.fetchAnnouncementsOnline")
+                } header: {
+                    Text("Organizer announcements")
+                } footer: {
+                    Text(Self.announcementsOnlineFooter)
                 }
 
                 Section {

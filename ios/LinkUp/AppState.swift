@@ -321,6 +321,13 @@ final class AppState: ObservableObject {
     @Published var shareCrowdData: Bool {
         didSet { userDefaults.set(shareCrowdData, forKey: DefaultsKey.shareCrowdData) }
     }
+    /// ANNOUNCE-IOS (§5.3): "Organizer announcements online". ON by default so a phone that already has the
+    /// organizer host actually receives the desk's signed announcements (it never did before this task: nothing
+    /// under `ios/` called `/device/v1`). Turning it OFF makes no request at all, and it is inert on a build with
+    /// no host. Only the anonymous install key (§3 bearer) and `?since=`/`?zone=` leave the phone.
+    @Published var fetchAnnouncementsOnline: Bool {
+        didSet { userDefaults.set(fetchAnnouncementsOnline, forKey: DefaultsKey.fetchAnnouncementsOnline) }
+    }
     /// RADAR-3 (docs/spec/RADAR-3.md §3): "Share my position with friends nearby". Default OFF until accepted.
     /// Turning it OFF sends one encrypted FLAG_STOP to nearby friends that recently got our position.
     @Published var shareLocationNearby: Bool {
@@ -565,6 +572,14 @@ final class AppState: ObservableObject {
     private var heatGridStore = HeatGridClientStore()
     private var lastGridUplinkAt: UInt64?
     private var lastGridFetchAt: UInt64?
+    // ANNOUNCE-IOS (4a890f62): `GET /device/v1/announcements?since=` (ORGANIZER-PLATFORM §5.3).
+    /// The device announcement transport when the build has an organizer host; nil otherwise. Whether it may
+    /// actually be used is a separate, runtime consent gate (`announcementsSyncAllowed`).
+    private let announcementsSync: AnnouncementsSyncService?
+    /// The `?since=` cursor: always the SERVER's `server_time`, never this phone's clock (§5.3), and monotonic.
+    private var announcementsSince: UInt64?
+    private var lastAnnouncementFetchAt: UInt64?
+    private var announcementsSyncInFlight = false
     /// A location fix older than this no longer places the phone at a stage.
     private static let maxLocationAgeSec: TimeInterval = 120
 
@@ -611,6 +626,7 @@ final class AppState: ObservableObject {
         static let votedIssueReportIds = "linkup.votedIssueReportIds.v1"
         static let promptedIssueReportIds = "linkup.promptedIssueReportIds.v1"
         static let shareCrowdData = "linkup.shareCrowdData.v1"
+        static let fetchAnnouncementsOnline = "linkup.fetchAnnouncementsOnline.v1"
         static let showsHeatmapLayer = "linkup.showsHeatmapLayer.v1"
         static let shareLocationNearby = "linkup.radar3.shareNearby.v1"
         static let netLocationOptIn = "linkup.netLocationOptIn.v1"
@@ -629,6 +645,7 @@ final class AppState: ObservableObject {
         anonymousReportKeyStore: AnonymousReportKeyStoring? = nil,
         venueCatalog: VenueCatalogDocument = VenueCatalogDocument.loadBundled(),
         heatmapSyncService: HeatmapSyncService? = nil,
+        announcementsSyncService: AnnouncementsSyncService? = nil,
         heatZones: HeatZonesDocument? = nil,
         uwbCoordinator: RadarUWBCoordinator? = nil
     ) {
@@ -637,8 +654,9 @@ final class AppState: ObservableObject {
         self.userDefaults = userDefaults
         let underTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         self.autoStartsTransport = !underTests
-        self.anonymousReportKeyStore = anonymousReportKeyStore
+        let reportKeyStore: AnonymousReportKeyStoring = anonymousReportKeyStore
             ?? (underTests ? InMemoryAnonymousReportKeyStore() : KeychainAnonymousReportKeyStore())
+        self.anonymousReportKeyStore = reportKeyStore
         if let announcementNotificationClient {
             self.announcementNotificationClient = announcementNotificationClient
         } else if underTests {
@@ -679,6 +697,8 @@ final class AppState: ObservableObject {
         self.hideMessagePreviews = userDefaults.bool(forKey: DefaultsKey.hideMessagePreviews)
         self.muteAlerts = userDefaults.bool(forKey: DefaultsKey.muteAlerts)
         self.shareCrowdData = userDefaults.bool(forKey: DefaultsKey.shareCrowdData)
+        // ANNOUNCE-IOS: ON unless the user turned the organizer announcements fetch off (§5.3 consent gate).
+        self.fetchAnnouncementsOnline = userDefaults.object(forKey: DefaultsKey.fetchAnnouncementsOnline) as? Bool ?? true
         let storedShareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
         self.shareLocationNearby = storedShareLocationNearby
         let storedNetLocationOptIn = userDefaults.bool(forKey: DefaultsKey.netLocationOptIn)
@@ -698,6 +718,15 @@ final class AppState: ObservableObject {
         let cloudBaseURL: URL? = underTests ? nil : CloudBackend.baseURL()
         self.heatmapSync = heatmapSyncService
             ?? cloudBaseURL.map { HeatmapSyncClient(baseURL: $0) as HeatmapSyncService }
+        // ANNOUNCE-IOS (§5.3): the device announcements transport, same host and same "having it is not
+        // permission" rule as the crowd transport (`announcementsSyncAllowed`). The bearer IS this install's
+        // anonymous Ed25519 public key (§3/§5.0), read per request through the key store — never a new secret.
+        self.announcementsSync = announcementsSyncService
+            ?? cloudBaseURL.map { baseURL in
+                AnnouncementsSyncClient(baseURL: baseURL, bearer: {
+                    reportKeyStore.loadOrCreate().publicKey.rawRepresentation.hexString
+                }) as AnnouncementsSyncService
+            }
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
         let showOnboarding = UsernameOnboardingPolicy.shouldShowOnboarding(
@@ -1937,6 +1966,8 @@ final class AppState: ObservableObject {
                 self?.refreshCrowdDisplay()
                 self?.refreshIssueReports()
                 self?.refreshHeatmap()
+                // ANNOUNCE-IOS: the desk's signed announcements, on the same tick (§5.3, 60 s cadence inside).
+                self?.refreshAnnouncements()
             }
         }
     }
@@ -2459,6 +2490,66 @@ final class AppState: ObservableObject {
             _ = try? await heatmapSync.postGrid(uplink)
         }
     }
+
+    // MARK: - ANNOUNCE-IOS: device announcement fetch (ORGANIZER-PLATFORM §5.3)
+
+    /// Consent gate for `GET /device/v1/announcements`: the user's "Organizer announcements online" switch and a
+    /// build with an organizer host. Either missing → no request at all.
+    private var announcementsSyncAllowed: Bool {
+        AnnouncementsSyncSettings.isEnabled(fetchOnline: fetchAnnouncementsOnline, isConfigured: announcementsSync != nil)
+    }
+
+    /// The app's existing 2 s tick asks for a fetch; the 60 s cadence and the consent gate decide below. Like the
+    /// crowd transport, no announcement traffic while the app is in the background.
+    func refreshAnnouncements(now: Date = Date()) {
+        guard announcementsSyncAllowed, appIsActive, !announcementsSyncInFlight else { return }
+        let t = UInt64(now.timeIntervalSince1970)
+        guard AnnouncementsCursor.isDue(last: lastAnnouncementFetchAt, now: t) else { return }
+        announcementsSyncInFlight = true
+        Task { @MainActor [weak self] in
+            await self?.runAnnouncementsSync(now: now)
+            self?.announcementsSyncInFlight = false
+        }
+    }
+
+    /// One fetch round: `GET /device/v1/announcements?since=<server clock>&zone=<my zone>`, then verify every row
+    /// and feed the survivors to the BLE receive path. Any failure (offline, 401 before enrollment, 5xx, an
+    /// unusable body) is a skipped minute — no retry storm, nothing displayed.
+    func runAnnouncementsSync(now: Date) async {
+        guard announcementsSyncAllowed, let service = announcementsSync else { return }
+        let t = UInt64(now.timeIntervalSince1970)
+        lastAnnouncementFetchAt = t
+        let zones = AnnouncementsQuery.zoneIds(
+            lat: lastLocation?.coordinate.latitude,
+            lon: lastLocation?.coordinate.longitude,
+            zones: heatZones?.zones ?? []
+        )
+        guard let response = try? await service.fetchAnnouncements(since: announcementsSince, zones: zones) else {
+            return
+        }
+        // §5.3: the cursor is the server's clock, and it only moves forward.
+        announcementsSince = AnnouncementsCursor.next(current: announcementsSince, serverTime: response.serverTime)
+        applyAnnouncementRows(response.announcements, nowSec: t)
+    }
+
+    /// Verifies every fetched row with the same codec + organizer key table as BLE (§5.3) and then hands it to the
+    /// ONE receive path, so an unsigned, mis-signed, mislabelled or expired frame can never reach
+    /// `organizerAlerts`. A verified frame also enters the relay queue exactly as if it had arrived over BLE
+    /// (`RelayEngine.receive` relays a hop-0 BCAST), which is how offline phones around this one get it (§7).
+    /// - Returns: how many rows ended up delivered to this phone.
+    @discardableResult
+    func applyAnnouncementRows(_ rows: [AnnouncementDTO], nowSec: UInt64) -> Int {
+        var delivered = 0
+        for row in rows {
+            guard let verified = row.verifiedAnnouncement(keyStore: keyStore, nowSec: nowSec) else { continue }
+            let outcome = handleIncomingRawFrame(verified.rawFrame, now: UInt32(clamping: nowSec))
+            if outcome.deliveredFrame != nil { delivered += 1 }
+        }
+        return delivered
+    }
+
+    /// ANNOUNCE-IOS test seam: the current `?since=` cursor (nil until the first usable answer).
+    var announcementsSinceForTesting: UInt64? { announcementsSince }
 
     /// GET cadence shared by `/heatmap` and `/grid`: once per re-emit period, symmetric so a clock set back does
     /// not block fetching until it catches up.
