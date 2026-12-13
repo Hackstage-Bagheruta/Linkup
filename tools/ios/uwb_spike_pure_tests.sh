@@ -61,6 +61,9 @@ product_sources=(
     "ios/LinkUp/Radar/UWBFindBearing.swift"
     "ios/LinkUp/Radar/PrecisionRanging.swift"
     "ios/LinkUp/Signal/FindCompass.swift"
+    # FIND-DIRECTION-UI-TRUTH (task b38e79f6): the arrow-truth rules (which derived angle may be drawn, and for how
+    # long). `UWBFindBearing.swift` reads `FindArrowTruth.solvedHoldMaxAgeSec`, so the two are compiled together here.
+    "ios/LinkUp/Signal/FindArrowTruth.swift"
     # FIND-DISTANCE-TRUTH (task 727cf0a4): the measured-distance user copy, the rssiOverride/provenance rule and
     # the UWB > GPS > RSSI order Find consults. Foundation only, no dependencies.
     "ios/LinkUp/Signal/UWBFindDistance.swift"

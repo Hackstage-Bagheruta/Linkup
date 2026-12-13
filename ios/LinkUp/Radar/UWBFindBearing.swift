@@ -296,12 +296,33 @@ public struct UWBFindFix: Equatable, Sendable {
     /// `PrecisionRanging.staleAfter` (2 s). The *bearing* is still refused once stale — an old angle pointed at a
     /// friend who may have moved is a lie — but a 2 s old distance is not a lie, it is a 2 s old measurement.
     public let ageSeconds: Double
+    /// FIND-DIRECTION-UI-TRUTH (task b38e79f6): how old the **bearing** is, in seconds — which is not the same
+    /// number as `ageSeconds` once the angle was recovered by our own solver.
+    ///
+    /// `ageSeconds` is the age of the last Nearby Interaction *sample*: on an iPhone whose
+    /// `NINearbyObject.direction` is nil (15 Pro / 15 Pro Max, `uwb_caps direction=false`) the samples arrive at
+    /// ~10 Hz forever while the *angle* was solved once, seconds ago, and is only being HELD by `BearingLatch`. A
+    /// screen that prints the sample age for a solved angle claims a freshness it does not have.
+    ///
+    /// `nil` = unknown → the sample age stands in (the pre-fix behaviour, and the correct one for a measured angle).
+    public let bearingAgeSeconds: Double?
+    /// Which of the three arrows this is (`FindArrowTruth.Origin`). Internal, DEBUG-line only: never user copy.
+    public let bearingOrigin: FindArrowTruth.Origin
 
-    public init(bearingDeg: Double, distanceM: Double, bearingSigmaDeg: Double, ageSeconds: Double = 0) {
+    public init(
+        bearingDeg: Double,
+        distanceM: Double,
+        bearingSigmaDeg: Double,
+        ageSeconds: Double = 0,
+        bearingAgeSeconds: Double? = nil,
+        bearingOrigin: FindArrowTruth.Origin = .measured
+    ) {
         self.bearingDeg = bearingDeg
         self.distanceM = distanceM
         self.bearingSigmaDeg = bearingSigmaDeg
         self.ageSeconds = ageSeconds
+        self.bearingAgeSeconds = bearingAgeSeconds
+        self.bearingOrigin = bearingOrigin
     }
 }
 
@@ -341,15 +362,25 @@ public enum UWBFindFeed {
     /// 3. **The measured copy carries metres only**, one decimal, no sigma (`UWBFindDistance.copy`).
     public static func plot(bearingDeg: Double, distanceM: Double, bearingSigmaDeg: Double,
                             ageSeconds: Double = 0,
+                            bearingAgeSeconds: Double? = nil,
                             staleAfter: Double = UWBFindDistance.staleAfterSeconds) -> FindCompass.PlotInput? {
         guard distanceM.isFinite, distanceM >= 0 else { return nil }
         let d = max(0.0, distanceM)
         let halo = haloMeters(distanceM: d, bearingSigmaDeg: bearingSigmaDeg)
         let label = "\(Int(d.rounded())) m"
         let stale = UWBFindDistance.isStale(ageSeconds: ageSeconds, staleAfter: staleAfter)
+        // FIND-DIRECTION-UI-TRUTH (task b38e79f6): two clocks, not one. The DISTANCE is stale when the last sample
+        // is old (`staleAfter`); the ANGLE is stale when the solve behind it is old (`FindArrowTruth
+        // .solvedHoldMaxAgeSec`), which is a different and longer question — a held solve is deliberately carried
+        // through refusals. A held angle that outlives that window is a frozen arrow pointing at where the friend
+        // was, and it is withdrawn here rather than drawn with a confident needle.
+        let bearingStale = UWBFindDistance.isStale(
+            ageSeconds: bearingAgeSeconds ?? ageSeconds,
+            staleAfter: FindArrowTruth.solvedHoldMaxAgeSec
+        )
         let measured = UWBFindDistance.copy(d, ageSeconds: ageSeconds, staleAfter: staleAfter)
         let provenance = DistanceProvenance.uwb
-        guard bearingDeg.isFinite, bearingSigmaDeg.isFinite, !stale else {
+        guard bearingDeg.isFinite, bearingSigmaDeg.isFinite, !stale, !bearingStale else {
             // Distance-only (or stale) fix: a precise distance with no claimable direction, which never points (REQ-C).
             return FindCompass.PlotInput(kind: .point, bearingDeg: .nan, bearingKnown: false,
                                          distanceM: d, haloM: halo, label: label,
@@ -360,5 +391,40 @@ public enum UWBFindFeed {
                                      bearingKnown: true, distanceM: d, haloM: halo, label: label,
                                      rssiOverride: provenance.rssiOverride, trueDistanceM: d,
                                      measuredText: measured)
+    }
+
+    /// Which of the three plots the Find screen draws — the DIRECTION question, which is not the distance question.
+    ///
+    /// `UWBFindSource.preferred` answers "which source do I take the number from" and its answer is `UWB > GPS >
+    /// RSSI`, frozen by `UWBFindDistanceParityTests`. That rule was written when a UWB row always carried an angle.
+    /// On the phones this task is about it does not: `direction=nil` makes `bearingFix` return a **distance-only**
+    /// `UWBFindFix`, whose `PlotInput.bearingKnown` is false, and `preferred(uwb: true, …)` picks it anyway — so the
+    /// Find screen says *Direction unknown here* while the very same friend's radar plot
+    /// (`RadarUWBCoordinator.latchedOr` → `radarDirectionSources` → `Radar6.Plot`) carries a solved bearing measured
+    /// from that same radio. The number is right, the arrow is missing, and the screen cannot tell the user which.
+    ///
+    /// So: a source that CAN point beats a source that cannot, and among sources that can point the frozen order
+    /// still decides. When the chosen plot is the GPS/fused one but a UWB row exists, the measured copy
+    /// (`FIND-DISTANCE-TRUTH`, the lead's `~2.3 m`) is carried across: it is the same physical distance from the same
+    /// radio, and dropping it would trade one lie for another.
+    public static func choose(
+        uwb: FindCompass.PlotInput?,
+        gps: FindCompass.PlotInput?,
+        rssi: FindCompass.PlotInput?
+    ) -> FindCompass.PlotInput? {
+        func points(_ plot: FindCompass.PlotInput?) -> Bool {
+            guard let plot, plot.kind == .point, plot.bearingKnown, plot.bearingDeg.isFinite else { return false }
+            return true
+        }
+        if points(uwb) { return uwb }
+        if points(gps) {
+            guard var chosen = gps else { return gps }
+            if chosen.measuredText == nil { chosen.measuredText = uwb?.measuredText }
+            return chosen
+        }
+        // Nothing can point: the frozen distance order decides, so the screen still shows the best number.
+        if let uwb { return uwb }
+        if let gps { return gps }
+        return rssi
     }
 }

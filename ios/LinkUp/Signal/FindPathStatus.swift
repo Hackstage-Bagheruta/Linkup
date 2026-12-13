@@ -107,6 +107,16 @@ public enum FindPathStatus {
         /// it has one / has not tried. This is the sentence the next field run needs instead of "the arrow did not
         /// appear": `peer_stationary`, `motion_too_small`, `mirror_ambiguous`, …
         public var refusal: String?
+        /// FIND-DIRECTION-UI-TRUTH (task b38e79f6): WHICH arrow was on screen — `measured` (Nearby Interaction's own
+        /// `NINearbyObject.direction`) or `solved` (our own range-rate solver, held by `BearingLatch`). `nil` with
+        /// `arrowHeld == true` means the caller did not say.
+        ///
+        /// This is the field question the 15 Pro report left open: `direction=false` on every session means every
+        /// arrow those phones ever drew was `solved`, and nothing on the screen or in the log said so.
+        public var arrowOrigin: FindArrowTruth.Origin?
+        /// Age of the drawn angle, seconds. For `measured` this is the sample age; for `solved` it is the age of the
+        /// HOLD, which is the number that can reach `FindArrowTruth.solvedHoldMaxAgeSec` while ranges keep arriving.
+        public var arrowAgeSec: Double?
 
         // MARK: UWB-FIND-GATE-DIAG (task e97f4f81)
         /// `PrecisionRanging.StartRefusal.rawValue` for the last Find start attempt: why no Nearby Interaction session
@@ -138,6 +148,8 @@ public enum FindPathStatus {
             arrowHeld: Bool = false,
             pitch: String = FindPathStatus.assumedPitch,
             refusal: String? = nil,
+            arrowOrigin: FindArrowTruth.Origin? = nil,
+            arrowAgeSec: Double? = nil,
             sessionRefusal: String? = nil,
             sessionRefusalAgeSec: Double? = nil,
             capabilities: Capabilities = Capabilities()
@@ -161,6 +173,8 @@ public enum FindPathStatus {
             self.arrowHeld = arrowHeld
             self.pitch = pitch
             self.refusal = refusal
+            self.arrowOrigin = arrowOrigin
+            self.arrowAgeSec = arrowAgeSec
             self.sessionRefusal = sessionRefusal
             self.sessionRefusalAgeSec = sessionRefusalAgeSec
             self.capabilities = capabilities
@@ -191,7 +205,7 @@ public enum FindPathStatus {
             "turn \(i.turnPhase) \(i.turnDeg) deg",
             "travel \(travelText(i.travelM))",
             "pitch \(i.pitch)",
-            "arrow \(i.arrowHeld ? "held" : "none")",
+            "arrow \(FindArrowTruth.arrowText(held: i.arrowHeld, origin: i.arrowOrigin, ageSeconds: i.arrowAgeSec))",
             "gate \(gateText(i))",
             "caps \(capsText(i.capabilities))",
         ].joined(separator: " · ") + refusalSuffix(i)

@@ -245,6 +245,18 @@ public struct BearingLatch: Equatable, Sendable {
         return v
     }
 
+    /// How long the current hold has been held, seconds, or `nil` when nothing is held.
+    ///
+    /// FIND-DIRECTION-UI-TRUTH (task b38e79f6): this is the age the Find screen needs, and it is deliberately NOT
+    /// `lastSampleMs`'s age. The latch holds through solver refusals — a walker who stops keeps receiving peer ranges
+    /// (so rule 3 never fires) with an unchanged range (rule 2), no travel (rule 4) and no newer solve to disagree
+    /// with (rule 5), which means a held bearing can be minutes old while every latch rule is satisfied. The screen
+    /// must be able to say how old the ANGLE is; `FindArrowTruth.solvedHoldMaxAgeSec` is the bound it applies.
+    public func heldAgeSec(nowMs: Int64) -> Double? {
+        guard let held, nowMs >= held.atMs else { return nil }
+        return Double(nowMs - held.atMs) / 1000
+    }
+
     /// The `±sigma` of the held bearing for `peerKey`, or `nil`. The Find screen draws its wedge from this.
     ///
     /// UWB-DIRECTION-ACCURACY (task 194edba9): this used to return `held.sigmaDeg` — the solver's sigma at the

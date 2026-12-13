@@ -469,12 +469,20 @@ struct FindFriendView: View {
     ///
     /// The sigma stays here, per the human lead: users do not care about it, the wedge math that decides whether an
     /// arrow may be drawn does.
+    ///
+    /// FIND-DIRECTION-UI-TRUTH (task b38e79f6) adds ONE thing, and it is the question the 15 Pro field report could
+    /// not answer from the screen: *which* arrow this is — `measured` (Nearby Interaction's own direction, and this
+    /// phone reports `direction=false`, so it never is) or `solved` (our own range-rate solver, held by
+    /// `BearingLatch`) — and **how old the angle is**. A frozen arrow and a live one look identical without it.
     @ViewBuilder
     private func measuredDebugLine(_ compass: FindCompass.Output?) -> some View {
         if let compass, compass.measuredText != nil {
             let halo = compass.precisionM.map { String(format: "%.2f m", $0) } ?? "nil"
             let wedge = compass.wedgeDeg.map { String(format: "%.1f°", $0) } ?? "nil"
-            Text("uwb measured \(compass.measuredText ?? "nil") · halo \(halo) · wedge \(wedge)")
+            let arrow = FindArrowTruth.arrowText(held: compass.mode == .arrow,
+                                                 origin: appState.debugFindArrowOrigin,
+                                                 ageSeconds: appState.debugFindArrowAgeSec)
+            Text("uwb measured \(compass.measuredText ?? "nil") · halo \(halo) · wedge \(wedge) · angle \(arrow)")
                 .font(.caption2.monospaced())
                 .foregroundStyle(LUColor.textTertiary)
                 .accessibilityIdentifier("find.measuredDebug")
