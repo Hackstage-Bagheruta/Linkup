@@ -108,6 +108,12 @@ struct IssueReportDetailSheet: View {
             Group {
                 if let pin {
                     content(pin)
+                } else if appState.serverResolvedReportIds.contains(reportId) {
+                    // ORG-IOS: the organizers resolved it (GET /device/v1/reports/active), even if the signed
+                    // RESOLVE frame has not reached this phone over BLE yet.
+                    Label("Resolved by the organizers.", systemImage: "checkmark.seal.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Text("This report has ended.")
                         .foregroundStyle(.secondary)
@@ -207,6 +213,26 @@ struct IssueReportOrganizerListSheet: View {
                 if appState.issueReportPins.isEmpty {
                     Text("No active reports.")
                         .foregroundStyle(.secondary)
+                }
+                // ORG-IOS: what the *server* says has ended (resolved or expired), so the desk and the phone agree
+                // even when this phone never received the signed RESOLVE over BLE.
+                if !appState.serverEndedReports.isEmpty {
+                    Section("Ended (from the organizers)") {
+                        ForEach(appState.serverEndedReports) { pin in
+                            HStack(spacing: 12) {
+                                IssueReportIcon(category: pin.category, size: 30)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(pin.category.label)
+                                        .font(.subheadline.weight(.semibold))
+                                    Text("\(pin.status == .resolved ? "Resolved" : "Expired") · \(pin.yes) yes · \(pin.no) no")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+                            .accessibilityIdentifier("report.ended.\(pin.id.hexString)")
+                        }
+                    }
                 }
                 ForEach(appState.issueReportPins) { pin in
                     HStack(spacing: 12) {
