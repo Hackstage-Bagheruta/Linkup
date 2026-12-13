@@ -77,6 +77,7 @@ struct FindFriendView: View {
     @EnvironmentObject private var appState: AppState
     /// Hides the screen while Find keeps running (back to the Compass dial, which reopens it). nil → no button.
     var onMinimize: (() -> Void)? = nil
+    @State private var pinRequestedAt: Date? = nil
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { context in
@@ -84,6 +85,9 @@ struct FindFriendView: View {
         }
         .background(LUColor.background.ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .onChange(of: appState.findFriendId) { _ in
+            pinRequestedAt = nil
+        }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
         }
@@ -96,11 +100,11 @@ struct FindFriendView: View {
     private func content(now: Date) -> some View {
         let id = appState.findFriendId
         let friend = id.flatMap { fid in appState.radar6Friends(now: now).first { $0.id == fid } }
-        // PIN-1: a friend with a fresh pin is found by `pinGuidance` (static pin, live me); otherwise unchanged.
-        let pinFind = appState.findPinGuidance(now: now, liveFriendVisible: friend != nil)
+        let pairedFriend = id.flatMap { fid in appState.pairedFriends.first { $0.id == fid } }
+        // Direct GPS-to-Pin compass arrow; close-range Bluetooth activates ONLY once within 15 m.
+        let pinFind = appState.findDirectPinNav(now: now, liveFriendVisible: friend != nil)
         let name = friend?.name
-            ?? id.flatMap { fid in appState.pairedFriends.first { $0.id == fid } }
-                .map { $0.displayName.isEmpty ? "Friend" : $0.displayName }
+            ?? pairedFriend.map { $0.displayName.isEmpty ? "Friend" : $0.displayName }
             ?? "Friend"
         VStack(spacing: 24) {
             HStack {
@@ -132,23 +136,20 @@ struct FindFriendView: View {
             }
             Spacer()
             if let pinFind {
-                pinSection(pinFind, now: now)
+                pinSection(pinFind, friend: friend, pairedFriend: pairedFriend, now: now)
             } else {
-                compassSection(friend: friend)
+                noPinSection(name: name, friend: friend, pairedFriend: pairedFriend, now: now)
             }
             Spacer()
-            if pinFind == nil {
-                // LOC-RSSI-EST C2: body attenuation into a direction — a bearing cone, never a lat/lon.
+            if let pinFind, pinFind.nav.bleCloseRange, let friend {
+                // Close-range Bluetooth handoff (<= 15 m): show BLE turn helper + live BLE telemetry ONLY when close.
                 findTurnSection(friend: friend)
-            }
-            if let friend {
                 VStack(spacing: 4) {
                     Text(Radar6Wording.cardUpdated(friend))
                     if !friend.sources.isEmpty {
                         Text(Radar6Wording.cardSources(friend))
                             .accessibilityIdentifier("find.sources")
                     }
-                    // LOC-RSSI-EST C1: the passive walk aperture, shown when it is carrying the fix.
                     if let estimate = appState.findWalkEstimate {
                         Text(Radar6Wording.walkEstimate(estimate))
                             .accessibilityIdentifier("find.walk")
@@ -166,19 +167,22 @@ struct FindFriendView: View {
         }
     }
 
-    /// PIN-1 §5: arrow → `bearingDeg − true heading` + "<dist> away"; arrived → "You're there (~N m)", no arrow;
-    /// expired / no own fix → their label, no arrow. The pin's age and venue stay visible underneath.
+    /// Direct GPS-to-Pin compass arrow: points from own `(lat, lon)` to friend's static `(lat, lon)`.
+    /// Bluetooth proximity detection activates ONLY once within `DirectPinNav.closeBleRadiusM` (15 m).
     @ViewBuilder
-    private func pinSection(_ pinFind: (pin: PinLink.Pin, guidance: PinLink.Guidance), now: Date) -> some View {
-        let screen = PinFindScreen.make(pinFind.guidance, headingDeg: appState.headingDegrees,
-                                        headingAccuracyDeg: appState.findCompassHeadingAccuracyDeg)
-        switch screen {
+    private func pinSection(
+        _ pinFind: (pin: PinLink.Pin, nav: DirectPinNav),
+        friend: Radar6Friend?,
+        pairedFriend: PairedFriend?,
+        now: Date
+    ) -> some View {
+        switch pinFind.nav.screen {
         case .arrow(let angle, let label):
             Image(systemName: "location.north.fill")
                 .font(.system(size: 160, weight: .bold))
                 .foregroundStyle(LUColor.violet)
                 .rotationEffect(.degrees(angle))
-                .animation(.easeOut(duration: 0.3), value: angle)
+                .animation(.easeOut(duration: 0.25), value: angle)
                 .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
                 .accessibilityIdentifier("find.arrow")
             distanceText(label)
@@ -192,7 +196,7 @@ struct FindFriendView: View {
         case .arrived(let label):
             Image(systemName: "mappin.circle.fill")
                 .font(.system(size: 120, weight: .semibold))
-                .foregroundStyle(LUColor.violet)
+                .foregroundStyle(LUColor.accent)
                 .accessibilityHidden(true)
             Text(label)
                 .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
@@ -209,10 +213,106 @@ struct FindFriendView: View {
                 .foregroundStyle(LUColor.textSecondary)
                 .accessibilityIdentifier("find.pin.unavailable")
         }
-        Text("Pin · " + PinWording.cardDetail(pin: pinFind.pin, now: now.timeIntervalSince1970))
-            .font(.footnote.monospacedDigit())
-            .foregroundStyle(LUColor.textSecondary)
-            .accessibilityIdentifier("find.pin.detail")
+
+        if pinFind.nav.bleCloseRange {
+            bleCloseRangeBadge(friend: friend)
+        }
+
+        VStack(spacing: 4) {
+            Text("Pin · \(pinFind.pin.lat), \(pinFind.pin.lon)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(LUColor.textSecondary)
+                .accessibilityIdentifier("find.pin.coords")
+            Text(PinWording.cardDetail(pin: pinFind.pin, now: now.timeIntervalSince1970))
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(LUColor.textSecondary)
+                .accessibilityIdentifier("find.pin.detail")
+        }
+
+        if let pairedFriend {
+            requestPinButton(for: pairedFriend, label: "Request updated location", now: now)
+                .controlSize(.small)
+        }
+    }
+
+    @ViewBuilder
+    private func bleCloseRangeBadge(friend: Radar6Friend?) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "dot.radiowaves.left.and.right")
+                .foregroundStyle(friend != nil ? LUColor.accent : LUColor.violet)
+            if let friend {
+                Text("Bluetooth signal · \(Radar6Wording.cardDistance(friend))")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(LUColor.accent)
+            } else {
+                Text("Close by — scanning Bluetooth nearby…")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(LUColor.textPrimary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(
+            (friend != nil ? LUColor.accent : LUColor.violet).opacity(0.14),
+            in: Capsule()
+        )
+        .accessibilityIdentifier(friend != nil ? "find.ble.closeRange" : "find.ble.scanning")
+    }
+
+    /// Friend has not shared a static pin yet: let the user request coordinates in one tap,
+    /// while showing close-range Bluetooth presence if already detected nearby.
+    @ViewBuilder
+    private func noPinSection(name: String, friend: Radar6Friend?, pairedFriend: PairedFriend?, now: Date) -> some View {
+        Image(systemName: friend != nil ? "dot.radiowaves.left.and.right" : "location.magnifyingglass")
+            .font(.system(size: 84, weight: .semibold))
+            .foregroundStyle(friend != nil ? LUColor.accent : LUColor.violet)
+            .accessibilityHidden(true)
+
+        if let friend {
+            Text("Bluetooth nearby")
+                .font(.system(size: 32, weight: .bold, design: .rounded))
+                .foregroundStyle(LUColor.textPrimary)
+                .accessibilityIdentifier("find.ble.nearby")
+            distanceText(Radar6Wording.findDistance(friend) ?? Radar6Wording.cardDistance(friend))
+            Text("Request \(name)'s location pin to get a compass arrow.")
+                .font(.footnote)
+                .foregroundStyle(LUColor.textSecondary)
+                .multilineTextAlignment(.center)
+        } else {
+            Text("No location pin yet")
+                .font(.system(size: 28, weight: .bold, design: .rounded))
+                .foregroundStyle(LUColor.textPrimary)
+                .accessibilityIdentifier("find.noPin")
+            Text("Ask \(name) to share their coordinates to point your compass toward them.")
+                .font(.footnote)
+                .foregroundStyle(LUColor.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+
+        if let pairedFriend {
+            requestPinButton(for: pairedFriend, label: PinWording.requestLocation, now: now)
+                .controlSize(.large)
+        }
+    }
+
+    @ViewBuilder
+    private func requestPinButton(for friend: PairedFriend, label: String, now: Date) -> some View {
+        let recentlyRequested = pinRequestedAt.map { now.timeIntervalSince($0) < 10 } ?? false
+        Button {
+            if appState.sendPinRequest(to: friend) {
+                pinRequestedAt = now
+            }
+        } label: {
+            Label(
+                recentlyRequested ? "Location requested" : label,
+                systemImage: recentlyRequested ? "checkmark.circle.fill" : "location.magnifyingglass"
+            )
+            .font(.subheadline.weight(.semibold))
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(recentlyRequested ? LUColor.accent : LUColor.violet)
+        .disabled(recentlyRequested)
+        .accessibilityIdentifier("find.requestLocation")
     }
 
     /// FIND-COMPASS (a72003be, docs/spec/FIND-COMPASS.md) for a friend without a pin: unchanged behaviour.

@@ -66,6 +66,58 @@ enum PinFindScreen: Equatable {
     }
 }
 
+/// Direct GPS-to-Pin compass navigation (human-lead 2026-12-13):
+/// Computes bearing & approximate distance directly from own `(ownLat, ownLon)` to the friend's static
+/// `(pin.latitude, pin.longitude)` without hiding the arrow on indoor GPS accuracy or F2 gates.
+/// Close-range Bluetooth proximity (`bleCloseRange`) activates ONLY once within `closeBleRadiusM` (15 m).
+struct DirectPinNav: Equatable {
+    static let closeBleRadiusM: Double = 15.0
+    static let arrivedRadiusM: Double = 3.0
+
+    let screen: PinFindScreen
+    let distanceM: Double?
+    /// True ONLY when within `closeBleRadiusM` of the friend's static pin.
+    let bleCloseRange: Bool
+
+    static func make(
+        ownLat: Double?,
+        ownLon: Double?,
+        pin: PinLink.Pin?,
+        headingDeg: Double?,
+        now: Double
+    ) -> DirectPinNav {
+        let st: PinLink.Status = pin.map { PinLink.status(t: $0.t, now: now) } ?? .expired
+        guard let pin, st == .fresh, now.isFinite else {
+            let label = st == .future ? PinLink.Labels.future : PinLink.Labels.expired
+            return DirectPinNav(screen: .unavailable(label: label), distanceM: nil, bleCloseRange: false)
+        }
+        guard let lat = ownLat, let lon = ownLon, lat.isFinite, lon.isFinite else {
+            return DirectPinNav(screen: .unavailable(label: PinLink.Labels.noFix), distanceM: nil, bleCloseRange: false)
+        }
+        let d = RadarDirectionMath.haversineDistanceMeters(
+            lat1: lat, lon1: lon, lat2: pin.latitude, lon2: pin.longitude
+        )
+        let rounded = PinLink.roundDistanceM(d)
+        let close = d <= closeBleRadiusM
+        if d <= arrivedRadiusM {
+            return DirectPinNav(
+                screen: .arrived(label: "You're right here (~\(PinLink.formatDistance(rounded)))"),
+                distanceM: rounded,
+                bleCloseRange: true
+            )
+        }
+        let bearing = RadarDirectionMath.initialBearingDegrees(
+            lat1: lat, lon1: lon, lat2: pin.latitude, lon2: pin.longitude
+        )
+        let distLabel = "~\(PinLink.formatDistance(rounded)) away"
+        guard let heading = headingDeg, heading.isFinite else {
+            return DirectPinNav(screen: .noDirection(label: distLabel), distanceM: rounded, bleCloseRange: close)
+        }
+        let angle = RadarDirectionMath.normalizeDegrees(bearing - heading)
+        return DirectPinNav(screen: .arrow(deg: angle, label: distLabel), distanceM: rounded, bleCloseRange: close)
+    }
+}
+
 extension CompassDialModel {
     /// The dial while Finding a friend who has a pin: same gating as the Find screen's pin branch.
     static func make(findFriendName name: String, pinScreen: PinFindScreen) -> CompassDialModel {
@@ -78,6 +130,15 @@ extension CompassDialModel {
         case .arrived(let label), .unavailable(let label):
             return CompassDialModel(arrowDeg: nil, friendName: name, caption: label)
         }
+    }
+
+    /// Direct GPS-to-Pin dial model, appending Bluetooth proximity only once within close range.
+    static func make(findFriendName name: String, directPin nav: DirectPinNav, bleNearby: Bool) -> CompassDialModel {
+        var model = make(findFriendName: name, pinScreen: nav.screen)
+        if nav.bleCloseRange && bleNearby {
+            model.caption = model.caption.isEmpty ? "Bluetooth nearby" : "\(model.caption) · Bluetooth nearby"
+        }
+        return model
     }
 }
 

@@ -8,6 +8,8 @@ struct RadarView: View {
     @State private var cardFriend: Radar6CardID?
     /// COMPASS tab: the Find screen is hidden ("Back to Compass") while its Find keeps running; the dial reopens it.
     @State private var findMinimized = false
+    /// Recent one-tap location requests sent from the Compass friend list (friendId -> timestamp).
+    @State private var requestedPins: [Data: Date] = [:]
 
     var body: some View {
         NavigationStack {
@@ -193,8 +195,13 @@ struct RadarView: View {
 
     private func pinLine(_ friendId: Data, now: Date) -> String? {
         guard let pin = appState.latestFreshPin(from: friendId, now: now) else { return nil }
-        return PinWording.friendListLine(guidance: appState.pinGuidance(to: pin, now: now), pin: pin,
-                                         now: now.timeIntervalSince1970)
+        let nav = appState.directPinNav(to: pin, now: now)
+        var parts = ["Pin"]
+        if let d = nav.distanceM {
+            parts.append("~\(PinLink.formatDistance(d)) away")
+        }
+        parts.append(PinLink.ageText(t: pin.t, now: now.timeIntervalSince1970))
+        return parts.joined(separator: " · ")
     }
 
     private func friendRow(_ row: FriendRow, now: Date) -> some View {
@@ -253,6 +260,26 @@ struct RadarView: View {
             .accessibilityIdentifier("radar.friend.\(hex)")
 
             VStack(alignment: .trailing, spacing: 6) {
+                if appState.latestFreshPin(from: row.id, now: now) == nil,
+                   let paired = appState.pairedFriends.first(where: { $0.id == row.id }) {
+                    let recentlyRequested = requestedPins[row.id].map { now.timeIntervalSince($0) < 10 } ?? false
+                    Button {
+                        if appState.sendPinRequest(to: paired) {
+                            requestedPins[row.id] = now
+                        }
+                    } label: {
+                        Label(
+                            recentlyRequested ? "Requested" : "Request",
+                            systemImage: recentlyRequested ? "checkmark" : "location.magnifyingglass"
+                        )
+                        .font(.caption2.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .tint(recentlyRequested ? LUColor.accent : LUColor.violet)
+                    .disabled(recentlyRequested)
+                    .accessibilityIdentifier("radar.request.\(hex)")
+                }
                 if appState.canOfferPrecisionUWB(for: row.id) {
                     let active = appState.isPrecisionUWBActive(for: row.id)
                     Button {

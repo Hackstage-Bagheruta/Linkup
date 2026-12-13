@@ -3981,6 +3981,28 @@ extension AppState {
         return (pin, pinGuidance(to: pin, now: now))
     }
 
+    /// Direct GPS-to-pin compass navigation using own `(lat, lon)` -> friend's static `(lat, lon)`.
+    /// Keeps a recent own GPS fix (up to 120 s) so indoor compass navigation never drops the arrow prematurely.
+    func directPinNav(to pin: PinLink.Pin?, now: Date = Date()) -> DirectPinNav {
+        let own = lastLocation.flatMap { location -> CLLocation? in
+            let age = now.timeIntervalSince(location.timestamp)
+            return location.horizontalAccuracy > 0 && age <= 120 ? location : nil
+        }
+        return DirectPinNav.make(
+            ownLat: own?.coordinate.latitude,
+            ownLon: own?.coordinate.longitude,
+            pin: pin,
+            headingDeg: headingDegrees,
+            now: now.timeIntervalSince1970
+        )
+    }
+
+    /// Direct pin navigation for the friend currently open in Find, or nil when the friend has no pin yet.
+    func findDirectPinNav(now: Date = Date(), liveFriendVisible: Bool) -> (pin: PinLink.Pin, nav: DirectPinNav)? {
+        guard let pin = findPin(now: now, liveFriendVisible: liveFriendVisible) else { return nil }
+        return (pin, directPinNav(to: pin, now: now))
+    }
+
     /// Chat "Find" on a pin card: open Find for that friend on the Compass tab.
     func findFromPin(_ friendId: Data) {
         startFind(friendId)

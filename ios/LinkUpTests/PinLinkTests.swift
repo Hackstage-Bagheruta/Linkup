@@ -241,4 +241,44 @@ final class PinLinkTests: XCTestCase {
         let noFix = PinLink.Guidance(state: .noFix, bearingDeg: nil, distanceM: nil, label: PinLink.Labels.noFix)
         XCTAssertEqual(PinWording.friendListLine(guidance: noFix, pin: pin, now: 1_786_492_700), "Pin · just now")
     }
+
+    /// Direct GPS-to-Pin compass arrow + close-range Bluetooth handoff (<= 15 m).
+    func testDirectPinNavArrowAndCloseBleHandoff() throws {
+        let now = 1_786_492_800.0
+        let pin = try XCTUnwrap(PinLink.parse("linkup://pin?lat=43.964269&lon=28.642998&acc=25&t=1786492790")?.pin)
+
+        // ~111 m south of pin -> arrow points North (bearing ~0°); facing 30° -> screen angle ~330°; BLE NOT active.
+        let far = DirectPinNav.make(ownLat: 43.963269, ownLon: 28.642998, pin: pin, headingDeg: 30, now: now)
+        guard case .arrow(let farDeg, let farLabel) = far.screen else {
+            return XCTFail("Expected direct arrow at ~111 m, got \(far.screen)")
+        }
+        XCTAssertEqual(farDeg, 330, accuracy: 2.0)
+        XCTAssertEqual(farLabel, "~110 m away")
+        XCTAssertFalse(far.bleCloseRange, "BLE handoff must stay inactive beyond 15 m")
+        let farDial = CompassDialModel.make(findFriendName: "Ana", directPin: far, bleNearby: true)
+        XCTAssertEqual(farDial.caption, "~110 m away", "Far dial must not show Bluetooth nearby")
+
+        // ~10 m south of pin (<= 15 m, > 3 m) -> STILL shows arrow even though pin.acc=25, AND activates BLE handoff.
+        let close = DirectPinNav.make(ownLat: 43.964179, ownLon: 28.642998, pin: pin, headingDeg: 0, now: now)
+        guard case .arrow(let closeDeg, let closeLabel) = close.screen else {
+            return XCTFail("Expected direct arrow at ~10 m, got \(close.screen)")
+        }
+        XCTAssertEqual(closeDeg, 0, accuracy: 2.0)
+        XCTAssertEqual(closeLabel, "~10 m away")
+        XCTAssertTrue(close.bleCloseRange, "BLE handoff activates within 15 m")
+        let closeDial = CompassDialModel.make(findFriendName: "Ana", directPin: close, bleNearby: true)
+        XCTAssertEqual(closeDial.caption, "~10 m away · Bluetooth nearby")
+
+        // <= 3 m -> arrived + BLE active.
+        let here = DirectPinNav.make(ownLat: 43.964260, ownLon: 28.642998, pin: pin, headingDeg: 0, now: now)
+        guard case .arrived = here.screen else {
+            return XCTFail("Expected arrived within 3 m, got \(here.screen)")
+        }
+        XCTAssertTrue(here.bleCloseRange)
+
+        // Missing own fix -> unavailable, BLE off.
+        let noFix = DirectPinNav.make(ownLat: nil, ownLon: nil, pin: pin, headingDeg: 0, now: now)
+        XCTAssertEqual(noFix.screen, .unavailable(label: PinLink.Labels.noFix))
+        XCTAssertFalse(noFix.bleCloseRange)
+    }
 }
