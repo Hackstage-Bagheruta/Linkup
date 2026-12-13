@@ -8,6 +8,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.linkup.app.protocol.CompassMode
 import org.linkup.app.protocol.WarmthState
 import org.linkup.app.ui.theme.LinkUpTheme
 
@@ -33,6 +34,7 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
     private val nameView: TextView
     private val sourcesView: TextView
     private val impreciseView: TextView
+    private val compassModeView: TextView
     private val warmthTitleView: TextView
     private val warmthTrendView: TextView
     private val findView: Radar6FindView
@@ -111,6 +113,17 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
             setPadding(0, dp(2), 0, 0)
         }
         column.addView(impreciseView)
+
+        // FIND-COMPASS: "Look around" / "No recent location" when the arrow is not allowed.
+        compassModeView = TextView(context).apply {
+            setTextColor(LinkUpTheme.accent)
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(0, dp(6), 0, 0)
+        }
+        column.addView(compassModeView)
 
         // FIND-WARMTH: the level by distance is the main Find state; the trend arrow is secondary.
         val warmthRow = LinearLayout(context).apply {
@@ -224,14 +237,19 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
         sourceLabel: String? = null,
         impreciseHint: String? = null,
         turn: TurnUi? = null,
+        compassMode: CompassMode = CompassMode.NO_DATA,
+        compassHint: String? = null,
     ) {
-        findView.setBearing(relativeBearingDeg)
+        // The arrow exists only in CompassMode.ARROW; look_around/no_data render the honest text.
+        findView.setBearing(if (compassMode == CompassMode.ARROW) relativeBearingDeg else null)
         findView.setDistance(distanceM, ageSec, accuracyM, label)
         applyWarmth(warmth)
         sourcesView.text = sourceLabel.orEmpty()
         sourcesView.visibility = if (sourceLabel.isNullOrBlank()) View.GONE else View.VISIBLE
         impreciseView.text = impreciseHint.orEmpty()
         impreciseView.visibility = if (impreciseHint.isNullOrBlank()) View.GONE else View.VISIBLE
+        compassModeView.text = compassHint.orEmpty()
+        compassModeView.visibility = if (compassHint.isNullOrBlank()) View.GONE else View.VISIBLE
         applyTurn(turn)
     }
 
