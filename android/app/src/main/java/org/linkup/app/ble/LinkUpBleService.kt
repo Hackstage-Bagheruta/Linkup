@@ -475,6 +475,36 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             val crowdSeed = org.linkup.app.protocol.CrowdKey.deriveCrowdSeed(reportKeyStore.getOrCreateSeed32())
             org.linkup.app.protocol.HeatmapUplink.sign(zone!!, level!!, bucket, now, crowdSeed)
         }.getOrNull() else null
+        // HEAT-GRID v2 uplink: same level/bucket, but keyed by our own ~50 m cell at ANY venue (no Nibiru zone).
+        val gridCell = if (loc != null && loc.hasAccuracy()) runCatching {
+            org.linkup.app.protocol.HeatGrid.cellIdOf(
+                Math.round(loc.latitude * 1_000_000.0),
+                Math.round(loc.longitude * 1_000_000.0),
+            )
+        }.getOrNull() else null
+        val gridEligible = loc != null && level != null && estimate.available && gridCell != null &&
+            org.linkup.app.protocol.HeatGridUplink.canUpload(
+                sharing,
+                estimate.activeForegroundSec,
+                estimate.deviceCount,
+                now - loc.time / 1000.0,
+                if (loc.hasAccuracy()) loc.accuracy.toDouble() else 0.0,
+                null,
+                now,
+            )
+        val gridUplink = if (gridEligible) runCatching {
+            val people = estimate.peopleMid
+            val gridBucket = when {
+                people == null -> org.linkup.app.protocol.HeatGridUplink.UNKNOWN_BUCKET
+                people < 25 -> 0
+                people < 100 -> 1
+                people < 300 -> 2
+                people < 1000 -> 3
+                else -> 4
+            }
+            val crowdSeed = org.linkup.app.protocol.CrowdKey.deriveCrowdSeed(reportKeyStore.getOrCreateSeed32())
+            org.linkup.app.protocol.HeatGridUplink.sign(gridCell!!, level!!, gridBucket, now, crowdSeed)
+        }.getOrNull() else null
         val accepted = workerExecutor.executeSafe {
             try {
                 heatmapSyncCoordinator.run(now, sharing, uplink) { acceptHeatmapFromSync(it) }
@@ -495,6 +525,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 if (ownCell != null) {
                     heatmapSyncCoordinator.runGrid(now, ownCell) { acceptHeatmapFromSync(it) }
                 }
+                heatmapSyncCoordinator.runGridUplink(now, sharing, gridUplink)
             } finally {
                 heatmapSyncRunning.set(false)
             }
