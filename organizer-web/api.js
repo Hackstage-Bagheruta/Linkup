@@ -234,11 +234,20 @@ export async function fetchDeskSnapshot(api) {
     api.venues(),
     api.announcements(),
   ]);
-  const errors = [reports, heat, venues, announcements]
-    .filter((result) => result.status === "rejected")
-    .map((result) => result.reason);
+  const feeds = { reports, heat, venues, announcements };
+  const feedErrors = {};
+  for (const [name, result] of Object.entries(feeds)) {
+    if (result.status === "rejected") feedErrors[name] = result.reason;
+  }
+  const errors = Object.values(feedErrors);
   const authExpired = errors.some((error) => error?.authExpired);
   if (authExpired) throw errors.find((error) => error?.authExpired);
+  /**
+   * `reports` is the one feed the desk cannot work without; heat, venues and announcements are
+   * panels that degrade on their own. ORG-DESK-OFFLINE: while the heat uplink is down the proxy
+   * answers 503 heatmap_unavailable, and counting that as a failed refresh meant no poll ever
+   * succeeded - the desk sat on "Offline - no successful sync yet" with 19 reports on screen.
+   */
   return {
     reports: reports.status === "fulfilled" ? reports.value : null,
     reportCounts: reports.status === "fulfilled" ? (reports.value?.serverCounts ?? null) : null,
@@ -246,6 +255,22 @@ export async function fetchDeskSnapshot(api) {
     venues: venues.status === "fulfilled" ? venues.value : null,
     announcements: announcements.status === "fulfilled" ? announcements.value : null,
     errors,
-    ok: errors.length === 0,
+    feedErrors,
+    failedFeeds: Object.keys(feedErrors),
+    ok: reports.status === "fulfilled",
+    degraded: errors.length > 0,
   };
+}
+
+/**
+ * The error that makes a refresh a failure, or null when the desk's required feed answered.
+ * Callers throw on this and record a successful sync otherwise, so a single degraded panel can
+ * never flip the desk to "Offline".
+ */
+export function snapshotError(snapshot) {
+  if (!snapshot || snapshot.ok) return null;
+  const first = snapshot.errors?.[0];
+  return first instanceof Error
+    ? first
+    : new ApiError({ status: 0, code: "partial", message: "Part of the desk did not answer." });
 }

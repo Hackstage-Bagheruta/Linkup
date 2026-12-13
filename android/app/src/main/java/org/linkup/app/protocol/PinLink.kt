@@ -218,6 +218,9 @@ object PinLinkCodec {
     /** PIN-1 v1.1: the arrived rule on the raw distance, against the fixed 3 m radius (inclusive). */
     fun isArrived(d: Double): Boolean = d <= PinConstants.ARRIVED_M
 
+    /** PIN-1 v1.1: the bleCloseRange rule on the raw distance, against the fixed 15 m radius (inclusive). */
+    fun isBleClose(d: Double): Boolean = d <= PinConstants.BLE_HANDOFF_M
+
     /**
      * Compass guidance from the receiver's LIVE position toward a STATIC pin, evaluated in the
      * PIN-1 §5 order. A non-finite `now` fails closed to expired (never an arrow).
@@ -255,7 +258,7 @@ object PinLinkCodec {
         val d = Radar3.haversineMeters(ownLat!!, ownLon!!, pinLat, pinLon)
         val distanceM = roundDistanceM(d)
         // v1.1: BLE proximity is shown inside 15 m; the fixed 3 m radius is the only arrived rule.
-        val bleCloseRange = d <= PinConstants.BLE_HANDOFF_M
+        val bleCloseRange = isBleClose(d)
         if (isArrived(d)) {
             return PinGuidance(
                 state = GuidanceState.ARRIVED,

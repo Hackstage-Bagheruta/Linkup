@@ -2,6 +2,7 @@ package org.linkup.app.protocol
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -43,6 +44,7 @@ class CompassStateTest {
                 haloM = raw.getDouble("haloM"),
                 label = raw.getString("label"),
                 rssiOverride = raw.optBoolean("rssiOverride", false),
+                trueDistanceM = optDouble(raw, "trueDistanceM"),
             )
             "list" -> CompassPlot.ListRow(
                 distanceM = optDouble(raw, "distanceM"),
@@ -94,6 +96,15 @@ class CompassStateTest {
             assertNotNull("$where precisionM", actual.precisionM)
             assertEquals("$where precisionM", precision, actual.precisionM!!, tol)
         }
+        val distText = if (!expected.has("distanceText") || expected.isNull("distanceText")) null else expected.getString("distanceText")
+        assertEquals("$where distanceText", distText, actual.distanceText)
+        val wedge = optDouble(expected, "wedgeDeg")
+        if (wedge == null) {
+            assertNull("$where wedgeDeg", actual.wedgeDeg)
+        } else {
+            assertNotNull("$where wedgeDeg", actual.wedgeDeg)
+            assertEquals("$where wedgeDeg", wedge, actual.wedgeDeg!!, tol)
+        }
         assertTrue("$where mode/state.mode agree", actual.mode == actual.state.mode)
         if (checkState) assertState(expected.getJSONObject("state"), actual.state, tol, where)
     }
@@ -105,6 +116,70 @@ class CompassStateTest {
         assertEquals(constants.getInt("arrowEnterTicks"), FindCompass.ARROW_ENTER_TICKS)
         assertEquals(constants.getLong("arrowExitSec"), FindCompass.ARROW_EXIT_SEC)
         assertEquals(constants.getDouble("maxHeadingAccuracyDeg"), FindCompass.MAX_HEADING_ACCURACY_DEG, 0.0)
+        assertEquals(constants.getDouble("maxWedgeDeg"), FindCompass.MAX_WEDGE_DEG, 0.0)
+        assertEquals(constants.getDouble("bandRightHereM"), FindCompass.BAND_RIGHT_HERE_M, 0.0)
+        assertEquals(constants.getDouble("bandNearbyM"), FindCompass.BAND_NEARBY_M, 0.0)
+        assertEquals(constants.getDouble("bandSameAreaM"), FindCompass.BAND_SAME_AREA_M, 0.0)
+        assertEquals(constants.getDouble("poorHaloM"), FindCompass.POOR_HALO_M, 0.0)
+    }
+
+    @Test
+    fun bandsGroupMatchesTheCoreVectors() {
+        val vectors = loadVectors()
+        val tol = tol(vectors)
+        val bands = vectors.getJSONObject("bands")
+        val text = bands.getJSONArray("text")
+        val ticks = bands.getJSONArray("ticks")
+        assertEquals(9, text.length())
+        assertEquals(3, ticks.length())
+        for (i in 0 until text.length()) {
+            val c = text.getJSONObject(i)
+            val id = c.getString("id")
+            val input = c.getJSONObject("input")
+            val want = c.getJSONObject("expected")
+            val p = parsePlot(if (!input.has("plot") || input.isNull("plot")) null else input.getJSONObject("plot"))
+            val expText = if (!want.has("distanceText") || want.isNull("distanceText")) null else want.getString("distanceText")
+            val gotText = FindCompass.distanceText(p)
+            assertEquals("$id distanceText", expText, gotText)
+            if (p is CompassPlot.Point) assertNotEquals(id, "close by", gotText)
+            val expWedge = optDouble(want, "wedgeDeg")
+            val gotWedge = FindCompass.wedgeDeg(p)
+            if (expWedge == null) {
+                assertNull("$id wedgeDeg", gotWedge)
+            } else {
+                assertNotNull("$id wedgeDeg", gotWedge)
+                assertEquals("$id wedgeDeg", expWedge, gotWedge!!, tol)
+            }
+        }
+        for (i in 0 until ticks.length()) {
+            val c = ticks.getJSONObject(i)
+            val id = c.getString("id")
+            val input = c.getJSONObject("input")
+            val expected = c.getJSONObject("expected")
+            val plot = parsePlot(if (!input.has("plot") || input.isNull("plot")) null else input.getJSONObject("plot"))
+            val result = FindCompass.tick(
+                plot = plot,
+                headingDeg = optDouble(input, "headingDeg"),
+                headingAccuracyDeg = optDouble(input, "headingAccuracyDeg"),
+                prevState = parseState(if (!input.has("prevState") || input.isNull("prevState")) null else input.getJSONObject("prevState")),
+                now = optLong(input, "now") ?: 0L,
+            )
+            assertEquals("$id mode", expected.getString("mode"), result.mode.wire)
+            val arrow = optDouble(expected, "arrowDeg")
+            if (arrow == null) assertNull("$id arrowDeg", result.arrowDeg)
+            else {
+                assertNotNull("$id arrowDeg", result.arrowDeg)
+                assertEquals("$id arrowDeg", arrow, result.arrowDeg!!, tol)
+            }
+            val distText = if (!expected.has("distanceText") || expected.isNull("distanceText")) null else expected.getString("distanceText")
+            assertEquals("$id distanceText", distText, result.distanceText)
+            val wedge = optDouble(expected, "wedgeDeg")
+            if (wedge == null) assertNull("$id wedgeDeg", result.wedgeDeg)
+            else {
+                assertNotNull("$id wedgeDeg", result.wedgeDeg)
+                assertEquals("$id wedgeDeg", wedge, result.wedgeDeg!!, tol)
+            }
+        }
     }
 
     @Test

@@ -42,7 +42,10 @@ struct MessagesView: View {
                         }
 
                         if let pairingBanner = appState.pairingStatusBanner,
-                           pairingBanner != appState.statusBanner {
+                           ConversationBannerPolicy.showsPairingBanner(
+                               status: appState.statusBanner,
+                               pairing: pairingBanner
+                           ) {
                             Section {
                                 Label(pairingBanner, systemImage: "person.2.wave.2.fill")
                                     .font(.caption)
@@ -72,14 +75,6 @@ struct MessagesView: View {
                             }
                             .listRowBackground(LUColor.surface1)
                         }
-
-                        if let pairingBanner = appState.pairingStatusBanner {
-                Label(pairingBanner, systemImage: "person.2.wave.2.fill")
-                    .font(.caption)
-                    .foregroundStyle(.blue)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal)
-            }
 
             if let error = appState.errorMessage {
                             Section {
@@ -775,9 +770,24 @@ private struct FriendAvatar: View {
 
 // MARK: - QR Pairing & URI Import Sheet
 
+/// QR-PAIR-FIX: how the own pairing code is shown (rendering only; the URI and its bytes are unchanged).
+enum QRDisplayPolicy {
+    /// Fits inside a Form row on a 375 pt wide iPhone with the plate padding and corner brackets.
+    static let sidePoints: CGFloat = 250
+    /// Brightness floor while the code is on screen; a brighter screen is never dimmed.
+    static let minBrightness: CGFloat = 0.85
+
+    static func boostedBrightness(current: CGFloat) -> CGFloat {
+        max(current, minBrightness)
+    }
+}
+
 struct QRPairingSheet: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    /// QR-PAIR-FIX: screen brightness before the code was shown, restored when it is hidden.
+    @State private var brightnessBeforeQR: CGFloat?
 
     @State private var nameInput: String = ""
     @State private var uriInput: String = ""
@@ -812,11 +822,13 @@ struct QRPairingSheet: View {
                     VStack(spacing: 12) {
                         if let qrImage = generateQRCode(from: activeQRURI) {
                             // Quiet zone stays white for scanners; pink corner brackets mark the QR (REDESIGN-3).
+                            // QR-PAIR-FIX: a v=2 code is ~53 modules; at 210 pt each module was ~4 pt and the
+                            // other phone had to come very close. Larger modules scan from arm's length.
                             Image(uiImage: qrImage)
                                 .interpolation(.none)
                                 .resizable()
                                 .scaledToFit()
-                                .frame(width: 210, height: 210)
+                                .frame(width: QRDisplayPolicy.sidePoints, height: QRDisplayPolicy.sidePoints)
                                 .padding(10)
                                 .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
                                 .padding(8)
@@ -965,6 +977,18 @@ struct QRPairingSheet: View {
             .onAppear {
                 nameInput = appState.displayName
                 appState.refreshPairingV2Token()
+                boostBrightnessForQR()
+            }
+            .onDisappear {
+                restoreBrightnessAfterQR()
+            }
+            .onChange(of: scenePhase) { phase in
+                // The app's brightness change outlives the app: give it back when leaving, re-apply on return.
+                if phase == .active {
+                    boostBrightnessForQR()
+                } else {
+                    restoreBrightnessAfterQR()
+                }
             }
             .sheet(isPresented: $showingScanner) {
                 QRScannerView()
@@ -980,6 +1004,20 @@ struct QRPairingSheet: View {
                 }
             )
         }
+    }
+
+    /// QR-PAIR-FIX: at night (auto-brightness low, dark UI) the other camera could not lock onto the code.
+    private func boostBrightnessForQR() {
+        guard brightnessBeforeQR == nil else { return }
+        let screen = UIScreen.main
+        brightnessBeforeQR = screen.brightness
+        screen.brightness = QRDisplayPolicy.boostedBrightness(current: screen.brightness)
+    }
+
+    private func restoreBrightnessAfterQR() {
+        guard let previous = brightnessBeforeQR else { return }
+        UIScreen.main.brightness = previous
+        brightnessBeforeQR = nil
     }
 
     private func generateQRCode(from string: String) -> UIImage? {

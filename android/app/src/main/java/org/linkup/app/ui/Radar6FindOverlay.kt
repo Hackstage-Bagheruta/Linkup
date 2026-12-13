@@ -46,6 +46,9 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
     /** Set by MainActivity: stops the bridge session and hides this overlay. */
     var onExit: (() -> Unit)? = null
 
+    /** Set by MainActivity: hides the overlay to the Compass dial but KEEPS the Find session running. */
+    var onMinimize: (() -> Unit)? = null
+
     /** Starts (or restarts) the body-turn capture. */
     var onStartTurn: (() -> Unit)? = null
 
@@ -94,6 +97,24 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { marginStart = dp(10) }
         }
+        // COMPASS parity: minimize back to the dial without ending the Find session.
+        val minimizeButton = TextView(context).apply {
+            text = "\u2304"
+            setTextColor(LinkUpTheme.textSecondary)
+            textSize = 20f
+            gravity = Gravity.CENTER
+            background = LinkUpTheme.glassPill(context)
+            setPadding(dp(10), dp(2), dp(10), dp(4))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Back to Compass"
+            setOnClickListener { onMinimize?.invoke() }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(8) }
+        }
+        header.addView(minimizeButton)
         header.addView(nameView)
         header.addView(exitButton)
         column.addView(header)
@@ -148,6 +169,9 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
         }
         warmthRow.addView(warmthTitleView)
         warmthRow.addView(warmthTrendView)
+        // COMPASS decision: Find shows the arrow + remaining distance, not the flame/"Very hot"
+        // level. FIND-WARMTH still runs for its level-change haptic in MainActivity.
+        warmthRow.visibility = View.GONE
         column.addView(warmthRow)
 
         findView = Radar6FindView(context).apply {
@@ -239,17 +263,22 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
         turn: TurnUi? = null,
         compassMode: CompassMode = CompassMode.NO_DATA,
         compassHint: String? = null,
+        compassWedgeDeg: Double? = null,
     ) {
         // The arrow exists only in CompassMode.ARROW; look_around/no_data render the honest text.
+        val activeWedge = if (compassMode == CompassMode.ARROW) compassWedgeDeg?.takeIf { it.isFinite() && it > 0.0 } else null
         findView.setBearing(if (compassMode == CompassMode.ARROW) relativeBearingDeg else null)
+        findView.setCompassWedge(activeWedge)
         findView.setDistance(distanceM, ageSec, accuracyM, label)
         applyWarmth(warmth)
         sourcesView.text = sourceLabel.orEmpty()
         sourcesView.visibility = if (sourceLabel.isNullOrBlank()) View.GONE else View.VISIBLE
         impreciseView.text = impreciseHint.orEmpty()
         impreciseView.visibility = if (impreciseHint.isNullOrBlank()) View.GONE else View.VISIBLE
-        compassModeView.text = compassHint.orEmpty()
-        compassModeView.visibility = if (compassHint.isNullOrBlank()) View.GONE else View.VISIBLE
+        val modeNote = compassHint?.takeIf { it.isNotBlank() }
+            ?: activeWedge?.let { "arrow \u00B1${Math.round(it)}\u00B0" }
+        compassModeView.text = modeNote.orEmpty()
+        compassModeView.visibility = if (modeNote.isNullOrBlank()) View.GONE else View.VISIBLE
         applyTurn(turn)
     }
 

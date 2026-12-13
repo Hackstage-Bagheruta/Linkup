@@ -228,6 +228,25 @@ sealed class ResponderConfirmOutcome {
     data object NoActivePrompt : ResponderConfirmOutcome()
 }
 
+/**
+ * QR-PAIR-FIX (iOS `PairingScanDecision`): what a fresh scan of a peer's v=2 QR should do, given any pairing
+ * already running with that peer. Local UX policy only: no frame is built, changed or dropped by it.
+ */
+enum class PairingScanDecision {
+    /** Nothing running with this peer (or the old attempt is dead / was for an older QR): send FRIEND_REQ. */
+    START,
+
+    /**
+     * The same QR (same token t) was already scanned and that request is still live. A second FRIEND_REQ
+     * would replace the session, so the first FRIEND_ACK is dropped as unknown_req while the peer drops the
+     * second request as prompt_busy: neither phone would ever reach a matching code.
+     */
+    ALREADY_WAITING,
+
+    /** The peer's own request to us is on screen: answering it pairs both ways. */
+    ALREADY_RESPONDING,
+}
+
 data class PairingTimeoutEvent(
     val role: PairingPromptState.Role,
     val peerDisplayName: String,
@@ -359,6 +378,35 @@ class PairingEngine(
     fun isWaitingForAck(nowSec: Long = clockSec()): Boolean {
         val i = initiatorSession ?: return false
         return i.sasCode == null && nowSec <= i.ackDeadlineSec
+    }
+
+    // --- QR-PAIR-FIX: scan guard & crossed-scan tie-break (identical to iOS PairingEngine) ---
+
+    private fun InitiatorSession.isLive(nowSec: Long): Boolean =
+        if (sasCode == null) nowSec <= ackDeadlineSec else nowSec <= sasDeadlineSec
+
+    /** See [PairingScanDecision]. */
+    @Synchronized
+    fun scanDecision(peerUserId: Bytes8, qrToken16: ByteArray, nowSec: Long = clockSec()): PairingScanDecision {
+        responderSession?.let { r ->
+            if (r.peerUserId == peerUserId && !r.finalized && nowSec <= r.deadlineSec) {
+                return PairingScanDecision.ALREADY_RESPONDING
+            }
+        }
+        initiatorSession?.let { i ->
+            if (i.peerUserId == peerUserId && i.qrToken16.contentEquals(qrToken16) && i.isLive(nowSec)) {
+                return PairingScanDecision.ALREADY_WAITING
+            }
+        }
+        return PairingScanDecision.START
+    }
+
+    /** `msg_id` of our own FRIEND_REQ to [peerUserId] while that session exists (to purge it from the outbox). */
+    @Synchronized
+    fun outboundReqMsgId(peerUserId: Bytes8? = null): Bytes8? {
+        val i = initiatorSession ?: return null
+        if (peerUserId != null && i.peerUserId != peerUserId) return null
+        return i.reqMsgId
     }
 
     // --- Initiator (A) flow ---
@@ -632,6 +680,21 @@ class PairingEngine(
             }
         }
 
+        // 7. QR-PAIR-FIX crossed scans: we also sent this peer a FRIEND_REQ (both people scanned). Answering
+        //    both leaves each phone showing the code of a DIFFERENT transcript, so the codes never match.
+        //    Keep one transcript on both phones: ours if the peer already answered it or we have the lower
+        //    user_id (drop theirs as prompt_busy, the token stays unused); otherwise answer theirs and retire
+        //    ours (the service also purges our queued FRIEND_REQ).
+        var retiresInitiatorSession = false
+        initiatorSession?.let { i ->
+            if (i.peerUserId == frame.srcId && i.isLive(nowSec)) {
+                if (i.nonceB16 != null || initiatorWinsCrossedScan(ownUserId, frame.srcId)) {
+                    return FriendReqOutcome.Drop(DropReason.PROMPT_BUSY)
+                }
+                retiresInitiatorSession = true
+            }
+        }
+
         // All checks passed -> record seen req_msg_id and emit signed FRIEND_ACK with fresh nonce_B.
         replayStore.markReqSeen(frame.msgId, frame.expiresAt + BleSpec.CLOCK_SKEW_SEC, nowSec)
         val nonceB = explicitNonceB16?.copyOf() ?: V13Crypto.randomBytes(16, random)
@@ -670,6 +733,7 @@ class PairingEngine(
             peerFingerprint8 = fp8,
             deadlineSec = deadline,
         )
+        if (retiresInitiatorSession) initiatorSession = null
         val prompt = PairingPromptState(
             role = PairingPromptState.Role.RESPONDER_B,
             peerUserId = frame.srcId,
@@ -978,6 +1042,15 @@ class PairingEngine(
         payload = confirmMsgId.bytes,
         signature = null,
     )
+
+    companion object {
+        /**
+         * QR-PAIR-FIX crossed scans: the transcript started by the lower user_id (unsigned lexicographic, the
+         * same order as the SAS salt) is kept on both phones. Lowercase hex compares exactly like unsigned bytes.
+         */
+        fun initiatorWinsCrossedScan(ownUserId: Bytes8, peerUserId: Bytes8): Boolean =
+            ownUserId.toHex() < peerUserId.toHex()
+    }
 
     private fun consumeResponderSessionLocked(nowSec: Long) {
         responderSession?.let { r ->

@@ -81,7 +81,7 @@ struct CompassDialView: View {
         let screen = FindCompass.screen(appState.findCompass, hasFriend: friend != nil,
                                         headingDeg: appState.headingDegrees,
                                         headingAccuracyDeg: appState.findCompassHeadingAccuracyDeg)
-        let distance = Radar6Wording.findDistance(friend) ?? appState.findCompass?.label
+        let distance = appState.findCompass?.distanceText ?? Radar6Wording.findDistance(friend) ?? appState.findCompass?.label
         return CompassDialModel.make(findFriendName: name, screen: screen, distance: distance)
     }
 

@@ -399,16 +399,28 @@ public final class RelayEngine {
         } else if frame.type == .bcast, frame.broadcastPayload?.kind == .heatmap {
             // HEAT-0 §5.5: key_id 1..8, src_id binding, payload layout and signature in one pass (HeatmapCodec).
             // future_timestamp / expired are applied by the heatmap store, not here (SPEC §6.1 unchanged).
+            // HEAT-GRID v2: the same kind carries payload version 2 (a ~50 m cell grid). The version byte picks the
+            // decoder so v1 and v2 are never reinterpreted as each other; both verify the organizer signature here,
+            // before dedup insert and relay, exactly like Android FrameCodec + RelayEngine.
             let keyId = frame.broadcastPayload?.keyId ?? 0
-            switch HeatmapCodec.decode(frame: frame, keyStore: keyStore) {
-            case .success:
-                eventLogger?.logBcastVerify(frame: frame, ok: true, keyId: keyId, peerId: peerId)
-            case let .failure(error):
-                let reason = HeatmapCodec.dropReason(for: error)
+            let failure: DropReason?
+            if HeatGridCodec.isGridPayload(frame.payload) {
+                switch HeatGridCodec.decode(frame: frame, keyStore: keyStore) {
+                case .success: failure = nil
+                case let .failure(error): failure = HeatGridCodec.dropReason(for: error)
+                }
+            } else {
+                switch HeatmapCodec.decode(frame: frame, keyStore: keyStore) {
+                case .success: failure = nil
+                case let .failure(error): failure = HeatmapCodec.dropReason(for: error)
+                }
+            }
+            if let reason = failure {
                 eventLogger?.logBcastVerify(frame: frame, ok: false, keyId: keyId, peerId: peerId)
                 eventLogger?.logDrop(reason: reason.rawValue, frame: frame, peerId: peerId)
                 return .drop(reason)
             }
+            eventLogger?.logBcastVerify(frame: frame, ok: true, keyId: keyId, peerId: peerId)
         } else if frame.type == .bcast {
             let keyId = frame.broadcastPayload?.keyId ?? 0
             switch keyStore.verify(frame: frame) {

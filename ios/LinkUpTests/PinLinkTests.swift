@@ -40,6 +40,8 @@ final class PinLinkTests: XCTestCase {
         XCTAssertEqual((c["max_t"] as? NSNumber)?.int64Value, PinLink.maxT)
         XCTAssertEqual(optionalNumber(c["ttl_sec"]), PinLink.ttlSec)
         XCTAssertEqual(optionalNumber(c["future_skew_sec"]), PinLink.futureSkewSec)
+        XCTAssertEqual(optionalNumber(c["arrived_m"]), PinLink.arrivedM)
+        XCTAssertEqual(optionalNumber(c["ble_handoff_m"]), PinLink.bleHandoffM)
         let labels = try XCTUnwrap(c["labels"] as? [String: String])
         XCTAssertEqual(labels["expired"], PinLink.Labels.expired)
         XCTAssertEqual(labels["future"], PinLink.Labels.future)
@@ -157,10 +159,10 @@ final class PinLinkTests: XCTestCase {
         }
     }
 
-    /// Pure helpers at EXACT ties (the guidance group avoids ties): half away from zero, inclusive arrived.
+    /// Pure helpers at EXACT ties (the guidance group avoids ties): half away from zero, inclusive arrived and BLE (d == 15).
     func testRoundingVectors() throws {
         let cases = try XCTUnwrap(try loadVectors()["rounding"] as? [[String: Any]])
-        XCTAssertEqual(cases.count, 20)
+        XCTAssertEqual(cases.count, 21)
         for v in cases {
             let id = v["id"] as? String ?? "?"
             let input = try XCTUnwrap(v["input"] as? [String: Any])
@@ -174,6 +176,9 @@ final class PinLinkTests: XCTestCase {
                 XCTAssertEqual(PinLink.roundBearingDeg(number(input["b"])), optionalNumber(expected["bearingDeg"]), id)
             case "arrived":
                 XCTAssertEqual(PinLink.isArrived(d: number(input["d"])), expected["arrived"] as? Bool, id)
+            case "ble_close":
+                XCTAssertEqual(PinLink.isArrived(d: number(input["d"])), expected["arrived"] as? Bool, id)
+                XCTAssertEqual(PinLink.isBleClose(d: number(input["d"])), expected["bleCloseRange"] as? Bool, id)
             default:
                 XCTFail("\(id): unknown fn")
             }

@@ -125,6 +125,7 @@ import org.linkup.app.ui.OrganizerKeyConfirmDialog
 import org.linkup.app.ui.PoiMeetingTarget
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
+import org.linkup.app.ui.CompassDialView
 import org.linkup.app.ui.RadarCanvasView
 import org.linkup.app.ui.Radar6CanvasLayout
 import org.linkup.app.ui.Radar6FindOverlay
@@ -138,7 +139,7 @@ import kotlin.math.roundToInt
  * Three-tab LinkUp Android UI matching iOS visual parity (docs/ui-ref/ios/):
  * - Tab 0: Radar (status pills, 300dp concentric radar, Nearby Peers cards)
  * - Tab 1: Messages (Paired Friends list + iOS-style chat thread & composer sheet)
- * - Tab 2: Stages & Alerts (Live Stages cards w/ 4-bar crowd meter + HLL pill, Signed Broadcasts)
+ * - Tab 2: Alerts (Announcements + map; Live Stages/Up Next/wait pills removed, parity with iOS main)
  * Debug logs & demo tools live strictly inside modal Event Log / Pair & Keys sheets.
  */
 class MainActivity : Activity(), LinkUpUiListener {
@@ -157,6 +158,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var lastQrUriRendered: String? = null
     private var lastQrStatus: String = ""
     private var lastQrStatusIsError: Boolean = false
+    /** QR-PAIR-FIX: a scan result that arrived before the service binding (see onActivityResult). */
+    private var pendingScannedQrUri: String? = null
     private var activeSasDialog: AlertDialog? = null
     /** RADAR-3 §3: the one-time "share your position" prompt is showing. */
     private var locationPromptShowing = false
@@ -190,6 +193,10 @@ class MainActivity : Activity(), LinkUpUiListener {
     private val red get() = LinkUpTheme.alert
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    /** QR-PAIR-FIX: side of the white QR plate in the pairing sheet (fits the dialog on a 360 dp phone). */
+    private fun qrPlateSidePx(): Int =
+        minOf(dp(280), resources.displayMetrics.widthPixels - dp(110)).coerceAtLeast(dp(210))
 
     private fun withAlpha(color: Int, alphaFraction: Float): Int =
         LinkUpTheme.withAlpha(color, alphaFraction)
@@ -230,6 +237,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var radarLimitedModeSettings: TextView
     private lateinit var radarHeadingToggle: TextView
     private lateinit var radarCanvas: RadarCanvasView
+    private lateinit var compassDial: CompassDialView
     private var currentHeadingAccuracy: Int = CompassAccuracy.MEDIUM
     private var radarHeadingUp: Boolean = true
     private lateinit var nearbyHeaderTitle: TextView
@@ -283,7 +291,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var lastRenderedConversationMsgCount: Int = -1
     private var backInvokedCallback: Any? = null
 
-    // Tab 2: Stages & Alerts (List | Map segmented control)
+    // Tab 2: Alerts (List | Map segmented control)
     private lateinit var mainScrollView: ScrollView
     private lateinit var stagesSegmentBar: LinearLayout
     private lateinit var segListBtn: Button
@@ -346,6 +354,10 @@ class MainActivity : Activity(), LinkUpUiListener {
                 openAnnouncementsFromNotification()
             }
             svc.setActiveChatPeer(conversationNav.openPeerId())
+            pendingScannedQrUri?.let { uri ->
+                pendingScannedQrUri = null
+                applyQrImportOutcome(svc.importQrUri(uri))
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -1173,9 +1185,15 @@ class MainActivity : Activity(), LinkUpUiListener {
         if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK) {
             val uri = data?.getStringExtra(QrScanActivity.EXTRA_QR_URI)?.trim()
             if (!uri.isNullOrEmpty()) {
-                val res = bleService?.importQrUri(uri)
-                    ?: QrImportOutcome(ReleaseWording.SERVICE_NOT_READY_ERROR, isError = true)
-                applyQrImportOutcome(res)
+                val svc = bleService
+                if (svc == null) {
+                    // QR-PAIR-FIX: if this activity was recreated while the camera was open, the service binding
+                    // is not back yet when the result arrives; the scan was dropped as "not ready". Apply it
+                    // as soon as the service connects instead.
+                    pendingScannedQrUri = uri
+                } else {
+                    applyQrImportOutcome(svc.importQrUri(uri))
+                }
             }
         }
     }
@@ -1250,9 +1268,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             conversationNav.selectTab(idx)
         }
         appTitle.text = when (idx) {
-            0 -> "Radar"
+            0 -> "Compass"
             1 -> ConversationNavController.TAB_LABEL_CONVERSATIONS
-            else -> "Stages & Alerts"
+            else -> "Alerts"
         }
         compassChipView.visibility = if (idx == 0) View.VISIBLE else View.GONE
         radarToolPill.visibility = if (idx == 0) View.VISIBLE else View.GONE
@@ -1313,6 +1331,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         if (festivalMapView != null) return
         val mv = FestivalMapView(this).apply {
             heatmapProvider = { bleService?.heatmapSnapshot() }
+            gridHeatProvider = { bleService?.heatGridSnapshot() }
             onStageTap = { stageName -> showStageCardSheet(stageName) }
             onPoiFeatureTap = { feature -> showPoiSheet(feature.kind, feature.name, feature) }
             onPoiTap = { kind, name -> showPoiSheet(kind, name, null) }
@@ -2015,7 +2034,11 @@ class MainActivity : Activity(), LinkUpUiListener {
     /** Pushes the service's Find snapshot into the overlay on the existing 1 s render cadence. */
     private fun updateRadar6FindOverlay() {
         val overlay = radar6FindOverlay ?: return
-        val peerIdHex = radar6FindPeerId ?: return
+        val peerIdHex = radar6FindPeerId
+        if (peerIdHex == null) {
+            compassDial.setState(currentHeadingDeg, null, null, "Tap Find on a friend")
+            return
+        }
         val bridge = bleService as? Radar6FindBridge ?: return
         val snapshot = bridge.radar6FindSnapshot()?.takeIf { it.peerIdHex == peerIdHex }
         val point = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
@@ -2031,6 +2054,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         var compassLabel: String? = null
         var compassHint: String? = null
         var compassAccuracyM: Double? = null
+        var compassWedgeDeg: Double? = null
         val pin = radar6FindPeerBytes?.let { latestPin(it, radar6FindPeerName ?: "") }
         if (pin != null) {
             val own = (bleService as? LinkUpBleService)?.ownRadarFix(nowSec)
@@ -2077,6 +2101,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                     bearingKnown = it.bearingKnown,
                     haloM = it.haloM,
                     label = it.label,
+                    trueDistanceM = it.trueDistanceM,
                 )
             } ?: snapshot?.let {
                 CompassPlot.ListRow(
@@ -2097,7 +2122,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             radar6CompassState = compass.state
             compassArrowDeg = compass.arrowDeg
             compassMode = compass.mode
-            compassLabel = compass.label
+            compassLabel = compass.distanceText ?: compass.label
+            compassWedgeDeg = compass.wedgeDeg
             compassHint = when (compass.mode) {
                 CompassMode.ARROW -> null
                 CompassMode.LOOK_AROUND -> "Look around \u2014 direction unknown, follow the warmth"
@@ -2131,6 +2157,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             impreciseHint = hints?.detail,
             compassMode = compassMode,
             compassHint = compassHint,
+            compassWedgeDeg = compassWedgeDeg,
             turn = Radar6FindOverlay.TurnUi(
                 active = radar6TurnActive,
                 relativeBearingDeg = turnRelativeBearingDeg,
@@ -2138,6 +2165,20 @@ class MainActivity : Activity(), LinkUpUiListener {
                 progressText = turnProgress?.let { radar6TurnProgressText(it) },
                 bearingText = turnEstimate?.let { radar6TurnBearingText(it) },
             ),
+        )
+        // COMPASS dial: same state as the Find screen; no arrow in look_around/no_data.
+        val dialCaption = when {
+            compassMode == CompassMode.ARROW -> compassLabel ?: ""
+            compassHint != null && compassLabel != null && compassHint != compassLabel ->
+                "$compassHint \u00B7 $compassLabel"
+            compassHint != null -> compassHint!!
+            else -> compassLabel ?: ""
+        }
+        compassDial.setState(
+            headingDeg = currentHeadingDeg,
+            arrowDeg = compassArrowDeg,
+            friendName = radar6FindPeerName,
+            caption = dialCaption,
         )
     }
 
@@ -2374,11 +2415,12 @@ class MainActivity : Activity(), LinkUpUiListener {
         // Tab 1: Messages
         renderMessagesTab(svc, pairedLive)
 
-        // Tab 2: Stages & Alerts + LOW-6 map report markers
+        // Tab 2: Alerts + LOW-6 map report markers
         renderStagesTab(svc)
         festivalMapView?.let { mv ->
             mv.setReports(svc.activeMapReportsSnapshot())
             mv.setHeatmap(svc.heatmapSnapshot())
+            mv.setHeatGrid(svc.heatGridSnapshot())
             mv.updateReportButtonState()
             mv.currentFreshFix()?.let { (lat, lon) -> maybePromptNearbyReport(lat, lon) }
         }
@@ -2389,7 +2431,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         qrUriView.visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
         if (pairUri != lastQrUriRendered) {
             lastQrUriRendered = pairUri
-            runCatching { QrCodeRenderer.renderQrBitmap(pairUri, 440) }.getOrNull()?.let {
+            // QR-PAIR-FIX: render at the view's own pixel size (minus the plate padding) so modules are not
+            // resampled (the old fixed 440 px bitmap was scaled into ~190 dp and blurred module edges).
+            val qrPx = (qrPlateSidePx() - 2 * dp(10)).coerceAtLeast(dp(160))
+            runCatching { QrCodeRenderer.renderQrBitmap(pairUri, qrPx) }.getOrNull()?.let {
                 qrImageView.setImageBitmap(it)
             }
         }
@@ -2886,7 +2931,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         toolbarRow.addView(compassChipView)
 
         appTitle = TextView(this).apply {
-            text = "Radar"
+            text = "Compass"
             setTextColor(textColor)
             textSize = LinkUpTheme.TITLE_SP
             LinkUpTheme.styleHeading(this)
@@ -3014,7 +3059,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
         }
-        val labels = listOf("Radar", ConversationNavController.TAB_LABEL_CONVERSATIONS, "Stages")
+        val labels = listOf("Compass", ConversationNavController.TAB_LABEL_CONVERSATIONS, "Alerts")
         val icons = listOf(R.drawable.ic_tab_radar, R.drawable.ic_tab_messages, R.drawable.ic_tab_stages)
         tabButtons = labels.mapIndexed { i, lbl ->
             Button(this).apply {
@@ -3110,7 +3155,21 @@ class MainActivity : Activity(), LinkUpUiListener {
         idRow.addView(radarHeadingToggle)
         addView(idRow)
 
-        // Radar scope card (300dp height, 20dp corner radius)
+        // COMPASS tab: the dial sits in the main slot where the radar circle used to be.
+        compassDial = CompassDialView(this@MainActivity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+            onTap = {
+                if (radar6FindPeerId != null) {
+                    radar6FindOverlay?.show(radar6FindPeerName ?: "Friend")
+                }
+            }
+        }
+        addView(compassDial)
+
+        // Radar scope card (300dp height, 20dp corner radius); FIND-COMPASS keeps it GONE.
         radarCanvas = RadarCanvasView(this@MainActivity).apply {
             background = LinkUpTheme.glassCard(this@MainActivity)
             isClickable = true
@@ -3124,6 +3183,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         // card so it never covers the heading toggle or the no-direction list.
         radar6FindOverlay = Radar6FindOverlay(this@MainActivity).apply {
             onExit = { stopRadar6Find() }
+            onMinimize = { radar6FindOverlay?.hide() }
             onStartTurn = { startRadar6TurnCapture() }
             onCancelTurn = { stopRadar6TurnCapture() }
         }
@@ -3801,7 +3861,12 @@ class MainActivity : Activity(), LinkUpUiListener {
             displayNameInput.setSelection(displayNameInput.text.length)
         }
         renderState()
-        showSheet(ReleaseWording.PAIR_SHEET_TITLE, pairingSheetView)
+        val sheet = showSheet(ReleaseWording.PAIR_SHEET_TITLE, pairingSheetView)
+        // QR-PAIR-FIX: at night (auto-brightness low, dark UI) the other phone's camera could not lock onto the
+        // code. Window-scoped: the system brightness comes back by itself when the sheet closes.
+        sheet.window?.let { w ->
+            w.attributes = w.attributes.apply { screenBrightness = QR_SHEET_BRIGHTNESS }
+        }
     }
 
     private fun openBatteryOptimizationSettings() {
@@ -3823,14 +3888,14 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
     }
 
-    private fun showSheet(title: String, panel: View) {
+    private fun showSheet(title: String, panel: View): AlertDialog {
         (panel.parent as? ViewGroup)?.removeView(panel)
         val scroll = ScrollView(this).apply {
             setBackgroundColor(canvasColor)
             setPadding(dp(16), dp(8), dp(16), dp(12))
             addView(panel)
         }
-        AlertDialog.Builder(this, dialogTheme())
+        return AlertDialog.Builder(this, dialogTheme())
             .setTitle(title)
             .setView(scroll)
             .setPositiveButton("Done", null)
@@ -4948,10 +5013,13 @@ class MainActivity : Activity(), LinkUpUiListener {
             background = LinkUpTheme.featuredVioletCard(this@MainActivity)
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
+        // QR-PAIR-FIX: a v=2 code is ~53 modules; at 210 dp (190 dp of code) the iPhone had to come very close.
+        // As large as the sheet allows, capped at 280 dp.
+        val qrSide = qrPlateSidePx()
         qrImageView = ImageView(this@MainActivity).apply {
             background = LinkUpTheme.qrFrame(this@MainActivity)
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(dp(210), dp(210)).apply {
+            layoutParams = LinearLayout.LayoutParams(qrSide, qrSide).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 bottomMargin = dp(10)
             }
@@ -5181,6 +5249,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     companion object {
         private const val REQ_BLE_PERMS = 101
         private const val REQ_QR_SCAN = 102
+        /** QR-PAIR-FIX: window brightness while the own pairing code is on screen. */
+        private const val QR_SHEET_BRIGHTNESS = 1f
         private const val REQ_NOTIF_PERM = 103
         private const val REQ_RADAR_LOCATION = 104
         private const val NOTIF_PREFS_NAME = "linkup_notification_prefs"

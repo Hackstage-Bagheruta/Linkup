@@ -284,6 +284,11 @@ public enum PinLink {
         d <= arrivedM
     }
 
+    /// The `bleCloseRange` rule on the raw distance: inclusive, `d <= bleHandoffM` (§5 rows 3-4, core `isBleClose`).
+    public static func isBleClose(d: Double) -> Bool {
+        d <= bleHandoffM
+    }
+
     /// Compass guidance from the receiver's LIVE position toward a static pin. Takes no heading: the screen arrow
     /// is `bearingDeg − true heading`. A non-finite `now` fails closed as `expired` (never an arrow).
     public static func guidance(ownLat: Double?, ownLon: Double?, ownAccM: Double?, pin: Pin?, now: Double) -> Guidance {
@@ -300,7 +305,7 @@ public enum PinLink {
         let pinLon = pin.longitude
         let d = RadarDirectionMath.haversineDistanceMeters(lat1: lat, lon1: lon, lat2: pinLat, lon2: pinLon)
         let distanceM = roundDistanceM(d)
-        let close = d <= bleHandoffM
+        let close = isBleClose(d: d)
         if isArrived(d: d) {
             return Guidance(state: .arrived, bearingDeg: nil, distanceM: distanceM, bleCloseRange: close,
                             label: "You're right here (~\(formatDistance(distanceM)))")

@@ -137,6 +137,13 @@ struct FindFriendView: View {
             Spacer()
             if let pinFind {
                 pinSection(pinFind, friend: friend, pairedFriend: pairedFriend, now: now)
+            } else if liveArrowShown(friend: friend) {
+                // #9044 / rares REQ: no pin, but the live GPS bearing is known (F2 + wedge <= 25°) — show the same
+                // arrow + ±sigma wedge the Compass dial shows, so dial and Find never disagree.
+                compassSection(friend: friend)
+                if let pairedFriend {
+                    requestPinButton(for: pairedFriend, label: PinWording.requestLocation, now: now)
+                }
             } else {
                 noPinSection(name: name, friend: friend, pairedFriend: pairedFriend, now: now)
             }
@@ -273,7 +280,9 @@ struct FindFriendView: View {
                 .font(.system(size: 32, weight: .bold, design: .rounded))
                 .foregroundStyle(LUColor.textPrimary)
                 .accessibilityIdentifier("find.ble.nearby")
-            distanceText(Radar6Wording.findDistance(friend) ?? Radar6Wording.cardDistance(friend))
+            // #9044: honest band copy ("nearby" / "distance uncertain"), never "close by" for a GPS error bar.
+            distanceText(appState.findCompass?.distanceText ?? Radar6Wording.findDistance(friend)
+                ?? Radar6Wording.cardDistance(friend))
             Text("Request \(name)'s location pin to get a compass arrow.")
                 .font(.footnote)
                 .foregroundStyle(LUColor.textSecondary)
@@ -315,7 +324,18 @@ struct FindFriendView: View {
         .accessibilityIdentifier("find.requestLocation")
     }
 
-    /// FIND-COMPASS (a72003be, docs/spec/FIND-COMPASS.md) for a friend without a pin: unchanged behaviour.
+    /// True when the live FIND-COMPASS tick would draw an arrow right now (same rule as the Compass dial).
+    private func liveArrowShown(friend: Radar6Friend?) -> Bool {
+        guard friend != nil else { return false }
+        if case .arrow = FindCompass.screen(appState.findCompass, hasFriend: true, headingDeg: appState.headingDegrees,
+                                            headingAccuracyDeg: appState.findCompassHeadingAccuracyDeg) {
+            return true
+        }
+        return false
+    }
+
+    /// FIND-COMPASS (a72003be, docs/spec/FIND-COMPASS.md) for a friend without a pin: shown only while the live
+    /// bearing is known (`liveArrowShown`); otherwise `noPinSection`.
     @ViewBuilder
     private func compassSection(friend: Radar6Friend?) -> some View {
         // The mode comes from `FindCompass.step`, stepped once per radar tick. Arrow only when the bearing is
@@ -327,14 +347,31 @@ struct FindFriendView: View {
                                   headingAccuracyDeg: appState.findCompassHeadingAccuracyDeg) {
         case .arrow(let angle):
             // Clockwise from the top = the phone's facing direction (0 = the friend is straight ahead).
-            Image(systemName: "location.north.fill")
-                .font(.system(size: 160, weight: .bold))
-                .foregroundStyle(LUColor.violet)
-                .rotationEffect(.degrees(angle))
-                .animation(.easeOut(duration: 0.3), value: angle)
-                .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
-                .accessibilityIdentifier("find.arrow")
-            distanceText(distance ?? compass?.label)
+            ZStack {
+                // #9044: the ±sigma wedge behind the needle — the direction is somewhere inside it, not a line.
+                if let w = compass?.wedgeDeg, w > 0 {
+                    FindWedge(halfAngleDeg: w)
+                        .fill(LUColor.violet.opacity(0.18))
+                        .frame(width: 240, height: 240)
+                        .rotationEffect(.degrees(angle))
+                        .animation(.easeOut(duration: 0.3), value: angle)
+                        .accessibilityHidden(true)
+                }
+                Image(systemName: "location.north.fill")
+                    .font(.system(size: 160, weight: .bold))
+                    .foregroundStyle(LUColor.violet)
+                    .rotationEffect(.degrees(angle))
+                    .animation(.easeOut(duration: 0.3), value: angle)
+                    .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
+                    .accessibilityIdentifier("find.arrow")
+            }
+            distanceText(compass?.distanceText ?? distance ?? compass?.label)
+            if let w = Radar6Wording.findWedge(compass?.wedgeDeg) {
+                Text(w)
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(LUColor.textSecondary)
+                    .accessibilityIdentifier("find.wedge")
+            }
             precisionText(compass?.precisionM, uwb: friend?.uwb == true)
         case .lookAround:
             // No arrow, no flame: the honest "no direction" text and the approximate distance.
@@ -343,7 +380,7 @@ struct FindFriendView: View {
                 .foregroundStyle(LUColor.textPrimary)
                 .multilineTextAlignment(.center)
                 .accessibilityIdentifier("find.lookAround")
-            distanceText(distance ?? compass?.label)
+            distanceText(compass?.distanceText ?? distance ?? compass?.label)
             precisionText(compass?.precisionM, uwb: friend?.uwb == true)
         case .noData:
             Image(systemName: "location.slash")
@@ -511,6 +548,11 @@ enum Radar6Wording {
         guard let d = f.rssiDistanceM, d.isFinite else { return nil }
         return Radar6.rssiLabel(max(0, d)).label
     }
+    /// #9044: "arrow ±10°" under a wedge; nothing without one.
+    static func findWedge(_ deg: Double?) -> String? {
+        guard let d = deg, d.isFinite, d > 0 else { return nil }
+        return "arrow ±\(Int(d.rounded(.toNearestOrAwayFromZero)))°"
+    }
     static let noDataHint = "No distance or direction yet. Keep LinkUp open — Find updates as soon as your friend is in range."
 
     /// `precisionM` → "Precision: ±8 m"; nil (list row / no plot) → no line. UWB has no halo: ±1 m as on the card.
@@ -644,5 +686,20 @@ enum Radar6Wording {
     /// A cone, never a distance: the cardioid peak ± half the spread.
     static func turnBearingTitle(_ b: RssiEst.TurnBearing) -> String {
         "Direction ±\(Int((b.spreadDeg / 2).rounded()))° from the body turn"
+    }
+}
+
+/// #9044 ±sigma wedge: a pie sector centred on "up", `halfAngleDeg` each side (rotated with the needle).
+struct FindWedge: Shape {
+    var halfAngleDeg: Double
+    func path(in rect: CGRect) -> Path {
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        let r = min(rect.width, rect.height) / 2
+        var p = Path()
+        p.move(to: c)
+        p.addArc(center: c, radius: r, startAngle: .degrees(-90 - halfAngleDeg), endAngle: .degrees(-90 + halfAngleDeg),
+                 clockwise: false)
+        p.closeSubpath()
+        return p
     }
 }

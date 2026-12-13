@@ -133,6 +133,14 @@ const PROBES = {
   'core/reports/gen_reports.mjs': [
     { file: 'core/reports/report.mjs', from: 'maxHops: 2,', to: 'maxHops: 3,' },
   ],
+  'core/session/gen_session.mjs': [
+    // The 15-minute epoch divides every advertisement token, so shortening it rewrites the epoch numbers the
+    // vectors carry (1996750 -> 2995125 at the fixture base time) plus the token chosen per epoch: epochFor()
+    // and the ring running, not the constant echoed into the `constants` block. Pre-registered ahead of
+    // feat/spec-te2-session (TE-2, which is 500+ commits behind main and owns core/session/), same as the
+    // gen_walk/gen_indoor_fix probes: skipped, and reported as skipped, until that branch lands.
+    { file: 'core/session/session.mjs', from: 'tokenEpochSec: 900,', to: 'tokenEpochSec: 600,' },
+  ],
   'core/signal/gen_cal2.mjs': [
     { file: 'core/signal/cal2_rssi.mjs', from: 'processNoiseQPerSec: 0.8,', to: 'processNoiseQPerSec: 0.9,' },
   ],
@@ -141,6 +149,17 @@ const PROBES = {
   ],
   'core/signal/gen_windowed.mjs': [
     { file: 'core/signal/windowed_hll.mjs', from: 'bucketCount: 8,', to: 'bucketCount: 7,' },
+  ],
+  'core/uwb/gen_uwb.mjs': [
+    // The sighting window is rendered as a minute count ("Last seen 4 min ago"), so moving the divisor rewrites
+    // labels with numbers that appear nowhere else in uwb_vectors.json: the only thing that can have produced
+    // them is fallbackState() running on this input, which is what the probe has to prove.
+    // Not the contract floors: minAndroidApi 31->32 (fix/uwb-gen-vector-probe eb52eb2) moves nothing at all —
+    // no case sits at API 31 or 32, so no negotiate() verdict changes — and 31->30 does flip android-too-old to
+    // ok, but every line it rewrites (useUwb, reason, mode) already exists in another case, so this guard's
+    // position-independent line diff sees only the snake_case `min_android_api` echo: a pass that would prove
+    // the constant was copied into the vectors, not read by the maths.
+    { file: 'core/uwb/uwb.mjs', from: 'const minutes = Math.floor(seen / 60);', to: 'const minutes = Math.floor(seen / 30);' },
   ],
 };
 

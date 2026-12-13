@@ -13,7 +13,7 @@ final class LocAssistUITests: XCTestCase {
         app.launchArguments = ["-LinkUpUITestLocAssist", "-linkup.radar3.promptSeen.v1", "YES"]
         app.launch()
 
-        app.tabBars.buttons["Stages"].tap()
+        app.tabBars.buttons["Alerts"].tap()
         let mapSegment = app.segmentedControls.buttons["Map"]
         XCTAssertTrue(mapSegment.waitForExistence(timeout: 10))
         mapSegment.tap()

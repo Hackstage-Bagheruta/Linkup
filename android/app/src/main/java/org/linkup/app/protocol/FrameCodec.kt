@@ -349,7 +349,13 @@ object FrameCodec {
                     BcastKind.HEATMAP -> {
                         if (keyId !in 1..8) return FrameDecodeResult.Drop(DropReason.BROADCAST_KIND)
                         if (ttlSec > 300) return FrameDecodeResult.Drop(DropReason.TTL)
-                        if (HeatmapProtocol.decodePayload(payload, createdAt) == null) {
+                        // HEAT-GRID v2 (b14b6cd9): the same kind/payload byte now carries version 2 for the
+                        // global ~50 m grid. A v1 reader must not reinterpret v2 bytes and vice versa, so the
+                        // version byte picks the decoder; either must parse before the BCAST signature check
+                        // (verify-before-dedup/relay is unchanged in RelayEngine).
+                        val v1 = HeatmapProtocol.decodePayload(payload, createdAt) != null
+                        val v2 = HeatGrid.decodeGridPayload(payload) is HeatGrid.DecodeResult.Ok
+                        if (!v1 && !v2) {
                             return FrameDecodeResult.Drop(DropReason.PAYLOAD_LEN)
                         }
                     }

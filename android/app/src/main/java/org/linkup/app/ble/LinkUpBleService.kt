@@ -65,6 +65,7 @@ import org.linkup.app.protocol.OrganizerKey
 import org.linkup.app.protocol.OrganizerKeyImportCoordinator
 import org.linkup.app.protocol.PairingAckPolicy
 import org.linkup.app.protocol.PairingEngine
+import org.linkup.app.protocol.PairingScanDecision
 import org.linkup.app.protocol.Radar3
 import org.linkup.app.protocol.PairingPromptState
 import org.linkup.app.protocol.PairingReplayStore
@@ -438,6 +439,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     }
     private var latestHeatmap: Pair<org.linkup.app.protocol.HeatmapSnapshot, Long>? = null
 
+    /** HEAT-GRID v2: the newest verified cell snapshot (BLE v2 BCAST or GET /grid), RAM only. */
+    private var latestHeatGrid: Pair<org.linkup.app.protocol.HeatGridSnapshot, Long>? = null
+
     private fun scheduleHeatmapSync() {
         // UPLINK-ANDROID privacy invariants: the HEAT path is opt-in (default OFF), foreground-only
         // (no background NET traffic) and skipped with no route, so a slow or dead network can never
@@ -472,12 +476,69 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             val crowdSeed = org.linkup.app.protocol.CrowdKey.deriveCrowdSeed(reportKeyStore.getOrCreateSeed32())
             org.linkup.app.protocol.HeatmapUplink.sign(zone!!, level!!, bucket, now, crowdSeed)
         }.getOrNull() else null
+        // HEAT-GRID v2 uplink: same level/bucket, but keyed by our own ~50 m cell at ANY venue (no Nibiru zone).
+        val gridCell = if (loc != null && loc.hasAccuracy()) runCatching {
+            org.linkup.app.protocol.HeatGrid.cellIdOf(
+                Math.round(loc.latitude * 1_000_000.0),
+                Math.round(loc.longitude * 1_000_000.0),
+            )
+        }.getOrNull() else null
+        val gridEligible = loc != null && level != null && estimate.available && gridCell != null &&
+            org.linkup.app.protocol.HeatGridUplink.canUpload(
+                sharing,
+                estimate.activeForegroundSec,
+                estimate.deviceCount,
+                now - loc.time / 1000.0,
+                if (loc.hasAccuracy()) loc.accuracy.toDouble() else 0.0,
+                null,
+                now,
+            )
+        val gridUplink = if (gridEligible) runCatching {
+            val people = estimate.peopleMid
+            val gridBucket = when {
+                people == null -> org.linkup.app.protocol.HeatGridUplink.UNKNOWN_BUCKET
+                people < 25 -> 0
+                people < 100 -> 1
+                people < 300 -> 2
+                people < 1000 -> 3
+                else -> 4
+            }
+            val crowdSeed = org.linkup.app.protocol.CrowdKey.deriveCrowdSeed(reportKeyStore.getOrCreateSeed32())
+            org.linkup.app.protocol.HeatGridUplink.sign(gridCell!!, level!!, gridBucket, now, crowdSeed)
+        }.getOrNull() else null
         val accepted = workerExecutor.executeSafe {
-            try { heatmapSyncCoordinator.run(now, sharing, uplink) { acceptHeatmapFromSync(it) } }
-            finally { heatmapSyncRunning.set(false) }
+            try {
+                heatmapSyncCoordinator.run(now, sharing, uplink) { acceptHeatmapFromSync(it) }
+                // HEAT-GRID v2 read: our own ~50 m cell. A server without HEAT_GRID=1 answers 404 and
+                // nothing is stored (never a made-up cell).
+                val ownCell = if (::sharedLocation.isInitialized) {
+                    sharedLocation.lastLocation?.let { loc ->
+                        runCatching {
+                            org.linkup.app.protocol.HeatGrid.cellIdOf(
+                                Math.round(loc.latitude * 1_000_000.0),
+                                Math.round(loc.longitude * 1_000_000.0),
+                            )
+                        }.getOrNull()
+                    }
+                } else {
+                    null
+                }
+                if (ownCell != null) {
+                    heatmapSyncCoordinator.runGrid(now, ownCell) { acceptHeatmapFromSync(it) }
+                }
+                heatmapSyncCoordinator.runGridUplink(now, sharing, gridUplink)
+            } finally {
+                heatmapSyncRunning.set(false)
+            }
         }
         if (!accepted) heatmapSyncRunning.set(false)
     }
+
+    /** HEAT-GRID v2 snapshot for the map layer; null when none is fresh. Any venue, unlike v1 zones. */
+    fun heatGridSnapshot(
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): org.linkup.app.protocol.HeatGridSnapshot? =
+        synchronized(messagesLock) { latestHeatGrid?.takeIf { nowSec <= it.second }?.first }
 
     fun heatmapSnapshot(nowSec: Long = System.currentTimeMillis() / 1000L): org.linkup.app.protocol.HeatmapSnapshot? {
         val base = synchronized(messagesLock) { latestHeatmap?.takeIf { nowSec <= it.second }?.first }
@@ -674,13 +735,34 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                             appendLog("drop:future_timestamp HEATMAP")
                             return
                         }
-                        val snapshot = org.linkup.app.protocol.HeatmapProtocol.decodePayload(frame.payload, frame.createdAt) ?: return
-                        synchronized(messagesLock) {
-                            if (latestHeatmap == null || snapshot.timestamp > latestHeatmap!!.first.timestamp) {
-                                latestHeatmap = snapshot to frame.expiresAt
+                        val snapshot = org.linkup.app.protocol.HeatmapProtocol.decodePayload(frame.payload, frame.createdAt)
+                        if (snapshot != null) {
+                            synchronized(messagesLock) {
+                                if (latestHeatmap == null || snapshot.timestamp > latestHeatmap!!.first.timestamp) {
+                                    latestHeatmap = snapshot to frame.expiresAt
+                                }
                             }
+                            notifyUi()
+                            return
                         }
-                        notifyUi()
+                        // HEAT-GRID v2 payload (version byte 2): a cell grid for any venue. FrameCodec already
+                        // accepted the payload and RelayEngine verified the organizer signature before this.
+                        val grid = org.linkup.app.protocol.HeatGrid.decodeGridPayload(frame.payload)
+                        if (grid is org.linkup.app.protocol.HeatGrid.DecodeResult.Ok) {
+                            val gridSnapshot = org.linkup.app.protocol.HeatGridSnapshot(
+                                timestamp = grid.snapshotAt,
+                                expiresAt = frame.expiresAt,
+                                cells = grid.cells,
+                            )
+                            synchronized(messagesLock) {
+                                if (latestHeatGrid == null ||
+                                    gridSnapshot.timestamp > latestHeatGrid!!.first.timestamp
+                                ) {
+                                    latestHeatGrid = gridSnapshot to frame.expiresAt
+                                }
+                            }
+                            notifyUi()
+                        }
                         return
                     }
                     val trace = FrameCodec.formatHopTrace(frame, ownUserId) { peerRegistry.resolveDisplayName(it) }
@@ -956,6 +1038,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 if (confirmFrame != null) {
                     relayEngine.enqueueDirectFrame(confirmFrame)
                     gattClient?.nudgeKnownPeers()
+                    // QR-PAIR-FIX: one-shot like FRIEND_ACK/RECEIPT; the 60 s SAS window is all A has.
+                    gattClient?.requestUrgentPairingDelivery(prompt.peerUserId)
                     appendLog("Sent FRIEND_CONFIRM -> ${prompt.peerUserId.shortHex()} (waiting for RECEIPT)")
                 }
             }
@@ -990,7 +1074,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     fun declineActivePairing() {
         val prompt = pairingEngine.activePrompt() ?: return
         when (prompt.role) {
-            PairingPromptState.Role.INITIATOR_A -> pairingEngine.onInitiatorUserDecline()
+            PairingPromptState.Role.INITIATOR_A -> {
+                // QR-PAIR-FIX: a declined request must not still reach the peer later.
+                pairingEngine.outboundReqMsgId(prompt.peerUserId)?.let { relayEngine.removeQueuedFrame(it) }
+                pairingEngine.onInitiatorUserDecline()
+            }
             PairingPromptState.Role.RESPONDER_B -> pairingEngine.onResponderUserDecline()
         }
         appendLog("Declined pairing with ${prompt.peerDisplayName}")
@@ -1006,8 +1094,15 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         when (frame.type) {
             FrameType.FRIEND_REQ -> {
                 val existing = peerRegistry.friendKeysFor(frame.srcId)
+                val ownReqBefore = pairingEngine.outboundReqMsgId(frame.srcId)
                 when (val outcome = pairingEngine.onReceiveFriendReq(frame, existingFriendKeys = existing)) {
                     is FriendReqOutcome.PromptAndAck -> {
+                        // QR-PAIR-FIX crossed scans: the engine answered the peer's request and retired ours, so
+                        // our own FRIEND_REQ must not leave later and open a second prompt on the peer.
+                        if (ownReqBefore != null && pairingEngine.outboundReqMsgId(frame.srcId) == null) {
+                            relayEngine.removeQueuedFrame(ownReqBefore)
+                            appendLog("Crossed scan: answering ${frame.srcId.shortHex()}'s request, own request withdrawn")
+                        }
                         relayEngine.enqueueDirectFrame(outcome.ackFrame)
                         gattClient?.nudgeKnownPeers()
                         // PAIR-ACK (513d0bd2, iOS fe31fd99): at this instant we usually have never scanned
@@ -2000,15 +2095,39 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                     }
                     is FriendQrDecision.PairV2 -> {
                         val payload = decision.payload
-                        val reqFrame = pairingEngine.initiateFromV2Qr(payload, identityStore.getDisplayName())
-                        relayEngine.enqueueDirectFrame(reqFrame)
-                        gattClient?.nudgeKnownPeers()
-                        appendLog("Sent FRIEND_REQ (v2) -> ${payload.userId.shortHex()}")
-                        notifyUi()
-                        QrImportOutcome(
+                        val waiting = QrImportOutcome(
                             "Request sent to ${payload.displayName} \u2014 waiting for verification code\u2026",
                             isError = false,
                         )
+                        when (pairingEngine.scanDecision(payload.userId, requireNotNull(payload.qrToken))) {
+                            PairingScanDecision.ALREADY_RESPONDING -> {
+                                // QR-PAIR-FIX: the friend's request is already on screen; answering it pairs both ways.
+                                appendLog("QR scan ignored: already answering ${payload.userId.shortHex()}")
+                                return QrImportOutcome(
+                                    "${payload.displayName} is already adding you. Compare the code on both phones.",
+                                    isError = false,
+                                )
+                            }
+                            PairingScanDecision.ALREADY_WAITING -> {
+                                // QR-PAIR-FIX: same QR scanned twice. Restarting would orphan the first request.
+                                gattClient?.requestUrgentPairingDelivery(payload.userId)
+                                appendLog("QR scan ignored: FRIEND_REQ already pending -> ${payload.userId.shortHex()}")
+                                return waiting
+                            }
+                            PairingScanDecision.START -> Unit
+                        }
+                        // A dead or superseded request (older QR, other friend) must not leave after the new one.
+                        pairingEngine.outboundReqMsgId()?.let { relayEngine.removeQueuedFrame(it) }
+                        val reqFrame = pairingEngine.initiateFromV2Qr(payload, identityStore.getDisplayName())
+                        relayEngine.enqueueDirectFrame(reqFrame)
+                        gattClient?.nudgeKnownPeers()
+                        // QR-PAIR-FIX: the initiator has usually not IDENTITY-read the responder yet either, so the
+                        // nudge found nobody and the request waited behind the unknown-peer backoff / identity
+                        // throttle while the 30 s FRIEND_ACK timer ran. Same urgent window as FRIEND_ACK.
+                        gattClient?.requestUrgentPairingDelivery(payload.userId)
+                        appendLog("Sent FRIEND_REQ (v2) -> ${payload.userId.shortHex()}")
+                        notifyUi()
+                        waiting
                     }
                 }
                 is QrPayload.OrgKey -> when (val ev = orgKeyImport.requestImport(p.keyId, p.publicKey, p.label)) {

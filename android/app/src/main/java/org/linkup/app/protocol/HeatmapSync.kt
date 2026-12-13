@@ -83,12 +83,23 @@ object HeatZoneGeometry {
 interface HeatmapSyncService {
     fun postCrowd(uplink: CrowdUplink, nowSec: Long): Boolean
     fun fetchHeatmap(): ByteArray?
+
+    /**
+     * HEAT-GRID v2 `GET /grid?cell=`: the signed hop-0 frame bytes, or null for 404/no_grid_data and any
+     * malformed body. Defaults to "not available" so existing mocks do not have to implement it.
+     */
+    fun fetchGrid(cellId: Long): ByteArray? = null
+
+    /** HEAT-GRID v2 `POST /grid`: same opt-in gate as `POST /crowd`, signed with the crowd key. */
+    fun postGrid(uplink: GridUplink): Boolean = false
 }
 
 /** Injectable sync loop. With no configured service it performs no network or mock calls. */
 class HeatmapSyncCoordinator(private val service: HeatmapSyncService?) {
     private var lastPostAttempt: Long? = null
     private var lastFetchAttempt: Long? = null
+    private var lastGridFetchAttempt: Long? = null
+    private var lastGridPostAttempt: Long? = null
 
     fun run(nowSec: Long, sharingEnabled: Boolean, uplink: CrowdUplink?, acceptFrame: (ByteArray) -> Unit) {
         val target = service ?: return
@@ -100,5 +111,29 @@ class HeatmapSyncCoordinator(private val service: HeatmapSyncService?) {
             lastFetchAttempt = nowSec
             runCatching { target.fetchHeatmap() }.getOrNull()?.let(acceptFrame)
         }
+    }
+
+    /**
+     * HEAT-GRID v2 read loop: at most one `GET /grid` per 90 s (the server's own reemit cadence). A null
+     * cell (no own fix yet) or a 404/no_grid_data body simply does nothing — never a made-up cell.
+     */
+    fun runGrid(nowSec: Long, cellId: Long?, acceptFrame: (ByteArray) -> Unit) {
+        val target = service ?: return
+        val cell = cellId ?: return
+        if (lastGridFetchAttempt != null && nowSec - lastGridFetchAttempt!! < 90) return
+        lastGridFetchAttempt = nowSec
+        runCatching { target.fetchGrid(cell) }.getOrNull()?.let(acceptFrame)
+    }
+
+    /**
+     * HEAT-GRID v2 write loop: at most one `POST /grid` per 60 s (same floor as `/crowd`). The caller builds
+     * the signed uplink only when the opt-in + scan/density/fix gates pass; a null uplink does nothing.
+     */
+    fun runGridUplink(nowSec: Long, sharingEnabled: Boolean, uplink: GridUplink?) {
+        val target = service ?: return
+        if (!sharingEnabled || uplink == null) return
+        if (lastGridPostAttempt != null && nowSec - lastGridPostAttempt!! < 60) return
+        lastGridPostAttempt = nowSec
+        runCatching { target.postGrid(uplink) }
     }
 }

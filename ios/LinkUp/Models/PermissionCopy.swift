@@ -23,7 +23,7 @@ enum PermissionCopy {
 
     static let limitedModeBadge = "Limited mode"
     static let limitedModeTitle = "Bluetooth is off for LinkUp"
-    static let limitedModeBody = "Stages, the offline map, your saved chats and your QR still work. Finding friends, messaging and live alerts come back when you enable Bluetooth."
+    static let limitedModeBody = "Alerts, the offline map, your saved chats and your QR still work. Finding friends, messaging and live alerts come back when you enable Bluetooth."
     static let limitedModeEnable = "Enable Bluetooth"
     /// Same words as `BluetoothAvailability.settingsActionTitle`, so the app has one label for the route.
     static let openSettings = "Open Settings"
