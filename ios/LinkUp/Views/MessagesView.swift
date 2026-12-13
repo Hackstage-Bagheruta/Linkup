@@ -13,7 +13,7 @@ struct MessagesView: View {
     var body: some View {
         NavigationStack(path: $openFriendIds) {
             Group {
-                if appState.pairedFriends.isEmpty {
+                if appState.pairedFriends.isEmpty && appState.unknownSenders.isEmpty {
                     emptyState
                 } else {
                     List {
@@ -82,6 +82,34 @@ struct MessagesView: View {
                                     .foregroundStyle(LUColor.alert)
                             }
                             .listRowBackground(LUColor.surface1)
+                        }
+
+                        // F-02: inbound MSGs from a phone we never paired with are stored by
+                        // AppState but have no paired friend row. Show one read-only row per
+                        // unpaired sender so the message is never silently invisible.
+                        if !appState.unknownSenders.isEmpty {
+                            Section {
+                                ForEach(appState.unknownSenders) { sender in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(appState.resolveDisplayName(for: sender.id))
+                                            .font(.headline)
+                                            .foregroundStyle(LUColor.textPrimary)
+                                        Text(sender.lastText)
+                                            .font(.subheadline)
+                                            .foregroundStyle(LUColor.textSecondary)
+                                            .lineLimit(2)
+                                        Text("Not a friend \u{2014} pair to reply")
+                                            .font(.caption)
+                                            .foregroundStyle(LUColor.textSecondary)
+                                    }
+                                    .padding(.vertical, 2)
+                                    .listRowBackground(LUColor.surface1)
+                                }
+                            } header: {
+                                LUHeading(lead: "Unknown", highlight: "senders")
+                                    .textCase(nil)
+                                    .padding(.bottom, LUSpacing.xs)
+                            }
                         }
 
                         // bed618ec: only friends with messages; "Delete conversation" removes the row.
