@@ -4,21 +4,18 @@ struct RadarView: View {
     @EnvironmentObject private var appState: AppState
     @State private var showingScannerSheet = false
     @State private var showingSettings = false
-    @State private var orientationMode: RadarOrientationMode = .headingUp
-    /// r6: friend whose card is open (tap on a point, rim point or list row).
+    /// r6: friend whose card is open (tap on a list row).
     @State private var cardFriend: Radar6CardID?
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    statusHeader
                     limitedModeCard
                     if appState.bluetoothAvailability.showsPersistentWarning {
                         BluetoothStatusBanner(availability: appState.bluetoothAvailability)
                     }
-                    radarScope
-                    peerListSection
+                    friendsSection
                 }
                 .padding()
             }
@@ -111,238 +108,156 @@ struct RadarView: View {
         }
     }
 
-    // MARK: - Status Strip
-
-    private func crowdLevelChip(_ fused: FusedCrowdLevel) -> some View {
-        let color = CrowdScale.color(forLevel: fused.level)
-        let label = CrowdScale.label(forLevel: fused.level)
-        let place = appState.crowdStageName.map { "at \($0)" } ?? "near you"
-        let source = fused.source == .organizer ? " · from organizers" : ""
-        return (Text(label).foregroundColor(color) + Text(" \(place)\(source)").foregroundColor(LUColor.textSecondary))
-            .font(.caption.weight(.semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
-            .luChip(tint: color, fill: color.opacity(0.16))
-            .accessibilityLabel("Crowd \(place): \(label), \(fused.level) of 4\(source)")
-    }
-
-    private var statusHeader: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                Label {
-                    Text(appState.blePoweredOn ? ReleaseWording.worksOffline : appState.bleStatusText)
-                } icon: {
-                    Image(systemName: appState.blePoweredOn ? "airplane" : "antenna.radiowaves.left.and.right.slash")
-                }
-                .luChip(
-                    tint: appState.blePoweredOn ? LUColor.accent : LUColor.alert,
-                    fill: appState.blePoweredOn ? LUColor.accentSoft : LUColor.alertSoft
-                )
-
-                Spacer()
-
-                // CAL-1: people range over the last 2 minutes; "—" until there is enough data
-                // (>= 30 s foreground scanning and >= 5 devices). Release-UX state when Bluetooth is off.
-                Label(appState.crowdChipText, systemImage: "person.3.fill")
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .luChip()
-                    .accessibilityLabel(
-                        "\(ReleaseWording.crowdEstimateTitle): "
-                            + (appState.blePoweredOn
-                                ? (appState.crowdDisplay.text ?? "Not enough data yet")
-                                : appState.crowdChipText)
-                    )
-            }
-
-            // CAL-3: crowd level where you are (organizer level while fresh, else the close-ring estimate).
-            if let fused = appState.fusedCrowdLevel {
-                HStack {
-                    crowdLevelChip(fused)
-                    Spacer()
-                }
-            }
-
-            HStack {
-                // REDESIGN-3: small pink dose on the radar even with no friends nearby (you are a person).
-                HStack(spacing: 4) {
-                    Image(systemName: "person.crop.circle.fill")
-                        .foregroundStyle(LUColor.violet)
-                        .accessibilityHidden(true)
-                    Text("Me: ").foregroundColor(LUColor.textSecondary)
-                        + Text(appState.displayName).foregroundColor(LUColor.violet)
-                }
-                .font(.subheadline)
-                Spacer()
-                #if DEBUG
-                Text("ID \(Data(appState.ownUserId.prefix(4)).hexString)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(LUColor.textSecondary)
-                #endif
-            }
-        }
-    }
-
     // MARK: - Concentric Proximity Radar
 
-    // MARK: - r6 (SPEC_CHANGE #6814): friend as a POINT
+    // MARK: - FIND-COMPASS (a72003be): friend list + Find (the multi-friend radar canvas is gone)
 
-    /// Paired friends only (RADAR-4); computed on every render, so the point follows my position and heading.
-    private var r6Friends: [Radar6Friend] { appState.radar6Friends() }
-    private var r6Points: [Radar6Friend] { r6Friends.filter { $0.plot != nil } }
-
-    /// Auto-zoom: smallest of 25/50/100/250 m containing the closest plotted friend.
-    private var r6RangeM: Double {
-        Radar6.pickRangeM(closestM: r6Points.compactMap { $0.plot?.distanceM }.min())
+    /// One row of the list: every paired friend, nearby ones (r6 point or Bluetooth row) first.
+    private struct FriendRow: Identifiable {
+        let id: Data
+        let name: String
+        /// nil → the friend is not nearby right now (no fix, no Bluetooth).
+        let friend: Radar6Friend?
     }
 
-    private func r6Angle(_ plot: Radar6.Plot) -> Double {
-        orientationMode == .headingUp
-            ? RadarDirectionMath.relativeBearing(targetBearingDegrees: plot.bearingDeg, deviceHeadingDegrees: appState.headingDegrees)
-            : plot.bearingDeg
+    private func friendRows(now: Date) -> [FriendRow] {
+        let nearby = appState.radar6Friends(now: now)
+        let nearbyIds = Set(nearby.map(\.id))
+        let away = appState.pairedFriends
+            .filter { !nearbyIds.contains($0.id) }
+            .map { FriendRow(id: $0.id, name: $0.displayName.isEmpty ? "Friend" : $0.displayName, friend: nil) }
+            .sorted { ($0.name.lowercased(), $0.id.hexString) < ($1.name.lowercased(), $1.id.hexString) }
+        return nearby.map { FriendRow(id: $0.id, name: $0.name, friend: $0) } + away
     }
 
-    /// RADAR-PRECISION F2: friends whose direction cannot be known are not drawn at a bearing. They sit on the
-    /// "direction unknown" marker under me, one row each, with their label.
-    @ViewBuilder
-    private func r6UnknownBearingView(friend: Radar6Friend, plot: Radar6.Plot, index: Int) -> some View {
+    /// Honest distance label (F3): the r6 plot label, the `r6ListLabel` row text, or "Not nearby right now".
+    private func distanceText(_ row: FriendRow) -> String {
+        guard let friend = row.friend else { return Radar6Wording.notNearby }
         let suffix = friend.viaInternet ? " · " + Radar3Wording.viaInternet : ""
-        let text = "\(friend.name) · \(plot.label) · direction unknown\(suffix)"
-        Button {
-            cardFriend = Radar6CardID(id: friend.id)
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "questionmark.circle.fill")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(LUColor.violet)
-                Text(text)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(LUColor.textPrimary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .background(LUColor.surface1.opacity(0.9), in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .offset(y: CGFloat(22 + index * 18))
-        .accessibilityLabel(text)
-        .accessibilityHint("Show card")
-        .accessibilityIdentifier("radar.unknownBearing.\(friend.id.hexString)")
+        return Radar6Wording.cardDistance(friend) + suffix
     }
 
-    @ViewBuilder
-    private func r6PointView(friend: Radar6Friend, plot: Radar6.Plot, rangeM: Double, maxPlotRadius: CGFloat) -> some View {
-        let screen = Radar6.screenRadius(distanceM: plot.distanceM, rangeM: rangeM, maxRadius: Double(maxPlotRadius))
-        let radians = r6Angle(plot) * .pi / 180
-        let x = CGFloat(screen.radius * sin(radians))
-        let y = CGFloat(-screen.radius * cos(radians))
-        let haloPx = CGFloat(min(Double(maxPlotRadius), plot.haloM / rangeM * Double(maxPlotRadius)))
-        let haloOpacity = plot.precision == .closeBy ? 0.15 : 0.18
-        let distanceText = screen.clamped ? "\(Int(plot.distanceM.rounded())) m" : plot.label
-        let suffix = friend.viaInternet ? " · " + Radar3Wording.viaInternet : ""
-        ZStack {
-            // Halo around the POINT (never around me); faded more when the friend is "close by".
-            if haloPx > 6, !screen.clamped {
-                Circle()
-                    .fill(LUColor.violet.opacity(haloOpacity))
-                    .overlay(Circle().stroke(LUColor.violet.opacity(haloOpacity + 0.1), lineWidth: 1))
-                    .frame(width: haloPx * 2, height: haloPx * 2)
-                    .offset(x: x, y: y)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            Button {
-                cardFriend = Radar6CardID(id: friend.id)
-            } label: {
-                VStack(spacing: 2) {
-                    if screen.clamped {
-                        // Beyond the range: on the rim, with a small arrow pointing outwards.
-                        Image(systemName: "arrowtriangle.up.fill")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(LUColor.violet)
-                            .rotationEffect(.degrees(r6Angle(plot)))
+    private var friendsSection: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let rows = friendRows(now: context.date)
+            VStack(alignment: .leading, spacing: 10) {
+                LUHeading(lead: "", highlight: "Friends", trail: "(\(rows.count))")
+
+                if rows.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "person.2.fill")
+                            .font(.title2)
+                            .foregroundStyle(LUColor.accent)
+                        Text("No friends yet")
+                            .font(.subheadline)
+                            .foregroundStyle(LUColor.textSecondary)
+                        Text("Scan a friend's code to pair, then tap Find to see where they are.")
+                            .font(.caption)
+                            .foregroundStyle(LUColor.textTertiary)
+                            .multilineTextAlignment(.center)
                     }
-                    Circle()
-                        .fill(LUColor.violet)
-                        .frame(width: 12, height: 12)
-                        .overlay(Circle().stroke(LUColor.background, lineWidth: 1.5))
-                    Text("\(friend.name) · \(distanceText)\(suffix)")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(LUColor.textPrimary)
-                        .lineLimit(1)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(LUColor.surface1.opacity(0.9), in: Capsule())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, LUSpacing.s)
+                    .glassCard()
+                    .accessibilityIdentifier("radar.friends.empty")
+                } else {
+                    ForEach(rows) { row in
+                        friendRow(row)
+                    }
+                }
+
+                if appState.radar3NeedsAlwaysHint {
+                    HStack(spacing: 6) {
+                        Image(systemName: "location")
+                            .font(.caption2)
+                            .foregroundStyle(LUColor.textSecondary)
+                        Text(Radar3Wording.alwaysHint)
+                            .font(.caption2)
+                            .foregroundStyle(LUColor.textSecondary)
+                            .accessibilityIdentifier("radar.alwaysHint")
+                    }
                 }
             }
-            .buttonStyle(.plain)
-            .offset(x: x, y: y)
-            .accessibilityLabel("\(friend.name), \(distanceText)\(suffix)")
-            .accessibilityHint("Show card")
-            .accessibilityIdentifier("radar.point.\(friend.id.hexString)")
         }
     }
 
-    /// r6 rule 4: friends seen only over Bluetooth (no GPS / UWB) are listed, never drawn as a ring.
-    @ViewBuilder
-    private var r6NoDirectionList: some View {
-        let list = r6Friends.filter { $0.plot == nil }
-        if !list.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(list, id: \.id) { friend in
-                    Button {
-                        cardFriend = Radar6CardID(id: friend.id)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "dot.radiowaves.left.and.right")
-                                .font(.caption2)
-                                .foregroundStyle(LUColor.violet)
-                            Text(friend.name)
-                                .font(.caption.weight(.semibold))
+    private func friendRow(_ row: FriendRow) -> some View {
+        let hex = row.id.hexString
+        let peer = appState.discoveredPeers.first { $0.userId == row.id }
+        let text = distanceText(row)
+        return HStack(spacing: 12) {
+            Button {
+                cardFriend = Radar6CardID(id: row.id)
+            } label: {
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(row.friend != nil ? LUColor.violet : LUColor.textTertiary)
+                        .frame(width: 10, height: 10)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text(row.name)
+                                .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(LUColor.textPrimary)
-                            Text(Radar6.listLabel(rssiDistanceM: friend.rssiDistanceM))
+                            if appState.showsPreciseBadge(for: row.id) {
+                                Text("Precise")
+                                    .luChip(tint: LUColor.accent, fill: LUColor.accent.opacity(0.16))
+                                    .accessibilityIdentifier("radar.preciseBadge")
+                            }
+                        }
+                        Text(text)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(LUColor.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .accessibilityIdentifier("radar.friend.label.\(hex)")
+                        if let peer, let hint = appState.radar3Hint(for: peer) {
+                            Text(Radar3Wording.hintText(hint))
                                 .font(.caption2)
                                 .foregroundStyle(LUColor.textSecondary)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption2)
-                                .foregroundStyle(LUColor.textTertiary)
+                                .accessibilityIdentifier("radar.friendHint")
                         }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("radar.nodir.\(friend.id.hexString)")
+                    Spacer(minLength: 0)
                 }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
-        }
-    }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(row.name), \(text)")
+            .accessibilityHint("Show card")
+            .accessibilityIdentifier("radar.friend.\(hex)")
 
-    private var orientationTogglePill: some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                orientationMode = orientationMode == .headingUp ? .northUp : .headingUp
+            VStack(alignment: .trailing, spacing: 6) {
+                if appState.canOfferPrecisionUWB(for: row.id) {
+                    let active = appState.isPrecisionUWBActive(for: row.id)
+                    Button {
+                        appState.togglePrecisionUWB(for: row.id)
+                    } label: {
+                        Label(
+                            active ? "Stop Precise" : "Precise UWB",
+                            systemImage: active ? "dot.radiowaves.left.and.right" : "location.north.circle"
+                        )
+                        .font(.caption2.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .tint(active ? LUColor.accent : LUColor.violet)
+                    .accessibilityIdentifier("radar.uwbToggle")
+                }
+                // One friend at a time: startFind closes any other Find first.
+                Button {
+                    appState.startFind(row.id)
+                } label: {
+                    Label("Find", systemImage: "location.north.line.fill")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(LUColor.violet)
+                .accessibilityLabel("Find \(row.name)")
+                .accessibilityIdentifier("radar.find.\(hex)")
             }
-        } label: {
-            Label(
-                orientationMode == .headingUp ? "Heading up" : "North up",
-                systemImage: orientationMode == .headingUp ? "location.north.line.fill" : "safari.fill"
-            )
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(LUColor.textPrimary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(LUColor.glassFill, in: Capsule())
-            .overlay(Capsule().strokeBorder(LUColor.glassStroke, lineWidth: 1))
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(
-            orientationMode == .headingUp
-                ? "Radar orientation: Heading up"
-                : "Radar orientation: North up"
-        )
-        .accessibilityHint("Switch between Heading up and North up")
+        .glassCard(padding: 14)
     }
 
     /// P1 permission onboarding (11a6cd45, audit be1b09e0 §5.3): "Not now" on step 2 — or a denial — leaves the
@@ -390,272 +305,7 @@ struct RadarView: View {
         }
     }
 
-    private var radarScope: some View {
-        let compassRotation = orientationMode == .headingUp ? -appState.headingDegrees : 0.0
-        let coneRotation = orientationMode == .headingUp ? 0.0 : appState.headingDegrees
-
-        return VStack(spacing: 6) {
-            HStack {
-                Spacer()
-                orientationTogglePill
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-
-            GeometryReader { proxy in
-                let size = min(proxy.size.width, 300)
-                let radius = size / 2
-                let maxPlotRadius = radius - 18
-                let coneDiameter = size * 0.62
-                let rangeM = r6RangeM
-
-                ZStack {
-                    // Concentric distance rings, on the SAME scale as the points (RADAR-PRECISION F3: a friend at
-                    // the range is drawn exactly on the outer ring, not 12 % inside it).
-                    ForEach([0.33, 0.66, 1.0], id: \.self) { fraction in
-                        Circle()
-                            .stroke(LUColor.accent.opacity(fraction == 1.0 ? 0.55 : 0.32), lineWidth: 1)
-                            .frame(width: 2 * maxPlotRadius * fraction, height: 2 * maxPlotRadius * fraction)
-                    }
-
-                    // Crosshair axes rotated by device compass heading in Heading-up mode (fixed North in North-up mode)
-                    ZStack {
-                        Rectangle()
-                            .fill(LUColor.accent.opacity(0.16))
-                            .frame(width: 1, height: size)
-                        Rectangle()
-                            .fill(LUColor.accent.opacity(0.16))
-                            .frame(width: size, height: 1)
-
-                        Text("N")
-                            .font(.caption2.bold())
-                            .foregroundStyle(LUColor.accent)
-                            .offset(y: -radius + 10)
-                        Text("S")
-                            .font(.caption2.bold())
-                            .foregroundStyle(LUColor.textTertiary)
-                            .offset(y: radius - 10)
-                        Text("E")
-                            .font(.caption2.bold())
-                            .foregroundStyle(LUColor.textTertiary)
-                            .offset(x: radius - 10)
-                        Text("W")
-                            .font(.caption2.bold())
-                            .foregroundStyle(LUColor.textTertiary)
-                            .offset(x: -radius + 10)
-                    }
-                    .rotationEffect(.degrees(compassRotation))
-
-                    // Ring distance labels (r6 auto-zoom: 25 / 50 / 100 / 250 m)
-                    ForEach([0.33, 0.66, 1.0], id: \.self) { fraction in
-                        Text("\(Int((rangeM * fraction).rounded()))m")
-                            .font(.system(size: 9, design: .monospaced))
-                            .foregroundStyle(LUColor.textTertiary)
-                            .offset(x: 18, y: -maxPlotRadius * fraction + 6)
-                    }
-                    .accessibilityIdentifier("radar.range")
-
-                    // Find-My-style heading cone on "Me" dot (width reflects compass accuracy)
-                    HeadingConeShape(spreadDegrees: appState.headingConeSpreadDegrees)
-                        .fill(
-                            RadialGradient(
-                                colors: [LUColor.accent.opacity(0.45), LUColor.accent.opacity(0.0)],
-                                center: .center,
-                                startRadius: 4,
-                                endRadius: coneDiameter / 2
-                            )
-                        )
-                        .frame(width: coneDiameter, height: coneDiameter)
-                        .rotationEffect(.degrees(coneRotation))
-                        .animation(.easeOut(duration: 0.2), value: appState.headingConeSpreadDegrees)
-                        .allowsHitTesting(false)
-
-                    // Center dot (me)
-                    Circle()
-                        .fill(LUColor.accent)
-                        .frame(width: 12, height: 12)
-                        .overlay(Circle().stroke(LUColor.background, lineWidth: 2))
-                        .shadow(color: LUColor.accent.opacity(0.8), radius: 6)
-
-                    // r6 (9ba33e47): every friend with a GPS / UWB fix is a POINT with a halo around the point.
-                    ForEach(r6Points.filter { $0.plot?.bearingKnown == true }, id: \.id) { friend in
-                        if let plot = friend.plot {
-                            r6PointView(friend: friend, plot: plot, rangeM: rangeM, maxPlotRadius: maxPlotRadius)
-                        }
-                    }
-                    // F2: no bearing → the centre "direction unknown" marker, never a guessed direction.
-                    let unknown = r6Points.filter { $0.plot?.bearingKnown == false }
-                    ForEach(Array(unknown.enumerated()), id: \.element.id) { index, friend in
-                        if let plot = friend.plot {
-                            r6UnknownBearingView(friend: friend, plot: plot, index: index)
-                        }
-                    }
-                }
-                .frame(width: size, height: size)
-                .frame(maxWidth: .infinity)
-            }
-            .frame(height: 300)
-
-            if appState.radar3NeedsAlwaysHint {
-                HStack(spacing: 6) {
-                    Image(systemName: "location")
-                        .font(.caption2)
-                        .foregroundStyle(LUColor.textSecondary)
-                    Text(Radar3Wording.alwaysHint)
-                        .font(.caption2)
-                        .foregroundStyle(LUColor.textSecondary)
-                        .accessibilityIdentifier("radar.alwaysHint")
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 4)
-            }
-
-            r6NoDirectionList
-        }
-        .padding(.bottom, 6)
-        .background(LUColor.background, in: RoundedRectangle(cornerRadius: LURadius.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: LURadius.card, style: .continuous)
-                .strokeBorder(LUColor.glassStroke, lineWidth: 1)
-        )
-    }
-
-    // MARK: - Friends nearby (30f6662a: never "peer"; RADAR-4: no unpaired "Phones nearby" list)
-
-    private var friendsNearby: [RadarPeer] {
-        RadarPlotEntries.friends(appState.discoveredPeers, isPaired: { appState.isPaired($0) })
-    }
-
-    private var peerListSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                LUHeading(lead: "", highlight: "Friends", trail: "nearby (\(friendsNearby.count))")
-                Spacer()
-                Text("\(Int(appState.headingDegrees.rounded()))° \(cardinalDirection(for: appState.headingDegrees))")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(LUColor.textSecondary)
-            }
-
-            if appState.discoveredPeers.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "dot.radiowaves.left.and.right")
-                        .font(.title2)
-                        .foregroundStyle(LUColor.accent)
-                    Text("Looking for LinkUp phones nearby…")
-                        .font(.subheadline)
-                        .foregroundStyle(LUColor.textSecondary)
-                        .multilineTextAlignment(.center)
-                    Text("Keep LinkUp open. Works without signal, even in Airplane Mode with Bluetooth on.")
-                        .font(.caption)
-                        .foregroundStyle(LUColor.textTertiary)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, LUSpacing.s)
-                .glassCard()
-            } else {
-                if friendsNearby.isEmpty {
-                    Text("None of your friends are nearby right now.")
-                        .font(.subheadline)
-                        .foregroundStyle(LUColor.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .glassCard(padding: 14)
-                } else {
-                    ForEach(friendsNearby) { peer in
-                        peerRow(peer)
-                    }
-                }
-
-            }
-        }
-    }
-
-    private func peerRow(_ peer: RadarPeer) -> some View {
-        let isPaired = appState.isPaired(peer.userId)
-        let label = peer.displayName.isEmpty ? "LinkUp phone" : peer.displayName
-        let trace = appState.peerHopTraces[peer.userId] ?? []
-
-        return HStack(spacing: 12) {
-            Circle()
-                .fill(isPaired ? LUColor.violet : LUColor.textSecondary)
-                .frame(width: 10, height: 10)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(label)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(LUColor.textPrimary)
-                    if isPaired {
-                        Text("Friend")
-                            .luChip(tint: LUColor.violet, fill: LUColor.violetSoft)
-                    }
-                    if appState.showsPreciseBadge(for: peer.userId) {
-                        Text("Precise")
-                            .luChip(tint: LUColor.accent, fill: LUColor.accent.opacity(0.16))
-                            .accessibilityIdentifier("radar.preciseBadge")
-                    }
-                }
-
-                if appState.canOfferPrecisionUWB(for: peer.userId) {
-                    let active = appState.isPrecisionUWBActive(for: peer.userId)
-                    Button {
-                        appState.togglePrecisionUWB(for: peer.userId)
-                    } label: {
-                        Label(
-                            active ? "Stop Precise" : "Precise UWB",
-                            systemImage: active ? "dot.radiowaves.left.and.right" : "location.north.circle"
-                        )
-                        .font(.caption2.weight(.semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .tint(active ? LUColor.accent : LUColor.violet)
-                    .accessibilityIdentifier("radar.uwbToggle")
-                }
-
-                if isPaired, let hint = appState.radar3Hint(for: peer) {
-                    Text(Radar3Wording.hintText(hint))
-                        .font(.caption2)
-                        .foregroundStyle(LUColor.textSecondary)
-                        .accessibilityIdentifier("radar.friendHint")
-                }
-
-                Label(
-                    ReleaseWording.relayPath(relays: trace.count),
-                    systemImage: trace.isEmpty ? "arrow.left.arrow.right" : "point.topleft.down.curvedto.point.bottomright.up"
-                )
-                .font(.caption2)
-                .foregroundStyle(LUColor.textSecondary)
-            }
-
-            Spacer()
-
-            VStack(alignment: .trailing, spacing: 2) {
-                // CAL-2 band words; never a sub-5 m RSSI number (RADAR-PRECISION N1): "Close by" / "Nearby" / "Far".
-                Text(Radar6.peerRowText(proximityText: peer.proximityText, rssiDistanceM: peer.estimatedMeters))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(LUColor.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                #if DEBUG
-                // Raw radio value: Developer detail, absent from release builds.
-                Text("\(peer.rawRSSI) dBm")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(LUColor.textTertiary)
-                #endif
-            }
-        }
-        .glassCard(padding: 14)
-        .accessibilityElement(children: .combine)
-    }
-
-    // MARK: - Radar Blips & Helpers
-
-    private func openChatIfPaired(_ peer: RadarPeer) {
-        guard appState.isPaired(peer.userId) else { return }
-        appState.pendingOpenChatFriendId = peer.userId
-        appState.selectedTab = .conversations
-    }
+    // MARK: - Helpers
 
     private func cardinalDirection(for degrees: Double) -> String {
         let directions = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
@@ -665,7 +315,6 @@ struct RadarView: View {
     }
 }
 
-/// Find-My-style wedge radiating straight up from the center; caller rotates for North-up mode.
 /// RADAR-4 (123f37f3, human lead 2026-12-12: "I only want to see my friends' location"): what the radar
 /// plots. Unpaired LinkUp phones never reach the dots, the dashed rings, the RADAR-1b slots or the "?" hint.
 struct RadarPlotEntries {
@@ -697,32 +346,6 @@ struct RadarPlotEntries {
                 return lhs.peer.userId.hexString < rhs.peer.userId.hexString
             }
         return RadarPlotEntries(evaluated: evaluated, ringOnly: ringOnly)
-    }
-}
-
-private struct HeadingConeShape: Shape {
-    var spreadDegrees: Double
-
-    var animatableData: Double {
-        get { spreadDegrees }
-        set { spreadDegrees = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        let center = CGPoint(x: rect.midX, y: rect.midY)
-        let radius = min(rect.width, rect.height) / 2
-        let halfSpread = max(10, min(170, spreadDegrees)) / 2
-        var path = Path()
-        path.move(to: center)
-        path.addArc(
-            center: center,
-            radius: radius,
-            startAngle: .degrees(-90 - halfSpread),
-            endAngle: .degrees(-90 + halfSpread),
-            clockwise: false
-        )
-        path.closeSubpath()
-        return path
     }
 }
 

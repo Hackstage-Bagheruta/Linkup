@@ -84,52 +84,128 @@ class Radar6ModelTest {
         },
         rssiDbm = if (input.isNull("rssiDbm")) null else input.getDouble("rssiDbm"),
         rssiAgeSec = if (input.isNull("rssiAgeSec")) null else input.getDouble("rssiAgeSec"),
+        rssiContradicted = if (input.has("rssiContradicted") && !input.isNull("rssiContradicted")) {
+            input.getBoolean("rssiContradicted")
+        } else {
+            null
+        },
+        headingAccuracyDeg = if (input.has("headingAccuracyDeg") && !input.isNull("headingAccuracyDeg")) {
+            input.getDouble("headingAccuracyDeg")
+        } else {
+            null
+        },
     )
 
     @Test
     fun constantsMatchTheSharedContract() {
         val constants = loadVectors().getJSONObject("constants")
-        assertEquals(constants.getLong("smoothWindowSec"), Radar6.SMOOTH_WINDOW_SEC)
-        assertEquals(constants.getDouble("resetJumpFactor"), Radar6.RESET_JUMP_FACTOR, 0.0)
+        // The shared contract is core/radar/radar.mjs RADAR6; the vectors carry it verbatim. Both
+        // directions are checked: a key the vectors carry and Kotlin lacks is a missing rule, a
+        // Kotlin constant the vectors do not carry is an invented one (the 8d6f4fed regression).
+        val actual: Map<String, Double> = mapOf(
+            "smoothWindowSec" to Radar6.SMOOTH_WINDOW_SEC.toDouble(),
+            "resetJumpFactor" to Radar6.RESET_JUMP_FACTOR,
+            "peerFixTtlSec" to Radar6.PEER_FIX_TTL_SEC.toDouble(),
+            "findReqMaxAgeSec" to Radar6.FIND_REQ_MAX_AGE_SEC.toDouble(),
+            "findMinTxIntervalSec" to Radar6.FIND_MIN_TX_INTERVAL_SEC.toDouble(),
+            "closeRssiMaxAgeSec" to Radar6.CLOSE_RSSI_MAX_AGE_SEC,
+            "rssiBoundTxDbm" to Radar6.RSSI_BOUND_TX_DBM,
+            "rssiBoundNMin" to Radar6.RSSI_BOUND_N_MIN,
+            "rssiBoundMarginDb" to Radar6.RSSI_BOUND_MARGIN_DB,
+            "contradictEnterTicks" to Radar6.CONTRADICT_ENTER_TICKS.toDouble(),
+            "contradictExitSec" to Radar6.CONTRADICT_EXIT_SEC,
+            "bearingMaxAccuracyM" to Radar6.BEARING_MAX_ACCURACY_M,
+            "compassMaxAccuracyDeg" to Radar6.COMPASS_MAX_ACCURACY_DEG,
+            "rssiNumberMinM" to Radar6.RSSI_NUMBER_MIN_M,
+        )
         val ranges = constants.getJSONArray("rangesM")
         assertEquals((0 until ranges.length()).map { ranges.getInt(it) }, Radar6.RANGES_M)
-        assertEquals(constants.getLong("peerFixTtlSec"), Radar6.PEER_FIX_TTL_SEC)
-        assertEquals(constants.getLong("findReqMaxAgeSec"), Radar6.FIND_REQ_MAX_AGE_SEC)
-        assertEquals(constants.getLong("findMinTxIntervalSec"), Radar6.FIND_MIN_TX_INTERVAL_SEC)
-        assertEquals(constants.getDouble("closeRssiDbm"), Radar6.CLOSE_RSSI_DBM, 0.0)
-        assertEquals(constants.getDouble("closeRssiMaxAgeSec"), Radar6.CLOSE_RSSI_MAX_AGE_SEC, 0.0)
-        assertEquals(constants.getDouble("closeRssiMinGpsM"), Radar6.CLOSE_RSSI_MIN_GPS_M, 0.0)
+        for (key in constants.keys()) {
+            if (key == "rangesM") continue
+            val expected = actual[key] ?: error("radar6_vectors.json carries constants.$key and Radar6 has no such constant")
+            assertEquals("constants.$key", constants.getDouble(key), expected, 0.0)
+        }
+        val vectorKeys = constants.keys().asSequence().toSet()
+        for (key in actual.keys) {
+            assertTrue("Radar6 constant $key is not in radar6_vectors.json (never invent a contract key)", key in vectorKeys)
+        }
     }
 
-    /** LOC-FAR (6db53ab1): the Sala Halo field bug, phones ~2 m apart, indoor GPS 180 m off. */
+    /** RADAR-PRECISION F1 (5151407c): RSSI as a physical upper bound + the hysteresis sequence. */
     @Test
-    fun locFarStrongFreshRssiOverridesFarIndoorGps() {
+    fun rssiBoundAndContradictionVectors() {
+        val v = loadVectors()
+        val bound = v.getJSONArray("rssi_bound")
+        for (i in 0 until bound.length()) {
+            val c = bound.getJSONObject(i)
+            assertNear(
+                c.getDouble("boundM"),
+                Radar6.rssiUpperBoundM(c.getDouble("rssiDbm")),
+                "bound for ${c.getDouble("rssiDbm")} dBm",
+                1e-6,
+            )
+        }
+        var state: Radar6.RssiContradictionState? = null
+        val seq = v.getJSONArray("contradiction_seq")
+        for (i in 0 until seq.length()) {
+            val c = seq.getJSONObject(i)
+            val input = c.getJSONObject("input")
+            val exp = c.getJSONObject("expected")
+            val contradicted = Radar6.rssiContradictsGps(
+                input.getDouble("gpsDistanceM"),
+                input.getDouble("rssiDbm"),
+                input.getDouble("rssiAgeSec"),
+            )
+            assertEquals("seq[$i] contradicted", exp.getBoolean("contradicted"), contradicted)
+            state = Radar6.rssiContradictionStep(state, input.getLong("now"), contradicted)
+            val got = state!!
+            assertEquals("seq[$i] active", exp.getBoolean("active"), got.active)
+            assertEquals("seq[$i] streak", exp.getInt("streak"), got.streak)
+            assertEquals(
+                "seq[$i] lastAt",
+                if (exp.isNull("lastAt")) null else exp.getLong("lastAt"),
+                got.lastAt,
+            )
+        }
+    }
+
+    /** LOC-FAR (6db53ab1) + F1: the Sala Halo field bug — phones ~2 m apart, indoor GPS 180 m off. */
+    @Test
+    fun locFarStrongRssiContradictsFarIndoorGps() {
         val cases = loadVectors().getJSONArray("plot")
         val byId = (0 until cases.length()).associate { cases.getJSONObject(it).getString("id") to cases.getJSONObject(it) }
+        // Contradicted -> a point at the RSSI distance, never at the rim, no bearing (F2); the label
+        // comes from the RSSI distance (F3): "close by" under 5 m, "~N m" above, never the halo.
         for (id in listOf(
-            "indoor_poor_gps_close_rssi", "indoor_poor_gps_rssi_just_over_minus65_override",
-            "indoor_poor_gps_rssi_age_10s_override", "indoor_poor_gps_rssi_unknown_distance",
+            "indoor_poor_gps_close_rssi", "indoor_poor_gps_rssi_age_10s_override",
+            "rssi_m65_gps_180_contradicted", "rssi_bound_m75_gps_150_contradicted",
         )) {
-            val p = plotFor(byId.getValue(id).getJSONObject("input")) as Radar6Plot.Point
+            val case = byId.getValue(id)
+            val exp = case.getJSONObject("expected")
+            val p = plotFor(case.getJSONObject("input")) as Radar6Plot.Point
             assertTrue("$id override", p.rssiOverride)
-            assertEquals("$id close", "close", p.labelKind)
-            assertTrue("$id near", p.distanceM < 10.0 && p.trueDistanceM > 100.0)
+            assertFalse("$id no bearing", p.bearingKnown)
+            assertEquals("$id label", exp.getString("label"), p.label)
+            assertEquals("$id labelKind", exp.getString("labelKind"), p.labelKind)
+            assertTrue("$id near", p.distanceM < 30.0 && p.trueDistanceM > 100.0)
         }
+        // A strong RSSI next to a near GPS keeps the GPS: the bound is an upper bound, not an estimate.
         for (id in listOf(
-            "indoor_poor_gps_rssi_boundary_minus65_no_override", "indoor_poor_gps_rssi_stale_11s_no_override",
-            "near_gps_strong_rssi_keeps_gps", "weak_rssi_far_gps_keeps_gps",
+            "near_gps_8m_strong_rssi_contradicted", "rssi_bound_m75_gps_20_kept", "rssi_m85_gps_80_kept",
+            "indoor_poor_gps_rssi_stale_11s_no_override",
         )) {
             val p = plotFor(byId.getValue(id).getJSONObject("input")) as Radar6Plot.Point
-            assertFalse("$id no override", p.rssiOverride)
+            val expected = byId.getValue(id).getJSONObject("expected").getBoolean("rssiOverride")
+            assertEquals("$id override", expected, p.rssiOverride)
         }
-        assertEquals("close", (plotFor(byId.getValue("both_acc_bigger_than_distance_close_by").getJSONObject("input")) as Radar6Plot.Point).labelKind)
-        assertTrue(plotFor(byId.getValue("stale_fix_far").getJSONObject("input")) is Radar6Plot.ListEntry)
-        assertFalse("strict -65", Radar6.strongRssiOverridesGps(180.0, -65.0, 1.0))
-        assertTrue(Radar6.strongRssiOverridesGps(180.0, -64.9, 1.0))
-        assertFalse("near GPS kept", Radar6.strongRssiOverridesGps(9.0, -50.0, 1.0))
+        // The bound replaced LOC-FAR's -65 dBm cut: -70 dBm bounds the distance at ~11.5 m, so a 180 m
+        // indoor GPS is contradicted there too (the cut handed control back to the wrong GPS).
+        assertEquals(11.5, Radar6.rssiUpperBoundM(-70.0), 0.1)
+        assertTrue("bound, not a cut", Radar6.rssiContradictsGps(180.0, -70.0, 1.0))
+        assertFalse("fresh only", Radar6.rssiContradictsGps(180.0, -59.0, 11.0))
+        assertFalse("no RSSI", Radar6.rssiContradictsGps(180.0, null, 1.0))
     }
 
-    /** LOC-FAR LOG-v1 `radar_plot` buckets (LOC-FUSE §8) against `log_buckets`. */
     @Test
     fun radarPlotLogBucketVectors() {
         val v = loadVectors()
@@ -162,6 +238,7 @@ class Radar6ModelTest {
                 assertEquals("$id $key", exp.getString(key), got[key])
             }
             assertEquals("$id rssi_override", exp.getBoolean("rssi_override"), got["rssi_override"])
+            assertEquals("$id bearing", exp.getBoolean("bearing"), got["bearing"])
         }
     }
 
@@ -274,6 +351,7 @@ class Radar6ModelTest {
                 val point = plot as Radar6Plot.Point
                 assertEquals("$id labelKind", exp.getString("labelKind"), point.labelKind)
                 assertEquals("$id rssiOverride", exp.getBoolean("rssiOverride"), point.rssiOverride)
+                assertEquals("$id bearingKnown", exp.getBoolean("bearingKnown"), point.bearingKnown)
                 assertEquals("$id clamped", exp.getBoolean("clamped"), point.clamped)
                 assertNear(exp.getDouble("bearingDeg"), point.bearingDeg, "$id bearing", tolerance)
                 assertNear(exp.getDouble("distanceM"), point.distanceM, "$id distance", tolerance)

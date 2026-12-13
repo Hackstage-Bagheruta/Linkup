@@ -49,7 +49,7 @@ object Cal2Calibration {
     const val UNCALIBRATED_PATH_LOSS_CROWD_N: Double = 2.7
 
     /** Breakpoint distance (meters) where the continuous two-slope model switches from short to crowd exponent. */
-    const val BREAKPOINT_DISTANCE_M: Double = 2.0
+    const val BREAKPOINT_DISTANCE_M: Double = 1.0
 
     const val MIN_VALID_RSSI_DBM: Double = -127.0
     const val MAX_VALID_RSSI_DBM: Double = 20.0

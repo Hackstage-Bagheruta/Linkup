@@ -91,22 +91,23 @@ a new permission string is introduced.
 | Platform | Result |
 |---|---|
 | iOS | **4/4 `OK`** — Bluetooth Step-2 body, camera rationale, location rationale and notifications rationale are byte-identical to `PermissionCopy` |
-| Android | **3 `DRIFT`** — see the table below; the Android strings are worded differently for three of the four |
+| Android | **3/3 `OK`** — closed by 547d9d67: `BLUETOOTH_EXPLAINER_BODY`, `SCAN_QR_CAMERA_RATIONALE` and the notification explainer (`NOTIF_EXPLAINER_*`) now transcribe the iOS reference verbatim |
 
-**Open copy divergence, Android vs iOS** (a *string* difference, not a *behaviour* difference — closing it needs a
-build, so it is out of this checklist's reach and is recorded here so the diff above stops being surprising):
+**Copy divergence, Android vs iOS — CLOSED by 547d9d67.**
 
-| Copy | iOS `PermissionCopy` — what §2 transcribes | Android ships today |
+The three strings that used to be worded differently now transcribe the iOS reference verbatim, so the Android diff
+above prints `OK` for every sentence and this section is history rather than a warning:
+
+| Copy | Was (Android) | Now (both platforms) |
 |---|---|---|
-| Bluetooth Step-2 body | "…over Bluetooth **so** you can find friends, chat, and receive **official** alerts with no cell signal or Wi-Fi." | `BLUETOOTH_EXPLAINER_BODY`: "…over Bluetooth**, so** you can find friends, chat, and receive **festival** alerts with no cell signal or Wi-Fi." |
-| Camera rationale | "…scan a friend's LinkUp code or an organizer **key** offline. Nothing is recorded or uploaded." | `SCAN_QR_CAMERA_RATIONALE`: "…or an organizer **code, all offline.** Nothing is recorded or uploaded." |
-| Notifications rationale | `Festival alerts and messages` / "Get notified offline when organizers send an official festival alert or when a friend's message arrives." | `MainActivity` explainer: `Stay in the loop` / "Get notified when friends message you — even without signal. Works while the app is closed as long as Bluetooth is active (not after Force stop)." |
+| Bluetooth Step-2 body | "…over Bluetooth, so you can find friends, chat, and receive **festival** alerts…" | "…over Bluetooth so you can find friends, chat, and receive **official** alerts with no cell signal or Wi-Fi." |
+| Camera rationale | "…a friend's LinkUp code or an **organizer code, all offline**." | "…a friend's LinkUp code or an **organizer key offline**. Nothing is recorded or uploaded." |
+| Notification explainer | title "Stay in the loop", body "Get notified when friends message you — even without signal." | title "Festival alerts and messages", body "Get notified offline when organizers send an official festival alert or when a friend's message arrives." |
 
-Location has no Android divergence. Behaviour parity is unaffected in all three cases: the card fires at the same
-moment and the button routes to the same place; only the words differ. Aligning Android to the iOS wording is an
-Android copy change (one constant plus a build) and belongs to the Android permission work, not to this document.
-
----
+The Android sentences now live in `ReleaseWording` (`BLUETOOTH_EXPLAINER_BODY`, `SCAN_QR_CAMERA_RATIONALE`,
+`NOTIF_EXPLAINER_TITLE`/`_BODY`/`_FOOTER`) rather than inline in `MainActivity`, so the diff command reads them from the
+same place the app does. The Android-only footnote about the app being closed stays a separate constant; it is a
+platform fact, not part of the shared sentence.
 
 ## 1. The two-step first-run flow (acceptance §5.1–§5.4, condensed)
 

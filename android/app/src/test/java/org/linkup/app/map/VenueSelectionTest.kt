@@ -29,7 +29,16 @@ class VenueSelectionTest {
         val catalog = VenueCatalogDocument.parse(venuesJson)
         assertEquals(1, catalog.venuesVersion)
         assertEquals("nibiru", catalog.defaultVenueId)
-        assertEquals(2, catalog.venues.size)
+        assertEquals(3, catalog.venues.size)
+        assertTrue(catalog.venues.any { it.id == "beach_please" })
+
+        // 4a5e5911 DECISION C: tightest containing selection_bbox wins (Beach Please nested in Nibiru)
+        val onBeach = VenueSelector.selectVenue(catalog, gpsLat = 43.961921, gpsLon = 28.647915)
+        assertEquals("beach_please", onBeach.venue.id)
+        assertEquals(VenueSelectionMode.AUTO_GPS, onBeach.mode)
+        // Even at NW corner of Beach Please (closer to Nibiru center), tightest box selects beach_please
+        val onBeachNw = VenueSelector.selectVenue(catalog, gpsLat = 43.9642, gpsLon = 28.6458)
+        assertEquals("beach_please", onBeachNw.venue.id)
 
         val vectorsJson = resolveRepoFile("core/map/traces/venue_selection_vectors.json").readText(Charsets.UTF_8)
         val vectorsRoot = JSONObject(vectorsJson)
@@ -106,7 +115,12 @@ class VenueSelectionTest {
     @Test
     fun selectorGuardsNonFiniteGpsAndInvalidBbox() {
         val fallback = VenueCatalogDocument.fallbackDefault()
-        assertEquals(listOf("nibiru", "halo"), fallback.venues.map { it.id })
+        // Derived from the fixture, not a remembered list: the fallback is what the app runs on when
+        // the asset is missing, so it must declare exactly the fixture's venues in fixture order.
+        val fixtureIds = JSONObject(resolveRepoFile("fixtures/map/venues.json").readText(Charsets.UTF_8))
+            .getJSONArray("venues")
+            .let { arr -> (0 until arr.length()).map { arr.getJSONObject(it).getString("id") } }
+        assertEquals(fixtureIds, fallback.venues.map { it.id })
         assertTrue(fallback.venues[0].hasHeatmap)
         assertFalse(fallback.venues[1].hasHeatmap)
 

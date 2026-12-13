@@ -96,12 +96,11 @@ object WidgetContentMapper {
     fun contentDescription(content: WidgetContent): String {
         val parts = ArrayList<String>(3)
         parts.add(content.title)
-        content.peopleRange?.let { parts.add(it) }
         if (content.rows.isEmpty()) {
             content.message?.let { parts.add(it) }
         } else {
             for (row in content.rows) {
-                val meta = listOfNotNull(row.queueText, row.crowdLabel).joinToString(", ")
+                val meta = listOfNotNull(row.queueText).joinToString(", ")
                 parts.add(if (meta.isEmpty()) "${row.stage}: ${row.act}" else "${row.stage}: ${row.act}, $meta")
             }
         }

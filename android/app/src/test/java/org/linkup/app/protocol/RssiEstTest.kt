@@ -232,6 +232,83 @@ class RssiEstTest {
         assertEquals(listOf(LocFuse.SOURCE_NET), fused.rejected)
     }
 
+    // -----------------------------------------------------------------------------------------
+    // ANDROID-VECTOR-GROUP-PARITY (573f3bb1): group list derived from the file, not from this class.
+    // -----------------------------------------------------------------------------------------
+
+    private val REPLAYED_GROUPS = setOf("constants", "walk", "turn", "turn_lag")
+
+    /** Groups that cannot be replayed on Android, with the reason. Empty is the good state. */
+    private val NOT_REPLAYED_GROUPS = mapOf<String, String>()
+
+    private val VECTOR_FILE_METADATA = setOf("schema", "float_tolerance")
+
+    private fun vectorGroups(doc: JSONObject): Set<String> =
+        doc.keys().asSequence().filter { it !in VECTOR_FILE_METADATA }.toSet()
+
+    @Test
+    fun everyVectorGroupInTheFileIsReplayedOrExplicitlySkipped() {
+        val groups = vectorGroups(loadVectors())
+        val covered = REPLAYED_GROUPS + NOT_REPLAYED_GROUPS.keys
+        assertEquals(
+            "rssi_est_vectors.json groups vs groups this suite proves: " +
+                "unverified=${(groups - covered).sorted()} stale=${(covered - groups).sorted()}",
+            groups.sorted(),
+            covered.sorted(),
+        )
+        assertEquals(
+            "iterated group count must equal the group count in the file",
+            groups.size,
+            REPLAYED_GROUPS.size + NOT_REPLAYED_GROUPS.size,
+        )
+        for ((group, reason) in NOT_REPLAYED_GROUPS) {
+            println("SKIP rssi_est group '$group': $reason")
+        }
+    }
+
+    /**
+     * `turn_lag` (core/radar/rssi_est.test.mjs): a real 10 Hz compass over a 12 s turn, once with
+     * the raw heading and once with a filtered one. The raw trace tracks the turn (<= 15 deg error);
+     * the filtered trace lags it (>= 30 deg), which is the regression proof that the estimator must
+     * NOT smooth the heading before fitting the cone, and that the lag bias stays observable.
+     */
+    @Test
+    fun turnLagVectorsReplayExactlyAndShowTheFilterBias() {
+        val vectors = loadVectors()
+        val t = tol(vectors)
+        val cases = vectors.getJSONArray("turn_lag")
+        assertEquals("rssi_est_vectors.json turn_lag cases", 4, cases.length())
+
+        for (i in 0 until cases.length()) {
+            val case = cases.getJSONObject(i)
+            val id = case.getString("id")
+            val got = RssiEst.estimateBearingFromTurn(turnSamples(case.getJSONArray("samples")))
+            assertNotNull("$id: expected a body-turn bearing", got)
+            val expected = case.getJSONObject("expected")
+            assertNear(expected.getDouble("bearingDeg"), got!!.bearingDeg, "$id bearingDeg", 1e-4)
+            assertNear(expected.getDouble("spreadDeg"), got.spreadDeg, "$id spreadDeg", t)
+            assertEquals("$id samplesUsed", expected.getInt("samplesUsed"), got.samplesUsed)
+
+            val errorDeg = expected.getDouble("errorDeg")
+            // The vector stores errorDeg rounded to 3 dp (94.5745 deg -> 4.575), so this is a
+            // bookkeeping cross-check at the vector's own precision, not at bearing precision.
+            assertNear(
+                errorDeg,
+                angleDiffDeg(got.bearingDeg, case.getDouble("trueBearingDeg")),
+                "$id errorDeg",
+                1e-3,
+            )
+            when (case.getString("input")) {
+                "raw" -> assertTrue("$id: raw heading must track the turn, error $errorDeg", errorDeg <= 15.0)
+                "filtered" -> assertTrue(
+                    "$id: a filtered heading must show the lag bias (>= 30 deg), error $errorDeg",
+                    errorDeg >= 30.0,
+                )
+                else -> error("$id: unexpected input kind ${case.getString("input")}")
+            }
+        }
+    }
+
     @Test
     fun expectedRssiClampsDistanceBelowOneMetre() {
         assertEquals(RssiEst.TX_POWER_DBM, RssiEst.expectedRssiDbm(0.1), 0.0)

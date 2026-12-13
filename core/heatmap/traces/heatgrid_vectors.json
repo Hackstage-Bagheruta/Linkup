@@ -1,0 +1,1299 @@
+{
+  "spec": "docs/spec/HEAT-GRID.md (task 488d678a: heatmap leaves the 32 Nibiru zones, global ~50 m cells)",
+  "generator": "node core/heatmap/gen_heatgrid.mjs",
+  "schema": "linkup-heat-grid-vectors-v1",
+  "float_tolerance": 0.000001,
+  "constants": {
+    "payloadVersion": 2,
+    "microDegPerCell": 450,
+    "latCellMin": -200000,
+    "latCellMax": 199999,
+    "lonCellMin": -400000,
+    "lonCellMax": 399999,
+    "lonSpan": 800000,
+    "cellIdScheme": 1,
+    "minReporters": 3,
+    "windowSec": 180,
+    "organizerFreshSec": 900,
+    "organizerFutureSkewSec": 60,
+    "maxCellsPerPayload": 16,
+    "payloadHeaderLen": 8,
+    "cellRecordLen": 6,
+    "reporterBuckets": [
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ]
+  },
+  "cellSize": {
+    "at_0_deg": {
+      "latM": 50.094,
+      "lonM": 50.094
+    },
+    "at_44_5_deg": {
+      "latM": 50.094,
+      "lonM": 35.72956799992957
+    }
+  },
+  "cells": [
+    {
+      "id": "origin_0_0",
+      "latE6": 0,
+      "lonE6": 0,
+      "expected": {
+        "latCell": 0,
+        "lonCell": 0,
+        "cellId": 160000400000
+      }
+    },
+    {
+      "id": "one_microdeg_north",
+      "latE6": 1,
+      "lonE6": 0,
+      "expected": {
+        "latCell": 0,
+        "lonCell": 0,
+        "cellId": 160000400000
+      }
+    },
+    {
+      "id": "one_microdeg_west_of_origin",
+      "latE6": 0,
+      "lonE6": -1,
+      "expected": {
+        "latCell": 0,
+        "lonCell": -1,
+        "cellId": 160000399999
+      }
+    },
+    {
+      "id": "negative_both",
+      "latE6": -1,
+      "lonE6": -1,
+      "expected": {
+        "latCell": -1,
+        "lonCell": -1,
+        "cellId": 159999599999
+      }
+    },
+    {
+      "id": "last_microdeg_of_cell_0",
+      "latE6": 449,
+      "lonE6": 449,
+      "expected": {
+        "latCell": 0,
+        "lonCell": 0,
+        "cellId": 160000400000
+      }
+    },
+    {
+      "id": "first_microdeg_of_cell_1",
+      "latE6": 450,
+      "lonE6": 450,
+      "expected": {
+        "latCell": 1,
+        "lonCell": 1,
+        "cellId": 160001200001
+      }
+    },
+    {
+      "id": "one_before_the_edge_449",
+      "latE6": 449,
+      "lonE6": -451,
+      "expected": {
+        "latCell": 0,
+        "lonCell": -2,
+        "cellId": 160000399998
+      }
+    },
+    {
+      "id": "one_after_the_edge_450",
+      "latE6": 450,
+      "lonE6": -450,
+      "expected": {
+        "latCell": 1,
+        "lonCell": -1,
+        "cellId": 160001199999
+      }
+    },
+    {
+      "id": "negative_edge_minus_450",
+      "latE6": -450,
+      "lonE6": -450,
+      "expected": {
+        "latCell": -1,
+        "lonCell": -1,
+        "cellId": 159999599999
+      }
+    },
+    {
+      "id": "negative_edge_minus_451",
+      "latE6": -451,
+      "lonE6": -451,
+      "expected": {
+        "latCell": -2,
+        "lonCell": -2,
+        "cellId": 159998799998
+      }
+    },
+    {
+      "id": "quarter_cell_offsets_same_cell",
+      "latE6": 225,
+      "lonE6": 225,
+      "expected": {
+        "latCell": 0,
+        "lonCell": 0,
+        "cellId": 160000400000
+      }
+    },
+    {
+      "id": "cell_edge_apart_different_cell",
+      "latE6": 450,
+      "lonE6": 450,
+      "expected": {
+        "latCell": 1,
+        "lonCell": 1,
+        "cellId": 160001200001
+      }
+    },
+    {
+      "id": "venue_halo_real_center",
+      "latE6": 44476798,
+      "lonE6": 26062843,
+      "expected": {
+        "latCell": 98837,
+        "lonCell": 57917,
+        "cellId": 239070057917
+      }
+    },
+    {
+      "id": "venue_nibiru_center",
+      "latE6": 43964269,
+      "lonE6": 28642998,
+      "expected": {
+        "latCell": 97698,
+        "lonCell": 63651,
+        "cellId": 238158863651
+      }
+    },
+    {
+      "id": "north_pole_last_microdeg",
+      "latE6": 89999999,
+      "lonE6": 0,
+      "expected": {
+        "latCell": 199999,
+        "lonCell": 0,
+        "cellId": 319999600000
+      }
+    },
+    {
+      "id": "south_pole_first_microdeg",
+      "latE6": -90000000,
+      "lonE6": 0,
+      "expected": {
+        "latCell": -200000,
+        "lonCell": 0,
+        "cellId": 400000
+      }
+    },
+    {
+      "id": "antimeridian_east_last_microdeg",
+      "latE6": 0,
+      "lonE6": 179999999,
+      "expected": {
+        "latCell": 0,
+        "lonCell": 399999,
+        "cellId": 160000799999
+      }
+    },
+    {
+      "id": "antimeridian_west_first_microdeg",
+      "latE6": 0,
+      "lonE6": -180000000,
+      "expected": {
+        "latCell": 0,
+        "lonCell": -400000,
+        "cellId": 160000000000
+      }
+    },
+    {
+      "id": "south_west_corner",
+      "latE6": -90000000,
+      "lonE6": -180000000,
+      "expected": {
+        "latCell": -200000,
+        "lonCell": -400000,
+        "cellId": 0
+      }
+    },
+    {
+      "id": "north_east_corner",
+      "latE6": 89999999,
+      "lonE6": 179999999,
+      "expected": {
+        "latCell": 199999,
+        "lonCell": 399999,
+        "cellId": 319999999999
+      }
+    }
+  ],
+  "outOfDomain": [
+    {
+      "id": "north_pole_is_excluded",
+      "latE6": 90000000,
+      "lonE6": 0,
+      "error": "cellOf: latitude 90000000 is not an integer µ° in [-90e6, 90e6)"
+    },
+    {
+      "id": "antimeridian_east_is_excluded",
+      "latE6": 0,
+      "lonE6": 180000000,
+      "error": "cellOf: longitude 180000000 is not an integer µ° in [-180e6, 180e6)"
+    },
+    {
+      "id": "south_pole_minus_one",
+      "latE6": -90000001,
+      "lonE6": 0,
+      "error": "cellOf: latitude -90000001 is not an integer µ° in [-90e6, 90e6)"
+    },
+    {
+      "id": "antimeridian_west_minus_one",
+      "latE6": 0,
+      "lonE6": -180000001,
+      "error": "cellOf: longitude -180000001 is not an integer µ° in [-180e6, 180e6)"
+    },
+    {
+      "id": "not_an_integer",
+      "latE6": 1.5,
+      "lonE6": 0,
+      "error": "cellOf: latitude 1.5 is not an integer µ° in [-90e6, 90e6)"
+    },
+    {
+      "id": "not_a_number",
+      "latE6": "NaN",
+      "lonE6": 0,
+      "error": "cellOf: latitude NaN is not an integer µ° in [-90e6, 90e6)"
+    }
+  ],
+  "edgeEpsilon": [
+    {
+      "id": "stays_in_cell_449_microdeg",
+      "a": {
+        "latE6": 0,
+        "lonE6": 0,
+        "cellId": 160000400000
+      },
+      "b": {
+        "latE6": 0,
+        "lonE6": 449,
+        "cellId": 160000400000
+      },
+      "sameCell": true
+    },
+    {
+      "id": "moves_at_450_microdeg",
+      "a": {
+        "latE6": 0,
+        "lonE6": 0,
+        "cellId": 160000400000
+      },
+      "b": {
+        "latE6": 0,
+        "lonE6": 450,
+        "cellId": 160000400001
+      },
+      "sameCell": false
+    },
+    {
+      "id": "moves_one_microdeg_past_the_edge",
+      "a": {
+        "latE6": 0,
+        "lonE6": 0,
+        "cellId": 160000400000
+      },
+      "b": {
+        "latE6": 0,
+        "lonE6": 451,
+        "cellId": 160000400001
+      },
+      "sameCell": false
+    }
+  ],
+  "bboxes": [
+    {
+      "id": "origin",
+      "cellId": 160000400000,
+      "expected": {
+        "minLatE6": 0,
+        "maxLatE6": 450,
+        "minLonE6": 0,
+        "maxLonE6": 450,
+        "centerLat": 0.000225,
+        "centerLon": 0.000225,
+        "latEdge": "next_cell",
+        "lonEdge": "next_cell",
+        "halfOpen": true,
+        "minCornerInside": true
+      }
+    },
+    {
+      "id": "negative_both",
+      "cellId": 159999599999,
+      "expected": {
+        "minLatE6": -450,
+        "maxLatE6": 0,
+        "minLonE6": -450,
+        "maxLonE6": 0,
+        "centerLat": -0.000225,
+        "centerLon": -0.000225,
+        "latEdge": "next_cell",
+        "lonEdge": "next_cell",
+        "halfOpen": true,
+        "minCornerInside": true
+      }
+    },
+    {
+      "id": "venue_halo_real_center",
+      "cellId": 239070057917,
+      "expected": {
+        "minLatE6": 44476650,
+        "maxLatE6": 44477100,
+        "minLonE6": 26062650,
+        "maxLonE6": 26063100,
+        "centerLat": 44.476875,
+        "centerLon": 26.062875,
+        "latEdge": "next_cell",
+        "lonEdge": "next_cell",
+        "halfOpen": true,
+        "minCornerInside": true
+      }
+    },
+    {
+      "id": "antimeridian_east_last_microdeg",
+      "cellId": 160000799999,
+      "expected": {
+        "minLatE6": 0,
+        "maxLatE6": 450,
+        "minLonE6": 179999550,
+        "maxLonE6": 180000000,
+        "centerLat": 0.000225,
+        "centerLon": 179.999775,
+        "latEdge": "next_cell",
+        "lonEdge": "edge_of_world",
+        "halfOpen": true,
+        "minCornerInside": true
+      }
+    },
+    {
+      "id": "south_west_corner",
+      "cellId": 0,
+      "expected": {
+        "minLatE6": -90000000,
+        "maxLatE6": -89999550,
+        "minLonE6": -180000000,
+        "maxLonE6": -179999550,
+        "centerLat": -89.999775,
+        "centerLon": -179.999775,
+        "latEdge": "next_cell",
+        "lonEdge": "next_cell",
+        "halfOpen": true,
+        "minCornerInside": true
+      }
+    },
+    {
+      "id": "north_east_corner",
+      "cellId": 319999999999,
+      "expected": {
+        "minLatE6": 89999550,
+        "maxLatE6": 90000000,
+        "minLonE6": 179999550,
+        "maxLonE6": 180000000,
+        "centerLat": 89.999775,
+        "centerLon": 179.999775,
+        "latEdge": "edge_of_world",
+        "lonEdge": "edge_of_world",
+        "halfOpen": true,
+        "minCornerInside": true
+      }
+    }
+  ],
+  "aggregation": [
+    {
+      "id": "one_reporter_emits_nothing",
+      "now": 1797126000,
+      "organizer": [],
+      "reports": [
+        {
+          "latE6": 44476798,
+          "lonE6": 26062843,
+          "level": 4,
+          "installPubkey": "inst-a",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        }
+      ],
+      "expected": [
+        {
+          "cellId": 239070057917,
+          "status": "insufficient",
+          "level": null,
+          "reporters": 1,
+          "reporterBucket": null,
+          "inlierCount": 0,
+          "rejectedCount": 0,
+          "organizer": false
+        }
+      ]
+    },
+    {
+      "id": "two_reporters_emit_nothing",
+      "now": 1797126000,
+      "organizer": [],
+      "reports": [
+        {
+          "latE6": 44476798,
+          "lonE6": 26062843,
+          "level": 4,
+          "installPubkey": "inst-a",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476801,
+          "lonE6": 26062846,
+          "level": 4,
+          "installPubkey": "inst-b",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        }
+      ],
+      "expected": [
+        {
+          "cellId": 239070057917,
+          "status": "insufficient",
+          "level": null,
+          "reporters": 2,
+          "reporterBucket": null,
+          "inlierCount": 0,
+          "rejectedCount": 0,
+          "organizer": false
+        }
+      ]
+    },
+    {
+      "id": "three_distinct_reporters_ok",
+      "now": 1797126000,
+      "organizer": [],
+      "reports": [
+        {
+          "latE6": 44476798,
+          "lonE6": 26062843,
+          "level": 3,
+          "installPubkey": "inst-a",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476803,
+          "lonE6": 26062848,
+          "level": 3,
+          "installPubkey": "inst-b",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476807,
+          "lonE6": 26062852,
+          "level": 4,
+          "installPubkey": "inst-c",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        }
+      ],
+      "expected": [
+        {
+          "cellId": 239070057917,
+          "status": "ok",
+          "level": 3,
+          "reporters": 3,
+          "reporterBucket": 0,
+          "inlierCount": 3,
+          "rejectedCount": 0,
+          "organizer": false
+        }
+      ]
+    },
+    {
+      "id": "duplicate_installs_do_not_reach_the_floor",
+      "now": 1797126000,
+      "organizer": [],
+      "reports": [
+        {
+          "latE6": 44476798,
+          "lonE6": 26062843,
+          "level": 4,
+          "installPubkey": "inst-a",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476799,
+          "lonE6": 26062844,
+          "level": 4,
+          "installPubkey": "inst-a",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476800,
+          "lonE6": 26062845,
+          "level": 4,
+          "installPubkey": "inst-b",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        }
+      ],
+      "expected": [
+        {
+          "cellId": 239070057917,
+          "status": "insufficient",
+          "level": null,
+          "reporters": 2,
+          "reporterBucket": null,
+          "inlierCount": 0,
+          "rejectedCount": 0,
+          "organizer": false
+        }
+      ]
+    },
+    {
+      "id": "mad_rejects_one_outlier_of_four",
+      "now": 1797126000,
+      "organizer": [],
+      "reports": [
+        {
+          "latE6": 44476798,
+          "lonE6": 26062843,
+          "level": 2,
+          "installPubkey": "inst-a",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476802,
+          "lonE6": 26062847,
+          "level": 2,
+          "installPubkey": "inst-b",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476806,
+          "lonE6": 26062851,
+          "level": 2,
+          "installPubkey": "inst-c",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476810,
+          "lonE6": 26062855,
+          "level": 4,
+          "installPubkey": "inst-d",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        }
+      ],
+      "expected": [
+        {
+          "cellId": 239070057917,
+          "status": "ok",
+          "level": 2,
+          "reporters": 4,
+          "reporterBucket": 1,
+          "inlierCount": 3,
+          "rejectedCount": 1,
+          "organizer": false
+        }
+      ]
+    },
+    {
+      "id": "mad_rejection_leaving_two_falls_short",
+      "now": 1797126000,
+      "organizer": [],
+      "reports": [
+        {
+          "latE6": 44476798,
+          "lonE6": 26062843,
+          "level": 0,
+          "installPubkey": "inst-a",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476802,
+          "lonE6": 26062847,
+          "level": 4,
+          "installPubkey": "inst-b",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476806,
+          "lonE6": 26062851,
+          "level": 4,
+          "installPubkey": "inst-c",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        }
+      ],
+      "expected": [
+        {
+          "cellId": 239070057917,
+          "status": "insufficient",
+          "level": null,
+          "reporters": 3,
+          "reporterBucket": null,
+          "inlierCount": 2,
+          "rejectedCount": 1,
+          "organizer": false
+        }
+      ]
+    },
+    {
+      "id": "reports_split_across_two_cells",
+      "now": 1797126000,
+      "organizer": [],
+      "reports": [
+        {
+          "latE6": 44476798,
+          "lonE6": 26062843,
+          "level": 3,
+          "installPubkey": "inst-a",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476799,
+          "lonE6": 26062844,
+          "level": 3,
+          "installPubkey": "inst-b",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476800,
+          "lonE6": 26062845,
+          "level": 3,
+          "installPubkey": "inst-c",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44477698,
+          "lonE6": 26062843,
+          "level": 4,
+          "installPubkey": "inst-d",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44477748,
+          "lonE6": 26062843,
+          "level": 4,
+          "installPubkey": "inst-e",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        }
+      ],
+      "expected": [
+        {
+          "cellId": 239070057917,
+          "status": "ok",
+          "level": 3,
+          "reporters": 3,
+          "reporterBucket": 0,
+          "inlierCount": 3,
+          "rejectedCount": 0,
+          "organizer": false
+        },
+        {
+          "cellId": 239071657917,
+          "status": "insufficient",
+          "level": null,
+          "reporters": 2,
+          "reporterBucket": null,
+          "inlierCount": 0,
+          "rejectedCount": 0,
+          "organizer": false
+        }
+      ]
+    },
+    {
+      "id": "fresh_organizer_beats_the_crowd_floor",
+      "now": 1797126000,
+      "organizer": [
+        {
+          "cellId": 239070057917,
+          "level": 4,
+          "updatedAt": 1797125880
+        }
+      ],
+      "reports": [
+        {
+          "latE6": 44476798,
+          "lonE6": 26062843,
+          "level": 1,
+          "installPubkey": "inst-a",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        }
+      ],
+      "expected": [
+        {
+          "cellId": 239070057917,
+          "status": "ok",
+          "level": 4,
+          "reporters": 1,
+          "reporterBucket": 0,
+          "inlierCount": 0,
+          "rejectedCount": 0,
+          "organizer": true
+        }
+      ]
+    },
+    {
+      "id": "stale_organizer_does_not",
+      "now": 1797126000,
+      "organizer": [
+        {
+          "cellId": 239070057917,
+          "level": 4,
+          "updatedAt": 1797122000
+        }
+      ],
+      "reports": [
+        {
+          "latE6": 44476798,
+          "lonE6": 26062843,
+          "level": 1,
+          "installPubkey": "inst-a",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        }
+      ],
+      "expected": [
+        {
+          "cellId": 239070057917,
+          "status": "insufficient",
+          "level": null,
+          "reporters": 1,
+          "reporterBucket": null,
+          "inlierCount": 0,
+          "rejectedCount": 0,
+          "organizer": false
+        }
+      ]
+    },
+    {
+      "id": "out_of_range_fix_is_dropped",
+      "now": 1797126000,
+      "organizer": [],
+      "reports": [
+        {
+          "latE6": 91000000,
+          "lonE6": 26062843,
+          "level": 4,
+          "installPubkey": "inst-a",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476798,
+          "lonE6": 26062843,
+          "level": 4,
+          "installPubkey": "inst-b",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476800,
+          "lonE6": 26062845,
+          "level": 4,
+          "installPubkey": "inst-c",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        },
+        {
+          "latE6": 44476802,
+          "lonE6": 26062847,
+          "level": 4,
+          "installPubkey": "inst-d",
+          "windowEnd": 1797125970,
+          "receivedAt": 1797125971,
+          "peopleBucket": 2
+        }
+      ],
+      "expected": [
+        {
+          "cellId": 239070057917,
+          "status": "ok",
+          "level": 4,
+          "reporters": 3,
+          "reporterBucket": 0,
+          "inlierCount": 3,
+          "rejectedCount": 0,
+          "organizer": false
+        }
+      ]
+    }
+  ],
+  "lookup": [
+    {
+      "id": "cell_with_exactly_the_floor_of_reporters",
+      "cellId": 239070057917,
+      "expected": {
+        "status": "ok",
+        "level": 3,
+        "reporters": 3,
+        "reporterBucket": 0
+      },
+      "aggregation": {
+        "cells": [
+          {
+            "cellId": 239070057917,
+            "status": "ok",
+            "level": 3,
+            "reporters": 3,
+            "reporterBucket": 0,
+            "inlierCount": 3,
+            "rejectedCount": 0,
+            "organizer": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "cell_with_nobody",
+      "cellId": 160000400000,
+      "expected": {
+        "status": "no_data",
+        "level": null,
+        "reporters": 0,
+        "reporterBucket": null
+      },
+      "aggregation": {
+        "cells": [
+          {
+            "cellId": 239070057917,
+            "status": "ok",
+            "level": 3,
+            "reporters": 3,
+            "reporterBucket": 0,
+            "inlierCount": 3,
+            "rejectedCount": 0,
+            "organizer": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "cell_with_one_reporter_says_insufficient",
+      "cellId": 239070057917,
+      "expected": {
+        "status": "insufficient",
+        "level": null,
+        "reporters": 1,
+        "reporterBucket": null
+      },
+      "aggregation": {
+        "cells": [
+          {
+            "cellId": 239070057917,
+            "status": "insufficient",
+            "level": null,
+            "reporters": 1,
+            "reporterBucket": null,
+            "inlierCount": 0,
+            "rejectedCount": 0,
+            "organizer": false
+          }
+        ]
+      }
+    }
+  ],
+  "payloads": [
+    {
+      "id": "one_cell",
+      "input": {
+        "keyId": 1,
+        "snapshotAt": 1797126000,
+        "cells": [
+          {
+            "cellId": 239070057917,
+            "level": 3,
+            "reporterBucket": 2
+          }
+        ]
+      },
+      "expected": {
+        "hex": "0106026b1df7700137a9af95bd32",
+        "byteLength": 14,
+        "decoded": {
+          "keyId": 1,
+          "snapshotAt": 1797126000,
+          "cells": [
+            {
+              "cellId": 239070057917,
+              "level": 3,
+              "reporterBucket": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "three_cells_ascending",
+      "input": {
+        "keyId": 8,
+        "snapshotAt": 1797126001,
+        "cells": [
+          {
+            "cellId": 239070057917,
+            "level": 4,
+            "reporterBucket": 5
+          },
+          {
+            "cellId": 239070057919,
+            "level": 1,
+            "reporterBucket": 7
+          },
+          {
+            "cellId": 239070857917,
+            "level": 0,
+            "reporterBucket": 0
+          }
+        ]
+      },
+      "expected": {
+        "hex": "0806026b1df7710337a9af95bd4537a9af95bf1737a9bbcabd00",
+        "byteLength": 26,
+        "decoded": {
+          "keyId": 8,
+          "snapshotAt": 1797126001,
+          "cells": [
+            {
+              "cellId": 239070057917,
+              "level": 4,
+              "reporterBucket": 5
+            },
+            {
+              "cellId": 239070057919,
+              "level": 1,
+              "reporterBucket": 7
+            },
+            {
+              "cellId": 239070857917,
+              "level": 0,
+              "reporterBucket": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "varied_cell_ids_negative_side",
+      "input": {
+        "keyId": 2,
+        "snapshotAt": 1797126000,
+        "cells": [
+          {
+            "cellId": 159999599999,
+            "level": 1,
+            "reporterBucket": 1
+          },
+          {
+            "cellId": 160000400000,
+            "level": 2,
+            "reporterBucket": 3
+          }
+        ]
+      },
+      "expected": {
+        "hex": "0206026b1df770022540b8257f112540c45a8023",
+        "byteLength": 20,
+        "decoded": {
+          "keyId": 2,
+          "snapshotAt": 1797126000,
+          "cells": [
+            {
+              "cellId": 159999599999,
+              "level": 1,
+              "reporterBucket": 1
+            },
+            {
+              "cellId": 160000400000,
+              "level": 2,
+              "reporterBucket": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "payloadRejects": [
+    {
+      "id": "key_id_zero",
+      "payloadHex": "0006026b1df7700237a9af95bd3237a9bbcabd21",
+      "expected": {
+        "ok": false,
+        "reason": "key_id_zero"
+      }
+    },
+    {
+      "id": "key_id_out_of_range",
+      "payloadHex": "0906026b1df7700237a9af95bd3237a9bbcabd21",
+      "expected": {
+        "ok": false,
+        "reason": "key_id_range"
+      }
+    },
+    {
+      "id": "wrong_kind",
+      "payloadHex": "0107026b1df7700237a9af95bd3237a9bbcabd21",
+      "expected": {
+        "ok": false,
+        "reason": "wrong_kind"
+      }
+    },
+    {
+      "id": "v1_frame_is_rejected_by_a_v2_reader",
+      "payloadHex": "0106016b1df7700237a9af95bd3237a9bbcabd21",
+      "expected": {
+        "ok": false,
+        "reason": "wrong_version"
+      }
+    },
+    {
+      "id": "cell_count_zero",
+      "payloadHex": "0106026b1df7700037a9af95bd3237a9bbcabd21",
+      "expected": {
+        "ok": false,
+        "reason": "cell_count_range"
+      }
+    },
+    {
+      "id": "cell_count_too_many",
+      "payloadHex": "0106026b1df7701137a9af95bd3237a9bbcabd21",
+      "expected": {
+        "ok": false,
+        "reason": "cell_count_range"
+      }
+    },
+    {
+      "id": "payload_len_mismatch",
+      "payloadHex": "0106026b1df7700237a9af95bd3237a9bbcabd",
+      "expected": {
+        "ok": false,
+        "reason": "payload_len_mismatch"
+      }
+    },
+    {
+      "id": "reserved_bit_set",
+      "payloadHex": "0106026b1df77002b7a9af95bd3237a9bbcabd21",
+      "expected": {
+        "ok": false,
+        "reason": "reserved_bit_set"
+      }
+    },
+    {
+      "id": "bad_level_0x05",
+      "payloadHex": "0106026b1df7700237a9af95bd5237a9bbcabd21",
+      "expected": {
+        "ok": false,
+        "reason": "bad_level"
+      }
+    },
+    {
+      "id": "bad_reporter_bucket",
+      "payloadHex": "0106026b1df7700237a9af95bd3837a9bbcabd21",
+      "expected": {
+        "ok": false,
+        "reason": "bad_reporter_bucket"
+      }
+    },
+    {
+      "id": "cells_not_ascending",
+      "payloadHex": "0106026b1df7700237a9bbcabd2137a9af95bd32",
+      "expected": {
+        "ok": false,
+        "reason": "cells_not_ascending"
+      }
+    },
+    {
+      "id": "too_short",
+      "payloadHex": "0106026b1df770",
+      "expected": {
+        "ok": false,
+        "reason": "too_short"
+      }
+    }
+  ],
+  "encodeRejects": [
+    {
+      "id": "level_null_sub_floor_cell",
+      "input": {
+        "keyId": 1,
+        "snapshotAt": 1797126000,
+        "cells": [
+          {
+            "cellId": 239070057917,
+            "level": null,
+            "reporterBucket": 0
+          }
+        ]
+      },
+      "error": "encodeGridPayload: cell 239070057917 level null not an integer in 0..4"
+    },
+    {
+      "id": "level_is_the_readers_no_level_sentinel",
+      "input": {
+        "keyId": 1,
+        "snapshotAt": 1797126000,
+        "cells": [
+          {
+            "cellId": 239070057917,
+            "level": 15,
+            "reporterBucket": 0
+          }
+        ]
+      },
+      "error": "encodeGridPayload: cell 239070057917 level 15 not an integer in 0..4"
+    },
+    {
+      "id": "reporter_bucket_out_of_range",
+      "input": {
+        "keyId": 1,
+        "snapshotAt": 1797126000,
+        "cells": [
+          {
+            "cellId": 239070057917,
+            "level": 2,
+            "reporterBucket": 8
+          }
+        ]
+      },
+      "error": "encodeGridPayload: cell 239070057917 reporterBucket 8 not an integer in 0..7"
+    },
+    {
+      "id": "cells_descending",
+      "input": {
+        "keyId": 1,
+        "snapshotAt": 1797126000,
+        "cells": [
+          {
+            "cellId": 239070857917,
+            "level": 2,
+            "reporterBucket": 0
+          },
+          {
+            "cellId": 239070057917,
+            "level": 2,
+            "reporterBucket": 0
+          }
+        ]
+      },
+      "error": "encodeGridPayload: cells must be unique and sorted by cell id"
+    },
+    {
+      "id": "cells_duplicated",
+      "input": {
+        "keyId": 1,
+        "snapshotAt": 1797126000,
+        "cells": [
+          {
+            "cellId": 239070057917,
+            "level": 2,
+            "reporterBucket": 0
+          },
+          {
+            "cellId": 239070057917,
+            "level": 3,
+            "reporterBucket": 0
+          }
+        ]
+      },
+      "error": "encodeGridPayload: cells must be unique and sorted by cell id"
+    },
+    {
+      "id": "no_cells_at_all",
+      "input": {
+        "keyId": 1,
+        "snapshotAt": 1797126000,
+        "cells": []
+      },
+      "error": "encodeGridPayload: needs at least one cell"
+    },
+    {
+      "id": "key_id_out_of_range",
+      "input": {
+        "keyId": 9,
+        "snapshotAt": 1797126000,
+        "cells": [
+          {
+            "cellId": 239070057917,
+            "level": 2,
+            "reporterBucket": 0
+          }
+        ]
+      },
+      "error": "encodeGridPayload: key_id 9 not in 1..8"
+    },
+    {
+      "id": "snapshot_at_not_u32",
+      "input": {
+        "keyId": 1,
+        "snapshotAt": -1,
+        "cells": [
+          {
+            "cellId": 239070057917,
+            "level": 2,
+            "reporterBucket": 0
+          }
+        ]
+      },
+      "error": "encodeGridPayload: snapshot_at -1 not a u32"
+    }
+  ]
+}

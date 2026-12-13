@@ -29,11 +29,8 @@ import android.os.Vibrator
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
-import android.text.SpannableString
-import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
-import android.text.style.ForegroundColorSpan
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import android.view.Gravity
@@ -72,6 +69,7 @@ import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.ble.Radar6FindBridge
 import org.linkup.app.ble.Radar6FindSnapshot
 import org.linkup.app.ble.Radar6ListEntry
+import org.linkup.app.ble.Radar6Point
 import org.linkup.app.ble.StageCardState
 import org.linkup.app.ble.radar6SourceHints
 import org.linkup.app.ble.radar6TurnBearingText
@@ -84,6 +82,9 @@ import org.linkup.app.map.MapV1Feature
 import org.linkup.app.map.MeetMapPreviewView
 import org.linkup.app.map.MeetMapClickBinder
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.CompassMode
+import org.linkup.app.protocol.CompassPlot
+import org.linkup.app.protocol.FindCompass
 import org.linkup.app.protocol.FindWarmth
 import org.linkup.app.protocol.HeatmapSyncSettings
 import org.linkup.app.protocol.PairingPromptState
@@ -97,7 +98,6 @@ import org.linkup.app.protocol.ReportStatus
 import org.linkup.app.protocol.UsernameValidationResult
 import org.linkup.app.protocol.UsernameValidator
 import org.linkup.app.signal.CompassAccuracy
-import org.linkup.app.signal.FusedCrowdLevel
 import org.linkup.app.signal.RadarHeading
 import org.linkup.app.ui.AnnouncementsNavController
 import org.linkup.app.ui.AnnouncementsNavSnapshot
@@ -115,6 +115,7 @@ import org.linkup.app.ui.PoiMeetingTarget
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
 import org.linkup.app.ui.RadarCanvasView
+import org.linkup.app.ui.Radar6CanvasLayout
 import org.linkup.app.ui.Radar6FindOverlay
 import org.linkup.app.ui.ReleaseWording
 import org.linkup.app.ui.theme.CrowdScale
@@ -216,10 +217,6 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var radarLimitedModeMessage: TextView
     private lateinit var radarLimitedModeAction: TextView
     private lateinit var radarLimitedModeSettings: TextView
-    private lateinit var nearbyHllPill: TextView
-    private lateinit var crowdLevelChipView: TextView
-    private lateinit var meNameView: TextView
-    private lateinit var meIdView: TextView
     private lateinit var radarHeadingToggle: TextView
     private lateinit var radarCanvas: RadarCanvasView
     private var currentHeadingAccuracy: Int = CompassAccuracy.MEDIUM
@@ -240,6 +237,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private val radar6FindWarmth = FindWarmth()
     private var radar6FindWarmthState: WarmthState? = null
     private var radar6FindWarmthLastStepSec = 0.0
+    /** FIND-COMPASS state for the selected friend; reset on every Find start/exit. */
+    private var radar6CompassState = FindCompass.newState()
 
     // Tab 1: Conversations
     private lateinit var notificationsOffBanner: LinearLayout
@@ -282,8 +281,6 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var festivalMapView: FestivalMapView? = null
     private var mapLifecycleStarted = false
     private var mapLifecycleResumed = false
-    private lateinit var stagesHllHeaderChip: TextView
-    private lateinit var stageCardsContainer: LinearLayout
     private lateinit var announcementsEntryCard: LinearLayout
     private lateinit var announcementsIconView: TextView
     private lateinit var announcementsSubtitleView: TextView
@@ -893,10 +890,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         if (notifExplainerShowing) return
         notifExplainerShowing = true
         AlertDialog.Builder(this, dialogTheme())
-            .setTitle("Stay in the loop")
+            .setTitle(ReleaseWording.NOTIF_EXPLAINER_TITLE)
             .setMessage(
-                "Get notified when friends message you \u2014 even without signal.\n\n" +
-                    "Works while the app is closed as long as Bluetooth is active (not after Force stop)."
+                ReleaseWording.NOTIF_EXPLAINER_BODY + "\n\n" +
+                    ReleaseWording.NOTIF_EXPLAINER_FOOTER
             )
             .setCancelable(false)
             .setPositiveButton("Allow notifications") { _, _ ->
@@ -1772,33 +1769,115 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     /**
-     * RADAR-6 r6 radar from the bridge: every GPS friend is a point + halo, no-GPS friends are a
-     * compact tappable list under the scope. Called only when the service implements
-     * [Radar6FindBridge]; otherwise the old `updateRadar` path above is untouched.
+     * FIND-COMPASS (877f0fd0): the multi-friend radar canvas is gone from the tab. The same r6
+     * data is rendered as a list of friends, each with exactly one Find button. The canvas stays
+     * in the tree but GONE, so the old drawing path is deletable in a later step (task a72003be /
+     * 31b604f0: "keep the code path deletable, deletion needs alex").
      */
     private fun renderRadar6Radar(bridge: Radar6FindBridge) {
+        radarCanvas.visibility = View.GONE
         val data = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
-        if (data == null) {
-            radarCanvas.updateRadar(currentHeadingDeg, emptyList(), currentHeadingAccuracy, radarHeadingUp)
-            renderRadar6NoDirection(emptyList())
+        renderRadar6FriendList(data?.points.orEmpty(), data?.nearbyNoDirection.orEmpty())
+    }
+
+    /** One row per friend: name, the r6 label verbatim (F3) and a Find button. */
+    private fun renderRadar6FriendList(points: List<Radar6Point>, listEntries: List<Radar6ListEntry>) {
+        radarPeersContainer.removeAllViews()
+        val total = points.size + listEntries.size
+        if (total == 0) {
+            val emptyCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = rounded(surface, 14)
+                setPadding(dp(18), dp(22), dp(18), dp(22))
+            }
+            emptyCard.addView(TextView(this).apply {
+                text = "No friends with a location yet"
+                setTextColor(secondary)
+                textSize = 14f
+                gravity = Gravity.CENTER
+            })
+            emptyCard.addView(TextView(this).apply {
+                text = "Nothing is pointed at until a friend shares a recent location."
+                setTextColor(withAlpha(secondary, 0.75f))
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, 0)
+            })
+            radarPeersContainer.addView(emptyCard)
             return
         }
-        radarCanvas.updateRadar6(
-            headingDeg = currentHeadingDeg,
-            points = data.canvasPoints(),
-            listCount = data.nearbyNoDirection.size,
-            rangeM = data.rangeM,
-            headingUp = radarHeadingUp,
-            names = data.points.associate { it.peerIdHex to it.name },
-        )
-        renderRadar6NoDirection(data.nearbyNoDirection)
+        radarPeersContainer.addView(sectionLabel("Friends ($total)"))
+        for (point in points) {
+            val label = if (point.bearingKnown) point.label else "${point.label} \u00B7 direction unknown"
+            radarPeersContainer.addView(
+                radar6FriendRow(point.peerIdHex, point.name, label, point.haloM),
+            )
+        }
+        for (entry in listEntries) {
+            radarPeersContainer.addView(
+                radar6FriendRow(entry.peerIdHex, entry.name, entry.label, null),
+            )
+        }
+    }
+
+    private fun radar6FriendRow(
+        peerIdHex: String,
+        name: String,
+        label: String,
+        haloM: Double?,
+    ): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(surface, 14)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        val leftCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        leftCol.addView(TextView(this).apply {
+            text = name.ifBlank { "Friend" }
+            setTextColor(textColor)
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        })
+        leftCol.addView(TextView(this).apply {
+            text = if (haloM != null) "$label \u00B7 \u00B1${haloM.roundToInt()} m" else label
+            setTextColor(secondary)
+            textSize = 11f
+            setPadding(0, dp(3), 0, 0)
+        })
+        row.addView(leftCol)
+        val findButton = TextView(this).apply {
+            text = "Find"
+            setTextColor(LinkUpTheme.onAccent)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            background = LinkUpTheme.accentPill(this@MainActivity)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Find ${name.ifBlank { "friend" }}"
+            setOnClickListener { startRadar6Find(peerIdHex, name.ifBlank { "Friend" }) }
+        }
+        row.addView(findButton)
+        row.isClickable = true
+        row.isFocusable = true
+        row.setOnClickListener { startRadar6Find(peerIdHex, name.ifBlank { "Friend" }) }
+        return row
     }
 
     /** Compact "Nearby, no direction" list under the r6 radar; rows open the same friend card. */
     private fun renderRadar6NoDirection(entries: List<Radar6ListEntry>) {
         radarPeersContainer.removeAllViews()
         if (entries.isEmpty()) return
-        radarPeersContainer.addView(sectionLabel("Nearby, no direction (${entries.size})"))
+        radarPeersContainer.addView(sectionLabel("${Radar6CanvasLayout.listHeader()} (${entries.size})"))
         for (entry in entries) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1883,6 +1962,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         radar6FindWarmth.reset()
         radar6FindWarmthState = null
         radar6FindWarmthLastStepSec = 0.0
+        radar6CompassState = FindCompass.newState()
         radar6FindOverlay?.show(name)
         updateRadar6FindOverlay()
     }
@@ -1901,6 +1981,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         radar6FindWarmth.reset()
         radar6FindWarmthState = null
         radar6FindWarmthLastStepSec = 0.0
+        radar6CompassState = FindCompass.newState()
         radar6FindOverlay?.hide()
     }
 
@@ -1930,9 +2011,32 @@ class MainActivity : Activity(), LinkUpUiListener {
             ?.points?.firstOrNull { it.peerIdHex == peerIdHex }
         updateRadar6FindWarmth(snapshot)
         radar6TurnRssiDbm = snapshot?.rssiDbm?.roundToInt()
-        val gpsRelativeBearingDeg = point?.let {
-            RadarHeading.relativeBearingDeg(it.bearingDeg, currentHeadingDeg, radarHeadingUp)
+        // FIND-COMPASS: one arrow, and only when the bearing and the current heading are both
+        // usable. `point` is the r6 point; a snapshot without a point is a list row.
+        val compassPlot: CompassPlot? = point?.let {
+            CompassPlot.Point(
+                bearingDeg = it.bearingDeg,
+                bearingKnown = it.bearingKnown,
+                haloM = it.haloM,
+                label = it.label,
+            )
+        } ?: snapshot?.let {
+            CompassPlot.ListRow(
+                distanceM = it.distanceM,
+                label = it.label ?: "Nearby, no direction",
+            )
         }
+        // F2 ruling (Radar6HeadingAccuracyTest): Android's SensorManager accuracy is a 0..3
+        // LEVEL, not degrees, so it must not be fed to the degree gate. Unknown counts as usable;
+        // the r6 plot already applied the F2/F1 gates to bearingKnown.
+        val compass = FindCompass.tick(
+            plot = compassPlot,
+            headingDeg = currentHeadingDeg,
+            headingAccuracyDeg = null,
+            prevState = radar6CompassState,
+            now = System.currentTimeMillis() / 1000L,
+        )
+        radar6CompassState = compass.state
         // LOC-RSSI-EST C2: once a cone exists it wins over the (possibly absent) GPS arrow.
         val turnEstimate = bridge.radar6TurnEstimate()
         if (turnEstimate != null && radar6TurnActive) {
@@ -1949,15 +2053,22 @@ class MainActivity : Activity(), LinkUpUiListener {
             imprecise = snapshot?.imprecise == true,
             isListEntry = isListEntry,
         )
+        val compassHint = when (compass.mode) {
+            CompassMode.ARROW -> null
+            CompassMode.LOOK_AROUND -> "Look around \u2014 direction unknown, follow the warmth"
+            CompassMode.NO_DATA -> "No recent location for this friend"
+        }
         overlay.update(
-            relativeBearingDeg = turnRelativeBearingDeg ?: gpsRelativeBearingDeg,
+            relativeBearingDeg = compass.arrowDeg,
             distanceM = snapshot?.distanceM ?: point?.distanceM,
             ageSec = snapshot?.ageSec,
             accuracyM = snapshot?.accuracyM ?: point?.haloM,
-            label = snapshot?.label ?: point?.label,
+            label = compass.label ?: snapshot?.label ?: point?.label,
             warmth = radar6FindWarmthState,
             sourceLabel = hints?.label,
             impreciseHint = hints?.detail,
+            compassMode = compass.mode,
+            compassHint = compassHint,
             turn = Radar6FindOverlay.TurnUi(
                 active = radar6TurnActive,
                 relativeBearingDeg = turnRelativeBearingDeg,
@@ -2154,6 +2265,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 OnboardingPermissionPolicy.primaryAction(blePermissionDecision) ==
                     OnboardingPermissionPolicy.PermissionAction.SETTINGS,
         )
+        bleStatusPill.visibility = if (pillState == ReleaseWording.RadarPillState.ACTIVE) View.GONE else View.VISIBLE
         when (pillState) {
             ReleaseWording.RadarPillState.ACTIVE -> {
                 bleStatusPill.setTextColor(green)
@@ -2176,42 +2288,6 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         // P1 11a6cd45: Limited Read-Only Mode notice (see renderLimitedModeBanner).
         renderLimitedModeBanner()
-
-        val peopleCrowd = svc.crowdPeopleEstimate()
-        nearbyHllPill.text = peopleCrowd.displayText
-        stagesHllHeaderChip.text = peopleCrowd.displayText
-
-        val fusedCrowd = svc.fusedCrowdLevel()
-        if (fusedCrowd != null) {
-            val chipColor = when (fusedCrowd.level) {
-                0, 1 -> green
-                2 -> yellow
-                3 -> orange
-                else -> red
-            }
-            val levelWord = ReleaseWording.crowdLevelWord(fusedCrowd.level)
-            val place = svc.crowdStageName()?.let { "at $it" } ?: "near you"
-            val srcSuffix = if (fusedCrowd.source == FusedCrowdLevel.Source.ORGANIZER) " \u00B7 from organizers" else ""
-            crowdLevelChipView.text = "$levelWord $place$srcSuffix"
-            crowdLevelChipView.setTextColor(chipColor)
-            crowdLevelChipView.background = rounded(withAlpha(chipColor, 0.16f), 16)
-            crowdLevelChipView.visibility = View.VISIBLE
-        } else {
-            crowdLevelChipView.visibility = View.GONE
-        }
-
-        val ownName = svc.identityStore.getDisplayName()
-        val meSpan = SpannableString("Me: $ownName").apply {
-            setSpan(ForegroundColorSpan(violet), 4, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        meNameView.text = meSpan
-        val debugId = DeveloperTools.formatDebugOwnId(svc.ownUserId)
-        if (debugId != null) {
-            meIdView.text = debugId
-            meIdView.visibility = View.VISIBLE
-        } else {
-            meIdView.visibility = View.GONE
-        }
 
         val allPeers = svc.peerRegistry.snapshots()
         val pairedLive = allPeers.filter { it.isPaired }
@@ -2619,7 +2695,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
         }
 
-        // Row 1: Stage title + queue minutes
+        // Row 1: Stage title
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2631,17 +2707,6 @@ class MainActivity : Activity(), LinkUpUiListener {
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        card.queueMin?.let { q ->
-            val qColor = CrowdScale.colorForQueueMinutes(q)
-            topRow.addView(TextView(this).apply {
-                text = "\u25F7 ${ReleaseWording.queueWait(q)}"
-                setTextColor(qColor)
-                textSize = 11f
-                setTypeface(null, Typeface.BOLD)
-                background = rounded(withAlpha(qColor, 0.16f), 10)
-                setPadding(dp(8), dp(2), dp(8), dp(2))
-            })
-        }
         item.addView(topRow)
 
         // Row 2: Now / Next
@@ -2660,45 +2725,6 @@ class MainActivity : Activity(), LinkUpUiListener {
                 setPadding(0, dp(2), 0, 0)
             })
         }
-
-        // Row 3: 4-segment crowd meter + Org label on left, blue HLL pill on right (matches iOS stages.png)
-        val bottomRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10), 0, 0)
-        }
-        val crowdLevel = CrowdScale.clampedLevel(card.organizerCrowd ?: 0)
-        val crowdBarColor = CrowdScale.colorForLevel(crowdLevel)
-        val meterRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        for (seg in 1..4) {
-            meterRow.addView(View(this).apply {
-                val segColor = if (seg <= crowdLevel) crowdBarColor else LinkUpTheme.glassBorder
-                background = rounded(segColor, 4)
-                layoutParams = LinearLayout.LayoutParams(dp(18), dp(8)).apply { marginEnd = dp(4) }
-            })
-        }
-        meterRow.addView(TextView(this).apply {
-            text = ReleaseWording.crowdLabel(card.organizerCrowd)
-            setTextColor(if (card.organizerCrowd != null) crowdBarColor else secondary)
-            textSize = 11f
-            setTypeface(null, if (card.organizerCrowd != null) Typeface.BOLD else Typeface.NORMAL)
-            setPadding(dp(4), 0, 0, 0)
-        })
-        bottomRow.addView(meterRow)
-
-        bottomRow.addView(TextView(this).apply {
-            text = card.peopleEstimate.displayText
-            setTextColor(accent)
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            background = rounded(withAlpha(accent, 0.14f), 12)
-            setPadding(dp(9), dp(3), dp(9), dp(3))
-        })
-        item.addView(bottomRow)
 
         if (card.createdAt > 0) {
             item.addView(TextView(this).apply {
@@ -2738,21 +2764,6 @@ class MainActivity : Activity(), LinkUpUiListener {
             svc.markAnnouncementsRead()
             announcementsBadgeView.visibility = View.GONE
             renderAnnouncementsList(announcementsPageListBox, svc)
-        }
-
-        stageCardsContainer.removeAllViews()
-        val cards = svc.stageCardsSnapshot()
-        cards.forEachIndexed { idx, card ->
-            stageCardsContainer.addView(buildStageCardItemView(card, clickable = true))
-            if (idx < cards.lastIndex) {
-                stageCardsContainer.addView(View(this).apply {
-                    setBackgroundColor(dividerColor)
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        dp(1),
-                    ).apply { marginStart = dp(16) }
-                })
-            }
         }
     }
 
@@ -3002,20 +3013,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
             }
         }
-        val pillSpacer = View(this@MainActivity).apply {
-            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-        }
-        nearbyHllPill = TextView(this@MainActivity).apply {
-            text = ReleaseWording.CROWD_UNAVAILABLE
-            setTextColor(accent)
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            background = rounded(withAlpha(accent, 0.16f), 20)
-            setPadding(dp(11), dp(6), dp(11), dp(6))
-        }
         statusRow.addView(bleStatusPill)
-        statusRow.addView(pillSpacer)
-        statusRow.addView(nearbyHllPill)
         addView(statusRow)
 
         radarBluetoothOffBanner = buildBluetoothOffBanner()
@@ -3023,41 +3021,11 @@ class MainActivity : Activity(), LinkUpUiListener {
         radarLimitedModeBanner = buildLimitedModeBanner()
         addView(radarLimitedModeBanner)
 
-        // CAL-3: crowd level where you are (fresh organizer stage level wins, else local close ring).
-        crowdLevelChipView = TextView(this@MainActivity).apply {
-            text = ""
-            setTextColor(green)
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            background = rounded(withAlpha(green, 0.16f), 16)
-            setPadding(dp(11), dp(5), dp(11), dp(5))
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(8) }
-        }
-        addView(crowdLevelChipView)
-
-        // Row 2: Me: <name>  |  ID <shortHex>
         val idRow = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
             setPadding(dp(2), 0, dp(2), dp(12))
         }
-        meNameView = TextView(this@MainActivity).apply {
-            text = "Me: LinkUp"
-            setTextColor(secondary)
-            textSize = 12f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        meIdView = TextView(this@MainActivity).apply {
-            text = ""
-            setTextColor(secondary)
-            typeface = Typeface.MONOSPACE
-            textSize = 12f
-            visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
-        }
-        idRow.addView(meNameView)
         radarHeadingToggle = TextView(this@MainActivity).apply {
             text = "Heading up"
             setTextColor(accent)
@@ -3078,7 +3046,6 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
         }
         idRow.addView(radarHeadingToggle)
-        idRow.addView(meIdView)
         addView(idRow)
 
         // Radar scope card (300dp height, 20dp corner radius)
@@ -3319,42 +3286,6 @@ class MainActivity : Activity(), LinkUpUiListener {
             textSize = 20f
         })
         addView(announcementsEntryCard)
-
-        // Header row: Live Stages + Passive HLL: ~N (matches iOS stages.png)
-        val headerRow = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(8), dp(4), dp(8))
-        }
-        headerRow.addView(TextView(this@MainActivity).apply {
-            text = "Live Stages"
-            setTextColor(secondary)
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        stagesHllHeaderChip = TextView(this@MainActivity).apply {
-            text = "\u2014"
-            setTextColor(accent)
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-        }
-        headerRow.addView(stagesHllHeaderChip)
-        addView(headerRow)
-
-        // Grouped stage cards container
-        stageCardsContainer = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(surface, 14)
-        }
-        addView(stageCardsContainer)
-
-        addView(TextView(this@MainActivity).apply {
-            text = ReleaseWording.STAGES_FOOTER
-            setTextColor(secondary)
-            textSize = 12f
-            setPadding(dp(4), dp(8), dp(4), dp(14))
-        })
     }
 
 

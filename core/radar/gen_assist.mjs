@@ -33,8 +33,33 @@ function dest(lat, lon, meters, bearingDeg) {
 const r9 = (v) => (Number.isFinite(v) && !Number.isInteger(v) ? Number(v.toFixed(9)) : v);
 const r7 = (v) => (Number.isFinite(v) && !Number.isInteger(v) ? Number(v.toFixed(7)) : v);
 
-// Sala Halo centre (fixtures/map/venues.json `halo`): the field case. The true position of "me" is HALO.
-const HALO = { lat: 44.4752, lon: 26.069 };
+// Sala Halo centre: the field case. The true position of "me" is HALO — read from the ONE truth,
+// `fixtures/map/venues.json`, never written down here.
+//
+// It used to be `const HALO = { lat: 44.4752, lon: 26.069 };` under a comment claiming that *was*
+// venues.json's value. That comment went false the moment the venue moved to the real HALO Events Center
+// (44.476798, 26.062843, P0 field bug), which is worse than a stale constant: a stale claim. Reading the
+// fixture means the vectors follow the venue, and `--check` below says so in words when they do not.
+const VENUES_PATH = path.join(ROOT, 'fixtures', 'map', 'venues.json');
+
+function haloCentreFromFixtures() {
+  const where = path.relative(ROOT, VENUES_PATH);
+  let doc;
+  try {
+    doc = JSON.parse(fs.readFileSync(VENUES_PATH, 'utf8'));
+  } catch (e) {
+    throw new Error(`${where}: cannot be read (${e.message}); this generator has no truth point without it`);
+  }
+  const halo = (Array.isArray(doc.venues) ? doc.venues : []).find((v) => v && v.id === 'halo');
+  if (!halo) throw new Error(`${where}: no venue with id "halo" — the assist vectors are pinned to it`);
+  const [lon, lat] = Array.isArray(halo.center) ? halo.center : [];
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    throw new Error(`${where}: halo.center is not a [lon, lat] pair (got ${JSON.stringify(halo.center)})`);
+  }
+  return { lat, lon };
+}
+
+const HALO = haloCentreFromFixtures();
 const NOW = 1000;
 let n = 0;
 /** Friend `meters` from me on `bearingDeg`; by default its RSSI distance is the true distance. */
@@ -111,6 +136,20 @@ const text = JSON.stringify(doc, null, 2) + '\n';
 if (process.argv.includes('--check')) {
   const cur = fs.existsSync(OUT_PATH) ? fs.readFileSync(OUT_PATH, 'utf8') : '';
   if (cur !== text) {
+    // The commonest cause is the venue moving under these vectors: say which point moved and how to fix it,
+    // instead of only "drift". A regeneration is one command, but only if you know what asked for it.
+    let was = null;
+    try {
+      was = JSON.parse(cur).truth ?? null;
+    } catch {
+      was = null;
+    }
+    if (was && (was.lat !== HALO.lat || was.lon !== HALO.lon)) {
+      console.error(
+        `assist_vectors.json truth is the fixture's halo centre (${HALO.lat}, ${HALO.lon}), ` +
+          `committed vectors say (${was.lat}, ${was.lon}): fixtures/map/venues.json moved.`,
+      );
+    }
     console.error('assist_vectors.json drift: run node core/radar/gen_assist.mjs');
     process.exit(1);
   }

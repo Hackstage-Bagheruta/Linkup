@@ -8,7 +8,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.app.ForegroundServiceStartNotAllowedException
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -22,12 +24,14 @@ import android.os.Binder
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
+import org.linkup.app.BluetoothStateReceiverCompat
 import org.linkup.app.BuildConfig
 import org.linkup.app.MainActivity
 import org.linkup.app.protocol.BcastKind
@@ -43,10 +47,12 @@ import org.linkup.app.protocol.FriendQrDecision
 import org.linkup.app.protocol.FriendConfirmOutcome
 import org.linkup.app.protocol.FriendReqOutcome
 import org.linkup.app.protocol.HeatmapSyncSettings
+import org.linkup.app.protocol.HeatmapProtocol
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
 import org.linkup.app.protocol.LocFuse
 import org.linkup.app.protocol.LocationSharingEngine
+import org.linkup.app.protocol.Radar6ContradictionTracker
 import org.linkup.app.protocol.RssiEst
 import org.linkup.app.protocol.RssiEstSampleLog
 import org.linkup.app.protocol.NetLocProtocol
@@ -83,6 +89,7 @@ import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStore
 import org.linkup.app.protocol.ReportSyncService
+import org.linkup.app.protocol.SeenPersistDeadline
 import org.linkup.app.protocol.StageUpdate
 import org.linkup.app.protocol.hexToBytes
 import org.linkup.app.signal.CrowdLevelConstants
@@ -163,9 +170,49 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
     private val binder = LocalBinder()
     private val mainHandler = Handler(Looper.getMainLooper())
+    /**
+     * ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): the radio's own state broadcast. A radio that is off is a
+     * state, not a failure, so turning Bluetooth back on is what restarts the scan — not a poll, and not an
+     * invented scan failure. The decision of what a broadcast means lives in [BleAdapterEvents] (unit-tested);
+     * this only registers and dispatches.
+     */
+    private val adapterStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(receiverContext: Context?, intent: Intent?) {
+            val action = intent?.action
+            val state = intent?.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                ?: BluetoothAdapter.ERROR
+            if (BleAdapterEvents.isAdapterOff(action, state)) {
+                gattClient?.onAdapterTurnedOff()
+            } else if (BleAdapterEvents.isAdapterOn(action, state)) {
+                gattClient?.onAdapterTurnedOn()
+            }
+        }
+    }
+    private var adapterStateReceiverRegistered = false
+
+    /**
+     * BUGHUNT-2 (BH2-07): dedicated thread for the deferred seen-set write. It is deliberately not
+     * [mainHandler] (file I/O) and not the BLE handler thread (the engine monitor is shared with it, and a
+     * write queued behind it would still stall delivery).
+     */
+    private val seenPersistThread = HandlerThread("LinkUpSeenPersist").apply { start() }
+    private val seenPersistHandler = Handler(seenPersistThread.looper)
+
+    /** Idempotent: called from onCreate, and safe if the service is re-created after a process restart. */
+    private fun registerAdapterStateReceiver() {
+        if (adapterStateReceiverRegistered) return
+        try {
+            BluetoothStateReceiverCompat.register(this, adapterStateReceiver)
+            adapterStateReceiverRegistered = true
+        } catch (e: Exception) {
+            appendLog("Bluetooth state receiver not registered: ${e.message}")
+        }
+    }
     private val workerExecutor = Executors.newSingleThreadExecutor()
     private val listeners = CopyOnWriteArrayList<LinkUpUiListener>()
     private val alertNotificationId = AtomicInteger(2000)
+    /** BUGHUNT-2 (BH2-05): one pending render at a time, however many threads call [notifyUi]. */
+    private val uiNotify = UiNotifyCoalescer()
 
     lateinit var identityStore: LocalIdentityStore
         private set
@@ -300,8 +347,15 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
     /** RADAR-3 §4 rule 5: per-friend last LOC transmission (and last coordinate frame). */
     private val locLastTxAtSec = HashMap<Bytes8, Long>()
-    // RADAR-6 §Find: local receive time of each friend's last FLAG_REQ (2 s answer floor).
-    private val lastReqAtByPeer = HashMap<Bytes8, Long>()
+    /**
+     * RADAR-6 §Find: local receive time of each friend's last FLAG_REQ (2 s answer floor).
+     *
+     * BUGHUNT-2 (BH2-01): written from the BLE worker thread (`handleIncomingLoc`) and pruned on the
+     * main thread by the 1 s tick. As a plain `HashMap` that interleaving was a
+     * `ConcurrentModificationException` **on the main thread** — a process kill while a friend's LOC
+     * happened to arrive during a tick.
+     */
+    private val lastReqAt = PeerRequestTimestamps()
     private val locLastCoordsTxAtSec = HashMap<Bytes8, Long>()
     private val netLastPutAtSec = java.util.concurrent.ConcurrentHashMap<Bytes8, Long>()
     private val netLastCoordsPutAtSec = java.util.concurrent.ConcurrentHashMap<Bytes8, Long>()
@@ -375,7 +429,13 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     private val messagesLock = Any()
     private var pendingPairingNotice: Pair<String, Boolean>? = null
     private var conversationStore: ConversationHistoryStore = ConversationHistoryStore(null)
-    private val deliveredBroadcasts = ArrayList<DeliveredBroadcastItem>()
+    /**
+     * BUGHUNT-2 (BH2-06): bounded (was an unbounded `ArrayList`). Every verified ALERT — including
+     * relayed ones from strangers — appends the full body text and nothing was ever dropped.
+     */
+    private val deliveredBroadcasts = BoundedAppendList<DeliveredBroadcastItem>(MAX_DELIVERED_BROADCASTS) { evicted ->
+        readBroadcastIds.remove(evicted.msgId)
+    }
     private var latestHeatmap: Pair<org.linkup.app.protocol.HeatmapSnapshot, Long>? = null
 
     private fun scheduleHeatmapSync() {
@@ -452,6 +512,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
+        // ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): registered as early as possible, because a radio that is
+        // already off when the service starts is exactly the case this trigger exists for.
+        registerAdapterStateReceiver()
 
         identityStore = LocalIdentityStore(this)
         reportKeyStore = AnonymousReportKeyStore(this)
@@ -527,6 +590,15 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             ownUserId = ownUserId,
             orgKeyStore = orgKeyStore,
             seenPersistence = seenStore,
+            // BUGHUNT-2 (BH2-07): a full seen-set rewrite per received frame, produced under the engine
+            // monitor the BLE client also needs, is the one piece of disk I/O that can stall delivery.
+            // Coalescing keeps it at most one rewrite per window; stop/destroy flushes the remainder.
+            seenPersistMinIntervalSec = SEEN_PERSIST_MIN_INTERVAL_SEC,
+            // BH2-07: the deferred write fires on the deadline itself, so a process kill that skips
+            // onDestroy still costs at most one coalescing window.
+            seenPersistDeadline = SeenPersistDeadline { delayMs, action ->
+                seenPersistHandler.postDelayed(action, delayMs)
+            },
             policy = relayPolicy,
             listener = object : RelayEventListener {
                 override fun onMessageDelivered(frame: LinkUpFrame) {
@@ -585,9 +657,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                     notifyUi()
                 }
 
-                override fun onDirectControlFrameDelivered(frame: LinkUpFrame) {
+                override fun onDirectControlFrameDelivered(frame: LinkUpFrame): DropReason? =
                     handleDirectControlFrame(frame)
-                }
 
                 override fun onBroadcastVerifyResult(frame: LinkUpFrame, ok: Boolean, keyId: Int, reason: DropReason?) {
                     logV1.bcastVerify(frame, ok, keyId, currentRxPeerId, reason?.wireName)
@@ -595,6 +666,13 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
                 override fun onBroadcastDelivered(frame: LinkUpFrame, key: OrganizerKey, stageUpdate: StageUpdate?) {
                     if (frame.bcastKind == BcastKind.HEATMAP) {
+                        // PARITY-FIX-1 D4 / HEAT.md §5.5: apply only a snapshot that is not from the
+                        // future by more than 60 s. It was already relayed/deduped by the pipeline
+                        // (generic 300 s skew, same as iOS), so this is the store-level gate.
+                        if (!HeatmapProtocol.isApplicable(frame.createdAt, System.currentTimeMillis() / 1000L)) {
+                            appendLog("drop:future_timestamp HEATMAP")
+                            return
+                        }
                         val snapshot = org.linkup.app.protocol.HeatmapProtocol.decodePayload(frame.payload, frame.createdAt) ?: return
                         synchronized(messagesLock) {
                             if (latestHeatmap == null || snapshot.timestamp > latestHeatmap!!.first.timestamp) {
@@ -711,6 +789,12 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     }
 
     override fun onDestroy() {
+        // BH2-07: hand over the dedup state that the coalescing window may still be holding.
+        if (::relayEngine.isInitialized) relayEngine.flushSeenPersistence()
+        // BH2-07: the flush above is synchronous, so nothing is left to write; drop the armed deadline and
+        // stop the thread it would have run on.
+        seenPersistHandler.removeCallbacksAndMessages(null)
+        seenPersistThread.quitSafely()
         mainHandler.removeCallbacks(autoStartPollRunnable)
         mainHandler.removeCallbacks(expirySweepRunnable)
         mainHandler.removeCallbacks(pairingTickRunnable)
@@ -719,6 +803,15 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         stopLocationUpdatesIfRegistered()
         stopBleTransport()
         gattClient?.shutdown()
+        // ANDROID-SCAN-RECOVERY-TRIGGERS (cde45233): no receiver may outlive the service.
+        if (adapterStateReceiverRegistered) {
+            try {
+                unregisterReceiver(adapterStateReceiver)
+            } catch (_: IllegalArgumentException) {
+            } finally {
+                adapterStateReceiverRegistered = false
+            }
+        }
         workerExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -807,7 +900,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         findWarmerColder = Radar6FindController.WarmerColder.NONE
         setFindGpsMode(false)
         radar6History.clearAll()
-        lastReqAtByPeer.clear()
+        lastReqAt.clear()
         synchronized(rssiEstLock) {
             rssiEstLog.clear()
             rssiEstWalkCache.clear()
@@ -819,6 +912,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             sharedLocation.setSharingEnabled(false)
         }
         syncForegroundScanAccounting()
+        // BH2-07: a user stop is a natural durability boundary for the dedup set.
+        if (::relayEngine.isInitialized) relayEngine.flushSeenPersistence()
         appendLog("BLE transport stopped")
         notifyUi()
     }
@@ -901,7 +996,12 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         notifyUi()
     }
 
-    private fun handleDirectControlFrame(frame: LinkUpFrame) {
+    /**
+     * PARITY-FIX-1 D6: verifies one direct-only frame and returns null only when it is accepted.
+     * The RelayEngine inserts the msg_id into its dedup set on null, so a replayed FRIEND_* or LOC
+     * cannot re-deliver; a rejected frame is never inserted.
+     */
+    private fun handleDirectControlFrame(frame: LinkUpFrame): DropReason? =
         when (frame.type) {
             FrameType.FRIEND_REQ -> {
                 val existing = peerRegistry.friendKeysFor(frame.srcId)
@@ -930,9 +1030,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                         }
                         appendLog("RX valid FRIEND_REQ from ${outcome.prompt.peerDisplayName} (SAS=${outcome.prompt.sasCode})")
                         notifyUi()
+                        null
                     }
                     is FriendReqOutcome.Drop -> {
                         appendLog("drop:${outcome.reason.wireName} FRIEND_REQ from ${frame.srcId.shortHex()}")
+                        outcome.reason
                     }
                 }
             }
@@ -941,9 +1043,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                     is FriendAckOutcome.ShowSas -> {
                         appendLog("RX valid FRIEND_ACK from ${outcome.prompt.peerDisplayName} (SAS=${outcome.prompt.sasCode})")
                         notifyUi()
+                        null
                     }
                     is FriendAckOutcome.Drop -> {
                         appendLog("drop:${outcome.reason.wireName} FRIEND_ACK from ${frame.srcId.shortHex()}")
+                        outcome.reason
                     }
                 }
             }
@@ -967,9 +1071,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                         }
                         appendLog("Mutual pairing finalized (B) (${outcome.friend.userId.shortHex()})")
                         notifyUi()
+                        null
                     }
                     is FriendConfirmOutcome.HeldPendingConfirm -> {
                         appendLog("Held FRIEND_CONFIRM in pending_confirm for ${frame.srcId.shortHex()}")
+                        null
                     }
                     is FriendConfirmOutcome.AlreadyFinalized -> {
                         // Idempotent: iOS retries FRIEND_CONFIRM until it gets a RECEIPT.
@@ -979,28 +1085,29 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                         gattClient?.nudgeKnownPeers()
                         gattClient?.requestUrgentPairingDelivery(frame.srcId)
                         appendLog("Re-sent RECEIPT for duplicate FRIEND_CONFIRM from ${frame.srcId.shortHex()}")
+                        null
                     }
                     is FriendConfirmOutcome.Drop -> {
                         appendLog("drop:${outcome.reason.wireName} FRIEND_CONFIRM from ${frame.srcId.shortHex()}")
+                        outcome.reason
                     }
                 }
             }
             FrameType.LOC -> handleIncomingLoc(frame)
-            else -> Unit
+            else -> null
         }
-    }
 
     /** RADAR-3 §5: authenticate + decrypt one LOC from a paired friend (never logged, never stored). */
-    private fun handleIncomingLoc(frame: LinkUpFrame) {
+    private fun handleIncomingLoc(frame: LinkUpFrame): DropReason? {
         val peerXpk = peerRegistry.friendKeysFor(frame.srcId)?.x25519Pub
         if (peerXpk == null) {
             // §7: no ids/coordinates in LOC logs; still counted in loc_drop.
             locSharing.noteDrop()
             appendLog("drop:no_key LOC (unpaired sender)")
-            return
+            return DropReason.UNKNOWN_KEY
         }
         val nowSec = System.currentTimeMillis() / 1000L
-        when (val outcome = locSharing.handleIncoming(frame, peerXpk, nowSec)) {
+        return when (val outcome = locSharing.handleIncoming(frame, peerXpk, nowSec)) {
             is LocationSharingEngine.ReceiveOutcome.Accepted -> {
                 // No coordinates or ids in logs (§7): only the flags.
                 appendLog(
@@ -1011,7 +1118,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 if (pt.isRequest) {
                     // RADAR-6 §Find: remember when this friend last asked so the answer uses the
                     // 2 s floor (senderDecision lastReqAt); this is NOT a coordinate TX.
-                    lastReqAtByPeer[frame.srcId] = nowSec
+                    lastReqAt.note(frame.srcId, nowSec)
                 }
                 if (!pt.isNoFix && !pt.isStopRevoke && pt.accuracyDm > 0) {
                     radar6History.add(
@@ -1023,9 +1130,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                     )
                 }
                 notifyUi()
+                null
             }
             is LocationSharingEngine.ReceiveOutcome.Dropped -> {
                 appendLog("drop:${outcome.reason.wireName} LOC")
+                outcome.reason
             }
         }
     }
@@ -1160,7 +1269,42 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         val plot: Radar6Plot,
         val sources: List<LocFuse.Source>,
         val methodKeys: List<String>,
+        /** LOG-v1 `radar_plot`: the friend's RSSI only while it is fresh (≤ 10 s), else null. */
+        val freshRssiDbm: Double? = null,
     )
+
+    /** RADAR-PRECISION F1 hysteresis holder: one state per friend, stepped once per radar tick. */
+    private val radar6Contradiction = Radar6ContradictionTracker()
+    private val radar6ContradictionLock = Any()
+
+    /**
+     * F1 (§9): one hysteresis step per paired friend per radar tick, on the same GPS distance the
+     * plot uses. The probe pass runs the instantaneous rule ([Radar6.rssiContradictsGps] via the
+     * same fused plot) and does NOT write the `radar_plot` LOG line — the real pass does that once.
+     * Mirrors iOS `AppState.radar6StepContradictions`.
+     */
+    private fun stepRadar6Contradictions(
+        nowSec: Long,
+        ownFix: Radar6.OwnFix?,
+        ownHistory: List<Radar6.Fix>,
+        paired: List<PeerSnapshot>,
+    ) {
+        val instant = HashMap<String, Boolean>(paired.size)
+        for (snap in paired) {
+            val peerIdHex = snap.userId.toHex()
+            val probe = fusedPlotCore(
+                peerId = snap.userId,
+                peerIdHex = peerIdHex,
+                nowSec = nowSec,
+                ownFix = ownFix,
+                ownHistory = ownHistory,
+                rssiDistanceM = snap.distanceM,
+                rssiContradicted = null,
+            )
+            instant[peerIdHex] = (probe.plot as? Radar6Plot.Point)?.rssiOverride == true
+        }
+        synchronized(radar6ContradictionLock) { radar6Contradiction.step(nowSec, instant) }
+    }
 
     /**
      * RADAR-6 r6 radar for the Activity: every paired friend is either a point + halo (fresh GPS)
@@ -1172,9 +1316,13 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         val own = ownRadarFix(nowSec)
         val ownFix = own?.let { Radar6.OwnFix(it.lat, it.lon, it.fix.accuracyM, it.fix.age) }
         val ownHistory = radar6History.ownHistory()
+        val paired = peerRegistry.snapshots().filter { it.isPaired }
+        // F1: the held contradiction state must be stepped BEFORE the plots are built, so the plot
+        // reads this tick's state rather than a stale one.
+        stepRadar6Contradictions(nowSec, ownFix, ownHistory, paired)
         val points = ArrayList<Radar6Point>()
         val list = ArrayList<Radar6ListEntry>()
-        for (snap in peerRegistry.snapshots().filter { it.isPaired }) {
+        for (snap in paired) {
             val peerIdHex = snap.userId.toHex()
             val name = peerRegistry.resolveDisplayName(snap.userId) ?: snap.displayName
             val state = fusedPlotFor(
@@ -1370,7 +1518,12 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         if (::logV1.isInitialized) logV1.radarPlot(peerId, detail)
     }
 
-    /** Fuse the friend's methods, then hand the fused fix to r6 (never a second "where" notion). */
+    /**
+     * Fuse the friend's methods, then hand the fused fix to r6 (never a second "where" notion).
+     *
+     * F1: the plot reads the HELD hysteresis state for this friend, so a single rebound of the RSSI
+     * cannot flip the distance back to a confidently-wrong indoor GPS on the next frame.
+     */
     private fun fusedPlotFor(
         peerId: Bytes8,
         peerIdHex: String,
@@ -1378,6 +1531,24 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         ownFix: Radar6.OwnFix?,
         ownHistory: List<Radar6.Fix>,
         rssiDistanceM: Double?,
+    ): FusedPlotState {
+        val held = synchronized(radar6ContradictionLock) { radar6Contradiction.active(peerIdHex) }
+        val state = fusedPlotCore(peerId, peerIdHex, nowSec, ownFix, ownHistory, rssiDistanceM, held)
+        (state.plot as? Radar6Plot.Point)?.let { point ->
+            logRadarPlot(peerId, peerIdHex, Radar6.logDetail(point, state.freshRssiDbm), nowSec)
+        }
+        return state
+    }
+
+    /** [fusedPlotFor] without the hold: [rssiContradicted] null = the instantaneous F1 rule (probe pass). */
+    private fun fusedPlotCore(
+        peerId: Bytes8,
+        peerIdHex: String,
+        nowSec: Long,
+        ownFix: Radar6.OwnFix?,
+        ownHistory: List<Radar6.Fix>,
+        rssiDistanceM: Double?,
+        rssiContradicted: Boolean?,
     ): FusedPlotState {
         val sources = locFuseSourcesFor(peerId, peerIdHex, nowSec)
         // LOC-FAR (6db53ab1, LOC-FUSE §8): the friend's fresh CAL-2 Kalman RSSI overrides a far indoor GPS distance.
@@ -1395,16 +1566,14 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             peerMaxAgeSec = Radar6.PEER_FIX_TTL_SEC,
             rssiDbm = rssiDbm,
             rssiAgeSec = rssiAgeSec,
+            rssiContradicted = rssiContradicted,
         )
-        (result.plot as? Radar6Plot.Point)?.let { point ->
-            val fresh = rssiDbm.takeIf { rssiAgeSec != null && rssiAgeSec in 0.0..Radar6.CLOSE_RSSI_MAX_AGE_SEC }
-            logRadarPlot(peerId, peerIdHex, Radar6.logDetail(point, fresh), nowSec)
-        }
         return FusedPlotState(
             fused = result.fused,
             plot = result.plot,
             sources = sources,
             methodKeys = locFuseMethodKeys(result.fused, sources),
+            freshRssiDbm = rssiDbm.takeIf { rssiAgeSec != null && rssiAgeSec in 0.0..Radar6.CLOSE_RSSI_MAX_AGE_SEC },
         )
     }
 
@@ -1585,7 +1754,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         val nowMs = System.currentTimeMillis()
         locSharing.pruneExpired(nowSec)
         // RADAR-6 §Find: stale REQ timestamps no longer affect the 2 s answer floor.
-        lastReqAtByPeer.entries.removeAll { nowSec - it.value > Radar6.FIND_REQ_MAX_AGE_SEC }
+        lastReqAt.pruneOlderThan(nowSec, Radar6.FIND_REQ_MAX_AGE_SEC)
         var sentAny = false
         for (snap in snapshots) {
             val xpk = peerRegistry.friendKeysFor(snap.userId)?.x25519Pub ?: continue
@@ -1600,7 +1769,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 lastTxAt = locLastTxAtSec[snap.userId],
                 reqUntil = locSharing.entry(snap.userId)?.reqUntil,
                 ownFix = ownFix?.fix,
-                lastReqAt = lastReqAtByPeer[snap.userId],
+                lastReqAt = lastReqAt.at(snap.userId),
             )
             if (!decision.send) continue
             val frame = locSharing.makeFrame(
@@ -2412,7 +2581,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
     /** Verified organizer announcements (`BcastKind.ALERT`), newest first (LOW-5). */
     fun getAnnouncementsSnapshot(): List<DeliveredBroadcastItem> = synchronized(messagesLock) {
-        deliveredBroadcasts.filter { it.kind == BcastKind.ALERT }.asReversed()
+        deliveredBroadcasts.toList().filter { it.kind == BcastKind.ALERT }.asReversed()
     }
 
     fun unreadAnnouncementsCount(): Int = synchronized(messagesLock) {
@@ -2678,9 +2847,22 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         notifyUi()
     }
 
+    /**
+     * BUGHUNT-2 (BH2-05): collapsed to at most one queued render.
+     *
+     * This used to call every listener inline, on whatever thread produced the change — the GATT
+     * worker on every received frame, the BLE handler on every advert, and `appendLog()` on every log
+     * line. `MainActivity.onStateChanged()` then does `runOnUiThread { renderState() }`, so a busy
+     * relay turned remote traffic into an unbounded stream of full re-renders on the main thread.
+     */
     internal fun notifyUi() {
-        for (l in listeners) {
-            l.onStateChanged()
+        if (listeners.isEmpty()) return
+        if (!uiNotify.tryBegin()) return
+        mainHandler.post {
+            uiNotify.end()
+            for (l in listeners) {
+                l.onStateChanged()
+            }
         }
     }
 
@@ -2692,6 +2874,10 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         private const val CROWD_REFRESH_MS = 2_000L
         private const val RELAY_STATS_INTERVAL_MS = 60_000L
         private const val WIDGET_RELOAD_MIN_MS = 60_000L
+        /** BH2-06: cap on the RAM-only verified-announcement history (was unbounded). */
+        private const val MAX_DELIVERED_BROADCASTS = 128
+        /** BH2-07: at most one dedup rewrite per this window while frames are arriving. */
+        private const val SEEN_PERSIST_MIN_INTERVAL_SEC = 2L
         private const val NEARBY_SCOPE = "nearby"
         private const val PREFS_NAME = "linkup_notification_prefs"
         private const val RELAY_POLICY_PREFS_NAME = "linkup_relay_policy"

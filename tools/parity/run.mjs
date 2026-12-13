@@ -125,7 +125,7 @@ const TYPE_FRIEND_REQ = 5;
 
 /** §7.1/§7.2 + LOW-6 verifier, dispatched the way each port does it (see the citations). */
 function makeVerify(orgPk, port) {
-  return (frame) => {
+  return (frame, raw) => {
     if (frame.type === TYPE_FRIEND_REQ) {
       const senderIk = frame.payload.subarray(0, 32);
       return ed25519Verify(senderIk, signedBytesOf(frame), frame.signature)
@@ -136,18 +136,14 @@ function makeVerify(orgPk, port) {
     const keyId = frame.payload[0];
     const kind = frame.payload[1];
     if (kind === BC_REPORT || kind === BC_VOTE) {
-      // iOS reports through IssueReportCodec (RelayEngine.swift:369-380); Android validates the payload in
-      // FrameCodec.kt:334-369 first and then verifies in OrgKeyStore.kt:113-127.
+      // iOS reports through IssueReportCodec (RelayEngine.swift:369-380). Android now delegates the
+      // whole LOW-6 family to ReportProtocol (PARITY-FIX-1 D2/D3), so transcribe that one decoder.
       if (port === 'ios') {
         const r = iosReportVerifyFrame(frame, ORG_KEYS);
         return r.decision === 'accept' ? { ok: true } : { ok: false, reason: r.reason };
       }
-      if (keyId !== 0 || frame.payload.length < 44) return { ok: false, reason: 'unknown_key' };
-      const pk = frame.payload.subarray(12, 44);
-      if (!srcIdFor(pk).equals(frame.srcId)) return { ok: false, reason: 'organizer_source' };
-      return ed25519Verify(pk, signedBytesOf(frame), frame.signature)
-        ? { ok: true }
-        : { ok: false, reason: 'bad_signature' };
+      const r = androidReportVerify(raw.toString('hex'), { orgKeys: ORG_KEYS });
+      return r.decision === 'accept' ? { ok: true } : { ok: false, reason: r.reason };
     }
     if (keyId === 0 || keyId !== 1) return { ok: false, reason: 'unknown_key' };
     if (!srcIdFor(orgPk).equals(frame.srcId)) return { ok: false, reason: 'organizer_source' };

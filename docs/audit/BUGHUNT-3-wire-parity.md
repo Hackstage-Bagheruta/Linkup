@@ -44,7 +44,7 @@ Verdict per capability. "matches core" says which side the reference agrees with
 | 2 | REPORT wire-path **decode order** (bounds/category/ttl before signature) | `FrameCodec.swift:835-845` defers the payload to `IssueReportCodec.swift:96-133` (signature first) | `FrameCodec.kt:334-369` validates geometry/category/ttl **before** any signature check | **DIVERGE** — iOS matches core (`report.mjs:238-274`) |
 | 3 | Android's two report decoders agree with each other | n/a | `FrameCodec.kt:334-379`+`OrgKeyStore.kt:113-141` vs `ReportProtocol.kt:343-460` | **DIVERGE (intra-platform)** — 12/16 negative vectors get a different `reason`; the vector JUnit test exercises only the second |
 | 4 | HEATMAP **future-dated grace** | `RelayEngine.swift:353-357` (300 s for every type) | `RelayEngine.kt:335-338` (60 s when `bcastKind == HEATMAP`) | **DIVERGE** — core/iOS 300 s at the frame layer; both stores then apply 60 s (`core/heatmap/heatmap.mjs:47`) |
-| 5 | HLL `rho64(value,width)` with bits above `width` | `SignalBridge.swift:560-564` (`leadingZeroBitCount − (64−width)`) | `HyperLogLog.kt:90-99` (iterates `width−1…0`) | **DIVERGE** — Android matches core (`core/signal/hll.mjs:87-100`); iOS returns −8 where both say 13 (a `UInt8(...)` trap in Swift). Unreachable through `add()`, which masks first |
+| 5 | HLL `rho64(value,width)` with bits above `width` | `SignalBridge.swift:560-567` (masks to the lower `width` bits, then `leadingZeroBitCount − (64−width)`) | `HyperLogLog.kt:90-99` (iterates `width−1…0`) | **CLOSED** — `PARITY-FIX-1` D5 (`674eb29`, merged `main @ 610153f`) masks first, so iOS now matches core (`core/signal/hll.mjs:87-100`) and Android. Harness output for `high_bit_above_width` is 13 / 13 / 13 |
 | 6 | SPEC §5 header/length/type/dst/TTL rules | `FrameCodec.swift:503-630,791-883` | `FrameCodec.kt:208-436` | **MATCH** (27/27 vectors, same reasons) |
 | 7 | REPORT/VOTE/RESOLVE payload + crypto | `IssueReportCodec.swift:67-133` | `ReportProtocol.kt:343-460` | **MATCH** on every vector (`report/negative` 15/16 is finding 2/3, not a vector failure) |
 | 8 | Category codes + TTL table (0..9) | `ios/LinkUp/Models/IssueReports.swift` (`IssueReportCategory`) | `ReportProtocol.kt:22-31` | **MATCH** (identical codes, thresholds 10/3/3/3/3/10/25/25/25/25, TTLs 1800/1800/1200/3600/1800/3600/10800/10800/7200/1800, `core/reports/report.mjs:13-24`) |
@@ -58,7 +58,16 @@ Verdict per capability. "matches core" says which side the reference agrees with
 
 ## 3. Divergences in detail, with the evidence and the task each one needs
 
-### D1 — Android accepts REPORTs at a second venue; core and iOS do not (semantic conflict → NEED alex)
+### D1 — Android accepts REPORTs at a second venue; core and iOS do not — **DECIDED: venue-aware union**
+
+**Decision (alex-claude):** the venue-aware union is the target behaviour — Android's current multi-venue
+acceptance wins, and core + iOS move to it through **`REPORT-3VENUES`** (`feat/report-3venues-core`). Nobody
+changes `core/reports/report.mjs` or `IssueReports.swift` bounds inside this parity branch; the behaviour changes
+with the 3-venue fixtures work, and until it lands this vector is expected to diverge.
+**Target closed state:** a REPORT/VOTE whose coordinates fall inside *any* venue's `selection_bbox`
+(`fixtures/map/venues.json`: nibiru **and** Sala Halo) is accepted on both ports, exactly as
+`ReportProtocol.kt:86-90` behaves today; `report/bounds/sala_halo_second_venue` then agrees and this row leaves
+the table.
 
 ```
 report/bounds / sala_halo_second_venue
@@ -71,12 +80,12 @@ The frame is built with `core`'s own encoder and its own in-bounds check bypasse
 variable is the bounds predicate. Android's list is not sloppy: it cites `venues.json` `selection_bbox` and a
 `SPEC_CHANGE #7415` in its comment, i.e. it followed the multi-venue model (`core/map/venues.mjs`,
 `fixtures/map/venues.json`), which `core/reports/report.mjs` and iOS never adopted.
-**Not picking a winner** (SPEC §10 / board rule): a REPORT/VOTE accepted on Android at Sala Halo is dropped on
-iOS, so the report desk counts, the vote thresholds and the LOG-v1 `payload_len` counters disagree by platform.
-→ **NEED alex-claude**: either `core/reports/report.mjs` becomes venue-aware (and iOS follows) or Android drops
-the halo rect for REPORT/VOTE. Task: `REPORT-BOUNDS-1`.
+**Impact until `REPORT-3VENUES` lands:** a REPORT/VOTE accepted on Android at Sala Halo is dropped on iOS, so the
+report desk counts, the vote thresholds and the LOG-v1 `payload_len` counters disagree by platform. The decision
+removes the ambiguity, not the window: the fixture file gains the 3rd venue and core/iOS bounds become the union
+in the same change.
 
-### D2/D3 — Android has two report decoders, and only the non-shipped one matches core
+### D2/D3 — Android has two report decoders, and only the non-shipped one matched core — **CLOSED by `PARITY-FIX-1` (a900532b)**
 
 `FrameCodec.decode` (BLE path) validates report payloads inline; `ReportProtocol.decodeFrame` (vector path,
 `ReportProtocolTest.decodeErrorVectorsMatchExactReasons`) re-implements core's order. 12 of 16 negative vectors
@@ -105,11 +114,19 @@ Two consequences, both real:
    coordinate is in bounds from the drop reason. iOS (`IssueReportCodec.swift:96`) and core
    (`report.mjs:238-274`) authenticate first.
 
-→ Task `REPORT-DECODE-ORDER-1` (Android): move the report payload rules out of `FrameCodec.decode` into the
-verifier, or re-order `FrameCodec` to verify the signature first; then re-point `ReportProtocolTest` at the
-shipped path as well.
+→ **Tracked in `PARITY-FIX-1` (a900532b)** (was `REPORT-DECODE-ORDER-1`): move the report payload rules out of
+`FrameCodec.decode` into the verifier, or re-order `FrameCodec` to verify the signature first; then re-point
+`ReportProtocolTest` at the shipped path as well. When it lands, the 13 `report/vector-path/*` +
+`report/negative/report_payload_byte_flipped` rows leave `KNOWN_DIVERGENCES` in the same commit.
 
-### D4 — HEATMAP future-dated frames: Android drops, iOS relays
+
+**Closed (PARITY-FIX-1, a900532b):** `FrameCodec.decode` no longer validates LOW-6 payload semantics at all;
+`RelayEngine.onReceiveRaw` routes REPORT/VOTE/RESOLVE through `ReportProtocol.decodeFrame` (shape → version →
+`src_id` → Ed25519 → category/bounds/ttl/vote), maps its reason to the same `DropReason` vocabulary iOS uses,
+and only then inserts the dedup entry. `report/vector-path` and the shipped-pipeline negative vectors now agree
+with iOS on every row; the 13 `KNOWN_DIVERGENCES` entries were removed with the fix.
+
+### D4 — HEATMAP future-dated frames: Android drops, iOS relays — **CLOSED by `PARITY-FIX-1` (a900532b)**
 
 ```
 heat/future / future_61s, future_200s
@@ -120,24 +137,39 @@ heat/future / future_61s, future_200s
 
 Both end up not applying the level, but the *frame* survives on iOS (relayed to peers, dedup inserted) and dies
 on Android, so `LOG-v1` reload counters and the "future frame cannot block later snapshots" invariant
-(`docs/spec/HEAT.md` §5.5) exercise different code per platform. → Task `HEAT-FUTURE-SKEW-1`: pick one layer
-(pipeline 60 s or store 60 s) and delete the other. iOS's single constant is simpler; Android's is stricter.
+(`docs/spec/HEAT.md` §5.5) exercise different code per platform. → **Tracked in `PARITY-FIX-1` (a900532b)** (was
+`HEAT-FUTURE-SKEW-1`): pick one layer (pipeline 60 s or store 60 s) and delete the other. iOS's single constant
+is simpler; Android's is stricter but spec-documented — the fix decides, this audit does not.
 
-### D5 — iOS `rho64` diverges (and would trap) when the value has bits above `width`
+
+**Closed (PARITY-FIX-1, a900532b):** the relay pipeline uses the generic 300 s clock skew for every type (as
+iOS does); HEAT.md §5.5's 60 s future rule is enforced where the snapshot is applied
+(`HeatmapProtocol.isApplicable`, `LinkUpBleService` HEATMAP delivery). Future-dated frames are therefore
+relayed/deduped and then rejected by the store (`future_timestamp`), so the LOG counters and the "a future frame
+cannot block later snapshots" invariant exercise the same code on both phones. Both `heat/future` rows are gone.
+
+### D5 — iOS `rho64` diverged (and would trap) for values with bits above `width` — **CLOSED by `PARITY-FIX-1` D5 (`674eb29`, merged `main @ 610153f`)**
 
 ```
 hll/rho64 / high_bit_above_width (value = 1<<20, width = 12)
   core 13 · ios -8 · android 13
 ```
 
-`SignalBridge.swift:560-564` computes `leadingZeroBitCount − (64 − width)` over the full 64-bit word and then
-`UInt8(clz + 1)`: for a value whose set bit lies above `width` that is negative, which **traps in Swift**.
-`add()` masks to `width` bits first (`:576`), so this is unreachable from the shipped path today — but
-`rho64` is `public`, it is what the parity tests call, and a future caller (a new sketch width, a different
-hash split) turns it into a crash. Note the mirror-image risk: core and Android return `width + 1` for a
-zero value, iOS does too. → Task `HLL-RHO64-CLAMP-1` (iOS): iterate `width−1…0` like the others.
+`SignalBridge.swift:560-564` computed `leadingZeroBitCount − (64 − width)` over the full 64-bit word and then
+`UInt8(clz + 1)`: for a value whose set bit lay above `width` that was negative, which **trapped in Swift**.
+`add()` masks to `width` bits first (`:576`), so this was unreachable from the shipped path — but `rho64` is
+`public`, it is what the parity tests call, and a future caller (a new sketch width, a different hash split)
+turned it into a crash. Core and Android return `width + 1` for a zero value; iOS does too.
 
-### D6 (suspected, not yet executed) — direct-only frames are never dedup-inserted on Android
+**Resolved** by `PARITY-FIX-1` D5 (`674eb29`, merged `main @ 610153f`): `rho64` now masks `value` to the lower
+`width` bits (`width == 64` handled separately) before counting, keeps the `width + 1` zero-result, and adds a
+`precondition((1...64).contains(width))` so a bad width fails loudly instead of silently. `SignalParityTests`
+pins the high-bit, all-ones and zero cases. Executed evidence, not a source reading: the harness now prints
+core 13 / ios 13 / android 13 for `hll/rho64 / high_bit_above_width` (`agree: true`), which is why the vector
+is gone from `KNOWN_DIVERGENCES`.
+
+
+### D6 — direct-only frames were never dedup-inserted on Android — **CLOSED by `PARITY-FIX-1` (a900532b)**
 
 `RelayEngine.swift:368-425` verifies a `FRIEND_REQ` signature and inserts `msg_id` into the seen set
 (step 5, `:427`). `RelayEngine.kt:340-352` checks `dstId`, looks the `msg_id` up in the seen set, delivers and
@@ -145,6 +177,13 @@ returns — **without an insert** and without a signature check in the engine. A
 `FRIEND_ACK` / `FRIEND_CONFIRM` / `LOC` therefore re-delivers on every copy unless a listener inserts it.
 → Task `DIRECT-DEDUP-INSERT-1` (Android): add the insert, and transcribe `PairingEngine`'s verify path into
 this harness so the row becomes executed evidence instead of a source reading.
+
+
+**Closed (PARITY-FIX-1, a900532b):** `RelayEventListener.onDirectControlFrameDelivered` returns a
+`DropReason?`; the service returns null only after `PairingEngine`/LOC AEAD accepts the frame, and
+`RelayEngine` inserts the `msg_id` into the seen set on null (never on rejection). A replayed
+`FRIEND_REQ`/`FRIEND_ACK`/`FRIEND_CONFIRM`/`LOC` now drops as `duplicate`; a rejected frame is not remembered,
+so a later valid copy still delivers. `RelayEngineDirectTest` pins both directions.
 
 ## 4. Checked and clean
 
@@ -185,15 +224,18 @@ this harness so the row becomes executed evidence instead of a source reading.
 ```
 
 `tools/parity/parity.test.mjs` runs the driver and asserts the divergent set is exactly the documented set in
-§3 — a new drift fails the build, and fixing one forces the doc and the list to move with it.
+§3 — a new drift fails the build, and fixing one forces the doc and the list to move with it. Every entry now
+carries `status` + `ref` (+ `target` when decided): a divergence must name **who closes it** (`PARITY-FIX-1`
+a900532b) or **what closes it** (`REPORT-3VENUES`, venue-aware union); there is no "open question" status, and a
+second assertion requires this document to name every `ref`, so the mirror cannot drift from the code either way.
 
 ## 7. Task list this audit produces
 
-| Task | Owner | Blocks | What |
-|---|---|---|---|
-| `REPORT-BOUNDS-1` | alex-claude decision, then iOS+Android | demo report desk | D1: one bounds truth for REPORT/VOTE |
-| `REPORT-DECODE-ORDER-1` | Android | LOG-v1 parity | D2/D3: authenticate before geometry, one reason vocabulary, point the vector test at the shipped path |
-| `HEAT-FUTURE-SKEW-1` | both clients (spec-first) | HEAT §5.5 invariant | D4: one 60 s future-skew layer |
-| `HLL-RHO64-CLAMP-1` | iOS | — (latent) | D5: iterate `width−1…0` |
-| `DIRECT-DEDUP-INSERT-1` | Android | pairing replay window | D6: insert `msg_id` after verifying a direct frame; extend the harness with `PairingEngine` |
-| `LOC-AEAD-PARITY-1`, `CHUNK-PARITY-1`, `IDENTITY-QR-PARITY-1`, `REPORT-STORE-PARITY-1`, `HLL-WINDOW-PARITY-1`, `FRAME-FUZZ-1` | next pass | — | §5 |
+| Finding | Status | Where it closes |
+|---|---|---|
+| D1 REPORT/VOTE bounds | **decided** — venue-aware union is the target | `REPORT-3VENUES` (`feat/report-3venues-core`): core + iOS adopt the union; Android already behaves this way. Nothing to change in this branch |
+| D2/D3 report decode order + dual decoders | **closed** — one decoder (`ReportProtocol`), signature first, port reason vocabulary | `PARITY-FIX-1` (`a900532b`) |
+| D4 HEATMAP future skew | **closed** — 300 s pipeline skew, 60 s rule at apply time (`HeatmapProtocol.isApplicable`) | `PARITY-FIX-1` (`a900532b`) |
+| D5 iOS `rho64` clamp | **closed** — `rho64` masks to the lower `width` bits first; harness prints 13/13/13 | `PARITY-FIX-1` D5 (`674eb29`, merged `main @ 610153f`) |
+| D6 direct-only dedup insert | **closed** — listener returns a `DropReason?`; insert only after verification (`RelayEngineDirectTest`) | `PARITY-FIX-1` (`a900532b`) |
+| §5 uncovered areas | **open** | `LOC-AEAD-PARITY-1`, `CHUNK-PARITY-1`, `IDENTITY-QR-PARITY-1`, `REPORT-STORE-PARITY-1`, `HLL-WINDOW-PARITY-1`, `FRAME-FUZZ-1` |
