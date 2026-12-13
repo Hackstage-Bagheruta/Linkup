@@ -139,10 +139,12 @@ final class LogV1Tests: XCTestCase {
             msSinceReq: 1_240,
             nowMs: ts + 17
         )
+        logger.logRadarPlot(peerId: peerId, detail: ["halo_b": .string("le100"), "rssi_override": .bool(true)],
+                            nowMs: ts + 18)
         logger.flush()
 
         let lines = try readJSONLines(from: url)
-        XCTAssertEqual(lines.count, 18)
+        XCTAssertEqual(lines.count, 19)
 
         let expectedEventNames = LogEventName.allCases.map(\.rawValue)
         XCTAssertEqual(lines.compactMap { $0["ev"] as? String }, expectedEventNames)
