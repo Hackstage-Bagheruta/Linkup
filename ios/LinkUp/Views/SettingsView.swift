@@ -121,6 +121,16 @@ struct SettingsView: View {
 
                 #if DEBUG
                 Section {
+                    // FIELD-AUDIT (feat/field-permission-audit): the tester's panel, next to Developer and
+                    // DEBUG-only for the same reason.
+                    NavigationLink {
+                        FieldReadinessView(monitor: appState.fieldReadiness)
+                            .environmentObject(appState)
+                    } label: {
+                        Label(FieldReadinessCopy.panelTitle, systemImage: "checklist")
+                    }
+                    .accessibilityIdentifier("settings.fieldReadiness")
+
                     NavigationLink {
                         DeveloperView()
                             .environmentObject(appState)

@@ -20,6 +20,10 @@ struct RadarView: View {
                         findMinimized = false
                     }
                     limitedModeCard
+                    // FIELD-AUDIT (feat/field-permission-audit): one compact, non-blocking row naming the
+                    // capability that is silently missing (Motion & Fitness first). Inline, not an overlay: the
+                    // dial, the list and the radar keep working underneath it.
+                    FieldReadinessBannerView()
                     if appState.bluetoothAvailability.showsPersistentWarning {
                         BluetoothStatusBanner(availability: appState.bluetoothAvailability)
                     }

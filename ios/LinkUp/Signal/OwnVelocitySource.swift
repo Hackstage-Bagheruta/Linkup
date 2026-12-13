@@ -16,6 +16,12 @@ final class OwnVelocitySource {
     /// Called on the main actor with the latest estimate (nil = no honest estimate right now).
     var onEstimate: ((OwnVelocity?) -> Void)?
 
+    /// FIELD-AUDIT (feat/field-permission-audit): wall-clock arrival time of the last CMDeviceMotion sample, or
+    /// nil if none has ever arrived. This is the difference between "standing still" (0.00 m/s with samples
+    /// flowing) and "Motion & Fitness never granted" (0.00 m/s with no samples at all) — two states that used to
+    /// render identically and cost a field test. RAM only, read by `FieldReadinessView`.
+    private(set) var lastMotionSampleAtMs: Int64?
+
     private let motion = CMMotionManager()
     private let pedometer = CMPedometer()
     private var estimator = OwnVelocityEstimator()
@@ -90,6 +96,9 @@ final class OwnVelocitySource {
 
     private func ingestDeviceMotion(_ dm: CMDeviceMotion, atMs t: Int64) {
         guard isRunning else { return }
+        // FIELD-AUDIT: record arrival before the usefulness gate below — a sample that is too quiet to use still
+        // proves the sensors are delivering, which is the question the panel answers.
+        lastMotionSampleAtMs = t
         // User acceleration projected on gravity; gravity points down, so negate for "up positive".
         let g = dm.gravity
         let norm = (g.x * g.x + g.y * g.y + g.z * g.z).squareRoot()

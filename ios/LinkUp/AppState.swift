@@ -477,6 +477,15 @@ final class AppState: ObservableObject {
     @Published private(set) var ownVelocity: OwnVelocity?
     /// Runs CMDeviceMotion / CMPedometer only while Find is open and the app is in the foreground.
     private let ownVelocitySource = OwnVelocitySource()
+    /// FIELD-AUDIT (feat/field-permission-audit): the ONE capability audit, shared by the compact banner on Radar
+    /// and Find and by the "Field readiness" panel. `lazy` so it can read this object's own published answers
+    /// without an init-order dance, and `ObservableObject` so a refresh repaints both surfaces. RAM only.
+    lazy var fieldReadiness: FieldReadinessMonitor = FieldReadinessMonitor(
+        bluetooth: { [unowned self] in self.bluetoothAvailability },
+        notifications: { [unowned self] in
+            (known: self.notificationStatusKnown, status: self.announcementNotificationStatus)
+        }
+    )
     /// `velocity_sample` LOG-v1 rate limit (≤ 1/s).
     private var lastVelocityLogMs: Int64?
     private var findUsedUWB = false
@@ -4440,6 +4449,19 @@ extension AppState {
         eventLogger.logVelocitySample(
             buckets: OwnVelocityEstimator.logBuckets(velocity, headingAccuracyDeg: radar6HeadingAccuracyDeg),
             nowMs: nowMs
+        )
+    }
+
+    /// FIELD-AUDIT (feat/field-permission-audit): one snapshot of the own-velocity path for the "Field readiness"
+    /// panel. Read-only and RAM only: it is the live line that shows the current m/s AND whether motion samples
+    /// are arriving at all, which is the pair of facts whose absence made this week's field failure a guessing
+    /// game. Deliberately computed from the live objects rather than cached.
+    var ownVelocityProbeInput: OwnVelocityProbeInput {
+        OwnVelocityProbeInput(
+            isFindOpen: findFriendId != nil,
+            lastMotionSampleAtMs: ownVelocitySource.lastMotionSampleAtMs,
+            estimate: ownVelocity,
+            nowMs: Int64((Date().timeIntervalSince1970 * 1000).rounded())
         )
     }
 

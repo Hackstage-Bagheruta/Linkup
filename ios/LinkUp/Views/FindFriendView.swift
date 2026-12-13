@@ -134,6 +134,10 @@ struct FindFriendView: View {
                 .accessibilityLabel("Close Find")
                 .accessibilityIdentifier("find.close")
             }
+            // FIELD-AUDIT (feat/field-permission-audit): the same compact row as Radar. Find is where a missing
+            // Motion & Fitness grant turns into a useless arrow, so the row that names it belongs here too —
+            // inline in the stack, so the arrow and the distance keep rendering.
+            FieldReadinessBannerView()
             Spacer()
             if let pinFind {
                 pinSection(pinFind, friend: friend, pairedFriend: pairedFriend, now: now)
