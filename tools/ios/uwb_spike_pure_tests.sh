@@ -86,6 +86,10 @@ test_sources=(
     "ios/LinkUpTests/FindPathStatusTests.swift"
     # OWN-VELOCITY's own suite, extended with the PDR travel accumulator the guidance reads.
     "ios/LinkUpTests/OwnVelocityEstimatorTests.swift"
+    # UWB-MEASURED-PITCH (31bc4253): the measured attitude, the pitch it recovers, the sigma it collapses, the safe
+    # degradation when Motion & Fitness is denied or gravity is NaN, and the red proof that the old 45° constant was
+    # 30°+ wrong for a phone held flat at 2 m.
+    "ios/LinkUpTests/RadarUWBPitchTests.swift"
 )
 for source in "${test_sources[@]}"; do
     cp "$repo_root/$source" "$work/Tests/LinkUpTests/"

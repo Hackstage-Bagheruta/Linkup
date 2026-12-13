@@ -43,6 +43,11 @@ public enum FindPathStatus {
         public var turnDeg: Int
         public var travelM: Double
         public var arrowHeld: Bool
+        /// UWB-MEASURED-PITCH (31bc4253): where the Find azimuth's pitch came from on this tick —
+        /// `measured 37 deg` when a CoreMotion gravity sample drove the projection, `assumed 45 deg` when it fell back
+        /// to the historical constant (Motion & Fitness denied, no sample yet, or a non-finite vector). This is the one
+        /// field a tester needs to confirm the fix on a phone: tilt the phone flat and the number must follow.
+        public var pitch: String
         /// Why the range-rate solver has no bearing right now (`RangeRateBearingTracker.Outcome.reason`), or nil when
         /// it has one / has not tried. This is the sentence the next field run needs instead of "the arrow did not
         /// appear": `peer_stationary`, `motion_too_small`, `mirror_ambiguous`, …
@@ -64,6 +69,7 @@ public enum FindPathStatus {
             turnDeg: Int = 0,
             travelM: Double = 0,
             arrowHeld: Bool = false,
+            pitch: String = FindPathStatus.assumedPitch,
             refusal: String? = nil
         ) {
             self.findSessions = findSessions
@@ -81,6 +87,7 @@ public enum FindPathStatus {
             self.turnDeg = turnDeg
             self.travelM = travelM
             self.arrowHeld = arrowHeld
+            self.pitch = pitch
             self.refusal = refusal
         }
     }
@@ -108,6 +115,7 @@ public enum FindPathStatus {
             "peer \(i.activePeerIsOpenFriend ? "open friend" : "not the open friend")",
             "turn \(i.turnPhase) \(i.turnDeg) deg",
             "travel \(travelText(i.travelM))",
+            "pitch \(i.pitch)",
             "arrow \(i.arrowHeld ? "held" : "none")",
         ].joined(separator: " · ") + refusalSuffix(i)
     }
@@ -146,6 +154,10 @@ public enum FindPathStatus {
         guard !i.arrowHeld, let reason = i.refusal, !reason.isEmpty else { return "" }
         return " · why \(reason)"
     }
+
+    /// The constant the pitch falls back to, in the line's vocabulary. Kept here so the line has one spelling of
+    /// "assumed" and a test can pin it.
+    public static let assumedPitch = "assumed 45 deg"
 
     /// `off` when the exchange was never wired, else its counters and its last refusal name.
     static func exchangeText(_ i: Inputs) -> String {

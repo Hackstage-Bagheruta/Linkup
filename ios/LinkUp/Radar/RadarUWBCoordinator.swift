@@ -45,32 +45,11 @@ public enum RadarUWBPolicy {
 /// without degenerating. When the horizontal projection magnitude is `< 0.05` (peer directly
 /// overhead/underneath along the phone's normal axis), direction is reported as unknown (`nil`)
 /// rather than inventing a bearing.
-public enum UWBDirectionMath {
-    /// Default device pitch from horizontal (45° handheld viewing angle).
-    public static let defaultPitchRadians: Double = .pi / 4.0
-    /// Minimum horizontal projection magnitude to trust an azimuth (prevents noise directly overhead).
-    public static let minHorizontalProjection: Double = 0.05
-
-    /// Relative clockwise azimuth in `[0, 360)` where `0°` = straight ahead, `90°` = right,
-    /// `180°` = behind, `270°` = left. Returns `nil` when direction is non-finite or degenerate.
-    public static func relativeAzimuthDegrees(
-        from direction: SIMD3<Float>,
-        devicePitchRadians: Double = defaultPitchRadians
-    ) -> Double? {
-        let x = Double(direction.x)
-        let y = Double(direction.y)
-        let z = Double(direction.z)
-        guard x.isFinite, y.isFinite, z.isFinite, devicePitchRadians.isFinite else {
-            return nil
-        }
-        let right = x
-        let forward = cos(devicePitchRadians) * y - sin(devicePitchRadians) * z
-        guard hypot(right, forward) >= minHorizontalProjection else {
-            return nil
-        }
-        return RadarDirectionMath.normalizeDegrees(atan2(right, forward) * 180.0 / .pi)
-    }
-
+// UWB-MEASURED-PITCH (31bc4253): the azimuth PROJECTION (`defaultPitchRadians`, `minHorizontalProjection`,
+// `relativeAzimuthDegrees`) moved into `ios/LinkUp/Radar/UWBFindBearing.swift`, which is Foundation-only and is therefore
+// compiled and EXECUTED by `tools/ios/uwb_spike_pure_tests.sh` instead of merely parsed. What stays here is the glue that
+// needs `PrecisionObservation` / `RadarDirectionSource`.
+extension UWBDirectionMath {
     /// Converts a `PrecisionObservation` + current compass heading into a `RadarDirectionSource.uwb`.
     /// When `direction` is missing or degenerate, emits `.uwb(bearingDegrees: .nan, distanceMeters:)`
     /// so `RadarDirectionMath.evaluate` plots a precise UWB distance ring with no invented bearing.
@@ -79,13 +58,28 @@ public enum UWBDirectionMath {
         deviceHeadingDegrees: Double,
         devicePitchRadians: Double = defaultPitchRadians
     ) -> RadarDirectionSource? {
+        directionSource(
+            from: observation,
+            deviceHeadingDegrees: deviceHeadingDegrees,
+            attitude: .assumed(pitchRadians: devicePitchRadians)
+        )
+    }
+
+    /// The measured-attitude overload. A measured attitude removes the pitch term from the bearing instead of pricing
+    /// it at 10°; everything else (heading cancellation, the horizon guard, the `NaN` distance-only fallback) is
+    /// identical by construction, because both overloads run the same projection.
+    static func directionSource(
+        from observation: PrecisionObservation,
+        deviceHeadingDegrees: Double,
+        attitude: UWBDeviceAttitude
+    ) -> RadarDirectionSource? {
         let meters = Double(observation.meters)
         guard meters.isFinite, meters >= 0 else {
             return nil
         }
         guard let direction = observation.direction,
               deviceHeadingDegrees.isFinite,
-              let relativeAzimuth = relativeAzimuthDegrees(from: direction, devicePitchRadians: devicePitchRadians) else {
+              let relativeAzimuth = UWBFindAzimuth.relativeDegrees(from: direction, attitude: attitude) else {
             return .uwb(bearingDegrees: .nan, distanceMeters: meters)
         }
         let absoluteBearing = RadarDirectionMath.normalizeDegrees(deviceHeadingDegrees + relativeAzimuth)
@@ -152,7 +146,15 @@ final class RadarUWBCoordinator {
     private let ranging: PrecisionRanging
     private let isPairedFriend: (Data) -> Bool
     private var headingDegrees: Double = 0.0
-    private var pitchRadians: Double = UWBDirectionMath.defaultPitchRadians
+    /// UWB-MEASURED-PITCH (31bc4253): where the azimuth's pitch comes from. `.assumed(45°)` is the historical
+    /// constant and the fallback; `.measured(gravity:)` is a real CoreMotion gravity sample. The measured error budget
+    /// (`tools/ranging/bearing_error_budget.mjs`) puts the constant at 14.2° median bearing error at 2 m and a full
+    /// sign flip below ~1.5 m, which is the "direction is sometimes off" report this replaces.
+    private var attitude: UWBDeviceAttitude = .defaultAssumed
+    /// Feeds the latest device-frame gravity (x, y, z, in g, pointing down) or nil when Motion & Fitness is denied /
+    /// no sample has arrived. AppState wires this to the SAME `OwnVelocitySource` that already runs CMDeviceMotion, so
+    /// there is no second motion manager, no second permission prompt and no extra battery.
+    var deviceGravityProvider: (() -> (x: Double, y: Double, z: Double)?)?
     private var isRadarVisible: Bool = false
 
     /// UWB-DIRECTION-ALGO (563ada23): bearing from the peer's UWB RANGE plus the walker's own velocity, for the
@@ -327,14 +329,42 @@ final class RadarUWBCoordinator {
     }
 
     /// Recomputes world bearing for any active UWB observation when compass heading or device tilt updates.
-    func updateHeading(degrees: Double, pitchRadians: Double = UWBDirectionMath.defaultPitchRadians) {
+    ///
+    /// `pitchRadians` is now OPTIONAL and nil means "ask the attitude provider": passing a number keeps the old
+    /// behaviour (a fixed assumption, which is what the pre-fix call sites and tests used), nil takes the measured
+    /// gravity when one is available and degrades to the 45° constant when it is not.
+    func updateHeading(degrees: Double, pitchRadians: Double? = nil) {
         headingDegrees = degrees
-        self.pitchRadians = pitchRadians
+        if let pitchRadians {
+            attitude = .assumed(pitchRadians: pitchRadians)
+        } else if let gravity = deviceGravityProvider?() {
+            attitude = .fromGravity(x: gravity.x, y: gravity.y, z: gravity.z)
+        } else {
+            attitude = .defaultAssumed
+        }
         if degrees.isFinite { hasHeading = true }
         if ranging.state == .precision {
             syncFromRanging()
         }
     }
+
+    /// Sets the attitude directly (the gravity stream can arrive between heading ticks) and recomputes.
+    func updateAttitude(_ attitude: UWBDeviceAttitude) {
+        self.attitude = attitude
+        if ranging.state == .precision {
+            syncFromRanging()
+        }
+    }
+
+    /// `pitch measured 37 deg` / `pitch assumed 45 deg` for the DEBUG Find-path line, so a field tester can see which
+    /// source produced the arrow on this tick.
+    var pitchDebugLabel: String { attitude.debugLabel }
+
+    /// `measured 37 deg` / `assumed 45 deg`: the value half, which is what the one-line Find diagnostics read.
+    var pitchDebugValue: String { attitude.debugValue }
+
+    /// True when the pitch behind the current azimuth is a real gravity sample rather than the constant.
+    var isPitchMeasured: Bool { attitude.isMeasured }
 
     /// UWB-FIND-TOKEN: the live NI fix for `friendID` as the Find compass needs it — absolute bearing (heading +
     /// the OS's relative azimuth), the OS distance, and the honest `±` sigma. `nil` unless this friend is the
@@ -347,15 +377,18 @@ final class RadarUWBCoordinator {
               isPairedFriend(friendID),
               let observation = ranging.estimate(for: friendID),
               let direction = observation.direction,
-              let relativeAzimuth = UWBDirectionMath.relativeAzimuthDegrees(
-                  from: direction,
-                  devicePitchRadians: pitchRadians
-              ) else {
+              let relativeAzimuth = UWBFindAzimuth.relativeDegrees(from: direction, attitude: attitude) else {
             return nil
         }
         let meters = Double(observation.meters)
         guard meters.isFinite, meters >= 0 else { return nil }
-        let sigma = observation.bearingSigmaDeg ?? UWBBearingSigma.maximumDegrees
+        // UWB-MEASURED-PITCH: recompute the sigma from the attitude in use. The OS-derived value was computed against
+        // the 45° assumption (`NearbyInteractionPeerRanging`), so keeping it here would draw a 10°-assumption wedge
+        // around a measured-pitch bearing — wide in the wrong places, narrow in the wrong places, and dishonest in
+        // both directions.
+        let sigma = UWBBearingSigma.degrees(from: direction, attitude: attitude)
+            ?? observation.bearingSigmaDeg
+            ?? UWBBearingSigma.maximumDegrees
         return UWBFindFix(
             bearingDeg: RadarDirectionMath.normalizeDegrees(headingDegrees + relativeAzimuth),
             distanceM: meters,
@@ -371,6 +404,10 @@ final class RadarUWBCoordinator {
         guard ranging.state == .precision,
               ranging.selectedFriend == friendID,
               let observation = ranging.estimate(for: friendID) else { return nil }
+        if let direction = observation.direction,
+           let measured = UWBBearingSigma.degrees(from: direction, attitude: attitude) {
+            return measured
+        }
         if let native = observation.bearingSigmaDeg { return native }
         return latch?.sigmaDeg(for: friendID.hexString)
     }
@@ -467,7 +504,7 @@ final class RadarUWBCoordinator {
         let native = UWBDirectionMath.directionSource(
             from: observation,
             deviceHeadingDegrees: headingDegrees,
-            devicePitchRadians: pitchRadians
+            attitude: attitude
         )
         guard let native else { return nil }
         guard case let .uwb(bearing, distance) = native else { return native }
