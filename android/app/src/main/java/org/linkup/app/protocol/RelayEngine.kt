@@ -79,7 +79,13 @@ interface RelayEventListener {
     }
     fun onBroadcastVerifyResult(frame: LinkUpFrame, ok: Boolean, keyId: Int, reason: DropReason? = null) {}
     fun onBroadcastDelivered(frame: LinkUpFrame, key: OrganizerKey, stageUpdate: StageUpdate?) {}
-    fun onDirectControlFrameDelivered(frame: LinkUpFrame) {}
+    /**
+     * Direct-only frames (§5) are never relayed, but their msg_id still belongs in the dedup set
+     * (PARITY-FIX-1 D6). The listener is the verifier (PairingEngine / LOC AEAD); return null after
+     * it accepts the frame, or the drop reason when verification fails. A rejected frame must not
+     * be inserted, otherwise an unauthenticated flood could evict legitimate dedup entries.
+     */
+    fun onDirectControlFrameDelivered(frame: LinkUpFrame): DropReason? = null
     fun onReportFrameDelivered(frame: LinkUpFrame) {}
     fun onFrameQueued(frame: LinkUpFrame, isOriginated: Boolean) {}
 }
@@ -370,8 +376,10 @@ class RelayEngine(
         if (nowSec > frame.expiresAt + expiryGrace) {
             return ReceiveOutcome.Drop(DropReason.EXPIRED)
         }
-        val allowedSkew = if (frame.bcastKind == BcastKind.HEATMAP) 60L else BleSpec.CLOCK_SKEW_SEC
-        if (frame.createdAt > nowSec + allowedSkew) {
+        // PARITY-FIX-1 D4: one pipeline skew for every type, like iOS. The HEATMAP 60 s rule
+        // (HEAT.md §5.5) is enforced when the snapshot is applied, not by dropping the frame, so a
+        // future-dated snapshot is still relayed/deduped instead of silently disappearing.
+        if (frame.createdAt > nowSec + BleSpec.CLOCK_SKEW_SEC) {
             return ReceiveOutcome.Drop(DropReason.CLOCK_SKEW)
         }
 
@@ -384,7 +392,12 @@ class RelayEngine(
             if (seenSet.containsKey(frame.msgId)) {
                 return ReceiveOutcome.Drop(DropReason.DUPLICATE)
             }
-            listener?.onDirectControlFrameDelivered(frame)
+            // The listener verifies before we remember the msg_id (PARITY-FIX-1 D6 / §6.1 step 5).
+            val rejection = listener?.onDirectControlFrameDelivered(frame)
+            if (rejection != null) {
+                return ReceiveOutcome.Drop(rejection)
+            }
+            insertSeenLocked(frame.msgId, frame.expiresAt + BleSpec.CLOCK_SKEW_SEC)
             return ReceiveOutcome.Deliver(frame)
         }
 
@@ -400,14 +413,31 @@ class RelayEngine(
         var verifiedOrgKey: OrganizerKey? = null
         if (frame.type == FrameType.BCAST) {
             val kid = frame.bcastKeyId ?: -1
-            when (val v = orgKeyStore.verifyBroadcast(frame)) {
-                is BroadcastVerifyResult.Valid -> {
-                    verifiedOrgKey = v.key
-                    listener?.onBroadcastVerifyResult(frame, true, kid, null)
+            if (frame.bcastKind == BcastKind.REPORT ||
+                frame.bcastKind == BcastKind.VOTE ||
+                frame.bcastKind == BcastKind.RESOLVE
+            ) {
+                // PARITY-FIX-1 D2/D3: ONE LOW-6 decoder. ReportProtocol reproduces core's order —
+                // shape, version, src_id, Ed25519, then category/bounds/ttl/vote — so the wire
+                // path and the vector path can never disagree again.
+                when (val decoded = ReportProtocol.decodeFrame(rawFrame, orgKeyStore.publicKeysById())) {
+                    is ReportDecodeResult.Error -> {
+                        val reason = reportDropReason(decoded.reason)
+                        listener?.onBroadcastVerifyResult(frame, false, kid, reason)
+                        return ReceiveOutcome.Drop(reason)
+                    }
+                    is ReportDecodeResult.Ok -> listener?.onBroadcastVerifyResult(frame, true, kid, null)
                 }
-                is BroadcastVerifyResult.Invalid -> {
-                    listener?.onBroadcastVerifyResult(frame, false, kid, v.reason)
-                    return ReceiveOutcome.Drop(v.reason)
+            } else {
+                when (val v = orgKeyStore.verifyBroadcast(frame)) {
+                    is BroadcastVerifyResult.Valid -> {
+                        verifiedOrgKey = v.key
+                        listener?.onBroadcastVerifyResult(frame, true, kid, null)
+                    }
+                    is BroadcastVerifyResult.Invalid -> {
+                        listener?.onBroadcastVerifyResult(frame, false, kid, v.reason)
+                        return ReceiveOutcome.Drop(v.reason)
+                    }
                 }
             }
         }
@@ -783,6 +813,23 @@ class RelayEngine(
             ownMsgOriginatedAtSec.clear()
         }
         ownMsgOriginatedAtSec[msgId] = nowSec
+    }
+
+    /**
+     * LOW-6 reason vocabulary (PARITY-FIX-1 D2/D3): the same mapping iOS uses
+     * (`IssueReportCodec.dropReason(for:)`), so one malformed report has one name on both phones.
+     */
+    private fun reportDropReason(reason: String): DropReason = when (reason) {
+        "signature" -> DropReason.BAD_SIGNATURE
+        "unknown_key" -> DropReason.UNKNOWN_KEY
+        "src_id" -> DropReason.ORGANIZER_SOURCE
+        "src_id_reserved" -> DropReason.SOURCE
+        "dst_id" -> DropReason.DESTINATION
+        "length" -> DropReason.LENGTH_MISMATCH
+        "not_bcast" -> DropReason.TYPE
+        "unknown_kind", "key_id" -> DropReason.BROADCAST_KIND
+        "ttl" -> DropReason.TTL
+        else -> DropReason.PAYLOAD_LEN // payload_len, payload_version, category, out_of_bounds, vote_value
     }
 
     private fun insertSeenLocked(msgId: Bytes8, expiresAtSec: Long, persist: Boolean = true) {

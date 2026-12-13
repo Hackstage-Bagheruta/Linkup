@@ -47,6 +47,7 @@ import org.linkup.app.protocol.FriendQrDecision
 import org.linkup.app.protocol.FriendConfirmOutcome
 import org.linkup.app.protocol.FriendReqOutcome
 import org.linkup.app.protocol.HeatmapSyncSettings
+import org.linkup.app.protocol.HeatmapProtocol
 import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
 import org.linkup.app.protocol.LocFuse
@@ -655,9 +656,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                     notifyUi()
                 }
 
-                override fun onDirectControlFrameDelivered(frame: LinkUpFrame) {
+                override fun onDirectControlFrameDelivered(frame: LinkUpFrame): DropReason? =
                     handleDirectControlFrame(frame)
-                }
 
                 override fun onBroadcastVerifyResult(frame: LinkUpFrame, ok: Boolean, keyId: Int, reason: DropReason?) {
                     logV1.bcastVerify(frame, ok, keyId, currentRxPeerId, reason?.wireName)
@@ -665,6 +665,13 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
                 override fun onBroadcastDelivered(frame: LinkUpFrame, key: OrganizerKey, stageUpdate: StageUpdate?) {
                     if (frame.bcastKind == BcastKind.HEATMAP) {
+                        // PARITY-FIX-1 D4 / HEAT.md §5.5: apply only a snapshot that is not from the
+                        // future by more than 60 s. It was already relayed/deduped by the pipeline
+                        // (generic 300 s skew, same as iOS), so this is the store-level gate.
+                        if (!HeatmapProtocol.isApplicable(frame.createdAt, System.currentTimeMillis() / 1000L)) {
+                            appendLog("drop:future_timestamp HEATMAP")
+                            return
+                        }
                         val snapshot = org.linkup.app.protocol.HeatmapProtocol.decodePayload(frame.payload, frame.createdAt) ?: return
                         synchronized(messagesLock) {
                             if (latestHeatmap == null || snapshot.timestamp > latestHeatmap!!.first.timestamp) {
@@ -988,7 +995,12 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         notifyUi()
     }
 
-    private fun handleDirectControlFrame(frame: LinkUpFrame) {
+    /**
+     * PARITY-FIX-1 D6: verifies one direct-only frame and returns null only when it is accepted.
+     * The RelayEngine inserts the msg_id into its dedup set on null, so a replayed FRIEND_* or LOC
+     * cannot re-deliver; a rejected frame is never inserted.
+     */
+    private fun handleDirectControlFrame(frame: LinkUpFrame): DropReason? =
         when (frame.type) {
             FrameType.FRIEND_REQ -> {
                 val existing = peerRegistry.friendKeysFor(frame.srcId)
@@ -1017,9 +1029,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                         }
                         appendLog("RX valid FRIEND_REQ from ${outcome.prompt.peerDisplayName} (SAS=${outcome.prompt.sasCode})")
                         notifyUi()
+                        null
                     }
                     is FriendReqOutcome.Drop -> {
                         appendLog("drop:${outcome.reason.wireName} FRIEND_REQ from ${frame.srcId.shortHex()}")
+                        outcome.reason
                     }
                 }
             }
@@ -1028,9 +1042,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                     is FriendAckOutcome.ShowSas -> {
                         appendLog("RX valid FRIEND_ACK from ${outcome.prompt.peerDisplayName} (SAS=${outcome.prompt.sasCode})")
                         notifyUi()
+                        null
                     }
                     is FriendAckOutcome.Drop -> {
                         appendLog("drop:${outcome.reason.wireName} FRIEND_ACK from ${frame.srcId.shortHex()}")
+                        outcome.reason
                     }
                 }
             }
@@ -1054,9 +1070,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                         }
                         appendLog("Mutual pairing finalized (B) (${outcome.friend.userId.shortHex()})")
                         notifyUi()
+                        null
                     }
                     is FriendConfirmOutcome.HeldPendingConfirm -> {
                         appendLog("Held FRIEND_CONFIRM in pending_confirm for ${frame.srcId.shortHex()}")
+                        null
                     }
                     is FriendConfirmOutcome.AlreadyFinalized -> {
                         // Idempotent: iOS retries FRIEND_CONFIRM until it gets a RECEIPT.
@@ -1066,28 +1084,29 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                         gattClient?.nudgeKnownPeers()
                         gattClient?.requestUrgentPairingDelivery(frame.srcId)
                         appendLog("Re-sent RECEIPT for duplicate FRIEND_CONFIRM from ${frame.srcId.shortHex()}")
+                        null
                     }
                     is FriendConfirmOutcome.Drop -> {
                         appendLog("drop:${outcome.reason.wireName} FRIEND_CONFIRM from ${frame.srcId.shortHex()}")
+                        outcome.reason
                     }
                 }
             }
             FrameType.LOC -> handleIncomingLoc(frame)
-            else -> Unit
+            else -> null
         }
-    }
 
     /** RADAR-3 §5: authenticate + decrypt one LOC from a paired friend (never logged, never stored). */
-    private fun handleIncomingLoc(frame: LinkUpFrame) {
+    private fun handleIncomingLoc(frame: LinkUpFrame): DropReason? {
         val peerXpk = peerRegistry.friendKeysFor(frame.srcId)?.x25519Pub
         if (peerXpk == null) {
             // §7: no ids/coordinates in LOC logs; still counted in loc_drop.
             locSharing.noteDrop()
             appendLog("drop:no_key LOC (unpaired sender)")
-            return
+            return DropReason.UNKNOWN_KEY
         }
         val nowSec = System.currentTimeMillis() / 1000L
-        when (val outcome = locSharing.handleIncoming(frame, peerXpk, nowSec)) {
+        return when (val outcome = locSharing.handleIncoming(frame, peerXpk, nowSec)) {
             is LocationSharingEngine.ReceiveOutcome.Accepted -> {
                 // No coordinates or ids in logs (§7): only the flags.
                 appendLog(
@@ -1110,9 +1129,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                     )
                 }
                 notifyUi()
+                null
             }
             is LocationSharingEngine.ReceiveOutcome.Dropped -> {
                 appendLog("drop:${outcome.reason.wireName} LOC")
+                outcome.reason
             }
         }
     }
