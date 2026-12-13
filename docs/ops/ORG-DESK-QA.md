@@ -196,6 +196,20 @@ text really is inside the frame — decoding the hex yields *"Water point at the
 order - use the Garden Stage bar."* and *"Halo stage changeover in 10 minutes: expect crowding at the
 east exit…"*.
 
+The first row, captured verbatim on 2026-12-13T03:20:47Z (msg_id `2ade93b8bb642440`, `created_at`
+1797132047, `ttl_sec` 1800, `src_id` `332fdabfc91856f6`, `payload_len` 81 ⇒ 38 + 81 + 64 = **183 B**):
+
+```
+0103000002002ade93b8bb6424406b1e0f0f0708332fdabfc91856f6ffffffffffffffff00510101576174657220706f696e74
+```
+
+That paste is **51 of the 183 bytes** — header plus 13 payload bytes, no signature — so it can never
+verify, and it is kept as a negative fixture (`fixtures/org/desk_frame.debug.json#live_capture`) rather
+than quoted as evidence of a signed frame. Note also `src_id 332fdabfc91856f6 ≠ 21fe31dfa154a261`
+(`SHA-256` of the bundled demo key 1): the live desk signs with its own random
+`ORG_SIGNING_SEED_HEX`, which is why no shipped build renders these rows. Trusting the desk, and the
+exact operator steps to do it, is `docs/ops/ANNOUNCE-KEY-TRUST.md`.
+
 Two defects, both visible to the operator (D3/D4):
 
 - `title` and `body` are **`null`** in the DTO and the desk does not decode the frame text for the

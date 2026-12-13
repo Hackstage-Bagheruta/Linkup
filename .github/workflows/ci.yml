@@ -153,6 +153,12 @@ jobs:
       # that no run: step names ("invisible red").
       - name: "Organizer backend (server/org: /org/v1 desk API, /device/v1 device API)"
         run: node --test server/org/server.test.mjs
+      - name: "Organizer trust anchor (ANNOUNCE-KEY: debug anchor verifies the desk frame, release trusts nothing)"
+        # fixtures/org/*.json -> android/app/src/debug/assets/org_keys.json + the iOS #if DEBUG source.
+        # Proves the real live capture is a truncated 183 B frame, that a demo-key phone fails on src_id,
+        # that a debug anchor verifies the frame and rejects one tampered byte, and that no organizer key
+        # ever reaches android/app/src/main or ios/LinkUp/Resources.
+        run: node --test tools/org/org_trust_anchor.test.mjs
       - name: Organizer platform conformance (desk + device, independent harness)
         # One harness, both halves: /org/v1 desk surface and /device/v1 device surface (task 1d93e33b).
         # Skips-with-reason while server/org/server.mjs is absent (never a silent pass) and runs the
