@@ -324,6 +324,21 @@ final class AppState: ObservableObject {
             refreshRadar3BackgroundLocation()
         }
     }
+    /// NET-LOC opt-in (Android parity, UplinkOptIn.KEY_NET_LOCATION; alex-claude ruling #7503): "Friend location
+    /// over internet", a SEPARATE consent for the blind-mailbox upload, default OFF. NET-LOC runs only with this ON
+    /// and `shareLocationNearby` ON and a build host. Turning it OFF first sends one NET FLAG_STOP (like the sharing
+    /// switch), so no mailbox keeps our coordinates.
+    @Published var netLocationOptIn: Bool {
+        didSet {
+            guard netLocationOptIn != oldValue else { return }
+            userDefaults.set(netLocationOptIn, forKey: DefaultsKey.netLocationOptIn)
+            if oldValue && !netLocationOptIn { sendRadar3NetStops() }
+            netLocClient.setNetLocationOptIn(netLocationOptIn)
+            if netLocationOptIn && shareLocationNearby { radar3Tick() }
+        }
+    }
+    /// NET-LOC transport state (both switches + a build host), for Settings tests and diagnostics.
+    var netLocTransportEnabled: Bool { netLocClient.isEnabled }
     /// RADAR-3 §3: one-time prompt the first time the radar opens with sharing OFF and a keyed friend.
     @Published private(set) var radar3SharePromptPending = false
     /// RADAR-3: the radar screen is on screen (set by `RadarView`).
@@ -519,6 +534,7 @@ final class AppState: ObservableObject {
         static let shareCrowdData = "linkup.shareCrowdData.v1"
         static let showsHeatmapLayer = "linkup.showsHeatmapLayer.v1"
         static let shareLocationNearby = "linkup.radar3.shareNearby.v1"
+        static let netLocationOptIn = "linkup.netLocationOptIn.v1"
         static let radar3PromptSeen = "linkup.radar3.promptSeen.v1"
     }
 
@@ -572,11 +588,14 @@ final class AppState: ObservableObject {
         self.shareCrowdData = userDefaults.bool(forKey: DefaultsKey.shareCrowdData)
         let storedShareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
         self.shareLocationNearby = storedShareLocationNearby
+        let storedNetLocationOptIn = userDefaults.bool(forKey: DefaultsKey.netLocationOptIn)
+        self.netLocationOptIn = storedNetLocationOptIn
         // UPLINK-IOS: the host comes from the build (`LinkUpNetLocBaseURL` ← `LINKUP_CLOUD_BASE_URL`), the
-        // opt-in from the switch above. Both must hold, and the switch is OFF by default.
+        // opt-ins from the two switches above. All three must hold, and both switches are OFF by default.
         self.netLocClient = NetLocClient(
             baseURLString: Bundle.main.object(forInfoDictionaryKey: CloudBackend.baseURLInfoKey) as? String,
-            optedIn: storedShareLocationNearby
+            optedIn: storedShareLocationNearby,
+            netLocationOptIn: storedNetLocationOptIn
         )
         self.showsHeatmapLayer = userDefaults.object(forKey: DefaultsKey.showsHeatmapLayer) as? Bool ?? true
         self.heatZones = heatZones ?? HeatZonesDocument.loadBundled()

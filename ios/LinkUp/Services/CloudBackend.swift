@@ -52,10 +52,12 @@ enum CloudBackend {
     #endif
 
     /// RADAR-3 §NET + §3: NET-LOC may only run while the user shares their position with friends nearby
-    /// ("Share my position with friends nearby", OFF by default), and only in a build that has a host.
-    /// Opted out, or no host → the transport is inert: no PUT, no GET, no path monitor.
-    static func netLocEnabled(shareLocationNearby: Bool, baseURL: URL?) -> Bool {
-        shareLocationNearby && baseURL != nil
+    /// ("Share my position with friends nearby", OFF by default) **and** separately agreed to the internet
+    /// transport ("Friend location over internet", OFF by default — Android parity, UplinkOptIn.KEY_NET_LOCATION;
+    /// uploading to a server is its own consent even though the payload is end-to-end encrypted), and only in a
+    /// build that has a host. Any of the three missing → the transport is inert: no PUT, no GET, no path monitor.
+    static func netLocEnabled(shareLocationNearby: Bool, netLocationOptIn: Bool, baseURL: URL?) -> Bool {
+        shareLocationNearby && netLocationOptIn && baseURL != nil
     }
 
     /// HEAT.md §2 rule 1 + §8.2: `POST /crowd` and `GET /heatmap` may only run after the user turned
