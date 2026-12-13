@@ -1,0 +1,335 @@
+import Foundation
+
+// MARK: - RADAR-2 iOS UWB Feature Flag, Device-Frame Bearing Math, Precedence & Coordinator
+
+/// Feature flag for RADAR-2 (iOS Nearby Interaction UWB on the Radar).
+/// OFF by default until physical 2-iPhone verification completes; enable via UserDefaults
+/// `linkup.radar2Uwb.v1` or launch argument `-linkup.radar2Uwb.v1 YES`.
+public enum RadarUWBPolicy {
+    public static let enabledDefaultsKey = "linkup.radar2Uwb.v1"
+
+    public static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: enabledDefaultsKey)
+    }
+}
+
+/// Converts Nearby Interaction's device-local 3D unit vector (`NINearbyObject.direction`) into
+/// an honest horizontal azimuth and world bearing for `RadarDirectionSource.uwb`.
+///
+/// Nearby Interaction device coordinate frame (portrait, screen facing user):
+/// - `+x`: right edge of the phone (+90° clockwise from forward)
+/// - `+y`: top edge of the phone (forward when lying flat on a table)
+/// - `-z`: out the back camera (forward when held vertically upright)
+///
+/// Projecting onto the horizontal forward axis `cos(pitch) * y - sin(pitch) * z` with default
+/// `pitch = π/4` handles flat-on-table (`z ≈ 0`), handheld 45° (`y ≈ -z`), and vertical (`y ≈ 0`)
+/// without degenerating. When the horizontal projection magnitude is `< 0.05` (peer directly
+/// overhead/underneath along the phone's normal axis), direction is reported as unknown (`nil`)
+/// rather than inventing a bearing.
+public enum UWBDirectionMath {
+    /// Default device pitch from horizontal (45° handheld viewing angle).
+    public static let defaultPitchRadians: Double = .pi / 4.0
+    /// Minimum horizontal projection magnitude to trust an azimuth (prevents noise directly overhead).
+    public static let minHorizontalProjection: Double = 0.05
+
+    /// Relative clockwise azimuth in `[0, 360)` where `0°` = straight ahead, `90°` = right,
+    /// `180°` = behind, `270°` = left. Returns `nil` when direction is non-finite or degenerate.
+    public static func relativeAzimuthDegrees(
+        from direction: SIMD3<Float>,
+        devicePitchRadians: Double = defaultPitchRadians
+    ) -> Double? {
+        let x = Double(direction.x)
+        let y = Double(direction.y)
+        let z = Double(direction.z)
+        guard x.isFinite, y.isFinite, z.isFinite, devicePitchRadians.isFinite else {
+            return nil
+        }
+        let right = x
+        let forward = cos(devicePitchRadians) * y - sin(devicePitchRadians) * z
+        guard hypot(right, forward) >= minHorizontalProjection else {
+            return nil
+        }
+        return RadarDirectionMath.normalizeDegrees(atan2(right, forward) * 180.0 / .pi)
+    }
+
+    /// Converts a `PrecisionObservation` + current compass heading into a `RadarDirectionSource.uwb`.
+    /// When `direction` is missing or degenerate, emits `.uwb(bearingDegrees: .nan, distanceMeters:)`
+    /// so `RadarDirectionMath.evaluate` plots a precise UWB distance ring with no invented bearing.
+    static func directionSource(
+        from observation: PrecisionObservation,
+        deviceHeadingDegrees: Double,
+        devicePitchRadians: Double = defaultPitchRadians
+    ) -> RadarDirectionSource? {
+        let meters = Double(observation.meters)
+        guard meters.isFinite, meters >= 0 else {
+            return nil
+        }
+        guard let direction = observation.direction,
+              deviceHeadingDegrees.isFinite,
+              let relativeAzimuth = relativeAzimuthDegrees(from: direction, devicePitchRadians: devicePitchRadians) else {
+            return .uwb(bearingDegrees: .nan, distanceMeters: meters)
+        }
+        let absoluteBearing = RadarDirectionMath.normalizeDegrees(deviceHeadingDegrees + relativeAzimuth)
+        return .uwb(bearingDegrees: absoluteBearing, distanceMeters: meters)
+    }
+}
+
+/// Source precedence for RADAR-2 + RADAR-3 + RADAR-1:
+/// **UWB (fresh, with direction) > GPS bearing + UWB distance (when UWB is distance-only) > reliable GPS > UWB (distance-only) > GPS/RSSI ring**.
+/// Never invents a bearing when no reliable directional source is available.
+public enum RadarDirectionPrecedence {
+    /// Merges an active `.uwb` measurement with an optional `.gps` fallback:
+    /// - UWB with finite bearing -> keeps UWB bearing and UWB distance.
+    /// - UWB with `NaN` bearing (distance-only, e.g. iPhone 15 outside NI FOV) + reliable GPS ->
+    ///   keeps the GPS bearing and takes the precise distance from UWB.
+    /// - UWB with `NaN` bearing + no reliable GPS -> keeps the distance-only UWB ring (no fake bearing).
+    public static func merge(
+        uwb: RadarDirectionSource,
+        gps: RadarDirectionSource?,
+        deviceHeadingDegrees: Double = 0
+    ) -> RadarDirectionSource? {
+        guard case let .uwb(bearing, distance) = uwb, distance.isFinite, distance >= 0 else {
+            return nil
+        }
+        if bearing.isFinite {
+            return .uwb(bearingDegrees: bearing, distanceMeters: distance)
+        }
+        if let gps,
+           case let .reliableBearing(gpsBearing, _, _, _) = RadarDirectionMath.evaluate(
+               source: gps,
+               deviceHeadingDegrees: deviceHeadingDegrees
+           ) {
+            return .uwb(bearingDegrees: gpsBearing, distanceMeters: distance)
+        }
+        return .uwb(bearingDegrees: .nan, distanceMeters: distance)
+    }
+
+    public static func resolve(
+        uwb: RadarDirectionSource?,
+        gps: RadarDirectionSource?,
+        rssiDistanceMeters: Double,
+        deviceHeadingDegrees: Double
+    ) -> RadarDirectionSource {
+        if let uwb,
+           let merged = merge(uwb: uwb, gps: gps, deviceHeadingDegrees: deviceHeadingDegrees) {
+            return merged
+        }
+        if let gps {
+            return gps
+        }
+        let safeRssi = rssiDistanceMeters.isFinite ? max(0.0, rssiDistanceMeters) : 0.0
+        return .rssiOnly(distanceMeters: safeRssi)
+    }
+}
+
+/// Coordinates `PrecisionRanging` for paired iPhone friends on the Radar screen:
+/// - Gated by feature flag (`RadarUWBPolicy`, default OFF) and per-friend in-memory consent.
+/// - Refuses unpaired peers (`isPairedFriend`).
+/// - Feeds fresh UWB observations into `uwbSources` (`[Data: RadarDirectionSource]`) at NI update rate (~10 Hz).
+/// - Automatically clears UWB sources and falls back to GPS/RADAR-1 on session loss, denial, expiry,
+///   backgrounding, radar exit, consent withdrawal, or unpairing.
+@MainActor
+final class RadarUWBCoordinator {
+    private let ranging: PrecisionRanging
+    private let isPairedFriend: (Data) -> Bool
+    private var headingDegrees: Double = 0.0
+    private var pitchRadians: Double = UWBDirectionMath.defaultPitchRadians
+    private var isRadarVisible: Bool = false
+
+    /// Active fresh `.uwb` sources keyed by friend `userId` (empty whenever no fresh NI fix exists).
+    private(set) var uwbSources: [Data: RadarDirectionSource] = [:]
+    /// Called whenever `uwbSources` or `state` changes (e.g. to refresh `AppState.radarDirectionSources`).
+    var onChange: (() -> Void)?
+
+    init(
+        ranging: PrecisionRanging,
+        isPairedFriend: @escaping (Data) -> Bool
+    ) {
+        self.ranging = ranging
+        self.isPairedFriend = isPairedFriend
+        self.ranging.onChange = { [weak self] in
+            self?.syncFromRanging()
+        }
+    }
+
+    /// Production convenience constructor: disabled unless `linkup.radar2Uwb.v1` is set in `defaults`.
+    convenience init(
+        userDefaults: UserDefaults = .standard,
+        exchange: AuthenticatedRangingExchange? = nil,
+        isPairedFriend: @escaping (Data) -> Bool
+    ) {
+        let enabled = RadarUWBPolicy.isEnabled(in: userDefaults)
+        let ranging = PrecisionRanging(
+            native: NearbyInteractionPeerRanging(),
+            exchange: exchange,
+            enabled: enabled
+        )
+        self.init(ranging: ranging, isPairedFriend: isPairedFriend)
+    }
+
+    var isEnabled: Bool { ranging.isEnabled }
+    var state: PrecisionRanging.State { ranging.state }
+    var activeFriendID: Data? { ranging.selectedFriend }
+
+    /// True when the radar can offer the UWB precision toggle for `friendID` (flag ON, paired,
+    /// hardware + authenticated exchange available).
+    func canStartPrecision(for friendID: Data) -> Bool {
+        ranging.isEnabled
+            && isPairedFriend(friendID)
+            && ranging.isHardwareAvailable
+            && ranging.isExchangeAvailable
+    }
+
+    func hasConsent(for friendID: Data) -> Bool {
+        ranging.hasConsent(for: friendID)
+    }
+
+    /// True when the friend currently has a fresh NI precision observation and should show the "Precise" badge.
+    func showsPreciseBadge(for friendID: Data) -> Bool {
+        ranging.state == .precision
+            && ranging.selectedFriend == friendID
+            && uwbSources[friendID] != nil
+    }
+
+    /// Record explicit per-friend in-memory consent. Unpaired peers are ignored; revoking stops an active session.
+    func setConsent(_ granted: Bool, for friendID: Data) {
+        guard !granted || isPairedFriend(friendID) else { return }
+        ranging.setConsent(granted, for: friendID)
+        syncFromRanging()
+    }
+
+    /// Start a Nearby Interaction session for a paired, consented friend while the Radar is visible.
+    func start(for friendID: Data) async {
+        guard isRadarVisible, isPairedFriend(friendID) else {
+            stop()
+            return
+        }
+        await ranging.start(friendID: friendID)
+        syncFromRanging()
+    }
+
+    func stop() {
+        ranging.stop()
+        syncFromRanging()
+    }
+
+    /// r6 Find mode (9ba33e47): iPhone↔iPhone NI session ONLY while Find is open, regardless of the
+    /// `linkup.radar2Uwb.v1` flag. Opening Find is the consent for that friend; closing it withdraws it.
+    /// Still needs NI hardware and an authenticated token exchange (inert while `exchange` is nil).
+    func startFind(for friendID: Data) async {
+        guard isPairedFriend(friendID) else { return }
+        ranging.setConsent(true, for: friendID)
+        await ranging.start(friendID: friendID, ignoringFlag: true)
+        syncFromRanging()
+    }
+
+    func stopFind(for friendID: Data) {
+        ranging.setConsent(false, for: friendID)
+        ranging.stop()
+        syncFromRanging()
+    }
+
+    func setRadarVisible(_ visible: Bool) {
+        isRadarVisible = visible
+        if !visible {
+            stop()
+        }
+    }
+
+    func handleAppBackground() {
+        isRadarVisible = false
+        stop()
+    }
+
+    func handleFriendUnpaired(_ friendID: Data) {
+        ranging.setConsent(false, for: friendID)
+        syncFromRanging()
+    }
+
+    /// Recomputes world bearing for any active UWB observation when compass heading or device tilt updates.
+    func updateHeading(degrees: Double, pitchRadians: Double = UWBDirectionMath.defaultPitchRadians) {
+        headingDegrees = degrees
+        self.pitchRadians = pitchRadians
+        if ranging.state == .precision {
+            syncFromRanging()
+        }
+    }
+
+    /// Merges active UWB sources into `AppState.radarDirectionSources` in place without disturbing
+    /// `.gps` entries owned by RADAR-3:
+    /// - Active `.uwb` entries with a finite bearing override any existing `.gps` / `.rssiOnly` entry (`uwb > gps > rssi`).
+    /// - Active `.uwb` entries with a `NaN` bearing (NI distance-only outside FOV) keep the reliable GPS bearing
+    ///   (from `gpsFallback` or an existing `.gps` entry in `sources`) while taking the precise distance from UWB.
+    /// - Stale/ended `.uwb` entries are removed so RADAR-3's next refresh restores `.gps` (or `.rssiOnly`).
+    /// - `.gps` entries for other friends are never modified or cleared.
+    func applyToRadarDirectionSources(
+        _ sources: inout [Data: RadarDirectionSource],
+        gpsFallback: (Data) -> RadarDirectionSource? = { _ in nil }
+    ) {
+        for (friendID, existing) in sources {
+            if case .uwb = existing, uwbSources[friendID] == nil {
+                sources.removeValue(forKey: friendID)
+            }
+        }
+        for (friendID, uwbSource) in uwbSources {
+            let existingGPS: RadarDirectionSource?
+            if case .gps = sources[friendID] {
+                existingGPS = sources[friendID]
+            } else {
+                existingGPS = nil
+            }
+            let gps = gpsFallback(friendID) ?? existingGPS
+            if let merged = RadarDirectionPrecedence.merge(
+                uwb: uwbSource,
+                gps: gps,
+                deviceHeadingDegrees: headingDegrees
+            ) {
+                sources[friendID] = merged
+            }
+        }
+    }
+
+    /// Resolves the final `RadarDirectionSource` for `friendID` with precedence `UWB > GPS > RSSI`.
+    func effectiveDirectionSource(
+        for friendID: Data,
+        gpsFallback: RadarDirectionSource?,
+        rssiDistanceMeters: Double,
+        deviceHeadingDegrees: Double
+    ) -> RadarDirectionSource {
+        // Re-check freshness synchronously in case the clock advanced past `freshness` between timer ticks.
+        let freshUWB: RadarDirectionSource?
+        if ranging.state == .precision,
+           let obs = ranging.estimate(for: friendID) {
+            freshUWB = UWBDirectionMath.directionSource(
+                from: obs,
+                deviceHeadingDegrees: deviceHeadingDegrees,
+                devicePitchRadians: pitchRadians
+            )
+        } else {
+            freshUWB = nil
+        }
+        return RadarDirectionPrecedence.resolve(
+            uwb: freshUWB,
+            gps: gpsFallback,
+            rssiDistanceMeters: rssiDistanceMeters,
+            deviceHeadingDegrees: deviceHeadingDegrees
+        )
+    }
+
+    private func syncFromRanging() {
+        var next: [Data: RadarDirectionSource] = [:]
+        if ranging.state == .precision,
+           let friendID = ranging.selectedFriend,
+           isPairedFriend(friendID),
+           let obs = ranging.estimate(for: friendID),
+           let source = UWBDirectionMath.directionSource(
+               from: obs,
+               deviceHeadingDegrees: headingDegrees,
+               devicePitchRadians: pitchRadians
+           ) {
+            next[friendID] = source
+        }
+        uwbSources = next
+        onChange?()
+    }
+}

@@ -1,187 +1,229 @@
 import SwiftUI
 
 struct BroadcastsView: View {
+    private enum StagesViewMode: String, CaseIterable, Identifiable {
+        case list = "List"
+        case map = "Map"
+
+        var id: String { rawValue }
+    }
+
     @EnvironmentObject private var appState: AppState
+    @State private var viewMode: StagesViewMode = .list
     @State private var showingKeySheet = false
+    @State private var showingScannerSheet = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                stagesSection
-                alertsSection
+        NavigationStack(path: $appState.stagesNavigationPath) {
+            VStack(spacing: 0) {
+                Picker("View", selection: $viewMode) {
+                    ForEach(StagesViewMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .padding(.top, LUSpacing.xs)
+                .padding(.bottom, 8)
+
+                switch viewMode {
+                case .list:
+                    listContent
+                case .map:
+                    FestivalMapView()
+                        .environmentObject(appState)
+                }
             }
-            .listStyle(.insetGrouped)
-            .navigationTitle("Stages & Alerts")
+            .background(LUColor.background.ignoresSafeArea())
+            .navigationTitle("ALERTS")
+            .navigationBarTitleDisplayMode(viewMode == .map ? .inline : .large)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showingScannerSheet = true
+                    } label: {
+                        Label("Scan code", systemImage: "qrcode.viewfinder")
+                            .labelStyle(.iconOnly)
+                    }
+                    .pillButton(primary: true, compact: true)
+                    .accessibilityLabel("Scan code")
+
                     Button {
                         showingKeySheet = true
                     } label: {
-                        Label("Org Key", systemImage: "key.fill")
+                        Label("Organizer", systemImage: "key.fill")
+                            .labelStyle(.iconOnly)
                     }
+                    .pillButton(primary: false, compact: true)
+                    .accessibilityLabel("Organizer")
                 }
+            }
+            .sheet(isPresented: $showingScannerSheet) {
+                QRScannerView()
+                    .environmentObject(appState)
             }
             .sheet(isPresented: $showingKeySheet) {
                 QRPairingSheet()
                     .environmentObject(appState)
+                    .luSheetChrome()
             }
-        }
-    }
-
-    // MARK: - Stages Section (§5.4)
-
-    private var stagesSection: some View {
-        Section {
-            if appState.stages.isEmpty {
-                Text("Waiting for signed organizer stage updates…")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(appState.stages) { stage in
-                    stageCard(stage)
+            // MEET-1 "Open on map": show the map; FestivalMapView focuses the camera and clears the request.
+            .onAppear {
+                if appState.mapFocusRequest != nil { viewMode = .map }
+            }
+            .onChange(of: appState.mapFocusRequest) { request in
+                if request != nil { viewMode = .map }
+            }
+            .navigationDestination(for: StagesDestination.self) { destination in
+                switch destination {
+                case .announcements:
+                    AnnouncementsView()
+                        .environmentObject(appState)
                 }
             }
-        } header: {
-            HStack {
-                Text("Live Stages")
-                Spacer()
-                Label("Passive HLL: ~\(appState.hllCrowdCount)", systemImage: "waveform.path.ecg")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.blue)
-            }
-        } footer: {
-            Text("Organizer crowd level (0–4) is shown alongside the on-device HyperLogLog passive Bluetooth count.")
         }
     }
 
-    private func stageCard(_ stage: StageUpdateRecord) -> some View {
-        let displayedHLL = stage.hllCount ?? appState.hllCrowdCount
+    private var listContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: LUSpacing.l) {
+                if let banner = appState.statusBanner {
+                    Label(banner, systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(LUColor.accent)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .glassCard(padding: 12)
+                }
+                if let error = appState.errorMessage {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(LUColor.alert)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .glassCard(padding: 12)
+                }
 
-        return VStack(alignment: .leading, spacing: 8) {
+                announcementsEntryCard
+            }
+            .padding(.horizontal)
+            .padding(.vertical, LUSpacing.s)
+        }
+    }
+
+    // MARK: - Dedicated Announcements Entry Card (LOW-5)
+
+    private var announcementsEntryCard: some View {
+        NavigationLink(value: StagesDestination.announcements) {
+            HStack(spacing: 12) {
+                Image(systemName: "megaphone.fill")
+                    .font(.title3.weight(.bold))
+                    // REDESIGN-3: coral only while something is unread (urgency), green otherwise.
+                    .foregroundStyle(appState.unreadAnnouncementsCount > 0 ? LUColor.alert : LUColor.accent)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        appState.unreadAnnouncementsCount > 0 ? LUColor.alertSoft : LUColor.accentSoft,
+                        in: Circle()
+                    )
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text("Announcements")
+                            .font(LUFont.cardTitle)
+                            .textCase(.uppercase)
+                            .foregroundStyle(LUColor.textPrimary)
+
+                        if appState.unreadAnnouncementsCount > 0 {
+                            Text("\(appState.unreadAnnouncementsCount) NEW")
+                                .font(LUFont.chip)
+                                .textCase(.uppercase)
+                                .foregroundStyle(LUColor.onAccent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(LUColor.alert, in: Capsule())
+                        } else if !appState.organizerAlerts.isEmpty {
+                            Text("\(appState.organizerAlerts.count)")
+                                .luChip()
+                        }
+                    }
+
+                    if let latest = appState.organizerAlerts.first {
+                        Text(latest.text)
+                            .font(LUFont.secondary)
+                            .foregroundStyle(LUColor.textSecondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+
+                        // 30f6662a: no key label / key id on release screens.
+                        Text("\(ReleaseWording.fromOrganizers) · \(latest.createdAt.formatted(date: .omitted, time: .shortened))")
+                            .font(LUFont.mono)
+                            .foregroundStyle(LUColor.textTertiary)
+                    } else {
+                        Text("Official announcements")
+                            .font(LUFont.secondary)
+                            .foregroundStyle(LUColor.textSecondary)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(LUColor.textTertiary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassCard(padding: 14)
+            .overlay(alignment: .leading) {
+                if appState.unreadAnnouncementsCount > 0 {
+                    Capsule()
+                        .fill(LUColor.alert)
+                        .frame(width: 3)
+                        .padding(.vertical, 16)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            appState.unreadAnnouncementsCount > 0
+                ? "Announcements, \(appState.unreadAnnouncementsCount) unread"
+                : "Announcements"
+        )
+    }
+}
+
+// MARK: - Reusable Stage Card View (Offline 3D Map Sheet)
+
+struct StageCardView: View {
+    let stage: StageUpdateRecord
+    /// CAL-1 range from the live app state, used when the stored stage record has none.
+    let fallbackPeopleRange: String?
+    var showVerifiedBadge: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(stage.stage)
-                    .font(.headline)
+                    .font(LUFont.cardTitle)
+                    .textCase(.uppercase)
+                    .foregroundStyle(LUColor.textPrimary)
                 Spacer()
-                if let queueMin = stage.queueMin {
-                    Label("\(queueMin)m queue", systemImage: "clock")
-                        .font(.caption.monospacedDigit().weight(.medium))
-                        .foregroundStyle(queueMin >= 15 ? .orange : .secondary)
-                }
+            }
+
+            if showVerifiedBadge {
+                Label("Official stage update", systemImage: "checkmark.seal.fill")
+                    .luChip(tint: LUColor.accent, fill: LUColor.accentSoft)
             }
 
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Now: \(stage.act)")
+                    (Text("Now ").foregroundColor(LUColor.textSecondary)
+                        + Text(stage.act).foregroundColor(LUColor.textPrimary))
                         .font(.subheadline.weight(.semibold))
                     if let nextAct = stage.next, !nextAct.isEmpty {
-                        Text("Next: \(nextAct)")
+                        (Text("▼ ").foregroundColor(LUColor.accent)
+                            + Text("Next: \(nextAct)").foregroundColor(LUColor.textSecondary))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
-            }
-
-            HStack(spacing: 12) {
-                if let crowd = stage.crowd {
-                    crowdMeter(level: crowd)
-                }
-
-                Spacer()
-
-                Label("~\(displayedHLL) HLL", systemImage: "person.3")
-                    .font(.caption2.monospacedDigit().weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color.blue.opacity(0.12), in: Capsule())
-                    .foregroundStyle(.blue)
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func crowdMeter(level: Int) -> some View {
-        let clamped = min(max(level, 0), 4)
-        return HStack(spacing: 4) {
-            ForEach(0..<4, id: \.self) { idx in
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(idx < clamped ? crowdColor(for: clamped) : Color.secondary.opacity(0.2))
-                    .frame(width: 10, height: 8)
-            }
-            Text("Org: \(crowdLabel(for: clamped)) (\(clamped)/4)")
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func crowdLabel(for level: Int) -> String {
-        switch level {
-        case 0: return "Quiet"
-        case 1: return "Light"
-        case 2: return "Moderate"
-        case 3: return "Busy"
-        default: return "Packed"
-        }
-    }
-
-    private func crowdColor(for level: Int) -> Color {
-        switch level {
-        case 0, 1: return .green
-        case 2: return .yellow
-        case 3: return .orange
-        default: return .red
-        }
-    }
-
-    // MARK: - Signed Organizer Alerts Feed
-
-    private var alertsSection: some View {
-        Section("Signed Organizer Broadcasts") {
-            if appState.organizerAlerts.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("No verified broadcasts received yet.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Text("Ed25519-signed organizer alerts will appear here and relay up to 2 hops.")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.vertical, 4)
-            } else {
-                ForEach(appState.organizerAlerts) { alert in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Label("Ed25519 Verified", systemImage: "checkmark.seal.fill")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.green.opacity(0.16), in: Capsule())
-                                .foregroundStyle(.green)
-
-                            Text("\(appState.organizerLabel(for: alert.keyId)) (#\(alert.keyId))")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-
-                            Spacer()
-
-                            Text(alert.createdAt, style: .time)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Text(alert.text)
-                            .font(.body)
-
-                        Label(
-                            appState.formatOrganizerHopTrace(keyId: alert.keyId, hopTrace: alert.hopTrace),
-                            systemImage: "point.topleft.down.curvedto.point.bottomright.up"
-                        )
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-                }
             }
         }
     }

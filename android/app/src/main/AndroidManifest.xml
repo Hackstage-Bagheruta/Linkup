@@ -22,6 +22,11 @@
 
     <!-- Required for BLE scan results on API <= 30 and full RSSI / ambient HLL discovery -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- RADAR-3 §3.1: Android 12+ requires requesting COARSE together with FINE -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <uses-feature android:name="android.hardware.uwb" android:required="false" />
+    <uses-permission android:name="android.permission.UWB_RANGING" />
 
     <!-- Camera for offline QR pairing (linkup://pair & linkup://org) -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -29,12 +34,27 @@
     <!-- Optional Android 13+ (API 33+) offline organizer broadcast notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- RADAR-6c Find mode: short haptic on approach/arrival (silently skipped if absent) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <!-- Foreground service for reliable Airplane-Mode BLE operation (Android 14+ typed) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- RADAR-3 §3.1: active only while "Share my position" is ON and FINE_LOCATION is granted -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+
+    <!--
+      ANDROID-INTERNET (817c5db3): explicit declaration for opt-in HTTPS uplink (HttpUplinkService
+      /crowd + /heatmap, NetLocClient /loc). Both toggles default OFF; zero network calls run while
+      OFF. Declared explicitly here so uplink does not rely implicitly on MapLibre's manifest merger.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
+        android:name=".LinkUpApplication"
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="LinkUp">
 
         <activity
@@ -53,7 +73,7 @@
         <service
             android:name=".ble.LinkUpBleService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|location" />
 
         <receiver
             android:name=".widget.LinkUpAppWidgetProvider"
@@ -65,5 +85,11 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/linkup_widget_info" />
         </receiver>
+
+        <provider
+            android:name=".ble.LinkUpLogFileProvider"
+            android:authorities="org.linkup.app.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

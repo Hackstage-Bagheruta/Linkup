@@ -1,0 +1,197 @@
+{
+  "type": "FeatureCollection",
+  "metadata": {
+    "map_v": 1,
+    "venue": "Nibiru Festival Grounds",
+    "center": [28.6095, 43.9245],
+    "bearing_deg": 0,
+    "default_zoom": 16.5,
+    "attribution": "© OpenStreetMap contributors; LinkUp MAP-v1 sample",
+    "generated_from": "sample_map_v1",
+    "layout": "approximate"
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "area-grounds",
+        "kind": "area",
+        "name": "Festival Grounds",
+        "height_m": 0
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [28.6075, 43.9232],
+            [28.6115, 43.9232],
+            [28.6115, 43.9258],
+            [28.6075, 43.9258],
+            [28.6075, 43.9232]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "fence-perimeter",
+        "kind": "fence",
+        "name": null,
+        "height_m": 0
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [28.6075, 43.9232],
+          [28.6115, 43.9232],
+          [28.6115, 43.9258],
+          [28.6075, 43.9258],
+          [28.6075, 43.9232]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "path-main",
+        "kind": "path",
+        "name": "Main Promenade",
+        "height_m": 0
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [28.6095, 43.9233],
+          [28.6095, 43.9245],
+          [28.6095, 43.9253]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "stage-main",
+        "kind": "stage",
+        "name": "Main Stage",
+        "stage": "Main Stage",
+        "height_m": 8
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [28.6091, 43.9252],
+            [28.6099, 43.9252],
+            [28.6099, 43.9256],
+            [28.6091, 43.9256],
+            [28.6091, 43.9252]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "stage-garden",
+        "kind": "stage",
+        "name": "Garden Stage",
+        "stage": "Garden Stage",
+        "height_m": 8
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [28.6104, 43.9242],
+            [28.6111, 43.9242],
+            [28.6111, 43.9246],
+            [28.6104, 43.9246],
+            [28.6104, 43.9242]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "tent-chill",
+        "kind": "tent",
+        "name": "Chill Tent",
+        "height_m": 4
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [28.6080, 43.9243],
+            [28.6087, 43.9243],
+            [28.6087, 43.9247],
+            [28.6080, 43.9247],
+            [28.6080, 43.9243]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "bar-central",
+        "kind": "bar",
+        "name": "Central Bar",
+        "height_m": 3
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [28.6086, 43.9238],
+            [28.6091, 43.9238],
+            [28.6091, 43.9241],
+            [28.6086, 43.9241],
+            [28.6086, 43.9238]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "poi-wc",
+        "kind": "wc",
+        "name": "WC",
+        "height_m": 2.5
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [28.6081, 43.9236]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "poi-medical",
+        "kind": "medical",
+        "name": "Medical",
+        "height_m": 2.5
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [28.6108, 43.9236]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "poi-entrance",
+        "kind": "entrance",
+        "name": "Main Gate",
+        "height_m": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [28.6095, 43.9232]
+      }
+    }
+  ]
+}

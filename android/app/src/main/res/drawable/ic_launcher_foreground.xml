@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LinkUp launcher foreground v2 (concept A3): ringed planet -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <path android:pathData="M21.31,67.06A35.20,9.24 -21.77 0,1 86.69,40.94" android:strokeColor="#FFFF4FD8" android:strokeWidth="3.52" android:strokeLineCap="round"/>
+  <path android:pathData="M35.52,54.00a18.48,18.48 0 1,0 36.96,0a18.48,18.48 0 1,0 -36.96,0z" android:fillColor="#FF00FF00"/>
+  <group>
+    <clip-path android:pathData="M35.52,54.00a18.48,18.48 0 1,0 36.96,0a18.48,18.48 0 1,0 -36.96,0z"/>
+    <path android:pathData="M35.52,45.68h36.96v2.96h-36.96zM35.52,54.92h36.96v2.96h-36.96zM35.52,63.24h36.96v2.96h-36.96z" android:fillColor="#33000000"/>
+  </group>
+  <path android:pathData="M86.69,40.94A35.20,9.24 -21.77 0,1 21.31,67.06" android:strokeColor="#FFFF4FD8" android:strokeWidth="3.52" android:strokeLineCap="round"/>
+</vector>

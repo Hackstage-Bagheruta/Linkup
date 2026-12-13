@@ -1,0 +1,320 @@
+{
+  "spec": "docs/spec/MEET-1.md",
+  "constants": {
+    "scheme": "linkup://meet?",
+    "max_message_bytes": 280,
+    "ellipsis": "…",
+    "max_poi_id_bytes": 64,
+    "bbox": {
+      "minLat": 43.945,
+      "maxLat": 43.985,
+      "minLon": 28.61,
+      "maxLon": 28.665
+    }
+  },
+  "format": [
+    {
+      "id": "basic_stage",
+      "input": {
+        "sentence": "Meet at Main Stage?",
+        "poi": "stage-main",
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "expected": {
+        "message": "Meet at Main Stage?\nlinkup://meet?poi=stage-main&lat=43.965850&lon=28.643050",
+        "bytes": 76,
+        "truncated": false
+      }
+    },
+    {
+      "id": "trims_sentence",
+      "input": {
+        "sentence": "   Meet at WC North?  \n",
+        "poi": "wc-north",
+        "lat": 43.968123,
+        "lon": 28.641987
+      },
+      "expected": {
+        "message": "Meet at WC North?\nlinkup://meet?poi=wc-north&lat=43.968123&lon=28.641987",
+        "bytes": 72,
+        "truncated": false
+      }
+    },
+    {
+      "id": "empty_sentence_link_only",
+      "input": {
+        "sentence": "   ",
+        "poi": "stage-main",
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "expected": {
+        "message": "linkup://meet?poi=stage-main&lat=43.965850&lon=28.643050",
+        "bytes": 56,
+        "truncated": false
+      }
+    },
+    {
+      "id": "rounds_to_6dp_down",
+      "input": {
+        "sentence": "Meet here?",
+        "poi": "food-north",
+        "lat": 43.96426949,
+        "lon": 28.64299949
+      },
+      "expected": {
+        "message": "Meet here?\nlinkup://meet?poi=food-north&lat=43.964269&lon=28.642999",
+        "bytes": 67,
+        "truncated": false
+      }
+    },
+    {
+      "id": "rounds_to_6dp_up",
+      "input": {
+        "sentence": "Meet here?",
+        "poi": "food-north",
+        "lat": 43.96426951,
+        "lon": 28.64299951
+      },
+      "expected": {
+        "message": "Meet here?\nlinkup://meet?poi=food-north&lat=43.964270&lon=28.643000",
+        "bytes": 67,
+        "truncated": false
+      }
+    },
+    {
+      "id": "long_name_truncated",
+      "input": {
+        "sentence": "Meet at The Very Long Sunset Chill Garden Lounge Bar Next To The Ferris Wheel By The Beach? The Very Long Sunset Chill Garden Lounge Bar Next To The Ferris Wheel By The Beach. The Very Long Sunset Chill Garden Lounge Bar Next To The Ferris Wheel By The Beach. The Very Long Sunset Chill Garden Lounge Bar Next To The Ferris Wheel By The Beach!",
+        "poi": "stage-main",
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "expected": {
+        "message": "Meet at The Very Long Sunset Chill Garden Lounge Bar Next To The Ferris Wheel By The Beach? The Very Long Sunset Chill Garden Lounge Bar Next To The Ferris Wheel By The Beach. The Very Long Sunset Chill Garden Lounge Bar…\nlinkup://meet?poi=stage-main&lat=43.965850&lon=28.643050",
+        "bytes": 280,
+        "truncated": true
+      }
+    },
+    {
+      "id": "emoji_not_split",
+      "input": {
+        "sentence": "Meet here 🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧",
+        "poi": "stage-main",
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "expected": {
+        "message": "Meet here 🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉👨‍👩‍👧🎉…\nlinkup://meet?poi=stage-main&lat=43.965850&lon=28.643050",
+        "bytes": 272,
+        "truncated": true
+      }
+    },
+    {
+      "id": "exactly_fits",
+      "input": {
+        "sentence": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "poi": "stage-main",
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "expected": {
+        "message": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nlinkup://meet?poi=stage-main&lat=43.965850&lon=28.643050",
+        "bytes": 280,
+        "truncated": false
+      }
+    },
+    {
+      "id": "one_byte_over",
+      "input": {
+        "sentence": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "poi": "stage-main",
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "expected": {
+        "message": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\nlinkup://meet?poi=stage-main&lat=43.965850&lon=28.643050",
+        "bytes": 280,
+        "truncated": true
+      }
+    }
+  ],
+  "format_errors": [
+    {
+      "id": "outside_bbox_bucharest",
+      "input": {
+        "sentence": "Meet here?",
+        "poi": "stage-main",
+        "lat": 44.4268,
+        "lon": 26.1025
+      },
+      "expected": {
+        "error": "out_of_bounds"
+      }
+    },
+    {
+      "id": "outside_bbox_just_north",
+      "input": {
+        "sentence": "Meet here?",
+        "poi": "stage-main",
+        "lat": 43.985001,
+        "lon": 28.64
+      },
+      "expected": {
+        "error": "out_of_bounds"
+      }
+    },
+    {
+      "id": "poi_uppercase",
+      "input": {
+        "sentence": "Meet here?",
+        "poi": "Stage-Main",
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "expected": {
+        "error": "invalid_poi"
+      }
+    },
+    {
+      "id": "poi_too_long",
+      "input": {
+        "sentence": "Meet here?",
+        "poi": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "lat": 43.96585,
+        "lon": 28.64305
+      },
+      "expected": {
+        "error": "invalid_poi"
+      }
+    }
+  ],
+  "parse": [
+    {
+      "id": "card_basic",
+      "text": "Meet at Main Stage?\nlinkup://meet?poi=stage-main&lat=43.965850&lon=28.643050",
+      "expected": {
+        "card": true,
+        "sentence": "Meet at Main Stage?",
+        "poiId": "stage-main",
+        "lat": "43.965850",
+        "lon": "28.643050"
+      }
+    },
+    {
+      "id": "card_link_only",
+      "text": "linkup://meet?poi=stage-main&lat=43.965850&lon=28.643050",
+      "expected": {
+        "card": true,
+        "sentence": "",
+        "poiId": "stage-main",
+        "lat": "43.965850",
+        "lon": "28.643050"
+      }
+    },
+    {
+      "id": "card_multiline_sentence",
+      "text": "Hey!\nMeet at the bar  \nlinkup://meet?poi=bar-promenade&lat=43.962000&lon=28.645000",
+      "expected": {
+        "card": true,
+        "sentence": "Hey!\nMeet at the bar",
+        "poiId": "bar-promenade",
+        "lat": "43.962000",
+        "lon": "28.645000"
+      }
+    },
+    {
+      "id": "card_unknown_poi_uses_latlon",
+      "text": "Meet here\nlinkup://meet?poi=not-on-map&lat=43.960000&lon=28.640000",
+      "expected": {
+        "card": true,
+        "sentence": "Meet here",
+        "poiId": "not-on-map",
+        "lat": "43.960000",
+        "lon": "28.640000"
+      }
+    },
+    {
+      "id": "card_bbox_edge_inclusive",
+      "text": "Edge\nlinkup://meet?poi=edge&lat=43.985000&lon=28.665000",
+      "expected": {
+        "card": true,
+        "sentence": "Edge",
+        "poiId": "edge",
+        "lat": "43.985000",
+        "lon": "28.665000"
+      }
+    },
+    {
+      "id": "plain_out_of_bbox",
+      "text": "Meet here\nlinkup://meet?poi=stage-main&lat=44.426800&lon=26.102500",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_not_last_line",
+      "text": "linkup://meet?poi=stage-main&lat=43.965850&lon=28.643050\nsee you",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_5dp",
+      "text": "Meet\nlinkup://meet?poi=stage-main&lat=43.96585&lon=28.64305",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_param_order",
+      "text": "Meet\nlinkup://meet?lat=43.965850&lon=28.643050&poi=stage-main",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_extra_param",
+      "text": "Meet\nlinkup://meet?poi=stage-main&lat=43.965850&lon=28.643050&x=1",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_trailing_space",
+      "text": "Meet\nlinkup://meet?poi=stage-main&lat=43.965850&lon=28.643050 ",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_uppercase_poi",
+      "text": "Meet\nlinkup://meet?poi=Stage-Main&lat=43.965850&lon=28.643050",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_other_scheme",
+      "text": "Meet\nhttps://meet?poi=stage-main&lat=43.965850&lon=28.643050",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_no_link",
+      "text": "Meet at Main Stage?",
+      "expected": {
+        "card": false
+      }
+    },
+    {
+      "id": "plain_crlf",
+      "text": "Meet\r\nlinkup://meet?poi=stage-main&lat=43.965850&lon=28.643050\r",
+      "expected": {
+        "card": false
+      }
+    }
+  ]
+}

@@ -93,7 +93,7 @@ class ProtocolEdgeCasesTest {
             orgKeyStore = keys,
             clockSec = { now },
             listener = object : RelayEventListener {
-                override fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8) {
+                override fun onReceiptDelivered(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean) {
                     receiptAtA.add(receiptFrame to ackedMsgId)
                 }
             },
@@ -447,12 +447,14 @@ class ProtocolEdgeCasesTest {
         assertNotNull(decoded)
         assertEquals(trunc, decoded!!.displayName)
 
-        // QR multi-byte UTF-8 + literal '+' preservation + uppercase hex rejection
+        // QR multi-byte UTF-8 + strict RFC 3986 (reject raw '+'/space; accept %2B/%20) + uppercase hex rejection
         val uri = QrPayloadCodec.encodeFriendPair(idB, "Ana \u0218tefan")
         val parsed = QrPayloadCodec.parse(uri) as QrParseResult.Ok
         assertEquals(QrPayload.FriendPair(idB, "Ana \u0218tefan"), parsed.payload)
-        val plusParsed = QrPayloadCodec.parse("linkup://pair?v=1&id=b2b2b2b2b2b2b2b2&n=A+B") as QrParseResult.Ok
-        assertEquals("A+B", (plusParsed.payload as QrPayload.FriendPair).displayName)
+        assertTrue(QrPayloadCodec.parse("linkup://pair?v=1&id=b2b2b2b2b2b2b2b2&n=A+B") is QrParseResult.Error)
+        assertTrue(QrPayloadCodec.parse("linkup://pair?v=1&id=b2b2b2b2b2b2b2b2&n=A B") is QrParseResult.Error)
+        val plusEncoded = QrPayloadCodec.parse("linkup://pair?v=1&id=b2b2b2b2b2b2b2b2&n=A%2BB") as QrParseResult.Ok
+        assertEquals("A+B", (plusEncoded.payload as QrPayload.FriendPair).displayName)
         assertTrue(QrPayloadCodec.parse("linkup://pair?v=1&id=B2B2B2B2B2B2B2B2&n=Bob") is QrParseResult.Error)
     }
 
@@ -536,8 +538,8 @@ class ProtocolEdgeCasesTest {
         assertEquals("drop:source", rx.onReceiveRaw(ffSrc, now).wireLabel)
         assertEquals("drop:destination", rx.onReceiveRaw(zeroDst, now).wireLabel)
 
-        // NEG-21: unknown type, empty MSG, bad RECEIPT len, empty BCAST body
-        val badType = base.copyOf().apply { this[1] = 0x04 }
+        // NEG-21: unknown type (0x08 in SPEC v1.3, since 0x04..0x07 are LOC/FRIEND_*), empty MSG, bad RECEIPT len
+        val badType = base.copyOf().apply { this[1] = 0x08 }
         val emptyMsg = base.copyOfRange(0, 38).apply { this[36] = 0; this[37] = 0 }
         val badReceipt = "01020000020011121314151617186b1d08650e10c3c3c3c3c3c3c3c3a1a1a1a1a1a1a1a1000701020304050607".hexToBytes()
         assertEquals("drop:type", rx.onReceiveRaw(badType, now).wireLabel)

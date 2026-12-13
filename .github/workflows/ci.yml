@@ -1,23 +1,187 @@
 name: CI
+
 on:
   push:
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      fixtures: ${{ steps.filter.outputs.fixtures }}
+      android: ${{ steps.filter.outputs.android }}
+      ios: ${{ steps.filter.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Always run the full matrix on main pushes and manual dispatches.
+          if [[ "${GITHUB_REF}" == "refs/heads/main" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            echo "fixtures=true" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE_SHA="${{ github.event.before }}"
+          fi
+
+          # Safe fallback: if base commit is zero/unavailable (new branch or force-push),
+          # diff against origin/main if present, else run all jobs so nothing is silently skipped.
+          if [[ -z "${BASE_SHA}" || "${BASE_SHA}" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            if git rev-parse --verify origin/main >/dev/null 2>&1; then
+              BASE_SHA="$(git merge-base origin/main HEAD || true)"
+            else
+              BASE_SHA=""
+            fi
+          fi
+
+          if [[ -z "${BASE_SHA}" ]]; then
+            echo "fixtures=true" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED="$(git diff --name-only "${BASE_SHA}...HEAD" || true)"
+          echo "Changed files since ${BASE_SHA}:"
+          echo "${CHANGED}"
+
+          if [[ -z "${CHANGED}" ]]; then
+            echo "fixtures=true" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          FIXTURES=false
+          ANDROID=false
+          IOS=false
+
+          if echo "${CHANGED}" | grep -Eq '^(docs/|fixtures/|core/|tools/|server/|organizer-web/|\.github/workflows/ci\.yml$)'; then
+            FIXTURES=true
+          fi
+          if echo "${CHANGED}" | grep -Eq '^(android/|fixtures/|core/|\.github/workflows/ci\.yml$)'; then
+            ANDROID=true
+          fi
+          if echo "${CHANGED}" | grep -Eq '^(ios/|fixtures/|core/|\.github/workflows/ci\.yml$)'; then
+            IOS=true
+          fi
+
+          echo "fixtures=${FIXTURES}" >> "$GITHUB_OUTPUT"
+          echo "android=${ANDROID}" >> "$GITHUB_OUTPUT"
+          echo "ios=${IOS}" >> "$GITHUB_OUTPUT"
+
   fixtures:
+    needs: changes
+    if: needs.changes.outputs.fixtures == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: python3 docs/spec_examples.py
       - run: python3 fixtures/generate.py --check
       - run: python3 fixtures/test_vectors.py
+      - run: python3 -m unittest tools/test_calibrate.py tools/test_gate2_check.py tools/test_release_leak_sweep.py tools/test_field_check.py
+      # AUDIT-X: one cross-cutting check that demo keys, the LogV1 peer log, test hooks and
+      # debug-only defaults stay out of release code on both platforms (source level; the
+      # android job re-runs it with --strict against the release APK it just built).
+      - run: python3 tools/release_leak_sweep.py
+      # The sweep must fail when a leak is reintroduced, otherwise it is decoration.
+      - run: python3 tools/release_leak_sweep.py --negative-control
+      - run: python3 tools/map/build_map.py --check && python3 tools/map/test_build_map.py
+      # VENUE-HALO + REPORT-3VENUES: venues.json (incl. the derived beach_please box) is generated,
+      # so it needs the same --check drift gate as the other fixtures.
+      - run: python3 tools/map/build_venues.py --check && python3 tools/map/test_build_venues.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test core/signal/signal.test.mjs
+      # WARMTH-VECTORS (a46e2254): ONE auto-discovering guard instead of a hand-written step per generator.
+      # The old list covered 11 of the generators that existed then — the total is whatever
+      # core/<domain>/gen_*.mjs says today, and it has already grown twice while this guard has been in use
+      # (gen_indoor_fix.mjs, 2722e9a4; gen_walk.mjs, RADAR-WALK-1), so no number is written down here. The old
+      # list could only check the ones someone remembered, which is how gen_warmth.mjs --check went red on
+      # main (ede0a54 changed the distance maths and the vectors were never regenerated; the numbers were
+      # then fixed in d433384). tools/check_vectors.mjs discovers every core/<domain>/gen_*.mjs and fails on
+      # any drift, so a new generator is covered the moment it exists.
+      - run: node tools/check_vectors.mjs
+      # ...and the guard is itself tested: discovery covers every generator, a dirty vectors file fails,
+      # an empty tree cannot pass vacuously.
+      - run: node --test core/vectors.test.mjs
+      # GENERATOR-DEPENDENCY probe: the guard above proves a generator reproduces its vectors; this proves it
+      # COMPUTES them. For each generator it mutates one input it reads, regenerates, and requires the committed
+      # vectors to change — a generator that copies its own output passes --check forever and would be
+      # certifying a stub. It mutates sources while it runs, so it gets its own step (never parallel with another
+      # suite) and restores every file byte-for-byte; the tree is re-hashed at the end.
+      - run: node --test tools/vector_dependency.test.mjs
+      - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/meet/pin_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/radar/warmth.test.mjs core/radar/assist.test.mjs core/radar/indoor_fix.test.mjs core/radar/rssi_est.test.mjs core/radar/walk.test.mjs core/radar/compass.test.mjs core/netloc/netloc.test.mjs
+      - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs core/reports/venue_bounds.test.mjs
+      # v2 global grid (task 488d678a): privacy floor first, then the generated vectors, then the invariants.
+      - run: node --test core/heatmap/grid.test.mjs core/heatmap/crowd_key.test.mjs
+      - run: node --test core/uwb/uwb.test.mjs tools/ranging/motion_bearing_sim.test.mjs
+      - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js organizer-web/seed.test.mjs organizer-web/api.test.js organizer-web/poll.test.js organizer-web/labels.test.js organizer-web/a11y.test.js
+      # BUGHUNT-3 (fb8749a3) cross-platform parity gate: fails on a new iOS/Android divergence from core and on
+      # a documented one that stops reproducing without the audit doc moving with it.
+      - run: node --test tools/parity/parity.test.mjs
+      # VENUE-FALLBACK gate (halo P0 follow-on, 2722e9a4): the two in-app fallback catalogs hardcode the same
+      # venue coordinates as fixtures/map/venues.json. The port suites cover venue ids and heatmap flags; the
+      # coordinates were covered by nothing, so a venue move was a three-edit change with only two guarded.
+      - run: node --test tools/venue_fallbacks.test.mjs
+      # FIELD-HEATMAP (176ee670): the crowd chain end to end against the shipped server entry point
+      # (crowd upload -> signed 126 B frame -> BLE relay -> offline client store). docs/ops/FIELD-HEATMAP-CHECKLIST.md §1.
+      - run: node server/heatmap/verify_local_e2e.mjs
+      # ORGANIZER-PLATFORM (task d2fa3447) backend suite: server/org/server.test.mjs. The desk half of the
+      # organizer stack is the organizer-web step above; this is the /org/v1 desk API + /device/v1 device API.
+      # It has to be named here explicitly: core/vectors.test.mjs fails the build on any test file on disk
+      # that no run: step names ("invisible red").
+      - name: "Organizer backend (server/org: /org/v1 desk API, /device/v1 device API)"
+        run: node --test server/org/server.test.mjs
+      - name: Organizer platform conformance (desk + device, independent harness)
+        # One harness, both halves: /org/v1 desk surface and /device/v1 device surface (task 1d93e33b).
+        # Skips-with-reason while server/org/server.mjs is absent (never a silent pass) and runs the
+        # full contract suite as soon as ORG-BACKEND lands. See docs/ops/ORGANIZER-PLATFORM-CONFORMANCE.md.
+        run: node --test server/org/conformance.test.mjs
+      - name: "Organizer platform rehearsal (real Chromium: desk lifecycle + enroll probe)"
+        # docs/ops/PLATFORM-REHEARSAL.md: drives a real browser over the frozen contract end to end.
+        # Exit 1 = an assertion failed; exit 2 = infrastructure (no Chromium) and is never a silent pass.
+        # A runner without Chromium in ~/.cache/ms-playwright must install it or set LINKUP_CHROME.
+        run: node tools/e2e/platform_rehearsal.mjs
+      - name: Naming guard (the product is called LinkUp)
+        shell: bash
+        run: |
+          set -uo pipefail
+          # "Linkup" (capital L, lowercase u) is never a valid spelling: display copy is "LinkUp",
+          # technical identifiers stay lowercase "linkup" / UPPERCASE "LINKUP".
+          # See docs/design/terminology.md §0.
+          # Two exclusions, for different reasons:
+          #  - the policy files below name the banned spelling on purpose;
+          #  - the GitHub slug "Hackstage-Bagheruta/Linkup" is immutable (renaming the repo needs a
+          #    human admin), so any line containing it is skipped by content, not by path.
+          hits=$(git grep -n -I -F 'Linkup' -- . \
+               ':!docs/design/terminology.md' ':!.github/workflows/ci.yml' 2>/dev/null || true)
+          hits=$(printf '%s\n' "$hits" | grep -v -F 'Hackstage-Bagheruta/Linkup' | grep -v '^$' || true)
+          if [ -n "$hits" ]; then
+            printf '%s\n' "$hits" | sed 's/^/  /'
+            echo "::error::Mixed-case 'Linkup' found; display copy uses 'LinkUp' (docs/design/terminology.md §0)."
+            exit 1
+          fi
+          echo "OK: no mixed-case 'Linkup' occurrences."
 
   android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,17 +190,41 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - run: gradle -p android :app:testDebugUnitTest :app:assembleDebug
+      - run: ./android/gradlew -p android :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:assembleRelease
+      # AUDIT-X --strict: the release APK just built must contain no demo organizer key material,
+      # no src/debug hook symbol and no bundled organizer keys in dex/assets/resources.
+      - run: python3 tools/release_leak_sweep.py --strict
+      # ... and the same scan must go red on an artifact that really is dirty: the debug APK
+      # (same src/main + src/debug). A silent scan would make the gate above decoration.
+      - run: python3 tools/release_leak_sweep.py --artifact-negative-control android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Record APK checksums in job summary
+        shell: bash
+        run: |
+          DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          RELEASE_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          {
+            echo "### LinkUp Android APK Artifacts"
+            echo "| Artifact | Size (bytes) | SHA-256 |"
+            echo "|---|---|---|"
+            echo "| \`linkup-debug-apk\` | $(wc -c < "$DEBUG_APK") | \`$(sha256sum "$DEBUG_APK" | awk '{print $1}')\` |"
+            echo "| \`linkup-release-unsigned-apk\` | $(wc -c < "$RELEASE_APK") | \`$(sha256sum "$RELEASE_APK" | awk '{print $1}')\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: linkup-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linkup-release-unsigned-apk
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 14
 
   ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,12 +235,13 @@ jobs:
           xcodegen generate
           xcodebuild -project LinkUp.xcodeproj -scheme LinkUp -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
 
-      - name: Run iOS tests when present
+      - name: Run iOS tests
         working-directory: ios
         run: |
           if xcodebuild -list -json -project LinkUp.xcodeproj | python3 -c 'import json,sys; sys.exit(0 if "LinkUpTests" in json.load(sys.stdin)["project"]["targets"] else 1)'; then
             simulator_id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(device["udid"] for runtime,devices in d["devices"].items() if "iOS" in runtime for device in devices if device["isAvailable"] and "iPhone" in device["name"]))')
             xcodebuild -project LinkUp.xcodeproj -scheme LinkUp -destination "platform=iOS Simulator,id=$simulator_id" CODE_SIGNING_ALLOWED=NO test
           else
-            echo "LinkUpTests target is not present"
+            echo "::error::LinkUpTests target is not present in LinkUp.xcodeproj (BUGHUNT-5 T2)"
+            exit 1
           fi

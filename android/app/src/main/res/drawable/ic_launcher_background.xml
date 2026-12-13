@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LinkUp launcher background v2 (concept A3): black canvas + green radar orbits -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <path android:pathData="M0,0h108v108h-108z" android:fillColor="#050605"/>
+  <path android:pathData="M21.10,54.00a32.90,32.90 0 1,0 65.80,0a32.90,32.90 0 1,0 -65.80,0z" android:fillColor="#00000000" android:strokeColor="#5900FF00" android:strokeWidth="1.30"/>
+  <path android:pathData="M28.80,54.00a25.20,25.20 0 1,0 50.40,0a25.20,25.20 0 1,0 -50.40,0z" android:fillColor="#00000000" android:strokeColor="#9900FF00" android:strokeWidth="1.30"/>
+</vector>

@@ -4,7 +4,8 @@ import WidgetKit
 struct StageTimelineEntry: TimelineEntry {
     let date: Date
     let stages: [StageUpdateRecord]
-    let hllCount: Int?
+    /// CAL-1 precomputed people range ("800–2,000"), written by the app; nil = not enough data.
+    let peopleRange: String?
 }
 
 struct StageTimelineProvider: TimelineProvider {
@@ -14,7 +15,7 @@ struct StageTimelineProvider: TimelineProvider {
         StageTimelineEntry(
             date: Date(),
             stages: SharedStageStore.fallbackSeedStages,
-            hllCount: 42
+            peopleRange: "800–2,000"
         )
     }
 
@@ -30,8 +31,8 @@ struct StageTimelineProvider: TimelineProvider {
 
     private func loadEntry() -> StageTimelineEntry {
         let stages = store.loadStages()
-        let hll = stages.compactMap(\.hllCount).max()
-        return StageTimelineEntry(date: Date(), stages: stages, hllCount: hll)
+        let range = stages.compactMap(\.peopleRange).first
+        return StageTimelineEntry(date: Date(), stages: stages, peopleRange: range)
     }
 }
 
@@ -60,11 +61,7 @@ struct LinkUpWidgetEntryView: View {
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.tint)
                 Spacer()
-                if let hll = entry.stages.first?.hllCount ?? entry.hllCount {
-                    Text("~\(hll)")
-                        .font(.caption2.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.blue)
-                }
+
             }
 
             if let primary = entry.stages.first {
@@ -81,14 +78,11 @@ struct LinkUpWidgetEntryView: View {
 
                 HStack(spacing: 6) {
                     if let queue = primary.queueMin {
-                        Label("\(queue)m", systemImage: "clock")
+                        Label("~\(queue) min", systemImage: "clock")
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(CrowdScale.color(forQueueMinutes: queue))
                     }
                     Spacer()
-                    if let crowd = primary.crowd {
-                        crowdDots(level: crowd)
-                    }
                 }
             } else {
                 Spacer()
@@ -110,16 +104,12 @@ struct LinkUpWidgetEntryView: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.tint)
                 Spacer()
-                if let hll = entry.hllCount {
-                    Label("~\(hll) nearby", systemImage: "person.3.fill")
-                        .font(.caption2.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.blue)
-                }
+
             }
 
             if entry.stages.isEmpty {
                 Spacer()
-                Text("No stage broadcasts yet. Open LinkUp to receive offline BLE updates.")
+                Text("No stage updates yet. Open LinkUp to get them – no signal needed.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -140,12 +130,9 @@ struct LinkUpWidgetEntryView: View {
 
                         VStack(alignment: .trailing, spacing: 3) {
                             if let queue = stage.queueMin {
-                                Text("\(queue)m queue")
+                                Text(ReleaseWording.queueWait(minutes: queue))
                                     .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(queue >= 15 ? .orange : .secondary)
-                            }
-                            if let crowd = stage.crowd {
-                                crowdDots(level: crowd)
+                                    .foregroundStyle(CrowdScale.color(forQueueMinutes: queue))
                             }
                         }
                     }
@@ -158,27 +145,7 @@ struct LinkUpWidgetEntryView: View {
         .padding(12)
     }
 
-    private func crowdDots(level: Int) -> some View {
-        let clamped = min(max(level, 0), 4)
-        let color: Color = {
-            switch clamped {
-            case 0, 1: return .green
-            case 2: return .yellow
-            case 3: return .orange
-            default: return .red
-            }
-        }()
-        return HStack(spacing: 2) {
-            ForEach(0..<4, id: \.self) { idx in
-                Circle()
-                    .fill(idx < clamped ? color : Color.secondary.opacity(0.25))
-                    .frame(width: 6, height: 6)
-            }
-            Text("\(clamped)/4")
-                .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.secondary)
-        }
-    }
+
 }
 
 private struct WidgetBackgroundModifier: ViewModifier {
@@ -200,7 +167,7 @@ struct LinkUpWidget: Widget {
             LinkUpWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("LinkUp Stages")
-        .description("Live festival stage acts, queue times, crowd level, and passive Bluetooth count.")
+        .description("Live stages and upcoming acts.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

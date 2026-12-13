@@ -1,0 +1,715 @@
+{
+  "version": 1,
+  "venue": {
+    "venue_id": "nibiru",
+    "name": "NIBIRU 2026 (Costinesti)",
+    "bbox": {
+      "min_lat": 43.945,
+      "max_lat": 43.985,
+      "min_lon": 28.61,
+      "max_lon": 28.665
+    },
+    "zone_count": 32,
+    "timezone": "Europe/Bucharest"
+  },
+  "generated_at": 1797120000,
+  "reports": [
+    {
+      "report_id": "0000000000000001",
+      "category": 0,
+      "category_id": "overcrowding",
+      "category_name": "Crowd concern",
+      "lat": "43.965829",
+      "lon": "28.643039",
+      "zone_id": 0,
+      "created_at": 1797119960,
+      "expires_at": 1797121760,
+      "yes": 9,
+      "no": 0,
+      "threshold": 10,
+      "status": "active",
+      "source": "seed"
+    },
+    {
+      "report_id": "0000000000000002",
+      "category": 0,
+      "category_id": "overcrowding",
+      "category_name": "Crowd concern",
+      "lat": "43.963112",
+      "lon": "28.645241",
+      "zone_id": 1,
+      "created_at": 1797119981,
+      "expires_at": 1797121781,
+      "yes": 10,
+      "no": 0,
+      "threshold": 10,
+      "status": "resolved",
+      "source": "seed",
+      "resolved_at": 1797120281
+    },
+    {
+      "report_id": "0000000000000003",
+      "category": 1,
+      "category_id": "medical",
+      "category_name": "Medical help",
+      "lat": "43.965212",
+      "lon": "28.643016",
+      "zone_id": 2,
+      "created_at": 1797118140,
+      "expires_at": 1797119940,
+      "yes": 2,
+      "no": 0,
+      "threshold": 3,
+      "status": "expired",
+      "source": "seed"
+    },
+    {
+      "report_id": "0000000000000004",
+      "category": 1,
+      "category_id": "medical",
+      "category_name": "Medical help",
+      "lat": "43.964836",
+      "lon": "28.643108",
+      "zone_id": 3,
+      "created_at": 1797119959,
+      "expires_at": 1797121759,
+      "yes": 3,
+      "no": 0,
+      "threshold": 3,
+      "status": "escalated",
+      "source": "seed"
+    },
+    {
+      "report_id": "0000000000000005",
+      "category": 2,
+      "category_id": "fight",
+      "category_name": "Aggressive behavior",
+      "lat": "43.964265",
+      "lon": "28.641292",
+      "zone_id": 4,
+      "created_at": 1797119908,
+      "expires_at": 1797121108,
+      "yes": 2,
+      "no": 0,
+      "threshold": 3,
+      "status": "active",
+      "source": "seed"
+    },
+    {
+      "report_id": "0000000000000006",
+      "category": 2,
+      "category_id": "fight",
+      "category_name": "Aggressive behavior",
+      "lat": "43.964773",
+      "lon": "28.644666",
+      "zone_id": 5,
+      "created_at": 1797119992,
+      "expires_at": 1797121192,
+      "yes": 3,
+      "no": 0,
+      "threshold": 3,
+      "status": "escalated",
+      "source": "seed"
+    },
+    {
+      "report_id": "0000000000000007",
+      "category": 3,
+      "category_id": "lost_person",
+      "category_name": "Lost person",
+      "lat": "43.963910",
+      "lon": "28.642830",
+      "zone_id": 6,
+      "created_at": 1797119882,
+      "expires_at": 1797123482,
+      "yes": 2,
+      "no": 0,
+      "threshold": 3,
+      "status": "active",
+      "source": "seed"
+    },
+    {
+      "report_id": "0000000000000008",
+      "category": 3,
+      "category_id": "lost_person",
+      "category_name": "Lost person",
+      "lat": "43.963588",
+      "lon": "28.644324",
+      "zone_id": 7,
+      "created_at": 1797119970,
+      "expires_at": 1797123570,
+      "yes": 3,
+      "no": 0,
+      "threshold": 3,
+      "status": "escalated",
+      "source": "seed"
+    },
+    {
+      "report_id": "0000000000000009",
+      "category": 4,
+      "category_id": "fire_smoke",
+      "category_name": "Fire or smoke",
+      "lat": "43.965401",
+      "lon": "28.641741",
+      "zone_id": 8,
+      "created_at": 1797119856,
+      "expires_at": 1797121656,
+      "yes": 2,
+      "no": 0,
+      "threshold": 3,
+      "status": "active",
+      "source": "seed"
+    },
+    {
+      "report_id": "000000000000000a",
+      "category": 4,
+      "category_id": "fire_smoke",
+      "category_name": "Fire or smoke",
+      "lat": "43.963050",
+      "lon": "28.643615",
+      "zone_id": 9,
+      "created_at": 1797119948,
+      "expires_at": 1797121748,
+      "yes": 3,
+      "no": 0,
+      "threshold": 3,
+      "status": "escalated",
+      "source": "seed"
+    },
+    {
+      "report_id": "000000000000000b",
+      "category": 5,
+      "category_id": "blocked_exit",
+      "category_name": "Blocked exit or path",
+      "lat": "43.965542",
+      "lon": "28.643946",
+      "zone_id": 10,
+      "created_at": 1797119830,
+      "expires_at": 1797123430,
+      "yes": 9,
+      "no": 0,
+      "threshold": 10,
+      "status": "active",
+      "source": "seed"
+    },
+    {
+      "report_id": "000000000000000c",
+      "category": 5,
+      "category_id": "blocked_exit",
+      "category_name": "Blocked exit or path",
+      "lat": "43.964031",
+      "lon": "28.643715",
+      "zone_id": 11,
+      "created_at": 1797119981,
+      "expires_at": 1797123581,
+      "yes": 10,
+      "no": 0,
+      "threshold": 10,
+      "status": "escalated",
+      "source": "seed"
+    },
+    {
+      "report_id": "000000000000000d",
+      "category": 6,
+      "category_id": "toilets_unusable",
+      "category_name": "Toilets unavailable",
+      "lat": "43.962428",
+      "lon": "28.643439",
+      "zone_id": 12,
+      "created_at": 1797119804,
+      "expires_at": 1797130604,
+      "yes": 0,
+      "no": 29,
+      "threshold": 25,
+      "status": "expired",
+      "source": "seed"
+    },
+    {
+      "report_id": "000000000000000e",
+      "category": 6,
+      "category_id": "toilets_unusable",
+      "category_name": "Toilets unavailable",
+      "lat": "43.964074",
+      "lon": "28.645312",
+      "zone_id": 13,
+      "created_at": 1797119959,
+      "expires_at": 1797130759,
+      "yes": 25,
+      "no": 0,
+      "threshold": 25,
+      "status": "escalated",
+      "source": "seed"
+    },
+    {
+      "report_id": "000000000000000f",
+      "category": 7,
+      "category_id": "no_water",
+      "category_name": "Water unavailable",
+      "lat": "43.963621",
+      "lon": "28.641785",
+      "zone_id": 14,
+      "created_at": 1797119778,
+      "expires_at": 1797130578,
+      "yes": 24,
+      "no": 0,
+      "threshold": 25,
+      "status": "active",
+      "source": "seed"
+    },
+    {
+      "report_id": "0000000000000010",
+      "category": 7,
+      "category_id": "no_water",
+      "category_name": "Water unavailable",
+      "lat": "43.963574",
+      "lon": "28.645112",
+      "zone_id": 15,
+      "created_at": 1797119992,
+      "expires_at": 1797130792,
+      "yes": 26,
+      "no": 0,
+      "threshold": 25,
+      "status": "escalated",
+      "source": "seed"
+    },
+    {
+      "report_id": "0000000000000011",
+      "category": 8,
+      "category_id": "spill_flooding",
+      "category_name": "Spill or slippery area",
+      "lat": "43.964293",
+      "lon": "28.643271",
+      "zone_id": 16,
+      "created_at": 1797119752,
+      "expires_at": 1797126952,
+      "yes": 24,
+      "no": 0,
+      "threshold": 25,
+      "status": "active",
+      "source": "seed"
+    },
+    {
+      "report_id": "0000000000000012",
+      "category": 8,
+      "category_id": "spill_flooding",
+      "category_name": "Spill or slippery area",
+      "lat": "43.964677",
+      "lon": "28.642214",
+      "zone_id": 17,
+      "created_at": 1797119970,
+      "expires_at": 1797127170,
+      "yes": 25,
+      "no": 0,
+      "threshold": 25,
+      "status": "escalated",
+      "source": "seed"
+    },
+    {
+      "report_id": "0000000000000013",
+      "category": 9,
+      "category_id": "long_queue",
+      "category_name": "Long queue",
+      "lat": "43.963461",
+      "lon": "28.642955",
+      "zone_id": 18,
+      "created_at": 1797119726,
+      "expires_at": 1797121526,
+      "yes": 24,
+      "no": 0,
+      "threshold": 25,
+      "status": "active",
+      "source": "seed"
+    },
+    {
+      "report_id": "0000000000000014",
+      "category": 9,
+      "category_id": "long_queue",
+      "category_name": "Long queue",
+      "lat": "43.965854",
+      "lon": "28.641752",
+      "zone_id": 19,
+      "created_at": 1797119948,
+      "expires_at": 1797121748,
+      "yes": 25,
+      "no": 0,
+      "threshold": 25,
+      "status": "escalated",
+      "source": "seed"
+    }
+  ],
+  "announcements": [
+    {
+      "msg_id": "a000000000000001",
+      "kind": "alert",
+      "key_id": 1,
+      "title": "Water point reopened",
+      "body": "The north water point is open again.",
+      "priority": 1,
+      "audience": {
+        "kind": "all"
+      },
+      "created_at": 1797112800,
+      "ttl_sec": 1800,
+      "expires_ts": 1797114600
+    },
+    {
+      "msg_id": "a000000000000002",
+      "kind": "alert",
+      "key_id": 1,
+      "title": "Crowd diversion",
+      "body": "Zones 0 and 1 are full; use the east walkway.",
+      "priority": 2,
+      "audience": {
+        "kind": "zones",
+        "zone_ids": [
+          0,
+          1
+        ]
+      },
+      "created_at": 1797119760,
+      "ttl_sec": 1800,
+      "expires_ts": 1797121560
+    },
+    {
+      "msg_id": "a000000000000003",
+      "kind": "stage",
+      "key_id": 1,
+      "stage": {
+        "stage": "Main Stage",
+        "act": "Midnight Pulse",
+        "crowd": 3
+      },
+      "priority": 0,
+      "audience": {
+        "kind": "all"
+      },
+      "created_at": 1797119880,
+      "ttl_sec": 1800,
+      "expires_ts": 1797121680
+    }
+  ],
+  "heat": {
+    "snapshot_at": 1797119960,
+    "ttl_sec": 300,
+    "reemit_sec": 90,
+    "zones": [
+      {
+        "zone_id": 0,
+        "slug": "stage-main",
+        "name": "Main Stage",
+        "level": 1,
+        "reporters": 2
+      },
+      {
+        "zone_id": 1,
+        "slug": "stage-garden",
+        "name": "Garden Stage",
+        "level": 4,
+        "reporters": 9
+      },
+      {
+        "zone_id": 2,
+        "slug": "arena-north-pit",
+        "name": "Main Arena Front Pit",
+        "level": 2,
+        "reporters": 16
+      },
+      {
+        "zone_id": 3,
+        "slug": "arena-central-lawn",
+        "name": "Main Arena Central Lawn",
+        "level": 0,
+        "reporters": 23
+      },
+      {
+        "zone_id": 4,
+        "slug": "tent-chill",
+        "name": "Chill Tent",
+        "level": 3,
+        "reporters": 30
+      },
+      {
+        "zone_id": 5,
+        "slug": "tent-hype-play",
+        "name": "Hype Play Pavilion",
+        "level": 1,
+        "reporters": 37
+      },
+      {
+        "zone_id": 6,
+        "slug": "bar-promenade",
+        "name": "Promenade Bar",
+        "level": 4,
+        "reporters": 3
+      },
+      {
+        "zone_id": 7,
+        "slug": "bar-beer-garden",
+        "name": "Beer Garden",
+        "level": 2,
+        "reporters": 10
+      },
+      {
+        "zone_id": 8,
+        "slug": "food-north",
+        "name": "Food Court North",
+        "level": 0,
+        "reporters": 17
+      },
+      {
+        "zone_id": 9,
+        "slug": "food-promenade",
+        "name": "Food Court Promenade",
+        "level": 3,
+        "reporters": 24
+      },
+      {
+        "zone_id": 10,
+        "slug": "promenade-north",
+        "name": "North Promenade",
+        "level": 1,
+        "reporters": 31
+      },
+      {
+        "zone_id": 11,
+        "slug": "promenade-central",
+        "name": "Central Promenade",
+        "level": 4,
+        "reporters": 38
+      },
+      {
+        "zone_id": 12,
+        "slug": "promenade-south",
+        "name": "South Promenade",
+        "level": 2,
+        "reporters": 4
+      },
+      {
+        "zone_id": 13,
+        "slug": "promenade-east",
+        "name": "East Promenade",
+        "level": 0,
+        "reporters": 11
+      },
+      {
+        "zone_id": 14,
+        "slug": "promenade-west",
+        "name": "West Promenade",
+        "level": 3,
+        "reporters": 18
+      },
+      {
+        "zone_id": 15,
+        "slug": "garden-plaza",
+        "name": "Garden Plaza",
+        "level": 1,
+        "reporters": 25
+      },
+      {
+        "zone_id": 16,
+        "slug": "info-central",
+        "name": "Info & Lost Found",
+        "level": 4,
+        "reporters": 32
+      },
+      {
+        "zone_id": 17,
+        "slug": "medical-central",
+        "name": "First Aid / Medical",
+        "level": 2,
+        "reporters": 39
+      },
+      {
+        "zone_id": 18,
+        "slug": "charging-hub",
+        "name": "Charging Hub",
+        "level": 0,
+        "reporters": 5
+      },
+      {
+        "zone_id": 19,
+        "slug": "wc-north",
+        "name": "WC North",
+        "level": 3,
+        "reporters": 12
+      },
+      {
+        "zone_id": 20,
+        "slug": "wc-south",
+        "name": "WC South",
+        "level": 1,
+        "reporters": 19
+      },
+      {
+        "zone_id": 21,
+        "slug": "water-north",
+        "name": "Free Water North",
+        "level": 4,
+        "reporters": 26
+      },
+      {
+        "zone_id": 22,
+        "slug": "water-south",
+        "name": "Free Water South",
+        "level": 2,
+        "reporters": 33
+      },
+      {
+        "zone_id": 23,
+        "slug": "entrance-faleza",
+        "name": "General Access Faleza",
+        "level": 0,
+        "reporters": 40
+      },
+      {
+        "zone_id": 24,
+        "slug": "entrance-parcare",
+        "name": "General Access Parcare",
+        "level": 3,
+        "reporters": 6
+      },
+      {
+        "zone_id": 25,
+        "slug": "exit-east",
+        "name": "Emergency Exit East",
+        "level": 1,
+        "reporters": 13
+      },
+      {
+        "zone_id": 26,
+        "slug": "queue-west-approach",
+        "name": "West Access Approach",
+        "level": 4,
+        "reporters": 20
+      },
+      {
+        "zone_id": 27,
+        "slug": "camping-north",
+        "name": "Beach Please Camping North",
+        "level": 2,
+        "reporters": 27
+      },
+      {
+        "zone_id": 28,
+        "slug": "camping-south",
+        "name": "Beach Please Camping South",
+        "level": 0,
+        "reporters": 34
+      },
+      {
+        "zone_id": 29,
+        "slug": "faleza-cliff-north",
+        "name": "Faleza North Overlook",
+        "level": 3,
+        "reporters": 0
+      },
+      {
+        "zone_id": 30,
+        "slug": "faleza-beach-south",
+        "name": "Costinesti Beach Front",
+        "level": 1,
+        "reporters": 7
+      },
+      {
+        "zone_id": 31,
+        "slug": "parking-northwest",
+        "name": "Northwest Parking & Drop-off",
+        "level": 15,
+        "reporters": 14
+      }
+    ]
+  },
+  "venues": {
+    "venue_id": "nibiru",
+    "name": "NIBIRU 2026 (Costinesti)",
+    "pois": [
+      {
+        "poi_id": "bar-beer-garden",
+        "name": "Beer Garden",
+        "kind": "bar",
+        "zone_id": 0,
+        "status": "open",
+        "updated_at": 1797119940
+      },
+      {
+        "poi_id": "bar-promenade",
+        "name": "Promenade Bar",
+        "kind": "bar",
+        "zone_id": 3,
+        "status": "busy",
+        "updated_at": 1797119880
+      },
+      {
+        "poi_id": "charging-hub",
+        "name": "Charging Hub",
+        "kind": "charging",
+        "zone_id": 6,
+        "status": "closed",
+        "updated_at": 1797119820
+      },
+      {
+        "poi_id": "exit-east",
+        "name": "Emergency Exit East",
+        "kind": "exit",
+        "zone_id": 9,
+        "status": "moved",
+        "updated_at": 1797119760
+      },
+      {
+        "poi_id": "food-north",
+        "name": "Food Court North",
+        "kind": "food",
+        "zone_id": 12,
+        "status": "open",
+        "updated_at": 1797119700
+      },
+      {
+        "poi_id": "food-promenade",
+        "name": "Food Court Promenade",
+        "kind": "food",
+        "zone_id": 15,
+        "status": "busy",
+        "updated_at": 1797119640
+      },
+      {
+        "poi_id": "info-central",
+        "name": "Info & Lost Found",
+        "kind": "info",
+        "zone_id": 18,
+        "status": "closed",
+        "updated_at": 1797119580
+      },
+      {
+        "poi_id": "medical-central",
+        "name": "First Aid / Medical",
+        "kind": "medical",
+        "zone_id": 21,
+        "status": "moved",
+        "updated_at": 1797119520
+      }
+    ]
+  },
+  "constants": {
+    "category_count": 10,
+    "category_codes": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "report_rate_limit": 3,
+    "report_rate_window_sec": 600,
+    "prompt_radius_m": 50,
+    "bbox": {
+      "minLat": 43.945,
+      "maxLat": 43.985,
+      "minLon": 28.61,
+      "maxLon": 28.665
+    }
+  }
+}

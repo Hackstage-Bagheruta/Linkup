@@ -34,6 +34,7 @@ class LinkUpGattServer(
     private val identityBytesProvider: () -> ByteArray,
     private val workerExecutor: ExecutorService,
     private val onFrameReassembled: (fromAddress: String, frameBytes: ByteArray) -> Unit,
+    private val onAdvStarted: () -> Unit = {},
     private val onLog: (String) -> Unit,
 ) {
     private val reassembler = ChunkReassembler()
@@ -110,7 +111,7 @@ class LinkUpGattServer(
                 is ReassemblyResult.Complete -> {
                     val bytes = result.frameBytes
                     val addr = device.address
-                    workerExecutor.execute { onFrameReassembled(addr, bytes) }
+                    workerExecutor.executeSafe { onFrameReassembled(addr, bytes) }
                 }
             }
         }
@@ -119,6 +120,7 @@ class LinkUpGattServer(
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
             isAdvertising = true
+            onAdvStarted()
             onLog("BLE advertising started (SERVICE_LINKUP, 21 B primary adv)")
         }
 
@@ -145,7 +147,19 @@ class LinkUpGattServer(
 
         stop()
 
-        val server = bluetoothManager.openGattServer(context, serverCallback) ?: run {
+        // BUGHUNT-2 (BH2-03): openGattServer/addService/startAdvertising throw SecurityException when
+        // BLUETOOTH_CONNECT or BLUETOOTH_ADVERTISE was revoked after the checks above, and
+        // IllegalStateException/IllegalArgumentException when the adapter went off, another advertiser
+        // is already registered, or the adv data is rejected. This runs from Service.onStartCommand on
+        // the main thread, so an escaping exception used to crash the app the moment a user toggled a
+        // permission or Bluetooth while LinkUp was starting up.
+        var opened: BluetoothGattServer? = null
+        val openFailure = BleOpGuard.guard { opened = bluetoothManager.openGattServer(context, serverCallback) }
+        if (openFailure != null) {
+            onLog("BLE server start failed ($openFailure)")
+            return false
+        }
+        val server = opened ?: run {
             onLog("openGattServer returned null")
             return false
         }
@@ -163,12 +177,19 @@ class LinkUpGattServer(
         )
         service.addCharacteristic(identityChar)
         service.addCharacteristic(inboxChar)
-        server.addService(service)
         gattServer = server
+        val serviceFailure = BleOpGuard.guard { server.addService(service) }
+        if (serviceFailure != null) {
+            onLog("BLE server start failed ($serviceFailure) while adding SERVICE_LINKUP")
+            closeServerQuietly(server)
+            return false
+        }
 
         val leAdvertiser = adapter.bluetoothLeAdvertiser
         if (leAdvertiser == null) {
             onLog("BLE peripheral advertising unsupported on this device")
+            // BH2-03: the server we just opened has to go back, or it leaks on every start attempt.
+            closeServerQuietly(server)
             return false
         }
         advertiser = leAdvertiser
@@ -188,8 +209,23 @@ class LinkUpGattServer(
             .addServiceUuid(ParcelUuid(BleSpec.SERVICE_LINKUP))
             .build()
 
-        leAdvertiser.startAdvertising(settings, advData, advertiseCallback)
+        val advertiseFailure = BleOpGuard.guard {
+            leAdvertiser.startAdvertising(settings, advData, advertiseCallback)
+        }
+        if (advertiseFailure != null) {
+            onLog("BLE advertising start failed ($advertiseFailure)")
+            advertiser = null
+            // Do not leak a half-started peripheral: close the GATT server we just opened.
+            closeServerQuietly(server)
+            return false
+        }
         return true
+    }
+
+    /** BH2-03: closes a partially started server without letting a revoked permission escape. */
+    private fun closeServerQuietly(server: BluetoothGattServer?) {
+        gattServer = null
+        BleOpGuard.guardPermission { server?.close() }
     }
 
     @SuppressLint("MissingPermission")
@@ -203,12 +239,10 @@ class LinkUpGattServer(
         }
         advertiser = null
 
-        try {
-            if (BlePermissions.hasConnect(context)) {
-                gattServer?.close()
-            }
-        } catch (_: SecurityException) {
-        }
-        gattServer = null
+        // BUGHUNT-2 (BH2-03): `close()` used to be skipped entirely when BLUETOOTH_CONNECT was already
+        // revoked, which leaked the open GATT server and its callback for the life of the process.
+        // Closing is what releases it; the guard absorbs the SecurityException instead.
+        val server = gattServer
+        closeServerQuietly(server)
     }
 }

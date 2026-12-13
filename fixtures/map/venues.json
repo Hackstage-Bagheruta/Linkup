@@ -1,0 +1,103 @@
+{
+  "venues_v": 1,
+  "default_venue_id": "nibiru",
+  "venues": [
+    {
+      "id": "nibiru",
+      "name": "Nibiru",
+      "display_name": "NIBIRU (Costinesti-Tuzla, Constanta)",
+      "geojson": "nibiru.geojson",
+      "center": [
+        28.642998,
+        43.964269
+      ],
+      "default_zoom": 16.5,
+      "bearing_deg": 0,
+      "bbox": [
+        28.616575,
+        43.951519,
+        28.65606,
+        43.976042
+      ],
+      "selection_bbox": [
+        28.61,
+        43.945,
+        28.665,
+        43.985
+      ],
+      "stages": [
+        "Garden Stage",
+        "Main Stage"
+      ],
+      "has_heatmap": true,
+      "heat_zones": "heat_zones.json",
+      "is_placeholder_location": false
+    },
+    {
+      "id": "halo",
+      "name": "Sala Halo",
+      "display_name": "Sala Halo",
+      "geojson": "halo.geojson",
+      "center": [
+        26.062843,
+        44.476798
+      ],
+      "default_zoom": 19.0,
+      "bearing_deg": 0,
+      "bbox": [
+        26.062466,
+        44.476618,
+        26.06322,
+        44.476978
+      ],
+      "selection_bbox": [
+        26.056182,
+        44.472118,
+        26.069504,
+        44.481478
+      ],
+      "stages": [
+        "Main Stage"
+      ],
+      "has_heatmap": false,
+      "heat_zones": null,
+      "is_placeholder_location": true
+    },
+    {
+      "id": "beach_please",
+      "name": "Beach Please",
+      "display_name": "BEACH PLEASE (Costinesti, Constanta)",
+      "geojson": "nibiru.geojson",
+      "center": [
+        28.647915,
+        43.961921
+      ],
+      "default_zoom": 17.5,
+      "bearing_deg": 0,
+      "bbox": [
+        28.646355,
+        43.960626,
+        28.649761,
+        43.963819
+      ],
+      "selection_bbox": [
+        28.645732,
+        43.960176,
+        28.650384,
+        43.964269
+      ],
+      "stages": [
+        "Garden Stage",
+        "Main Stage"
+      ],
+      "has_heatmap": false,
+      "heat_zones": null,
+      "is_placeholder_location": false,
+      "osm_source_ways": [
+        "way/32534053",
+        "way/1366545872"
+      ],
+      "derived_note": "selection_bbox = sand polygon bbox + 50 m; stages from nibiru.geojson (same parcel: the stages stand on the shared grounds)"
+    }
+  ]
+}

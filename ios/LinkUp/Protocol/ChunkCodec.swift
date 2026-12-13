@@ -99,6 +99,15 @@ public final class ChunkReassembler {
 
     private var inFlight: [AssemblyKey: PartialFrame] = [:]
 
+    /// BUGHUNT-1 F3: hard cap on half-reassembled frames held at once.
+    ///
+    /// The assembly key is `(connectionId, frame_seq)` and `frame_seq` is 16 bits, so a peer that is willing to
+    /// burn writes can otherwise open 65 536 assemblies (each an `[UInt8: Data]`) per connection, each living for
+    /// the full 10 s `reassemblyTimeoutSec` window. Nothing time-critical runs on the BLE queue below this, so the
+    /// memory has to be bounded here. 64 is far above what 4 concurrent centrals × in-order writes can legitimately
+    /// need; the oldest assembly is evicted first.
+    public static let maxInFlightAssemblies = 64
+
     public init() {}
 
     /// Number of currently incomplete frame assemblies.
@@ -151,6 +160,11 @@ public final class ChunkReassembler {
             partial = existing
         } else {
             partial = PartialFrame(chunkCount: chunkCount, startedAt: now, chunks: [:])
+            // BUGHUNT-1 F3: bound the number of assemblies (oldest first) before adding a new one.
+            if inFlight.count >= Self.maxInFlightAssemblies,
+               let oldest = inFlight.min(by: { $0.value.startedAt < $1.value.startedAt })?.key {
+                inFlight.removeValue(forKey: oldest)
+            }
         }
 
         partial.chunks[chunkIdx] = payloadSlice
@@ -181,6 +195,11 @@ public final class ChunkReassembler {
     /// Discards all incomplete reassemblies belonging to a disconnected peer/central.
     public func handleDisconnect(connectionId: String) {
         inFlight = inFlight.filter { $0.key.connectionId != connectionId }
+    }
+
+    /// BUGHUNT-1 F3: discards every incomplete reassembly (transport stop, test seam).
+    public func removeAll() {
+        inFlight.removeAll()
     }
 
     /// Discards all incomplete reassemblies older than `BLEConstants.reassemblyTimeoutSec` (10 s).

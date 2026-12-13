@@ -1,0 +1,744 @@
+{
+  "spec": "docs/spec/LOC-ASSIST.md phase 1 (task 0fff0301): own position from friends, local only",
+  "generator": "node core/radar/gen_assist.mjs",
+  "float_tolerance": 0.000001,
+  "constants": {
+    "ownMaxAgeSec": 10,
+    "ownMaxAccuracyM": 50,
+    "anchorMaxAgeSec": 60,
+    "anchorMaxAccuracyM": 30,
+    "rssiMaxAgeSec": 10,
+    "rssiMinDbm": -80,
+    "maxAnchors": 8,
+    "iterations": 20,
+    "minAccuracyM": 3
+  },
+  "truth": {
+    "lat": 44.476798,
+    "lon": 26.062843
+  },
+  "cases": [
+    {
+      "id": "no_fix_one_friend_minus55",
+      "input": {
+        "now": 1000,
+        "own": null,
+        "anchors": [
+          {
+            "id": "ana",
+            "lat": 44.476810718,
+            "lon": 26.062860824,
+            "accuracyM": 8,
+            "rxAt": 998,
+            "rssiDbm": -55,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 2
+          }
+        ]
+      },
+      "expected": {
+        "lat": 44.4768107,
+        "lon": 26.0628608,
+        "accuracyM": 10,
+        "method": "single",
+        "anchorIds": [
+          "ana"
+        ],
+        "errorToTruthM": 1.999951
+      }
+    },
+    {
+      "id": "no_fix_three_friends_exact",
+      "input": {
+        "now": 1000,
+        "own": null,
+        "anchors": [
+          {
+            "id": "f2",
+            "lat": 44.476851959,
+            "lon": 26.062843,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 6
+          },
+          {
+            "id": "f3",
+            "lat": 44.47677102,
+            "lon": 26.062908491,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 6
+          },
+          {
+            "id": "f4",
+            "lat": 44.47677102,
+            "lon": 26.062777509,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 6
+          }
+        ]
+      },
+      "expected": {
+        "lat": 44.476798,
+        "lon": 26.062843,
+        "accuracyM": 5.000004,
+        "method": "multi",
+        "anchorIds": [
+          "f2",
+          "f3",
+          "f4"
+        ],
+        "errorToTruthM": 0.0000289
+      }
+    },
+    {
+      "id": "no_fix_three_friends_noisy",
+      "input": {
+        "now": 1000,
+        "own": null,
+        "anchors": [
+          {
+            "id": "f5",
+            "lat": 44.476842283,
+            "lon": 26.062853943,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 6.5
+          },
+          {
+            "id": "f6",
+            "lat": 44.476747127,
+            "lon": 26.062914298,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 7
+          },
+          {
+            "id": "f7",
+            "lat": 44.476791753,
+            "lon": 26.062793351,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 3.2
+          }
+        ]
+      },
+      "expected": {
+        "lat": 44.476784,
+        "lon": 26.0628351,
+        "accuracyM": 5.3013243,
+        "method": "multi",
+        "anchorIds": [
+          "f5",
+          "f6",
+          "f7"
+        ],
+        "errorToTruthM": 1.6754515
+      }
+    },
+    {
+      "id": "no_fix_two_friends",
+      "input": {
+        "now": 1000,
+        "own": null,
+        "anchors": [
+          {
+            "id": "f8",
+            "lat": 44.476798,
+            "lon": 26.062880811,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -52,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 3
+          },
+          {
+            "id": "f9",
+            "lat": 44.476798,
+            "lon": 26.062729566,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -66,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 9
+          }
+        ]
+      },
+      "expected": {
+        "lat": 44.476798,
+        "lon": 26.062843,
+        "accuracyM": 5.0000052,
+        "method": "multi",
+        "anchorIds": [
+          "f8",
+          "f9"
+        ],
+        "errorToTruthM": 0.0000199
+      }
+    },
+    {
+      "id": "gps_good_no_assist",
+      "input": {
+        "now": 1000,
+        "own": {
+          "lat": 44.476798,
+          "lon": 26.062843,
+          "accuracyM": 8,
+          "age": 1
+        },
+        "anchors": [
+          {
+            "id": "f10",
+            "lat": 44.476810718,
+            "lon": 26.062860824,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 2
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "own_stale_11s_assist",
+      "input": {
+        "now": 1000,
+        "own": {
+          "lat": 44.476798,
+          "lon": 26.062843,
+          "accuracyM": 8,
+          "age": 11
+        },
+        "anchors": [
+          {
+            "id": "f11",
+            "lat": 44.476772647,
+            "lon": 26.062830068,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 3
+          }
+        ]
+      },
+      "expected": {
+        "lat": 44.4767726,
+        "lon": 26.0628301,
+        "accuracyM": 8,
+        "method": "single",
+        "anchorIds": [
+          "f11"
+        ],
+        "errorToTruthM": 3.0000383
+      }
+    },
+    {
+      "id": "own_age_10s_no_assist",
+      "input": {
+        "now": 1000,
+        "own": {
+          "lat": 44.476798,
+          "lon": 26.062843,
+          "accuracyM": 8,
+          "age": 10
+        },
+        "anchors": [
+          {
+            "id": "f12",
+            "lat": 44.476772647,
+            "lon": 26.062830068,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 3
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "own_poor_60m_assist",
+      "input": {
+        "now": 1000,
+        "own": {
+          "lat": 44.476798,
+          "lon": 26.062843,
+          "accuracyM": 60,
+          "age": 1
+        },
+        "anchors": [
+          {
+            "id": "f13",
+            "lat": 44.476772647,
+            "lon": 26.062830068,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 3
+          }
+        ]
+      },
+      "expected": {
+        "lat": 44.4767726,
+        "lon": 26.0628301,
+        "accuracyM": 8,
+        "method": "single",
+        "anchorIds": [
+          "f13"
+        ],
+        "errorToTruthM": 3.0000383
+      }
+    },
+    {
+      "id": "own_acc_50m_no_assist",
+      "input": {
+        "now": 1000,
+        "own": {
+          "lat": 44.476798,
+          "lon": 26.062843,
+          "accuracyM": 50,
+          "age": 1
+        },
+        "anchors": [
+          {
+            "id": "f14",
+            "lat": 44.476772647,
+            "lon": 26.062830068,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 3
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "own_indoor_wrong_assist",
+      "input": {
+        "now": 1000,
+        "own": {
+          "lat": 44.476798,
+          "lon": 26.062843,
+          "accuracyM": 40,
+          "age": 1,
+          "indoorWrong": true
+        },
+        "anchors": [
+          {
+            "id": "f15",
+            "lat": 44.476772647,
+            "lon": 26.062830068,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 3
+          }
+        ]
+      },
+      "expected": {
+        "lat": 44.4767726,
+        "lon": 26.0628301,
+        "accuracyM": 8,
+        "method": "single",
+        "anchorIds": [
+          "f15"
+        ],
+        "errorToTruthM": 3.0000383
+      }
+    },
+    {
+      "id": "anchor_fix_stale_61s_ignored",
+      "input": {
+        "now": 1000,
+        "own": null,
+        "anchors": [
+          {
+            "id": "f16",
+            "lat": 44.47682498,
+            "lon": 26.062843,
+            "accuracyM": 5,
+            "rxAt": 939,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 3
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "anchor_fix_60s_used",
+      "input": {
+        "now": 1000,
+        "own": null,
+        "anchors": [
+          {
+            "id": "f17",
+            "lat": 44.47682498,
+            "lon": 26.062843,
+            "accuracyM": 5,
+            "rxAt": 940,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 3
+          }
+        ]
+      },
+      "expected": {
+        "lat": 44.476825,
+        "lon": 26.062843,
+        "accuracyM": 8,
+        "method": "single",
+        "anchorIds": [
+          "f17"
+        ],
+        "errorToTruthM": 3.0000391
+      }
+    },
+    {
+      "id": "anchor_rssi_weak_ignored",
+      "input": {
+        "now": 1000,
+        "own": null,
+        "anchors": [
+          {
+            "id": "f18",
+            "lat": 44.47682498,
+            "lon": 26.062843,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -81,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 3
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "anchor_rssi_minus80_used",
+      "input": {
+        "now": 1000,
+        "own": null,
+        "anchors": [
+          {
+            "id": "f19",
+            "lat": 44.47682498,
+            "lon": 26.062843,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -80,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 3
+          }
+        ]
+      },
+      "expected": {
+        "lat": 44.476825,
+        "lon": 26.062843,
+        "accuracyM": 8,
+        "method": "single",
+        "anchorIds": [
+          "f19"
+        ],
+        "errorToTruthM": 3.0000391
+      }
+    },
+    {
+      "id": "anchor_rssi_stale_ignored",
+      "input": {
+        "now": 1000,
+        "own": null,
+        "anchors": [
+          {
+            "id": "f20",
+            "lat": 44.47682498,
+            "lon": 26.062843,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 11,
+            "rssiDistanceM": 3
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "anchor_poor_accuracy_ignored",
+      "input": {
+        "now": 1000,
+        "own": null,
+        "anchors": [
+          {
+            "id": "f21",
+            "lat": 44.47682498,
+            "lon": 26.062843,
+            "accuracyM": 31,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 3
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "mixed_one_good_two_bad",
+      "input": {
+        "now": 1000,
+        "own": null,
+        "anchors": [
+          {
+            "id": "good",
+            "lat": 44.476829153,
+            "lon": 26.062868208,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 4
+          },
+          {
+            "id": "f23",
+            "lat": 44.476759058,
+            "lon": 26.062874509,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -90,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 5
+          },
+          {
+            "id": "f24",
+            "lat": 44.47682498,
+            "lon": 26.062777509,
+            "accuracyM": 5,
+            "rxAt": 880,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 6
+          }
+        ]
+      },
+      "expected": {
+        "lat": 44.4768292,
+        "lon": 26.0628682,
+        "accuracyM": 9,
+        "method": "single",
+        "anchorIds": [
+          "good"
+        ],
+        "errorToTruthM": 3.9999787
+      }
+    },
+    {
+      "id": "no_anchors",
+      "input": {
+        "now": 1000,
+        "own": null,
+        "anchors": []
+      },
+      "expected": null
+    },
+    {
+      "id": "ten_anchors_capped_at_8",
+      "input": {
+        "now": 1000,
+        "own": null,
+        "anchors": [
+          {
+            "id": "f25",
+            "lat": 44.47682498,
+            "lon": 26.062843,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -50,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 3
+          },
+          {
+            "id": "f26",
+            "lat": 44.476827103,
+            "lon": 26.062872633,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -51,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 4
+          },
+          {
+            "id": "f27",
+            "lat": 44.476811895,
+            "lon": 26.062902934,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -52,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 5
+          },
+          {
+            "id": "f28",
+            "lat": 44.476781326,
+            "lon": 26.062914921,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -53,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 6
+          },
+          {
+            "id": "f29",
+            "lat": 44.47674707,
+            "lon": 26.062894858,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -54,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 7
+          },
+          {
+            "id": "f30",
+            "lat": 44.476726054,
+            "lon": 26.062843,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -55,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 8
+          },
+          {
+            "id": "f31",
+            "lat": 44.476732519,
+            "lon": 26.062776325,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -56,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 9
+          },
+          {
+            "id": "f32",
+            "lat": 44.476770209,
+            "lon": 26.062723131,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -57,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 10
+          },
+          {
+            "id": "f33",
+            "lat": 44.47682857,
+            "lon": 26.062711144,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -58,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 11
+          },
+          {
+            "id": "f34",
+            "lat": 44.476885308,
+            "lon": 26.0627541,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -59,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 12
+          }
+        ]
+      },
+      "expected": {
+        "lat": 44.476798,
+        "lon": 26.062843,
+        "accuracyM": 5.000028,
+        "method": "multi",
+        "anchorIds": [
+          "f25",
+          "f26",
+          "f27",
+          "f28",
+          "f29",
+          "f30",
+          "f31",
+          "f32"
+        ],
+        "errorToTruthM": 0.0000285
+      }
+    },
+    {
+      "id": "collinear_on_one_line",
+      "input": {
+        "now": 1000,
+        "own": null,
+        "anchors": [
+          {
+            "id": "f35",
+            "lat": 44.476798,
+            "lon": 26.062893415,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 4
+          },
+          {
+            "id": "f36",
+            "lat": 44.476798,
+            "lon": 26.06294383,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 8
+          },
+          {
+            "id": "f37",
+            "lat": 44.476798,
+            "lon": 26.062994245,
+            "accuracyM": 5,
+            "rxAt": 998,
+            "rssiDbm": -60,
+            "rssiAgeSec": 1,
+            "rssiDistanceM": 12
+          }
+        ]
+      },
+      "expected": {
+        "lat": 44.476798,
+        "lon": 26.0629003,
+        "accuracyM": 8.9624839,
+        "method": "multi",
+        "anchorIds": [
+          "f35",
+          "f36",
+          "f37"
+        ],
+        "errorToTruthM": 4.5465673
+      }
+    }
+  ]
+}

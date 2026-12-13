@@ -1,0 +1,7 @@
+# UWB-FIELD-KIT (task 8f6f8cc3) - :app:assembleDebug
+# source: main @ 6b6f976ecde536bfe407f8c5d1f15b8ded642ee2
+# built:  2026-12-13T03:20:17Z (UTC)
+# size:   59461367 bytes
+# verify from the directory holding app-debug.apk:  sha256sum -c <this file>
+# note:   the APK itself is NOT committed; rebuild from the SHA above.
+1b88a5a403388ddb74f2b21cb9ce669aa7ca7efcc913650ebc69655c1251e257  app-debug.apk

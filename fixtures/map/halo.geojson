@@ -1,0 +1,478 @@
+{
+  "type": "FeatureCollection",
+  "metadata": {
+    "map_v": 1,
+    "venue": "Sala Halo",
+    "layout": "approximate",
+    "center": [
+      26.062843,
+      44.476798
+    ],
+    "bearing_deg": 0,
+    "default_zoom": 19.0,
+    "attribution": "Schematic venue layout · LinkUp team (© OpenStreetMap contributors)",
+    "generated_from": "tools/map/build_venues.py (VENUE-HALO 923ef7dc)"
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "id": "halo-floor",
+      "properties": {
+        "id": "halo-floor",
+        "kind": "area",
+        "name": "Sala Halo",
+        "height_m": 0.2
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              26.062466,
+              44.476618
+            ],
+            [
+              26.06322,
+              44.476618
+            ],
+            [
+              26.06322,
+              44.476978
+            ],
+            [
+              26.062466,
+              44.476978
+            ],
+            [
+              26.062466,
+              44.476618
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "halo-walls",
+      "properties": {
+        "id": "halo-walls",
+        "kind": "fence",
+        "name": "Hall Perimeter",
+        "height_m": 0
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            26.062466,
+            44.476618
+          ],
+          [
+            26.06322,
+            44.476618
+          ],
+          [
+            26.06322,
+            44.476978
+          ],
+          [
+            26.062466,
+            44.476978
+          ],
+          [
+            26.062466,
+            44.476618
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "halo-aisle-main",
+      "properties": {
+        "id": "halo-aisle-main",
+        "kind": "path",
+        "name": "Central Aisle",
+        "height_m": 0
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            26.062843,
+            44.476618
+          ],
+          [
+            26.062843,
+            44.476888
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "halo-aisle-cross",
+      "properties": {
+        "id": "halo-aisle-cross",
+        "kind": "path",
+        "name": "Cross Walkway",
+        "height_m": 0
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            26.062516,
+            44.476762
+          ],
+          [
+            26.063195,
+            44.476762
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "stage-halo-main",
+      "properties": {
+        "id": "stage-halo-main",
+        "kind": "stage",
+        "name": "Main Stage",
+        "stage": "Main Stage",
+        "height_m": 6.0
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              26.062705,
+              44.476897
+            ],
+            [
+              26.062981,
+              44.476897
+            ],
+            [
+              26.062981,
+              44.47696
+            ],
+            [
+              26.062705,
+              44.47696
+            ],
+            [
+              26.062705,
+              44.476897
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "bar-halo",
+      "properties": {
+        "id": "bar-halo",
+        "kind": "bar",
+        "name": "Halo Bar",
+        "height_m": 3.0
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              26.062504,
+              44.476789
+            ],
+            [
+              26.062617,
+              44.476789
+            ],
+            [
+              26.062617,
+              44.476879
+            ],
+            [
+              26.062504,
+              44.476879
+            ],
+            [
+              26.062504,
+              44.476789
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "food-halo",
+      "properties": {
+        "id": "food-halo",
+        "kind": "food",
+        "name": "Snacks & Coffee",
+        "height_m": 2.5
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              26.062504,
+              44.476663
+            ],
+            [
+              26.062617,
+              44.476663
+            ],
+            [
+              26.062617,
+              44.476735
+            ],
+            [
+              26.062504,
+              44.476735
+            ],
+            [
+              26.062504,
+              44.476663
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "tent-halo-tables-west",
+      "properties": {
+        "id": "tent-halo-tables-west",
+        "kind": "tent",
+        "name": "Team Tables West",
+        "height_m": 2.0
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              26.06268,
+              44.476789
+            ],
+            [
+              26.062805,
+              44.476789
+            ],
+            [
+              26.062805,
+              44.47687
+            ],
+            [
+              26.06268,
+              44.47687
+            ],
+            [
+              26.06268,
+              44.476789
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "tent-halo-tables-east",
+      "properties": {
+        "id": "tent-halo-tables-east",
+        "kind": "tent",
+        "name": "Team Tables East",
+        "height_m": 2.0
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              26.062881,
+              44.476789
+            ],
+            [
+              26.063006,
+              44.476789
+            ],
+            [
+              26.063006,
+              44.47687
+            ],
+            [
+              26.062881,
+              44.47687
+            ],
+            [
+              26.062881,
+              44.476789
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "tent-halo-lounge",
+      "properties": {
+        "id": "tent-halo-lounge",
+        "kind": "tent",
+        "name": "Chill Lounge",
+        "height_m": 2.5
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              26.063057,
+              44.476789
+            ],
+            [
+              26.063182,
+              44.476789
+            ],
+            [
+              26.063182,
+              44.476879
+            ],
+            [
+              26.063057,
+              44.476879
+            ],
+            [
+              26.063057,
+              44.476789
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "entrance-halo-main",
+      "properties": {
+        "id": "entrance-halo-main",
+        "kind": "entrance",
+        "name": "Main Entrance",
+        "height_m": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          26.062843,
+          44.476627
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "info-halo-registration",
+      "properties": {
+        "id": "info-halo-registration",
+        "kind": "info",
+        "name": "Info & Registration",
+        "height_m": 2.5
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          26.062944,
+          44.476672
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "wc-halo",
+      "properties": {
+        "id": "wc-halo",
+        "kind": "wc",
+        "name": "Restrooms (WC)",
+        "height_m": 2.5
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          26.06312,
+          44.476672
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "exit-halo-emergency",
+      "properties": {
+        "id": "exit-halo-emergency",
+        "kind": "exit",
+        "name": "Emergency Exit",
+        "height_m": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          26.063207,
+          44.476762
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "medical-halo",
+      "properties": {
+        "id": "medical-halo",
+        "kind": "medical",
+        "name": "First Aid",
+        "height_m": 2.5
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          26.062717,
+          44.476672
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "water-halo",
+      "properties": {
+        "id": "water-halo",
+        "kind": "water",
+        "name": "Water Station",
+        "height_m": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          26.062642,
+          44.476906
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "charging-halo",
+      "properties": {
+        "id": "charging-halo",
+        "kind": "charging",
+        "name": "Charging Hub",
+        "height_m": 2.5
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          26.063044,
+          44.476906
+        ]
+      }
+    }
+  ]
+}
