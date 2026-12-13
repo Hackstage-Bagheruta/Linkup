@@ -98,6 +98,7 @@ ignores an `ev` it does not grade, and every key is optional for an analyzer.
 | Event | `detail` key | Type | Meaning |
 |---|---|---|---|
 | `prompt_state_changed` | `state` | string | The observed walk state changed: `walking`, `turning` or `settled`. Written on change only. |
+| `uwb_exchange` | `line` | string | DEBUG only. One RANGE token-exchange step (request sent/deferred, response sent/accepted, refused + reason), byte counts only — never the token or a peer id. ≤ 120 chars. |
 | `turn_accumulated_deg` | `deg` | int | Rotation observed from the own-heading stream so far, whole degrees, positive = clockwise (≤ 1/s). Answers "did the turn reach 60°?" without asking the tester. |
 | `arrow_obtained` | `bearing` | int | Compass bearing of the latched arrow, whole degrees. |
 | `arrow_obtained` | `sigma` | int | The solver's own 1-sigma for that bearing, whole degrees. |

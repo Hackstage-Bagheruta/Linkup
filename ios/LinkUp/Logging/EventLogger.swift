@@ -49,6 +49,9 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     /// UWB-GUIDED-TURN instrumentation: the Find guidance state changed (`walking` | `turning` | `settled`). Written
     /// on CHANGE only, so it is self-rate-limiting. Additive LOG-v1 event under the `relay_stats` addendum rules.
     case promptStateChanged = "prompt_state_changed"
+    /// UWB-FIND-TOKEN field diagnostics: one line per RANGE exchange step (request sent / deferred / answered /
+    /// accepted / refused + reason, byte counts only). Never the token. DEBUG builds only.
+    case uwbExchange = "uwb_exchange"
     /// UWB-GUIDED-TURN: the turn observed from the own-heading stream so far, in whole degrees (≤ 1/s). A field run
     /// can then answer "did the turn actually reach 60°?" instead of asking the tester what they thought they did.
     case turnAccumulatedDeg = "turn_accumulated_deg"
@@ -640,6 +643,19 @@ public final class EventLogger {
 
     /// UWB-CAPS: the four NIDeviceCapability booleans, so a field log answers "can this phone give a direction
     /// without the camera?" without anyone reading the screen.
+    #if DEBUG
+    /// UWB-FIND-TOKEN: the exchange's own status line (no token bytes, no peer id).
+    public func logUWBExchange(line: String, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .uwbExchange,
+            peer: nil,
+            detail: ["line": .string(String(line.prefix(120)))]
+        ))
+    }
+    #endif
+
     public func logUWBCaps(detail: [String: LogDetailValue], nowMs: Int64? = nil) {
         log(LogEventRecord(
             tsMs: nowMs ?? Self.currentTimeMillis(),

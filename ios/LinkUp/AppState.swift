@@ -240,7 +240,13 @@ final class AppState: ObservableObject {
     /// `nil` in every Release build (the type does not exist there) and nil in Debug unless the flag is set.
     private var uwbRangeExchange: UWBRangeTokenExchange?
     /// Last line from the exchange, for a bug report. Byte counts and refusal names only — never a token.
-    @Published private(set) var uwbTokenExchangeLog: String?
+    @Published private(set) var uwbTokenExchangeLog: String? {
+        didSet {
+            #if DEBUG
+            if let line = uwbTokenExchangeLog { eventLogger.logUWBExchange(line: line) }
+            #endif
+        }
+    }
     #endif
     private var uwbStartTask: Task<Void, Never>?
     @Published var discoveredPeers: [RadarPeer] = []
@@ -1003,7 +1009,9 @@ final class AppState: ObservableObject {
             // what lets the exchange answer with a token that belongs to the session that is really running.
             // `uwbCoordinator` is an IUO property, so it must be unwrapped explicitly here: inside this
             // initialiser the implicit unwrap does not apply (found by alex-claude's first real Xcode build).
-            uwbCoordinator?.setLocalTokenHandler { friendID, token in
+            // `self.` is required: inside this initialiser the bare name is the `uwbCoordinator:` PARAMETER (nil in
+            // production), so `uwbCoordinator?.` silently registered nothing.
+            self.uwbCoordinator.setLocalTokenHandler { friendID, token in
                 exchange.announce(localToken: token, for: friendID)
             }
         }
