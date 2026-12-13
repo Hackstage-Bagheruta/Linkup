@@ -41,9 +41,21 @@ const EXPECTED_HEATMAP_KEYS = [
   'version',
   'zone_count',
 ];
+/** The exact `GET /grid` body of docs/spec/HEAT-GRID.md §4.2 — nothing missing, nothing widened. */
+const EXPECTED_GRID_KEYS = [
+  'cell_count',
+  'frame_b64',
+  'frame_hex',
+  'reemit_sec',
+  'snapshot_at',
+  'ttl_sec',
+  'version',
+];
 
 const { HEAT_CONSTANTS, HeatmapClientStore, decodeHeatmapFrame, keyFromSeed, relayHeatmapFrame, signUplink } =
   await import(pathToFileURL(path.join(REPO_ROOT, 'core/heatmap/heatmap.mjs')).href);
+const { cellIdOf } = await import(pathToFileURL(path.join(REPO_ROOT, 'core/heatmap/grid.mjs')).href);
+const { decodeGridFrame, signGridUplink } = await import(pathToFileURL(path.join(__dirname, 'server.mjs')).href);
 
 const orgKeys = new Map(
   JSON.parse(fs.readFileSync(ORG_KEYS_PATH, 'utf8')).map((k) => [k.key_id, Buffer.from(k.pk, 'hex')]),
@@ -68,7 +80,7 @@ function freePort() {
   });
 }
 
-async function startServer(port) {
+async function startServer(port, extraEnv = {}) {
   const child = spawn(process.execPath, [SERVER_ENTRY], {
     cwd: REPO_ROOT,
     env: {
@@ -79,6 +91,9 @@ async function startServer(port) {
       HEAT_SIGNING_KEY_ID: '1',
       HEAT_REEMIT_SEC: String(REEMIT_SEC),
       HEAT_ORGANIZER_TOKEN: ORGANIZER_TOKEN,
+      // Steps 1-13 prove the v1 surface with the v2 routes OFF; step 14 starts its own server with HEAT_GRID=1.
+      HEAT_GRID: '',
+      ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -340,6 +355,108 @@ async function main() {
       assert(decoded.ok, `override frame failed to verify: ${decoded.reason}`);
       assert(decoded.frame.levels[0] === 4, `zone 0 level=${decoded.frame.levels[0]}, expected 4`);
       return `403 without bearer; zone0 3 -> ${decoded.frame.levels[0]} immediately (cache invalidated)`;
+    });
+
+    await step('13 HEAT_GRID unset: /grid is an unknown path', async () => {
+      const get = await fetch(`${base}/grid?cell=${cellIdOf(44_476_798, 26_062_843)}`);
+      assert(get.status === 404, `expected 404, got ${get.status}`);
+      assert((await get.json()).error === 'not_found', 'GET /grid must answer like any unknown path');
+      const sent = await fetch(`${base}/grid`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ cell_id: cellIdOf(44_476_798, 26_062_843), level: 3 }),
+      });
+      assert(sent.status === 404, `expected 404, got ${sent.status}`);
+      const h = await (await fetch(`${base}/health`)).json();
+      assert(h.grid === undefined, '/health must not advertise a grid that is not enabled');
+      return '404 not_found on GET and POST /grid; /health has no grid fields';
+    });
+
+    // HEAT-GRID v2 happy path (docs/spec/HEAT-GRID.md §4, §7 phase 1). Its own server on its own port, because the
+    // flag is process-wide and steps 1-13 must keep proving that the flag-off surface is untouched.
+    await step('14 HEAT_GRID=1: 3 v2 uplinks -> GET /grid region frame', async () => {
+      const gridPort = await freePort();
+      const grid = await startServer(gridPort, { HEAT_GRID: '1' });
+      try {
+        const haloCell = cellIdOf(44_476_798, 26_062_843); // §2.2 venue_halo_real_center
+        const health = await (await fetch(`${grid.base}/health`)).json();
+        assert(health.grid === true, `grid=${health.grid}`);
+        assert(health.zone_count === 32, `zone_count=${health.zone_count}`);
+        assert(health.reemit_sec === REEMIT_SEC, `reemit_sec=${health.reemit_sec}`);
+
+        const empty = await fetch(`${grid.base}/grid?cell=${haloCell}`);
+        assert(empty.status === 404, `an empty region must be 404, got ${empty.status}`);
+
+        // 3 distinct installs from 3 distinct /24s: the floor is 3 DISTINCT installs, and the IP-prefix Sybil rule
+        // needs 2 prefixes, so this is the smallest crowd that may publish.
+        const seedHexes = ['d1', 'd2', 'd3'].map((s) => s.repeat(32));
+        const ips = ['198.51.100.7', '203.0.113.9', '192.0.2.5'];
+        let lastBody = null;
+        for (let i = 0; i < 3; i += 1) {
+          const { privateKey, publicKey } = keyFromSeed(seedHexes[i]);
+          lastBody = signGridUplink({
+            cell_id: haloCell,
+            level: 3,
+            people_bucket: 3,
+            window_end: nowSec(),
+            privateKey,
+            publicKey,
+          });
+          const res = await fetch(`${grid.base}/grid`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'cf-connecting-ip': ips[i] },
+            body: JSON.stringify(lastBody),
+          });
+          assert(res.status === 204, `v2 install ${i} expected 204, got ${res.status} ${await res.text()}`);
+        }
+        const repeat = await fetch(`${grid.base}/grid`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'cf-connecting-ip': ips[0] },
+          body: JSON.stringify(lastBody),
+        });
+        assert(repeat.status === 429, `a repeat install expected 429, got ${repeat.status}`);
+
+        const res = await fetch(`${grid.base}/grid?cell=${haloCell}`);
+        const raw = await res.text();
+        assert(res.status === 200, `expected 200, got ${res.status} ${raw}`);
+        const body = JSON.parse(raw);
+        assert(
+          JSON.stringify(Object.keys(body).sort()) === JSON.stringify(EXPECTED_GRID_KEYS),
+          `keys ${Object.keys(body).sort().join(',')}`,
+        );
+        assert(body.version === 2, `version=${body.version}`);
+        assert(body.ttl_sec === 300, `ttl_sec=${body.ttl_sec}`);
+        assert(body.reemit_sec === REEMIT_SEC, `reemit_sec=${body.reemit_sec} != /health ${health.reemit_sec}`);
+        assert(body.cell_count === 1, `cell_count=${body.cell_count}`);
+        assert(
+          Buffer.from(body.frame_hex, 'hex').toString('base64') === body.frame_b64,
+          'frame_b64 is not base64(frame_hex)',
+        );
+        const bytes = Buffer.from(body.frame_hex, 'hex').length;
+        assert(bytes === 116, `frame is ${bytes} B, expected 116 B for 1 cell at hop 0`);
+
+        const decoded = decodeGridFrame(Buffer.from(body.frame_hex, 'hex'), orgKeys, { nowSec: nowSec() });
+        assert(decoded.ok, `v2 decode failed: ${decoded.reason}`);
+        assert(decoded.frame.payloadVer === 2, `payloadVer=${decoded.frame.payloadVer}`);
+        assert(decoded.frame.keyId === 1, `keyId=${decoded.frame.keyId}`);
+        assert(decoded.frame.ttlSec === 300, `ttlSec=${decoded.frame.ttlSec}`);
+        const cell = decoded.frame.cells.find((c) => c.cellId === haloCell);
+        assert(cell, 'the frame does not contain the requested cell');
+        assert(cell.level === 3, `cell level=${cell.level}, expected 3`);
+        assert(cell.reporterBucket === 0, `reporterBucket=${cell.reporterBucket}`);
+        // Version separation in both directions: the v2 frame is not a v1 HEATMAP frame.
+        const asV1 = decodeHeatmapFrame(Buffer.from(body.frame_hex, 'hex'), orgKeys, { nowSec: nowSec() });
+        assert(asV1.ok === false && asV1.reason === 'bad_payload_ver', `v2 read as v1: ${JSON.stringify(asV1)}`);
+
+        const after = await (await fetch(`${grid.base}/health`)).json();
+        assert(after.grid_cell_count === 1, `grid_cell_count=${after.grid_cell_count}`);
+        return (
+          `204 x3 then 429; 200 cell=${haloCell} level=${cell.level} bucket=${cell.reporterBucket} ` +
+          `frame=${bytes} B ttl=300 reemit=${body.reemit_sec} grid_cell_count=${after.grid_cell_count}`
+        );
+      } finally {
+        await stopServer(grid.child);
+      }
     });
   } finally {
     await stopServer(server.child);
