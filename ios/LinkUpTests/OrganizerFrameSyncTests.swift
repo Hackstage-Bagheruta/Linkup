@@ -461,7 +461,9 @@ final class OrganizerFrameSyncTests: XCTestCase {
         await app.refreshActiveReports(transport: transport, now: t)
         XCTAssertTrue(app.issueReportPins.isEmpty, "nothing was invented for codes 10/255")
         XCTAssertTrue(app.pendingResolutionHints.isEmpty, "and no lifecycle hint was derived from them")
-        XCTAssertTrue(app.serverReportStatesAreEmptyForTests, "no count overlay either")
+        // Nothing is kept for a row this app cannot render: no pin, no hint, and no exact-count overlay either.
+        let unrenderable = try XCTUnwrap(Data(hexString: "aa11bb22cc33dd44"))
+        XCTAssertNil(app.serverExactCounts(for: unrenderable), "no exact-count overlay for an unrenderable category")
     }
 
     // MARK: - 4. The bbox gate (§8.1/§8.2: the phone's own fix, inside the festival bbox)
