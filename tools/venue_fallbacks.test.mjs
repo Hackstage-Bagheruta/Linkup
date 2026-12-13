@@ -13,11 +13,14 @@
  * This gate reads the two Swift/Kotlin sources as text and compares the numbers they hardcode against
  * `fixtures/map/venues.json`. Node only, no build, no port code touched.
  *
- * Scope, deliberately: it compares every venue a catalog DECLARES (center, bbox, selection_bbox) and that the
- * catalog invents no venue id. It does NOT require both catalogs to declare every fixture venue — the Android
- * fallback today declares nibiru and halo but not beach_please, which is a real gap tracked separately
- * (`VenueCatalog.kt fallbackDefault()`); asserting presence here would make this gate red on an unrelated
- * defect and people would "fix" it by deleting the assertion.
+ * Scope: it compares every venue a catalog DECLARES (center, bbox, selection_bbox), that neither
+ * catalog invents a venue id, and — since 79c8c709 — that both catalogs declare EVERY venue in
+ * `fixtures/map/venues.json`. Presence used to be left out on purpose: the Android fallback declared
+ * nibiru and halo but not beach_please, a real gap tracked separately, and asserting presence here
+ * would have made this gate red on an unrelated defect until someone "fixed" it by deleting the
+ * assertion. That gap is closed (VenueCatalog.kt fallbackDefault() now declares beach_please, iOS
+ * already did), so the assertion is now the thing that keeps the next fixture venue from silently
+ * being unadmitted on the platform we ship to phones.
  *
  * A parser that cannot find a block FAILS rather than reporting zero venues, so a refactor of either fallback
  * turns this red instead of silently checking nothing.
@@ -137,6 +140,18 @@ function assertCatalogMatchesFixture(label, catalog, fixture) {
       );
     }
   }
+
+  // 79c8c709: the catalogs are what the app runs on when the venues asset is missing or unreadable, so
+  // a venue absent from a catalog is a venue an organizer cannot report at on that device at all.
+  const missing = [...fixture.keys()].filter((id) => !catalog.has(id));
+  assert.deepEqual(
+    missing,
+    [],
+    `${label}: does not declare ${missing.join(', ')} from fixtures/map/venues.json. With the venues ` +
+      'asset missing or unreadable the app falls back to this literal catalog, and admission is a union ' +
+      'over its selection_bbox boxes, so a report inside a missing venue is rejected with no way to fix ' +
+      'it from the app (that was Beach Please before 79c8c709). Add the entry; do not drop this assertion.',
+  );
 }
 
 test('the iOS fallback catalog hardcodes the fixture coordinates', () => {
@@ -158,4 +173,22 @@ test('the parsers see the venues they are supposed to compare (negative control)
   // And a deliberately wrong catalog must be rejected: the comparison is not a tautology.
   const wrong = new Map([['halo', { center: [0, 0], bbox: fixture.get('halo').bbox, selection_bbox: fixture.get('halo').selection_bbox }]]);
   assert.throws(() => assertCatalogMatchesFixture('control', wrong, fixture), /is \[0,0\] but fixtures\/map\/venues.json says/);
+});
+
+test('the presence assertion rejects a catalog that is missing a fixture venue (negative control)', () => {
+  // Proves the 79c8c709 assertion bites: a catalog whose coordinates are all correct but which omits
+  // one venue must fail, so it cannot be satisfied by "compare the venues you happen to declare".
+  const fixture = fixtureVenues();
+  for (const [label, parse, source] of [['ios', parseIosFallback, IOS], ['android', parseAndroidFallback, ANDROID]]) {
+    const full = parse(read(source));
+    assertCatalogMatchesFixture(`${label} (sanity: complete catalog passes)`, full, fixture);
+    const dropped = new Map(full);
+    const victim = fixture.has('beach_please') ? 'beach_please' : [...fixture.keys()].pop();
+    dropped.delete(victim);
+    assert.throws(
+      () => assertCatalogMatchesFixture(label, dropped, fixture),
+      new RegExp(`does not declare ${victim}`),
+      `${label}: dropping ${victim} must fail the gate`,
+    );
+  }
 });
