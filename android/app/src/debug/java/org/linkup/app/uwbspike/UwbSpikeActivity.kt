@@ -235,13 +235,13 @@ class UwbSpikeActivity : Activity() {
 
     private fun acceptPeerCode(raw: String) {
         when (val decoded = UwbSpikePayloadCodec.decode(raw)) {
-            is UwbSpikePayloadCodec.DecodeResult.Refused -> {
+            is UwbSpikePayloadCodec.SpikeDecodeResult.Refused -> {
                 peerSessionId = null
                 plan = null
                 log("refused: ${decoded.reason.wire} (${decoded.detail})")
             }
 
-            is UwbSpikePayloadCodec.DecodeResult.Decoded -> {
+            is UwbSpikePayloadCodec.SpikeDecodeResult.Decoded -> {
                 peerSessionId = decoded.sessionId
                 peerInput.setText(raw.trim())
                 log("peer code accepted, k=${decoded.fingerprint}")

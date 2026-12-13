@@ -80,9 +80,9 @@ object UwbSpikePayloadCodec {
         BAD_SESSION_ID("bad_session_id"),
     }
 
-    sealed class DecodeResult {
+    sealed class SpikeDecodeResult {
         /** A code we accept. [fingerprint] is the same 8 hex digits the QR carries in `k`. */
-        data class Decoded(val sessionId: ByteArray, val fingerprint: String) : DecodeResult() {
+        data class Decoded(val sessionId: ByteArray, val fingerprint: String) : SpikeDecodeResult() {
             override fun equals(other: Any?): Boolean =
                 other is Decoded && sessionId.contentEquals(other.sessionId) && fingerprint == other.fingerprint
 
@@ -90,7 +90,7 @@ object UwbSpikePayloadCodec {
         }
 
         /** A code we refuse. [detail] is for the screen's log line, never for a shipped string. */
-        data class Refused(val reason: CodecRefusal, val detail: String) : DecodeResult()
+        data class Refused(val reason: CodecRefusal, val detail: String) : SpikeDecodeResult()
     }
 
     /** `linkup://uwb-spike?v=1&c=<base64url id>&k=<fnv1a32 hex>` — the string the QR holds. */
@@ -102,62 +102,62 @@ object UwbSpikePayloadCodec {
     }
 
     /** Strict parse of the same string. Every shape rule is a refusal, never a repair. */
-    fun decode(raw: String): DecodeResult {
+    fun decode(raw: String): SpikeDecodeResult {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return DecodeResult.Refused(CodecRefusal.EMPTY, "no code")
+        if (trimmed.isEmpty()) return SpikeDecodeResult.Refused(CodecRefusal.EMPTY, "no code")
         // MUST-NOT first: a pasted Apple payload is named before anything else can look at it.
         if (looksLikeIosDiscoveryToken(trimmed.toByteArray(Charsets.ISO_8859_1))) {
-            return DecodeResult.Refused(CodecRefusal.IOS_DISCOVERY_TOKEN, "NIDiscoveryToken is not an Android session id")
+            return SpikeDecodeResult.Refused(CodecRefusal.IOS_DISCOVERY_TOKEN, "NIDiscoveryToken is not an Android session id")
         }
 
         val separator = trimmed.indexOf("://")
-        if (separator < 0) return DecodeResult.Refused(CodecRefusal.TRUNCATED, "no scheme separator")
+        if (separator < 0) return SpikeDecodeResult.Refused(CodecRefusal.TRUNCATED, "no scheme separator")
         val scheme = trimmed.substring(0, separator)
-        if (scheme != SCHEME) return DecodeResult.Refused(CodecRefusal.WRONG_SCHEME, scheme)
+        if (scheme != SCHEME) return SpikeDecodeResult.Refused(CodecRefusal.WRONG_SCHEME, scheme)
 
         val remainder = trimmed.substring(separator + 3)
         val queryStart = remainder.indexOf('?')
-        if (queryStart < 0) return DecodeResult.Refused(CodecRefusal.TRUNCATED, "no query")
+        if (queryStart < 0) return SpikeDecodeResult.Refused(CodecRefusal.TRUNCATED, "no query")
         val host = remainder.substring(0, queryStart)
-        if (host != HOST) return DecodeResult.Refused(CodecRefusal.WRONG_HOST, host)
+        if (host != HOST) return SpikeDecodeResult.Refused(CodecRefusal.WRONG_HOST, host)
 
         val parameters = LinkedHashMap<String, String>()
         for (pair in remainder.substring(queryStart + 1).split("&")) {
-            if (pair.isEmpty()) return DecodeResult.Refused(CodecRefusal.TRUNCATED, "dangling query separator")
+            if (pair.isEmpty()) return SpikeDecodeResult.Refused(CodecRefusal.TRUNCATED, "dangling query separator")
             val equals = pair.indexOf('=')
-            if (equals < 0) return DecodeResult.Refused(CodecRefusal.TRUNCATED, "query pair without '='")
+            if (equals < 0) return SpikeDecodeResult.Refused(CodecRefusal.TRUNCATED, "query pair without '='")
             val key = pair.substring(0, equals)
             val value = pair.substring(equals + 1)
-            if (key !in ALLOWED_PARAMETERS) return DecodeResult.Refused(CodecRefusal.UNEXPECTED_PARAMETER, key)
-            if (parameters.containsKey(key)) return DecodeResult.Refused(CodecRefusal.TRUNCATED, "duplicate $key")
+            if (key !in ALLOWED_PARAMETERS) return SpikeDecodeResult.Refused(CodecRefusal.UNEXPECTED_PARAMETER, key)
+            if (parameters.containsKey(key)) return SpikeDecodeResult.Refused(CodecRefusal.TRUNCATED, "duplicate $key")
             parameters[key] = value
         }
 
-        val version = parameters["v"] ?: return DecodeResult.Refused(CodecRefusal.TRUNCATED, "v missing")
-        val payload = parameters["c"] ?: return DecodeResult.Refused(CodecRefusal.TRUNCATED, "c missing")
-        val checksum = parameters["k"] ?: return DecodeResult.Refused(CodecRefusal.TRUNCATED, "k missing")
-        if (version != VERSION.toString()) return DecodeResult.Refused(CodecRefusal.WRONG_VERSION, version)
+        val version = parameters["v"] ?: return SpikeDecodeResult.Refused(CodecRefusal.TRUNCATED, "v missing")
+        val payload = parameters["c"] ?: return SpikeDecodeResult.Refused(CodecRefusal.TRUNCATED, "c missing")
+        val checksum = parameters["k"] ?: return SpikeDecodeResult.Refused(CodecRefusal.TRUNCATED, "k missing")
+        if (version != VERSION.toString()) return SpikeDecodeResult.Refused(CodecRefusal.WRONG_VERSION, version)
 
         val decoded = base64UrlDecode(payload)
-            ?: return DecodeResult.Refused(CodecRefusal.NOT_BASE64URL, payload.take(24))
+            ?: return SpikeDecodeResult.Refused(CodecRefusal.NOT_BASE64URL, payload.take(24))
         if (base64UrlEncode(decoded) != payload) {
-            return DecodeResult.Refused(CodecRefusal.NON_CANONICAL, payload.take(24))
+            return SpikeDecodeResult.Refused(CodecRefusal.NON_CANONICAL, payload.take(24))
         }
-        if (decoded.isEmpty()) return DecodeResult.Refused(CodecRefusal.TRUNCATED, "empty c")
+        if (decoded.isEmpty()) return SpikeDecodeResult.Refused(CodecRefusal.TRUNCATED, "empty c")
         // Named outright, before the checksum and before the size rule.
         if (looksLikeIosDiscoveryToken(decoded)) {
-            return DecodeResult.Refused(CodecRefusal.IOS_DISCOVERY_TOKEN, "${decoded.size} B Apple token")
+            return SpikeDecodeResult.Refused(CodecRefusal.IOS_DISCOVERY_TOKEN, "${decoded.size} B Apple token")
         }
-        if (decoded.size > MAX_CARRIER_BYTES) return DecodeResult.Refused(CodecRefusal.TOO_LARGE, "${decoded.size} B")
+        if (decoded.size > MAX_CARRIER_BYTES) return SpikeDecodeResult.Refused(CodecRefusal.TOO_LARGE, "${decoded.size} B")
 
         val expected = checksumHex(decoded)
         if (checksum.lowercase() != expected) {
-            return DecodeResult.Refused(CodecRefusal.TYPO, "expected $expected read ${checksum.lowercase()}")
+            return SpikeDecodeResult.Refused(CodecRefusal.TYPO, "expected $expected read ${checksum.lowercase()}")
         }
         if (decoded.size != SESSION_ID_BYTES) {
-            return DecodeResult.Refused(CodecRefusal.BAD_SESSION_ID, "${decoded.size} B, want $SESSION_ID_BYTES")
+            return SpikeDecodeResult.Refused(CodecRefusal.BAD_SESSION_ID, "${decoded.size} B, want $SESSION_ID_BYTES")
         }
-        return DecodeResult.Decoded(decoded, expected)
+        return SpikeDecodeResult.Decoded(decoded, expected)
     }
 
     /** Would this identifier fit the parked `RANGE` frame cap? Reported on screen; never enforced. */

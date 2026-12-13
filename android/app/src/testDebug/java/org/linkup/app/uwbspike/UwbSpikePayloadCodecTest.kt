@@ -37,12 +37,12 @@ class UwbSpikePayloadCodecTest {
         assertFalse("base64url must be unpadded: $payload", payload.contains("="))
 
         when (val decoded = UwbSpikePayloadCodec.decode(uri)) {
-            is UwbSpikePayloadCodec.DecodeResult.Decoded -> {
+            is UwbSpikePayloadCodec.SpikeDecodeResult.Decoded -> {
                 assertTrue("byte-for-byte round trip", decoded.sessionId.contentEquals(id))
                 assertEquals(UwbSpikePayloadCodec.checksumHex(id), decoded.fingerprint)
             }
 
-            is UwbSpikePayloadCodec.DecodeResult.Refused ->
+            is UwbSpikePayloadCodec.SpikeDecodeResult.Refused ->
                 throw AssertionError("own code refused: ${decoded.reason.wire} ${decoded.detail}")
         }
     }
@@ -54,10 +54,10 @@ class UwbSpikePayloadCodecTest {
         val typo = uri.dropLast(1) + if (uri.last() == 'a') "b" else "a"
 
         val refused = UwbSpikePayloadCodec.decode(typo)
-        assertTrue("expected a refusal, got $refused", refused is UwbSpikePayloadCodec.DecodeResult.Refused)
+        assertTrue("expected a refusal, got $refused", refused is UwbSpikePayloadCodec.SpikeDecodeResult.Refused)
         assertEquals(
             UwbSpikePayloadCodec.CodecRefusal.TYPO,
-            (refused as UwbSpikePayloadCodec.DecodeResult.Refused).reason,
+            (refused as UwbSpikePayloadCodec.SpikeDecodeResult.Refused).reason,
         )
     }
 
@@ -73,11 +73,11 @@ class UwbSpikePayloadCodecTest {
 
         for ((label, broken) in cases) {
             val refused = UwbSpikePayloadCodec.decode(broken)
-            assertTrue("$label must be refused, got $refused", refused is UwbSpikePayloadCodec.DecodeResult.Refused)
+            assertTrue("$label must be refused, got $refused", refused is UwbSpikePayloadCodec.SpikeDecodeResult.Refused)
             assertEquals(
                 "$label must be reported as truncation",
                 UwbSpikePayloadCodec.CodecRefusal.TRUNCATED,
-                (refused as UwbSpikePayloadCodec.DecodeResult.Refused).reason,
+                (refused as UwbSpikePayloadCodec.SpikeDecodeResult.Refused).reason,
             )
         }
     }
@@ -110,11 +110,11 @@ class UwbSpikePayloadCodecTest {
         val uri = uriFor(appleToken)
 
         val refused = UwbSpikePayloadCodec.decode(uri)
-        assertTrue("expected a refusal, got $refused", refused is UwbSpikePayloadCodec.DecodeResult.Refused)
+        assertTrue("expected a refusal, got $refused", refused is UwbSpikePayloadCodec.SpikeDecodeResult.Refused)
         assertEquals(
             "an Apple token must be named, not merely mistyped or mis-sized",
             UwbSpikePayloadCodec.CodecRefusal.IOS_DISCOVERY_TOKEN,
-            (refused as UwbSpikePayloadCodec.DecodeResult.Refused).reason,
+            (refused as UwbSpikePayloadCodec.SpikeDecodeResult.Refused).reason,
         )
     }
 
@@ -170,7 +170,7 @@ class UwbSpikePayloadCodecTest {
 
     private fun refusalOf(code: String): UwbSpikePayloadCodec.CodecRefusal {
         val result = UwbSpikePayloadCodec.decode(code)
-        assertTrue("expected a refusal for '$code', got $result", result is UwbSpikePayloadCodec.DecodeResult.Refused)
-        return (result as UwbSpikePayloadCodec.DecodeResult.Refused).reason
+        assertTrue("expected a refusal for '$code', got $result", result is UwbSpikePayloadCodec.SpikeDecodeResult.Refused)
+        return (result as UwbSpikePayloadCodec.SpikeDecodeResult.Refused).reason
     }
 }
