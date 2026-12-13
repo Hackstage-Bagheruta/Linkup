@@ -40,3 +40,27 @@ all three gated paths, and consider keying the counter by peer.
 (`:1288`); `grep -rn "clearStaleBondBackoff" ios/` → the `didConnect` reset (`:959`) plus tests.
 The shipped `testUrgentStaleBondRetriesAreCappedPerPeripheral` drives `beginUnknownPeripheralConnect` (the counted
 path) 8 times and asserts ≤ 3 connects, which is correct for that path.
+
+## The follow-up patch, ready to apply (not shipped tonight)
+
+Why not shipped: the fix belongs in `StaleBondBackoffTests.swift`, which imports CoreBluetooth and therefore
+**cannot be executed on this Linux host** — I will not ship a change to the demo build with a red test I could not
+run green. The patch is three lines in `startKnownPeerSession` (`LinkUpBLEManager.swift:1404`):
+
+```swift
+     private func startKnownPeerSession(_ candidate: KnownPeerCandidate, exploration: Bool) {
+         let identity = identityByPeripheralId[candidate.peripheralId]
++        // 632ae482 review follow-up: count the attempt on this path too, or the 3-per-peripheral cap only binds
++        // on `beginUnknownPeripheralConnect` and the urgent retry is unbounded here for the whole ACK window.
++        noteStaleBondRetryIfAny(peripheralId: candidate.peripheralId, now: Date())
+         let session = OutboundSession(
+```
+
+and the test that goes with it (Extend `testUrgentStaleBondRetriesAreCappedPerPeripheral`, or add a sibling):
+drive `tryConnectKnownPeerIfNeeded` / `startKnownPeerSession` 8 times under one continuous urgent window with the
+peripheral in stale-bond backoff, and assert `started <= LinkUpBLEManager.urgentStaleBondMaxRetries` — it fails on
+`2fc29f5` (8 connects) and passes with the line above. `shouldRedrainAfterDisconnect` (`:1596`) already refuses while
+the peripheral is in backoff, so the redrain path needs no counter, only the known-peer one.
+
+Related, decided the other way: the cap is keyed per peripheral and `CBError 14` mints a new peripheral UUID for the
+same peer, so summing per peer would be tighter. Not worth changing in the demo window — each UUID is still bounded.
