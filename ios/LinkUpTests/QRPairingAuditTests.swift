@@ -287,15 +287,28 @@ final class QRPairingAuditTests: XCTestCase {
         XCTAssertEqual(name, "Alex\tBob", "N-01 fixed? iOS now refuses all raw whitespace")
     }
 
-    /// N-02 (open, new in R2): the raw-whitespace/`+` rule was added to the pair branch but not
-    /// to the organizer branch, so `l=Main Stage` and `l=A+B` still parse on iOS while Android
-    /// refuses them. A blank label (`l=%20`) is also accepted here.
-    func testPinOrganizerLabelRawWhitespaceIsAccepted() throws {
+    /// N-02 (corrected in R3): the org branch applies the same raw `+`/U+0020 guard as the pair
+    /// branch (`IdentityCodec.swift:360-364`), so `l=Main Stage` and `l=A+B` are refused on iOS
+    /// too. What still diverges is the whitespace *class* (a raw TAB or newline parses on iOS,
+    /// Android refuses it) and the blank label `l=%20`.
+    func testGuardOrganizerLabelRawSpaceAndPlusAreRefused() throws {
+        let pk = try XCTUnwrap(Data(hexString: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"))
+        XCTAssertThrowsError(try QRPayload.decodeURI("linkup://org?v=1&kid=1&pk=\(pk.hexString)&l=Main Stage")) {
+            XCTAssertEqual($0 as? QRPayloadError, .invalidParameter("l"))
+        }
+        XCTAssertThrowsError(try QRPayload.decodeURI("linkup://org?v=1&kid=1&pk=\(pk.hexString)&l=A+B")) {
+            XCTAssertEqual($0 as? QRPayloadError, .invalidParameter("l"))
+        }
+    }
+
+    /// N-02 residue (open): a raw TAB in the organizer label parses on iOS, Android refuses any
+    /// raw whitespace (`QrPayloadCodec.kt:188`). A blank label (`l=%20`) is also accepted here.
+    func testPinOrganizerLabelRawTabIsAccepted() throws {
         let pk = try XCTUnwrap(Data(hexString: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"))
         XCTAssertEqual(
-            try QRPayload.decodeURI("linkup://org?v=1&kid=1&pk=\(pk.hexString)&l=Main Stage"),
-            .organizer(keyId: 1, publicKey: pk, label: "Main Stage"),
-            "N-02 fixed? the rule reached the org branch — update the finding"
+            try QRPayload.decodeURI("linkup://org?v=1&kid=1&pk=\(pk.hexString)&l=Main\tStage"),
+            .organizer(keyId: 1, publicKey: pk, label: "Main\tStage"),
+            "N-02 fixed? iOS now refuses all raw whitespace in l — update the finding"
         )
         XCTAssertEqual(
             try QRPayload.decodeURI("linkup://org?v=1&kid=1&pk=\(pk.hexString)&l=%20"),

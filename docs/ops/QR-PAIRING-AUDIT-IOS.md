@@ -823,11 +823,17 @@ inside `n` is accepted by iOS and refused by Android (`B-04v2`, `B-05v2`). Same 
 produced on one platform behaves differently on the other. Pin P5.
 *Severity: medium-low.* The name still renders, but a friend's row can contain a newline.
 
-**N-02 — the rule was never ported to the organizer branch.** On iOS only the `pair` branch
-got the raw-whitespace/`+` check; the `org` branch (`:344-365`) still accepts `l=Main Stage`,
-`l=A+B` and a blank `l=%20`. Android applies the rule to `l` (`QrPayloadCodec.kt:189-191`) and
-refuses a blank label. Measured `B-08`, `B-09`, `B-10`. Pin P8, P6.
-*Severity: low* (organizer keys, not friend pairing), but it is the same contract.
+**N-02 — the rule reached the organizer branch, but only half of it.** *(Corrected in R3, §8.7:
+R2 overstated this finding.)* The `org` branch **does** carry the raw `+`/U+0020 guard:
+`IdentityCodec.swift:360-364` is `!rawLabel.contains("+"), !rawLabel.contains(" ")`, the same
+predicate the `pair` branch applies to `n`. So `l=Main Stage` and `l=A+B` are **refused by iOS
+as well** (`B-08`, `B-09` agree with Android). What genuinely differs is the same asymmetry as
+N-01, now on the label: iOS refuses only U+0020 and `+`, Android refuses **any** raw whitespace
+(`QrPayloadCodec.kt:188`), so a raw TAB or newline in `l` is accepted by iOS (`B-18`, `B-19`,
+pin P8b). And a blank label written as `l=%20` decodes to `" "`, which passes iOS's
+`!decodedLabel.isEmpty` but fails Android's blank check (`B-10`, pin P6).
+*Severity: low* (organizer keys, not friend pairing), but it is the same contract — and one
+predicate applied to both fields on both platforms closes N-01 and N-02 together.
 
 **N-03 — nothing pins the v2 field set across platforms.** Both encoders emit
 `pk, ik, t` in that order and both decoders are order-insensitive, but no fixture or test
@@ -836,17 +842,18 @@ rename of `ik` would have passed CI on both platforms and only failed in the fie
 covered by `qr-34`, `qr-35`…`qr-39`, `qr-enc-07` and `Guard R2`. Pin P7 documents that
 parameter order remains unspecified.
 
-### 8.4 Real output at main (R2)
+### 8.4 Real output at main (R3, corrected)
 
 ```
 $ node --test tools/qr-audit/qr-pairing.test.mjs
-# tests 132
-# pass 132
-# fail 0        (54-row parity matrix, 41+7 fixture vectors, 8 pins, 9 guards)
+# tests 133
+# pass 133
+# fail 0        (54-row parity matrix, 41+7 fixture vectors, 9 pins, 7 guards)
 
 $ node tools/qr-audit/qr-audit.mjs | tail -3
 10 encode inputs, 3 divergent.
 TOTAL divergent inputs: 11
+   (61 app-level inputs, 8 divergent — header line of the same run)
 ```
 
 The 11 divergent inputs, i.e. the complete open divergence surface of §8:
@@ -856,14 +863,18 @@ DIVERGE B-04v2  raw TAB in n (v2)            iOS ACCEPT "Alex\tBob"   And REFUSE
 DIVERGE B-05v2  raw newline in n (v2)        iOS ACCEPT "Alex\nBob"   And REFUSE raw whitespace   (N-01)
 DIVERGE B-06v2  encoded blank name (v2)      iOS ACCEPT "  "          And REFUSE blank name       (F-06)
 DIVERGE B-07v2  encoded ideographic space    iOS ACCEPT "　"           And REFUSE blank name       (F-06)
-DIVERGE B-08    raw space in org label       iOS ACCEPT               And REFUSE raw whitespace   (N-02)
-DIVERGE B-09    raw plus in org label        iOS ACCEPT "A+B"         And REFUSE raw whitespace   (N-02)
 DIVERGE B-10    blank org label              iOS ACCEPT " "           And REFUSE blank label      (N-02)
+DIVERGE B-18    raw TAB in org label         iOS ACCEPT "Main\tStage" And REFUSE raw whitespace   (N-02)
+DIVERGE B-19    raw newline in org label     iOS ACCEPT "Main\nStage" And REFUSE raw whitespace   (N-02)
 DIVERGE B-11v2  raw astral char in n (v2)    iOS ACCEPT "🎵"          And ACCEPT "??"             (F-07)
 DIVERGE G-02    v1 encode "Alex "            iOS n=Alex%20            And n=Alex                  (F-09)
 DIVERGE G-03    v1 encode " Alex"            iOS n=%20Alex            And n=Alex                  (F-09)
 DIVERGE G-10    v2 encode "Alex "            iOS n=Alex%20            And n=Alex                  (F-09)
 ```
+
+`B-08` (raw space in the organizer label) and `B-09` (raw `+` in it) are **AGREE REFUSE**: R2
+listed them as divergences because `tools/qr-audit/ios_qr.mjs` had dropped the guard that
+`IdentityCodec.swift:360-364` does apply — see §8.7.
 
 Everything else agrees, including the paths a demo actually walks: `A-01` v2 friend QR
 (accept, token preserved), `A-02`/`A-04` own QR (both refuse, same words), `A-03` old-build
@@ -896,3 +907,37 @@ and all 6 malformed-base64url shapes (`D-01`…`D-06`).
    and it is the only gate that compares the two platforms against one contract.
 6. F-02 is the one open user-facing hole left: an inbound message from an unpaired phone is
    stored, may notify, and has nowhere to be read.
+
+### 8.7 R3 correction — R2 overstated N-02
+
+R2 (`5fcbfce`) reported N-02 as "the raw-whitespace rule was never ported to the organizer
+branch", with `B-08`/`B-09` as evidence that iOS accepts a raw space or `+` in `l`. That is
+wrong against the same commit the rest of R2 measured. `IdentityCodec.swift:360-364` applies
+exactly the same guard to `l` as to `n`:
+
+```swift
+guard !rawLabel.contains("+"),
+      !rawLabel.contains(" "),
+      let decodedLabel = rfc3986PercentDecode(rawLabel),
+      !decodedLabel.isEmpty else {
+    throw QRPayloadError.invalidParameter("l")
+}
+```
+
+The source of the error was the audit harness, not the app: `tools/qr-audit/ios_qr.mjs`'s `org`
+branch percent-decoded `l` and checked only for emptiness, silently omitting the guard it
+transcribes correctly for `n` twenty lines above. A harness that under-checks its subject
+manufactures divergences. It did, three times over: two spurious "DIVERGE" rows (`B-08`,
+`B-09`) and one pin (`P8`) asserting the non-existent acceptance, which would have failed
+loudly the moment anyone ran it against a real Swift build — the failure CI job `ios` would
+eventually have produced.
+
+Fixed here: `ios_qr.mjs` carries the guard; `P8` became a **guard** (both refuse); `P8b` pins
+the divergence that actually exists (a raw TAB or newline in `l`, rows `B-18`/`B-19`); N-02 in
+§8.3 and the §8.4 table now state the corrected finding. N-02's actionable residue is
+unchanged and still worth doing: one whitespace predicate shared by `n` and `l` on both
+platforms (§8.6 item 1).
+
+Verified after the change, on this branch: `node --test tools/qr-audit/qr-pairing.test.mjs` →
+`# tests 133 # pass 133 # fail 0`; `node tools/qr-audit/qr-audit.mjs` → `61 inputs, 8
+divergent` + `10 encode inputs, 3 divergent` = `TOTAL divergent inputs: 11`.

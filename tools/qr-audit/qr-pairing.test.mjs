@@ -323,10 +323,19 @@ test('Pin P5 (NEW N-01): a raw TAB inside n — iOS accepts, Android rejects any
   assert.equal(android.parse(rawTab).ok, false);
 });
 
-test('Pin P8 (NEW N-02): a raw SPACE in the organizer label — iOS accepts, Android rejects', () => {
+test('Guard P8 (N-02, corrected R3): a raw SPACE in the organizer label — both refuse', () => {
   const uri = `linkup://org?v=1&kid=1&pk=${PK}&l=Main Stage`;
-  assert.equal(ios.decodeURI(uri).label, 'Main Stage',
-    'N-02 fixed? the raw-whitespace rule reached iOS org as well — update the finding');
+  // IdentityCodec.swift:360-364 carries the same raw '+' / U+0020 guard on the org branch as on
+  // `n`. R2 @5fcbfce omitted it from the transcription and mis-reported B-08/B-09 as open.
+  assert.throws(() => ios.decodeURI(uri), (e) => e.detail === 'l',
+    'N-02 regressed? iOS now accepts a raw space in l — re-measure §8.3');
+  assert.equal(android.parse(uri).ok, false);
+});
+
+test('Pin P8b (N-02, corrected R3): a raw TAB in the organizer label — iOS accepts, Android rejects any whitespace', () => {
+  const uri = `linkup://org?v=1&kid=1&pk=${PK}&l=Main\tStage`;
+  assert.equal(ios.decodeURI(uri).label, 'Main\tStage',
+    'N-02 fixed? iOS now refuses all raw whitespace in l — update the finding');
   assert.equal(android.parse(uri).ok, false);
 });
 

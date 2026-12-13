@@ -279,7 +279,15 @@ export function decodeURI(uri) {
         throw new QRPayloadError('invalidParameter', 'pk');
       }
       if (!params.has('l')) throw new QRPayloadError('missingParameter', 'l');
-      const label = rfc3986PercentDecode(params.get('l'));
+      const rawLabel = params.get('l');
+      // L360-364: the org branch *does* carry the raw '+' / U+0020 guard, exactly like `n`.
+      // R2 @5fcbfce dropped it from this transcription, so B-08/B-09 were reported as
+      // divergences that do not exist on main. The real label divergence is the whitespace
+      // *class* (raw TAB / newline, B-18/B-19) plus the blank `%20` label (B-10).
+      if (rawLabel.includes('+') || rawLabel.includes(' ')) {
+        throw new QRPayloadError('invalidParameter', 'l');
+      }
+      const label = rfc3986PercentDecode(rawLabel);
       if (label === null || label.length === 0) throw new QRPayloadError('invalidParameter', 'l');
       return { kind: 'org', keyId: Number(kidStr), publicKey, label };
     }

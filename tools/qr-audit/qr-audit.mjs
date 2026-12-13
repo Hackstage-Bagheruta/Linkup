@@ -67,6 +67,8 @@ const cases = [
   ['B-08', 'raw space in org label', `linkup://org?v=1&kid=1&pk=${PK}&l=Main Stage`],
   ['B-09', 'raw plus in org label', `linkup://org?v=1&kid=1&pk=${PK}&l=A+B`],
   ['B-10', 'blank org label', `linkup://org?v=1&kid=1&pk=${PK}&l=%20`],
+  ['B-18', 'raw TAB in org label', `linkup://org?v=1&kid=1&pk=${PK}&l=Main\tStage`],
+  ['B-19', 'raw newline in org label', `linkup://org?v=1&kid=1&pk=${PK}&l=Main\nStage`],
   ['B-11', 'raw astral char in n', `linkup://pair?v=1&id=${A}&n=${EMOJI}`],
   // The same inputs on the live v2 path: since both apps refuse every v1 QR outright
   // (keyless friend), a v1-branch codec difference no longer reaches the user. On v2 it does.
