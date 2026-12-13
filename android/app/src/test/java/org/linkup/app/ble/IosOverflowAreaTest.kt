@@ -61,7 +61,7 @@ class IosOverflowAreaTest {
         assertEquals(IosOverflowArea.PAYLOAD_BYTES, f.data.size)
         assertEquals(f.data.size, f.mask.size)
         assertArrayEquals(hex("ff 00 00 00 00 00 00 00 00 20 00 00 00 00 00 00 00"), f.mask)
-        assertArrayEquals(IosOverflowArea.payloadWithBits(69), f.data)
+        assertArrayEquals(hex("01 00 00 00 00 00 00 00 00 20 00 00 00 00 00 00 00"), f.data)
         // Other apps' bits must not stop the match: (advert AND mask) == (data AND mask).
         val advert = IosOverflowArea.payloadWithBits(3, 69, 120)
         for (i in f.data.indices) {
