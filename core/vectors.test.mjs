@@ -40,7 +40,12 @@ test('discovery finds every core/*/gen_*.mjs, including the two CI never listed'
   const onDisk = generatorsOnDisk(REPO);
   const discovered = discoverGenerators(REPO).map((p) => p.split(path.sep).join('/'));
   assert.deepEqual(discovered, onDisk, 'the guard must cover exactly the generators on disk');
-  assert.ok(discovered.length >= 14, `expected at least 14 generators, found ${discovered.length}`);
+  // No literal floor on purpose: the generator set grows (this branch added gen_indoor_fix.mjs, RADAR-WALK-1
+  // adds gen_walk.mjs), so any hardcoded number is stale the moment someone lands one — and a stale number
+  // that happens to still pass is exactly the "green step list says nothing" failure this guard exists to
+  // stop. `discovered == onDisk` above is the real assertion; this only keeps "discovered nothing at all"
+  // from passing vacuously.
+  assert.ok(discovered.length > 0, 'discovery found no generators at all');
   // The two that the hand-written CI step list silently skipped until this branch.
   assert.ok(discovered.includes('core/radar/gen_rssi_est.mjs'), 'gen_rssi_est.mjs must be covered');
   assert.ok(discovered.includes('core/signal/gen_parity.mjs'), 'gen_parity.mjs must be covered');

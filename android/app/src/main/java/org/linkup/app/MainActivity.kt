@@ -29,11 +29,8 @@ import android.os.Vibrator
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
-import android.text.SpannableString
-import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
-import android.text.style.ForegroundColorSpan
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import android.view.Gravity
@@ -97,7 +94,6 @@ import org.linkup.app.protocol.ReportStatus
 import org.linkup.app.protocol.UsernameValidationResult
 import org.linkup.app.protocol.UsernameValidator
 import org.linkup.app.signal.CompassAccuracy
-import org.linkup.app.signal.FusedCrowdLevel
 import org.linkup.app.signal.RadarHeading
 import org.linkup.app.ui.AnnouncementsNavController
 import org.linkup.app.ui.AnnouncementsNavSnapshot
@@ -216,10 +212,6 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var radarLimitedModeMessage: TextView
     private lateinit var radarLimitedModeAction: TextView
     private lateinit var radarLimitedModeSettings: TextView
-    private lateinit var nearbyHllPill: TextView
-    private lateinit var crowdLevelChipView: TextView
-    private lateinit var meNameView: TextView
-    private lateinit var meIdView: TextView
     private lateinit var radarHeadingToggle: TextView
     private lateinit var radarCanvas: RadarCanvasView
     private var currentHeadingAccuracy: Int = CompassAccuracy.MEDIUM
@@ -282,7 +274,6 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var festivalMapView: FestivalMapView? = null
     private var mapLifecycleStarted = false
     private var mapLifecycleResumed = false
-    private lateinit var stagesHllHeaderChip: TextView
     private lateinit var stageCardsContainer: LinearLayout
     private lateinit var announcementsEntryCard: LinearLayout
     private lateinit var announcementsIconView: TextView
@@ -2124,6 +2115,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         val btEnabled = isBluetoothAdapterEnabled()
         val pillState = ReleaseWording.radarStatusState(running, hasBlePerms, btEnabled)
         bleStatusPill.text = ReleaseWording.radarStatusText(running, hasBlePerms, btEnabled)
+        bleStatusPill.visibility = if (pillState == ReleaseWording.RadarPillState.ACTIVE) View.GONE else View.VISIBLE
         when (pillState) {
             ReleaseWording.RadarPillState.ACTIVE -> {
                 bleStatusPill.setTextColor(green)
@@ -2146,42 +2138,6 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         // P1 11a6cd45: Limited Read-Only Mode notice (see renderLimitedModeBanner).
         renderLimitedModeBanner()
-
-        val peopleCrowd = svc.crowdPeopleEstimate()
-        nearbyHllPill.text = peopleCrowd.displayText
-        stagesHllHeaderChip.text = peopleCrowd.displayText
-
-        val fusedCrowd = svc.fusedCrowdLevel()
-        if (fusedCrowd != null) {
-            val chipColor = when (fusedCrowd.level) {
-                0, 1 -> green
-                2 -> yellow
-                3 -> orange
-                else -> red
-            }
-            val levelWord = ReleaseWording.crowdLevelWord(fusedCrowd.level)
-            val place = svc.crowdStageName()?.let { "at $it" } ?: "near you"
-            val srcSuffix = if (fusedCrowd.source == FusedCrowdLevel.Source.ORGANIZER) " \u00B7 from organizers" else ""
-            crowdLevelChipView.text = "$levelWord $place$srcSuffix"
-            crowdLevelChipView.setTextColor(chipColor)
-            crowdLevelChipView.background = rounded(withAlpha(chipColor, 0.16f), 16)
-            crowdLevelChipView.visibility = View.VISIBLE
-        } else {
-            crowdLevelChipView.visibility = View.GONE
-        }
-
-        val ownName = svc.identityStore.getDisplayName()
-        val meSpan = SpannableString("Me: $ownName").apply {
-            setSpan(ForegroundColorSpan(violet), 4, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        meNameView.text = meSpan
-        val debugId = DeveloperTools.formatDebugOwnId(svc.ownUserId)
-        if (debugId != null) {
-            meIdView.text = debugId
-            meIdView.visibility = View.VISIBLE
-        } else {
-            meIdView.visibility = View.GONE
-        }
 
         val allPeers = svc.peerRegistry.snapshots()
         val pairedLive = allPeers.filter { it.isPaired }
@@ -2631,45 +2587,6 @@ class MainActivity : Activity(), LinkUpUiListener {
             })
         }
 
-        // Row 3: 4-segment crowd meter + Org label on left, blue HLL pill on right (matches iOS stages.png)
-        val bottomRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10), 0, 0)
-        }
-        val crowdLevel = CrowdScale.clampedLevel(card.organizerCrowd ?: 0)
-        val crowdBarColor = CrowdScale.colorForLevel(crowdLevel)
-        val meterRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        for (seg in 1..4) {
-            meterRow.addView(View(this).apply {
-                val segColor = if (seg <= crowdLevel) crowdBarColor else LinkUpTheme.glassBorder
-                background = rounded(segColor, 4)
-                layoutParams = LinearLayout.LayoutParams(dp(18), dp(8)).apply { marginEnd = dp(4) }
-            })
-        }
-        meterRow.addView(TextView(this).apply {
-            text = ReleaseWording.crowdLabel(card.organizerCrowd)
-            setTextColor(if (card.organizerCrowd != null) crowdBarColor else secondary)
-            textSize = 11f
-            setTypeface(null, if (card.organizerCrowd != null) Typeface.BOLD else Typeface.NORMAL)
-            setPadding(dp(4), 0, 0, 0)
-        })
-        bottomRow.addView(meterRow)
-
-        bottomRow.addView(TextView(this).apply {
-            text = card.peopleEstimate.displayText
-            setTextColor(accent)
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            background = rounded(withAlpha(accent, 0.14f), 12)
-            setPadding(dp(9), dp(3), dp(9), dp(3))
-        })
-        item.addView(bottomRow)
-
         if (card.createdAt > 0) {
             item.addView(TextView(this).apply {
                 text = ReleaseWording.OFFICIAL_STAGE_UPDATE
@@ -2972,20 +2889,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
             }
         }
-        val pillSpacer = View(this@MainActivity).apply {
-            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-        }
-        nearbyHllPill = TextView(this@MainActivity).apply {
-            text = ReleaseWording.CROWD_UNAVAILABLE
-            setTextColor(accent)
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            background = rounded(withAlpha(accent, 0.16f), 20)
-            setPadding(dp(11), dp(6), dp(11), dp(6))
-        }
         statusRow.addView(bleStatusPill)
-        statusRow.addView(pillSpacer)
-        statusRow.addView(nearbyHllPill)
         addView(statusRow)
 
         radarBluetoothOffBanner = buildBluetoothOffBanner()
@@ -2993,41 +2897,11 @@ class MainActivity : Activity(), LinkUpUiListener {
         radarLimitedModeBanner = buildLimitedModeBanner()
         addView(radarLimitedModeBanner)
 
-        // CAL-3: crowd level where you are (fresh organizer stage level wins, else local close ring).
-        crowdLevelChipView = TextView(this@MainActivity).apply {
-            text = ""
-            setTextColor(green)
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            background = rounded(withAlpha(green, 0.16f), 16)
-            setPadding(dp(11), dp(5), dp(11), dp(5))
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(8) }
-        }
-        addView(crowdLevelChipView)
-
-        // Row 2: Me: <name>  |  ID <shortHex>
         val idRow = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
             setPadding(dp(2), 0, dp(2), dp(12))
         }
-        meNameView = TextView(this@MainActivity).apply {
-            text = "Me: LinkUp"
-            setTextColor(secondary)
-            textSize = 12f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        meIdView = TextView(this@MainActivity).apply {
-            text = ""
-            setTextColor(secondary)
-            typeface = Typeface.MONOSPACE
-            textSize = 12f
-            visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
-        }
-        idRow.addView(meNameView)
         radarHeadingToggle = TextView(this@MainActivity).apply {
             text = "Heading up"
             setTextColor(accent)
@@ -3048,7 +2922,6 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
         }
         idRow.addView(radarHeadingToggle)
-        idRow.addView(meIdView)
         addView(idRow)
 
         // Radar scope card (300dp height, 20dp corner radius)
@@ -3303,13 +3176,6 @@ class MainActivity : Activity(), LinkUpUiListener {
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        stagesHllHeaderChip = TextView(this@MainActivity).apply {
-            text = "\u2014"
-            setTextColor(accent)
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-        }
-        headerRow.addView(stagesHllHeaderChip)
         addView(headerRow)
 
         // Grouped stage cards container
@@ -3319,12 +3185,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         addView(stageCardsContainer)
 
-        addView(TextView(this@MainActivity).apply {
-            text = ReleaseWording.STAGES_FOOTER
-            setTextColor(secondary)
-            textSize = 12f
-            setPadding(dp(4), dp(8), dp(4), dp(14))
-        })
+
     }
 
 
