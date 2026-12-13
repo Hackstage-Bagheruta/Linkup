@@ -170,13 +170,30 @@ final class BearingLatchTests: XCTestCase {
     func testRule4TravelDropsTheBearing() {
         var latch = BearingLatch()
         obtain(&latch, travel: 2.0)
-        // 3.0 m of travel: still inside the budget (the rule is strictly greater).
-        XCTAssertNil(latch.update(nowMs: 1_500, peerKey: "a", rangeM: 4.0, travelM: 5.0, solve: nil))
+        // UWB-DIRECTION-ACCURACY (task 194edba9): this test USED to assert that 3.0 m of travel at a 4 m standoff
+        // was still inside the budget. That expectation was itself the defect: 3 m at 4 m is 36.9 deg of accumulated
+        // bearing error held behind a single-digit wedge, and at the 2 m standoff the screen actually uses it is 56 deg.
+        // The budget is `tan(25 deg) x standoff` now, so at 4 m it is 1.865 m and the boundary moved with it. The
+        // old numbers are not relaxed anywhere else: the 25 deg contract is pinned end-to-end in
+        // `BearingLatchStalenessTests`.
+        XCTAssertEqual(BearingLatch.travelBudgetM(standoffM: 4.0), 1.8652, accuracy: 0.001)
+        XCTAssertEqual(BearingLatch.maxTravelM, 3.0, "the cap still applies to distant peers")
+        // 1.86 m of travel at 4 m: still inside the budget (the rule is strictly greater).
+        XCTAssertNil(latch.update(nowMs: 1_500, peerKey: "a", rangeM: 4.0, travelM: 3.86, solve: nil))
         XCTAssertNotNil(latch.held)
-        // 3.1 m: the bearing from the old point is no longer the bearing.
-        XCTAssertEqual(latch.update(nowMs: 1_600, peerKey: "a", rangeM: 4.0, travelM: 5.1, solve: nil), .travelled)
+        // 1.87 m: the bearing from the old point is no longer the bearing.
+        XCTAssertEqual(latch.update(nowMs: 1_600, peerKey: "a", rangeM: 4.0, travelM: 3.87, solve: nil), .travelled)
         XCTAssertNil(latch.held)
-        XCTAssertEqual(BearingLatch.maxTravelM, 3.0)
+    }
+
+    func testRule4BudgetGrowsWithStandoffAndIsCappedForDistantPeers() {
+        // A bearing is a direction FROM A POINT: the error a hold accumulates is atan(travel / standoff), so the
+        // budget has to know the standoff. 25 deg is the number the Find screen already refuses arrows beyond.
+        XCTAssertEqual(BearingLatch.maxHoldErrorDeg, 25.0, "must stay equal to FindCompass.maxWedgeDeg")
+        XCTAssertEqual(BearingLatch.travelBudgetM(standoffM: 2.0), 0.9326, accuracy: 0.001)
+        XCTAssertEqual(BearingLatch.travelBudgetM(standoffM: 8.0), 3.0, accuracy: 0.001, "capped for distant peers")
+        XCTAssertEqual(BearingLatch.travelBudgetM(standoffM: nil), BearingLatch.maxTravelM,
+                       "an unknown standoff keeps the historical cap; rule 3 bounds that case on time")
     }
 
     func testRule4FiresInEitherDirectionOfTravel() {

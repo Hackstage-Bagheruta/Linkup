@@ -82,7 +82,18 @@ public struct BearingLatch: Equatable, Sendable {
     public static let maxDistanceJumpM = 1.5
     /// RULE 4: own-travel budget since the bearing was obtained, metres. `atan(3 / 2)` = 56°, well past the ±25°
     /// wedge `FindCompass` refuses beyond, so past this the arrow points where the peer no longer is.
+    ///
+    /// UWB-DIRECTION-ACCURACY (task 194edba9): this used to be the WHOLE rule, and it is the wrong shape. A held
+    /// bearing is a bearing FROM A POINT, so the error a hold accumulates is `atan(travel / standoff)` — it depends
+    /// on how far away the peer is, which a constant cannot know. A constant 3 m is 6.4° of error at 26 m and
+    /// **56° at the 2 m standoff this latch is actually used at**, and a 56° arrow drawn inside a ±2° wedge is the
+    /// "distance right, direction off" report this task exists to explain. So the budget is now the travel that
+    /// keeps the hold inside `maxHoldErrorDeg`, capped at this value for distant peers.
     public static let maxTravelM = 3.0
+    /// The largest bearing error a HOLD is allowed to accumulate, degrees. Deliberately the same number as
+    /// `FindCompass.maxWedgeDeg`: the screen refuses to draw an arrow whose wedge exceeds 25°, so a hold that
+    /// silently drifts past 25° while carrying a 2° wedge is a defect in one component and a lie in the other.
+    public static let maxHoldErrorDeg = 25.0
 
     // MARK: State
 
@@ -93,6 +104,9 @@ public struct BearingLatch: Equatable, Sendable {
     public private(set) var lastSampleMs: Int64?
     /// The newest peer range, metres.
     public private(set) var lastRangeM: Double?
+    /// The newest walker travel, metres. Read by `sigmaDeg(for:)`, because the uncertainty of a HELD bearing
+    /// grows with travel and the displayed wedge has to say so.
+    public private(set) var lastTravelM: Double?
 
     public init() {}
 
@@ -133,6 +147,7 @@ public struct BearingLatch: Equatable, Sendable {
             lastSampleMs = nowMs
             lastRangeM = rangeM
         }
+        if travelM.isFinite { lastTravelM = travelM }
         if let holding = held {
             // RULE 3 — the measurement stopped arriving. A bearing obtained before any range was ever seen is timed
             // from the moment it was obtained, so no held arrow can be immortal. Note that this rule and rule 2 are
@@ -149,7 +164,8 @@ public struct BearingLatch: Equatable, Sendable {
                 return .distanceJumped
             }
             // RULE 4 — the walker has moved far enough that the bearing from the old point is no longer the bearing.
-            if travelM.isFinite, abs(travelM - holding.travelM) > Self.maxTravelM {
+            // The budget is the STANDOFF's, not a constant: the error a hold accumulates is atan(travel / standoff).
+            if travelM.isFinite, abs(travelM - holding.travelM) > Self.travelBudgetM(standoffM: holding.rangeM) {
                 held = nil
                 return .travelled
             }
@@ -172,10 +188,34 @@ public struct BearingLatch: Equatable, Sendable {
         return nil
     }
 
-    /// The `±sigma` of the held bearing for `peerKey`, or `nil`. The Find screen draws its wedge from this: a
-    /// latched bearing carries the solver's own sigma, so the arrow is drawn as wide as the measurement was.
+    /// How far the walker may travel while holding a bearing at `standoffM`, metres.
+    ///
+    /// `tan(maxHoldErrorDeg) x standoff`, capped at `maxTravelM`. An unknown standoff keeps the historical cap:
+    /// with no range there is nothing to be clever about, and rule 3 bounds that case on time anyway.
+    public static func travelBudgetM(standoffM: Double?) -> Double {
+        guard let standoffM, standoffM.isFinite, standoffM > 0 else { return maxTravelM }
+        let budget = tan(maxHoldErrorDeg * Double.pi / 180) * standoffM
+        return min(maxTravelM, budget)
+    }
+
+    /// The bearing error a hold has accumulated by travelling, degrees: `atan(travel / standoff)`.
+    public static func travelGrowthDeg(standoffM: Double?, travelM: Double) -> Double {
+        guard let standoffM, standoffM.isFinite, standoffM > 0,
+              travelM.isFinite, travelM > 0 else { return 0 }
+        return atan(travelM / standoffM) * 180 / Double.pi
+    }
+
+    /// The `±sigma` of the held bearing for `peerKey`, or `nil`. The Find screen draws its wedge from this.
+    ///
+    /// UWB-DIRECTION-ACCURACY (task 194edba9): this used to return `held.sigmaDeg` — the solver's sigma at the
+    /// INSTANT the bearing was obtained — for as long as the hold survived, however far the walker walked. That
+    /// made the wedge a lie in the optimistic direction: a measured 54.5° of true error behind a ±2.0° cone. The
+    /// solver's sigma is still the floor (the measurement was that good when it was taken); the travel the hold
+    /// has since accumulated is added to it in quadrature-free degrees, because the two are not independent
+    /// noises but one measured number plus one geometric drift.
     public func sigmaDeg(for peerKey: String) -> Double? {
         guard let held, held.peerKey == peerKey, held.sigmaDeg.isFinite else { return nil }
-        return held.sigmaDeg
+        let travelled = (lastTravelM ?? held.travelM) - held.travelM
+        return held.sigmaDeg + Self.travelGrowthDeg(standoffM: held.rangeM, travelM: travelled)
     }
 }
