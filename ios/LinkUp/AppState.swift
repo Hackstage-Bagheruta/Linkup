@@ -554,6 +554,16 @@ final class AppState: ObservableObject {
     private let autoStartsTransport: Bool
     private let headingMonitor = HeadingMonitor()
     private var seenNamesByUserId: [Data: String] = [:]
+    /// BUGHUNT-1 F1: a peer that has not advertised for this long is no longer "nearby".
+    ///
+    /// `discoveredPeers` was append-only: a friend who walked away kept the RSSI, the CAL-2 band and the derived
+    /// distance of their last advert, and the radar list ("Friends nearby") has no age gate of its own, so it
+    /// went on saying "Very close · About 1 m" hours later. 20 s is twice the CAL-2 10 s window and ~10 crowd
+    /// ticks, so a peer that is genuinely there is never dropped by a missed advert.
+    static let peerStaleAfterSec: TimeInterval = 20
+    /// BUGHUNT-1 F1: cap on the remembered `user_id → name` map (peer-controlled keys: any phone can present a
+    /// fresh `user_id`, and a name is cosmetic — hop traces fall back to hex when it is evicted).
+    static let maxRememberedPeerNames = 512
     private var cancellables: Set<AnyCancellable> = []
     private var started = false
     private var didRequestNotificationPermission = false
@@ -1682,13 +1692,21 @@ final class AppState: ObservableObject {
         )
     }
 
-    private func handlePeerDiscovered(userId: Data, name: String, rssi: Int, peripheralId: UUID) {
+    private func handlePeerDiscovered(
+        userId: Data,
+        name: String,
+        rssi: Int,
+        peripheralId: UUID,
+        now: Date = Date()
+    ) {
         guard userId != ownUserId else { return }
         if !name.isEmpty {
+            if seenNamesByUserId[userId] == nil, seenNamesByUserId.count >= Self.maxRememberedPeerNames {
+                seenNamesByUserId.removeAll(keepingCapacity: true)
+            }
             seenNamesByUserId[userId] = name
         }
 
-        let now = Date()
         #if DEBUG
         let t = now.timeIntervalSince1970
         // CAL-3 batching: the finished bucket's ambient adverts may still be in the batcher; feed them
@@ -1751,6 +1769,23 @@ final class AppState: ObservableObject {
             )
         }
         discoveredPeers.sort { $0.smoothedRSSI > $1.smoothedRSSI }
+    }
+
+    /// BUGHUNT-1 F1: drops peers whose last advert is older than `peerStaleAfterSec`, together with their CAL-2
+    /// filter state, so the radar list, `radar3SeenAgo` and the "Friends nearby" count all describe *now*.
+    ///
+    /// Called from the 2 s crowd tick (`refreshCrowdDisplay`), which is also the first thing that runs when the
+    /// app comes back to the foreground — exactly where the list used to stay frozen at the last background
+    /// advert. Peer-keyed state belonging to friends survives (a friend's history is managed by
+    /// `radar6PeerHistory` / `locationSharing`, not here).
+    private func pruneStalePeers(now: Date) {
+        guard !discoveredPeers.isEmpty else { return }
+        let before = discoveredPeers.count
+        discoveredPeers.removeAll { now.timeIntervalSince($0.lastSeen) > Self.peerStaleAfterSec }
+        let removed = before - discoveredPeers.count
+        guard removed > 0 else { return }
+        let live = Set(discoveredPeers.map(\.userId))
+        rssiTrackersByPeer = rssiTrackersByPeer.filter { live.contains($0.key) }
     }
 
     /// CAL-3: stage the phone is in, from the latest fresh location fix and the map's stage polygons.
@@ -1887,6 +1922,7 @@ final class AppState: ObservableObject {
 
     func refreshCrowdDisplay(now: Date = Date()) {
         let t = now.timeIntervalSince1970
+        pruneStalePeers(now: now)
         // CAL-3: geofenced stage (nil = "Near you") replaces stages.first.
         let stage = geofencedStageName(now: now)
         if stage != crowdStageName {
@@ -1986,6 +2022,19 @@ final class AppState: ObservableObject {
         eventLogger.clear()
         logByteCount = 0
         logEventCount = 0
+    }
+
+    // MARK: - BUGHUNT-1 test seams
+
+    /// Drives one peer discovery at an explicit `now`. CoreBluetooth cannot report a real advert in a unit test,
+    /// and the staleness rules below are about the clock, so `now` has to be injectable.
+    internal func registerPeerForTesting(userId: Data, name: String, rssi: Int, peripheralId: UUID, now: Date) {
+        handlePeerDiscovered(userId: userId, name: name, rssi: rssi, peripheralId: peripheralId, now: now)
+    }
+
+    /// Live entry counts of the peer-keyed caches (`discoveredPeers`, CAL-2 trackers, remembered names).
+    internal var peerCacheCountsForTesting: (peers: Int, trackers: Int, names: Int) {
+        (discoveredPeers.count, rssiTrackersByPeer.count, seenNamesByUserId.count)
     }
 
     #if DEBUG
