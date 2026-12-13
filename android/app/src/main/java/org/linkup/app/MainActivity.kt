@@ -57,6 +57,8 @@ import org.linkup.app.ble.ConversationSorter
 import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpUiListener
 import org.linkup.app.ble.QrImportOutcome
+import org.linkup.app.ble.FieldPermissionModel
+import org.linkup.app.ble.FieldReadinessReader
 import org.linkup.app.ble.FirstRunSequencer
 import org.linkup.app.ble.FirstRunStep
 import org.linkup.app.ble.LocalIdentityStore
@@ -118,6 +120,7 @@ import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.ConversationNavController
 import org.linkup.app.ui.ConversationPreviewFormatter
 import org.linkup.app.ui.DestructiveConfirmDialog
+import org.linkup.app.ui.FieldReadinessPanel
 import org.linkup.app.ui.MeetLinkCodec
 import org.linkup.app.ui.ParsedMeetLink
 import org.linkup.app.ui.PoiMeetingDraftController
@@ -236,6 +239,17 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var radarLimitedModeMessage: TextView
     private lateinit var radarLimitedModeAction: TextView
     private lateinit var radarLimitedModeSettings: TextView
+    /**
+     * FIELD-PERMISSION-AUDIT: the compact warning that names the **one** specific missing capability.
+     * Distinct from [radarLimitedModeBanner] on purpose: that one is the mesh-wide "Limited Read-Only
+     * Mode" (declined or denied Bluetooth as a whole), this one is per-capability
+     * (scan / be findable / connect / Location) and is what makes a silently inert radar explain itself.
+     */
+    private lateinit var fieldWarningBanner: LinearLayout
+    private lateinit var fieldWarningText: TextView
+    private lateinit var fieldWarningAction: TextView
+    /** FIELD-PERMISSION-AUDIT: live "Field readiness" diagnostic (state per capability + sample evidence). */
+    private lateinit var fieldReadinessPanel: FieldReadinessPanel
     private lateinit var radarHeadingToggle: TextView
     private lateinit var radarCanvas: RadarCanvasView
     private lateinit var compassDial: CompassDialView
@@ -451,6 +465,9 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         maybeResumeTransportWhenBluetoothReady()
         renderState()
+        // FIELD-PERMISSION-AUDIT: refreshed on resume so returning from App Settings clears the warning
+        // without a restart — and so a capability the OS auto-revoked shows up immediately.
+        renderFieldReadiness()
         bleService?.setActiveChatPeer(conversationNav.openPeerId())
     }
 
@@ -1153,10 +1170,24 @@ class MainActivity : Activity(), LinkUpUiListener {
             renderState()
         } else if (requestCode == REQ_NOTIF_PERM) {
             // Notifications are optional and just-in-time: refresh the in-app state, prompt nothing else.
+            FieldReadinessReader.markAsked(this, FieldPermissionModel.Capability.NOTIFICATIONS)
+            renderFieldReadiness()
+            renderState()
+        } else if (requestCode == REQ_FIELD_PERMS) {
+            // FIELD-PERMISSION-AUDIT: the user answered the one capability the compact warning named.
+            // Refresh the warning and the panel, and start the mesh if that grant completed the set —
+            // an "Allow" tap that changed nothing on screen would be the silent-inert bug again.
+            renderFieldReadiness()
+            renderLimitedModeBanner()
+            if (BlePermissions.hasAllBlePermissions(this)) {
+                setLimitedModeChosen(false)
+                startBleService()
+            }
             renderState()
         } else if (requestCode == FestivalMapView.REQ_CODE_MAP_LOCATION) {
             // MAP-LOC-PROMPT (49679ac1): a grant centres the map; a denial gets the one-time dismissible notice
             // that the offline map, stages and crowd levels still work (there was no in-app notice at all).
+            FieldReadinessReader.markAsked(this, FieldPermissionModel.Capability.LOCATION)
             if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
                 festivalMapView?.onLocationPermissionGranted()
                 bleService?.refreshLocationUpdates()
@@ -1165,6 +1196,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
         } else if (requestCode == REQ_RADAR_LOCATION) {
             val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+            FieldReadinessReader.markAsked(this, FieldPermissionModel.Capability.LOCATION)
             if (pendingShareAfterLocationPermission) {
                 pendingShareAfterLocationPermission = false
                 if (granted) {
@@ -2350,6 +2382,140 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
     }
 
+    /**
+     * FIELD-PERMISSION-AUDIT: the compact "one capability is missing" line, same shape as the
+     * Bluetooth-off notice (message + exactly one action) so the radar reads as one family of notices
+     * instead of a pile of unrelated alarms.
+     */
+    private fun buildFieldWarningBanner(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(surface, 14, withAlpha(orange, 0.55f))
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        visibility = View.GONE
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(10) }
+
+        fieldWarningText = TextView(this@MainActivity).apply {
+            setTextColor(textColor)
+            textSize = 12.5f
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setPadding(0, 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        fieldWarningAction = TextView(this@MainActivity).apply {
+            setTextColor(LinkUpTheme.onAccent)
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            background = LinkUpTheme.pill(this@MainActivity, orange)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            isClickable = true
+            isFocusable = true
+            visibility = View.GONE
+        }
+        addView(fieldWarningText)
+        addView(fieldWarningAction)
+    }
+
+    /**
+     * FIELD-PERMISSION-AUDIT: refreshes the compact warning and the readiness panel from the pure model.
+     *
+     * Never prompts by itself: the OS dialog only opens from an explicit tap ([requestFieldCapability]),
+     * which is the same rule the Limited Mode banner already follows.
+     */
+    private fun renderFieldReadiness() {
+        val statuses = FieldReadinessReader.statuses(
+            context = this,
+            shouldShowRationale = { shouldShowRequestPermissionRationale(it) },
+            askedBefore = { capability -> hasFieldAsked(capability) },
+        )
+        if (::fieldWarningBanner.isInitialized) {
+            val warning = FieldPermissionModel.primaryWarning(statuses)
+            if (warning == null) {
+                fieldWarningBanner.visibility = View.GONE
+            } else {
+                fieldWarningBanner.visibility = View.VISIBLE
+                fieldWarningText.text = "\u26A0 ${warning.message}"
+                val action = warning.action
+                fieldWarningAction.visibility =
+                    if (action == FieldPermissionModel.Action.NONE) View.GONE else View.VISIBLE
+                fieldWarningAction.text = warning.actionLabel
+                fieldWarningAction.contentDescription = warning.actionLabel
+                fieldWarningAction.setOnClickListener {
+                    when (action) {
+                        FieldPermissionModel.Action.SETTINGS -> openAppDetailsSettings()
+                        FieldPermissionModel.Action.RETRY -> requestFieldCapability(warning.capability)
+                        FieldPermissionModel.Action.NONE -> Unit
+                    }
+                }
+            }
+        }
+        if (::fieldReadinessPanel.isInitialized) {
+            fieldReadinessPanel.render(
+                FieldPermissionModel.readinessRows(statuses, fieldSamples(bleService)),
+            )
+        }
+    }
+
+    /**
+     * FIELD-PERMISSION-AUDIT: the sample evidence behind the readiness panel.
+     *
+     * Only capabilities the app can genuinely observe get numbers — mesh frames actually received and
+     * the newest location fix — so the panel never reports a guessed count for something it cannot see
+     * (`CONNECT`/`ADVERTISE` have no inbound sample of their own; their row reports the state only).
+     */
+    private fun fieldSamples(
+        svc: LinkUpBleService?,
+    ): Map<FieldPermissionModel.Capability, FieldPermissionModel.SensorSamples> {
+        val now = System.currentTimeMillis()
+        val out = mutableMapOf<FieldPermissionModel.Capability, FieldPermissionModel.SensorSamples>()
+        if (svc != null) {
+            val peers = svc.peerRegistry.snapshots()
+            val newest = peers.maxOfOrNull { it.lastSeenMs }
+            out[FieldPermissionModel.Capability.BLUETOOTH_SCAN] = FieldPermissionModel.SensorSamples(
+                sampleCount = peers.size,
+                lastSampleAgeMs = newest?.let { (now - it).coerceAtLeast(0L) },
+            )
+        }
+        val fixAt = svc?.sharedLocation?.lastFixTimeMs
+        out[FieldPermissionModel.Capability.LOCATION] = FieldPermissionModel.SensorSamples(
+            sampleCount = if (fixAt != null) 1 else 0,
+            lastSampleAgeMs = fixAt?.let { (now - it).coerceAtLeast(0L) },
+        )
+        return out
+    }
+
+    /**
+     * FIELD-PERMISSION-AUDIT: "did we ever show this dialog". This is the fact Android does not expose
+     * and the only thing that separates [FieldPermissionModel.State.DENIED] from
+     * [FieldPermissionModel.State.NOT_DETERMINED] — without it the panel could not tell "the user said
+     * no" from "we never asked", which is exactly the ambiguity the field reports were stuck on.
+     */
+    private fun hasFieldAsked(capability: FieldPermissionModel.Capability): Boolean {
+        if (FieldReadinessReader.hasAsked(this, capability)) return true
+        return when (capability) {
+            FieldPermissionModel.Capability.BLUETOOTH_SCAN,
+            FieldPermissionModel.Capability.BLUETOOTH_ADVERTISE,
+            FieldPermissionModel.Capability.BLUETOOTH_CONNECT,
+            -> hasPromptedBleOnce()
+            FieldPermissionModel.Capability.NOTIFICATIONS -> hasPromptedNotificationsOnce()
+            FieldPermissionModel.Capability.LOCATION,
+            FieldPermissionModel.Capability.CAMERA,
+            FieldPermissionModel.Capability.ACTIVITY_RECOGNITION,
+            -> false
+        }
+    }
+
+    /** FIELD-PERMISSION-AUDIT: the one legal re-ask — an explicit tap on the compact warning. */
+    private fun requestFieldCapability(capability: FieldPermissionModel.Capability) {
+        FieldReadinessReader.markAsked(this, capability)
+        val names = FieldPermissionModel.permissionNames(capability, Build.VERSION.SDK_INT)
+        if (names.isEmpty()) return
+        requestPermissions(names.toTypedArray(), REQ_FIELD_PERMS)
+    }
+
     private fun renderState() {
         val svc = bleService ?: return
         val running = svc.isTransportRunning
@@ -2394,6 +2560,8 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         // P1 11a6cd45: Limited Read-Only Mode notice (see renderLimitedModeBanner).
         renderLimitedModeBanner()
+        // FIELD-PERMISSION-AUDIT: the per-capability warning + readiness panel follow every state change.
+        renderFieldReadiness()
 
         val allPeers = svc.peerRegistry.snapshots()
         val pairedLive = allPeers.filter { it.isPaired }
@@ -3179,6 +3347,15 @@ class MainActivity : Activity(), LinkUpUiListener {
         addView(radarBluetoothOffBanner)
         radarLimitedModeBanner = buildLimitedModeBanner()
         addView(radarLimitedModeBanner)
+
+        // FIELD-PERMISSION-AUDIT: one compact line naming the exact missing capability, then the live
+        // readiness diagnostic. Both are non-blocking: the radar, the map and the chats stay usable.
+        fieldWarningBanner = buildFieldWarningBanner()
+        addView(fieldWarningBanner)
+        fieldReadinessPanel = FieldReadinessPanel(this@MainActivity).apply {
+            onRefresh = { renderFieldReadiness() }
+        }
+        addView(fieldReadinessPanel)
 
         val idRow = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -5345,6 +5522,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         private const val QR_SHEET_BRIGHTNESS = 1f
         private const val REQ_NOTIF_PERM = 103
         private const val REQ_RADAR_LOCATION = 104
+        /** FIELD-PERMISSION-AUDIT: one specific capability re-asked from the compact warning. */
+        private const val REQ_FIELD_PERMS = 105
         private const val NOTIF_PREFS_NAME = "linkup_notification_prefs"
         private const val KEY_NOTIF_PROMPTED_ONCE = "notif_prompted_once"
         private const val KEY_BLE_PROMPTED_ONCE = "ble_prompted_once"
