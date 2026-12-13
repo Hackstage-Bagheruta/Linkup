@@ -19,8 +19,14 @@
 # ORG_PROXIES must list the addresses the proxy connects FROM — loopback for an in-host nginx,
 # plus the proxy container. Nothing else is allowed; a wrong allowlist fails closed, which is
 # the safe direction: the desk 502s and the operator sees why (`nft list ruleset`).
+#
+# The defaults are the live deployment this kit was written for: the org service in CT120
+# (linkup-org, 192.168.100.38:8788) and its proxy in CT100 (nginx-zuik-node, 192.168.100.21),
+# which is what https://linkup.zuik.us.to front-ends. An allowlist that names the wrong proxy
+# container is the one mistake that silently 502s the desk, so the shipped values are the real
+# ones; change ORG_PROXIES if your proxy lives somewhere else.
 define ORG_PORT = 8788
-define ORG_PROXIES = { 127.0.0.1, 192.168.100.39 }
+define ORG_PROXIES = { 127.0.0.1, 192.168.100.21 }
 
 # add-then-delete makes re-applying a no-op: `add table` is idempotent, `delete table` always
 # succeeds on the table we just made sure exists, and the third statement rebuilds it clean.

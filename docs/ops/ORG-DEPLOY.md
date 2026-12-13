@@ -205,9 +205,15 @@ sudo deploy/org/install.sh --bind 0.0.0.0 --upstream 192.168.100.38
 * **Nothing is exposed by `--bind` alone.** Apply the shipped guard:
 
 ```bash
-sudo nft -f deploy/org/nftables/linkup-org.nft      # edit ORG_PORT + ORG_PROXIES first
+sudo nft -f deploy/org/nftables/linkup-org.nft      # check ORG_PORT + ORG_PROXIES first
 sudo nft list table inet linkup_org_guard
 ```
+
+The shipped `ORG_PROXIES` is `{ 127.0.0.1, 192.168.100.21 }` — the proxy of the deployment this
+kit was written for (CT100 `nginx-zuik-node`, the container behind `https://linkup.zuik.us.to`),
+with the org service in CT120 at `192.168.100.38:8788`. An allowlist that names the wrong proxy
+container is the one mistake that silently 502s the desk, so the defaults are the real addresses;
+change them when your proxy lives somewhere else.
 
 It is one small table (`inet linkup_org_guard`) with `policy accept`, so it does not disturb the
 rest of the host firewall: on that one port it accepts loopback (v4 and v6) plus the addresses in
