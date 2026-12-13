@@ -239,6 +239,9 @@ final class AppState: ObservableObject {
     /// UWB-FIND-TOKEN: the in-band `RANGE` token exchange, when `linkup.uwbRangeTokenExchange.v1` turned it on.
     /// `nil` in every Release build (the type does not exist there) and nil in Debug unless the flag is set.
     private var uwbRangeExchange: UWBRangeTokenExchange?
+    /// RANGE-CARRIER-RX-PEER: the `CBCentral` that wrote the frame being processed right now (main actor, set only
+    /// for the duration of one `handleIncomingRawFrame` call from the BLE write path).
+    private var currentRxWriterCentralId: UUID?
     /// Last line from the exchange, for a bug report. Byte counts and refusal names only — never a token.
     @Published private(set) var uwbTokenExchangeLog: String? {
         didSet {
@@ -1637,6 +1640,11 @@ final class AppState: ObservableObject {
         switch locationSharing.handleIncomingLocFrame(frame, senderX25519PublicKey: xpk, now: ts) {
         case let .accepted(_, plaintext, _):
             radar3LocRx += 1
+            // RANGE-CARRIER-RX-PEER: this LOC opened with the paired friend's static key, so its src_id is
+            // authenticated - the only evidence allowed to name the central that wrote it.
+            if let centralId = currentRxWriterCentralId {
+                bleManager.bindVerifiedWriter(centralId: centralId, userId: frame.srcId, hopCount: frame.hopCount)
+            }
             if plaintext.isRequest {
                 radar3Tick() // answer at the fast rate right away
             } else {
@@ -1937,9 +1945,14 @@ final class AppState: ObservableObject {
             }
         }
 
-        bleManager.onFrameReceived = { [weak self] rawFrame, _ in
+        bleManager.onFrameReceived = { [weak self] rawFrame, centralId in
             Task { @MainActor in
-                self?.handleIncomingRawFrame(rawFrame, fromPeerId: nil)
+                guard let self else { return }
+                // RANGE-CARRIER-RX-PEER: remember which central wrote this frame while it is processed, so an
+                // authenticated LOC can bind that central to the friend (never from the raw write itself).
+                self.currentRxWriterCentralId = centralId
+                defer { self.currentRxWriterCentralId = nil }
+                self.handleIncomingRawFrame(rawFrame, fromPeerId: nil)
             }
         }
 
@@ -3323,6 +3336,7 @@ final class AppState: ObservableObject {
     @discardableResult
     func removeFriend(_ friendId: Data, deleteMessages: Bool) -> Bool {
         guard let index = pairedFriends.firstIndex(where: { $0.id == friendId }) else { return false }
+        bleManager.forgetWriterBinding(userId: friendId)
         // RADAR-3 §3: unpairing sends FLAG_STOP if the friend recently got our position, then forgets them.
         if let xpk = pairedFriends[index].x25519PublicKey, locationSharing.lastCoordsTxAt[friendId] != nil {
             let ts = UInt32(Date().timeIntervalSince1970)

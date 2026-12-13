@@ -769,20 +769,6 @@ public final class LinkUpBLEManager: NSObject,
                     }
                     #endif
                     let decoded = try? LinkUpFrame.decode(completeFrame)
-                    if let decoded {
-                        let released = centralPeerBinder.learn(
-                            centralId: centralId,
-                            hopCount: decoded.hopCount,
-                            srcId: decoded.srcId,
-                            now: now
-                        )
-                        #if DEBUG
-                        if !released.isEmpty, let peerUserId = writerUserId(centralId) {
-                            log("Debug RANGE carrier x\(released.count) released (peer bound by frame)")
-                            for carrier in released { onDebugRangeCarrier?(carrier, peerUserId) }
-                        }
-                        #endif
-                    }
                     let peerId = writerUserId(centralId)
                     eventLogger?.logRxFrame(
                         byteCount: completeFrame.count,
@@ -806,8 +792,37 @@ public final class LinkUpBLEManager: NSObject,
         peripheral.respond(to: firstRequest, withResult: .success)
     }
 
+    /// RANGE-CARRIER-RX-PEER: `AppState` authenticated a frame that `centralId` wrote (a `LOC` opened with paired
+    /// friend `userId`'s key). Only this call ever binds a central; carriers parked for it are delivered now.
+    public func bindVerifiedWriter(centralId: UUID, userId: Data, hopCount: UInt8) {
+        bleQueue.async { [weak self] in
+            guard let self else { return }
+            let released = self.centralPeerBinder.learnVerified(
+                centralId: centralId,
+                hopCount: hopCount,
+                srcId: userId,
+                now: Date()
+            )
+            #if DEBUG
+            if !released.isEmpty {
+                self.log("Debug RANGE carrier x\(released.count) released (writer verified)")
+                for carrier in released { self.onDebugRangeCarrier?(carrier, userId) }
+            }
+            #else
+            _ = released
+            #endif
+        }
+    }
+
+    /// RANGE-CARRIER-RX-PEER: the friend was removed; no central keeps naming them.
+    public func forgetWriterBinding(userId: Data) {
+        bleQueue.async { [weak self] in
+            self?.centralPeerBinder.forget(userId: userId)
+        }
+    }
+
     /// The `user_id` of the central that wrote to our inbox: the peripheral-role map first (same UUID only when
-    /// CoreBluetooth happens to reuse it), then the binding learned from that central's own hop-0 frames.
+    /// CoreBluetooth happens to reuse it), then the binding learned from that central's verified hop-0 frames.
     private func writerUserId(_ centralId: UUID) -> Data? {
         identityByPeripheralId[centralId]?.userId ?? centralPeerBinder.userId(for: centralId)
     }

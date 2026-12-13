@@ -9,18 +9,23 @@ import Foundation
 /// carrier reached `UWBRangeTokenExchange` with `peer: nil` and was refused as `wrongPeer (peer unknown)`, and
 /// every `rx_frame` in the field log had `"peer": null`.
 ///
-/// This binder learns `centralId -> user_id` from what that central itself writes: an ordinary LinkUp frame with
-/// `hop_count == 0` was originated by the writer, so its `src_id` is the writer's `user_id`. A relayed frame
-/// (`hop_count > 0`) carries someone else's `src_id` and is never used. A carrier that arrives before any such
-/// frame is parked (bounded, short-lived) and released the moment the binding appears, instead of being refused.
+/// This binder learns `centralId -> user_id` ONLY from a frame that central wrote which has already been
+/// AUTHENTICATED as coming from a paired friend: the caller (`AppState`, after `LocationSharing` opened a `LOC`
+/// with that friend's static X25519 key) passes the verified `src_id` together with `hop_count`. A raw, merely
+/// decodable write never binds (review of b476a32, docs/ops/REVIEW-range-carrier-central-peer.md: an unverified
+/// hop-0 frame claiming a friend's `src_id` would have let a third phone receive our NI token as that friend).
+/// `hop_count == 0` means the writer originated it, so its `src_id` is the writer; a relayed frame never binds.
+/// A later verified hop-0 frame from the same central overwrites the binding (the newest authenticated writer
+/// wins - a central handle is only ever one phone at a time).
 ///
-/// Trust: the binding only decides *which friend a carrier is attributed to*. The exchange still refuses an
-/// unpaired peer, and an attributed token only ever starts an NI session with the friend Find has open, so a
-/// wrong binding can at worst produce a refused/stale exchange - never a session with a stranger's token.
-/// Foundation-only, so the pure Linux lane can run its tests.
+/// A carrier that arrives before the binding is parked (bounded per central AND globally by age) and released by
+/// the verified frame that creates the binding, instead of being refused. `forget(userId:)` drops a removed
+/// friend's bindings. Foundation-only, so the pure Linux lane can run its tests.
 struct CentralPeerBinder {
     static let parkedLimitPerCentral = 4
-    static let parkedMaxAgeSec: TimeInterval = 15
+    /// Equal to the asker's `UWBRangeTokenExchange.responseWindowSec` (8 s): a carrier parked longer than the
+    /// window it answers can only be judged stale, so holding it longer is dead weight.
+    static let parkedMaxAgeSec: TimeInterval = 8
 
     private(set) var userIdByCentralId: [UUID: Data] = [:]
     private var parked: [UUID: [(carrier: Data, at: Date)]] = [:]
@@ -29,9 +34,10 @@ struct CentralPeerBinder {
         userIdByCentralId[centralId]
     }
 
-    /// Learns from a decoded ordinary frame written by `centralId`. Returns the carriers that were waiting for
-    /// this binding (oldest first, expired ones dropped), so the caller can deliver them now.
-    mutating func learn(centralId: UUID, hopCount: UInt8, srcId: Data, now: Date) -> [Data] {
+    /// Learns from a frame written by `centralId` that the caller has ALREADY authenticated as `srcId` (a paired
+    /// friend). Returns the carriers that were waiting for this binding (oldest first, expired ones dropped), so
+    /// the caller can deliver them now.
+    mutating func learnVerified(centralId: UUID, hopCount: UInt8, srcId: Data, now: Date) -> [Data] {
         guard hopCount == 0, srcId.count == 8, srcId.contains(where: { $0 != 0 }) else { return [] }
         userIdByCentralId[centralId] = srcId
         guard let waiting = parked.removeValue(forKey: centralId) else { return [] }
@@ -41,6 +47,7 @@ struct CentralPeerBinder {
     /// Parks a carrier from a central we cannot name yet. Bounded per central; returns how many are parked.
     @discardableResult
     mutating func park(carrier: Data, centralId: UUID, now: Date) -> Int {
+        sweep(now: now)
         var queue = (parked[centralId] ?? []).filter { now.timeIntervalSince($0.at) <= Self.parkedMaxAgeSec }
         queue.append((carrier, now))
         if queue.count > Self.parkedLimitPerCentral {
@@ -49,6 +56,22 @@ struct CentralPeerBinder {
         parked[centralId] = queue
         return queue.count
     }
+
+    /// Global age sweep: a central that parked once and never wrote again must not be retained for the life of
+    /// the transport.
+    mutating func sweep(now: Date) {
+        for (central, queue) in parked {
+            let kept = queue.filter { now.timeIntervalSince($0.at) <= Self.parkedMaxAgeSec }
+            parked[central] = kept.isEmpty ? nil : kept
+        }
+    }
+
+    /// The friend was removed: no central may keep naming them.
+    mutating func forget(userId: Data) {
+        userIdByCentralId = userIdByCentralId.filter { $0.value != userId }
+    }
+
+    var parkedCentralCount: Int { parked.count }
 
     /// Drops everything; a stopped transport has no live links.
     mutating func removeAll() {
