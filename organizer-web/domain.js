@@ -134,6 +134,14 @@ export const PRIORITIES = Object.freeze([
   { value: 2, label: "Emergency" },
 ]);
 
+/**
+ * The organizer service signs at most 21600 s (6 h) of announcement life — a ruled ceiling
+ * (`ORG_CONSTANTS.announcementTtlMaxSec`, spec v2 §6.1/§9 row 13). The composer used to accept up to
+ * 1440 minutes (24 h), which the server could only answer by shortening the TTL behind the
+ * organizer's back; the field now refuses what the server would have to change.
+ */
+export const MAX_EXPIRY_MINUTES = 360;
+
 export const POI_STATUSES = Object.freeze(["open", "busy", "closed", "moved"]);
 
 export const POI_STATUS_LABELS = Object.freeze({
@@ -476,6 +484,9 @@ export function validateAnnouncement(
   if (!audienceResult.ok) errors.push(audienceResult.error);
   const minutes = Number(expiresInMin);
   if (!Number.isFinite(minutes) || minutes <= 0) errors.push("Expiry must be a positive number of minutes.");
+  else if (minutes > MAX_EXPIRY_MINUTES) {
+    errors.push(`Expiry must be ${MAX_EXPIRY_MINUTES} minutes or fewer: the organizer service signs no announcement longer than 6 hours.`);
+  }
   if (errors.length) return { ok: false, errors, payload: null };
   const expiresTs = toEpochSeconds(now) + Math.round(minutes * 60);
   return {
@@ -654,6 +665,10 @@ export function describeSendResult(response, { now = Date.now(), request = null 
     sentTs: now,
     sentLabel: formatClock(now),
     title: request?.payload?.title ?? "",
+    // The history row shows the message itself, not only its first line; the local echo carries the
+    // body the organizer typed until the next poll replaces the row with the server copy.
+    body: typeof request?.payload?.body === "string" ? request.payload.body : null,
+    kind: "alert",
     priority: request?.payload?.priority ?? null,
     priorityLabel: priorityLabel(request?.payload?.priority ?? 0),
     audienceLabel: request?.audienceLabel ?? audienceLabel(request?.payload?.audience),

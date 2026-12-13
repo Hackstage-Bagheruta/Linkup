@@ -40,6 +40,13 @@ object DeviceApiPaths {
     const val REPORTS_ACTIVE = "/device/v1/reports/active"
     const val ANNOUNCEMENTS = "/device/v1/announcements"
 
+    /**
+     * ANNOUNCE-KEY-FETCH: the desk's **public** organizer key(s). The only `/org/v1` read this client
+     * makes that needs no desk session, because a public key is public by design (see
+     * `OrgKeysFetcher` for the body shape and the trust rules).
+     */
+    const val ORG_KEYS = "/org/v1/keys"
+
     fun reportsActiveSince(sinceSec: Long): String = "$REPORTS_ACTIVE?since=${sinceSec.coerceAtLeast(0L)}"
 
     fun announcementsSince(sinceSec: Long): String = "$ANNOUNCEMENTS?since=${sinceSec.coerceAtLeast(0L)}"

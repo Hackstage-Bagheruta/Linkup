@@ -1,7 +1,8 @@
 # ANNOUNCE-KEY: making the desk trusted by a phone
 
-Status: **implemented on `feat/announce-key-trust`** (task 06ca72e1 follow-up). Read this before the
-announcement demo. It is four short sections plus a table of what is still unfixed.
+Status: **implemented on `feat/announce-key-trust`** (task 06ca72e1 follow-up), and §4b adds Path **D**, the
+server-served key ring (`GET /org/v1/keys`, contract in `docs/ops/ORGANIZER-PLATFORM.md` §6.4). Read this before
+the announcement demo. It is four short sections, one new path, and a table of what is still unfixed.
 
 ## 1. The problem, in bytes
 
@@ -24,6 +25,7 @@ It cannot be derived from the frames. Today no shipping build has it:
 | `android/app/src/debug/assets/org_keys.json` | demo key 1 `d75a9801…` (**debug only**) |
 | iOS `#if DEBUG` fallback (`OrganizerAnnouncementSigner.demoTestKey1PublicKeyHex`) | same demo key (**debug only**) |
 | The live desk | its own random seed — `deploy/org/install.sh` does `openssl rand -hex 32` |
+| `GET /org/v1/keys` (Path D, below) | the live desk's **public** key, unauthenticated + cacheable — **served since ORG-KEYS**; no app fetches it yet |
 
 The live desk's frames carry `key_id 1` with `src_id 332fdabfc91856f6`, while the demo key 1 has
 `src_id 21fe31dfa154a261`. They are **not the same key**, so a debug phone that preloads the demo key
@@ -138,6 +140,55 @@ Cheaper middle option if the only goal is avoiding the `key_id 1` collision: kee
 only its slot, `ORG_SIGNING_KEY_ID=2` in `/etc/linkup-org/org.env` + restart. Same blast radius rows as
 above, no public seed, and it composes with Path B (the generator wants 2..8).
 
+## 4b. Path D — let the phone FETCH the public key (no paste, no rebuild, no seed on the phone)
+
+**Server half: done.** `GET /org/v1/keys` (contract: `docs/ops/ORGANIZER-PLATFORM.md` §6.4) serves the desk's
+organizer **public** key ring:
+
+```bash
+curl -s https://<desk-host>/org/v1/keys | python3 -m json.tool
+{
+  "keys": [{"key_id": 1, "pk_hex": "fc7eba49…", "src_id": "332fdabfc91856f6",
+            "created_ts": 1797100000, "status": "active"}],
+  "authoritative_key_ids": [1],
+  "precedence": "server_wins",
+  "collisions": [{"key_id": 1, "conflicts_with": "debug_bundled_demo_key",
+                  "bundled_src_id": "21fe31dfa154a261", "served_src_id": "332fdabfc91856f6",
+                  "resolution": "server_wins"}],
+  "server_time": 1797100000
+}
+```
+
+Only public material is in there — no seed, no private field, and the response edge refuses a field named like a
+secret. Retired slots are served too (`status: "retired"`), so a rotation does not invalidate frames that were
+already signed; the ledger lives in the `org_keys` table, so it survives a restart, and `ORG_RETIRED_KEYS` imports
+an old public half whose seed this host never held. The route is **unauthenticated on purpose** and cacheable
+(`public, max-age=300, must-revalidate` + `ETag`); §6.4 of the contract states what a hostile TLS termination gains
+(it can substitute a key and forge with it — never the private half) and the operator fingerprint check that bounds
+it.
+
+**`key_id 1` is the one trap.** The live desk signs with `key_id 1`, which is also the slot DEBUG builds bundle the
+RFC 8032 demo key into. The response resolves it explicitly rather than leaving two hex strings to be compared:
+`authoritative_key_ids` says which ids the server speaks for, `precedence: "server_wins"` says the fetched key
+replaces a bundled/imported one with the same id, and `collisions[]` names the exact bundled key being superseded
+(empty when the desk really signs with the demo seed — e.g. Path C — because then id 1 *is* the demo key). A build
+that keeps the demo key at id 1 does not fail silently: the desk frame is dropped on `src_id`.
+
+**Device half: NOT DONE — this is what remains.** Neither app fetches the endpoint yet
+(`android/app/src/main/assets/org_keys.json` and `ios/LinkUp/Resources/org_keys.json` are still `[]`, and must stay
+`[]` — a fetched key is a **runtime** trust decision, not bundled material, so `tools/release_leak_sweep.py` keeps
+passing). The client work, per §6.4 and identical on both platforms:
+
+1. `GET /org/v1/keys` over HTTPS on start and on the announcement-poll cadence (≤ 300 s staleness otherwise).
+2. Merge into the **existing runtime** trust table (`OrgKeyStore` / `OrganizerKeyStore`), keyed by `key_id`, applying
+   `authoritative_key_ids` + `precedence` — i.e. a fetched key replaces a bundled/imported one with the same id.
+3. Show the operator the adopted `src_id`; that fingerprint is the only defence against a hostile TLS termination.
+4. Keep the offline-first behaviour: a failed fetch changes nothing, and a phone holding no key still reports
+   `unknown_key` rather than a fake "verified".
+
+Cost of Path D once the client lands: zero field steps and zero rebuilds per handset — the desk key is whatever the
+desk serves on the day. Until then, **use Path A for the demo**; do not claim the apps can fetch this yet.
+
 ## 5. What CI enforces from now on
 
 | Gate | Proves |
@@ -146,6 +197,8 @@ above, no public seed, and it composes with Path B (the generator wants 2..8).
 | `android/app/src/test/java/org/linkup/app/ReleaseTrustAnchorTest.kt` | the same release invariant from inside the Android build (planting a key in `src/main` fails it) |
 | `android/app/src/test/java/org/linkup/app/DeskTrustAnchorTest.kt` | the Kotlin receive path: `FrameCodec.decode` + `OrgKeyStore.verifyBroadcast` accept the 183 B frame, reject a flipped byte (`BAD_SIGNATURE`), reject a demo-key-only case (`ORGANIZER_SOURCE`), reject the truncated capture (`LENGTH_MISMATCH`) |
 | `ios/LinkUpTests/DeskTrustAnchorTests.swift` | the same six assertions through `LinkUpFrame.decode` + `OrganizerKeyStore.verify` |
+| `node --test server/org/server.test.mjs` (`ORG-KEYS …`) | the served ring is public-only (the seed never appears, no secret-shaped field, no seed column), `key_id`/`pk_hex`/`src_id` agree, a real desk frame verifies against **only** the fetched keys (and a flipped byte does not), a rotated key stays served and still verifies a pre-rotation frame, `ORG_RETIRED_KEYS` verifies a key whose seed the host never held, and a response cannot be misread as "key_id 1 is the demo key" |
+| `node --test server/org/conformance.test.mjs` (`keys:` step) | the same contract measured independently: `src_id` recomputed from `core/reports`, the frame verified with the harness's own verifier, cache headers cacheable-not-`no-store`, `authoritative_key_ids`/`precedence`/`collisions` consistent, `405 + Allow` on a write |
 
 ## 6. Still needs a Mac or a device
 
@@ -155,5 +208,8 @@ above, no public seed, and it composes with Path B (the generator wants 2..8).
   with Xcode runs it.
 - The Path A paste on a real handset, camera-less (paste path) and via QR, plus one restart to confirm
   the import persisted.
+- **Path D's device half** (§4b): `GET /org/v1/keys` fetch + merge on both platforms, the `src_id` fingerprint in
+  the UI, and the offline behaviour when the fetch fails. The server has served the endpoint and CI covers it; no
+  shipping build calls it, so "the phone fetches the key" is **not** true yet — say "the server serves it".
 - Deriving the live desk's `pk`: needs root on the desk host. Nothing in this branch was deployed,
   and CT118/CT120 were not touched.

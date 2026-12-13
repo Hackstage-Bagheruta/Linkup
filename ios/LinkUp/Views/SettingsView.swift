@@ -13,7 +13,16 @@ struct SettingsView: View {
     /// ANNOUNCE-IOS (§5.3): the desk's announcements are signed BCAST frames the organizer server holds; this
     /// switch is what asks for them. No name, no location, no message — only the anonymous install key.
     static let announcementsOnlineTitle = "Get announcements online"
-    static let announcementsOnlineFooter = "Asks the organizer server for the official announcements while the app is open. Sends only this phone's anonymous key, never your name or location. Verified announcements also reach you over Bluetooth."
+    // ANNOUNCE-TRUST-FETCH: one added sentence, because the phone now also downloads the organizer's *public*
+    // signing key over HTTPS (GET /org/v1/keys) so it can check an announcement really came from the organizer.
+    // Nothing private is added to the request: the key is public by design and the response says nothing about
+    // this phone.
+    static let announcementsOnlineFooter = "Asks the organizer server for the official announcements while the app is open. Also downloads the organizer's public signing key over HTTPS so an announcement can be checked before it is shown — a key is only ever accepted over a secure connection. Sends only this phone's anonymous key, never your name or location. Verified announcements also reach you over Bluetooth."
+    /// DEVICE-ENROLL-IOS (§5.0): reading the announcement feed requires the phone to be registered with the
+    /// organizer server first (that is what `POST /device/v1/enroll` does). Its own switch, because registering is
+    /// a request of its own; plain language, and honest that the desk's record cannot be deleted from the phone.
+    static let registerDeviceTitle = "Register this phone with organizers"
+    static let registerDeviceFooter = "Needed once so the organizer server will answer this phone's announcement requests. It records only this phone's anonymous key, never your name or location, and there is no way to delete that record from the app. Off sends no registration request."
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -98,6 +107,18 @@ struct SettingsView: View {
                     Text("Organizer announcements")
                 } footer: {
                     Text(Self.announcementsOnlineFooter)
+                }
+
+                // DEVICE-ENROLL-IOS (§5.0): the enrollment affordance, right next to the fetch it enables, same
+                // style, no new screen. ON by default (a fresh install that never enrolled is exactly the phone
+                // that received no announcement); a build without an organizer host sends nothing either way.
+                Section {
+                    Toggle(Self.registerDeviceTitle, isOn: $appState.registerAnnouncementsDevice)
+                        .accessibilityIdentifier("settings.registerAnnouncementsDevice")
+                } header: {
+                    Text("Organizer registration")
+                } footer: {
+                    Text(Self.registerDeviceFooter)
                 }
 
                 Section {

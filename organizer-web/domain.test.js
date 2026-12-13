@@ -28,6 +28,7 @@ import {
   mapReport,
   mapReports,
   mapVenues,
+  MAX_EXPIRY_MINUTES,
   mergeAnnouncements,
   nextBackoffDelay,
   parseCoarseLatLon,
@@ -291,6 +292,20 @@ test("announcement composer enforces the contract field limits in UTF-8 bytes", 
   assert.equal(validateAnnouncement({ title: "ok", body: "x", priority: 7 }, { now: NOW }).ok, false);
   assert.equal(validateAnnouncement({ title: "ok", body: "x", expiresInMin: 0 }, { now: NOW }).ok, false);
 
+  /**
+   * [ANNOUNCE-COMPOSE-EXPIRY] REGRESSION: the composer used to accept up to 1440 minutes, but the
+   * organizer service signs at most 21600 s (6 h) and used to shorten anything longer behind the
+   * organizer's back — while the phone rejects a row whose TTL disagrees with its frame. The field is
+   * capped at the ruled ceiling, so the choice the organizer sees is the one that gets signed.
+   */
+  assert.equal(MAX_EXPIRY_MINUTES, 360);
+  const atCeiling = validateAnnouncement({ title: "ok", body: "x", expiresInMin: MAX_EXPIRY_MINUTES }, { now: NOW });
+  assert.equal(atCeiling.ok, true, "the ruled ceiling itself must be publishable");
+  assert.equal(atCeiling.payload.expires_ts, NOW / 1000 + MAX_EXPIRY_MINUTES * 60);
+  const overCeiling = validateAnnouncement({ title: "ok", body: "x", expiresInMin: MAX_EXPIRY_MINUTES + 1 }, { now: NOW });
+  assert.equal(overCeiling.ok, false, "an expiry past the 6 h ceiling must be refused before the POST");
+  assert.match(overCeiling.errors.join(" "), /360 minutes or fewer/);
+
   // 4-byte emoji: 80 bytes is 20 characters, so the byte limit bites before the char limit.
   const emoji = "🎪".repeat(21);
   assert.equal(utf8Length(emoji), 84);
@@ -366,6 +381,10 @@ test("sent list rows report the honest signature state", () => {
   const payload = { title: "Gate update", body: "Use the north gate", priority: 2, audience: { kind: "all" }, expires_ts: NOW / 1000 + 600 };
   const signed = describeSendResult({ id: "A-1", signed_frame_b64: signedFrameBase64(), sig: "ab".repeat(64) }, { now: NOW, request: { payload } });
   assert.equal(signed.signatureState, "signed");
+  // [ANNOUNCE-COMPOSE-EXPIRY] the row this tab just sent carries the message itself, so the
+  // published list shows the body before the next poll replaces the row with the server copy.
+  assert.equal(signed.body, "Use the north gate");
+  assert.equal(signed.kind, "alert");
   assert.equal(signed.signatureLabel, "Signed");
   assert.equal(signed.priorityLabel, "Emergency");
   assert.match(signed.sigPreview, /^sig abababababababab\.\.\. \(128 hex chars\)$/);

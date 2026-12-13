@@ -338,6 +338,20 @@ final class AppState: ObservableObject {
     @Published var fetchAnnouncementsOnline: Bool {
         didSet { userDefaults.set(fetchAnnouncementsOnline, forKey: DefaultsKey.fetchAnnouncementsOnline) }
     }
+    /// DEVICE-ENROLL-IOS (§5.0): "Register this phone with organizers". This is the affordance enrollment needs:
+    /// the desk's device surface authenticates an install by a row keyed on this phone's anonymous install key,
+    /// and creating that row is a request of its own (the app cannot delete it later — the contract has no
+    /// route for that, so the switch is honest about it in its footer). ON by default, like the announcement
+    /// fetch it enables: a fresh install that never enrolled answers `401 unauthorized` to the very feed the
+    /// demo needs. Turning it OFF forgets the local enrollment and sends no enrollment request.
+    @Published var registerAnnouncementsDevice: Bool {
+        didSet {
+            userDefaults.set(registerAnnouncementsDevice, forKey: DefaultsKey.registerAnnouncementsDevice)
+            if oldValue && !registerAnnouncementsDevice {
+                deviceEnroller?.clearEnrollment()
+            }
+        }
+    }
     /// RADAR-3 (docs/spec/RADAR-3.md §3): "Share my position with friends nearby". Default OFF until accepted.
     /// Turning it OFF sends one encrypted FLAG_STOP to nearby friends that recently got our position.
     @Published var shareLocationNearby: Bool {
@@ -606,6 +620,16 @@ final class AppState: ObservableObject {
     private var announcementsSince: UInt64?
     private var lastAnnouncementFetchAt: UInt64?
     private var announcementsSyncInFlight = false
+    // ANNOUNCE-TRUST-FETCH: `GET /org/v1/keys` — the desk's **public** key, fetched over HTTPS instead of pasted
+    // or bundled (Models/OrganizerKeyFetch.swift holds the trust rules R1–R7).
+    /// The public-keys transport when the build has an organizer host; nil otherwise. Having it is not permission:
+    /// it is only used from inside the announcement round, behind the same consent gate.
+    private let organizerKeysSync: OrganizerKeysService?
+    /// The cached fetched-key snapshot, its TTL, and the single admission path into `keyStore`.
+    let organizerKeyTrust: OrganizerKeyTrustStore
+    // DEVICE-ENROLL-IOS: `POST /device/v1/enroll` (§5.0). The enroller owns the install-key enrollment fact and
+    // the 401 contract; nil on a build with no organizer host (`deviceEnrollAllowed` is the runtime gate).
+    private let deviceEnroller: DeviceEnroller?
     /// A location fix older than this no longer places the phone at a stage.
     private static let maxLocationAgeSec: TimeInterval = 120
 
@@ -653,6 +677,7 @@ final class AppState: ObservableObject {
         static let promptedIssueReportIds = "linkup.promptedIssueReportIds.v1"
         static let shareCrowdData = "linkup.shareCrowdData.v1"
         static let fetchAnnouncementsOnline = "linkup.fetchAnnouncementsOnline.v1"
+        static let registerAnnouncementsDevice = "linkup.registerAnnouncementsDevice.v1"
         static let showsHeatmapLayer = "linkup.showsHeatmapLayer.v1"
         static let shareLocationNearby = "linkup.radar3.shareNearby.v1"
         static let netLocationOptIn = "linkup.netLocationOptIn.v1"
@@ -672,6 +697,9 @@ final class AppState: ObservableObject {
         venueCatalog: VenueCatalogDocument = VenueCatalogDocument.loadBundled(),
         heatmapSyncService: HeatmapSyncService? = nil,
         announcementsSyncService: AnnouncementsSyncService? = nil,
+        organizerKeysService: OrganizerKeysService? = nil,
+        organizerKeyTrust: OrganizerKeyTrustStore? = nil,
+        deviceEnroller: DeviceEnroller? = nil,
         heatZones: HeatZonesDocument? = nil,
         uwbCoordinator: RadarUWBCoordinator? = nil
     ) {
@@ -725,6 +753,8 @@ final class AppState: ObservableObject {
         self.shareCrowdData = userDefaults.bool(forKey: DefaultsKey.shareCrowdData)
         // ANNOUNCE-IOS: ON unless the user turned the organizer announcements fetch off (§5.3 consent gate).
         self.fetchAnnouncementsOnline = userDefaults.object(forKey: DefaultsKey.fetchAnnouncementsOnline) as? Bool ?? true
+        // DEVICE-ENROLL-IOS: ON unless the user turned enrollment off; a build with no host stays inert either way.
+        self.registerAnnouncementsDevice = userDefaults.object(forKey: DefaultsKey.registerAnnouncementsDevice) as? Bool ?? true
         let storedShareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
         self.shareLocationNearby = storedShareLocationNearby
         let storedNetLocationOptIn = userDefaults.bool(forKey: DefaultsKey.netLocationOptIn)
@@ -747,11 +777,34 @@ final class AppState: ObservableObject {
         // ANNOUNCE-IOS (§5.3): the device announcements transport, same host and same "having it is not
         // permission" rule as the crowd transport (`announcementsSyncAllowed`). The bearer IS this install's
         // anonymous Ed25519 public key (§3/§5.0), read per request through the key store — never a new secret.
+        // DEVICE-ENROLL-IOS: ONE install key for both halves of the device surface. Enrollment signs with it
+        // (§5.0) and the announcement feed presents its pubkey as the bearer (§3), so the two must be the same
+        // key or the feed would present a key the desk never enrolled. Named once here instead of repeating the
+        // key-store call at both sites, where the second one could drift.
+        let installKey: () -> Curve25519.Signing.PrivateKey = { reportKeyStore.loadOrCreate() }
         self.announcementsSync = announcementsSyncService
             ?? cloudBaseURL.map { baseURL in
                 AnnouncementsSyncClient(baseURL: baseURL, bearer: {
-                    reportKeyStore.loadOrCreate().publicKey.rawRepresentation.hexString
+                    DeviceEnrollment.installPubkeyHex(installKey().publicKey.rawRepresentation)
                 }) as AnnouncementsSyncService
+            }
+        // ANNOUNCE-TRUST-FETCH: the desk's public key, from the same host and over HTTPS only (R3). No bearer —
+        // `/org/v1/keys` is public by design, which is what lets a **fresh install that never enrolled** verify the
+        // desk's next announcement with no paste step. Under XCTest this stays nil and tests inject a mock.
+        self.organizerKeysSync = organizerKeysService
+            ?? cloudBaseURL.map { OrganizerKeysClient(baseURL: $0) as OrganizerKeysService }
+        // DEVICE-ENROLL-IOS (§5.0): enrollment signs with the SAME install key the announcements client presents
+        // as its bearer — the LOW-6 §5 anonymous report key, already persisted in the Keychain by
+        // `AnonymousReportKeyStoring`. Signing with anything else would enroll a key that can never post a report
+        // (`frame.src_id == SHA-256(install_pubkey)[0..8]`), which is why no second key store is created here.
+        self.deviceEnroller = deviceEnroller
+            ?? cloudBaseURL.map { baseURL in
+                DeviceEnroller(
+                    baseURL: baseURL,
+                    installPublicKey: { installKey().publicKey.rawRepresentation },
+                    sign: { try installKey().signature(for: $0) },
+                    store: UserDefaultsDeviceEnrollmentStore(defaults: userDefaults)
+                )
             }
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
@@ -774,6 +827,17 @@ final class AppState: ObservableObject {
         self.stageStore = SharedStageStore()
         let loadedKeyStore = OrganizerKeyStore.loadBundled()
         Self.restoreScannedOrganizerKeys(into: loadedKeyStore, from: userDefaults)
+        // ANNOUNCE-TRUST-FETCH R7 — precedence for a key_id slot is fetched > imported > bundled, and this is the
+        // order that implements it: the bundle was loaded first (`loadBundled`, incl. the DEBUG demo key at
+        // key_id 1), the user's confirmed imports second, the fetched desk key **last**, so it wins the slot it
+        // claims (`OrganizerKeyStore.addKey` replaces by key_id). The collision this settles: the live desk
+        // publishes key_id 1 and a DEBUG build already bundles the RFC 8032 demo key at key_id 1 — see
+        // `OrganizerKeyTrustOrder.priority(_:)` for why the fetched key must win.
+        let trust = organizerKeyTrust ?? OrganizerKeyTrustStore.load(defaults: userDefaults)
+        // R2: cached keys go back into the store for verification regardless of age, so a phone that was offline
+        // for a week still verifies the frames it already knew how to verify.
+        trust.restore(into: loadedKeyStore)
+        self.organizerKeyTrust = trust
         self.keyStore = loadedKeyStore
 
         let resolvedDedupURL: URL?
@@ -2212,6 +2276,11 @@ final class AppState: ObservableObject {
 
     // MARK: - Frame Handling
 
+    /// ANNOUNCE-PEER-RELAY: signed organizer frames this phone cannot judge yet because it has not fetched the
+    /// matching organizer key. Held, never displayed; re-verified through `handleIncomingRawFrame` the moment the
+    /// key arrives (`confirmPendingOrganizerKeyImport`). Reference behaviour: `core/announce/ingest.mjs` (`pending`).
+    let organizerKeyWaitlist = OrganizerFrameKeyWaitlist()
+
     @discardableResult
     func handleIncomingRawFrame(
         _ rawFrame: Data,
@@ -2235,6 +2304,15 @@ final class AppState: ObservableObject {
         #endif
         let outcome = relayEngine.receive(rawFrame: rawFrame, now: resolvedNow, peerId: fromPeerId)
 
+        // ANNOUNCE-PEER-RELAY: "this phone does not have that organizer key yet" is a WAIT, not a verdict. The
+        // frame is held (invisible: no alert, no notification, nothing counted as delivered) and re-verified when
+        // the key arrives. Every other drop — bad signature, wrong src_id, expired, bad destination — is final and
+        // is never held, so no peer can park a frame here hoping it is shown later.
+        if OrganizerFrameKeyWaitlist.shouldHold(outcome: outcome) {
+            organizerKeyWaitlist.hold(rawFrame)
+            return outcome
+        }
+
         if let delivered = outcome.deliveredFrame {
             processDeliveredFrame(delivered, now: UInt64(resolvedNow))
         } else if outcome == .drop(.duplicate) {
@@ -2245,6 +2323,20 @@ final class AppState: ObservableObject {
             bleManager.notifyNewEligibleFrame()
         }
         return outcome
+    }
+
+    /// ANNOUNCE-PEER-RELAY: re-runs every held frame through `handleIncomingRawFrame` once an organizer key has
+    /// been added. Deliberately NOT a second verifier: the bytes go back to the one receive path, so the codec, the
+    /// key table and the dedup set are the same ones a radio copy meets.
+    ///
+    /// - Returns: how many frames left the waitlist (delivered, or finally refused).
+    @discardableResult
+    func reverifyHeldOrganizerFrames() -> Int {
+        organizerKeyWaitlist.drain { [weak self] rawFrame in
+            guard let self else { return true }
+            let outcome = self.handleIncomingRawFrame(rawFrame)
+            return !OrganizerFrameKeyWaitlist.shouldHold(outcome: outcome)
+        }
     }
 
     private func processDeliveredFrame(_ frame: LinkUpFrame, now: UInt64? = nil) {
@@ -2600,25 +2692,74 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// One fetch round: `GET /device/v1/announcements?since=<server clock>&zone=<my zone>`, then verify every row
-    /// and feed the survivors to the BLE receive path. Any failure (offline, 401 before enrollment, 5xx, an
-    /// unusable body) is a skipped minute — no retry storm, nothing displayed.
+    /// One fetch round: enroll if this install has never enrolled here, then
+    /// `GET /device/v1/announcements?since=<server clock>&zone=<my zone>`, then verify every row and feed the
+    /// survivors to the BLE receive path. Any failure (offline, a refused enrollment, 5xx, an unusable body) is a
+    /// skipped minute — no retry storm, nothing displayed.
     func runAnnouncementsSync(now: Date) async {
         guard announcementsSyncAllowed, let service = announcementsSync else { return }
         let t = UInt64(now.timeIntervalSince1970)
         lastAnnouncementFetchAt = t
+        // DEVICE-ENROLL-IOS (§5.0): a fresh install has no `devices` row on the desk, so the feed would answer
+        // `401 unauthorized` and the announcement would never arrive. Enroll FIRST, and only once per install key:
+        // a stored fact for this key means no request at all, which is what makes this idempotent across launches.
+        if deviceEnrollAllowed {
+            await deviceEnroller?.ensureEnrolled()
+        }
+        // ANNOUNCE-TRUST-FETCH: the desk's key has to be in the store *before* the rows are verified, or every row
+        // is `unknown_key` (which is exactly what happened before this task). Same tick, same consent gate; at most
+        // one key round per TTL (R1). A failure here is not fatal: the round continues and the frames that the keys
+        // **already** in the store can verify are still verified (R2/R4).
+        await refreshOrganizerKeysIfDue(nowSec: t)
         let zones = AnnouncementsQuery.zoneIds(
             lat: lastLocation?.coordinate.latitude,
             lon: lastLocation?.coordinate.longitude,
             zones: heatZones?.zones ?? []
         )
-        guard let response = try? await service.fetchAnnouncements(since: announcementsSince, zones: zones) else {
+        let response: AnnouncementsResponse?
+        do {
+            response = try await fetchAnnouncements(service: service, zones: zones)
+        } catch {
+            // 401 is the enrolled-elsewhere / row-went-away case, already retried once inside
+            // `fetchAnnouncements`. Everything else is a skipped minute, exactly as before this task.
             return
         }
+        guard let response else { return }
         // §5.3: the cursor is the server's clock, and it only moves forward.
         announcementsSince = AnnouncementsCursor.next(current: announcementsSince, serverTime: response.serverTime)
         applyAnnouncementRows(response.announcements, nowSec: t)
     }
+
+    /// One authorized `GET /device/v1/announcements`, with the §5.0 401 contract when enrollment is part of this
+    /// build: a 401 means "this install is not enrolled here", so enroll once and retry the same request once
+    /// (`DeviceEnroller.withSingleReenroll`). Without an enroller the request is simply attempted, and the 401 is
+    /// the skipped minute `AnnouncementsSyncClient` already answers.
+    private func fetchAnnouncements(
+        service: AnnouncementsSyncService,
+        zones: [Int]
+    ) async throws -> AnnouncementsResponse? {
+        let attempt: () async throws -> AnnouncementsResponse? = { [weak self] in
+            guard let self else { throw AnnouncementsSyncError.offline }
+            return try await service.fetchAnnouncements(since: self.announcementsSince, zones: zones)
+        }
+        guard deviceEnrollAllowed, let deviceEnroller else { return try await attempt() }
+        return try await deviceEnroller.withSingleReenroll(
+            isUnauthorized: { ($0 as? AnnouncementsSyncError) == .unauthorized },
+            attempt
+        )
+    }
+
+    /// DEVICE-ENROLL-IOS consent gate: the "Register this phone with organizers" switch **and** a build with an
+    /// organizer host. Either missing → no enrollment request at all.
+    private var deviceEnrollAllowed: Bool {
+        DeviceEnrollSettings.isEnabled(
+            registerWithOrganizers: registerAnnouncementsDevice,
+            isConfigured: deviceEnroller != nil
+        )
+    }
+
+    /// DEVICE-ENROLL-IOS test seam: the bearer this install presents to `/device/v1` once enrolled (nil before).
+    var deviceEnrollBearerForTesting: String? { deviceEnroller?.bearerHex }
 
     /// Verifies every fetched row with the same codec + organizer key table as BLE (§5.3) and then hands it to the
     /// ONE receive path, so an unsigned, mis-signed, mislabelled or expired frame can never reach
@@ -2629,15 +2770,58 @@ final class AppState: ObservableObject {
     func applyAnnouncementRows(_ rows: [AnnouncementDTO], nowSec: UInt64) -> Int {
         var delivered = 0
         for row in rows {
-            guard let verified = row.verifiedAnnouncement(keyStore: keyStore, nowSec: nowSec) else { continue }
-            let outcome = handleIncomingRawFrame(verified.rawFrame, now: UInt32(clamping: nowSec))
-            if outcome.deliveredFrame != nil { delivered += 1 }
+            switch row.announcementGate(keyStore: keyStore, nowSec: nowSec) {
+            case let .verified(verified):
+                let outcome = handleIncomingRawFrame(verified.rawFrame, now: UInt32(clamping: nowSec))
+                if outcome.deliveredFrame != nil { delivered += 1 }
+            case let .awaitingKey(rawFrame, _):
+                // ANNOUNCE-PEER-RELAY: the desk's row is fine, this phone just lacks the key. Hold the frame; it is
+                // NOT delivered, NOT counted, NOT shown. `confirmPendingOrganizerKeyImport` re-verifies it.
+                organizerKeyWaitlist.hold(rawFrame)
+            case .refused:
+                continue
+            }
         }
         return delivered
     }
 
     /// ANNOUNCE-IOS test seam: the current `?since=` cursor (nil until the first usable answer).
     var announcementsSinceForTesting: UInt64? { announcementsSince }
+
+    // MARK: - ANNOUNCE-TRUST-FETCH: `GET /org/v1/keys` (trust rules R1–R7)
+
+    /// One public-keys round, on the announcement cadence, when the cached set is stale or absent (R1).
+    ///
+    /// Everything that can go wrong collapses into "no change": offline, a 500, an HTML captive portal, a body
+    /// that is not the announced shape, an empty `keys` array. None of it widens trust (R4) and none of it removes
+    /// a key (R2/R6) — the store simply keeps what it had. There is deliberately no fallback that accepts
+    /// unverified frames: `AnnouncementDTO.verifiedAnnouncement` still returns nil for a `key_id` the store does not
+    /// hold, so an unverifiable announcement is never displayed.
+    ///
+    /// The keys land in the same `keyStore` the BLE receive path, the relay engine and the heatmap codec already
+    /// consult, so there is exactly one trust table and no second display path.
+    /// - Returns: how many key_id slots were admitted (0 when the round was skipped, refused or empty).
+    @discardableResult
+    func refreshOrganizerKeysIfDue(nowSec: UInt64) async -> Int {
+        guard let service = organizerKeysSync, organizerKeyTrust.isRefreshDue(now: nowSec) else { return 0 }
+        guard let response = try? await service.fetchKeys() else { return 0 }
+        let admitted = organizerKeyTrust.admit(response, now: nowSec, into: keyStore)
+        // ANNOUNCE-TRUST-FETCH × ANNOUNCE-PEER-RELAY: a key entering the table ends the `.awaitingKey` wait for the
+        // frames that were held, which is the same event `confirmPendingOrganizerKeyImport` reacts to for a pasted
+        // key. Without this the very first announcement a fresh install sees would be fetched as `.awaitingKey`
+        // (no key yet), held, and then stay held for ever, because nothing else ever adds a key to this phone.
+        // A wait still only ever ends in verification: `reverifyHeldOrganizerFrames` re-runs the ordinary receive
+        // path (`handleIncomingRawFrame`), never a display of unverified bytes.
+        if admitted > 0 {
+            reverifyHeldOrganizerFrames()
+        }
+        return admitted
+    }
+
+    /// ANNOUNCE-TRUST-FETCH test seam: `true` while the cached snapshot is inside its TTL (R1).
+    func organizerKeyCacheIsFreshForTesting(nowSec: UInt64) -> Bool {
+        !organizerKeyTrust.isRefreshDue(now: nowSec)
+    }
 
     /// GET cadence shared by `/heatmap` and `/grid`: once per re-emit period, symmetric so a clock set back does
     /// not block fetching until it catches up.
@@ -3643,6 +3827,9 @@ final class AppState: ObservableObject {
         do {
             let orgKey = try pending.makeKey()
             try keyStore.addKey(orgKey)
+            // ANNOUNCE-PEER-RELAY: announcements held for this key are verified NOW, through the ordinary receive
+            // path — a wait can only end in verification, never in trust.
+            reverifyHeldOrganizerFrames()
             persistScannedOrganizerKey(orgKey)
             let message = "Added organizer: \(orgKey.label)."
             statusBanner = message

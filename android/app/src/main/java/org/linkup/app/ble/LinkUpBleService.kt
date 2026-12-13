@@ -91,6 +91,8 @@ import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStore
 import org.linkup.app.protocol.ReportSyncService
 import org.linkup.app.deviceapi.DeviceApiClient
+import org.linkup.app.deviceapi.OrgKeyFetchOutcome
+import org.linkup.app.deviceapi.OrgKeysFetcher
 import org.linkup.app.deviceapi.DirPendingFrameStore
 import org.linkup.app.deviceapi.ReportSyncCoordinator
 import org.linkup.app.deviceapi.ReportSyncQueue
@@ -235,6 +237,15 @@ class LinkUpBleService : Service(), Radar6FindBridge {
      */
     var reportSync: ReportSyncCoordinator? = null
         private set
+
+    /**
+     * ANNOUNCE-KEY-FETCH: pulls `GET /org/v1/keys` from the desk origin. Inert unless the build has a
+     * usable HTTPS origin; created with the same gate as the DEVICE-API client, and refreshed on the
+     * same pull pass, before the announcement feed, so a first-run phone can verify what it pulls.
+     */
+    var orgKeysFetcher: OrgKeysFetcher? = null
+        private set
+
     private val reportSyncRunning = java.util.concurrent.atomic.AtomicBoolean(false)
     private var lastReportPullAtSec = 0L
     /**
@@ -571,6 +582,36 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     }
 
     /**
+     * ANNOUNCE-KEY-FETCH: one bounded refresh of the desk's public organizer key.
+     *
+     * Runs on [workerExecutor] inside [scheduleReportSync], so it inherits the existing gates (user
+     * opt-in, foreground only, HTTPS origin present). Four outcomes, and only one of them changes trust:
+     * `Fetched` installs the new key set in the store's *fetched* slot; `Cached` does nothing (the key is
+     * already trusted); `Failed` logs the word and leaves the table exactly as it was; `NotConfigured`
+     * means this build has no HTTPS origin and no socket was opened.
+     */
+    private fun refreshOrgKeysOnce() {
+        val fetcher = orgKeysFetcher ?: return
+        when (val outcome = fetcher.refresh()) {
+            is OrgKeyFetchOutcome.Fetched -> {
+                val change = orgKeyStore.trustFetched(outcome.keys)
+                appendLog(
+                    "ORG-KEYS served=${outcome.served} skipped=${outcome.skipped} " +
+                        "trusted=${outcome.keys.size} added=${change.added.map { it.keyId }} " +
+                        "replaced=${change.replaced.map { it.keyId }} ttl=${outcome.ttlSec}s " +
+                        "server_precedence=${outcome.precedence ?: "none"}"
+                )
+                if (change.changed) notifyUi()
+            }
+            is OrgKeyFetchOutcome.Failed ->
+                // Never widens trust: the previous set (if any) is still the one that verifies.
+                appendLog("ORG-KEYS fetch failed (${outcome.reason}); trust unchanged, kept=${outcome.keptKeys.size}")
+            is OrgKeyFetchOutcome.Cached -> Unit
+            OrgKeyFetchOutcome.NotConfigured -> Unit
+        }
+    }
+
+    /**
      * DEVICE-API: one background pass - enroll if needed, drain due frames, and (at most once a minute)
      * pull the desk's exact report state and the organizer announcements.
      *
@@ -601,6 +642,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                     }
                 }
                 if (pullDue) {
+                    // ANNOUNCE-KEY-FETCH: refresh the desk's PUBLIC organizer key first, so the frames this
+                    // same pass is about to pull have something to verify against. No key is ever installed
+                    // from an unverified answer: the fetcher returns only a fully valid response, and even
+                    // then it lands in the store's fetched slot, never in the bundled/imported table.
+                    refreshOrgKeysOnce()
                     // since=0 on purpose: the desk feed is small (the server caps it at 200 rows) and a
                     // cursor is one more thing that can be wrong on a handset with a bad clock.
                     val applied = sync.pullActive(reportStore, orgKeyStore.publicKeysById(), 0L)
@@ -956,6 +1002,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             )
             reportSync = sync
             reportSyncService = sync.client
+            orgKeysFetcher = OrgKeysFetcher()
             appendLog("DEVICE-API ready: ${sync.queue.size} frame(s) queued")
         }
         appendLog(ReleaseLogPolicy.formatServiceInitLog(ownUserId, identityStore.getDisplayName()))
