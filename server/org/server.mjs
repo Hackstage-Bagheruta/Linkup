@@ -26,6 +26,18 @@
  *    and /heatmap spellings remain as aliases but the contract names are the ones to use.
  *  - a RESOLVE frame produced by the desk MUST be served back in
  *    GET /device/v1/reports/active frames[], otherwise no phone ever learns the report is closed.
+ *  - desk rows carry TWO independent fields (spec v1.3 §6.3, ORG-BACKEND-STATE-STATUS):
+ *    `state` = the LOW-6 lifecycle (active|escalated|expired|resolved|dismissed, read-only, derived
+ *    from votes + TTL + RESOLVE frames) and `status` = the organizer workflow (new|ack|resolved|
+ *    dismissed, written only by PATCH). Mapping `escalated` onto "New" is the bug this split kills.
+ *    `?status=` filters the workflow and `?state=` the lifecycle; `counts` keeps the lifecycle names
+ *    and adds `counts.workflow`. The device route keeps its single `status` = lifecycle (§5.2).
+ *  - enroll accepts two preimages during rollout (ORG-BACKEND-ENROLL-TOKEN): the RULED 56-byte
+ *    'linkup-org-enroll-v1'||ts(u32 BE)||pubkey with `ts` validated BEFORE the signature, and the
+ *    v1.2 55-byte 'linkup-device-enroll-v1'||pubkey bridge. Both answer 201 with the install pubkey
+ *    hex AS the bearer (`token`/`device_token`, token_kind 'install_pubkey'): no opaque secret is
+ *    minted, so nothing expires and no phone can be 401'd mid-event. Opaque tokens minted by older
+ *    builds keep authenticating until they expire or are revoked.
  */
 
 import http from 'node:http';
@@ -42,6 +54,7 @@ import {
   countVotes,
   decodeFrame,
   decodeReportFrame,
+  WORKFLOW_STATUSES,
   deskReportDto,
   frameHopTrace,
   frameTimeError,
@@ -80,7 +93,10 @@ export const ORG_CONSTANTS = Object.freeze({
    */
   deviceTokenTtlSec: 30 * 24 * 3600,
   enrollSkewSec: 300,
-  /** [RULED] 23-byte ASCII domain string; the preimage is domain || pubkey(32) = 55 bytes. */
+  /** [RULED, spec v1.3 §5.0] 20-byte ASCII domain; preimage domain || ts(u32 BE) || pubkey(32) = 56 B. */
+  enrollTimedDomain: 'linkup-org-enroll-v1',
+  enrollTimedPreimageBytes: 56,
+  /** [v1.2 contract form, bridge] 23-byte ASCII domain; preimage domain || pubkey(32) = 55 B, no ts. */
   enrollDomain: 'linkup-device-enroll-v1',
   enrollPreimageBytes: 55,
   scrypt: Object.freeze({ N: 16384, r: 8, p: 1, keylen: 32 }),
@@ -111,19 +127,49 @@ function constantTimeEquals(a, b) {
 }
 
 /**
- * Enrollment preimage [RULED, spec v2 §5.0]: `"linkup-device-enroll-v1"` (23 ASCII bytes) ||
- * pubkey(32) = 55 bytes, Ed25519 pure. No timestamp, no nonce, no frame header. The domain string
- * keeps an enroll signature from ever being replayable as a LOW-6 frame or a HEAT crowd uplink.
+ * Enrollment preimages. Two shapes exist in the field and the deployment accepts BOTH, each verified
+ * strictly against its own bytes (no leniency, no partial match):
+ *
+ *   TIMED  [RULED, spec v1.3 §5.0]  "linkup-org-enroll-v1"(20 ASCII) || ts(u32 BE) || pubkey(32) = 56 B
+ *          This is what the deployed clients sign; `ts` is validated BEFORE the signature, so a
+ *          wrong preimage surfaces `400 ts_out_of_range`, not `bad_signature` (§5.0, SEED-1).
+ *   CONTRACT [v1.2 §5.0]            "linkup-device-enroll-v1"(23 ASCII) || pubkey(32) = 55 B, no ts.
+ *          Kept working because the written contract, the device conformance harness and the
+ *          platform rehearsal's SEED-1 all still send it; it is not a second contract but a bridge,
+ *          and it disappears the day those three stop sending it.
+ *
+ * Both are domain-separated from every other signature in the product (LOW-6 frames sign header ||
+ * payload with no ASCII domain; the HEAT uplink signs "linkup-heat-up-v1" || …).
  */
-export function enrollSignedBytes(pubkeyHex) {
+export function enrollTimedSignedBytes(ts, pubkeyHex) {
+  const head = Buffer.from(ORG_CONSTANTS.enrollTimedDomain, 'ascii');
+  const buf = Buffer.alloc(head.length + 4 + 32);
+  if (buf.length !== ORG_CONSTANTS.enrollTimedPreimageBytes) {
+    throw new Error(`timed enroll preimage drifted to ${buf.length} bytes`);
+  }
+  head.copy(buf, 0);
+  buf.writeUInt32BE(ts >>> 0, head.length);
+  Buffer.from(pubkeyHex, 'hex').copy(buf, head.length + 4);
+  return buf;
+}
+
+export function enrollContractSignedBytes(pubkeyHex) {
   const head = Buffer.from(ORG_CONSTANTS.enrollDomain, 'ascii');
   const buf = Buffer.alloc(head.length + 32);
   if (buf.length !== ORG_CONSTANTS.enrollPreimageBytes) {
-    throw new Error(`enroll preimage drifted to ${buf.length} bytes`);
+    throw new Error(`contract enroll preimage drifted to ${buf.length} bytes`);
   }
   head.copy(buf, 0);
   Buffer.from(pubkeyHex, 'hex').copy(buf, head.length);
   return buf;
+}
+
+/**
+ * The preimage a client without a `ts` sends (the v1.2 contract form). Kept as the historical export
+ * name: `enrollSignedBytes(pubkeyHex)`.
+ */
+export function enrollSignedBytes(pubkeyHex) {
+  return enrollContractSignedBytes(pubkeyHex);
 }
 
 // ---------------------------------------------------------------------------
@@ -470,20 +516,32 @@ export function createOrgServer({
         return;
       }
       const at = now();
+      // spec v1.3 §6.3 rule 6: `?status=` filters the WORKFLOW field (it is the only mutable one, so
+      // it is the one a desk filters by). The lifecycle filter is `?state=` (additive, same query
+      // family) — the frozen list has no `?state=`, but leaving the desk no way to ask for "only
+      // escalated" is what produced the escalated->new confusion in the rehearsal (UI-2b).
       const statusFilter = url.searchParams.get('status');
+      const stateFilter = url.searchParams.get('state');
       const rows = all(db, 'SELECT * FROM reports ORDER BY created_at DESC LIMIT 200');
-      const reports = rows
-        .map((row) => deskReportDto(row, all(db, 'SELECT yes FROM votes WHERE report_id = ? AND pending = 0', row.id), at))
-        .filter((r) => !statusFilter || r.status === statusFilter);
+      const allReports = rows
+        .map((row) => deskReportDto(row, all(db, 'SELECT yes FROM votes WHERE report_id = ? AND pending = 0', row.id), at));
+      const reports = allReports
+        .filter((r) => !statusFilter || r.status === statusFilter)
+        .filter((r) => !stateFilter || r.state === stateFilter);
       sendJson(res, 200, {
         generated_at: at,
         categories: CATEGORIES.map((c) => ({ code: c.code, id: c.id, threshold: c.threshold, ttl_sec: c.ttlSec })),
+        // counts are of the LIFECYCLE by the names desks already chart, plus a workflow breakdown
         counts: {
           total: reports.length,
-          active: reports.filter((r) => r.status === 'active').length,
-          escalated: reports.filter((r) => r.status === 'escalated').length,
-          resolved: reports.filter((r) => r.status === 'resolved').length,
-          expired: reports.filter((r) => r.status === 'expired').length,
+          active: reports.filter((r) => r.state === 'active').length,
+          escalated: reports.filter((r) => r.state === 'escalated').length,
+          resolved: reports.filter((r) => r.state === 'resolved').length,
+          expired: reports.filter((r) => r.state === 'expired').length,
+          workflow: WORKFLOW_STATUSES.reduce((acc, key) => {
+            acc[key] = reports.filter((r) => r.status === key).length;
+            return acc;
+          }, {}),
         },
         reports,
       });
@@ -822,8 +880,17 @@ export function createOrgServer({
         sendJson(res, 400, { error: 'invalid_install_pubkey' });
         return;
       }
-      // spec v2 §5.0: the preimage carries no timestamp, so a legacy `ts` field is ignored rather
-      // than validated (an old client may still send one; it takes no part in the signature).
+      // spec v1.3 §5.0: when a `ts` is present it is validated BEFORE the signature — a client whose
+      // preimage is wrong must read `ts_out_of_range` ("your preimage is wrong"), not `bad_signature`.
+      const hasTs = body?.ts !== undefined && body?.ts !== null;
+      if (hasTs && !Number.isInteger(body.ts)) {
+        sendJson(res, 400, { error: 'ts_out_of_range' });
+        return;
+      }
+      if (hasTs && Math.abs(body.ts - now()) > ORG_CONSTANTS.enrollSkewSec) {
+        sendJson(res, 400, { error: 'ts_out_of_range' });
+        return;
+      }
       if (typeof body?.sig !== 'string' || !/^[0-9a-f]{128}$/.test(body.sig)) {
         sendJson(res, 400, { error: 'invalid_signature' });
         return;
@@ -833,10 +900,21 @@ export function createOrgServer({
         return;
       }
       const spki = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(pk, 'hex')]);
+      const sigBytes = Buffer.from(body.sig, 'hex');
       let verified = false;
       try {
         const key = crypto.createPublicKey({ key: spki, format: 'der', type: 'spki' });
-        verified = crypto.verify(null, enrollSignedBytes(pk), key, Buffer.from(body.sig, 'hex'));
+        const candidates = hasTs
+          // RULED form first (56 B), then the contract form (55 B) so a client that sends an
+          // informational `ts` next to a 55-byte preimage is not locked out mid-rollout.
+          ? [enrollTimedSignedBytes(body.ts, pk), enrollContractSignedBytes(pk)]
+          : [enrollContractSignedBytes(pk)];
+        for (const preimage of candidates) {
+          if (crypto.verify(null, preimage, key, sigBytes)) {
+            verified = true;
+            break;
+          }
+        }
       } catch {
         verified = false;
       }
@@ -848,9 +926,18 @@ export function createOrgServer({
       run(db, `INSERT INTO devices (install_pk, pubkey_hex, created_at, last_seen) VALUES (?, ?, ?, ?)
                ON CONFLICT(install_pk) DO UPDATE SET last_seen = excluded.last_seen`,
         pk, pk, now(), now());
-      // [RULED] the bearer IS the pubkey hex — no opaque token is minted and nothing expires.
-      // `device_token` is the same value under the name an older client reads, never a second secret.
-      sendJson(res, 201, { enrolled: true, install_pubkey: pk, device_token: pk });
+      // [RULED, §3 rule 3] the bearer IS the install pubkey hex: no opaque secret is minted and
+      // nothing expires, so a phone never persists a server-issued credential that can silently 401
+      // mid-event. `token` and `device_token` carry the SAME value so a client written against the
+      // 201 {token} spelling (spec v1.3 §5.0 divergence A, the rehearsal's SEED-2) connects without
+      // ever learning a different shape: the token it gets back IS the pubkey.
+      sendJson(res, 201, {
+        enrolled: true,
+        install_pubkey: pk,
+        token: pk,
+        device_token: pk,
+        token_kind: 'install_pubkey',
+      });
       return;
     }
 

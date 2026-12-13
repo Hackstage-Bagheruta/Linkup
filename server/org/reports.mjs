@@ -123,23 +123,50 @@ export function activeReportDto(row, voteRows, nowSec) {
   };
 }
 
-/** Desk DTO: the public fields plus the organizer extras (threshold, age, TTL, resolution). */
+/** Workflow values the desk may set (§6.3). `ack` is presentation-only over the wire (§6.3.1). */
+export const WORKFLOW_STATUSES = Object.freeze(['new', 'ack', 'resolved', 'dismissed']);
+
+/**
+ * The organizer WORKFLOW status — the only mutable field on a desk row, and the only thing
+ * PATCH /org/v1/reports/{id} writes. Storage: `reports.resolution_status` (NULL until the desk acts).
+ */
+export function workflowStatusOf(row) {
+  const value = row?.resolution_status;
+  if (value === 'ack' || value === 'resolved' || value === 'dismissed') return value;
+  if (row?.resolved_at) return 'resolved';
+  return 'new';
+}
+
+/**
+ * Desk DTO: the public fields plus the organizer extras (threshold, age, TTL, resolution).
+ *
+ * TWO independent fields, per spec v1.3 §6.3 (ORG-BACKEND-STATE-STATUS, msg 31c6f284):
+ *   state  — the LOW-6 LIFECYCLE off the network: active | escalated | resolved | expired. READ-ONLY:
+ *            recomputed from the vote counts, the category TTL and the RESOLVE frames on every read.
+ *   status — the organizer WORKFLOW: new | ack | resolved | dismissed. Written by the desk alone.
+ * The desk card must show BOTH (workflow chip + lifecycle badge); mapping `escalated` onto "New" is
+ * the bug this split exists to kill. The DEVICE route keeps its single `status` key = lifecycle
+ * (§5.2 is frozen wire: phones already read it there), which is why `activeReportDto` is untouched.
+ */
 export function deskReportDto(row, voteRows, nowSec) {
   const cat = categoryOf(row.category);
   const base = activeReportDto(row, voteRows, nowSec);
+  const state = base.status; // LOW-6 lifecycle, exactly as the device route reports it
   return {
     ...base,
+    state,
+    status: workflowStatusOf(row),
     id: base.report_id,
     category_name: cat?.id ?? 'unknown',
     threshold: cat?.threshold ?? null,
     ttl_sec: cat?.ttlSec ?? 0,
-    votes_to_threshold: base.status === 'active'
+    votes_to_threshold: state === 'active'
       ? Math.max(0, (cat?.threshold ?? 0) - base.yes)
       : 0,
     age_sec: Math.max(0, nowSec - row.created_at),
     expires_in_sec: Math.max(0, row.expires_at - nowSec),
-    resolved: base.status === 'resolved' || base.status === 'dismissed',
-    resolution_status: row.resolution_status ?? (base.status === 'resolved' ? 'resolved' : null),
+    resolved: state === 'resolved',
+    resolution_status: row.resolution_status ?? null,
     resolved_at: row.resolved_at ?? null,
     resolved_by: row.resolved_by ?? null,
     resolution_frame_hex: row.resolution_frame ?? null,

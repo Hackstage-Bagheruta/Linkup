@@ -15,7 +15,7 @@ import {
 } from '../../core/reports/report.mjs';
 import { keyFromSeed } from '../../core/reports/report.mjs';
 import { verifyFrame, verifyStageUpdateFrame } from '../org/announce.mjs';
-import { createOrgServer, enrollSignedBytes } from '../org/server.mjs';
+import { createOrgServer, enrollSignedBytes, enrollTimedSignedBytes } from '../org/server.mjs';
 import { e6ToDegString } from '../org/reports.mjs';
 import { keyFromSeed as heatKeyFromSeed, buildHeatmapFrame } from '../../core/heatmap/heatmap.mjs';
 
@@ -213,6 +213,91 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     assert.equal((await ctx.call('GET', '/device/v1/reports/active', { token: crypto.randomBytes(32).toString('hex') })).status, 401);
   });
 
+  /**
+   * ORG-BACKEND-ENROLL-TOKEN (P1, msg 31c6f284). The frozen preimage is
+   *   'linkup-org-enroll-v1'(20) || ts uint32 BE(4) || install_pubkey(32) = 56 bytes,
+   * `ts` is validated INSIDE ±300 s BEFORE the signature (so a wrong preimage reads
+   * `ts_out_of_range`, not `bad_signature`), and the bearer that comes back IS the pubkey hex:
+   * no opaque secret, nothing stored, nothing that can expire mid-event. The v1.2 55-byte form and
+   * opaque tokens minted by older builds keep working so a deployed phone is not locked out.
+   */
+  await t.test('enroll token (P1): 56-byte timed preimage rejected/ accepted by ts, pubkey is the bearer', async () => {
+    const dev = makeDevice();
+    const preimage = enrollTimedSignedBytes(T0, dev.pk);
+    assert.equal(preimage.length, 56, 'domain(20) || ts(4) || pubkey(32)');
+    assert.equal(preimage.subarray(0, 20).toString('ascii'), 'linkup-org-enroll-v1');
+    assert.equal(preimage.readUInt32BE(20), T0, 'the timestamp is big-endian at offset 20');
+    assert.equal(preimage.subarray(24).toString('hex'), dev.pk, 'the pubkey is the last 32 bytes');
+
+    // no ts at all -> the 55-byte contract form is the one that can verify
+    const noTs = await ctx.call('POST', '/device/v1/enroll', { body: { install_pubkey: dev.pk, sig: dev.signEnroll() } });
+    assert.equal(noTs.status, 201);
+    assert.equal(noTs.json.token, dev.pk, 'the token IS the install pubkey hex');
+    assert.equal(noTs.json.device_token, dev.pk);
+    assert.equal(noTs.json.token_kind, 'install_pubkey');
+    assert.equal(noTs.json.expires_at, undefined, 'the pubkey bearer never expires: no expiry is minted');
+
+    // the RULED 56-byte form, ts fresh -> 201 and the bearer works on a device route
+    const dev2 = makeDevice();
+    const nowTs = ctx.nowSec();
+    const timed = await ctx.call('POST', '/device/v1/enroll', {
+      body: { install_pubkey: dev2.pk, ts: nowTs, sig: dev2.sign(enrollTimedSignedBytes(nowTs, dev2.pk)) },
+    });
+    assert.equal(timed.status, 201, JSON.stringify(timed.json));
+    assert.equal(timed.json.token, dev2.pk);
+    assert.equal((await ctx.call('GET', '/device/v1/reports/active', { token: dev2.pk })).status, 200);
+
+    // ts is checked BEFORE the signature: a VALID 55-byte proof plus a stale ts is ts_out_of_range,
+    // which is precisely the diagnostic the platform rehearsal's seed step needs.
+    for (const ts of [nowTs - 301, nowTs + 301]) {
+      const stale = await ctx.call('POST', '/device/v1/enroll', {
+        body: { install_pubkey: makeDevice().pk, ts, sig: crypto.randomBytes(64).toString('hex') },
+      });
+      assert.equal(stale.status, 400);
+      assert.equal(stale.json.error, 'ts_out_of_range', `ts=${ts} is outside ±300 s`);
+    }
+    const staleTimedKey = makeDevice();
+    const staleButWellSigned = await ctx.call('POST', '/device/v1/enroll', {
+      body: { install_pubkey: staleTimedKey.pk, ts: nowTs - 301, sig: staleTimedKey.signEnroll() },
+    });
+    assert.equal(staleButWellSigned.status, 400, 'a correct 55-byte signature does not rescue a stale ts');
+    assert.equal(staleButWellSigned.json.error, 'ts_out_of_range');
+    assert.equal((await ctx.call('POST', '/device/v1/enroll', { body: { install_pubkey: staleTimedKey.pk, ts: 'soon', sig: staleTimedKey.signEnroll() } })).json.error, 'ts_out_of_range');
+  });
+
+  await t.test('enroll token (P1): opaque tokens minted by older builds still authenticate', async () => {
+    const seed = '33'.repeat(32);
+    const dev = makeDevice(seed);
+    assert.equal((await ctx.call('POST', '/device/v1/enroll', { body: { install_pubkey: dev.pk, sig: dev.signEnroll() } })).status, 201);
+
+    const opaque = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(opaque).digest('hex');
+    const insert = (expiresAt, revoked = 0) => ctx.app.db.prepare(
+      'INSERT OR REPLACE INTO device_tokens (token_hash, install_pk, created_at, expires_at, revoked) VALUES (?, ?, ?, ?, ?)',
+    ).run(tokenHash, dev.pk, ctx.nowSec(), expiresAt, revoked);
+
+    // live legacy token: accepted, and it acts AS that install (frames signed by its key pass)
+    insert(ctx.nowSec() + 3600);
+    const feed = await ctx.call('GET', '/device/v1/reports/active', { token: opaque });
+    assert.equal(feed.status, 200, 'a legacy opaque bearer is honoured');
+    const msgId = crypto.randomBytes(8).toString('hex');
+    const frame = reportFrame(seed, { category: 1, lat: 43.96586, lon: 28.64225, createdAt: ctx.nowSec(), msgIdHex: msgId });
+    const posted = await ctx.call('POST', '/device/v1/frames', { token: opaque, body: { frame } });
+    assert.equal(posted.status, 200, JSON.stringify(posted.json));
+    assert.equal(posted.json.accepted, true);
+
+    // expired legacy token -> the documented 401, and the pubkey bearer is still the fallback
+    insert(ctx.nowSec() - 1);
+    const expired = await ctx.call('GET', '/device/v1/reports/active', { token: opaque });
+    assert.equal(expired.status, 401);
+    assert.equal(expired.json.error, 'unauthorized');
+    assert.equal((await ctx.call('GET', '/device/v1/reports/active', { token: dev.pk })).status, 200, 'the pubkey bearer never expires');
+
+    // revoked legacy token -> 401 as well
+    insert(ctx.nowSec() + 3600, 1);
+    assert.equal((await ctx.call('GET', '/device/v1/reports/active', { token: opaque })).status, 401);
+  });
+
   await t.test('frames: a LOW-6 REPORT frame is accepted, idempotent, validated by the decoder', async () => {
     // spec v2 §5.1 + msg 1d93e33b: a frame is bound to the install that owns it, so the key that
     // signs the frame is the key that enrolled (and the bearer IS that pubkey).
@@ -296,7 +381,9 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
       assert.equal(created.status, 200, JSON.stringify(created.json));
 
       let desk = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
-      assert.equal(desk.json.reports.find((r) => r.report_id === msgId).status, 'active');
+      const fresh = desk.json.reports.find((r) => r.report_id === msgId);
+      assert.equal(fresh.state, 'active', 'state is the LOW-6 lifecycle');
+      assert.equal(fresh.status, 'new', 'status is the organizer workflow');
 
       for (let i = 0; i < cat.threshold; i += 1) {
         const voterSeed = nextSeed();
@@ -310,7 +397,8 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
 
       desk = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
       const dto = desk.json.reports.find((r) => r.report_id === msgId);
-      assert.equal(dto.status, 'escalated');
+      assert.equal(dto.state, 'escalated', 'the lifecycle is escalated at the threshold');
+      assert.equal(dto.status, 'new', 'nobody has picked it up: workflow stays new (the escalated->new confusion this split kills)');
       assert.equal(dto.yes, cat.threshold);
       assert.equal(dto.votes_to_threshold, 0);
       assert.equal(dto.threshold, cat.threshold);
@@ -361,7 +449,7 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
       assert.equal(noVote.status, 200);
     }
     const desk = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
-    assert.equal(desk.json.reports.find((r) => r.report_id === msgId).status, 'expired');
+    assert.equal(desk.json.reports.find((r) => r.report_id === msgId).state, 'expired');
 
     // TTL: long_queue expires at its own category TTL (1800 s), and votes after that are refused
     const ttlMsgId = crypto.randomBytes(8).toString('hex');
@@ -400,7 +488,9 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     assert.equal(decoded.reportId, id);
 
     const desk = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
-    assert.equal(desk.json.reports.find((r) => r.report_id === id).status, 'resolved');
+    const resolvedRow = desk.json.reports.find((r) => r.report_id === id);
+    assert.equal(resolvedRow.state, 'resolved');
+    assert.equal(resolvedRow.status, 'resolved', 'the desk action and the lifecycle agree after the RESOLVE frame');
 
     // no more votes on a resolved report
     const v = await ctx.call('POST', '/device/v1/frames', {
@@ -538,7 +628,8 @@ test('ORG-BACKEND: state survives a restart (SQLite WAL on disk)', async (t) => 
   const json = await desk.json();
   const found = json.reports.find((r) => r.report_id === report.msg_id);
   assert.ok(found, 'report survives the restart');
-  assert.equal(found.status, 'active');
+  assert.equal(found.state, 'active');
+  assert.equal(found.status, 'new');
   assert.equal(found.lat, '43.960000');
   assert.equal(found.category, 4);
 
@@ -638,7 +729,25 @@ test('ORG-CONFORMANCE regressions: first vote wins, resolve reaches phones, aler
     assert.equal(dis.json.status, 'dismissed');
     const filtered = await ctx.call('GET', '/org/v1/reports?status=dismissed', { token: ctx.leadToken });
     assert.equal(filtered.status, 200);
-    assert.ok(filtered.json.reports.some((r) => r.report_id === id2));
+    assert.ok(filtered.json.reports.some((r) => r.report_id === id2), '?status= filters the workflow');
+    assert.equal(filtered.json.reports.every((r) => r.status === 'dismissed'), true);
+    // every row carries both fields, and ?state= addresses the lifecycle
+    const all = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
+    for (const row of all.json.reports) {
+      assert.ok(['new', 'ack', 'resolved', 'dismissed'].includes(row.status), `workflow status on ${row.report_id}: ${row.status}`);
+      // The LOW-6 lifecycle is core/reports/report.mjs's vocabulary (active|escalated|expired|resolved)
+      // plus the organizer's own 'dismissed' closure, which is frozen wire on the device route.
+      assert.ok(
+        ['active', 'escalated', 'expired', 'resolved', 'dismissed'].includes(row.state),
+        `lifecycle state on ${row.report_id}: ${row.state}`,
+      );
+    }
+    const byState = await ctx.call('GET', '/org/v1/reports?state=resolved', { token: ctx.leadToken });
+    assert.equal(byState.status, 200);
+    assert.ok(byState.json.reports.every((r) => r.state === 'resolved'));
+    assert.ok(byState.json.reports.some((r) => r.report_id === reportId));
+    assert.equal(typeof all.json.counts.workflow.new, 'number', 'counts carry the workflow breakdown');
+    assert.equal(typeof all.json.counts.escalated, 'number', 'counts keep the lifecycle names');
 
     assert.equal((await ctx.call('PATCH', `/org/v1/reports/${newMsgId()}`, { token: ctx.leadToken, body: { status: 'resolved' } })).json.error, 'not_found');
     assert.equal((await ctx.call('PATCH', `/org/v1/reports/${id2}`, { token: ctx.leadToken, body: { status: 'banana' } })).status, 400);
