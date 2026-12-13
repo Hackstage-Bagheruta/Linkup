@@ -517,6 +517,17 @@ export function announcementPreviewRows(payload, { zoneNames = null, now = Date.
   ];
 }
 
+/**
+ * What to say about the signature. `inspectSignedFrame` can only ever say "the structure matches the
+ * spec, and the browser did not re-verify the signature"; when the server reports `verify.ok` we add
+ * what the SERVER checked, and we drop the browser clause so the sentence does not contradict itself.
+ */
+function signatureDetailOf(frame, serverVerified) {
+  if (!serverVerified) return frame.detail;
+  const structural = String(frame.detail ?? "").replace(/;?\s*signature not re-verified in the browser\.?$/, "");
+  return `${structural}. The server verified the frame against org_keys.json (Ed25519, over the same signed bytes a phone checks).`;
+}
+
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /** Minimal base64 decoder (no Buffer/atob dependency so browser and node agree). */
@@ -644,12 +655,14 @@ export function describeSendResult(response, { now = Date.now(), request = null 
     sentTs: now,
     sentLabel: formatClock(now),
     title: request?.payload?.title ?? "",
+    body: request?.payload?.body ?? null,
+    textSource: "stored",
     priority: request?.payload?.priority ?? null,
     priorityLabel: priorityLabel(request?.payload?.priority ?? 0),
     audienceLabel: request?.audienceLabel ?? audienceLabel(request?.payload?.audience),
     signatureState: state,
     signatureLabel: SIGNATURE_STATE_LABELS[state],
-    signatureDetail: serverVerified ? `${frame.detail}; the server verified the frame against org_keys.json` : frame.detail,
+    signatureDetail: signatureDetailOf(frame, serverVerified),
     frameProblems: frame.problems,
     frameBytes: frame.frameBytes ?? 0,
     sigPreview: sig ? `sig ${sig.slice(0, 16)}... (${sig.length} hex chars)` : "signature carried inside the frame",
@@ -658,9 +671,36 @@ export function describeSendResult(response, { now = Date.now(), request = null 
 }
 
 /**
+ * The desk's own layout of a published text: first line, then the rest. Display only — it says
+ * nothing about what the operator typed, it just stops a 200-byte alert from being one unreadable line.
+ */
+function splitAnnouncementText(text) {
+  const lines = String(text ?? "").split("\n");
+  return { first: (lines[0] ?? "").trim(), rest: lines.slice(1).join("\n").trim() };
+}
+
+/** A stage update's text is SPEC §5.4 JSON; its heading is "Main - Band Name". */
+function stageHeadingFromText(kind, text) {
+  if (kind !== "stage_update" && kind !== "stage") return "";
+  try {
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object" || typeof parsed.stage !== "string") return "";
+    return `${parsed.stage}${typeof parsed.act === "string" && parsed.act ? ` - ${parsed.act}` : ""}`;
+  } catch {
+    return "";
+  }
+}
+
+/**
  * GET /org/v1/announcements row -> a desk row. The frozen shape mirrors the signed artifact
- * (`id`/`msg_id`, `kind`, `created_at`, `ttl_sec`, `frame_hex`, `sig`, optionally `verify`),
+ * (`id`/`msg_id`, `kind`, `key_id`, `created_at`, `ttl_sec`, `frame_hex`, `sig`, `verify`),
  * so the desk shows exactly what the server signed and never invents a status.
+ *
+ * ORG-DESK-ANNOUNCE-TEXT: `title`/`body` are the composer's columns and are NULL on rows published by
+ * an older build. The published words are inside the signed frame, and the server now verifies that
+ * frame and returns its text as `text` (with `verify` saying it really checked the signature), so the
+ * row reads as what was announced instead of "alert announcement". The desk never decodes the frame
+ * itself and never claims a verification it did not get: no `verify.ok` means no such claim.
  */
 export function mapAnnouncement(dto, now = Date.now()) {
   if (!dto || typeof dto !== "object") return null;
@@ -673,21 +713,31 @@ export function mapAnnouncement(dto, now = Date.now()) {
   const state = signatureStateOf(frame, sig, serverVerified);
   const createdTs = toMillis(dto.created_at ?? dto.created_ts);
   const kind = typeof dto.kind === "string" ? dto.kind : frame.kindLabel ?? "announcement";
-  const text = typeof dto.text === "string" ? dto.text : typeof dto.body === "string" ? dto.body : "";
+  const rawText = typeof dto.text === "string" ? dto.text : "";
+  const storedTitle = typeof dto.title === "string" && dto.title.trim() ? dto.title.trim() : "";
+  const storedBody = typeof dto.body === "string" && dto.body.trim() ? dto.body.trim() : "";
   const stage = dto.stage && typeof dto.stage === "object" ? dto.stage : null;
-  const title = typeof dto.title === "string" && dto.title
-    ? dto.title
-    : stage
-      ? `${stage.stage ?? "Stage"}${stage.act ? ` - ${stage.act}` : ""}`
-      : text || `${kind} announcement`;
+  const { first, rest } = splitAnnouncementText(rawText);
+  const heading = stage
+    ? `${stage.stage ?? "Stage"}${stage.act ? ` - ${stage.act}` : ""}`
+    : stageHeadingFromText(kind, rawText);
+  const title = storedTitle || heading || first || `${kind} announcement`;
+  // "title\nbody" is the composer's own join, so the remainder after the first line IS the body.
+  const body = storedBody || rest || null;
+  const textSource = typeof dto.text_source === "string" ? dto.text_source : rawText ? "server" : "none";
+  // textSource: "frame" = the server verified the frame and returned its text; "stored" = the composer
+  // columns; "server" = a server that sent text without saying where it came from; "none" = no text.
   const ttlSec = Number.isFinite(Number(dto.ttl_sec)) ? Number(dto.ttl_sec) : null;
+  // The stored expiry window is what the desk chose; created_at + ttl_sec is the frame's own lifetime.
+  const storedExpiry = toMillis(dto.expires_ts);
   return Object.freeze({
     id: String(id),
     origin: "server",
     sentTs: createdTs,
     sentLabel: formatClock(createdTs),
     title,
-    body: text || null,
+    body,
+    textSource,
     kind,
     keyId: Number.isInteger(dto.key_id) ? dto.key_id : frame.keyId ?? null,
     priority: Number.isInteger(Number(dto.priority)) ? Number(dto.priority) : null,
@@ -695,13 +745,11 @@ export function mapAnnouncement(dto, now = Date.now()) {
     audienceLabel: dto.audience ? audienceLabel(dto.audience) : "Audience not reported",
     signatureState: state,
     signatureLabel: SIGNATURE_STATE_LABELS[state],
-    signatureDetail: serverVerified
-      ? `${frame.detail}; the server verified the frame against org_keys.json`
-      : frame.detail,
+    signatureDetail: signatureDetailOf(frame, serverVerified),
     frameProblems: frame.problems,
     frameBytes: frame.frameBytes ?? 0,
     sigPreview: sig ? `sig ${sig.slice(0, 16)}... (${sig.length} hex chars)` : "signature carried inside the frame",
-    expiresTs: createdTs === null || ttlSec === null ? null : createdTs + ttlSec * 1000,
+    expiresTs: storedExpiry ?? (createdTs === null || ttlSec === null ? null : createdTs + ttlSec * 1000),
   });
 }
 

@@ -235,6 +235,40 @@ test("announcements send the exact contract payload and require a confirmation",
   assert.equal(unconfirmed.code, "bad_announcement_response");
 });
 
+/**
+ * ORG-DESK-ANNOUNCE-TEXT: GET /org/v1/announcements rows must survive the trip from HTTP into the desk
+ * list. A legacy row carries `title`/`body` NULL and the words in the frame text the server verified;
+ * the desk must render that text instead of "alert announcement".
+ */
+test("announcement history keeps the text and the server's verification verdict", async () => {
+  const frameHex = "01030000000000112233445566778899" + "00000000" + "0708" + "ffffffffffffffff" + "0003" + "0101" + "00".repeat(64);
+  const { api } = apiWith((call) => {
+    if (call.url.endsWith("/session")) return okJson(session);
+    if (call.url.includes("/announcements")) {
+      return okJson({
+        announcements: [
+          {
+            id: "2ade93b8bb642440", msg_id: "2ade93b8bb642440", kind: "alert", key_id: 1,
+            created_at: NOW / 1000 - 600, ttl_sec: 1800, expires_ts: NOW / 1000 + 1200,
+            title: null, body: null, priority: 0, audience: { kind: "all", zone_ids: [] },
+            text: "Water point at the Nibiru main gate is out of order - use the Garden Stage bar.",
+            text_source: "frame", frame_hex: frameHex, verify: { ok: true, key_id: 1, checked: "org_pk" },
+          },
+        ],
+      });
+    }
+    return okJson(null);
+  });
+  await api.login({ user: "ops", password: "x" });
+  const rows = await api.announcements();
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].title, /Water point at the Nibiru main gate/,
+    "the published list must show the announcement, not the word \"alert\"");
+  assert.equal(rows[0].textSource, "frame");
+  assert.equal(rows[0].keyId, 1);
+  assert.match(rows[0].signatureDetail, /server verified the frame against org_keys.json/);
+});
+
 test("sign-out revokes the server session and always drops the local token", async () => {
   const { api, fetchImpl } = apiWith((call) => (call.url.endsWith("/session") && call.method === "POST" ? okJson(session) : okJson({ ok: true })));
   await api.login({ user: "ops", password: "x" });

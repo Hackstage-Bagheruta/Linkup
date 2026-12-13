@@ -15,7 +15,7 @@ import {
   voteTtlSec,
 } from '../../core/reports/report.mjs';
 import { keyFromSeed } from '../../core/reports/report.mjs';
-import { verifyFrame, verifyStageUpdateFrame } from '../org/announce.mjs';
+import { buildAlertFrame, verifyFrame, verifyStageUpdateFrame } from '../org/announce.mjs';
 import {
   ORG_CONSTANTS,
   createOrgServer,
@@ -1035,6 +1035,107 @@ test('DEVICE SURFACE: install-owned frames, alert priority, server_time cursor',
     });
     assert.equal(superseded.status, 400);
     assert.equal(superseded.json.error, 'unknown_field:title', 'the superseded v0 names are still rejected by name');
+  });
+
+  /**
+   * ORG-DESK-ANNOUNCE-TEXT (task 22cb80cb): the desk history has to read as the announcement that was
+   * published. Two independent cases, and the difference between them is the whole point:
+   *   - a row the composer publishes comes back with its own title/body AND the frame text;
+   *   - a row an older build wrote (title/body NULL, text only inside frame_hex) comes back with the
+   *     text recovered from the SIGNED frame, and says so (`text_source: 'frame'`, `verify.ok`);
+   *   - a frame this server cannot verify yields NO text at all, because an unverified guess is worse
+   *     than an empty cell.
+   */
+  await t.test('desk announcement history keeps the published words (title/body, legacy rows, verify)', async () => {
+    // 1. the composer shape organizer-web sends: {title, body, priority, audience, expires_ts}
+    const composer = {
+      title: 'Water point',
+      body: 'The Nibiru main gate water point is out of order - use the Garden Stage bar.',
+      priority: 1,
+      audience: { kind: 'all' },
+      expires_ts: ctx.nowSec() + 3600,
+    };
+    const posted = await ctx.call('POST', '/org/v1/announcements', { token: ctx.leadToken, body: composer });
+    assert.equal(posted.status, 201, JSON.stringify(posted.json));
+    assert.equal(posted.json.title, composer.title, 'POST must echo the title it stored');
+    assert.equal(posted.json.body, composer.body, 'POST must echo the body it stored');
+    assert.equal(posted.json.text, `${composer.title}\n${composer.body}`, 'the frame body is the composer join');
+    assert.deepEqual(
+      posted.json.verify,
+      { ok: true, key_id: 1, msg_id: posted.json.msg_id, kind: 'alert', ttl_sec: 1800, checked: 'org_pk' },
+      'the POST response verifies the frame it returns, with the verifier a phone runs',
+    );
+
+    const history = await ctx.call('GET', '/org/v1/announcements?since=0', { token: ctx.leadToken });
+    assert.equal(history.status, 200);
+    const mine = history.json.announcements.find((a) => a.id === posted.json.id);
+    assert.ok(mine, 'the published announcement must appear in the desk history');
+    assert.equal(mine.msg_id, posted.json.id, '§6.2: id and msg_id are the same value');
+    assert.equal(mine.title, composer.title);
+    assert.equal(mine.body, composer.body);
+    assert.equal(mine.text, `${composer.title}\n${composer.body}`);
+    assert.equal(mine.text_source, 'frame');
+    assert.equal(mine.key_id, 1, '§6.2 pins key_id on the desk item');
+    assert.equal(mine.ttl_sec, 1800, "§6.2: ttl_sec is the frame's own TTL (the desk window is expires_ts)");
+    assert.equal(mine.expires_ts, composer.expires_ts, "the stored expiry window is carried as chosen");
+    assert.equal(mine.frame_hex, posted.json.frame_hex, 'the desk reads the exact bytes the POST signed');
+    assert.equal(mine.sig, posted.json.frame_hex.slice(-128), 'the sig is the frame\'s own trailing signature');
+    assert.equal(mine.verify.ok, true);
+    assert.equal(mine.verify.checked, 'org_pk');
+
+    // 2. a LEGACY row: written before title/body were persisted, text lives only inside the frame
+    const legacyText = 'Halo stage changeover in 10 minutes: expect crowding at the east exit.';
+    const legacyFrame = buildAlertFrame({
+      signingSeedHex: DEMO_SEED,
+      keyId: 1,
+      text: legacyText,
+      createdAt: ctx.nowSec() - 600,
+      ttlSec: 1800,
+      msgIdHex: '2ade93b8bb642440',
+    });
+    ctx.app.db.prepare(
+      `INSERT INTO announcements (id, kind, frame_hex, title, body, priority, audience, created_at, expires_ts, created_by)
+       VALUES (?, 'alert', ?, NULL, NULL, 0, '{"kind":"all","zone_ids":[]}', ?, ?, 'older@build')`,
+    ).run('2ade93b8bb642440', legacyFrame.frameHex, ctx.nowSec() - 600, ctx.nowSec() + 1200);
+
+    // 3. a row whose frame was signed by a key this server does not hold: nothing may be invented
+    const foreignFrame = buildAlertFrame({
+      signingSeedHex: '11'.repeat(32),
+      keyId: 3,
+      text: 'signed by a key that is no longer configured',
+      createdAt: ctx.nowSec() - 60,
+      ttlSec: 600,
+    });
+    ctx.app.db.prepare(
+      `INSERT INTO announcements (id, kind, frame_hex, title, body, priority, audience, created_at, expires_ts, created_by)
+       VALUES (?, 'alert', ?, NULL, NULL, 0, '{"kind":"all","zone_ids":[]}', ?, ?, 'older@build')`,
+    ).run(foreignFrame.msgIdHex, foreignFrame.frameHex, ctx.nowSec() - 60, ctx.nowSec() + 540);
+
+    const after = await ctx.call('GET', '/org/v1/announcements?since=0', { token: ctx.leadToken });
+    const legacy = after.json.announcements.find((a) => a.id === '2ade93b8bb642440');
+    assert.ok(legacy, 'the legacy row must still be served');
+    assert.equal(legacy.title, null, 'the server does not invent a title it never stored');
+    assert.equal(legacy.body, null, 'the server does not invent a body it never stored');
+    assert.equal(legacy.text, legacyText, 'the text comes back from the verified frame');
+    assert.equal(legacy.text_source, 'frame');
+    assert.equal(legacy.verify.ok, true, 'the frame was verified with the org public key, not just parsed');
+    assert.equal(legacy.key_id, 1);
+    assert.equal(legacy.frame_hex, legacyFrame.frameHex, 'frame bytes are untouched: no re-signing, no rewriting');
+    assert.equal(verifyStageUpdateFrame(legacy.frame_hex, { 1: DEMO_PK }).text, legacyText,
+      'the served frame is still the artifact a phone verifies');
+
+    const foreign = after.json.announcements.find((a) => a.id === foreignFrame.msgIdHex);
+    assert.equal(foreign.text, null, 'an unverifiable frame yields NO text');
+    assert.equal(foreign.text_source, 'none');
+    assert.deepEqual(foreign.verify, { ok: false, reason: 'unknown_key' });
+
+    // the phone feed is untouched by the desk fix: same rows, same bytes, same fields
+    const device = await bearerFor(ctx, seed(0xd5));
+    const feed = await ctx.call('GET', '/device/v1/announcements?since=0', { token: device });
+    assert.equal(feed.status, 200);
+    const feedLegacy = feed.json.announcements.find((a) => a.id === '2ade93b8bb642440');
+    assert.equal(feedLegacy.frame_hex, legacyFrame.frameHex, 'the device surface still carries the identical frame');
+    assert.equal(feedLegacy.verify, undefined, 'the device DTO is unchanged: no desk-only fields leak onto the wire');
   });
 
   await t.test('GET /device/v1/announcements carries server_time (the phone cursor is not its clock)', async () => {

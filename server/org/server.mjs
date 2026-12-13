@@ -76,6 +76,7 @@ import {
   buildResolutionFrame,
   buildStageUpdateFrame,
   validateAnnouncement,
+  verifyAnnouncementFrame,
   verifyFrame,
 } from './announce.mjs';
 import { createHeatProxy, parseHeatmapLevels } from './heat.mjs';
@@ -413,6 +414,90 @@ export function createOrgServer({
   const requireRole = (auth, roles) => auth.ok && roles.includes(auth.role);
 
   /**
+   * What the server actually checked, in the same words the desk prints. `ok` comes from a real Ed25519
+   * verification of the frame's signed bytes against the org public key — never from its structure.
+   */
+  function verificationDto(result) {
+    if (result?.ok) {
+      return {
+        ok: true,
+        key_id: result.keyId,
+        msg_id: result.msgId,
+        kind: result.kind,
+        ttl_sec: result.ttlSec,
+        checked: 'org_pk',
+      };
+    }
+    return { ok: false, reason: String(result?.reason ?? 'unverified') };
+  }
+
+  /** The 64-byte Ed25519 signature carried by a BCAST frame is always its trailing 128 hex chars. */
+  const signatureOfFrame = (frameHex) => (typeof frameHex === 'string' && frameHex.length > 128
+    ? frameHex.slice(-128)
+    : null);
+
+  /**
+   * ORG-DESK-ANNOUNCE-TEXT: the desk history has to be readable, and the only honest source of the
+   * published words is the frame the server signed.
+   *
+   * `announcements.title`/`announcements.body` are desk-composer convenience columns. They are written
+   * for rows published through the composer shape (`{title, body, priority, audience, expires_ts}`,
+   * which the validator still accepts, composing the frame body `title "\n" body`), and they stay NULL
+   * for rows published through the spec §6.1 `{kind, text}` body and for every row an OLDER build
+   * wrote. Those rows are not corrupt — the text is inside `frame_hex`, which is the artifact phones
+   * verify.
+   *
+   * So the history item re-reads the stored frame with `verifyAnnouncementFrame`, the exact verifier a
+   * phone runs over BLE (SPEC §5.3/§5.4/§7.1) against the org public key this server signs with, and:
+   *   - `text` is the frame's own UTF-8 body, so a legacy row reads as the sentence that was published;
+   *   - `verify` says what was actually checked (`{ok:true,key_id,msg_id,kind,ttl_sec}` from a real
+   *     Ed25519 verification) or why it failed (`{ok:false,reason}`) — never a structural guess, and a
+   *     frame that does not verify yields NO text instead of a plausible-looking guess;
+   *   - `frame_hex` is passed through untouched: the fix reads the bytes, it never re-signs them;
+   *   - no title is invented by splitting the text: that split is a desk rendering decision, and the
+   *     server keeps `title`/`body` exactly as persisted (null is null).
+   */
+  function announcementHistoryItem(row) {
+    const frameHex = typeof row.frame_hex === 'string' ? row.frame_hex : null;
+    const decoded = frameHex ? verifyAnnouncementFrame(frameHex, orgKeys) : { ok: false, reason: 'no_frame' };
+    const storedTitle = typeof row.title === 'string' && row.title !== '' ? row.title : null;
+    const storedBody = typeof row.body === 'string' && row.body !== '' ? row.body : null;
+    // What the composer put in the frame, kept for the case where the frame itself cannot be verified
+    // (an organizer key that is no longer configured): the columns are still what the operator typed.
+    const storedText = storedTitle === null
+      ? storedBody
+      : (storedBody === null ? storedTitle : `${storedTitle}\n${storedBody}`);
+    const frameText = decoded.ok ? decoded.text : null;
+    // The frame's own TTL is what a phone honours, so it wins over the expiry window the desk chose;
+    // when the frame cannot be verified, the stored window is the only thing left to report.
+    const storedTtlSec = Number.isInteger(row.expires_ts) && Number.isInteger(row.created_at)
+      ? Math.max(0, row.expires_ts - row.created_at)
+      : null;
+    const ttlSec = decoded.ok ? decoded.ttlSec : storedTtlSec;
+    return {
+      id: row.id,
+      msg_id: row.id,
+      kind: row.kind,
+      key_id: decoded.ok ? decoded.keyId : null,
+      created_at: row.created_at,
+      ttl_sec: ttlSec,
+      expires_ts: row.expires_ts,
+      priority: row.priority ?? 0,
+      audience: safeJson(row.audience) ?? { kind: 'all', zone_ids: [] },
+      title: storedTitle,
+      body: storedBody,
+      text: frameText ?? storedText,
+      // `frame` = recovered from the verified frame; `stored` = the columns only (frame unverifiable);
+      // `none` = a row that carries neither, which the desk must render as "no text on record".
+      text_source: frameText !== null ? 'frame' : (storedText !== null ? 'stored' : 'none'),
+      frame_hex: frameHex,
+      sig: signatureOfFrame(frameHex),
+      signed_frame_b64: frameHex ? Buffer.from(frameHex, 'hex').toString('base64') : null,
+      verify: verificationDto(decoded),
+    };
+  }
+
+  /**
    * §4 [RULED, D3]: a rejected frame answers 400 with the LOW-6 validator's own word as `error` —
    * signature, src_id, out_of_bounds, category, payload_len, ttl, payload_version, unknown_kind, … —
    * taken verbatim from core/reports `decodeFrame` through `frameRejectionCode`. `frame_hex_invalid`
@@ -666,6 +751,10 @@ export function createOrgServer({
         announcement.body ?? null, announcement.priority ?? 0,
         JSON.stringify(announcement.audience), at, expiresTs, auth.username);
       run(db, 'INSERT INTO audit (ts, actor, action, target) VALUES (?, ?, ?, ?)', at, auth.username, `announce_${announcement.kind}`, built.msgIdHex);
+      // ORG-DESK-ANNOUNCE-TEXT: re-read the bytes we are about to hand back with the SAME verifier a
+      // phone runs. That is what makes the `verify` flag honest — it is not "we wrote a frame", it is
+      // "the frame in this response verifies against the org public key phones trust".
+      const signedBack = verifyAnnouncementFrame(built.frameHex, orgKeys);
       sendJson(res, 201, {
         id: built.msgIdHex,
         msg_id: built.msgIdHex,
@@ -678,9 +767,11 @@ export function createOrgServer({
         title: announcement.title ?? null,
         body: announcement.body ?? null,
         priority: announcement.priority ?? 0,
-        text: announcement.text ?? null,
+        text: announcement.text ?? (announcement.payload ? JSON.stringify(announcement.payload) : null),
         frame_hex: built.frameHex,
+        sig: signatureOfFrame(built.frameHex),
         signed_frame_b64: Buffer.from(built.frameHex, 'hex').toString('base64'),
+        verify: verificationDto(signedBack),
       });
       return;
     }
@@ -698,20 +789,7 @@ export function createOrgServer({
         return;
       }
       const rows = all(db, 'SELECT * FROM announcements WHERE created_at >= ? ORDER BY created_at DESC LIMIT 50', since);
-      sendJson(res, 200, {
-        announcements: rows.map((r) => ({
-          id: r.id,
-          kind: r.kind,
-          created_at: r.created_at,
-          expires_ts: r.expires_ts,
-          title: r.title,
-          body: r.body,
-          priority: r.priority,
-          audience: safeJson(r.audience) ?? { kind: 'all', zone_ids: [] },
-          frame_hex: r.frame_hex,
-          signed_frame_b64: Buffer.from(r.frame_hex, 'hex').toString('base64'),
-        })),
-      });
+      sendJson(res, 200, { announcements: rows.map(announcementHistoryItem) });
       return;
     }
 

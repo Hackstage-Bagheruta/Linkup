@@ -966,6 +966,7 @@ function renderSent() {
   list.innerHTML = rows.map((row) => `
     <li class="sent-row">
       <span class="sent-title">${esc(row.title)}</span>
+      ${row.body ? `<span class="sent-body">${esc(row.body)}</span>` : ""}
       <span class="report-meta">
         <span class="sig-pill" data-state="${esc(row.signatureState)}">${esc(row.signatureLabel)}</span>
         <span>${esc(row.priorityLabel)}</span>
@@ -973,7 +974,7 @@ function renderSent() {
         <span>· ${esc(row.sentLabel)}</span>
       </span>
       <span class="sent-detail">${esc(row.signatureDetail)}</span>
-      <span class="sent-detail">${esc(row.sigPreview)}${row.keyId ? ` · key ${esc(row.keyId)}` : ""}${row.origin === "local" ? " · sent from this tab" : ""}</span>
+      <span class="sent-detail">${esc(row.sigPreview)}${row.keyId ? ` · key ${esc(row.keyId)}` : ""}${row.origin === "local" ? " · sent from this tab" : ""}${row.textSource === "frame" ? " · text decoded from the signed frame" : ""}</span>
     </li>`).join("");
 }
 

@@ -550,11 +550,27 @@ compatibility, not defensive noise: it is what lets one desk build run against b
 {"announcements":[{"id":"<16 hex>","msg_id":"<16 hex>","kind":"alert","key_id":1,
   "created_at":1797099900,"ttl_sec":1800,"expires_ts":1797101700,
   "priority":0,"audience":{"kind":"all","zone_ids":[]},
-  "text":"Gate 3 is closed, use Gate 4","frame_hex":"<hex of the exact signed BCAST frame>"}]}
+  "text":"Gate 3 is closed, use Gate 4","frame_hex":"<hex of the exact signed BCAST frame>",
+  "title":null,"body":null,"text_source":"frame","sig":"<128 hex>",
+  "verify":{"ok":true,"key_id":1,"msg_id":"<16 hex>","kind":"alert","ttl_sec":1800,"checked":"org_pk"}}]}
 ```
 
 `id` and `msg_id` are the same value (the frame's `msg_id`), carried under both names so neither client has to
 change its mapper. `?since=<unix>` filters on `created_at`. The phone-side shape is §5.3.
+
+**Readable history [ORG-DESK-ANNOUNCE-TEXT, task 22cb80cb].** `text` is the frame's own UTF-8 body, and the
+item additionally carries:
+
+| Field | Meaning |
+|---|---|
+| `title`, `body` | The desk composer's own columns, **still accepted on the POST** (§6.1 keeps the legacy `{title,body,priority,audience,expires_ts}` body, and the frame body is its `title "\n" body` join). `null` when the row was published through `{kind,text}` or by a build that did not persist them. The server never invents them by splitting `text`. |
+| `text_source` | `frame` = `text` was recovered from the signed frame; `stored` = only the columns are available; `none` = nothing on record. |
+| `sig` | The 64-byte Ed25519 signature carried inside the frame (its trailing 128 hex chars). |
+| `verify` | `{ok:true, key_id, msg_id, kind, ttl_sec, checked:"org_pk"}` after the server re-verifies the stored bytes with `verifyAnnouncementFrame` — the same verifier a phone runs (§7). A frame that fails yields `{ok:false, reason}` and `text:null`: an unverified frame is never presented as published text, and `verify.ok` is not derived from the frame's structure. |
+
+Legacy rows (`title`/`body` NULL — every row an older build wrote) therefore read as the announcement that was
+published. Byte-level rule: the fix re-reads `frame_hex`, it never re-signs, rewrites or re-encodes it, and the
+device DTO (§5.3) is unchanged.
 
 ---
 

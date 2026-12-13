@@ -548,6 +548,74 @@ test("announcement history rows show the signed artifact, never an invented stat
   assert.equal(stage.audienceLabel, "Audience not reported");
 });
 
+/**
+ * ORG-DESK-ANNOUNCE-TEXT (task 22cb80cb): the published list must read as the announcement that was
+ * sent. Rows written by an older build have `title`/`body` NULL and the words only inside the signed
+ * frame; the server verifies that frame and hands the text back as `text`, and the desk lays the text
+ * out. Nothing is invented: no text means the row still says "alert announcement".
+ */
+test("a history row without stored title/body shows the text the server verified out of the frame", () => {
+  const hex = signedFrameHex();
+  const legacy = mapAnnouncement({
+    id: "2ade93b8bb642440",
+    msg_id: "2ade93b8bb642440",
+    kind: "alert",
+    key_id: 1,
+    created_at: NOW / 1000 - 600,
+    ttl_sec: 1800,
+    expires_ts: NOW / 1000 + 1200,
+    title: null,
+    body: null,
+    text: "Halo stage changeover in 10 minutes: expect crowds at the east exit.",
+    text_source: "frame",
+    frame_hex: hex,
+    sig: hex.slice(-128),
+    verify: { ok: true, key_id: 1, kind: "alert", ttl_sec: 1800, checked: "org_pk" },
+  }, NOW);
+  assert.equal(legacy.title, "Halo stage changeover in 10 minutes: expect crowds at the east exit.",
+    "the history list must not read \"alert announcement\" while the text is known");
+  assert.equal(legacy.body, null, "a single-line alert has no second line to show");
+  assert.equal(legacy.textSource, "frame", "the desk says the text came out of the signed frame");
+  assert.equal(legacy.signatureState, "signed");
+  assert.match(legacy.signatureDetail, /server verified the frame against org_keys.json/);
+  assert.equal(legacy.expiresTs, (NOW / 1000 + 1200) * 1000, "the stored expiry window is what the desk shows");
+
+  // The composer's own join ("title\nbody"): the first line is the heading, the rest is the body.
+  const joined = mapAnnouncement({
+    id: "ann_joined", kind: "alert", created_at: NOW / 1000, ttl_sec: 1800, frame_hex: hex,
+    text: "Water point out of order\nUse the Garden Stage bar.", verify: { ok: true },
+  }, NOW);
+  assert.equal(joined.title, "Water point out of order");
+  assert.equal(joined.body, "Use the Garden Stage bar.");
+
+  // Stored columns still win when the server has them.
+  const stored = mapAnnouncement({
+    id: "ann_stored", kind: "alert", created_at: NOW / 1000, frame_hex: hex,
+    title: "Water point", body: "Main gate is out of order.", text: "Water point\nMain gate is out of order.",
+    text_source: "frame",
+  }, NOW);
+  assert.equal(stored.title, "Water point");
+  assert.equal(stored.body, "Main gate is out of order.");
+
+  // A stage update's text is SPEC §5.4 JSON, so its heading is "Main - Signal Coast".
+  const stageFromText = mapAnnouncement({
+    id: "ann_stage_json", kind: "stage_update", created_at: NOW / 1000, frame_hex: hex,
+    text: JSON.stringify({ stage: "Main", act: "Signal Coast", next: "Harbour Lights" }),
+  }, NOW);
+  assert.equal(stageFromText.title, "Main - Signal Coast");
+
+  // No text and no stored columns (the frame did not verify): the honest fallback stays.
+  const unverified = mapAnnouncement({
+    id: "ann_none", kind: "alert", created_at: NOW / 1000, frame_hex: hex,
+    text: null, text_source: "none", verify: { ok: false, reason: "unknown_key" },
+  }, NOW);
+  assert.equal(unverified.title, "alert announcement");
+  assert.equal(unverified.body, null);
+  assert.equal(unverified.textSource, "none");
+  assert.doesNotMatch(unverified.signatureDetail, /server verified/,
+    "the desk must not claim a verification the server did not report");
+});
+
 test("the history list merges the server copy with what this tab just sent", () => {
   const remote = [
     { id: "ann_1", origin: "server", sentTs: NOW - 5000, title: "older", signatureState: "signed" },
