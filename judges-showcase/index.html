@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="See how LinkUp helps festival friends reconnect and communicate when mobile service drops, plus clearly labelled concept mockups.">
+  <title>LinkUp · Stay together off the grid</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a class="wordmark" href="#main"><span aria-hidden="true">●</span> LinkUp</a>
+    <nav aria-label="Page sections">
+      <a href="#how">How it works</a>
+      <a href="#verified">What is verified</a>
+      <a href="#future">Future ideas</a>
+      <a href="#demo">Judge checklist</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="headline">
+      <div>
+        <p class="eyebrow">Built for crowded festivals</p>
+        <h1 id="headline">Find your friends.<br><em>Even off the grid.</em></h1>
+        <p class="intro">You leave for food. The main stage fills up. Your messages stop going through. LinkUp helps you reconnect using Bluetooth, even when mobile data and Wi-Fi are unavailable.</p>
+        <a class="button" href="#demo">See what to try <span aria-hidden="true">↓</span></a>
+      </div>
+      <figure class="hero-shot">
+        <img src="../docs/ui-ref/ios/radar.png" alt="LinkUp Radar screen with concentric proximity rings and a list of nearby devices">
+        <figcaption><span class="pill verified">VERIFIED · current build</span><br>Radar · physical iPhone capture</figcaption>
+      </figure>
+    </section>
+
+    <section id="how" class="band">
+      <div class="wrap section">
+        <p class="eyebrow">From split up to back together</p>
+        <h2>Three steps to meet up</h2>
+        <ol class="flow">
+          <li><h3>Pair in person</h3><p>Open LinkUp together and scan each other’s QR codes to add each other as friends.</p></li>
+          <li><h3>Send a message</h3><p>Open your friend’s conversation. Keep LinkUp open and Bluetooth on. A nearby phone running LinkUp can help carry a message between you.</p></li>
+          <li><h3>Choose a meeting spot</h3><p>Pick a known place on the festival map. Send a meeting message your friend can open on their map.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="verified" class="wrap section" aria-labelledby="verified-title">
+      <p class="eyebrow">Working in the current build</p>
+      <h2 id="verified-title">What you can try today</h2>
+      <p class="lede">These screens are implemented in the current LinkUp build. Radar, messaging, meeting points, official announcements and the offline map are the demonstrated core. Pairing is implemented; the cross-platform physical test is still being completed, so treat the QR flow as “implemented”, not “fully certified”.</p>
+      <div class="feature-grid">
+        <article class="feature">
+          <img loading="lazy" src="../docs/ui-ref/ios/qr_my.png" alt="LinkUp QR pairing screen on iPhone">
+          <div class="feature-body">
+            <span class="pill implemented">IMPLEMENTED · current build</span>
+            <h3>Pair by QR</h3>
+            <p>Add a friend by showing your code in Conversations → My QR and scanning it on the other phone.</p>
+          </div>
+        </article>
+        <article class="feature">
+          <img loading="lazy" src="../docs/ui-ref/ios/messages.png" alt="LinkUp conversation screen on iPhone">
+          <div class="feature-body">
+            <span class="pill verified">VERIFIED · current build</span>
+            <h3>Offline messaging</h3>
+            <p>Messages show Sending, Sent and Delivered. A nearby LinkUp phone can relay one or two hops; the app shows when a message arrived via another phone.</p>
+          </div>
+        </article>
+        <article class="feature">
+          <img loading="lazy" src="../docs/ui-ref/ios/radar.png" alt="LinkUp Radar screen with proximity rings">
+          <div class="feature-body">
+            <span class="pill verified">VERIFIED · current build</span>
+            <h3>Friend radar</h3>
+            <p>See an approximate distance in words. Bluetooth signal is affected by bodies and obstacles, so the app deliberately avoids pretending to give a precise bearing.</p>
+          </div>
+        </article>
+        <article class="feature">
+          <div class="feature-map"><img src="assets/venue-map.svg" alt="LinkUp offline festival map rendered from the bundled venue data, with the main stage, food court, bars, water points and medical post labelled"></div>
+          <div class="feature-body">
+            <span class="pill verified">VERIFIED · current build</span>
+            <h3>Offline map &amp; meeting point</h3>
+            <p>The bundled festival map works without tiles or a connection. “Meet here” sends a map-linked meeting point to a friend’s conversation.</p>
+          </div>
+        </article>
+      </div>
+      <div class="verified-notes">
+        <p><strong>Also in the build:</strong> signed organizer announcements, delivery progress, and a coarse “people around” range when enough devices are visible.</p>
+        <p class="caveat"><strong>Honest limits:</strong> messages are not end-to-end encrypted in v1; iOS background discovery is limited; UWB and Wi-Fi Aware are research items, not shipped features.</p>
+      </div>
+    </section>
+
+    <section id="future" class="band future-band" aria-labelledby="future-title">
+      <div class="wrap section">
+        <p class="eyebrow">Concept only · not in the app</p>
+        <h2 id="future-title">Future ideas we would explore next</h2>
+        <p class="lede">Everything in this section is a <strong>design mockup with fictional data</strong>. It shows where the product could go; it is not a claim that the feature works today.</p>
+
+        <div class="future-grid">
+          <article class="future-card">
+            <div class="mock-phone" aria-hidden="true">
+              <div class="mock-status"><span>9:41</span><span>OFFLINE</span></div>
+              <div class="mock-title">Report an issue</div>
+              <div class="mock-sub">At your current position · Main Stage area</div>
+              <div class="mock-choice alert"><span class="mock-icon">!</span><span><b>Emergency</b><small>Medical, fire, crowd crush</small></span></div>
+              <div class="mock-choice"><span class="mock-icon">⚑</span><span><b>Broken facility</b><small>Water, toilets, exit</small></span></div>
+              <div class="mock-choice"><span class="mock-icon">⌖</span><span><b>Lost person</b><small>Describe the person</small></span></div>
+              <div class="mock-button">SEND ANONYMOUS REPORT</div>
+              <div class="mock-data">MOCK DATA · not submitted</div>
+            </div>
+            <div class="future-copy">
+              <span class="pill future">FUTURE IDEA</span>
+              <h3>Attendee problem reporting</h3>
+              <p>A fast, anonymous report from the map for emergencies, broken facilities or a lost person. Reports are aggregate and approximate; no exact reporter location is shared.</p>
+            </div>
+          </article>
+
+          <article class="future-card">
+            <div class="mock-phone" aria-hidden="true">
+              <div class="mock-status"><span>9:41</span><span>OFFLINE</span></div>
+              <div class="mock-title">Nearby reports</div>
+              <div class="mock-sub">Approximate area · updated 2 min ago</div>
+              <div class="mock-report"><span class="mock-dot red"></span><span><b>Medical assistance</b><small>Confirmed by 4 people · 40 m away</small></span></div>
+              <div class="mock-report"><span class="mock-dot amber"></span><span><b>Water point broken</b><small>2 reports · 90 m away</small></span></div>
+              <div class="mock-report"><span class="mock-dot green"></span><span><b>Exit clear</b><small>Resolved by organizer</small></span></div>
+              <div class="mock-button ghost">SHOW ON MAP</div>
+              <div class="mock-data">MOCK DATA · illustrative reports</div>
+            </div>
+            <div class="future-copy">
+              <span class="pill future">FUTURE IDEA</span>
+              <h3>Broken facilities &amp; safety reports</h3>
+              <p>Attendees confirm nearby issues so organizers see a rough, privacy-preserving signal. Organizers can resolve a report; the map updates for everyone.</p>
+            </div>
+          </article>
+        </div>
+
+        <div class="heatmap-panel" aria-labelledby="heatmap-title">
+          <div class="heatmap-copy">
+            <span class="pill future">PLACEHOLDER · NOT LIVE</span>
+            <h3 id="heatmap-title">Crowd heatmap</h3>
+            <p>An illustrative heatmap over the festival map. A future version could combine coarse device counts with organizer head counts. The colours and numbers below are fictional.</p>
+            <div class="legend" aria-label="Heatmap legend">
+              <span><i class="swatch low"></i>Low</span>
+              <span><i class="swatch medium"></i>Moderate</span>
+              <span><i class="swatch high"></i>High</span>
+              <span><i class="swatch packed"></i>Packed</span>
+            </div>
+            <p class="attribution">Map data © OpenStreetMap contributors (ODbL) · illustrative crowd data, not a live measurement.</p>
+          </div>
+          <figure class="heatmap-figure">
+            <svg viewBox="0 0 640 340" role="img" aria-label="Placeholder crowd heatmap over a simplified festival map. Illustrative data only.">
+              <rect width="640" height="340" fill="#111512"/>
+              <path d="M40 260 L120 180 L250 150 L390 175 L560 130" fill="none" stroke="#526055" stroke-width="12" stroke-linecap="round" opacity=".55"/>
+              <path d="M90 70 L210 110 L360 90 L520 120 L590 220" fill="none" stroke="#526055" stroke-width="8" stroke-linecap="round" opacity=".45"/>
+              <rect x="230" y="145" width="120" height="70" rx="8" fill="#263326" stroke="#7bc47b"/>
+              <text x="290" y="185" text-anchor="middle" fill="#e7f0e7" font-size="14" font-weight="700">MAIN STAGE</text>
+              <rect x="430" y="80" width="90" height="55" rx="7" fill="#263326" stroke="#7bc47b"/>
+              <text x="475" y="113" text-anchor="middle" fill="#e7f0e7" font-size="11" font-weight="700">GARDEN</text>
+              <circle cx="300" cy="180" r="105" fill="#ff5a36" opacity=".30"/>
+              <circle cx="300" cy="180" r="74" fill="#ff9d2e" opacity=".34"/>
+              <circle cx="300" cy="180" r="46" fill="#f4d03f" opacity=".38"/>
+              <circle cx="300" cy="180" r="22" fill="#c4ff63" opacity=".55"/>
+              <circle cx="470" cy="120" r="62" fill="#ff9d2e" opacity=".24"/>
+              <circle cx="470" cy="120" r="30" fill="#f4d03f" opacity=".30"/>
+              <circle cx="170" cy="220" r="54" fill="#f4d03f" opacity=".20"/>
+              <circle cx="540" cy="245" r="46" fill="#c4ff63" opacity=".20"/>
+              <text x="300" y="178" text-anchor="middle" fill="#111512" font-size="12" font-weight="800">PACKED</text>
+              <text x="470" y="120" text-anchor="middle" fill="#111512" font-size="10" font-weight="800">HIGH</text>
+              <text x="170" y="220" text-anchor="middle" fill="#111512" font-size="10" font-weight="800">MED</text>
+              <text x="540" y="245" text-anchor="middle" fill="#111512" font-size="10" font-weight="800">LOW</text>
+            </svg>
+            <figcaption><span class="mock-data">ILLUSTRATIVE MOCK DATA · NOT LIVE</span></figcaption>
+          </figure>
+        </div>
+
+        <p class="note"><strong>What is not claimed:</strong> reporting, confirmation counts, heatmaps, crowd questions/points and real emergency dispatch are not part of the demonstrated app. They are shown here only to explain the product direction.</p>
+      </div>
+    </section>
+
+    <section id="demo" class="band">
+      <div class="wrap section">
+        <p class="eyebrow">Judge checklist</p>
+        <h2>Try it with the network off</h2>
+        <ul class="checklist">
+          <li>Put two demo phones in Airplane Mode, turn Bluetooth back on, and keep LinkUp open.</li>
+          <li>Scan each other’s QR codes. Send a short message and look for it on the receiving phone.</li>
+          <li>Walk closer and watch the approximate proximity change. A crowd estimate may need more devices.</li>
+          <li>Select a place on the festival map and send a meeting message. Open its map preview on the other phone.</li>
+        </ul>
+        <p class="note"><strong>Research and future ideas.</strong> Precision ranging with UWB, ultrasound, cloud services and the reporting/heatmap concepts above are outside the demonstrated app.</p>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap footer"><strong>LinkUp</strong><span>Festival friends, messages, and meeting points. Concept mockups are labelled; map data © OpenStreetMap contributors (ODbL).</span></footer>
+</body>
+</html>
