@@ -1078,30 +1078,30 @@
       }
     },
     {
-      "id": "arrived_15",
+      "id": "arrived_3",
       "fn": "arrived",
       "input": {
-        "d": 15
+        "d": 3
       },
       "expected": {
         "arrived": true
       }
     },
     {
-      "id": "arrived_15.000001",
+      "id": "arrived_3.000001",
       "fn": "arrived",
       "input": {
-        "d": 15.000001
+        "d": 3.000001
       },
       "expected": {
         "arrived": false
       }
     },
     {
-      "id": "arrived_14.999999",
+      "id": "arrived_2.999999",
       "fn": "arrived",
       "input": {
-        "d": 14.999999
+        "d": 2.999999
       },
       "expected": {
         "arrived": true
@@ -1147,7 +1147,8 @@
         "state": "arrow",
         "bearingDeg": 0,
         "distanceM": 1100,
-        "label": "1.1 km away"
+        "bleCloseRange": false,
+        "label": "~1.1 km away"
       }
     },
     {
@@ -1168,7 +1169,8 @@
         "state": "arrow",
         "bearingDeg": 180,
         "distanceM": 1100,
-        "label": "1.1 km away"
+        "bleCloseRange": false,
+        "label": "~1.1 km away"
       }
     },
     {
@@ -1189,7 +1191,8 @@
         "state": "arrow",
         "bearingDeg": 90,
         "distanceM": 800,
-        "label": "800 m away"
+        "bleCloseRange": false,
+        "label": "~800 m away"
       }
     },
     {
@@ -1210,7 +1213,8 @@
         "state": "arrow",
         "bearingDeg": 270,
         "distanceM": 800,
-        "label": "800 m away"
+        "bleCloseRange": false,
+        "label": "~800 m away"
       }
     },
     {
@@ -1231,7 +1235,8 @@
         "state": "arrow",
         "bearingDeg": 39.5,
         "distanceM": 1000,
-        "label": "1.0 km away"
+        "bleCloseRange": false,
+        "label": "~1.0 km away"
       }
     },
     {
@@ -1252,7 +1257,8 @@
         "state": "arrow",
         "bearingDeg": 0,
         "distanceM": 1100,
-        "label": "1.1 km away"
+        "bleCloseRange": false,
+        "label": "~1.1 km away"
       }
     },
     {
@@ -1273,7 +1279,8 @@
         "state": "arrow",
         "bearingDeg": 0,
         "distanceM": 74,
-        "label": "74 m away"
+        "bleCloseRange": false,
+        "label": "~74 m away"
       }
     },
     {
@@ -1294,11 +1301,12 @@
         "state": "arrow",
         "bearingDeg": 32.4,
         "distanceM": 300,
-        "label": "300 m away"
+        "bleCloseRange": false,
+        "label": "~300 m away"
       }
     },
     {
-      "id": "arrived_14_5m_inside_15",
+      "id": "arrow_ble_close_14_5m",
       "input": {
         "ownLat": 43.964139,
         "ownLon": 28.642998,
@@ -1312,10 +1320,11 @@
         }
       },
       "expected": {
-        "state": "arrived",
-        "bearingDeg": null,
+        "state": "arrow",
+        "bearingDeg": 0,
         "distanceM": 14,
-        "label": "You're there (~14 m)"
+        "bleCloseRange": true,
+        "label": "~14 m away"
       }
     },
     {
@@ -1336,11 +1345,12 @@
         "state": "arrow",
         "bearingDeg": 103.4,
         "distanceM": 209000,
-        "label": "209.0 km away"
+        "bleCloseRange": false,
+        "label": "~209.0 km away"
       }
     },
     {
-      "id": "arrived_7_7m",
+      "id": "arrow_ble_close_7_7m",
       "input": {
         "ownLat": 43.9642,
         "ownLon": 28.642998,
@@ -1354,10 +1364,11 @@
         }
       },
       "expected": {
-        "state": "arrived",
-        "bearingDeg": null,
+        "state": "arrow",
+        "bearingDeg": 0,
         "distanceM": 8,
-        "label": "You're there (~8 m)"
+        "bleCloseRange": true,
+        "label": "~8 m away"
       }
     },
     {
@@ -1378,7 +1389,30 @@
         "state": "arrow",
         "bearingDeg": 0,
         "distanceM": 17,
-        "label": "17 m away"
+        "bleCloseRange": false,
+        "label": "~17 m away"
+      }
+    },
+    {
+      "id": "arrived_2m",
+      "input": {
+        "ownLat": 43.96425,
+        "ownLon": 28.642998,
+        "ownAccM": 8,
+        "now": 1786492800,
+        "pin": {
+          "lat": "43.964269",
+          "lon": "28.642998",
+          "acc": 8,
+          "t": 1786492795
+        }
+      },
+      "expected": {
+        "state": "arrived",
+        "bearingDeg": null,
+        "distanceM": 2,
+        "bleCloseRange": true,
+        "label": "You're right here (~2 m)"
       }
     },
     {
@@ -1399,7 +1433,8 @@
         "state": "arrived",
         "bearingDeg": null,
         "distanceM": 0,
-        "label": "You're there (~0 m)"
+        "bleCloseRange": true,
+        "label": "You're right here (~0 m)"
       }
     },
     {
@@ -1420,7 +1455,8 @@
         "state": "arrow",
         "bearingDeg": 32.4,
         "distanceM": 300,
-        "label": "300 m away"
+        "bleCloseRange": false,
+        "label": "~300 m away"
       }
     },
     {
@@ -1441,7 +1477,8 @@
         "state": "arrow",
         "bearingDeg": 135,
         "distanceM": 16,
-        "label": "16 m away"
+        "bleCloseRange": false,
+        "label": "~16 m away"
       }
     },
     {
@@ -1462,6 +1499,7 @@
         "state": "expired",
         "bearingDeg": null,
         "distanceM": null,
+        "bleCloseRange": false,
         "label": "Pin expired"
       }
     },
@@ -1483,7 +1521,8 @@
         "state": "arrow",
         "bearingDeg": 0,
         "distanceM": 1100,
-        "label": "1.1 km away"
+        "bleCloseRange": false,
+        "label": "~1.1 km away"
       }
     },
     {
@@ -1504,6 +1543,7 @@
         "state": "expired",
         "bearingDeg": null,
         "distanceM": null,
+        "bleCloseRange": false,
         "label": "Pin expired"
       }
     },
@@ -1525,6 +1565,7 @@
         "state": "expired",
         "bearingDeg": null,
         "distanceM": null,
+        "bleCloseRange": false,
         "label": "Pin not valid yet"
       }
     },
@@ -1546,7 +1587,8 @@
         "state": "arrow",
         "bearingDeg": 0,
         "distanceM": 1100,
-        "label": "1.1 km away"
+        "bleCloseRange": false,
+        "label": "~1.1 km away"
       }
     },
     {
@@ -1567,6 +1609,7 @@
         "state": "no_fix",
         "bearingDeg": null,
         "distanceM": null,
+        "bleCloseRange": false,
         "label": "Waiting for your location"
       }
     },
@@ -1588,6 +1631,7 @@
         "state": "no_fix",
         "bearingDeg": null,
         "distanceM": null,
+        "bleCloseRange": false,
         "label": "Waiting for your location"
       }
     },
@@ -1609,6 +1653,7 @@
         "state": "no_fix",
         "bearingDeg": null,
         "distanceM": null,
+        "bleCloseRange": false,
         "label": "Waiting for your location"
       }
     }

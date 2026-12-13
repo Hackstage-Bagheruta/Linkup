@@ -88,7 +88,7 @@ function guidanceCase(id, own, pinText, now = NOW) {
     const bFrac = (b * 10) % 1;
     if (Math.abs(bFrac - 0.5) < 1e-6) throw new Error(`${id}: bearing ${b} is a rounding tie`);
     if (nearDistanceTie(d)) throw new Error(`${id}: distance ${d} is a rounding tie`);
-    if (Math.abs(d - PIN_CONSTANTS.arrivedM) < 1e-6) {
+    if (Math.abs(d - PIN_CONSTANTS.arrivedM) < 1e-6 || Math.abs(d - PIN_CONSTANTS.bleHandoffM) < 1e-6) {
       throw new Error(`${id}: distance ${d} is on the arrived boundary`);
     }
   }
@@ -217,7 +217,7 @@ const vectors = {
     ...[12.25, 90.25, 359.75, 359.96, 0.04].map((b) => ({
       id: `bearing_${b}`, fn: 'bearing', input: { b }, expected: { bearingDeg: roundBearingDeg(b) },
     })),
-    ...[15, 15.000001, 14.999999, 0, 16].map((d) => ({
+    ...[3, 3.000001, 2.999999, 0, 16].map((d) => ({
       id: `arrived_${d}`, fn: 'arrived', input: { d },
       expected: { arrived: isArrived(d) },
     })),
@@ -232,10 +232,11 @@ const vectors = {
     guidanceCase('arrow_wraps_359_96_to_0', { lat: 43.96, lon: 28.64, accM: 5 }, pinMsg('43.970000', '28.639990', 5)),
     guidanceCase('arrow_under_100m_1m_steps', { lat: 43.9636, lon: 28.642998, accM: 4 }, pinMsg('43.964269', '28.642998', 6)),
     guidanceCase('arrow_hundreds_10m_steps', { lat: 43.962, lon: 28.641, accM: 4 }, pinMsg('43.964269', '28.642998', 6)),
-    guidanceCase('arrived_14_5m_inside_15', { lat: 43.964139, lon: 28.642998, accM: 3 }, pinMsg('43.964269', '28.642998', 11)),
+    guidanceCase('arrow_ble_close_14_5m', { lat: 43.964139, lon: 28.642998, accM: 3 }, pinMsg('43.964269', '28.642998', 11)),
     guidanceCase('arrow_from_bucharest_to_nibiru_km', { lat: 44.4268, lon: 26.1025, accM: 20 }, pinMsg('43.964269', '28.642998', 12)),
-    guidanceCase('arrived_7_7m', { lat: 43.964200, lon: 28.642998, accM: 5 }, pinMsg('43.964269', '28.642998', 8)),
+    guidanceCase('arrow_ble_close_7_7m', { lat: 43.964200, lon: 28.642998, accM: 5 }, pinMsg('43.964269', '28.642998', 8)),
     guidanceCase('arrow_just_outside_15m', { lat: 43.964120, lon: 28.642998, accM: 40 }, pinMsg('43.964269', '28.642998', 30)),
+    guidanceCase('arrived_2m', { lat: 43.964250, lon: 28.642998, accM: 8 }, pinMsg('43.964269', '28.642998', 8)),
     guidanceCase('arrived_same_point', { lat: 43.964269, lon: 28.642998, accM: 1 }, pinMsg('43.964269', '28.642998', 1)),
     guidanceCase('arrow_despite_poor_own_acc_400m', { lat: 43.962, lon: 28.641, accM: 400 }, pinMsg('43.964269', '28.642998', 12)),
     guidanceCase('arrow_halo_indoor_16m_poor_acc', { lat: 44.476900, lon: 26.062700, accM: 15 }, pinMsg('44.476798', '26.062843', 25)),

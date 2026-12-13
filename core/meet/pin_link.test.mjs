@@ -159,14 +159,17 @@ test('rounding group: exact ties round half away from zero, arrived is inclusive
   assert.equal(byId['distance_99.5'].expected.text, '100 m');
   assert.equal(byId.distance_995.expected.text, '1.0 km');
   assert.equal(byId.distance_145.expected.distanceM, 150);
-  assert.equal(byId.arrived_15.expected.arrived, true);
-  assert.equal(byId['arrived_15.000001'].expected.arrived, false);
+  assert.equal(byId.arrived_3.expected.arrived, true);
+  assert.equal(byId['arrived_3.000001'].expected.arrived, false);
 });
 
-test('human-lead directive: accuracy never hides the arrow outside 15 m', () => {
+test('human-lead directive: accuracy never hides the arrow outside 3 m; BLE hint only inside 15 m', () => {
   const byId = Object.fromEntries(vectors.guidance.map((v) => [v.id, v]));
   assert.equal(byId.arrow_despite_poor_own_acc_400m.expected.state, 'arrow');
   assert.equal(byId.arrow_halo_indoor_16m_poor_acc.expected.state, 'arrow');
-  assert.equal(byId.arrow_just_outside_15m.expected.state, 'arrow');
-  assert.equal(byId.arrived_14_5m_inside_15.expected.state, 'arrived');
+  assert.equal(byId.arrow_just_outside_15m.expected.bleCloseRange, false);
+  assert.equal(byId.arrow_ble_close_14_5m.expected.state, 'arrow');
+  assert.equal(byId.arrow_ble_close_14_5m.expected.bleCloseRange, true);
+  assert.equal(byId.arrived_2m.expected.state, 'arrived');
+  for (const v of vectors.guidance) assert.equal(typeof v.expected.bleCloseRange, 'boolean', v.id);
 });
