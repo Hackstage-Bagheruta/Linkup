@@ -14,8 +14,9 @@ import kotlin.math.abs
 /**
  * FIND-WARMTH (d4b9c76f) Android: replays every shared vector from
  * `core/radar/traces/warmth_vectors.json` (levels 38, median 8, trend 7, best_distance 6,
- * sequences 9) and mirrors `core/radar/warmth.mjs` for the boundaries, one-sided hysteresis,
- * 2 s median, best-distance source order and the secondary 3 dB / 4 s trend with a 6 s warm-up.
+ * sequences 10 = 69 vector cases) and mirrors `core/radar/warmth.mjs` for the boundaries,
+ * one-sided hysteresis, 2 s median, best-distance source order, the secondary 3 dB / 4 s trend
+ * with a 6 s warm-up, `startedAt`, and the restart that starts a new Find session.
  *
  * The shared verdicts are float-rounded to 1e-6, so every numeric assertion uses the vector's own
  * `float_tolerance`. Pure Kotlin + JUnit4, no Android types.
@@ -182,6 +183,8 @@ class FindWarmthTest {
                 val step = steps.getJSONObject(i)
                 val input = step.getJSONObject("input")
                 val expected = step.getJSONObject("expected")
+                // A restart is a NEW Find session: fresh tracker before this step.
+                if (input.optBoolean("restart", false)) find.reset()
                 val out = find.update(
                     nowSec = input.getDouble("now"),
                     distanceM = optDouble(input, "distanceM"),
@@ -198,6 +201,7 @@ class FindWarmthTest {
                 assertNear(expectedMedian, out.distanceM, "$where median", tolerance)
                 assertEquals("$where trend", expectedTrend, out.trend)
                 assertEquals("$where changed", expected.getBoolean("changed"), out.changed)
+                assertEquals("$where startedAt", expected.getDouble("startedAt"), out.startedAt, tolerance)
             }
         }
     }
@@ -272,6 +276,51 @@ class FindWarmthTest {
             }
         }
         assertTrue(closer > 0)
+    }
+
+    @Test
+    fun restartResetsWarmUpAndStartsANewSession() {
+        val vectors = loadVectors()
+        val tolerance = tol(vectors)
+        val steps = findSequence(vectors, "restart_resets_warmup").getJSONArray("steps")
+
+        val restartIndex = (0 until steps.length()).first {
+            steps.getJSONObject(it).getJSONObject("input").optBoolean("restart", false)
+        }
+        assertTrue("there is a restart step", restartIndex > 0)
+        assertEquals(
+            "session 1 already had the arrow before the restart",
+            "closer",
+            steps.getJSONObject(restartIndex - 1).getJSONObject("expected").getString("trend"),
+        )
+
+        val t0 = steps.getJSONObject(restartIndex).getJSONObject("input").getDouble("now")
+        for (i in restartIndex until steps.length()) {
+            val input = steps.getJSONObject(i).getJSONObject("input")
+            val expected = steps.getJSONObject(i).getJSONObject("expected")
+            assertEquals("step $i startedAt", t0, expected.getDouble("startedAt"), tolerance)
+            if (input.getDouble("now") - t0 <= FindWarmth.TREND_WARMUP_SEC) {
+                assertTrue("step $i has no arrow inside the warm-up", expected.isNull("trend"))
+            }
+        }
+        assertFalse(
+            "the first level of a new session is not a change",
+            steps.getJSONObject(restartIndex).getJSONObject("expected").getBoolean("changed"),
+        )
+
+        fun trendAt(dt: Double): String? {
+            for (i in restartIndex until steps.length()) {
+                val input = steps.getJSONObject(i).getJSONObject("input")
+                if (abs(input.getDouble("now") - t0 - dt) < 1e-6) {
+                    val expected = steps.getJSONObject(i).getJSONObject("expected")
+                    return if (expected.isNull("trend")) null else expected.getString("trend")
+                }
+            }
+            error("no restart step at +$dt s")
+        }
+        assertNull("+5.9 s is still warm-up", trendAt(5.9))
+        assertNull("+6.0 s is still warm-up (inclusive)", trendAt(6.0))
+        assertEquals("+6.1 s shows the arrow again", "closer", trendAt(6.1))
     }
 
     // --- boundary / hysteresis / noise (hand-written, beyond the vectors) --------------------
