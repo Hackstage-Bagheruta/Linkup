@@ -109,11 +109,18 @@ The whole MSG text stays within **280 UTF-8 bytes** (SPEC §5.3), with MEET-1's 
 | 1 | no pin, or `pinStatus(pin.t, now)` is `expired` | `expired` | null | null | `Pin expired` |
 | 1 | `pinStatus` is `future` | `expired` | null | null | `Pin not valid yet` |
 | 2 | own lat/lon not finite, or `ownAccM` not finite or `≤ 0` | `no_fix` | null | null | `Waiting for your location` |
-| 3 | `d ≤ ownAccM + pin.acc` | `arrived` | null | rounded `d` | `You're there (~<dist>)` |
+| 3 | `d ≤ 15` (`arrivedM`) | `arrived` | null | rounded `d` | `You're there (~<dist>)` |
 | 4 | otherwise | `arrow` | rounded bearing | rounded `d` | `<dist> away` |
 
-- `d = haversineMeters(own, pin)` on the raw values; the `arrived` test uses raw `d` and raw `ownAccM`
-  (`pin.acc` is already whole metres). An expired pin wins over a missing own fix: there is nothing to find.
+- `d = haversineMeters(own, pin)` on the raw values; the `arrived` test uses raw `d` against the fixed
+  `arrivedM = 15` (inclusive). An expired pin wins over a missing own fix: there is nothing to find.
+- **v1.1, human-lead directive (Rares, after testing on device):** outside the final 15 m the arrow is
+  **always** shown — own GPS → pin, rotated by the phone's true heading — whatever the accuracies are. FIND-COMPASS
+  F2 (`d ≤ 2u`, accuracy cut-offs, RSSI contradiction) does **not** apply to a pin. Accuracy is shown, not used
+  to hide: the screen shows `Precision: ±<ownAccM + pin.acc> m` under the distance. Inside 15 m the screen shows
+  `You're there (~<dist>)` and BLE proximity (the friend's own BLE signal, if seen) helps the final metres.
+  Only a missing heading hides the arrow (nothing to rotate by); a low-accuracy heading shows the arrow with a
+  "Calibrate compass" hint.
 - **`bearingDeg`**: `initialBearingDegrees(own → pin)`, degrees clockwise from **true north**, rounded to
   0.1° half away from zero; `360.0` folds to `0.0`. The screen arrow is `bearingDeg − heading` (true-north
   heading, FIND-COMPASS F9); `pinGuidance` itself takes no heading.
@@ -156,7 +163,7 @@ The whole MSG text stays within **280 UTF-8 bytes** (SPEC §5.3), with MEET-1's 
   float noise.
 
 - `rounding` group: pure helper cases with **exact ties** (`roundDistanceM` + text, `roundBearingDeg`) and the
-  inclusive `arrived` boundary (`isArrived(d, ownAccM, pinAcc)`, `d == sum` → arrived). The `guidance` group
+  inclusive `arrived` boundary (`isArrived(d)`, `d == 15` → arrived). The `guidance` group
   deliberately avoids ties (float haversine), so ports prove half-away-from-zero rounding and `<=` here.
 - **Future pins on display**: parsing is clock-independent; at display time a pin whose `pinStatus` is
   `future` renders as plain text, `expired` renders the card in its "Pin expired" state (see `status` group).

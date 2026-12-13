@@ -36,6 +36,9 @@ export const PIN_CONSTANTS = Object.freeze({
   ttlSec: 1800,
   /** A pin whose `t` is at most this far ahead of the receiver's clock is still accepted (inclusive). */
   futureSkewSec: 300,
+  /** Human-lead directive (PIN-1 v1.1): the arrow is ALWAYS shown until the final metres; inside this radius
+   *  the screen switches to "You're there" and BLE proximity takes over. Fixed, NOT the sum of accuracies. */
+  arrivedM: 15,
 });
 
 export const PIN_STATUS = Object.freeze({ fresh: 'fresh', expired: 'expired', future: 'future' });
@@ -170,9 +173,9 @@ export function roundBearingDeg(b) {
   return r >= 360 ? 0 : r;
 }
 
-/** The `arrived` rule on raw values: inclusive, `d <= ownAccM + pinAcc` (PIN-1 §5 row 3). */
-export function isArrived(d, ownAccM, pinAcc) {
-  return d <= ownAccM + pinAcc;
+/** The `arrived` rule on the raw distance: inclusive, `d <= PIN_CONSTANTS.arrivedM` (PIN-1 §5 row 3). */
+export function isArrived(d) {
+  return d <= PIN_CONSTANTS.arrivedM;
 }
 
 /**
@@ -205,7 +208,7 @@ export function pinGuidance({ ownLat = null, ownLon = null, ownAccM = null, pin,
   const pinLon = Number(pin.lon);
   const d = haversineMeters(ownLat, ownLon, pinLat, pinLon);
   const distanceM = roundDistanceM(d);
-  if (isArrived(d, ownAccM, pin.acc)) {
+  if (isArrived(d)) {
     return {
       state: GUIDANCE_STATE.arrived,
       bearingDeg: null,
