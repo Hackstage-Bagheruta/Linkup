@@ -20,6 +20,29 @@ enum PrecisionRangingEvent {
     case observation(PrecisionObservation?)
     case denied
     case lost
+    /// FIND-DISTANCE-TRUTH (task 727cf0a4): the Nearby Interaction configuration the adapter actually ran.
+    ///
+    /// The spike sets `config.isCameraAssistanceEnabled` through `UWBSessionGate.cameraAssistanceEnabled(…)` and
+    /// logs the choice; the Find adapter used to take the platform default silently. Both paths now go through that
+    /// one helper, and this event is how the Find path can log the same value instead of leaving it invisible.
+    case configured(cameraAssistance: Bool)
+}
+
+/// One observation plus how old it is.
+///
+/// The spike keeps the last sample on screen; the Find path used to delete the measurement after
+/// `staleAfter` seconds, so a momentary NI gap blanked the distance *and* the arrow. Age is the honest carrier:
+/// the number stays visible, and whoever draws it decides what an old sample may still be used for.
+struct PrecisionSample: Equatable {
+    let observation: PrecisionObservation
+    /// Seconds between the OS delivering the sample and this read, never negative.
+    let ageSeconds: Double
+
+    /// `age >= window`, the same boundary `UWBFindDistance.isStale` uses (and the one `estimate(for:)` has always
+    /// applied: `age < window` = fresh).
+    func isStale(staleAfter: TimeInterval) -> Bool {
+        ageSeconds.isFinite && ageSeconds >= staleAfter
+    }
 }
 
 @MainActor
@@ -65,7 +88,15 @@ final class PrecisionRanging {
     private let exchange: AuthenticatedRangingExchange?
     let isEnabled: Bool
     private let clock: () -> TimeInterval
-    private let freshness: TimeInterval
+    /// How old the last sample may be before it stops counting as *fresh*. FIND-DISTANCE-TRUTH: this is a label,
+    /// not an expiry — `estimate(for:)` applies it (the radar must not draw a stale ring), `lastSample(for:)` does
+    /// not (Find keeps the number on screen and says how old it is).
+    let staleAfter: TimeInterval
+    /// The camera-assistance value the running `NISession` was configured with, from the adapter
+    /// (`PrecisionRangingEvent.configured`). `nil` until a session has run.
+    private(set) var cameraAssistance: Bool?
+    /// Called once per configured session, so the app can log the Find path's accuracy-affecting choice.
+    var onConfiguration: ((_ cameraAssistance: Bool) -> Void)?
     private var generation = UUID()
     private var expiry: Task<Void, Never>?
     private var fix: (PrecisionObservation, TimeInterval)?
@@ -80,13 +111,15 @@ final class PrecisionRanging {
     var onLocalToken: ((_ friendID: Data, _ token: Data) -> Void)?
     #endif
 
+    /// - Parameter staleAfter: how old a sample may be and still count as fresh. Defaults to the one constant the
+    ///   Find copy also uses (`UWBFindDistance.staleAfterSeconds`), so "old" means the same thing on both sides.
     init(native: NativePeerRanging, exchange: AuthenticatedRangingExchange? = nil,
-         enabled: Bool = false, freshness: TimeInterval = 2,
+         enabled: Bool = false, staleAfter: TimeInterval = UWBFindDistance.staleAfterSeconds,
          clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.native = native
         self.exchange = exchange
         self.isEnabled = enabled
-        self.freshness = max(0.01, freshness)
+        self.staleAfter = max(0.01, staleAfter)
         self.clock = clock
     }
 
@@ -97,11 +130,24 @@ final class PrecisionRanging {
         consentedFriends.contains(friendID)
     }
 
-    func estimate(for friendID: Data) -> PrecisionObservation? {
+    /// The last observation for `friendID` **with its age**, whatever that age is. `nil` only when there is no
+    /// observation at all (never started, stopped, or nothing has ever arrived).
+    ///
+    /// FIND-DISTANCE-TRUTH: this is what a gap should look like. The spike keeps the last sample on screen; the Find
+    /// path may now do the same and print how old the number is, instead of going blank after two seconds.
+    func lastSample(for friendID: Data) -> PrecisionSample? {
         guard friendID == selectedFriend, let (observation, timestamp) = fix else { return nil }
-        let age = clock() - timestamp
-        guard age >= 0, age < freshness else { return nil }
-        return observation
+        return PrecisionSample(observation: observation, ageSeconds: max(0, clock() - timestamp))
+    }
+
+    /// The last observation only while it is **fresh** (`age < staleAfter`).
+    ///
+    /// This is the window the radar path needs — a ring drawn for a peer that stopped answering would be a lie —
+    /// and it is deliberately *not* the Find path's rule any more: Find reads `lastSample` and prints the age
+    /// (`UWBFindDistance.copy(_:ageSeconds:)`).
+    func estimate(for friendID: Data) -> PrecisionObservation? {
+        guard let sample = lastSample(for: friendID), !sample.isStale(staleAfter: staleAfter) else { return nil }
+        return sample.observation
     }
 
     /// Record explicit local consent for this friend. Consent is held only in memory.
@@ -173,6 +219,10 @@ final class PrecisionRanging {
 
     private func handle(_ event: PrecisionRangingEvent) {
         switch event {
+        case let .configured(cameraAssistance):
+            // FIND-DISTANCE-TRUTH: report the choice; it changes accuracy, so it must never be silent.
+            self.cameraAssistance = cameraAssistance
+            onConfiguration?(cameraAssistance)
         case .denied:
             if let selectedFriend { consentedFriends.remove(selectedFriend) }
             finish(in: .denied)
@@ -188,10 +238,12 @@ final class PrecisionRanging {
             }
             let current = generation
             fix = (observation, clock())
-            expiry = Task { [weak self, freshness] in
-                try? await Task.sleep(nanoseconds: UInt64(freshness * 1_000_000_000))
+            expiry = Task { [weak self, staleAfter] in
+                try? await Task.sleep(nanoseconds: UInt64(staleAfter * 1_000_000_000))
                 guard !Task.isCancelled, let self, self.generation == current else { return }
-                self.fix = nil
+                // FIND-DISTANCE-TRUTH: mark the session quiet, do NOT delete the measurement. `estimate(for:)`
+                // already refuses a stale sample for the radar, and Find keeps the number with its age.
+                // Erasing `fix` here is what used to blank the distance and the arrow on a momentary gap.
                 self.setState(.waiting)
             }
             setState(.precision)

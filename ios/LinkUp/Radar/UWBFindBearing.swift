@@ -281,16 +281,27 @@ public enum UWBBearingSigma {
 
 /// One live UWB fix for one friend, as the Find screen needs it.
 public struct UWBFindFix: Equatable, Sendable {
-    /// Absolute bearing from me to the friend, degrees from true north.
+    /// Absolute bearing from me to the friend, degrees from true north. `.nan` when no bearing may be claimed —
+    /// a distance-only session, or a sample too old to point with (`ageSeconds`).
     public let bearingDeg: Double
     public let distanceM: Double
     /// Azimuth sigma (`±wedge` half-angle) in degrees, never below `UWBBearingSigma.minimumDegrees`.
+    ///
+    /// INTERNAL. It gates whether an arrow may be drawn (`FindCompass.maxWedgeDeg`) and it is printed on the DEBUG
+    /// Find line; it is never user copy (human lead, 2026-12-14: "do not show the sigma in Find").
     public let bearingSigmaDeg: Double
+    /// FIND-DISTANCE-TRUTH (task 727cf0a4): how old the NI sample behind this fix is, in seconds.
+    ///
+    /// The measured number stays on the Find screen with this age instead of disappearing after
+    /// `PrecisionRanging.staleAfter` (2 s). The *bearing* is still refused once stale — an old angle pointed at a
+    /// friend who may have moved is a lie — but a 2 s old distance is not a lie, it is a 2 s old measurement.
+    public let ageSeconds: Double
 
-    public init(bearingDeg: Double, distanceM: Double, bearingSigmaDeg: Double) {
+    public init(bearingDeg: Double, distanceM: Double, bearingSigmaDeg: Double, ageSeconds: Double = 0) {
         self.bearingDeg = bearingDeg
         self.distanceM = distanceM
         self.bearingSigmaDeg = bearingSigmaDeg
+        self.ageSeconds = ageSeconds
     }
 }
 
@@ -315,21 +326,39 @@ public enum UWBFindFeed {
     /// The Find compass input for one UWB fix. `nil` when the numbers cannot describe a point.
     ///
     /// Mirrors `Radar6.plotUWB` (same label, `precision: .precise`, distance-only on the centre marker when the OS
-    /// measured no bearing) with one addition: the honest `haloM` above, so the ≤25° wedge rule gates a UWB arrow
-    /// exactly as it gates a GPS one.
-    public static func plot(bearingDeg: Double, distanceM: Double, bearingSigmaDeg: Double) -> FindCompass.PlotInput? {
+    /// measured no bearing) with two additions: the honest `haloM` above, so the ≤25° wedge rule gates a UWB arrow
+    /// exactly as it gates a GPS one, and the measured number (`measuredText`) the lead ruled Find must show.
+    ///
+    /// Three things this function decides, all of them tested in `UWBFindDistanceParityTests`:
+    ///
+    /// 1. **`rssiOverride` is `false`.** That flag means "this distance came from Bluetooth RSSI"
+    ///    (`DistanceProvenance.rssi`), and `FindCompass` reads it to refuse holding an arrow across a gap
+    ///    (`UWBFindDistance.canHoldArrow`). A **measured** UWB row is not an RSSI estimate, and marking it as one used
+    ///    to cost a real UWB fix its hold. Distance-only UWB is still `false`: the reason it cannot point is
+    ///    `bearingKnown == false`, not the provenance.
+    /// 2. **A stale sample keeps its distance and loses its bearing.** Nothing is blanked (`ageSeconds`) and nothing
+    ///    is invented (`bearingKnown: false`).
+    /// 3. **The measured copy carries metres only**, one decimal, no sigma (`UWBFindDistance.copy`).
+    public static func plot(bearingDeg: Double, distanceM: Double, bearingSigmaDeg: Double,
+                            ageSeconds: Double = 0,
+                            staleAfter: Double = UWBFindDistance.staleAfterSeconds) -> FindCompass.PlotInput? {
         guard distanceM.isFinite, distanceM >= 0 else { return nil }
         let d = max(0.0, distanceM)
         let halo = haloMeters(distanceM: d, bearingSigmaDeg: bearingSigmaDeg)
         let label = "\(Int(d.rounded())) m"
-        guard bearingDeg.isFinite, bearingSigmaDeg.isFinite else {
-            // Distance-only fix: a precise distance with no direction, which never points (REQ-C).
+        let stale = UWBFindDistance.isStale(ageSeconds: ageSeconds, staleAfter: staleAfter)
+        let measured = UWBFindDistance.copy(d, ageSeconds: ageSeconds, staleAfter: staleAfter)
+        let provenance = DistanceProvenance.uwb
+        guard bearingDeg.isFinite, bearingSigmaDeg.isFinite, !stale else {
+            // Distance-only (or stale) fix: a precise distance with no claimable direction, which never points (REQ-C).
             return FindCompass.PlotInput(kind: .point, bearingDeg: .nan, bearingKnown: false,
-                                         distanceM: d, haloM: halo, label: label, rssiOverride: true,
-                                         trueDistanceM: d)
+                                         distanceM: d, haloM: halo, label: label,
+                                         rssiOverride: provenance.rssiOverride, trueDistanceM: d,
+                                         measuredText: measured)
         }
         return FindCompass.PlotInput(kind: .point, bearingDeg: RadarDirectionMath.normalizeDegrees(bearingDeg),
                                      bearingKnown: true, distanceM: d, haloM: halo, label: label,
-                                     rssiOverride: true, trueDistanceM: d)
+                                     rssiOverride: provenance.rssiOverride, trueDistanceM: d,
+                                     measuredText: measured)
     }
 }

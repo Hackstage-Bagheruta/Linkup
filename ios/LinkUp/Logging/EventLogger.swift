@@ -62,6 +62,14 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     /// `distance_jumped`, `ttl_expired`, `travelled`.
     case arrowInvalidated = "arrow_invalidated"
     #endif
+    /// FIND-DISTANCE-TRUTH (task 727cf0a4): the Nearby Interaction configuration a session actually ran with —
+    /// `camera_assistance` (bool) and `path` (`find`). Additive LOG-v1 event under the `relay_stats` addendum rules
+    /// (Gate 2 ignores an `ev` it does not grade); booleans only, no token, no coordinates.
+    ///
+    /// It exists because the spike logs this choice and the Find path used to take the platform default silently:
+    /// camera assistance changes what the radio measures, so the one accuracy-affecting setting must be visible in a
+    /// field log rather than inferred from a build.
+    case uwbConfig = "uwb_config"
 }
 
 /// Typed JSON value for the `detail` dictionary of a `LOG-v1` record.
@@ -663,6 +671,19 @@ public final class EventLogger {
             ev: .uwbCaps,
             peer: nil,
             detail: detail
+        ))
+    }
+
+    /// FIND-DISTANCE-TRUTH `uwb_config`: the camera-assistance value an NI session was configured with, and which
+    /// path configured it (`find`). Between this and `uwb_caps` (the hardware answer), a field log can say what the
+    /// radio was actually asked to do.
+    public func logUWBConfig(cameraAssistance: Bool, path: String, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .uwbConfig,
+            peer: nil,
+            detail: ["camera_assistance": .bool(cameraAssistance), "path": .string(path)]
         ))
     }
 

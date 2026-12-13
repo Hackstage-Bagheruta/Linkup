@@ -295,9 +295,14 @@ struct FindFriendView: View {
                 .font(.system(size: 32, weight: .bold, design: .rounded))
                 .foregroundStyle(LUColor.textPrimary)
                 .accessibilityIdentifier("find.ble.nearby")
-            // #9044: honest band copy ("nearby" / "distance uncertain"), never "close by" for a GPS error bar.
+            // FIND-DISTANCE-TRUTH: the measured number first when a UWB fix exists, then the #9044 band copy
+            // ("nearby" / "distance uncertain"), never "close by" for a GPS error bar.
+            measuredDistanceText(appState.findCompass?.measuredText)
             distanceText(appState.findCompass?.distanceText ?? Radar6Wording.findDistance(friend)
                 ?? Radar6Wording.cardDistance(friend))
+            #if DEBUG
+            measuredDebugLine(appState.findCompass)
+            #endif
             Text("Request \(name)'s location pin to get a compass arrow.")
                 .font(.footnote)
                 .foregroundStyle(LUColor.textSecondary)
@@ -380,7 +385,11 @@ struct FindFriendView: View {
                     .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
                     .accessibilityIdentifier("find.arrow")
             }
+            measuredDistanceText(compass?.measuredText)
             distanceText(compass?.distanceText ?? distance ?? compass?.label)
+            #if DEBUG
+            measuredDebugLine(compass)
+            #endif
             if let w = Radar6Wording.findWedge(compass?.wedgeDeg) {
                 Text(w)
                     .font(.footnote.monospacedDigit())
@@ -395,7 +404,11 @@ struct FindFriendView: View {
                 .foregroundStyle(LUColor.textPrimary)
                 .multilineTextAlignment(.center)
                 .accessibilityIdentifier("find.lookAround")
+            measuredDistanceText(compass?.measuredText)
             distanceText(compass?.distanceText ?? distance ?? compass?.label)
+            #if DEBUG
+            measuredDebugLine(compass)
+            #endif
             precisionText(compass?.precisionM, uwb: friend?.uwb == true)
         case .noData:
             Image(systemName: "location.slash")
@@ -435,6 +448,41 @@ struct FindFriendView: View {
                 .accessibilityIdentifier("find.precision")
         }
     }
+
+    /// FIND-DISTANCE-TRUTH (task 727cf0a4): the **measured** UWB distance as the lead ruled it — metres, one
+    /// decimal, no sigma (`UWBFindDistance.copy`): `~2.3 m`, or `~2.3 m · 6 s old` when the last NI sample is stale.
+    ///
+    /// The band wording (`distanceText`) is shown as well; this is the number next to it, which is what Find never
+    /// had: before this a perfectly good 2.34 m range was rendered as the word "nearby".
+    @ViewBuilder
+    private func measuredDistanceText(_ text: String?) -> some View {
+        if let text {
+            Text(text)
+                .font(.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(LUColor.textPrimary)
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier("find.measuredDistance")
+        }
+    }
+
+    #if DEBUG
+    /// DEBUG-only diagnostics for the same fix: the numbers that belong in a bug report and must never be user copy
+    /// (the halo, the wedge half-angle and the raw measured copy including its age). No coordinates, no token.
+    ///
+    /// The sigma stays here, per the human lead: users do not care about it, the wedge math that decides whether an
+    /// arrow may be drawn does.
+    @ViewBuilder
+    private func measuredDebugLine(_ compass: FindCompass.Output?) -> some View {
+        if let compass, compass.measuredText != nil {
+            let halo = compass.precisionM.map { String(format: "%.2f m", $0) } ?? "nil"
+            let wedge = compass.wedgeDeg.map { String(format: "%.1f°", $0) } ?? "nil"
+            Text("uwb measured \(compass.measuredText ?? "nil") · halo \(halo) · wedge \(wedge)")
+                .font(.caption2.monospaced())
+                .foregroundStyle(LUColor.textTertiary)
+                .accessibilityIdentifier("find.measuredDebug")
+        }
+    }
+    #endif
 
     /// Level title ("Hot") with the small secondary closer / farther arrow, which is never the main state.
     /// Not drawn since the COMPASS tab decision (2026-12-13); kept for FIND-WARMTH.

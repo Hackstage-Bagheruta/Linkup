@@ -51,8 +51,25 @@ final class NearbyInteractionPeerRanging: NSObject, NativePeerRanging {
             throw SetupError.invalidToken
         }
         target = token
+        // FIND-DISTANCE-TRUTH (task 727cf0a4): ONE helper for the accuracy-affecting configuration, the same one the
+        // DEBUG spike calls (`UWBSpikeSession.start`), so the distance truth and the distance meter under test cannot
+        // disagree. Before this, the Find path never set `isCameraAssistanceEnabled` and silently took the platform
+        // default — a different session from the one the lead measured on the spike sheet.
+        let config = NINearbyPeerConfiguration(peerToken: token)
+        let local = NISession.deviceCapabilities
+        let cameraAssistance = UWBSessionGate.cameraAssistanceEnabled(
+            directionMeasured: local.supportsDirectionMeasurement
+                && token.deviceCapabilities.supportsDirectionMeasurement,
+            hardwareSupportsCamera: local.supportsCameraAssistance,
+            // The v1 product ruling (`docs/SPEC.md` Appendix R Q2): camera assistance stays off. This is a constant
+            // here on purpose — the Find path has no control run, and the spike's operator toggle is DEBUG-only.
+            v1RulingAllowsCamera: false
+        )
+        config.isCameraAssistanceEnabled = cameraAssistance
+        // Report the choice so the app can log it: an accuracy-affecting setting must never be silent.
+        events?(.configured(cameraAssistance: cameraAssistance))
         // This call invokes the system's Nearby Interaction consent prompt when needed.
-        session.run(NINearbyPeerConfiguration(peerToken: token))
+        session.run(config)
     }
 
     func stop() {

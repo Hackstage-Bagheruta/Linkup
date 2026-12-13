@@ -191,6 +191,9 @@ final class RadarUWBCoordinator {
     private(set) var uwbSources: [Data: RadarDirectionSource] = [:]
     /// Called whenever `uwbSources` or `state` changes (e.g. to refresh `AppState.radarDirectionSources`).
     var onChange: (() -> Void)?
+    /// FIND-DISTANCE-TRUTH: the camera-assistance value the running `NISession` was configured with, reported once per
+    /// session so the Find path logs the same accuracy-affecting choice the DEBUG spike logs.
+    var onCameraAssistanceDecision: ((_ cameraAssistance: Bool) -> Void)?
 
     init(
         ranging: PrecisionRanging,
@@ -204,6 +207,9 @@ final class RadarUWBCoordinator {
         self.latch = rangeRateEnabled ? BearingLatch() : nil
         self.ranging.onChange = { [weak self] in
             self?.syncFromRanging()
+        }
+        self.ranging.onConfiguration = { [weak self] cameraAssistance in
+            self?.onCameraAssistanceDecision?(cameraAssistance)
         }
     }
 
@@ -372,27 +378,45 @@ final class RadarUWBCoordinator {
     /// outside the NI field of view) never produces a bearing here, and `AppState.radar6PlotCore` keeps showing it
     /// as a precise distance with no arrow.
     func bearingFix(for friendID: Data) -> UWBFindFix? {
-        guard ranging.state == .precision,
-              ranging.selectedFriend == friendID,
+        // FIND-DISTANCE-TRUTH (task 727cf0a4): the Find fix is built from the LAST sample with its age, not from the
+        // 2 s fresh-only estimate. A gap then shows an old number and its age instead of a blank, which is what the
+        // spike has always done. The bearing is the part that must be fresh: an angle from a sample the session
+        // stopped refreshing is refused below, while the distance stays.
+        guard ranging.selectedFriend == friendID,
               isPairedFriend(friendID),
-              let observation = ranging.estimate(for: friendID),
-              let direction = observation.direction,
-              let relativeAzimuth = UWBFindAzimuth.relativeDegrees(from: direction, attitude: attitude) else {
+              let sample = ranging.lastSample(for: friendID) else {
             return nil
         }
+        let observation = sample.observation
         let meters = Double(observation.meters)
         guard meters.isFinite, meters >= 0 else { return nil }
+        let sigma = observation.bearingSigmaDeg ?? UWBBearingSigma.maximumDegrees
+        let fresh = !sample.isStale(staleAfter: ranging.staleAfter)
+        let fix = UWBFindFix(
+            bearingDeg: .nan,
+            distanceM: meters,
+            bearingSigmaDeg: sigma,
+            ageSeconds: sample.ageSeconds
+        )
+        guard fresh,
+              let direction = observation.direction,
+              let relativeAzimuth = UWBFindAzimuth.relativeDegrees(from: direction, attitude: attitude) else {
+            // Distance-only (or stale) fix: a precise distance that may not point (F2/REQ-C). Never nil here - the
+            // number is still a measurement; only the arrow is withheld.
+            return fix
+        }
         // UWB-MEASURED-PITCH: recompute the sigma from the attitude in use. The OS-derived value was computed against
-        // the 45° assumption (`NearbyInteractionPeerRanging`), so keeping it here would draw a 10°-assumption wedge
-        // around a measured-pitch bearing — wide in the wrong places, narrow in the wrong places, and dishonest in
-        // both directions.
+        // the 45-degree assumption (NearbyInteractionPeerRanging), so keeping it here would draw a 10-degree-assumption
+        // wedge around a measured-pitch bearing - wide in the wrong places, narrow in the wrong places, and dishonest
+        // in both directions.
         let sigma = UWBBearingSigma.degrees(from: direction, attitude: attitude)
             ?? observation.bearingSigmaDeg
             ?? UWBBearingSigma.maximumDegrees
         return UWBFindFix(
             bearingDeg: RadarDirectionMath.normalizeDegrees(headingDegrees + relativeAzimuth),
             distanceM: meters,
-            bearingSigmaDeg: sigma
+            bearingSigmaDeg: sigma,
+            ageSeconds: sample.ageSeconds
         )
     }
 
@@ -460,7 +484,7 @@ final class RadarUWBCoordinator {
         rssiDistanceMeters: Double,
         deviceHeadingDegrees: Double
     ) -> RadarDirectionSource {
-        // Re-check freshness synchronously in case the clock advanced past `freshness` between timer ticks.
+        // Re-check freshness synchronously in case the clock advanced past `staleAfter` between timer ticks.
         let freshUWB: RadarDirectionSource?
         if ranging.state == .precision,
            let obs = ranging.estimate(for: friendID) {
