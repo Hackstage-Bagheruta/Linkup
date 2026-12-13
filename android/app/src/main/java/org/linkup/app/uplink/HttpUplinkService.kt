@@ -90,6 +90,66 @@ class HttpUplinkService(
         }
     }
 
+    /** HEAT-GRID v2 `POST /grid` (HEAT-GRID §4.1), signed with the PRIV-KEYLINK crowd key. */
+    override fun postGrid(uplink: org.linkup.app.protocol.GridUplink): Boolean {
+        val root = base ?: return false
+        val body = JSONObject()
+            .put("cell_id", uplink.cellId)
+            .put("level", uplink.level)
+            .put("people_bucket", uplink.peopleBucket)
+            .put("window_end", uplink.windowEnd)
+            .put("install_pubkey", uplink.publicKey.toLowerHex())
+            .put("sig", uplink.signature.toLowerHex())
+            .toString()
+        return try {
+            val conn = (URL("$root/grid").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                doOutput = true
+                useCaches = false
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Accept", "application/json")
+            }
+            try {
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                conn.responseCode in 200..299
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            // Same rule as /crowd: a failed upload is skipped and retried on the next window.
+            false
+        }
+    }
+
+    /**
+     * HEAT-GRID v2 `GET /grid?cell=`: returns the signed frame bytes from `frame_hex`. 404 (`not_found`) and
+     * `no_grid_data` are ordinary "no data" answers, not errors; a malformed body is ignored the same way.
+     */
+    override fun fetchGrid(cellId: Long): ByteArray? {
+        val root = base ?: return null
+        return try {
+            val conn = (URL("$root/grid?cell=$cellId").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                useCaches = false
+                setRequestProperty("Accept", "application/json")
+            }
+            try {
+                if (conn.responseCode != 200) return null
+                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val parsed = org.linkup.app.protocol.HeatGridSync.parseResponse(raw) ?: return null
+                parsed.frameHex.hexToBytesOrNull()
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     companion object {
         /** Short enough to stay invisible to the user, long enough for a slow mobile network. */
         const val DEFAULT_TIMEOUT_MS = 5_000
