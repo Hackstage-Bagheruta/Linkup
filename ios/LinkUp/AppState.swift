@@ -3417,6 +3417,10 @@ final class AppState: ObservableObject {
         locationSharing.forgetPeer(friendId)
         uwbCoordinator.handleFriendUnpaired(friendId)
         radarDirectionSources.removeValue(forKey: friendId)
+        // PAIR-ONCE-BROKEN (7a355ed6): the pairing engine kept the QR token this friend consumed and any
+        // in-flight SAS prompt, so a second attempt was refused `used_token` / `promptBusy` and the UI
+        // said nothing. Release exactly this peer's pairing state (other peers' tokens stay spent).
+        pairingEngine.onFriendUnpaired(friendId)
         pairedFriends.remove(at: index)
         savePairedFriends()
         peerHopTraces.removeValue(forKey: friendId)
