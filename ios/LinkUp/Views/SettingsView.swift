@@ -13,7 +13,11 @@ struct SettingsView: View {
     /// ANNOUNCE-IOS (§5.3): the desk's announcements are signed BCAST frames the organizer server holds; this
     /// switch is what asks for them. No name, no location, no message — only the anonymous install key.
     static let announcementsOnlineTitle = "Get announcements online"
-    static let announcementsOnlineFooter = "Asks the organizer server for the official announcements while the app is open. Sends only this phone's anonymous key, never your name or location. Verified announcements also reach you over Bluetooth."
+    // ANNOUNCE-TRUST-FETCH: one added sentence, because the phone now also downloads the organizer's *public*
+    // signing key over HTTPS (GET /org/v1/keys) so it can check an announcement really came from the organizer.
+    // Nothing private is added to the request: the key is public by design and the response says nothing about
+    // this phone.
+    static let announcementsOnlineFooter = "Asks the organizer server for the official announcements while the app is open. Also downloads the organizer's public signing key over HTTPS so an announcement can be checked before it is shown — a key is only ever accepted over a secure connection. Sends only this phone's anonymous key, never your name or location. Verified announcements also reach you over Bluetooth."
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL

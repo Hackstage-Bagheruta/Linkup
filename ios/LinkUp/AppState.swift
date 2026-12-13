@@ -580,6 +580,13 @@ final class AppState: ObservableObject {
     private var announcementsSince: UInt64?
     private var lastAnnouncementFetchAt: UInt64?
     private var announcementsSyncInFlight = false
+    // ANNOUNCE-TRUST-FETCH: `GET /org/v1/keys` — the desk's **public** key, fetched over HTTPS instead of pasted
+    // or bundled (Models/OrganizerKeyFetch.swift holds the trust rules R1–R7).
+    /// The public-keys transport when the build has an organizer host; nil otherwise. Having it is not permission:
+    /// it is only used from inside the announcement round, behind the same consent gate.
+    private let organizerKeysSync: OrganizerKeysService?
+    /// The cached fetched-key snapshot, its TTL, and the single admission path into `keyStore`.
+    let organizerKeyTrust: OrganizerKeyTrustStore
     /// A location fix older than this no longer places the phone at a stage.
     private static let maxLocationAgeSec: TimeInterval = 120
 
@@ -646,6 +653,8 @@ final class AppState: ObservableObject {
         venueCatalog: VenueCatalogDocument = VenueCatalogDocument.loadBundled(),
         heatmapSyncService: HeatmapSyncService? = nil,
         announcementsSyncService: AnnouncementsSyncService? = nil,
+        organizerKeysService: OrganizerKeysService? = nil,
+        organizerKeyTrust: OrganizerKeyTrustStore? = nil,
         heatZones: HeatZonesDocument? = nil,
         uwbCoordinator: RadarUWBCoordinator? = nil
     ) {
@@ -727,6 +736,11 @@ final class AppState: ObservableObject {
                     reportKeyStore.loadOrCreate().publicKey.rawRepresentation.hexString
                 }) as AnnouncementsSyncService
             }
+        // ANNOUNCE-TRUST-FETCH: the desk's public key, from the same host and over HTTPS only (R3). No bearer —
+        // `/org/v1/keys` is public by design, which is what lets a **fresh install that never enrolled** verify the
+        // desk's next announcement with no paste step. Under XCTest this stays nil and tests inject a mock.
+        self.organizerKeysSync = organizerKeysService
+            ?? cloudBaseURL.map { OrganizerKeysClient(baseURL: $0) as OrganizerKeysService }
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
         let showOnboarding = UsernameOnboardingPolicy.shouldShowOnboarding(
@@ -748,6 +762,17 @@ final class AppState: ObservableObject {
         self.stageStore = SharedStageStore()
         let loadedKeyStore = OrganizerKeyStore.loadBundled()
         Self.restoreScannedOrganizerKeys(into: loadedKeyStore, from: userDefaults)
+        // ANNOUNCE-TRUST-FETCH R7 — precedence for a key_id slot is fetched > imported > bundled, and this is the
+        // order that implements it: the bundle was loaded first (`loadBundled`, incl. the DEBUG demo key at
+        // key_id 1), the user's confirmed imports second, the fetched desk key **last**, so it wins the slot it
+        // claims (`OrganizerKeyStore.addKey` replaces by key_id). The collision this settles: the live desk
+        // publishes key_id 1 and a DEBUG build already bundles the RFC 8032 demo key at key_id 1 — see
+        // `OrganizerKeyTrustOrder.priority(_:)` for why the fetched key must win.
+        let trust = organizerKeyTrust ?? OrganizerKeyTrustStore.load(defaults: userDefaults)
+        // R2: cached keys go back into the store for verification regardless of age, so a phone that was offline
+        // for a week still verifies the frames it already knew how to verify.
+        trust.restore(into: loadedKeyStore)
+        self.organizerKeyTrust = trust
         self.keyStore = loadedKeyStore
 
         let resolvedDedupURL: URL?
@@ -2519,6 +2544,11 @@ final class AppState: ObservableObject {
         guard announcementsSyncAllowed, let service = announcementsSync else { return }
         let t = UInt64(now.timeIntervalSince1970)
         lastAnnouncementFetchAt = t
+        // ANNOUNCE-TRUST-FETCH: the desk's key has to be in the store *before* the rows are verified, or every row
+        // is `unknown_key` (which is exactly what happened before this task). Same tick, same consent gate; at most
+        // one key round per TTL (R1). A failure here is not fatal: the round continues and the frames that the keys
+        // **already** in the store can verify are still verified (R2/R4).
+        await refreshOrganizerKeysIfDue(nowSec: t)
         let zones = AnnouncementsQuery.zoneIds(
             lat: lastLocation?.coordinate.latitude,
             lon: lastLocation?.coordinate.longitude,
@@ -2550,6 +2580,31 @@ final class AppState: ObservableObject {
 
     /// ANNOUNCE-IOS test seam: the current `?since=` cursor (nil until the first usable answer).
     var announcementsSinceForTesting: UInt64? { announcementsSince }
+
+    // MARK: - ANNOUNCE-TRUST-FETCH: `GET /org/v1/keys` (trust rules R1–R7)
+
+    /// One public-keys round, on the announcement cadence, when the cached set is stale or absent (R1).
+    ///
+    /// Everything that can go wrong collapses into "no change": offline, a 500, an HTML captive portal, a body
+    /// that is not the announced shape, an empty `keys` array. None of it widens trust (R4) and none of it removes
+    /// a key (R2/R6) — the store simply keeps what it had. There is deliberately no fallback that accepts
+    /// unverified frames: `AnnouncementDTO.verifiedAnnouncement` still returns nil for a `key_id` the store does not
+    /// hold, so an unverifiable announcement is never displayed.
+    ///
+    /// The keys land in the same `keyStore` the BLE receive path, the relay engine and the heatmap codec already
+    /// consult, so there is exactly one trust table and no second display path.
+    /// - Returns: how many key_id slots were admitted (0 when the round was skipped, refused or empty).
+    @discardableResult
+    func refreshOrganizerKeysIfDue(nowSec: UInt64) async -> Int {
+        guard let service = organizerKeysSync, organizerKeyTrust.isRefreshDue(now: nowSec) else { return 0 }
+        guard let response = try? await service.fetchKeys() else { return 0 }
+        return organizerKeyTrust.admit(response, now: nowSec, into: keyStore)
+    }
+
+    /// ANNOUNCE-TRUST-FETCH test seam: `true` while the cached snapshot is inside its TTL (R1).
+    func organizerKeyCacheIsFreshForTesting(nowSec: UInt64) -> Bool {
+        !organizerKeyTrust.isRefreshDue(now: nowSec)
+    }
 
     /// GET cadence shared by `/heatmap` and `/grid`: once per re-emit period, symmetric so a clock set back does
     /// not block fetching until it catches up.
