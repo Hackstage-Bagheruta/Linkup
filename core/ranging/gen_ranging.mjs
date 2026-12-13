@@ -54,8 +54,10 @@ function accept(id, { src, dst, plain, createdAt = NOW, ttlSec = RANGE.ttlDefaul
   const frame = sealRange({ key: key(src, dst), msgIdHex: msgIdOf(id), createdAt, ttlSec, srcIdHex: src, dstIdHex: dst, plaintext: plain, nonce: nonceOf(id) });
   const r = openRange({ keyForSrc: (s) => (s === src ? key(src, dst) : null), frame, now, myIdHex: dst, lastRxSeq });
   if (!r.ok) throw new Error(`${id}: ${r.error}`);
+  if (r.nextLastRxSeq !== r.msg.seq) throw new Error(`${id}: nextLastRxSeq`);
   frames.push({ id, note, src_id: src, dst_id: dst, now, last_rx_seq: lastRxSeq, open_key_hex: key(src, dst).toString('hex'), plaintext_hex: plain.toString('hex'), frame_hex: frame.toString('hex'), frame_len: frame.length,
-    expected: { ok: true, kind: r.msg.kind, mode: r.msg.mode, flags: r.msg.flags, seq: r.msg.seq, session_id: r.msg.sessionIdHex, token_len: r.msg.token.length } });
+    msg_id: msgIdOf(id), created_at: createdAt, ttl_sec: ttlSec,
+    expected: { ok: true, kind: r.msg.kind, mode: r.msg.mode, flags: r.msg.flags, seq: r.msg.seq, session_id: r.msg.sessionIdHex, token_len: r.msg.token.length, next_last_rx_seq: r.nextLastRxSeq } });
   return frame;
 }
 function reject(id, error, { frame, src = A, dst = B, now = NOW, lastRxSeq = 0, useKey, note }) {
@@ -73,6 +75,7 @@ accept('rsp_accept_b_to_a', { src: B, dst: A, plain: encodeRangePlaintext({ kind
 accept('rsp_decline_b_to_a', { src: B, dst: A, plain: encodeRangePlaintext({ kind: RANGE.kind.RSP, flags: 0, seq: 2, sessionIdHex: SID }), lastRxSeq: 1, note: 'B declines: no token' });
 accept('stop_a_to_b', { src: A, dst: B, plain: encodeRangePlaintext({ kind: RANGE.kind.STOP, seq: 2, sessionIdHex: SID }), lastRxSeq: 1, note: 'A closed Find' });
 accept('req_max_token_512_bytes', { src: A, dst: B, plain: encodeRangePlaintext({ kind: RANGE.kind.REQ, seq: 3, sessionIdHex: SID, token: tokenOf('token-max', RANGE.maxTokenLen) }), lastRxSeq: 2, note: 'token_len 420 -> frame exactly 512 bytes' });
+accept('clock_future_edge', { src: A, dst: B, plain: encodeRangePlaintext({ kind: RANGE.kind.REQ, seq: 5, sessionIdHex: SID, token: TA }), createdAt: NOW + 30, lastRxSeq: 4, note: 'newest accepted: now + 30' });
 accept('clock_edge_past', { src: A, dst: B, plain: encodeRangePlaintext({ kind: RANGE.kind.REQ, seq: 4, sessionIdHex: SID, token: TA }), createdAt: NOW - 15 - 30, lastRxSeq: 3, note: 'oldest accepted: now - ttl - 30' });
 
 reject('replay_same_seq', 'replay', { frame: req, lastRxSeq: 1, note: 'seq <= last_rx_seq[fp_recv]' });
@@ -81,6 +84,7 @@ reject('loc_key_cannot_open', 'aead', { frame: req, useKey: deriveLocKey(shared(
 { const f = Buffer.from(req); f[1] = 0x04; reject('type_changed_to_loc', 'type', { frame: f }); }
 { const f = Buffer.from(req); f[3] = 1; f[4] = 1; reject('relayed_hop1', 'direct_only', { frame: f }); }
 { const f = Buffer.from(req); f.writeUInt16BE(60, 18); reject('ttl_60', 'ttl', { frame: f }); }
+{ const f = Buffer.from(req); f[2] = 0x01; reject('header_flags_nonzero', 'header_flags', { frame: f }); }
 { const f = Buffer.from(req); f.writeUInt32BE(NOW - 1, 14); reject('header_tampered_created_at', 'aead', { frame: f, note: 'AAD covers the whole header' }); }
 reject('unknown_src', 'unknown_src', { frame: req, useKey: null, note: 'src_id is not a paired friend with an authenticated pk' });
 {
@@ -124,6 +128,7 @@ const responder = (() => {
     ['req_within_1s_ignored', { now: NOW + 0.5, fromIdHex: A, sessionIdHex: SID, ...ok }],
     ['req_accepted', { now: NOW + 1, fromIdHex: A, sessionIdHex: SID, ...ok }],
     ['retry_same_session_resend', { now: NOW + 3, fromIdHex: A, sessionIdHex: SID, ...ok }],
+    ['retry_after_consent_withdrawn_declined_and_cleared', { now: NOW + 4, fromIdHex: A, sessionIdHex: SID, ...ok, consent: false }],
     ['new_session_same_friend_replaces', { now: NOW + 5, fromIdHex: A, sessionIdHex: SID2, ...ok }],
     ['second_friend_accepted', { now: NOW + 5, fromIdHex: C, sessionIdHex: SID, ...ok }],
     ['third_friend_accepted', { now: NOW + 5, fromIdHex: D, sessionIdHex: SID, ...ok }],
@@ -133,7 +138,7 @@ const responder = (() => {
   ];
   const expected = {
     req_backgrounded_ignored: 'ignore', req_no_consent_declined: 'decline', req_within_1s_ignored: 'ignore',
-    req_accepted: 'accept', retry_same_session_resend: 'resend', new_session_same_friend_replaces: 'accept',
+    req_accepted: 'accept', retry_same_session_resend: 'resend', retry_after_consent_withdrawn_declined_and_cleared: 'decline', new_session_same_friend_replaces: 'accept',
     second_friend_accepted: 'accept', third_friend_accepted: 'accept', fourth_friend_cap_declined: 'decline',
     no_ni_support_declined_and_cleared: 'decline', fourth_friend_after_slot_frees_accepted: 'accept',
   };

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { RANGE, deriveRangeKey, openRange, encodeRangePlaintext, initiatorOnMessage, responderOnReq, responderStop } from './ranging.mjs';
+import { RANGE, deriveRangeKey, openRange, sealRange, encodeRangePlaintext, initiatorOnMessage, responderOnReq, responderStop } from './ranging.mjs';
 import { RADAR3, x25519Shared, deriveLocKey, openLoc } from '../radar/radar.mjs';
 import { NETLOC } from '../netloc/netloc.mjs';
 
@@ -24,13 +24,15 @@ test('frames: every accept/reject vector replays', () => {
   for (const f of V.frames) {
     const frame = Buffer.from(f.frame_hex, 'hex');
     const k = f.open_key_hex == null ? null : Buffer.from(f.open_key_hex, 'hex');
-    const r = openRange({ keyForSrc: () => k, frame, now: f.now, myIdHex: f.dst_id, lastRxSeq: f.last_rx_seq });
+    // The key must be looked up by the FRAME's src_id (review F2): the stub checks the argument.
+    const r = openRange({ keyForSrc: (src) => { assert.equal(src, f.src_id, f.id); return k; }, frame, now: f.now, myIdHex: f.dst_id, lastRxSeq: f.last_rx_seq });
     if (f.expected.ok) {
       assert.equal(f.open_key_hex, keyHex(f.src_id, f.dst_id), f.id);
       assert.ok(r.ok, f.id);
       assert.equal(r.msg.kind, f.expected.kind, f.id);
       assert.equal(r.msg.seq, f.expected.seq, f.id);
       assert.equal(r.msg.token.length, f.expected.token_len, f.id);
+      assert.equal(r.nextLastRxSeq, f.expected.next_last_rx_seq, f.id);
       assert.ok(frame.length <= 512, f.id);
     } else {
       assert.equal(r.ok, false, f.id);
@@ -81,4 +83,17 @@ test('separation: K_rng cannot open LOC, labels distinct, all-zero shared secret
     assert.throws(() => fn(Buffer.from(z.shared_hex, 'hex'), 'a1a1a1a1a1a1a1a1', 'b2b2b2b2b2b2b2b2'), new RegExp(z.expected_error));
   }
   assert.equal(RANGE.skewSec, 30);
+});
+
+// Review F8: the producer side. Re-sealing each accepted vector's plaintext with its nonce must give the
+// exact frame bytes, which pins the AAD composition (header only, nonce NOT in the AAD) in node --test.
+test('sealRange reproduces every accepted frame byte-for-byte', () => {
+  for (const f of V.frames.filter((x) => x.expected.ok)) {
+    const frame = Buffer.from(f.frame_hex, 'hex');
+    const again = sealRange({
+      key: Buffer.from(f.open_key_hex, 'hex'), msgIdHex: f.msg_id, createdAt: f.created_at, ttlSec: f.ttl_sec,
+      srcIdHex: f.src_id, dstIdHex: f.dst_id, plaintext: Buffer.from(f.plaintext_hex, 'hex'), nonce: frame.subarray(38, 50),
+    });
+    assert.equal(again.toString('hex'), f.frame_hex, f.id);
+  }
 });

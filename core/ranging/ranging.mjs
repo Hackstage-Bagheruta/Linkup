@@ -128,9 +128,10 @@ export function sealRange({ key, msgIdHex, createdAt, ttlSec, srcIdHex, dstIdHex
  * whose user_id equals the frame's `src_id` (review R4). `keyForSrc(srcIdHex)` is that lookup: it returns the
  * key, or null when `src_id` is not a paired friend with an authenticated `pk` (→ 'unknown_src'). The AEAD
  * then also authenticates the claimed `src_id` (it is in the AAD), which is why RANGE carries no signature.
- * `lastRxSeq` is `last_rx_seq[fp_rng]` for that key, 0 on a cold start (§R.3).
+ * `lastRxSeq` is `last_rx_seq[fp_rng]` for that key, 0 on a cold start (§R.3). On success the caller MUST
+ * persist the returned `nextLastRxSeq` (= msg.seq) before acting on the frame; on failure it stays unchanged.
  * @param {{keyForSrc:(srcIdHex:string)=>Buffer|null, frame:Buffer, now:number, myIdHex:string, lastRxSeq:number}} a
- * @returns {{ok:true, msg:object, header:object}|{ok:false, error:string}}
+ * @returns {{ok:true, msg:object, header:object, nextLastRxSeq:number}|{ok:false, error:string}}
  */
 export function openRange({ keyForSrc, frame, now, myIdHex, lastRxSeq }) {
   if (frame.length < RANGE.headerLen + RANGE.nonceLen + RANGE.fixedPlainLen + RANGE.tagLen || frame.length > 512) return { ok: false, error: 'frame_len' };
@@ -142,7 +143,8 @@ export function openRange({ keyForSrc, frame, now, myIdHex, lastRxSeq }) {
   };
   if (header.version !== 1 || header.type !== RANGE.frameType) return { ok: false, error: 'type' };
   if (frame.length !== RANGE.headerLen + header.payloadLen) return { ok: false, error: 'frame_len' };
-  if (header.hopCount !== 0 || header.maxHops !== 0 || header.flags !== 0) return { ok: false, error: 'direct_only' };
+  if (header.hopCount !== 0 || header.maxHops !== 0) return { ok: false, error: 'direct_only' };
+  if (header.flags !== 0) return { ok: false, error: 'header_flags' };
   if (header.ttlSec < RANGE.ttlMinSec || header.ttlSec > RANGE.ttlMaxSec) return { ok: false, error: 'ttl' };
   if (header.dstIdHex !== myIdHex) return { ok: false, error: 'dst' };
   if (header.srcIdHex === header.dstIdHex) return { ok: false, error: 'self' };
@@ -164,7 +166,7 @@ export function openRange({ keyForSrc, frame, now, myIdHex, lastRxSeq }) {
   if (!msg.ok) return msg;
   if (header.createdAt < now - header.ttlSec - RANGE.skewSec || header.createdAt > now + RANGE.skewSec) return { ok: false, error: 'clock' };
   if (msg.seq <= lastRxSeq) return { ok: false, error: 'replay' };
-  return { ok: true, msg, header };
+  return { ok: true, msg, header, nextLastRxSeq: msg.seq };
 }
 
 /**
@@ -184,10 +186,12 @@ export function initiatorOnMessage(pending, msg, now) {
  * Responder B on a decoded REQ from paired friend `fromIdHex` (review R2: the rate limit and session cap are
  * vectors, not prose). Pure: returns the action and the next state.
  *   'ignore'  — app not in the foreground, or another REQ from this friend was handled < 1 s ago
+ *   'decline' — no NI support or no responder consent (§R.5 / Q1), checked FIRST so a consent withdrawn
+ *               during the initiator's retries is never re-accepted; ends any session with this friend.
+ *               Also when the session cap is reached.
  *   'resend'  — a retry of the session already accepted for this friend: send the same RSP again (new
  *               msg_id + seq), do not create another NISession
  *   'accept'  — new NISession for this friend (replacing an older session of the same friend)
- *   'decline' — no NI support, no responder consent (§R.5 / Q1), or the session cap is reached
  * @param {{sessions: Object<string,{sessionIdHex:string}>, lastReqAt: Object<string,number>}} state
  * @param {{now:number, fromIdHex:string, sessionIdHex:string, foreground:boolean, niSupported:boolean, consent:boolean}} req
  * @returns {{action:'ignore'|'resend'|'accept'|'decline', state:object}}
@@ -200,12 +204,12 @@ export function responderOnReq(state, req) {
   const last = lastReqAt[req.fromIdHex];
   if (Number.isFinite(last) && req.now - last < RANGE.rxMinIntervalSec) return out('ignore');
   lastReqAt[req.fromIdHex] = req.now;
-  const current = sessions[req.fromIdHex];
-  if (current && current.sessionIdHex === req.sessionIdHex) return out('resend');
   if (!req.niSupported || !req.consent) {
     delete sessions[req.fromIdHex];
     return out('decline');
   }
+  const current = sessions[req.fromIdHex];
+  if (current && current.sessionIdHex === req.sessionIdHex) return out('resend');
   const others = Object.keys(sessions).filter((id) => id !== req.fromIdHex).length;
   if (others >= RANGE.maxSessions) return out('decline');
   sessions[req.fromIdHex] = { sessionIdHex: req.sessionIdHex };

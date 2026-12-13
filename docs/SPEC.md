@@ -609,9 +609,11 @@ The fixtures task derives one canonical vector per row from §9.
 
 Status: **DRAFT** for task `d57b47c1` (RADAR-UWB-1 step 1; research `docs/research/radar-precision-2026-12-13.md`
 RC8/F5). This is a wire + crypto change: nothing in this appendix may be implemented, sent or accepted until
-`alex-claude` and the human lead approve it, a cross-model + security review is done, and it is moved into
-§5/§7 with a version bump and a `SPEC_CHANGE` to `@all`. Until then §5.1 is unchanged: type `0x08` is
-"Other → drop" on every platform.
+`alex-claude` and the human lead approve it and it is moved into §5/§7 with a version bump and a
+`SPEC_CHANGE` to `@all`. Until then §5.1 is unchanged: type `0x08` is "Other → drop" on every platform.
+Reviews so far: security/crypto by teodor-mistral (bus 8256: R1–R7 folded in, R8–R10 in Q1–Q3; re-review
+8335: F1–F9 folded in). Still pending: ania-gemini on-device feasibility (token size vs the 420 B cap, NI
+session rules), then alex-claude + the human lead (Q1–Q3).
 
 Reference codec + vectors: `core/ranging/ranging.mjs`, `core/ranging/traces/ranging_vectors.json`
 (`node core/ranging/gen_ranging.mjs --check`, `node --test core/ranging/ranging.test.mjs`): `frames`
@@ -633,7 +635,7 @@ Reference codec + vectors: `core/ranging/ranging.mjs`, `core/ranging/traces/rang
 | Field | Rule |
 |---|---|
 | `type` | `0x08` `RANGE` |
-| `flags` | `0x00` |
+| `flags` | `0x00`, else drop (reference error `header_flags`). |
 | `hop_count` / `max_hops` | `0` / `0`. Anything else → drop. Relays MUST drop and NEVER enqueue `RANGE`. |
 | `ttl_sec` | `1..30`, default `15`. |
 | `src_id` / `dst_id` | sender / a paired friend whose `pk` was authenticated by QR (§7.3). Never `BROADCAST_ID`. `src_id == dst_id` → drop. A `src_id` that is not such a paired friend → drop (no key to try). |
@@ -659,7 +661,8 @@ Frame length MUST equal `38 + payload_len`. Link-layer chunking (§4) carries it
   in LOC: GCM already authenticates it (a changed nonce fails the tag). Ports must not "add" it to the AAD.
 - Replay: `seq` (plaintext) with `next_tx_seq[fp_rng]` / `last_rx_seq[fp_rng]`, same persistence rules as LOC
   (stored with `user_id`/`ik`/`pk`; sender persists the increment before sending). Receiver drops
-  `seq ≤ last_rx_seq` and advances it only for a frame that passed every check. **Cold start:** when
+  `seq ≤ last_rx_seq` and advances it (persisting `nextLastRxSeq` = the frame's `seq`, returned by
+  `openRange`) only for a frame that passed every check, before acting on it. **Cold start:** when
   `last_rx_seq[fp_rng]` is unknown (fresh install, wiped storage) it starts at `0`, and the clock window
   below is then the only replay bound. A new key (re-pair) changes `fp_rng` and resets both counters.
 - Clock: `created_at` in `[now − ttl_sec − 30, now + 30]`. Deliberately narrower than LOC's ±300 s (§7.3):
@@ -695,7 +698,9 @@ Initiator A (Find open for B), responder B:
    - app not in the foreground, or a REQ from A was handled less than **1 s** ago → ignore (no reply);
    - a retry of the session B already accepted for A (same `S`) → re-send the same RSP (new `msg_id` + `seq`),
      no new `NISession`;
-   - no `NISession.isSupported`, or no **responder consent** for A (Q1) → `RSP(S, decline, no token)`;
+   - no `NISession.isSupported`, or no **responder consent** for A (Q1) → `RSP(S, decline, no token)`, and B
+     ends any session it had with A. Checked **before** the retry rule below, so a consent withdrawn while A
+     is still retrying is never re-accepted;
    - B already runs **3** sessions with other friends → decline;
    - otherwise `RSP(S, ACCEPT, T_B)`: B creates a new `NISession` and runs it with `T_A`. A newer REQ from A
      with another `S` replaces B's session for A.
