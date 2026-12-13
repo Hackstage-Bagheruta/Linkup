@@ -173,6 +173,27 @@ expect_line "dry-run prints the symlink switch" "would: point current" "$WORK/dr
 expect_line "dry-run prints the unit install" 'would: install .*linkup-org\.service' "$WORK/dryrun.out"
 expect_line "dry-run says nothing was written" 'nothing was written' "$WORK/dryrun.out"
 
+# The other half of that promise: "--dry-run ... need no root" (install.sh header). The run above
+# uses a throwaway root, where require_root() short-circuits, so it could not see the gate. Run
+# the same command as the current user against the REAL / — every step must print "would:" and
+# touch nothing. The four real paths are compared before and after, which keeps the check honest
+# on a host that already carries an install (CT120): it must not gain or lose anything either.
+REAL_PATHS="/opt/linkup-org /var/lib/linkup-org /etc/linkup-org /var/log/linkup-org"
+real_state() { local p out=""; for p in $REAL_PATHS; do [ -e "$p" ] && out="${out}${p} "; done; printf '%s' "$out"; return 0; }
+REAL_BEFORE="$(real_state)"
+env -u LINKUP_ORG_ROOT -u LINKUP_ORG_PREFIX -u LINKUP_ORG_STATE_DIR -u LINKUP_ORG_ETC_DIR \
+    -u LINKUP_ORG_ENV -u LINKUP_ORG_UNIT_DIR -u LINKUP_ORG_UNIT -u LINKUP_ORG_LOG_DIR \
+    "$INSTALL" --dry-run --source "$SOURCE" > "$WORK/dryrun-real-root.out" 2>&1
+expect "dry-run against the real / exits 0 as $(id -un) (it needs no root)" 0 "$?"
+expect_line "dry-run against the real / plans the account it would create" \
+  'would: (groupadd|useradd)|service user .* nothing to create' "$WORK/dryrun-real-root.out"
+REAL_AFTER="$(real_state)"
+if [ "$REAL_BEFORE" = "$REAL_AFTER" ]; then
+  OK "dry-run against the real / created nothing (${REAL_AFTER:-nothing present before or after})"
+else
+  BAD "dry-run against the real / changed the host: before [${REAL_BEFORE}] after [${REAL_AFTER}]"
+fi
+
 # =========================================================================== 2. install
 NOTE "2. install.sh against a throwaway root (no root, no systemd)"
 "$INSTALL" "${install_args[@]}" --release-id selftest-1 > "$WORK/install1.out" 2>&1

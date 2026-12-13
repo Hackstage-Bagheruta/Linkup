@@ -142,6 +142,11 @@ CHANGED=0
 require_root() {
   if [ "$ROOT" != "/" ]; then return 0; fi
   if [ "$(id -u)" -eq 0 ]; then return 0; fi
+  # --dry-run only prints: every mutating step goes through run()/do_*(), which print "would:"
+  # instead of executing. It reads ${ENV_FILE} and the service account, which needs no root.
+  # Without this, the documented `deploy/org/install.sh --dry-run` died on the real / with
+  # "must run as root" — the one command an operator reaches for before sudo.
+  if [ "$MODE" = dry-run ]; then return 0; fi
   die "must run as root for a real install: sudo deploy/org/install.sh   (or --dry-run / --preflight)"
 }
 

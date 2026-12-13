@@ -118,7 +118,9 @@ nginx on the origin. `install.sh --preflight` checks all of it and changes nothi
 * the source tree has no service entry (wrong branch — it tells you which one);
 * `node` is older than 18, or has no `node:sqlite` while the entry is `server/org/server.mjs`;
 * `--key-id` is outside 1..8 (contract §3: `key_id 0` is self-signed and never signs desk artifacts);
-* it is not root for a real (`/`-rooted) install.
+* it is not root for a real (`/`-rooted) install — `--dry-run` is the exception: it prints the
+  whole plan, including the `groupadd`/`useradd` it would run, and writes nothing, so an operator
+  can read it before `sudo`.
 
 ## 4. Keys and credentials
 
@@ -316,12 +318,14 @@ unprivileged.
 ## 9. The self-test (run it before trusting the kit)
 
 ```bash
-deploy/org/selftest.sh            # 98 checks, ~35 s, no root, no systemd, no nginx, no host
+deploy/org/selftest.sh            # 101 checks, ~40 s, no root, no systemd, no nginx, no host
 deploy/org/selftest.sh --keep     # keep the temp install root for inspection
 ```
 
 It installs into `$HOME/.cache/tmp` on a high port as the current user and proves, in order: `--dry-run`
-writes nothing; a real install lays out release + `current` + 0600 env + unit + snippet; a re-run
+writes nothing — and, run as that unprivileged user against the **real** `/`, still exits 0 while
+creating nothing (`--dry-run` is how an operator checks the plan before `sudo`, so it must not need
+root); a real install lays out release + `current` + 0600 env + unit + snippet; a re-run
 changes nothing and the state dir survives (marker file and signing key unchanged); `install.sh
 --provision-desk` mints the desk row through the service and proves the login, a second run reports
 *"already signs in … (no change)"*, and `org.env` is asserted to carry **no** password or hash;
