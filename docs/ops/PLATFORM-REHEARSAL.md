@@ -109,6 +109,7 @@ is a desk defect the server comments on by name.
 | 1 | `049339c` | `be0de79` | 27/30 — enroll preimage (doc vs server), desk has no Resolve path, desk PATCHes `ack` |
 | 2 | `049339c` | `be0de79` + doc `f33cfe4` | 28/31 — `SEED-1` flips green on the repinned doc, same two desk failures |
 | 3 | `348b546` | `229a04c` | **30/31** — enroll (`SEED-1`, `SEED-2`, `SEED-3`), `UI-4`, `UI-5` all green; the only failure is `UI-2b`, the lifecycle `state` the desk still ignores |
+| 4 | `348b546` | `badf334` (the desk branch **merged with main**, which is the one that lands) | **30/31**, identical failure — merging `main` into the desk does not change anything about the platform question, so F-5 travels with the branch |
 
 | # | assertion | proves |
 | --- | --- | --- |
