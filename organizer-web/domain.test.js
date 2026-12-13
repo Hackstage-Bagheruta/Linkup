@@ -548,6 +548,47 @@ test("announcement history rows show the signed artifact, never an invented stat
   assert.equal(stage.audienceLabel, "Audience not reported");
 });
 
+test("the desk shows the text the service signed, and the badge follows the server's own check", () => {
+  const hex = signedFrameHex();
+  const row = mapAnnouncement({
+    id: "ann_text",
+    kind: "alert",
+    key_id: 1,
+    created_at: NOW / 1000,
+    ttl_sec: 1800,
+    frame_hex: hex,
+    title: "Water point moved",
+    body: "Zone 7, behind the bar",
+    text: "Water point moved\nZone 7, behind the bar",
+    verify: { ok: true, key_id: 1 },
+  }, NOW);
+  assert.equal(row.title, "Water point moved");
+  assert.equal(row.body, "Water point moved\nZone 7, behind the bar");
+  assert.equal(row.signatureState, "signed");
+  assert.match(row.signatureDetail, /the server verified the frame against org_keys.json/);
+
+  // no server verdict: a structurally valid frame is still "signed", as before
+  const structural = mapAnnouncement({ id: "ann_structural", kind: "alert", created_at: NOW / 1000, frame_hex: hex, title: "structural" }, NOW);
+  assert.equal(structural.signatureState, "signed");
+  assert.doesNotMatch(structural.signatureDetail, /the server/);
+
+  // a frame the server could NOT verify is never presented as Signed
+  const rejected = mapAnnouncement({
+    id: "ann_rejected", kind: "alert", created_at: NOW / 1000, frame_hex: hex,
+    title: "Legacy row", text: null, verify: { ok: false, reason: "signature" },
+  }, NOW);
+  assert.equal(rejected.title, "Legacy row");
+  assert.equal(rejected.signatureState, "unverified");
+  assert.equal(rejected.signatureLabel, "Signature unverified");
+  assert.match(rejected.signatureDetail, /the server could not verify it \(signature\)/);
+
+  // the same rule applies to the POST response
+  const request = { payload: { title: "t", body: "b", priority: 0 } };
+  assert.equal(describeSendResult({ id: "ann_sent", frame_hex: hex, verify: { ok: false, reason: "signature" } }, { now: NOW, request }).signatureState, "unverified");
+  assert.equal(describeSendResult({ id: "ann_sent2", frame_hex: hex, verify: { ok: true, key_id: 1 } }, { now: NOW, request }).signatureState, "signed");
+  assert.equal(describeSendResult({ id: "ann_sent3", frame_hex: hex }, { now: NOW, request }).signatureState, "signed");
+});
+
 test("the history list merges the server copy with what this tab just sent", () => {
   const remote = [
     { id: "ann_1", origin: "server", sentTs: NOW - 5000, title: "older", signatureState: "signed" },

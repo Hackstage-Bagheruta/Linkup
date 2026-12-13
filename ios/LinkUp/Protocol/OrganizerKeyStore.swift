@@ -108,6 +108,15 @@ public final class OrganizerKeyStore {
            let demoPk = Data(hexString: OrganizerAnnouncementSigner.demoTestKey1PublicKeyHex) {
             try? store.addKey(keyId: 1, publicKey: demoPk, label: "Demo Organizer Test Key 1 (debug only)")
         }
+        // ANNOUNCE-KEY: debug-only trust anchors generated from fixtures/org/desk_key.debug.json
+        // (tools/org/debug_trust_anchor.mjs). Empty unless the developer named a real desk key with
+        // key_id 2..8; a release build compiles both this loop and the constant away, so no shipped
+        // app trusts an organizer it did not receive through the confirmation flow.
+        for anchor in DeskTrustAnchorDebug.keys {
+            guard store.key(for: anchor.keyId) == nil,
+                  let pk = Data(hexString: anchor.publicKeyHex) else { continue }
+            try? store.addKey(keyId: anchor.keyId, publicKey: pk, label: anchor.label)
+        }
 #endif
         return store
     }
