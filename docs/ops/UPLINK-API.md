@@ -242,6 +242,11 @@ signature and MUST NOT be canonicalised by any implementation.
   so offline phones receive it over BLE (1–2 hops).
 - The response is a **signed snapshot**, not a live count: it is cached for `reemit_sec` (90 s) and re-signed with
   a fresh `msg_id` when the cache expires (§9).
+- `reemit_sec` is **envelope metadata, not signed**: the Ed25519 preimage is the 38 B frame header + payload
+  (`ttl_sec` is header bytes 18–19; `reemit_sec` is not on the wire at all). It reports the interval the
+  answering server actually runs on, so it always equals `/health`'s `reemit_sec`; changing `HEAT_REEMIT_SEC`
+  therefore changes this field **without** changing `frame_hex`/`frame_b64`/`frame`, so a frame stays verifiable
+  byte-for-byte and phones need no change.
 
 ### 6.4 `POST /organizer` request
 
@@ -336,7 +341,7 @@ and re-measured on a locally started reference server (§12.2).
 | # | Quantity | Frozen value | Where |
 |---:|---|---|---|
 | 1 | Heatmap frame TTL (`ttl_sec`) | **300 s** | `HEAT_CONSTANTS.ttlSec` |
-| 2 | Snapshot re-emit / cache interval (`reemit_sec`) | **90 s** | `HEAT_CONSTANTS.reemitSec` |
+| 2 | Snapshot re-emit / cache interval (`reemit_sec`) | **90 s** default (`HEAT_REEMIT_SEC` overrides; `/health` and §6.3 report the effective value) | `HEAT_CONSTANTS.reemitSec` |
 | 3 | Crowdsourced aggregation window | **180 s** (3 min) | `HEAT_CONSTANTS.windowSec` |
 | 4 | Uplink `window_end` acceptance | `[now-180, now+60]` | HEAT §3.1 |
 | 5 | Clock-skew tolerance (forward) | **+60 s** | `HEAT_CONSTANTS.maxClockSkewSec` |
@@ -376,7 +381,7 @@ organizer overrides are lost. Clients MUST tolerate `404` on `/loc` and `0x0F` o
 | `HEAT_SIGNING_SEED_HEX` | public RFC 8032 demo seed | Ed25519 seed; **must** be replaced from a secret store. Using the demo seed logs a warning and is never valid for production data. |
 | `HEAT_ORGANIZER_TOKEN` | unset → `/organizer` disabled (`403 organizer_disabled`) | bearer token for `/organizer`; a token shorter than 16 characters logs a warning. Not exposed through the vhost. |
 | `HEAT_TRUSTED_PROXIES` | `127.0.0.1,::1` | comma-separated hops allowed to speak for the client via `CF-Connecting-IP`. Empty value = trust nobody (every request looks like the proxy). `*` logs a spoofing warning and MUST NOT be used. |
-| `HEAT_REEMIT_SEC` | `90` | snapshot cache/re-emit interval; changing it changes `reemit_sec` in §5 and the frame cadence. |
+| `HEAT_REEMIT_SEC` | `90` | snapshot cache/re-emit interval; changing it changes `reemit_sec` in §5 **and §6.3** plus the frame cadence (the signed frame itself is unaffected). |
 | `HEAT_ZONES_PATH` | `fixtures/map/heat_zones.json` | zone fixture path (the installer keeps a copy outside the repo). |
 | `HEAT_ORG_KEYS_PATH` | `ios/LinkUp/Resources/org_keys.json` | public-key table path; the server refuses to start when the configured `key_id` is absent, and `install.sh` rewrites it with the derived public key. |
 

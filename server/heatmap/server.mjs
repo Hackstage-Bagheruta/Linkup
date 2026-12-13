@@ -293,6 +293,9 @@ export function createHeatServer({
         publicKey,
         msgId: crypto.randomBytes(8),
         nowSec: at,
+        // The snapshot body must advertise the interval this server is actually evicting on, otherwise
+        // /health (which reports `reemitSec`) and /heatmap disagree as soon as HEAT_REEMIT_SEC is set.
+        reemitSec,
       });
       cachedSnapshot = { createdAt: at, httpResponse: built.httpResponse };
     }
