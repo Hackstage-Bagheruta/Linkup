@@ -1,8 +1,8 @@
-# LinkUp Organizer Platform — spec v1.3
+# LinkUp Organizer Platform — spec v1.4
 
 Task: **`ca41bd00` ORG-SPEC** (this document). Sibling tasks: `d2fa3447` ORG-BACKEND, `f27a7b4e` ORG-WEB,
 `f0ff4363` ORG-IOS, `4971d189` ORG-ANDROID, `4bbac11d` ORG-REPORTS-SYNC.
-Branch: `docs/organizer-platform-spec`. Status: **v1.3 — implementation contract for four agents.**
+Branch: `docs/organizer-platform-spec`. Status: **v1.4 — implementation contract for four agents.**
 
 > **v1.1 supersedes the route surface of v1 (`e806092`) and is now the single source of truth.** The lead's
 > **frozen route list** (bus #7468) wins over the routes v1 had recovered from `CONTRACT v0`. §5 and §6 carry
@@ -13,7 +13,16 @@ Branch: `docs/organizer-platform-spec`. Status: **v1.3 — implementation contra
 > **v1.2 adds one clarification and nothing else:** `status` (organizer workflow, writable) and `state` (LOW-6
 > lifecycle, read-only) are **different fields and both are correct** — `GET /org/v1/reports` returns both and the
 > desk shows both (§6.3). No route, DTO elsewhere, or wire byte changed.
-> **v1.3 pins two spellings that were only implied, and adds no route, DTO or wire byte:** what `PATCH
+> **v1.4 syncs the document to the backend that now exists (`feat/org-backend` @ `ba73a3d`) and adds no route,
+> DTO or wire byte:** §4 carries the **closed** frame-decode vocabulary (`FRAME_DECODE_REASONS`: `signature`,
+> `src_id`, `out_of_bounds`, … — the doc-only `bad_*` spellings are gone) with one 400 path and
+> `frame_hex_invalid` reserved for non-lowercase-hex / wrong length; §6 documents the two **facilities**
+> (`GET /org/v1/health`, `POST /org/v1/users`) and the rule behind them (**a duplicate route is a defect, an
+> operational route is a facility**); §6.3 adds the **desk lifecycle rendering** rule (`state` with a
+> `state`-or-`status` fallback, own presentation for `escalated` and `expired`, Escalated counter from
+> `counts.escalated`); §6.3.2 and §15.15-15.16 are now settled rather than pending, and the enroll section is
+> reconciled with the server that implements it.
+> **v1.3 pinned two spellings that were only implied, and adds no route, DTO or wire byte:** what `PATCH
 > /org/v1/reports/{id}` accepts (§6.3.1 — exactly `{"status":"resolved"}` or `{"status":"dismissed"}`; anything
 > else, `"ack"` included, is `400 invalid_status`) and the exact enroll preimage bytes (§5.0 — domain
 > `linkup-org-enroll-v1`, `‖ ts(u32 BE) ‖ pubkey(32)`, 56 B, `ts` within ±300 s). Both were guessed wrong by a
@@ -154,8 +163,8 @@ client-visible state.
 
 | Status | `error` | Cause |
 |---|---|---|
-| `400` | `<LOW-6 decode reason>` | reported verbatim from the frame validator: `bad_signature`, `bad_src_id`, `outside_bounds`, `category`, `bad_payload_len`, `bad_ttl`, `bad_version`, `bad_kind`, … (LOW-6 §2.4, `core/reports/report.mjs`) |
-| `400` | `frame_hex_invalid` | `frame` is not lowercase hex of the right length **[RULED]** — a malformed frame is a `400`, never a `409` and never a silent accept |
+| `400` | `<the decoder's own word>` | reported verbatim from the frame validator. The vocabulary is **closed and frozen** as `FRAME_DECODE_REASONS` (`server/org/reports.mjs:53-69`), restated from `core/reports` `decodeFrame` and pinned by `fixtures/reports/report_vectors.json`: `category` · `dst_id` · `key_id` · `length`¹ · `not_bcast` · `out_of_bounds` · `payload_len` · `payload_version` · `signature` · `src_id` · `src_id_reserved` · `ttl` · `unknown_key` · `unknown_kind` · `vote_value`. These are the validator's strings, not ours to rename |
+| `400` | `frame_hex_invalid` | **reserved for exactly two cases [RULED]:** `frame` is not lowercase hex at all, or it is not a frame of the right length. Nothing else may produce this code — a malformed frame is a `400`, never a `409` and never a silent accept |
 | `400` | `invalid_json` · `empty_body` · `body_too_large`→`413` | transport-level rejections (§3 UPLINK-API) |
 | `400` | `unknown_field:<name>` | a field the frozen body does not define (e.g. `title`, `severity`, `photo_b64`) |
 | `401` | `unauthorized` | missing/expired desk session, or a device bearer that is not a 64-hex install pubkey |
@@ -166,6 +175,21 @@ client-visible state.
 | `413` | `body_too_large` | over the 4096 B generic cap |
 | `429` | `rate_limited` | LOW-6 §4 limits (3 REPORTs / 600 s / device), or an edge limit |
 | `500` | `internal` | unhandled failure; no stack trace, no request body in the response |
+
+**The frame-rejection path is single [RULED, ruling D3].** Every rejected frame leaves through one function,
+`sendFrameRejection` (`server/org/server.mjs:423-426`): the decoder's own word when it is in the closed set, and
+`frame_hex_invalid` otherwise (`frameRejectionCode`, `server/org/reports.mjs:79-83`) — an unrecognised reason
+degrades to `frame_hex_invalid` rather than inventing a new public code, because the error set above is closed.
+When the emitted code differs from the raw verdict the body carries both, `{"error":"frame_hex_invalid",
+"reason":"length"}`, so nothing is lost. The `bad_*` / `outside_bounds` spellings that earlier versions of this
+document carried (`bad_signature`, `bad_src_id`, `outside_bounds`, `bad_payload_len`, `bad_ttl`, `bad_version`,
+`bad_kind`) were **doc-only** and are gone: `signature`, `src_id`, `out_of_bounds`, `payload_len`, `ttl`,
+`payload_version`, `unknown_kind` are the wire. One near-collision to keep straight: `401 bad_signature` on
+`/device/v1/enroll` (§5.0) is a **different code for a different failure** — the enroll signature did not verify —
+and it stays; the closed decode vocabulary above governs **frames** only. ¹ `length` is in the constant but never surfaces as its own code —
+`isFrameHexInvalidReason` (`server/org/reports.mjs:72`) maps it to `frame_hex_invalid`, and so does `frame_hex`.
+Two `400`s on `/device/v1/frames` are **not** decoder verdicts and keep their own words: `future_timestamp` and
+`expired`, from the LOW-6 §6.1 time window (`frameTimeError`, `server.mjs:972-978`).
 
 **Storage [RULED — §15.4]:** one SQLite database in **WAL** mode at `/var/lib/linkup-org/org.db`.
 
@@ -218,39 +242,41 @@ Once per install, before the first frame post. It proves the device holds the pr
   decimal string. JSON key order is irrelevant; only the preimage byte order above is frozen.
 - **Length rule:** the preimage is **exactly 56 bytes** and the domain string is **exactly 20 bytes**
   (`linkup-org-enroll-v1`). A 55-byte preimage is a different preimage, not a variant of this one.
-- **`ts` is validated before the signature.** A body with no `ts`, a non-integer `ts`, or a `ts` outside ±300 s is
-  `400 {"error":"ts_out_of_range"}` even when the signature would have matched some other preimage. A client whose
-  preimage is wrong therefore surfaces `ts_out_of_range`, not `bad_signature` — that is the signature of a domain
-  mismatch, so read it as "your preimage is wrong", not as a clock problem.
+- **`ts` is validated before the signature.** A **non-integer** `ts` or a `ts` outside ±300 s is
+  `400 {"error":"ts_out_of_range"}` even when the signature would have matched some other preimage — a client that
+  sends a `ts` next to a wrong preimage reads `ts_out_of_range`, not `bad_signature`, which is the signature of a
+  domain mismatch: read it as "your preimage is wrong", not as a clock problem. A body with **no** `ts` at all
+  skips the window and is verified against the 55-byte legacy preimage instead (§ "Enroll shapes" below).
 - Errors, in the order the server applies them: `400 invalid_install_pubkey` (not 64 hex) → `400 ts_out_of_range`
-  (missing/shifted `ts`) → `400 invalid_signature` (not 128 hex) → `429 rate_limited` (10 enroll attempts /
+  (non-integer or shifted `ts`) → `400 invalid_signature` (not 128 hex) → `429 rate_limited` (10 enroll attempts /
   3600 s per pubkey) → `401 bad_signature` (verification failed). A harness can import the reference preimage
-  builder instead of re-deriving it: `enrollSignedBytes(ts, pubkeyHex)`, exported at
-  `server/org/server.mjs:103`.
+  builders instead of re-deriving them: `enrollTimedSignedBytes(ts, pubkeyHex)` for the 56-byte form and
+  `enrollContractSignedBytes(pubkeyHex)` for the 55-byte one (`server/org/server.mjs:156`, `:168`).
 
-**Mismatch record — enroll: two shapes exist in the field, and this document does not harmonise them silently.**
+**Enroll shapes: contract vs server, as of `feat/org-backend` @ `ba73a3d` [settled — no guessing left].**
 
-| | Text this document carried up to v1.2 | Running server (`server/org/server.mjs` @ `049339c`, `feat/org-backend`) |
+| | Contract (this document) | Server `ba73a3d` |
 |---|---|---|
-| Preimage | `"linkup-device-enroll-v1" ‖ pubkey(32)` = **55 B, no `ts`** | `"linkup-org-enroll-v1" ‖ ts(u32 BE) ‖ pubkey(32)` = **56 B** (`enrollDomain` :77, `enrollSignedBytes` :103) |
-| `ts` in the body | absent | **required**, ±300 s (`enrollSkewSec` :76, check :757) |
-| Success body | `201 {"enrolled":true,"install_pubkey"}` (§5.0/§3) | `201 {"token","expires_at"}` — opaque 32-byte-hex bearer, 30-day TTL (:787) |
-| Bearer afterwards | the pubkey hex (§3 rule 3) | the opaque `token` (`authDevice` :313-319) |
+| Preimage | `"linkup-org-enroll-v1" ‖ ts(u32 BE) ‖ pubkey(32)` = **56 B** | **same, verified first** — `enrollTimedSignedBytes` (`server.mjs:156`), verified at `:919` |
+| `ts` in the body | required, ±300 s (`enrollSkewSec`) | required when present, ±300 s, checked **before** the signature (`:889-903`) |
+| Legacy 55 B preimage | not the contract | **accepted when no `ts` is sent** — `enrollContractSignedBytes` (`:168`), verified as the fallback (`:920`) |
+| Success body | `201 {"enrolled":true,"install_pubkey"}` | `201 {"enrolled":true,"install_pubkey","device_token","token_kind":"install_pubkey"}` — deliberately **no** `token` key (`:944-950`) |
+| Bearer afterwards | the pubkey hex | the pubkey hex (`authDevice` `:397-405`); tokens minted by older builds (`device_tokens`) are still honoured (`:406`) |
 
-- **The 56-byte row is what the running server accepts.** A 55-byte `"linkup-device-enroll-v1" ‖ pubkey(32)` body
-  carries no `ts` at all, so it is rejected with `400 {"error":"ts_out_of_range"}` — not `bad_signature`. That is
-  exactly the failure the platform rehearsal recorded (F-1 / SEED-1, `docs/ops/PLATFORM-REHEARSAL.md` on
-  `test/platform-e2e` @ `5cc3a48`).
-- The 55-byte form is what `ios/LinkUp/Services/OrganizerDeviceAPI.swift:93` implements
-  (`enrollProofPrefix = "linkup-device-enroll-v1"`). It is a **client fix task**, not a second contract; until it
-  lands, an iOS build cannot enroll.
-- `docs/ops/UPLINK-API.md` (v1.1, this branch) defines **no enroll preimage at all** (`grep -c enroll` = 0), so
-  there is no third variant anywhere: the only two texts are the ones tabled above.
-- The response/bearer rows are the one open question of this section: §3 pins "the token *is* the pubkey, no
-  opaque token and no expiry", the server mints an opaque token with a 30-day TTL. §5.0 does **not** silently
-  pick a winner — §15 tracks the ruling, and until it lands a harness must expect `{"token"}` and send it as
-  `Authorization: Bearer <token>`, because that is what verifies against the deployed server.
-- A harness never has to guess: sign the 56-byte preimage, send `ts`, expect `{token, expires_at}`.
+- **Both preimages verify, in a fixed order:** the RULED 56-byte form first, the 55-byte contract form second and
+  only when the body carries no `ts` (`:917-921`). So the 55-byte form that
+  `ios/LinkUp/Services/OrganizerDeviceAPI.swift:93` builds (`enrollProofPrefix = "linkup-device-enroll-v1"`) now
+  **works** — it was rejected with `400 ts_out_of_range` before that fallback existed, which is the failure the
+  platform rehearsal recorded (F-1 / SEED-1, `docs/ops/PLATFORM-REHEARSAL.md` on `test/platform-e2e` @ `5cc3a48`).
+  New clients still send the 56-byte form: the fallback is a rollout bridge, not a second contract.
+- **The response is the contract's, not an opaque token's:** `{enrolled, install_pubkey}` plus
+  `device_token` (the same pubkey under the historical key name) and `token_kind`, and explicitly no `token` — a
+  `token` in that 201 means "the server minted a credential", which is the defect the ruling removed. The bearer
+  is the pubkey hex, nothing expires, and a phone never persists a server-issued secret.
+- `docs/ops/UPLINK-API.md` (v1.1, this branch) defines **no enroll preimage at all** (`grep -c enroll` = 0), so the
+  only two texts are this section and the iOS constant named above.
+- A harness never has to guess: sign the 56-byte preimage, send `ts`, expect `{enrolled, install_pubkey,
+  device_token, token_kind}` and use the pubkey hex as the bearer.
 
 - The domain string keeps enroll **domain-separated** from every other signature in the product: LOW-6 frames sign
   `header || payload` with no ASCII domain, and the HEAT uplink signs `"linkup-heat-up-v1" || …` (HEAT §3.2). An
@@ -340,13 +366,14 @@ category's vote threshold, not from a client-chosen severity. Use `POST /device/
 
 ---
 
-## 6. Desk API — `/org/v1` **[RULED: nine routes, nothing else]**
+## 6. Desk API — `/org/v1` **[RULED: nine contract routes + two facilities, nothing else]**
 
-Browser-facing. Every route except `POST /org/v1/session` requires a desk session bearer (§3) and returns the
+Browser-facing. Every route except `POST /org/v1/session` and the two facilities below (`GET /org/v1/health` is
+unauthenticated, `POST /org/v1/users` needs a `lead` session) requires a desk session bearer (§3) and returns the
 closed error envelope (§4). Nothing here is reachable from a device token; nothing under `/device/v1` is
 reachable from a desk session.
 
-**The frozen list — these nine and nothing else [RULED]:**
+**The frozen list — these nine contract routes, and nothing else [RULED]:**
 
 | # | Method | Path | Purpose | Body / query | Response |
 |---:|---|---|---|---|---|
@@ -360,6 +387,20 @@ reachable from a desk session.
 | 8 | `GET` | `/org/v1/venues` | venues of this deployment | — | `200 {"venues":[{"venue_id","name","bbox","zone_count","timezone"}]}` |
 | 9 | `PATCH` | `/org/v1/pois/{id}` | update a point of interest | `{"status":"open"\|"busy"\|"closed"\|"moved"}` | `200 {"id","status","updated_at"}` |
 
+**Facilities, not contract routes [RULED].** Two routes are served on purpose and are **not** part of the nine:
+`GET /org/v1/health` (the deploy gate's smoke line — `{"ok":true,"service":"linkup-org","api_version":1,…}`,
+`server.mjs:431`) and `POST /org/v1/users` (create/upsert a desk user, `lead` only — this is how the **first lead
+account** gets created before any session exists, `server.mjs:509`). They are facilities: the desk UI does not
+call them, no client may depend on their shape, and they are not in the frozen contract.
+
+**The rule, in one sentence: a duplicate route is a defect, an operational route is a facility.** The four routes
+removed in `eeea60d` (D4) — `POST /org/v1/login`, `POST /org/v1/logout`, `GET /org/v1/whoami`,
+`GET /org/v1/heatmap` — were **duplicates** of canonical behaviour (`/session` POST and DELETE, the session
+response, `/heat`): same data, second spelling, so they had to die. `/health` and `/users` answer questions no
+other route answers (is the process up? bootstrap the first account), which is why they stay. A route that only
+re-spells an existing one is a defect even if it works; a route that serves an operation the contract does not
+otherwise cover is a facility, documented here and outside the count.
+
 **Deliberately absent [SUPERSEDED]** — a client that calls any of these is broken:
 
 - `POST /org/v1/login` and `POST /org/v1/logout` → use `POST` / `DELETE /org/v1/session`.
@@ -368,8 +409,9 @@ reachable from a desk session.
 - `POST /org/v1/heat/{zone_id}` → the desk **reads** `/org/v1/heat`; a zone override is the uplink's
   `POST /organizer` (UPLINK-API §6.4), and POI status is `PATCH /org/v1/pois/{id}`.
 - `GET /org/v1/whoami` → the session identity comes from `POST /org/v1/session` and from nothing else (§3).
-- `GET /org/v1/heatmap` (the route is `/org/v1/heat`), `GET /org/v1/health`, `GET|POST /org/v1/users`, and any
-  `{"action":…}` request body.
+- `GET /org/v1/heatmap` (the route is `/org/v1/heat`), any `{"action":…}` request body. `/health` and
+  `/users` are **not** absent — they are the two facilities documented above, and `GET|POST /org/v1/users` is
+  wrong on the method: the route is `POST` only, `lead` only.
 
 ### 6.3 `status` and `state` are two different fields — both are correct **[RULED]**
 
@@ -379,15 +421,15 @@ A report on the desk carries **two independent fields**. They were being read as
 | Field | Values | Written by | Source of truth | Mutable by the desk? |
 |---|---|---|---|---|
 | `state` | `active` · `escalated` · `resolved` · `expired` | the **network** (the frames) | LOW-6 §4.4 — derived from the vote counts and the category TTL | **No. Read-only.** A phone can escalate or expire a report with no desk action at all |
-| `status` | **on the wire: `resolved` · `dismissed` only** — the two values `PATCH` accepts (§6.3.1). `new` and `acknowledged` are desk **presentation** words: never sent, never stored, no wire value | the **desk** | organizer workflow — has a human resolved or dismissed this report | **Yes**, via `PATCH /org/v1/reports/{id}` — and it is the **only** thing a PATCH changes |
+| `status` | the workflow vocabulary is `new` · `ack` · `resolved` · `dismissed` (`WORKFLOW_STATUSES`, `server/org/reports.mjs:172`), but **only `resolved` and `dismissed` are settable** (§6.3.1). `new` is the server's derived default while the desk has not acted (`workflowStatusOf`, `:178-185`); `ack` exists in the vocabulary yet **no route writes it** — it is desk presentation only | the **desk** | organizer workflow — has a human resolved or dismissed this report | **Yes**, via `PATCH /org/v1/reports/{id}` — and it is the **only** thing a PATCH changes |
 
 Rules:
 
 1. `GET /org/v1/reports` returns **both** fields on every item: `{"id", "state", "status", …}`.
 2. `PATCH /org/v1/reports/{id}` writes `status` and answers `{"id","status","frame_hex"?}`. It never writes,
    derives or overrides `state`; `state` is recomputed from LOW-6 on every read.
-3. The two move independently, and the mixed combinations are legitimate: `state:"escalated"` while no wire
-   `status` is set (the crowd confirmed it, nobody has closed it yet) or `status:"dismissed"` with
+3. The two move independently, and the mixed combinations are legitimate: `state:"escalated"` with
+   `status:"new"` (the crowd confirmed it, nobody has closed it yet) or `status:"dismissed"` with
    `state:"expired"` (the organizer closed a report whose TTL had already run out). Neither is an error state.
 4. **`PATCH {"status":"resolved"}` is not the same event as `state:"resolved"`.** The first is the organizer's
    decision, and it is what emits the signed RESOLVE frame; the second is the LOW-6 lifecycle value, which also
@@ -396,13 +438,24 @@ Rules:
    signed RESOLVE frame arrives and verifies** — never from the PATCH's HTTPS `200` alone, and never from
    `resolution_status` alone. A `200` without the frame (or with `emitted:false` and no
    `resolution_frame_hex`) leaves the card open.
-5. **The desk shows both.** A card carries the workflow chip (`New` / `Acknowledged` / `Resolved` / `Dismissed`
-   — the first two are desk presentation only and have no wire value, §6.3.1)
+5. **The desk shows both.** A card carries the workflow chip (`New` / `Acknowledged` / `Resolved` / `Dismissed`),
+   which is `status` — with `Acknowledged` presentation-only, since no route sets `ack` (§6.3.1)
    **and** the lifecycle badge (`Escalated · confirmed` / `Expired` / `Active`), with distinct labels. Rendering
    only one of them is exactly the bug this section exists to prevent — and a reviewer who sees only one state
    word on a card should treat it as a defect, not as a wording preference.
 6. `?status=` on `GET /org/v1/reports` filters the **workflow** field. The frozen list has no `?state=` query
-   parameter: the lifecycle filter, if the desk offers one, is applied client-side on `state`.
+   parameter, but the server also accepts **`?state=`** (lifecycle) as an additive filter
+   (`server.mjs:546-556`) — a desk may use it, and a client must not require it: filtering `state` client-side
+   stays correct.
+
+**Desk lifecycle rendering [RULED].** The lifecycle badge is rendered from the row's `state`, never inferred
+from `status` and never tallied from a mix of both: `escalated` and `expired` each get their **own** presentation
+("Escalated · confirmed" and "Expired" are different badges with different copy), and neither may be normalised to
+"New" or folded into a resolved/total figure. Read `state` with a **`state`-or-`status` fallback** for servers that
+pre-date the split (if `state` is absent the row's `status` still carries the lifecycle — §6.3.2), so one build of
+the desk works against both. The **Escalated counter comes from `counts.escalated`** in the feed envelope, which
+the server computes over `state`; the desk never recomputes its own tally from the page of rows it happens to hold,
+because a filtered or paginated page would silently under-count.
 
 Details frozen regardless of the shape of a row:
 
@@ -453,22 +506,26 @@ Details frozen regardless of the shape of a row:
 - `{"status":"resolved"}` on an already-closed report is not a `409`: the server answers `200` and emits no second
   frame (§6.3 rule 4, §6 "Deliberately absent").
 
-### 6.3.2 What the deployed server actually returns on the desk feed **[documented divergence, ruling pending]**
+### 6.3.2 The desk feed shape today **[settled on `feat/org-backend` @ `ba73a3d`]**
 
-`GET /org/v1/reports` maps each row through `deskReportDto` (`server/org/reports.mjs:107-126`), which spreads the
-LOW-6 DTO and adds the organizer extras. Measured on `server/org/server.mjs` @ `049339c`:
+`GET /org/v1/reports` maps each row through `deskReportDto` (`server/org/reports.mjs:196-229`): the LOW-6 DTO
+plus **both** fields and the organizer extras.
 
-- the item carries **one** `status` key, and its value is the **LOW-6 lifecycle** (`active | escalated | expired |
-  resolved | dismissed`), not the organizer workflow word — there is **no `state` key** anywhere in the file
-  (`grep -c 'state:' server/org/server.mjs` = 0);
-- the organizer extras are `resolved` (bool), `resolution_status`, `resolved_at`, `resolved_by`,
-  `resolution_frame_hex`, `votes_to_threshold`, `age_sec`, `expires_in_sec`;
-- `?status=` filters on that lifecycle value, not on the workflow field.
+- `state` = the LOW-6 lifecycle (`active | escalated | expired | resolved | dismissed`), read-only, recomputed on
+  every read (`:202`);
+- `status` = the organizer workflow (`new | ack | resolved | dismissed`, `:203` via `workflowStatusOf`,
+  `:178-185`) — `new` while the desk has not acted, and only `resolved`/`dismissed` are ever written (§6.3.1);
+- extras: `id`, `category_name`, `threshold`, `ttl_sec`, `votes_to_threshold`, `age_sec`, `expires_in_sec`,
+  `resolved` (bool, true only for `state:"resolved"`), `resolution_status`, `resolved_at`, `resolved_by`,
+  `resolution_frame_hex`;
+- the envelope carries `counts` = lifecycle by name (`total`/`active`/`escalated`/`resolved`/`expired`, computed
+  over `state`) **plus** a `workflow` breakdown (`new`/`ack`/`resolved`/`dismissed`) —
+  `server/org/server.mjs:557-575`;
+- `?status=` filters the workflow field; `?state=` is an additive lifecycle filter (`server.mjs:546-556`).
 
-The contract above is unchanged: `state` = lifecycle (read-only) and `status` = workflow (writable) remain two
-different fields, and the desk must show both (§6.3). A desk that reads `state` must fall back to `status` until
-the backend adds the second key; this is a **backend reconciliation task**, recorded here rather than quietly
-redefined. §15 carries it.
+This settles the v1.3 divergence: a v1.2-era server emitted **one** `status` key carrying the lifecycle and no
+`state` key at all, which is why the desk keeps the `state`-or-`status` fallback in §6.3. The fallback is
+compatibility, not defensive noise: it is what lets one desk build run against both server generations.
 
 ### 6.1 `POST /org/v1/announcements` body **[RULED]**
 
@@ -680,9 +737,9 @@ LOW-6 organizer capability. The prototype is the visual baseline; the mock servi
 | # | Screen / panel | Content | Route | Status |
 |---|---|---|---|---|
 | 1 | **Report map** (01) | zone polygons (`fixtures/map/nibiru.geojson`), dots by **numeric category `0..9`** icon, escalation styling, "~N" (BLE) vs exact counts (sync) | `GET /org/v1/reports`, `GET /org/v1/heat` | prototype exists — category rework needed |
-| 2 | **Incoming reports** (02) | list filtered by **workflow `status`** (`new/ack/resolved/dismissed`) and by **numeric** category; the LOW-6 lifecycle **`state`** (`active/escalated/expired`) is shown as a badge per row (§6.3); newest first | `GET /org/v1/reports` | prototype exists (filter + numeric categories + both fields) |
-| 3 | **Report detail** | category label from LOW-6 §3, position (6 dp from `lat_e6`/`lon_e6`), `created_at`, exact `yes`/`no`, threshold, **both** `state` badge (read-only lifecycle) **and** `status` chips (**Acknowledge/Resolve/Dismiss**); **no annotation field, no severity** | `PATCH /org/v1/reports/{id}` | partial — annotation + severity removed; both fields required |
-| 4 | **Escalations queue** | only `state == escalated` (Confirmed), oldest first — the operational hit list. Note it filters on the **lifecycle**, so the desk filters `state` client-side (§6.3 rule 6) while still showing `status` | `GET /org/v1/reports` | new |
+| 2 | **Incoming reports** (02) | list filtered by **workflow `status`** (`new/ack/resolved/dismissed`) and by **numeric** category; the LOW-6 lifecycle **`state`** (`active/escalated/expired`) is shown as a badge per row, with the `state`-or-`status` fallback (§6.3); newest first | `GET /org/v1/reports` | prototype exists (filter + numeric categories + both fields) |
+| 3 | **Report detail** | category label from LOW-6 §3, position (6 dp from `lat_e6`/`lon_e6`), `created_at`, exact `yes`/`no`, threshold, **both** the `state` badge (read-only lifecycle) **and** the `status` chip — with **Resolve** and **Dismiss** as the only actions, `Acknowledged` being presentation-only (§6.3.1); **no annotation field, no severity** | `PATCH /org/v1/reports/{id}` | partial — annotation + severity removed; both fields required |
+| 4 | **Escalations queue** | only `state == escalated` (Confirmed), oldest first — the operational hit list. Filters on the **lifecycle**: `?state=escalated` when the server offers it, else client-side on `state` (§6.3 rule 6), while still showing `status`. Its count is `counts.escalated`, never a client tally (§6.3) | `GET /org/v1/reports` | new |
 | 5 | **Announcement composer** (03) | `kind` `0x01` alert (text ≤200 UTF-8 bytes, live counter) or `0x02` stage_update (stage JSON ≤392 bytes); `audience` all/zones; `priority` 0..2; publish shows the signed frame id and state | `POST /org/v1/announcements` | prototype has a mock gateway |
 | 6 | **Announcement history** | what was published, when, by which `key_id`, `msg_id`, `frame_hex` | `GET /org/v1/announcements` | new |
 | 7 | **Heat panel** | zone list with the level the signed frame carries + freshness countdown (15 min). **Read-only**: an override is the uplink/operator action (`POST /organizer`), not a desk route | `GET /org/v1/heat` | new |
@@ -692,7 +749,7 @@ LOW-6 organizer capability. The prototype is the visual baseline; the mock servi
 
 The desk is a **web app served from the same origin** (`https://linkup.zuik.us.to/`, static files under
 `/opt/linkup-uplink/site`), so `/org/v1` is same-origin and CORS stays closed for the desk. The prototype's
-local-storage state is demo-only and is not part of v1 (§13). A call to any route outside §6 — `/login`,
+local-storage state is demo-only and is not part of v1 (§13). A call to any route outside §6 and its two facilities — `/login`,
 `/logout`, `/whoami`, `/heat/{zone}`, `/reports/{id}/resolve`, `/device/v1/heatmap` — is a defect, not a variant.
 
 ---
@@ -809,8 +866,8 @@ implements the answer.
 | 15.12 | Announcement audience scoping | body accepts `audience {kind:"all"\|"zones", zone_ids[]}`; the signed frame stays a `BROADCAST_ID` broadcast, so `zones` only filters rendering | RESOLVED (ruling) |
 | 15.13 | The **path** of the enroll exchange (the ruling fixed its preimage, not its path) | pinned to `POST /device/v1/enroll`, the only path any implementation serves; if the lead prefers another path it is a one-line change in §5.0 + `server/org/server.mjs` | open (default pinned) |
 | 15.14 | `403 not_signer` and the `lead` role's extra powers | `lead` may manage desk users; both roles may resolve and publish | open (default pinned) |
-| 15.15 | Enroll success shape and the device bearer: pubkey (§3 rule 3, §5.0) or an opaque token? | **pinned to the deployed server until ruled:** `201 {"token","expires_at"}`, then `Authorization: Bearer <token>` (30-day TTL). §3's "the token *is* the pubkey, no expiry" is the other text; both are tabled in §5.0's mismatch record so no harness guesses | open (default pinned) |
-| 15.16 | Does `GET /org/v1/reports` emit `state` **and** `status`, as §6.3 promises? | measured on `server/org/server.mjs` @ `049339c`: one `status` key carrying the LOW-6 lifecycle, no `state` key, `?status=` filters lifecycle (§6.3.2). Contract unchanged; backend reconciliation task | open (backend task) |
+| 15.15 | Enroll success shape and the device bearer: pubkey (§3 rule 3, §5.0) or an opaque token? | **RESOLVED in the server's favour of the contract:** `201 {enrolled, install_pubkey, device_token, token_kind}`, bearer = the pubkey hex, nothing expires; the 56-byte preimage is verified first and the 55-byte one only as a rollout bridge (§5.0, `server.mjs:917-950`) | RESOLVED (`ba73a3d`) |
+| 15.16 | Does `GET /org/v1/reports` emit `state` **and** `status`, as §6.3 promises? | **YES as of `ba73a3d`:** `state` (lifecycle) + `status` (workflow) + `counts.escalated` over `state`, `?status=`/`?state=` filters (§6.3.2) | RESOLVED (`ba73a3d`) |
 | 15.17 | `PATCH /org/v1/reports/{id}` vocabulary | **closed, not a question:** exactly `{"status":"resolved"}` or `{"status":"dismissed"}`; anything else, `"ack"` included, is `400 {"error":"invalid_status"}` (§6.3.1) | RESOLVED (server enforces it) |
 
 ---
@@ -862,28 +919,45 @@ SPEC §7.1 preimage, the RESOLVE frame (`ttl 21600`), the bbox, the do-not-log r
 Not one wire byte moved: the entire change is paths, request/response bodies, storage/retention values and
 wording.
 
-**Known implementation deltas the backend owner must close** (recorded here so nothing is silent; the contract
-above is the target, `server/org/` at `049339c` is not there yet):
+**Known implementation deltas — state at `feat/org-backend` @ `ba73a3d`** (recorded so nothing is silent; each item
+is either closed or still open, and the contract above is the target):
 
-1. Enroll: the server **does** serve `POST /device/v1/enroll` (`server/org/server.mjs:750`) — the earlier note
-   that it "does not exist" was wrong. Its preimage is `linkup-org-enroll-v1 ‖ ts(u32 BE) ‖ pubkey(32)`
-   (`:77`, `:103`) and it mints an opaque 32-byte token with a 30-day TTL (`:787`) instead of using the pubkey hex
-   as the bearer. The preimage is now pinned in §5.0; the response/bearer shape is §15.15.
-2. The route table still serves `/org/v1/login`, `/org/v1/logout`, `/org/v1/whoami`, `/org/v1/health`,
-   `/org/v1/users`, `/org/v1/heatmap`, `POST /org/v1/heat/{zone_id}` and `POST /org/v1/reports/{id}/resolve`.
-3. `POST /org/v1/announcements` rejects `priority` on the alert branch and still accepts the legacy
-   `title`/`body` pair; `stage_update` arrives as `type`/`stage`, not as `kind 0x02` + `text`.
+1. **CLOSED (`ba73a3d`).** Enroll: the server serves `POST /device/v1/enroll` (`server.mjs:885`) with the
+   `linkup-org-enroll-v1 ‖ ts(u32 BE) ‖ pubkey(32)` preimage verified first and the 55-byte contract preimage as a
+   no-`ts` rollout fallback (`:917-921`), answers `201 {enrolled, install_pubkey, device_token, token_kind}` and
+   accepts the pubkey hex as the bearer. §5.0 and §15.15 record the settled shape.
+2. **PARTLY CLOSED (`eeea60d`, D4).** `/org/v1/login`, `/org/v1/logout`, `/org/v1/whoami` and `/org/v1/heatmap` are
+   gone. Still served and **not** in the frozen list: `POST /org/v1/reports/{id}/resolve` (`server.mjs:579-580`,
+   alias of the PATCH) and the `POST /org/v1/heat/{zone_id}` 405 stub (`:1167-1169`). `GET /org/v1/health` and
+   `POST /org/v1/users` are **facilities**, served on purpose (§6).
+3. `POST /org/v1/announcements` rejects `priority` on the alert branch and still accepts the legacy `title`/`body`
+   pair; `stage_update` arrives as `type`/`stage`, not as `kind 0x02` + `text`.
 4. Errors: `503 report_sync_unavailable` and a `409 duplicate_report` remain in the code path.
-5. `PATCH /org/v1/reports/{id}` in `049339c` accepts exactly `{"status":"resolved"|"dismissed"}` and answers
-   `400 {"error":"invalid_status"}` for anything else, `"ack"` included (`server.mjs:445-448`); it also still
-   accepts the legacy `{"action":…}` body and still serves `POST …/resolve` as an alias. The contract (§6.3.1)
-   names the two values and nothing else; the aliases are tolerated, not endorsed.
-6. `GET /org/v1/reports` returns one `status` key carrying the LOW-6 lifecycle and no `state` key, and `?status=`
-   filters the lifecycle (`server/org/reports.mjs:107-126`). The contract keeps the two-field model (§6.3) — the
-   backend has to add the second key (§6.3.2, §15.16).
+5. **CLOSED (`ba73a3d`).** `PATCH /org/v1/reports/{id}` accepts exactly `{"status":"resolved"|"dismissed"}` and
+   answers `400 {"error":"invalid_status"}` for anything else, `"ack"` included (`server.mjs:589-592`); the legacy
+   `{"action":…}` body and the `…/resolve` path alias are still tolerated. §6.3.1 is the contract.
+6. **CLOSED (`ba73a3d`).** `GET /org/v1/reports` emits `state` (lifecycle) and `status` (workflow) plus
+   `counts.escalated` over `state`, with `?status=` (workflow) and additive `?state=` (lifecycle) filters
+   (`server/org/reports.mjs:196-229`, `server.mjs:546-575`). §6.3.2 records the settled shape.
+7. **CLOSED (`ba73a3d`, D3).** The frame-rejection vocabulary is the closed `FRAME_DECODE_REASONS` set with one 400
+   path, and `frame_hex_invalid` is reserved for non-lowercase-hex / wrong length (§4).
 
 ## Changelog
 
+- **2026-12-13 — v1.4.** Synced to `feat/org-backend` @ `ba73a3d`; no route added, removed or renamed, no frame byte
+  moved. **(1) §4:** the frame-decode row now carries the **closed** `FRAME_DECODE_REASONS` vocabulary restated from
+  `core/reports` (`category`, `dst_id`, `key_id`, `length`, `not_bcast`, `out_of_bounds`, `payload_len`,
+  `payload_version`, `signature`, `src_id`, `src_id_reserved`, `ttl`, `unknown_key`, `unknown_kind`, `vote_value`),
+  the doc-only `bad_*`/`outside_bounds` spellings are named as gone, one `sendFrameRejection` 400 path is described,
+  and `frame_hex_invalid` is narrowed to **non-lowercase-hex / wrong length only**. **(2) §6:** `GET /org/v1/health`
+  and `POST /org/v1/users` are documented as **facilities** (deploy-gate smoke line, first lead account) with the
+  rule *a duplicate route is a defect, an operational route is a facility*, distinct from the four duplicate aliases
+  removed in `eeea60d`; they were previously and wrongly listed as absent. **(3) §6.3:** desk lifecycle rendering —
+  badge from `state` with a `state`-or-`status` fallback for older servers, distinct presentations for `escalated`
+  and `expired`, Escalated counter from `counts.escalated`. **(4) Settled, not pending:** §6.3.2 (desk feed carries
+  `state` + `status` + lifecycle `counts`), §5.0 (enroll verifies the 56-byte preimage first and the 55-byte one as a
+  no-`ts` rollout bridge; 201 is `{enrolled, install_pubkey, device_token, token_kind}`; bearer = pubkey hex),
+  §15.15 and §15.16 RESOLVED, delta list items 1/5/6/7 closed.
 - **2026-12-13 — v1.3.** Two spellings pinned after the platform rehearsal (`test/platform-e2e` @ `5cc3a48`) had
   to guess both and guessed wrong. **(1)** `PATCH /org/v1/reports/{id}` accepts exactly
   `{"status":"resolved"}` / `{"status":"dismissed"}`; any other value, `"ack"` explicitly included, is
