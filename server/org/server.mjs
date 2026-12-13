@@ -93,12 +93,19 @@ export const ORG_CONSTANTS = Object.freeze({
    */
   deviceTokenTtlSec: 30 * 24 * 3600,
   enrollSkewSec: 300,
-  /** [RULED, spec v1.3 §5.0] 20-byte ASCII domain; preimage domain || ts(u32 BE) || pubkey(32) = 56 B. */
+  /**
+   * [RULED, spec v1.3 §5.0] 20-byte ASCII domain; preimage domain || ts(u32 BE) || pubkey(32) = 56 B.
+   * `enrollDomain`/`enrollPreimageBytes` name the RULED shape, not the bridge: deployment tooling
+   * introspects them (tools/e2e/platform_rehearsal.mjs reads enrollDomain + enrollSignedBytes) and
+   * must see the bytes the contract froze, or it reports a disagreement that no longer exists.
+   */
   enrollTimedDomain: 'linkup-org-enroll-v1',
   enrollTimedPreimageBytes: 56,
+  enrollDomain: 'linkup-org-enroll-v1',
+  enrollPreimageBytes: 56,
   /** [v1.2 contract form, bridge] 23-byte ASCII domain; preimage domain || pubkey(32) = 55 B, no ts. */
-  enrollDomain: 'linkup-device-enroll-v1',
-  enrollPreimageBytes: 55,
+  enrollContractDomain: 'linkup-device-enroll-v1',
+  enrollContractPreimageBytes: 55,
   scrypt: Object.freeze({ N: 16384, r: 8, p: 1, keylen: 32 }),
   /** Devices may not read other devices' reports; the desk sees aggregates only. */
   deskReportWindowSec: 24 * 3600,
@@ -154,9 +161,9 @@ export function enrollTimedSignedBytes(ts, pubkeyHex) {
 }
 
 export function enrollContractSignedBytes(pubkeyHex) {
-  const head = Buffer.from(ORG_CONSTANTS.enrollDomain, 'ascii');
+  const head = Buffer.from(ORG_CONSTANTS.enrollContractDomain, 'ascii');
   const buf = Buffer.alloc(head.length + 32);
-  if (buf.length !== ORG_CONSTANTS.enrollPreimageBytes) {
+  if (buf.length !== ORG_CONSTANTS.enrollContractPreimageBytes) {
     throw new Error(`contract enroll preimage drifted to ${buf.length} bytes`);
   }
   head.copy(buf, 0);
@@ -165,11 +172,17 @@ export function enrollContractSignedBytes(pubkeyHex) {
 }
 
 /**
- * The preimage a client without a `ts` sends (the v1.2 contract form). Kept as the historical export
- * name: `enrollSignedBytes(pubkeyHex)`.
+ * The historical export name, kept working for BOTH shapes because it is introspected:
+ *   enrollSignedBytes(ts, pubkeyHex)  -> the RULED 56-byte timed preimage (what this server verifies)
+ *   enrollSignedBytes(pubkeyHex)      -> the v1.2 55-byte contract preimage (the rollout bridge)
+ * Deployment tooling calls the two-argument form to read the server's own bytes
+ * (tools/e2e/platform_rehearsal.mjs SEED-1), so the arity decides the shape and neither caller is
+ * left guessing. New code should call enrollTimedSignedBytes / enrollContractSignedBytes directly.
  */
-export function enrollSignedBytes(pubkeyHex) {
-  return enrollContractSignedBytes(pubkeyHex);
+export function enrollSignedBytes(tsOrPubkey, maybePubkey) {
+  return maybePubkey === undefined
+    ? enrollContractSignedBytes(tsOrPubkey)
+    : enrollTimedSignedBytes(tsOrPubkey, maybePubkey);
 }
 
 // ---------------------------------------------------------------------------
@@ -928,13 +941,15 @@ export function createOrgServer({
         pk, pk, now(), now());
       // [RULED, §3 rule 3] the bearer IS the install pubkey hex: no opaque secret is minted and
       // nothing expires, so a phone never persists a server-issued credential that can silently 401
-      // mid-event. `token` and `device_token` carry the SAME value so a client written against the
-      // 201 {token} spelling (spec v1.3 §5.0 divergence A, the rehearsal's SEED-2) connects without
-      // ever learning a different shape: the token it gets back IS the pubkey.
+      // mid-event. The 201 is the frozen answer {enrolled, install_pubkey} plus:
+      //   device_token  the same pubkey under the historical key name (an older reader still works);
+      //   token_kind    says out loud which kind of bearer this is.
+      // There is deliberately NO `token` key: a `token` in the 201 means "the server minted a
+      // credential", which the platform rehearsal (SEED-2) and the frozen §5.0 answer both read as
+      // the opaque-token defect this ruling removed. The bearer is the pubkey either way.
       sendJson(res, 201, {
         enrolled: true,
         install_pubkey: pk,
-        token: pk,
         device_token: pk,
         token_kind: 'install_pubkey',
       });

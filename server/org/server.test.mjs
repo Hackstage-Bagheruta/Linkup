@@ -15,7 +15,13 @@ import {
 } from '../../core/reports/report.mjs';
 import { keyFromSeed } from '../../core/reports/report.mjs';
 import { verifyFrame, verifyStageUpdateFrame } from '../org/announce.mjs';
-import { createOrgServer, enrollSignedBytes, enrollTimedSignedBytes } from '../org/server.mjs';
+import {
+  ORG_CONSTANTS,
+  createOrgServer,
+  enrollContractSignedBytes,
+  enrollSignedBytes,
+  enrollTimedSignedBytes,
+} from '../org/server.mjs';
 import { e6ToDegString } from '../org/reports.mjs';
 import { keyFromSeed as heatKeyFromSeed, buildHeatmapFrame } from '../../core/heatmap/heatmap.mjs';
 
@@ -229,12 +235,23 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     assert.equal(preimage.readUInt32BE(20), T0, 'the timestamp is big-endian at offset 20');
     assert.equal(preimage.subarray(24).toString('hex'), dev.pk, 'the pubkey is the last 32 bytes');
 
+    // The introspection surface deployment tooling reads (tools/e2e/platform_rehearsal.mjs SEED-1):
+    // ORG_CONSTANTS.enrollDomain + enrollSignedBytes(ts, pubkey) must describe the RULED 56-byte
+    // shape. enrollSignedBytes keeps the one-argument 55-byte bridge form for older callers.
+    assert.equal(ORG_CONSTANTS.enrollDomain, 'linkup-org-enroll-v1');
+    assert.equal(ORG_CONSTANTS.enrollPreimageBytes, 56);
+    assert.equal(ORG_CONSTANTS.enrollDomain.length + 4 + 32, 56);
+    assert.deepEqual(enrollSignedBytes(T0, dev.pk), preimage, 'enrollSignedBytes(ts, pubkey) is the timed form');
+    assert.deepEqual(enrollSignedBytes(dev.pk), enrollContractSignedBytes(dev.pk), 'enrollSignedBytes(pubkey) is the 55-byte bridge');
+
     // no ts at all -> the 55-byte contract form is the one that can verify
     const noTs = await ctx.call('POST', '/device/v1/enroll', { body: { install_pubkey: dev.pk, sig: dev.signEnroll() } });
     assert.equal(noTs.status, 201);
-    assert.equal(noTs.json.token, dev.pk, 'the token IS the install pubkey hex');
-    assert.equal(noTs.json.device_token, dev.pk);
+    assert.equal(noTs.json.device_token, dev.pk, 'the token IS the install pubkey hex');
     assert.equal(noTs.json.token_kind, 'install_pubkey');
+    // no `token` key: its presence is how SEED-2 (and the frozen §5.0 answer) reads "an opaque
+    // credential was minted". The bearer is the pubkey, and device_token carries the same value.
+    assert.equal('token' in noTs.json, false, 'the 201 never mints a token-shaped credential');
     assert.equal(noTs.json.expires_at, undefined, 'the pubkey bearer never expires: no expiry is minted');
 
     // the RULED 56-byte form, ts fresh -> 201 and the bearer works on a device route
@@ -244,7 +261,8 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
       body: { install_pubkey: dev2.pk, ts: nowTs, sig: dev2.sign(enrollTimedSignedBytes(nowTs, dev2.pk)) },
     });
     assert.equal(timed.status, 201, JSON.stringify(timed.json));
-    assert.equal(timed.json.token, dev2.pk);
+    assert.equal(timed.json.device_token, dev2.pk);
+    assert.equal(timed.json.install_pubkey, dev2.pk);
     assert.equal((await ctx.call('GET', '/device/v1/reports/active', { token: dev2.pk })).status, 200);
 
     // ts is checked BEFORE the signature: a VALID 55-byte proof plus a stale ts is ts_out_of_range,
