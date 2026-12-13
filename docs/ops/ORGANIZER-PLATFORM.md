@@ -592,6 +592,70 @@ operational route is a facility") puts this here, next to `/health` and `/users`
 }
 ```
 
+
+**Worked example — a real desk whose `key_id 1` is NOT the demo key (the production case).** Actually captured
+from this server (`server/org/server.mjs` `createOrgServer`, fixed clock, curl); the desk's own pk and `src_id` are
+replaced by the live desk's *public* values so the collision reads as it does in the field:
+
+```http
+$ curl -si https://desk.example/org/v1/keys
+HTTP/1.1 200 OK
+content-type: application/json; charset=utf-8
+cache-control: public, max-age=300, must-revalidate
+access-control-allow-origin: *
+x-content-type-options: nosniff
+etag: "73020c6806231a161fbefd6965b1ef7a"
+```
+
+```json
+{"keys":[{"key_id":1,
+          "pk_hex":"fc7eba49104204372c61ffc0228da2427e89de23bc103f316d01f9eee8da249b",
+          "src_id":"332fdabfc91856f6","created_ts":1797100000,"status":"active"}],
+ "authoritative_key_ids":[1],
+ "precedence":"server_wins",
+ "collisions":[{"key_id":1,
+                "conflicts_with":"debug_bundled_demo_key",
+                "bundled_pk_hex":"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+                "bundled_src_id":"21fe31dfa154a261",
+                "served_pk_hex":"fc7eba49104204372c61ffc0228da2427e89de23bc103f316d01f9eee8da249b",
+                "served_src_id":"332fdabfc91856f6",
+                "resolution":"server_wins"}],
+ "server_time":1797100000}
+```
+
+Revalidation is free — the tag above answers `304` with no body:
+
+```http
+$ curl -si -H 'If-None-Match: "73020c6806231a161fbefd6965b1ef7a"' https://desk.example/org/v1/keys
+HTTP/1.1 304 Not Modified
+cache-control: public, max-age=300, must-revalidate
+etag: "73020c6806231a161fbefd6965b1ef7a"
+```
+
+**Worked example 2 — same route after a rotation** (`ORG_SIGNING_KEY_ID` 1 → 2 on the same database; captured):
+the old slot is served as `retired` so frames it already signed still verify, and it is still authoritative:
+
+```json
+{"keys":[{"key_id":1,"pk_hex":"d75a9801…","src_id":"21fe31dfa154a261","created_ts":1797100000,"status":"retired"},
+         {"key_id":2,"pk_hex":"16883fb25365889d9a57ee33cf566523e41335c55cf802f259c5de49c4e6eded","src_id":"435456b970e3176e","created_ts":1797100000,"status":"active"}],
+ "authoritative_key_ids":[1,2],"precedence":"server_wins","collisions":[],"server_time":1797100000}
+```
+
+**Worked example 3 — a dev desk signed with the DEMO seed at `key_id 1`** (ANNOUNCE-KEY-TRUST §4 Path C): identical
+shape, `collisions: []`, because here id 1 **is** the bundled demo key and a debug phone needs no import at all.
+
+```json
+{"keys":[{"key_id":1,"pk_hex":"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a","src_id":"21fe31dfa154a261","created_ts":1797100000,"status":"active"}],
+ "authoritative_key_ids":[1],"precedence":"server_wins","collisions":[],"server_time":1797100000}
+```
+
+**The exact field names are the contract** (pinned by `server/org/server.test.mjs`, so a rename cannot happen
+silently): top level is exactly `{keys, authoritative_key_ids, precedence, collisions, server_time}`; each
+`keys[]` entry is exactly `{key_id, pk_hex, src_id, created_ts, status}`; each `collisions[]` entry is exactly
+`{key_id, conflicts_with, bundled_pk_hex, bundled_src_id, served_pk_hex, served_src_id, resolution}`. The only
+values a client may branch on are `status` (`active` / `retired`), `precedence` (`server_wins`) and
+`conflicts_with` (`debug_bundled_demo_key`) — everything else is data.
+
 | Field | Meaning |
 |---|---|
 | `keys[]` | Every organizer slot this desk serves, `key_id` ascending. **Public material only** — there is no seed, private key or secret field, and none may ever be added (the response edge refuses a seed-shaped field, §9 below). |

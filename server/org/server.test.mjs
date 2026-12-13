@@ -1689,10 +1689,25 @@ test('ORG-KEYS collision: the response cannot be misread as "key_id 1 is the dem
   assert.notEqual(served.src_id, DEBUG_BUNDLED_DEMO_KEY.src_id);
 
   // The response states the tie-break instead of leaving it to be inferred from two hex strings.
+  // THE FIELD NAMES ARE THE CONTRACT (docs §6.4, worked example): both app teams key off them, so a
+  // rename here must fail a test, not ship. `authoritative_key_ids` = the ids this server speaks for;
+  // `precedence` = the rule; `collisions[].conflicts_with` = the exact bundled key being superseded.
+  assert.deepEqual(
+    Object.keys(body).sort(),
+    ['authoritative_key_ids', 'collisions', 'keys', 'precedence', 'server_time'],
+    'the top-level field set is the client contract and may not be renamed',
+  );
   assert.deepEqual(body.authoritative_key_ids, [1]);
   assert.equal(body.precedence, 'server_wins');
   assert.equal(body.collisions.length, 1, JSON.stringify(body));
   const [collision] = body.collisions;
+  assert.deepEqual(
+    Object.keys(collision).sort(),
+    ['bundled_pk_hex', 'bundled_src_id', 'conflicts_with', 'key_id', 'resolution', 'served_pk_hex', 'served_src_id'],
+    'the collision field set is the client contract and may not be renamed',
+  );
+  assert.equal(collision.conflicts_with, 'debug_bundled_demo_key', 'the closed token a client branches on');
+  assert.equal(collision.resolution, 'server_wins');
   assert.equal(collision.key_id, 1);
   assert.equal(collision.conflicts_with, 'debug_bundled_demo_key');
   assert.equal(collision.bundled_pk_hex, DEBUG_BUNDLED_DEMO_KEY.pk_hex);

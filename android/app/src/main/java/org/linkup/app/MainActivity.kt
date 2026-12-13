@@ -53,6 +53,7 @@ import android.widget.Toast
 import org.linkup.app.ble.BlePermissions
 import org.linkup.app.ble.BluetoothEnableRoute
 import org.linkup.app.ble.BluetoothStatePolicy
+import org.linkup.app.ble.ConversationSorter
 import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpUiListener
 import org.linkup.app.ble.QrImportOutcome
@@ -267,6 +268,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var noConversationsCard: LinearLayout
     private lateinit var friendsSectionLabel: TextView
     private lateinit var friendsWithoutMsgsCard: LinearLayout
+    private lateinit var unknownSectionLabel: TextView
+    private lateinit var unknownSendersCard: LinearLayout
     private val conversationNav = ConversationNavController()
 
     // Dedicated full-page conversation screen (P1 2a70c643 — never a modal/popup)
@@ -2586,14 +2589,18 @@ class MainActivity : Activity(), LinkUpUiListener {
         val partitioned = svc.getPartitionedConversations()
         val conversations = partitioned.conversationRows
         val friendsOnly = partitioned.friendsWithoutMessages
+        val pairedIds = svc.peerRegistry.pairedFriendRecords().map { it.userId }.toSet()
+        val unknown = ConversationSorter.unknownSenders(svc.getAllMessagesSnapshot(), pairedIds, svc.ownUserId)
         val selectedPeerHex = conversationNav.snapshot().lastSelectedPeerHex
 
-        if (conversations.isEmpty() && friendsOnly.isEmpty()) {
+        if (conversations.isEmpty() && friendsOnly.isEmpty() && unknown.isEmpty()) {
             messagesEmptyCard.visibility = View.VISIBLE
             noConversationsCard.visibility = View.GONE
             pairedFriendsCard.visibility = View.GONE
             friendsSectionLabel.visibility = View.GONE
             friendsWithoutMsgsCard.visibility = View.GONE
+            unknownSectionLabel.visibility = View.GONE
+            unknownSendersCard.visibility = View.GONE
             return
         }
 
@@ -2789,6 +2796,51 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
         }
 
+        // F-02: one read-only row per unpaired inbound sender; no tap/send (MSG is only to friends).
+        unknownSendersCard.removeAllViews()
+        if (unknown.isEmpty()) {
+            unknownSectionLabel.visibility = View.GONE
+            unknownSendersCard.visibility = View.GONE
+        } else {
+            unknownSectionLabel.visibility = View.VISIBLE
+            unknownSendersCard.visibility = View.VISIBLE
+            unknown.forEachIndexed { idx, sender ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                }
+                row.addView(TextView(this).apply {
+                    text = sender.peerUserId.shortHex()
+                    setTextColor(textColor)
+                    textSize = 15f
+                    setTypeface(null, Typeface.BOLD)
+                })
+                row.addView(TextView(this).apply {
+                    text = sender.lastText
+                    setTextColor(secondary)
+                    textSize = 13f
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(3), 0, 0)
+                })
+                row.addView(TextView(this).apply {
+                    text = "Not a friend \u2014 pair to reply"
+                    setTextColor(secondary)
+                    textSize = 11f
+                    setPadding(0, dp(3), 0, 0)
+                })
+                unknownSendersCard.addView(row)
+                if (idx < unknown.lastIndex) {
+                    unknownSendersCard.addView(View(this).apply {
+                        setBackgroundColor(dividerColor)
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            dp(1),
+                        ).apply { marginStart = dp(16) }
+                    })
+                }
+            }
+        }
     }
 
     private fun buildStageCardItemView(card: StageCardState, clickable: Boolean): LinearLayout {
@@ -3338,6 +3390,19 @@ class MainActivity : Activity(), LinkUpUiListener {
             visibility = View.GONE
         }
         addView(friendsWithoutMsgsCard)
+
+        // F-02: inbound MSGs from phones we never paired with. Read-only; no composer/send.
+        unknownSectionLabel = sectionLabel("Unknown senders").apply {
+            visibility = View.GONE
+            setPadding(dp(4), dp(18), dp(4), dp(8))
+        }
+        addView(unknownSectionLabel)
+        unknownSendersCard = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surface, 14)
+            visibility = View.GONE
+        }
+        addView(unknownSendersCard)
     }
 
     private fun buildStagesTab(): LinearLayout = LinearLayout(this).apply {

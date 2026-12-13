@@ -14,6 +14,13 @@ data class PartitionedConversationList(
     val friendsWithoutMessages: List<PairedFriendRecord>,
 )
 
+/** F-02: one row per unpaired inbound sender (read-only; MSG is only composed to paired friends). */
+data class UnknownSender(
+    val peerUserId: Bytes8,
+    val lastText: String,
+    val lastTimestampMs: Long,
+)
+
 object ConversationSorter {
 
     /**
@@ -21,6 +28,30 @@ object ConversationSorter {
      * - [PartitionedConversationList.conversationRows]: ONLY friends with >= 1 message (sorted by latest interaction).
      * - [PartitionedConversationList.friendsWithoutMessages]: remaining paired friends (shown under "Friends").
      */
+    /** F-02: inbound messages whose sender is not a paired friend (and not us), one row per sender. */
+    fun unknownSenders(
+        messages: List<DeliveredMessageItem>,
+        pairedIds: Set<Bytes8>,
+        ownId: Bytes8,
+    ): List<UnknownSender> {
+        val latest = HashMap<Bytes8, DeliveredMessageItem>()
+        for (message in messages) {
+            if (message.isOutgoing) continue
+            val peer = message.peerUserId ?: continue
+            if (peer == ownId || peer in pairedIds) continue
+            val current = latest[peer]
+            if (current == null || message.timestampMs > current.timestampMs) {
+                latest[peer] = message
+            }
+        }
+        return latest.values
+            .sortedByDescending { it.timestampMs }
+            .mapNotNull { m ->
+                val peer = m.peerUserId ?: return@mapNotNull null
+                UnknownSender(peerUserId = peer, lastText = m.text, lastTimestampMs = m.timestampMs)
+            }
+    }
+
     fun partitionConversationsAndFriends(
         friends: List<PairedFriendRecord>,
         messages: List<DeliveredMessageItem>,
