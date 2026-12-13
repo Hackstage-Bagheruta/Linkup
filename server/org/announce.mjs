@@ -38,6 +38,34 @@ export const ANNOUNCE_LIMITS = Object.freeze({
   priorityMax: 2,
 });
 
+/**
+ * `priority` [RULED, spec v2 §6.1]: integer 0..2, default 0. Desk ordering only — it never enters the
+ * frame, so a phone cannot see it and the signature does not cover it.
+ */
+function validatePriority(raw) {
+  if (raw === undefined || raw === null) return { ok: true, value: 0 };
+  if (!Number.isInteger(raw) || raw < 0 || raw > ANNOUNCE_LIMITS.priorityMax) {
+    return { ok: false, reason: 'invalid_priority' };
+  }
+  return { ok: true, value: raw };
+}
+
+/**
+ * spec v2 §4 pins `400 unknown_field:<name>` for "a field the frozen body does not define", and §6.1
+ * names the superseded ones (`title`, `body`, `severity`, …): those are rejected by NAME so a v0 desk
+ * client learns immediately that it is sending a shape the platform dropped. Any OTHER key is simply
+ * ignored — a desk may attach its own `desk_note`/`trace_id` and the announcement still publishes
+ * (a strict whitelist would make a harmless client annotation a 400).
+ */
+const SUPERSEDED_FIELDS = Object.freeze(['title', 'body', 'severity', 'photo_b64', 'coarse_lat', 'coarse_lon', 'note']);
+
+function supersededField(body) {
+  for (const key of SUPERSEDED_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(body, key)) return { ok: false, reason: `unknown_field:${key}` };
+  }
+  return null;
+}
+
 const AUDIENCES = new Set(['all', 'zones']);
 
 /**
@@ -107,14 +135,28 @@ export function validateAnnouncement(body) {
     return { ok: false, reason: 'invalid_expires_ts' };
   }
 
-  if (body.kind === 'alert' || (body.kind === undefined && typeof body.text === 'string' && body.title === undefined && body.stage === undefined)) {
+  if (body.kind === 'alert' || body.kind === 1
+      || (body.kind === undefined && typeof body.text === 'string' && body.title === undefined && body.stage === undefined)) {
     if (typeof body.text !== 'string' || body.text.trim() === '') return { ok: false, reason: 'invalid_text' };
     if (Buffer.byteLength(body.text, 'utf8') > ANNOUNCE_LIMITS.alertBytes) return { ok: false, reason: 'text_too_long' };
-    const allowed = new Set(['kind', 'text', 'audience', 'expires_ts']);
-    for (const key of Object.keys(body)) {
-      if (!allowed.has(key)) return { ok: false, reason: `unknown_field:${key}` };
-    }
-    return { ok: true, value: { kind: 'alert', frameKind: ALERT_KIND, text: body.text, audience: audience.value, expiresTs: expiresTs ?? null } };
+    // spec v2 §6.1 [RULED]: {kind, text, audience, priority} — `priority` (0..2) is desk-side
+    // ordering only; it is not in the signed frame and cannot be pushed to phones.
+    const priority = validatePriority(body.priority);
+    if (!priority.ok) return priority;
+    const unknown = supersededField(body);
+    if (unknown) return unknown;
+    return {
+      ok: true,
+      value: {
+        kind: 'alert',
+        frameKind: ALERT_KIND,
+        text: body.text,
+        priority: priority.value,
+        audience: audience.value,
+        expiresTs: expiresTs ?? null,
+        ttlSec: Number.isInteger(body.ttl_sec) ? body.ttl_sec : null,
+      },
+    };
   }
 
   if (body.type === 'stage_update' || body.stage !== undefined) {

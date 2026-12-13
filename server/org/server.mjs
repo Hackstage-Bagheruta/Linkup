@@ -43,12 +43,13 @@ import {
   decodeFrame,
   decodeReportFrame,
   deskReportDto,
+  frameHopTrace,
   frameTimeError,
   isReportId,
   reportRateExceeded,
   reportState,
 } from './reports.mjs';
-import { keyFromSeed } from '../../core/reports/report.mjs';
+import { keyFromSeed, srcIdFor } from '../../core/reports/report.mjs';
 // HEATMAP frames (GET /heatmap) are a different BCAST kind than LOW-6 report/vote/resolve frames:
 // they MUST be decoded with the HEAT decoder, never with the LOW-6 one (one decoder per frame kind).
 import { HEAT_CONSTANTS, buildHeatmapFrame, decodeHeatmapFrame } from '../../core/heatmap/heatmap.mjs';
@@ -72,12 +73,22 @@ export const ORG_CONSTANTS = Object.freeze({
   /** LOW-6 governs the report limit: REPORT_CONSTANTS.rateLimitReports / rateLimitWindowSec. */
   deviceVoteLimitPerHour: 60,
   orgTokenTtlSec: 12 * 3600,
+  /**
+   * Legacy opaque install tokens (v0). New enrollments mint NONE: the bearer IS the install pubkey
+   * hex (spec v2 §5.0), so nothing expires and nothing has to be stored. The column stays so an
+   * install enrolled by an older build keeps working.
+   */
   deviceTokenTtlSec: 30 * 24 * 3600,
   enrollSkewSec: 300,
-  enrollDomain: 'linkup-org-enroll-v1',
+  /** [RULED] 23-byte ASCII domain string; the preimage is domain || pubkey(32) = 55 bytes. */
+  enrollDomain: 'linkup-device-enroll-v1',
+  enrollPreimageBytes: 55,
   scrypt: Object.freeze({ N: 16384, r: 8, p: 1, keylen: 32 }),
   /** Devices may not read other devices' reports; the desk sees aggregates only. */
   deskReportWindowSec: 24 * 3600,
+  /** Announcement TTL chosen by the server (spec v2 §9 row 13: default 1800, range 1..21600). */
+  announcementTtlSec: 1800,
+  announcementTtlMaxSec: 21600,
 });
 
 const nowSecDefault = () => Math.floor(Date.now() / 1000);
@@ -99,13 +110,19 @@ function constantTimeEquals(a, b) {
   return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
 }
 
-/** Enrollment preimage: ASCII domain || u32 BE ts || 32-byte install public key (56 bytes). */
-export function enrollSignedBytes(ts, pubkeyHex) {
+/**
+ * Enrollment preimage [RULED, spec v2 §5.0]: `"linkup-device-enroll-v1"` (23 ASCII bytes) ||
+ * pubkey(32) = 55 bytes, Ed25519 pure. No timestamp, no nonce, no frame header. The domain string
+ * keeps an enroll signature from ever being replayable as a LOW-6 frame or a HEAT crowd uplink.
+ */
+export function enrollSignedBytes(pubkeyHex) {
   const head = Buffer.from(ORG_CONSTANTS.enrollDomain, 'ascii');
-  const buf = Buffer.alloc(head.length + 4 + 32);
+  const buf = Buffer.alloc(head.length + 32);
+  if (buf.length !== ORG_CONSTANTS.enrollPreimageBytes) {
+    throw new Error(`enroll preimage drifted to ${buf.length} bytes`);
+  }
   head.copy(buf, 0);
-  buf.writeUInt32BE(ts, head.length);
-  Buffer.from(pubkeyHex, 'hex').copy(buf, head.length + 4);
+  Buffer.from(pubkeyHex, 'hex').copy(buf, head.length);
   return buf;
 }
 
@@ -210,6 +227,8 @@ const ROUTES = new Map([
 ]);
 
 const REPORT_PATH = /^\/org\/v1\/reports\/([0-9a-f]{16})$/;
+/** An Ed25519 public key as lowercase hex, exactly as the wire spells it (spec v2 §5.0). */
+const PUBKEY_HEX = /^[0-9a-f]{64}$/;
 
 // ---------------------------------------------------------------------------
 // server factory
@@ -310,13 +329,25 @@ export function createOrgServer({
     return { ok: true, username: user.username, role: user.role };
   }
 
+  /**
+   * Device auth (spec v2 §5.0 [RULED]): `Authorization: Bearer <install pubkey hex>`. The pubkey must
+   * belong to an enrolled install; it never expires and no opaque token is minted. A token from an
+   * older build (`device_tokens`) is still honoured so an already-enrolled phone keeps working.
+   */
   function authDevice(req) {
     const token = bearer(req);
     if (!token) return { ok: false, reason: 'unauthorized' };
+    if (PUBKEY_HEX.test(token)) {
+      const dev = one(db, 'SELECT install_pk FROM devices WHERE install_pk = ?', token);
+      if (dev) {
+        run(db, 'UPDATE devices SET last_seen = ? WHERE install_pk = ?', now(), token);
+        return { ok: true, installPk: token, bearerIsPubkey: true };
+      }
+    }
     const row = one(db, 'SELECT install_pk, expires_at, revoked FROM device_tokens WHERE token_hash = ?', sha256Hex(token));
     if (!row || row.revoked || row.expires_at <= now()) return { ok: false, reason: 'unauthorized' };
     run(db, 'UPDATE devices SET last_seen = ? WHERE install_pk = ?', now(), row.install_pk);
-    return { ok: true, installPk: row.install_pk };
+    return { ok: true, installPk: row.install_pk, bearerIsPubkey: false };
   }
 
   const requireRole = (auth, roles) => auth.ok && roles.includes(auth.role);
@@ -340,9 +371,15 @@ export function createOrgServer({
 
     if (method === 'POST' && (url.pathname === '/org/v1/session' || url.pathname === '/org/v1/login')) {
       const body = parseJson(await readBody(req));
+      // spec v2 §6 #1 [RULED] body: {"secret":"<desk password>"} -> 201
+      //   {token, expires_at, username, role, key_id} — the ONLY place the identity is returned.
+      // The legacy desk-web shape {user,pass} / {username,password} keeps working (200) so an older
+      // web bundle is not locked out by the same deployment; it answers the same fields.
+      const secret = typeof body?.secret === 'string' ? body.secret : null;
       const user = body?.user ?? body?.username;
       const pass = body?.pass ?? body?.password;
-      if (typeof user !== 'string' || typeof pass !== 'string') {
+      const legacyShape = typeof user === 'string' && typeof pass === 'string';
+      if (secret === null && !legacyShape) {
         sendJson(res, 400, { error: 'invalid_credentials_body' });
         return;
       }
@@ -350,10 +387,24 @@ export function createOrgServer({
         sendJson(res, 429, { error: 'rate_limited' });
         return;
       }
-      const row = one(db, 'SELECT username, role, pw_salt, pw_scrypt, disabled FROM org_users WHERE username = ?', user);
-      const okScrypt = row && !row.disabled
-        && constantTimeEquals(scryptHex(pass, row.pw_salt), row.pw_scrypt);
-      if (!okScrypt) {
+      let row = null;
+      if (secret !== null) {
+        // No username in the RULED body: the secret identifies the desk user. Users are few, and the
+        // scrypt test is constant-time per candidate, so the loop leaks nothing about WHICH one matched.
+        for (const candidate of all(db, 'SELECT username, role, pw_salt, pw_scrypt, disabled FROM org_users')) {
+          if (candidate.disabled) continue;
+          if (constantTimeEquals(scryptHex(secret, candidate.pw_salt), candidate.pw_scrypt)) {
+            row = candidate;
+            break;
+          }
+        }
+      } else {
+        const found = one(db, 'SELECT username, role, pw_salt, pw_scrypt, disabled FROM org_users WHERE username = ?', user);
+        if (found && !found.disabled && constantTimeEquals(scryptHex(pass, found.pw_salt), found.pw_scrypt)) {
+          row = found;
+        }
+      }
+      if (!row) {
         sendJson(res, 401, { error: 'unauthorized' });
         return;
       }
@@ -362,7 +413,15 @@ export function createOrgServer({
       run(db, 'INSERT INTO org_tokens (token_hash, username, created_at, expires_at, revoked) VALUES (?, ?, ?, ?, 0)',
         sha256Hex(token), row.username, now(), expiresTs);
       run(db, 'INSERT INTO audit (ts, actor, action, target) VALUES (?, ?, ?, ?)', now(), row.username, 'session', null);
-      sendJson(res, 200, { token, role: row.role, expires_ts: expiresTs, expires_at: expiresTs });
+      const sessionBody = {
+        token,
+        expires_at: expiresTs,
+        expires_ts: expiresTs,
+        username: row.username,
+        role: row.role,
+        key_id: signingKeyId,
+      };
+      sendJson(res, secret !== null ? 201 : 200, sessionBody);
       return;
     }
 
@@ -500,11 +559,18 @@ export function createOrgServer({
       }
       const at = now();
       const announcement = valid.value;
+      // spec v2 §6.1/§9 row 13: the server chooses the TTL (default 1800, range 1..21600).
+      const ttlSec = announcement.ttlSec ?? ORG_CONSTANTS.announcementTtlSec;
+      if (!Number.isInteger(ttlSec) || ttlSec < 1 || ttlSec > ORG_CONSTANTS.announcementTtlMaxSec) {
+        sendJson(res, 400, { error: 'invalid_ttl_sec' });
+        return;
+      }
+      const expiresTs = announcement.expiresTs ?? (at + ttlSec);
       let built;
       try {
         built = announcement.kind === 'alert'
-          ? buildAlertFrame({ signingSeedHex, keyId: signingKeyId, text: announcement.text, createdAt: at })
-          : buildStageUpdateFrame({ signingSeedHex, keyId: signingKeyId, payload: announcement.payload, createdAt: at });
+          ? buildAlertFrame({ signingSeedHex, keyId: signingKeyId, text: announcement.text, createdAt: at, ttlSec })
+          : buildStageUpdateFrame({ signingSeedHex, keyId: signingKeyId, payload: announcement.payload, createdAt: at, ttlSec });
       } catch (err) {
         sendJson(res, 400, { error: 'invalid_announcement', reason: String(err?.message || err) });
         return;
@@ -512,19 +578,21 @@ export function createOrgServer({
       run(db, `INSERT INTO announcements (id, kind, frame_hex, title, body, priority, audience, created_at, expires_ts, created_by)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         built.msgIdHex, announcement.kind, built.frameHex, announcement.title ?? null,
-        announcement.body ?? null, announcement.priority ?? null,
-        JSON.stringify(announcement.audience), at, announcement.expiresTs, auth.username);
+        announcement.body ?? null, announcement.priority ?? 0,
+        JSON.stringify(announcement.audience), at, expiresTs, auth.username);
       run(db, 'INSERT INTO audit (ts, actor, action, target) VALUES (?, ?, ?, ?)', at, auth.username, `announce_${announcement.kind}`, built.msgIdHex);
       sendJson(res, 201, {
         id: built.msgIdHex,
+        msg_id: built.msgIdHex,
         kind: announcement.kind,
+        key_id: built.keyId,
         created_at: at,
-        expires_ts: announcement.expiresTs,
+        expires_ts: expiresTs,
         ttl_sec: built.ttlSec,
         audience: announcement.audience,
         title: announcement.title ?? null,
         body: announcement.body ?? null,
-        priority: announcement.priority ?? null,
+        priority: announcement.priority ?? 0,
         text: announcement.text ?? null,
         frame_hex: built.frameHex,
         signed_frame_b64: Buffer.from(built.frameHex, 'hex').toString('base64'),
@@ -754,10 +822,8 @@ export function createOrgServer({
         sendJson(res, 400, { error: 'invalid_install_pubkey' });
         return;
       }
-      if (!Number.isInteger(body?.ts) || Math.abs(body.ts - now()) > ORG_CONSTANTS.enrollSkewSec) {
-        sendJson(res, 400, { error: 'ts_out_of_range' });
-        return;
-      }
+      // spec v2 §5.0: the preimage carries no timestamp, so a legacy `ts` field is ignored rather
+      // than validated (an old client may still send one; it takes no part in the signature).
       if (typeof body?.sig !== 'string' || !/^[0-9a-f]{128}$/.test(body.sig)) {
         sendJson(res, 400, { error: 'invalid_signature' });
         return;
@@ -770,7 +836,7 @@ export function createOrgServer({
       let verified = false;
       try {
         const key = crypto.createPublicKey({ key: spki, format: 'der', type: 'spki' });
-        verified = crypto.verify(null, enrollSignedBytes(body.ts, pk), key, Buffer.from(body.sig, 'hex'));
+        verified = crypto.verify(null, enrollSignedBytes(pk), key, Buffer.from(body.sig, 'hex'));
       } catch {
         verified = false;
       }
@@ -778,13 +844,13 @@ export function createOrgServer({
         sendJson(res, 401, { error: 'bad_signature' });
         return;
       }
+      // Idempotent per install key: re-enrolling is harmless and answers the same body.
       run(db, `INSERT INTO devices (install_pk, pubkey_hex, created_at, last_seen) VALUES (?, ?, ?, ?)
                ON CONFLICT(install_pk) DO UPDATE SET last_seen = excluded.last_seen`,
         pk, pk, now(), now());
-      const token = randomToken();
-      run(db, 'INSERT INTO device_tokens (token_hash, install_pk, created_at, expires_at, revoked) VALUES (?, ?, ?, ?, 0)',
-        sha256Hex(token), pk, now(), now() + ORG_CONSTANTS.deviceTokenTtlSec);
-      sendJson(res, 201, { token, expires_at: now() + ORG_CONSTANTS.deviceTokenTtlSec });
+      // [RULED] the bearer IS the pubkey hex — no opaque token is minted and nothing expires.
+      // `device_token` is the same value under the name an older client reads, never a second secret.
+      sendJson(res, 201, { enrolled: true, install_pubkey: pk, device_token: pk });
       return;
     }
 
@@ -814,6 +880,23 @@ export function createOrgServer({
         // Only the organizer key may resolve; a phone can never resolve over HTTP.
         sendJson(res, 403, { error: 'resolve_not_allowed' });
         return;
+      }
+      // Identity isolation (msg 1d93e33b): a REPORT/VOTE is self-signed by the install key that
+      // originated it, so the bearer must BE that key. A relay re-posting a frame it carried is the
+      // one exception §5.1 allows ("devices post frames they received over BLE"): the poster's own
+      // src_id must appear in the frame's hop trace. Visibility stays shared — frames[] is the
+      // convergence feed — isolation is on identity, never on what a device may read.
+      const installSrcId = Buffer.from(srcIdFor(Buffer.from(auth.installPk, 'hex'))).toString('hex');
+      if (frame.srcId !== installSrcId) {
+        const relays = frameHopTrace(body.frame);
+        if (!relays.includes(installSrcId)) {
+          sendJson(res, 403, {
+            error: 'frame_not_owned',
+            reason: 'src_id_mismatch',
+            msg_id: frame.msgId,
+          });
+          return;
+        }
       }
       const at = now();
       if (frame.kind === 'report') {
@@ -945,12 +1028,17 @@ export function createOrgServer({
         const zonesOf = Array.isArray(aud?.zone_ids) ? aud.zone_ids.map(Number) : [];
         return zonesOf.length === 0 || zonesOf.some((z) => zoneFilter.has(z));
       });
+      // spec v2 §5.3: `server_time` is pinned so a phone's `?since` cursor is the SERVER's clock and
+      // never its own — a handset with a wrong clock must not skip (or replay) announcements.
       sendJson(res, 200, {
+        server_time: now(),
         announcements: rows.map((r) => ({
           id: r.id,
           msg_id: r.id,
           kind: r.kind,
+          key_id: signingKeyId,
           created_at: r.created_at,
+          ttl_sec: Math.max(0, (r.expires_ts ?? r.created_at) - r.created_at),
           expires_ts: r.expires_ts,
           title: r.title,
           body: r.body,
@@ -1044,7 +1132,24 @@ export function createOrgServer({
 // ---------------------------------------------------------------------------
 // CLI entry
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+/**
+ * CLI detection [D6]: compare REAL paths. A deployed unit runs `/opt/linkup-org/current/server/org/
+ * server.mjs`, where `current` is a symlink — `path.resolve` keeps the symlink and the comparison
+ * fails, so the process started, logged nothing and exited 0 while systemd reported it healthy. Node
+ * only adds the realpath to `process.argv[1]` with `--preserve-symlinks-main`; the service must not
+ * depend on a flag for its very first line of behaviour.
+ */
+function realPathOrNull(value) {
+  if (!value) return null;
+  try {
+    return fs.realpathSync(value);
+  } catch {
+    return path.resolve(value);
+  }
+}
+
+const isMain = Boolean(process.argv[1])
+  && realPathOrNull(process.argv[1]) === realPathOrNull(fileURLToPath(import.meta.url));
 if (isMain) {
   const port = Number(process.env.ORG_PORT || 8788);
   const host = process.env.ORG_HOST || '127.0.0.1';

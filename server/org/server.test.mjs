@@ -13,6 +13,7 @@ import {
   buildResolveFrame,
   voteTtlSec,
 } from '../../core/reports/report.mjs';
+import { keyFromSeed } from '../../core/reports/report.mjs';
 import { verifyFrame, verifyStageUpdateFrame } from '../org/announce.mjs';
 import { createOrgServer, enrollSignedBytes } from '../org/server.mjs';
 import { e6ToDegString } from '../org/reports.mjs';
@@ -49,14 +50,19 @@ function voteFrame(seedHex, { reportIdHex, yes, createdAt, msgIdHex, reportExpir
   })).toString('hex');
 }
 
-/** An install key that can enroll: Ed25519 keypair + signature over the enroll preimage. */
-function makeDevice() {
-  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
-  const pk = hex(publicKey.export({ format: 'der', type: 'spki' }).subarray(-32));
+/**
+ * An install key that can enroll (spec v2 §5.0): the SAME key signs the enroll proof and every frame
+ * the install originates, because the bearer token IS the install pubkey and a frame is bound to the
+ * install that owns it. Pass [seedHex] to pin the key (the frame helpers then sign with the same seed).
+ */
+function makeDevice(seedHex = crypto.randomBytes(32).toString('hex')) {
+  const { privateKey, publicKey } = keyFromSeed(seedHex);
+  const pk = Buffer.from(publicKey).toString('hex');
   return {
+    seedHex,
     pk,
-    signEnroll(ts) {
-      return hex(crypto.sign(null, enrollSignedBytes(ts, pk), privateKey));
+    signEnroll() {
+      return hex(crypto.sign(null, enrollSignedBytes(pk), privateKey));
     },
     sign(payload) {
       return hex(crypto.sign(null, payload, privateKey));
@@ -110,10 +116,18 @@ async function boot(t, { dbPath = ':memory:' } = {}) {
 /** Enroll a device and return {token, pk, api}. */
 async function enrollDevice(ctx, device) {
   const res = await ctx.call('POST', '/device/v1/enroll', {
-    body: { install_pubkey: device.pk, ts: ctx.nowSec(), sig: device.signEnroll(ctx.nowSec()) },
+    body: { install_pubkey: device.pk, sig: device.signEnroll() },
   });
   assert.equal(res.status, 201, JSON.stringify(res.json));
-  return res.json.token;
+  assert.equal(res.json.enrolled, true);
+  assert.equal(res.json.install_pubkey, device.pk);
+  // spec v2 §5.0 [RULED]: the bearer token IS the install pubkey hex — no opaque token is minted.
+  return device.pk;
+}
+
+/** Enroll (idempotently) the install that owns [seedHex] and return its bearer. */
+async function bearerFor(ctx, seedHex) {
+  return enrollDevice(ctx, makeDevice(seedHex));
 }
 
 test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persistence', async (t) => {
@@ -147,36 +161,63 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     assert.equal((await ctx.call('GET', '/org/v1/reports', { token: login.json.token })).status, 200);
   });
 
-  await t.test('device enrollment requires a valid Ed25519 proof of possession', async () => {
+  await t.test('device enrollment: 55-byte preimage signed by the install key, bearer IS the pubkey', async () => {
     const dev = makeDevice();
+    assert.equal(enrollSignedBytes(dev.pk).length, 55, 'domain(23) || pubkey(32) = 55 bytes');
+    assert.equal(
+      enrollSignedBytes(dev.pk).subarray(0, 23).toString('ascii'),
+      'linkup-device-enroll-v1',
+      'the 23-byte ASCII domain separates enroll from every other signature in the product',
+    );
+
     const bad = await ctx.call('POST', '/device/v1/enroll', {
-      body: { install_pubkey: dev.pk, ts: ctx.nowSec(), sig: '00'.repeat(64) },
+      body: { install_pubkey: dev.pk, sig: '00'.repeat(64) },
     });
     assert.equal(bad.status, 401);
     assert.equal(bad.json.error, 'bad_signature');
 
-    const stale = await ctx.call('POST', '/device/v1/enroll', {
-      body: { install_pubkey: dev.pk, ts: ctx.nowSec() - 3600, sig: dev.signEnroll(ctx.nowSec() - 3600) },
+    // a proof over the pubkey with no domain separation must never enroll
+    const noDomain = await ctx.call('POST', '/device/v1/enroll', {
+      body: { install_pubkey: dev.pk, sig: dev.sign(Buffer.from(dev.pk, 'hex')) },
     });
-    assert.equal(stale.status, 400);
-    assert.equal(stale.json.error, 'ts_out_of_range');
+    assert.equal(noDomain.status, 401);
+    assert.equal(noDomain.json.error, 'bad_signature');
 
-    const ok = await ctx.call('POST', '/device/v1/enroll', {
-      body: { install_pubkey: dev.pk, ts: ctx.nowSec(), sig: dev.signEnroll(ctx.nowSec()) },
+    // a legacy timestamped preimage is not the RULED one either
+    const legacy = await ctx.call('POST', '/device/v1/enroll', {
+      body: {
+        install_pubkey: dev.pk,
+        sig: dev.sign(Buffer.concat([
+          Buffer.from('linkup-org-enroll-v1', 'ascii'),
+          Buffer.from([0, 0, 0, 0]),
+          Buffer.from(dev.pk, 'hex'),
+        ])),
+      },
     });
+    assert.equal(legacy.status, 401);
+    assert.equal(legacy.json.error, 'bad_signature');
+
+    assert.equal((await ctx.call('POST', '/device/v1/enroll', { body: { install_pubkey: 'ZZ'.repeat(32), sig: '00'.repeat(64) } })).json.error, 'invalid_install_pubkey');
+    assert.equal((await ctx.call('POST', '/device/v1/enroll', { body: { install_pubkey: dev.pk, sig: '00'.repeat(63) } })).json.error, 'invalid_signature');
+
+    const ok = await ctx.call('POST', '/device/v1/enroll', { body: { install_pubkey: dev.pk, sig: dev.signEnroll() } });
     assert.equal(ok.status, 201);
-    assert.ok(ok.json.token.length >= 32);
+    assert.equal(ok.json.enrolled, true);
+    assert.equal(ok.json.install_pubkey, dev.pk);
+    // re-enrolling the same key is harmless and answers the same body
+    const again = await ctx.call('POST', '/device/v1/enroll', { body: { install_pubkey: dev.pk, sig: dev.signEnroll() } });
+    assert.equal(again.status, 201);
+    assert.equal(again.json.install_pubkey, dev.pk);
+    // the bearer IS the pubkey hex: it never expires and is the only device credential
+    assert.equal((await ctx.call('GET', '/device/v1/reports/active', { token: dev.pk })).status, 200);
+    assert.equal((await ctx.call('GET', '/device/v1/reports/active', { token: crypto.randomBytes(32).toString('hex') })).status, 401);
   });
 
   await t.test('frames: a LOW-6 REPORT frame is accepted, idempotent, validated by the decoder', async () => {
-    const dev = makeDevice();
-    const token = await enrollDevice(ctx, dev);
+    // spec v2 §5.1 + msg 1d93e33b: a frame is bound to the install that owns it, so the key that
+    // signs the frame is the key that enrolled (and the bearer IS that pubkey).
     const seed = '11'.repeat(32);
-    const seeded = crypto.createPrivateKey({
-      key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.from(seed, 'hex')]),
-      format: 'der', type: 'pkcs8',
-    });
-    void seeded;
+    const token = await bearerFor(ctx, seed);
     const msgId = crypto.randomBytes(8).toString('hex');
     const frame = reportFrame(seed, { category: 1, lat: 43.96586, lon: 28.64225, createdAt: ctx.nowSec(), msgIdHex: msgId });
 
@@ -208,7 +249,7 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     const msgId = crypto.randomBytes(8).toString('hex');
     const frame = reportFrame(seed, { category: 7, lat: 43.965863, lon: 28.642251, createdAt: ctx.nowSec(), msgIdHex: msgId });
     const res = await ctx.call('POST', '/device/v1/frames', {
-      token: await enrollDevice(ctx, makeDevice()), body: { frame },
+      token: await bearerFor(ctx, seed), body: { frame },
     });
     assert.equal(res.status, 200);
 
@@ -227,7 +268,7 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     const seed = '33'.repeat(32);
     const msgId = crypto.randomBytes(8).toString('hex');
     const frame = reportFrame(seed, { category: 2, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: msgId });
-    assert.equal((await ctx.call('POST', '/device/v1/frames', { token: await enrollDevice(ctx, makeDevice()), body: { frame } })).status, 200);
+    assert.equal((await ctx.call('POST', '/device/v1/frames', { token: await bearerFor(ctx, seed), body: { frame } })).status, 200);
 
     const feed = await ctx.call('GET', '/device/v1/reports/active', { token: await enrollDevice(ctx, makeDevice()) });
     assert.equal(feed.status, 200);
@@ -251,15 +292,16 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
       const reportSeed = nextSeed();
       const msgId = crypto.randomBytes(8).toString('hex');
       const reportHex = reportFrame(reportSeed, { category: code, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: msgId });
-      const created = await ctx.call('POST', '/device/v1/frames', { token: await enrollDevice(ctx, makeDevice()), body: { frame: reportHex } });
+      const created = await ctx.call('POST', '/device/v1/frames', { token: await bearerFor(ctx, reportSeed), body: { frame: reportHex } });
       assert.equal(created.status, 200, JSON.stringify(created.json));
 
       let desk = await ctx.call('GET', '/org/v1/reports', { token: ctx.leadToken });
       assert.equal(desk.json.reports.find((r) => r.report_id === msgId).status, 'active');
 
       for (let i = 0; i < cat.threshold; i += 1) {
-        const voteHex = voteFrame(nextSeed(), { reportIdHex: msgId, yes: true, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') });
-        const res = await ctx.call('POST', '/device/v1/frames', { token: await enrollDevice(ctx, makeDevice()), body: { frame: voteHex } });
+        const voterSeed = nextSeed();
+        const voteHex = voteFrame(voterSeed, { reportIdHex: msgId, yes: true, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') });
+        const res = await ctx.call('POST', '/device/v1/frames', { token: await bearerFor(ctx, voterSeed), body: { frame: voteHex } });
         assert.equal(res.status, 200, JSON.stringify(res.json));
         assert.equal(res.json.yes, i + 1);
         const expected = i + 1 >= cat.threshold ? 'escalated' : 'active';
@@ -283,13 +325,13 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     const reportSeed = nextSeed();
     const msgId = crypto.randomBytes(8).toString('hex');
     await ctx.call('POST', '/device/v1/frames', {
-      token: await enrollDevice(ctx, makeDevice()),
+      token: await bearerFor(ctx, reportSeed),
       body: { frame: reportFrame(reportSeed, { category: 3, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: msgId }) },
     });
 
     // the reporter's own vote is refused (same src_id)
     const ownVote = await ctx.call('POST', '/device/v1/frames', {
-      token: await enrollDevice(ctx, makeDevice()),
+      token: await bearerFor(ctx, reportSeed),
       body: { frame: voteFrame(reportSeed, { reportIdHex: msgId, yes: true, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') }) },
     });
     assert.equal(ownVote.status, 409);
@@ -298,12 +340,12 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     // one vote per voter: the same voter's second frame is not counted again
     const voterSeed = nextSeed();
     const v1 = await ctx.call('POST', '/device/v1/frames', {
-      token: await enrollDevice(ctx, makeDevice()),
+      token: await bearerFor(ctx, voterSeed),
       body: { frame: voteFrame(voterSeed, { reportIdHex: msgId, yes: true, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') }) },
     });
     assert.equal(v1.json.yes, 1);
     const v2 = await ctx.call('POST', '/device/v1/frames', {
-      token: await enrollDevice(ctx, makeDevice()),
+      token: await bearerFor(ctx, voterSeed),
       body: { frame: voteFrame(voterSeed, { reportIdHex: msgId, yes: true, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') }) },
     });
     assert.equal(v2.json.yes, 1, 'same voter, same answer: no double count');
@@ -311,9 +353,10 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
 
     // No > Yes + 1 auto-expires the report
     for (let i = 0; i < 3; i += 1) {
+      const noSeed = nextSeed();
       const noVote = await ctx.call('POST', '/device/v1/frames', {
-        token: await enrollDevice(ctx, makeDevice()),
-        body: { frame: voteFrame(nextSeed(), { reportIdHex: msgId, yes: false, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') }) },
+        token: await bearerFor(ctx, noSeed),
+        body: { frame: voteFrame(noSeed, { reportIdHex: msgId, yes: false, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') }) },
       });
       assert.equal(noVote.status, 200);
     }
@@ -322,14 +365,16 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
 
     // TTL: long_queue expires at its own category TTL (1800 s), and votes after that are refused
     const ttlMsgId = crypto.randomBytes(8).toString('hex');
+    const ttlReportSeed = nextSeed();
     await ctx.call('POST', '/device/v1/frames', {
-      token: await enrollDevice(ctx, makeDevice()),
-      body: { frame: reportFrame(nextSeed(), { category: 9, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: ttlMsgId }) },
+      token: await bearerFor(ctx, ttlReportSeed),
+      body: { frame: reportFrame(ttlReportSeed, { category: 9, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: ttlMsgId }) },
     });
     ctx.advance(category(9).ttlSec + 5);
+    const lateVoterSeed = nextSeed();
     const afterTtl = await ctx.call('POST', '/device/v1/frames', {
-      token: await enrollDevice(ctx, makeDevice()),
-      body: { frame: voteFrame(nextSeed(), { reportIdHex: ttlMsgId, yes: true, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') }) },
+      token: await bearerFor(ctx, lateVoterSeed),
+      body: { frame: voteFrame(lateVoterSeed, { reportIdHex: ttlMsgId, yes: true, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') }) },
     });
     assert.equal(afterTtl.status, 409);
     assert.equal(afterTtl.json.error, 'expired');
@@ -338,7 +383,7 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
   await t.test('PATCH resolve emits a LOW-6 RESOLVE frame that verifies with the org key', async () => {
     const id = crypto.randomBytes(8).toString('hex');
     const created = await ctx.call('POST', '/device/v1/frames', {
-      token: await enrollDevice(ctx, makeDevice()),
+      token: await bearerFor(ctx, '55'.repeat(32)),
       body: { frame: reportFrame('55'.repeat(32), { category: 5, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: id }) },
     });
     assert.equal(created.status, 200, JSON.stringify(created.json));
@@ -359,7 +404,7 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
 
     // no more votes on a resolved report
     const v = await ctx.call('POST', '/device/v1/frames', {
-      token: await enrollDevice(ctx, makeDevice()),
+      token: await bearerFor(ctx, '66'.repeat(32)),
       body: { frame: voteFrame('66'.repeat(32), { reportIdHex: id, yes: true, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') }) },
     });
     assert.equal(v.status, 409);
@@ -399,19 +444,21 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
   await t.test('anti-abuse: LOW-6 3 reports / 10 min per device, then 429', async () => {
     let seedCounter = 0xa0;
     const nextSeed = () => (seedCounter++).toString(16).padStart(2, '0').repeat(32);
-    const token = await enrollDevice(ctx, makeDevice());
+    // LOW-6 §4.6: 3 REPORTs / 600 s per DEVICE, so one install posts all of them.
+    const floodSeed = nextSeed();
+    const token = await bearerFor(ctx, floodSeed);
     const limit = REPORT_CONSTANTS.rateLimitReports;
     assert.equal(limit, 3);
     for (let i = 0; i < limit; i += 1) {
       const res = await ctx.call('POST', '/device/v1/frames', {
         token,
-        body: { frame: reportFrame(nextSeed(), { category: 6, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') }) },
+        body: { frame: reportFrame(floodSeed, { category: 6, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') }) },
       });
       assert.equal(res.status, 200, `report ${i + 1}/${limit} accepted`);
     }
     const over = await ctx.call('POST', '/device/v1/frames', {
       token,
-      body: { frame: reportFrame(nextSeed(), { category: 6, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') }) },
+      body: { frame: reportFrame(floodSeed, { category: 6, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') }) },
     });
     assert.equal(over.status, 429);
     assert.equal(over.json.error, 'rate_limited');
@@ -420,7 +467,7 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
     ctx.advance(REPORT_CONSTANTS.rateLimitWindowSec + 1);
     const after = await ctx.call('POST', '/device/v1/frames', {
       token,
-      body: { frame: reportFrame(nextSeed(), { category: 6, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') }) },
+      body: { frame: reportFrame(floodSeed, { category: 6, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: crypto.randomBytes(8).toString('hex') }) },
     });
     assert.equal(after.status, 200);
   });
@@ -458,15 +505,19 @@ test('ORG-BACKEND: state survives a restart (SQLite WAL on disk)', async (t) => 
   const first = mk();
   const { port } = await first.start();
   const base = `http://127.0.0.1:${port}`;
-  const dev = makeDevice();
+  // one install key signs the enrollment and the frame, and its pubkey IS the bearer (spec v2 §5.0)
+  const seed = '77'.repeat(32);
+  const dev = makeDevice(seed);
   const enrolled = await fetch(`${base}/device/v1/enroll`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ install_pubkey: dev.pk, ts: clock, sig: dev.signEnroll(clock) }),
+    body: JSON.stringify({ install_pubkey: dev.pk, sig: dev.signEnroll() }),
   });
-  const { token } = await enrolled.json();
+  const enrollBody = await enrolled.json();
+  assert.equal(enrollBody.enrolled, true, JSON.stringify(enrollBody));
+  const token = dev.pk;
   const msgId = crypto.randomBytes(8).toString('hex');
-  const frame = reportFrame('77'.repeat(32), { category: 4, lat: 43.96, lon: 28.63, createdAt: clock, msgIdHex: msgId });
+  const frame = reportFrame(seed, { category: 4, lat: 43.96, lon: 28.63, createdAt: clock, msgIdHex: msgId });
   const created = await fetch(`${base}/device/v1/frames`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
@@ -522,11 +573,11 @@ test('ORG-CONFORMANCE regressions: first vote wins, resolve reaches phones, aler
     const reportSeed = nextSeed();
     const reportId = newMsgId();
     await ctx.call('POST', '/device/v1/frames', {
-      token: await enrollDevice(ctx, makeDevice()),
+      token: await bearerFor(ctx, reportSeed),
       body: { frame: reportFrame(reportSeed, { category: 1, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: reportId }) },
     });
     const voterSeed = nextSeed();
-    const voterToken = await enrollDevice(ctx, makeDevice());
+    const voterToken = await bearerFor(ctx, voterSeed);
     const post = (yes) => ctx.call('POST', '/device/v1/frames', {
       token: voterToken,
       body: { frame: voteFrame(voterSeed, { reportIdHex: reportId, yes, createdAt: ctx.nowSec(), msgIdHex: newMsgId() }) },
@@ -546,9 +597,10 @@ test('ORG-CONFORMANCE regressions: first vote wins, resolve reaches phones, aler
 
   await t.test('defect 2: the desk resolve publishes a RESOLVE frame into the device frames[]', async () => {
     const reportId = newMsgId();
+    const resolveSeed = nextSeed();
     await ctx.call('POST', '/device/v1/frames', {
-      token: await enrollDevice(ctx, makeDevice()),
-      body: { frame: reportFrame(nextSeed(), { category: 5, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: reportId }) },
+      token: await bearerFor(ctx, resolveSeed),
+      body: { frame: reportFrame(resolveSeed, { category: 5, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: reportId }) },
     });
     // frozen spelling: PATCH {status:"resolved"} and a {status} response
     const res = await ctx.call('PATCH', `/org/v1/reports/${reportId}`, { token: ctx.leadToken, body: { status: 'resolved' } });
@@ -576,9 +628,10 @@ test('ORG-CONFORMANCE regressions: first vote wins, resolve reaches phones, aler
 
     // dismiss is a desk-only closure: 200, status dismissed, and visible in ?status=dismissed
     const id2 = newMsgId();
+    const oneSeed = nextSeed();
     await ctx.call('POST', '/device/v1/frames', {
-      token: await enrollDevice(ctx, makeDevice()),
-      body: { frame: reportFrame(nextSeed(), { category: 8, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: id2 }) },
+      token: await bearerFor(ctx, oneSeed),
+      body: { frame: reportFrame(oneSeed, { category: 8, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: id2 }) },
     });
     const dis = await ctx.call('PATCH', `/org/v1/reports/${id2}`, { token: ctx.leadToken, body: { status: 'dismissed' } });
     assert.equal(dis.status, 200);
@@ -591,9 +644,10 @@ test('ORG-CONFORMANCE regressions: first vote wins, resolve reaches phones, aler
     assert.equal((await ctx.call('PATCH', `/org/v1/reports/${id2}`, { token: ctx.leadToken, body: { status: 'banana' } })).status, 400);
     // legacy {action} spelling still works
     const legacyId = newMsgId();
+    const legacySeed = nextSeed();
     await ctx.call('POST', '/device/v1/frames', {
-      token: await enrollDevice(ctx, makeDevice()),
-      body: { frame: reportFrame(nextSeed(), { category: 6, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: legacyId }) },
+      token: await bearerFor(ctx, legacySeed),
+      body: { frame: reportFrame(legacySeed, { category: 6, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: legacyId }) },
     });
     assert.equal((await ctx.call('PATCH', `/org/v1/reports/${legacyId}`, { token: ctx.leadToken, body: { action: 'resolve' } })).status, 200);
   });
@@ -656,6 +710,17 @@ test('ORG-CONFORMANCE regressions: first vote wins, resolve reaches phones, aler
     assert.equal(who.json.role, 'organizer');
     assert.ok(who.json.key_id >= 1 && who.json.key_id <= 8);
 
+    // spec v2 §6 #1 [RULED]: {"secret"} -> 201 {token, expires_at, username, role, key_id}
+    const ruled = await ctx.call('POST', '/org/v1/session', { body: { secret: 'organizer-password-2' } });
+    assert.equal(ruled.status, 201, JSON.stringify(ruled.json));
+    assert.equal(ruled.json.username, 'desk2');
+    assert.equal(ruled.json.role, 'organizer');
+    assert.equal(typeof ruled.json.expires_at, 'number');
+    assert.ok(ruled.json.key_id >= 1 && ruled.json.key_id <= 8, 'the session carries the signer key_id');
+    assert.equal((await ctx.call('GET', '/org/v1/reports', { token: ruled.json.token })).status, 200);
+    assert.equal((await ctx.call('POST', '/org/v1/session', { body: { secret: 'wrong-secret' } })).status, 401);
+    assert.equal((await ctx.call('POST', '/org/v1/session', { body: { secret: 'wrong-secret' } })).json.error, 'unauthorized');
+
     const del = await ctx.call('DELETE', '/org/v1/session', { token: ok.json.token });
     assert.equal(del.status, 204);
     assert.equal((await ctx.call('GET', '/org/v1/whoami', { token: ok.json.token })).status, 401, 'the token is revoked');
@@ -707,12 +772,92 @@ test('ORG-CONFORMANCE regressions: first vote wins, resolve reaches phones, aler
   });
 
   await t.test('ruling: a duplicate REPORT frame is an idempotent accept, never a 409', async () => {
-    const frame = reportFrame(nextSeed(), { category: 4, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: newMsgId() });
-    const token = await enrollDevice(ctx, makeDevice());
+    const dupSeed = nextSeed();
+    const frame = reportFrame(dupSeed, { category: 4, lat: 43.96, lon: 28.63, createdAt: ctx.nowSec(), msgIdHex: newMsgId() });
+    const token = await bearerFor(ctx, dupSeed);
     const first = await ctx.call('POST', '/device/v1/frames', { token, body: { frame } });
     assert.equal(first.status, 200);
     const second = await ctx.call('POST', '/device/v1/frames', { token, body: { frame } });
     assert.equal(second.status, 200, 'phones retry queued frames: never 409');
     assert.equal(second.json.duplicate, true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// /device/v1 surface (spec v2 §5, task 31c6f284): the four gaps the device harness found.
+// ---------------------------------------------------------------------------------------------
+test('DEVICE SURFACE: install-owned frames, alert priority, server_time cursor', async (t) => {
+  const ctx = await boot(t);
+  const seed = (n) => n.toString(16).padStart(2, '0').repeat(32);
+  const msgId = () => crypto.randomBytes(8).toString('hex');
+
+  await t.test('a frame is bound to the install that owns it; frames[] stays a shared feed', async () => {
+    const aSeed = seed(0xd1);
+    const bSeed = seed(0xd2);
+    const aToken = await bearerFor(ctx, aSeed);
+    const bToken = await bearerFor(ctx, bSeed);
+
+    // B's own frame, posted by A, is refused on identity (never on visibility)
+    const forB = reportFrame(bSeed, { category: 3, lat: 43.9633, lon: 28.6433, createdAt: ctx.nowSec(), msgIdHex: msgId() });
+    const refused = await ctx.call('POST', '/device/v1/frames', { token: aToken, body: { frame: forB } });
+    assert.equal(refused.status, 403);
+    assert.equal(refused.json.error, 'frame_not_owned');
+
+    // B posts exactly the same frame and it is accepted
+    const bOwn = reportFrame(bSeed, { category: 3, lat: 43.9644, lon: 28.6444, createdAt: ctx.nowSec(), msgIdHex: msgId() });
+    assert.equal((await ctx.call('POST', '/device/v1/frames', { token: bToken, body: { frame: bOwn } })).json.accepted, true);
+
+    // §5.2: A's feed still carries B's frame — convergence is shared, isolation is on identity
+    const aFeed = await ctx.call('GET', '/device/v1/reports/active', { token: aToken });
+    assert.ok(aFeed.json.frames.includes(bOwn), 'frames[] is the shared convergence feed');
+  });
+
+  await t.test('alert priority 0..2 is accepted, stored and carried end to end', async () => {
+    const device = await bearerFor(ctx, seed(0xd3));
+    for (const priority of [0, 1, 2]) {
+      const pub = await ctx.call('POST', '/org/v1/announcements', {
+        token: ctx.leadToken,
+        body: { kind: 'alert', text: `priority ${priority}`, audience: { kind: 'all', zone_ids: [] }, priority },
+      });
+      assert.equal(pub.status, 201, JSON.stringify(pub.json));
+      assert.equal(pub.json.priority, priority);
+      const feed = await ctx.call('GET', '/device/v1/announcements?since=0', { token: device });
+      const entry = feed.json.announcements.find((a) => a.msg_id === pub.json.msg_id);
+      assert.equal(Number(entry.priority), priority);
+    }
+    // out of range is a 400, and the key set is closed only for the SUPERSEDED v0 names
+    const bad = await ctx.call('POST', '/org/v1/announcements', {
+      token: ctx.leadToken, body: { kind: 'alert', text: 'x', audience: { kind: 'all', zone_ids: [] }, priority: 3 },
+    });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.json.error, 'invalid_priority');
+    const extra = await ctx.call('POST', '/org/v1/announcements', {
+      token: ctx.leadToken,
+      body: { kind: 'alert', text: 'tolerated', audience: { kind: 'all', zone_ids: [] }, priority: 1, desk_note: 'x', trace_id: 'abc' },
+    });
+    assert.equal(extra.status, 201, 'a desk annotation is not a contract field: it is ignored, not a 400');
+    const superseded = await ctx.call('POST', '/org/v1/announcements', {
+      token: ctx.leadToken, body: { kind: 'alert', text: 'x', title: 'old shape' },
+    });
+    assert.equal(superseded.status, 400);
+    assert.equal(superseded.json.error, 'unknown_field:title', 'the superseded v0 names are still rejected by name');
+  });
+
+  await t.test('GET /device/v1/announcements carries server_time (the phone cursor is not its clock)', async () => {
+    const device = await bearerFor(ctx, seed(0xd4));
+    await ctx.call('POST', '/org/v1/announcements', { token: ctx.leadToken, body: { kind: 'alert', text: 'cursor probe' } });
+    const feed = await ctx.call('GET', '/device/v1/announcements', { token: device });
+    assert.equal(feed.status, 200);
+    assert.equal(typeof feed.json.server_time, 'number', 'spec v2 §5.3 pins the envelope');
+    assert.equal(feed.json.server_time, ctx.nowSec());
+    const item = feed.json.announcements[0];
+    for (const key of ['msg_id', 'kind', 'key_id', 'created_at', 'ttl_sec', 'frame_hex']) {
+      assert.ok(item[key] !== undefined, `each announcement carries ${key}, got [${Object.keys(item).join(', ')}]`);
+    }
+    // the cursor is inclusive of the server's own timestamp
+    const same = await ctx.call('GET', `/device/v1/announcements?since=${feed.json.server_time}`, { token: device });
+    assert.equal(same.status, 200);
+    const future = await ctx.call('GET', `/device/v1/announcements?since=${feed.json.server_time + 60}`, { token: device });
+    assert.equal(future.json.announcements.length, 0);
   });
 });

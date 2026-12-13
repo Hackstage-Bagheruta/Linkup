@@ -49,6 +49,26 @@ export function decodeReportFrame(frameHex, orgKeys) {
 }
 
 /** Cheap pre-checks the decoder leaves to the caller (LOW-6 §6.1: created_at window). */
+/**
+ * The 8-byte relay identities in a BCAST frame's hop trace (SPEC §6.1), in order, hex. Reads fixed
+ * header offsets only — decodeFrame has already validated length/bounds/signature, and the trace is
+ * NOT covered by the signature (signedBytes forces hop_count = 0), so it is evidence of carriage,
+ * never of authorship.
+ */
+export function frameHopTrace(frameHex) {
+  if (typeof frameHex !== 'string' || !/^[0-9a-f]+$/.test(frameHex)) return [];
+  const buf = Buffer.from(frameHex, 'hex');
+  if (buf.length < 38) return [];
+  const hopCount = buf[3];
+  const ids = [];
+  for (let i = 0; i < hopCount; i += 1) {
+    const off = 38 + 8 * i;
+    if (off + 8 > buf.length) break;
+    ids.push(buf.subarray(off, off + 8).toString('hex'));
+  }
+  return ids;
+}
+
 export function frameTimeError(frame, nowSec) {
   if (frame.createdAt > nowSec + ORG_REPORT_CONSTANTS.maxFutureSkewSec) return 'future_timestamp';
   if (frame.createdAt + frame.ttlSec < nowSec) return 'expired';
