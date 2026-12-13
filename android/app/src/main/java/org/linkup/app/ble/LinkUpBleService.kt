@@ -2394,6 +2394,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             conversationStore = conversationStore,
             peerUserId = peerUserId,
             deleteMessages = deleteMessages,
+            // PAIR-ONCE-BROKEN (7a355ed6): unpairing must also release the pairing state this peer
+            // created, or the same QR payload is refused `used_token` / `prompt_busy` forever.
+            pairingReset = { peer -> if (::pairingEngine.isInitialized) pairingEngine.onFriendUnpaired(peer) },
         )
         appendLog(
             "Removed friend ${peerUserId.shortHex()} (existed=${result.friendRemoved}, " +

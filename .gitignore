@@ -9,3 +9,4 @@ __pycache__/
 # PLATFORM-E2E rehearsal artifacts (tools/e2e/platform_rehearsal.mjs): screenshots + JSON report.
 # They describe one local run against a temp db and are never inputs to a build.
 /artifacts/
+android/.kotlin/

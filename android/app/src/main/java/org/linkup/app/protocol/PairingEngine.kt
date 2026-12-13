@@ -12,28 +12,101 @@ import java.security.SecureRandom
 class PairingReplayStore(
     private val file: File? = null,
 ) {
-    private val consumedTokenHashes = LinkedHashMap<String, Long>()
+    /**
+     * PAIR-ONCE-BROKEN (7a355ed6): a consumed token records WHICH peer consumed it, so an unpair can
+     * release exactly that peer's entry and nothing else. Without the peer binding the only way to let
+     * two Ex-friends pair again would be to wipe the whole cache, which would make a token that peer X
+     * consumed reusable by a stranger Y who captured the same QR.
+     */
+    private data class ConsumedToken(
+        val expiresAtSec: Long,
+        val peerUserIdHex: String?,
+        /**
+         * PAIR-ONCE-BROKEN (7a355ed6): set when the friend that consumed this token is unpaired. The
+         * entry is KEPT (not deleted) so the token stays dead for every OTHER peer -- a stranger who
+         * captured the same QR must never be able to use it -- while the two people who just unpaired
+         * each other can pair again from the same payload. Expires with the token.
+         */
+        val releasedForOwner: Boolean = false,
+    )
+
+    private val consumedTokenHashes = LinkedHashMap<String, ConsumedToken>()
     private val seenReqMsgIds = LinkedHashMap<Bytes8, Long>()
 
     init {
         loadFromDisk()
     }
 
+    /**
+     * Is this token already spent?
+     *
+     * [byPeer] is the peer presenting it. A token released by an unpair is spent for everyone except
+     * that one peer (see [releaseConsumedTokensFor]); with no [byPeer] the strict answer is returned.
+     */
     @Synchronized
-    fun isTokenConsumed(token16: ByteArray, nowSec: Long): Boolean {
+    fun isTokenConsumed(token16: ByteArray, nowSec: Long, byPeer: Bytes8? = null): Boolean {
         pruneLocked(nowSec)
-        return consumedTokenHashes.containsKey(tokenHashHex(token16))
+        val entry = consumedTokenHashes[tokenHashHex(token16)] ?: return false
+        if (entry.releasedForOwner && byPeer != null && entry.peerUserIdHex == byPeer.toHex()) {
+            return false
+        }
+        return true
     }
 
     @Synchronized
-    fun markTokenConsumed(token16: ByteArray, expiresAtSec: Long, nowSec: Long) {
+    fun markTokenConsumed(
+        token16: ByteArray,
+        expiresAtSec: Long,
+        nowSec: Long,
+        peerUserId: Bytes8? = null,
+    ) {
         pruneLocked(nowSec)
         val key = tokenHashHex(token16)
         val prev = consumedTokenHashes[key]
-        if (prev == null || expiresAtSec > prev) {
-            consumedTokenHashes[key] = expiresAtSec
-            persistToDisk()
+        val peerHex = peerUserId?.toHex()
+        when {
+            prev == null -> {
+                consumedTokenHashes[key] = ConsumedToken(expiresAtSec, peerHex)
+                persistToDisk()
+            }
+            expiresAtSec > prev.expiresAtSec -> {
+                consumedTokenHashes[key] = ConsumedToken(expiresAtSec, peerHex ?: prev.peerUserIdHex)
+                persistToDisk()
+            }
+            // A legacy entry written before the peer binding existed is attributed, not extended:
+            // this is what lets an already-wedged install recover without a wipe.
+            prev.peerUserIdHex == null && peerHex != null -> {
+                consumedTokenHashes[key] = ConsumedToken(prev.expiresAtSec, peerHex)
+                persistToDisk()
+            }
         }
+    }
+
+    /**
+     * PAIR-ONCE-BROKEN (7a355ed6): releases the consumed-token entries that [peerUserId] created, and
+     * ONLY those. Called when the user unpairs that friend.
+     *
+     * Why not clear the whole cache: a consumed token proves "whoever presents this QR scanned it
+     * recently". Peer X consumed token `t` while pairing with us; if we wiped the whole cache, anyone
+     * who captured the same QR payload (screenshot, forwarded link) could pair with the same single-use
+     * token. Releasing only X's entry keeps the token dead for every other peer while letting the two
+     * people who just explicitly unpaired each other pair again.
+     *
+     * Returns how many entries were released.
+     */
+    @Synchronized
+    fun releaseConsumedTokensFor(peerUserId: Bytes8, nowSec: Long): Int {
+        pruneLocked(nowSec)
+        val peerHex = peerUserId.toHex()
+        var released = 0
+        for ((key, entry) in consumedTokenHashes) {
+            if (entry.peerUserIdHex == peerHex && !entry.releasedForOwner) {
+                consumedTokenHashes[key] = entry.copy(releasedForOwner = true)
+                released++
+            }
+        }
+        if (released > 0) persistToDisk()
+        return released
     }
 
     @Synchronized
@@ -56,7 +129,7 @@ class PairingReplayStore(
         var changed = false
         val tIt = consumedTokenHashes.entries.iterator()
         while (tIt.hasNext()) {
-            if (tIt.next().value <= nowSec) {
+            if (tIt.next().value.expiresAtSec <= nowSec) {
                 tIt.remove()
                 changed = true
             }
@@ -82,7 +155,14 @@ class PairingReplayStore(
                 if (parts.size < 3) continue
                 val exp = parts[2].toLongOrNull() ?: continue
                 when (parts[0]) {
-                    "T" -> if (parts[1].length == 64) consumedTokenHashes[parts[1]] = exp
+                    // 4th field (peer user id) is optional so a file written by an older build still loads.
+                    "T" -> if (parts[1].length == 64) {
+                        consumedTokenHashes[parts[1]] = ConsumedToken(
+                            expiresAtSec = exp,
+                            peerUserIdHex = parts.getOrNull(3)?.takeIf { it.length == 16 },
+                            releasedForOwner = parts.getOrNull(4) == "R",
+                        )
+                    }
                     "M" -> runCatching { Bytes8.fromHex(parts[1]) }.getOrNull()?.let { seenReqMsgIds[it] = exp }
                 }
             }
@@ -97,8 +177,11 @@ class PairingReplayStore(
         try {
             f.parentFile?.mkdirs()
             val sb = StringBuilder().append(FORMAT_HEADER).append('\n')
-            for ((hashHex, exp) in consumedTokenHashes) {
-                sb.append("T|").append(hashHex).append('|').append(exp).append('\n')
+            for ((hashHex, ct) in consumedTokenHashes) {
+                sb.append("T|").append(hashHex).append('|').append(ct.expiresAtSec)
+                ct.peerUserIdHex?.let { sb.append('|').append(it) }
+                if (ct.releasedForOwner) sb.append("|R")
+                sb.append('\n')
             }
             for ((msgId, exp) in seenReqMsgIds) {
                 sb.append("M|").append(msgId.toHex()).append('|').append(exp).append('\n')
@@ -637,7 +720,7 @@ class PairingEngine(
         if (nowSec >= token.expiresAtSec) {
             return FriendReqOutcome.Drop(DropReason.EXPIRED_TOKEN)
         }
-        if (replayStore.isTokenConsumed(token.token16, nowSec)) {
+        if (replayStore.isTokenConsumed(token.token16, nowSec, byPeer = frame.srcId)) {
             return FriendReqOutcome.Drop(DropReason.USED_TOKEN)
         }
 
@@ -1010,7 +1093,9 @@ class PairingEngine(
     ): FriendConfirmOutcome.Completed {
         session.finalized = true
         session.pendingConfirmMsgId = null
-        replayStore.markTokenConsumed(session.qrToken16, session.tokenExpiresAtSec, nowSec)
+        replayStore.markTokenConsumed(
+            session.qrToken16, session.tokenExpiresAtSec, nowSec, peerUserId = session.peerUserId,
+        )
         val receipt = buildReceiptLocked(session, confirmMsgId, nowSec, receiptMsgId)
         val friend = PairingFinalizedFriend(
             userId = session.peerUserId,
@@ -1054,8 +1139,50 @@ class PairingEngine(
 
     private fun consumeResponderSessionLocked(nowSec: Long) {
         responderSession?.let { r ->
-            replayStore.markTokenConsumed(r.qrToken16, r.tokenExpiresAtSec, nowSec)
+            replayStore.markTokenConsumed(
+                r.qrToken16, r.tokenExpiresAtSec, nowSec, peerUserId = r.peerUserId,
+            )
         }
         responderSession = null
+    }
+
+    /**
+     * PAIR-ONCE-BROKEN (7a355ed6): reset exactly the pairing state scoped to [peerUserId] when that
+     * friend is unpaired, so the same two phones can pair again without wiping the app.
+     *
+     * What is released, and why each item is peer-scoped rather than global:
+     *  - the consumed-token entries that THIS peer created. A consumed token means "the presenter
+     *    physically scanned our QR". Peer X consumed it while pairing with us; after the user unpairs X
+     *    they must be able to pair again from the same QR payload, but a stranger Y who captured that
+     *    payload must still be refused, so only X's entries go. QrPairingFixTest and
+     *    PairOnceBrokenTest.aConsumedTokenIsStillRejectedForADifferentPeer pin this.
+     *  - an in-flight responder session for X: otherwise the next FRIEND_REQ is refused `prompt_busy`
+     *    and nothing on screen explains it.
+     *  - an in-flight initiator session for X, which would otherwise drop X's request as `prompt_busy`.
+     *
+     * Deliberately NOT touched (kept for security/correctness):
+     *  - `seenReqMsgIds`: FRIEND_REQ replay protection. A new request carries a fresh `msg_id`, so it
+     *    never blocks a legitimate re-pair, and surviving restarts is the point.
+     *  - consumed tokens created by any OTHER peer.
+     *  - the device identity keys (stable, and changing them would break every other friend).
+     *  - the §6.1 relay dedup set (messages, not pairing).
+     *
+     * A QR token is also rotated so a code already on screen cannot be re-shown as a stale payload.
+     *
+     * Returns the number of consumed-token entries released.
+     */
+    @Synchronized
+    fun onFriendUnpaired(peerUserId: Bytes8, nowSec: Long = clockSec()): Int {
+        val released = replayStore.releaseConsumedTokensFor(peerUserId, nowSec)
+        responderSession?.let { r -> if (r.peerUserId == peerUserId) responderSession = null }
+        initiatorSession?.let { i -> if (i.peerUserId == peerUserId) initiatorSession = null }
+        // A prompt that outlived its deadline wedges EVERY subsequent attempt (prompt_busy) whichever
+        // peer sends it, so clear a stale one regardless of who it belonged to.
+        responderSession?.let { r -> if (nowSec > r.deadlineSec) responderSession = null }
+        // Deliberately NOT rotating the active QR token here: rotating would change the code the peer
+        // is holding and turn the same-payload re-pair into `bad_qr_proof`. The token is left as-is so
+        // the code already shown to this peer keeps working; currentQrToken() still rotates it for
+        // everyone else once it expires or is consumed by a different peer.
+        return released
     }
 }

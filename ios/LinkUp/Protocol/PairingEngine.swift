@@ -177,7 +177,20 @@ public final class PairingEngine {
 
     private struct PersistedConsumedTokens: Codable {
         let version: Int
-        let entries: [String: UInt32] // sha256(t).hexString -> expiresAt
+        /// v1: `sha256(t).hexString -> expiresAt`. Still decoded so an older file keeps working.
+        let entries: [String: UInt32]
+        /// v2: the peer that consumed each token, and whether an unpair released it for that peer only.
+        var peers: [String: String]? = nil
+        var released: [String]? = nil
+    }
+
+    /// PAIR-ONCE-BROKEN (7a355ed6): a consumed token remembers WHICH peer consumed it, so an unpair can
+    /// release exactly that peer's entry instead of wiping the cache (which would let a stranger reuse
+    /// a token someone else consumed).
+    private struct ConsumedToken {
+        var expiresAt: UInt32
+        var peerUserIdHex: String?
+        var releasedForOwner: Bool = false
     }
 
     public let ownId: Data
@@ -198,8 +211,8 @@ public final class PairingEngine {
     /// Recently completed inbound session kept for 60 s so retried `FRIEND_CONFIRM`s re-emit `RECEIPT`.
     private var recentlyCompletedInbound: InboundPairingPrompt?
 
-    /// Persisted replay cache of consumed `SHA-256(t)` hashes -> expiry Unix seconds.
-    private var consumedTokenHashes: [Data: UInt32] = [:]
+    /// Persisted replay cache of consumed `SHA-256(t)` hashes -> expiry + the peer that spent it.
+    private var consumedTokenHashes: [Data: ConsumedToken] = [:]
 
     public init(
         ownId: Data,
@@ -260,23 +273,88 @@ public final class PairingEngine {
     }
 
     /// Marks a token as consumed in the persisted replay cache (survives restarts & friend deletions).
-    public func markTokenConsumed(_ token: Data, expiresAt: UInt32) {
+    public func markTokenConsumed(_ token: Data, expiresAt: UInt32, peerUserId: Data? = nil) {
         let hash = PairingCrypto.sha256(token)
         let cacheExpiry = expiresAt &+ UInt32(BLEConstants.clockSkewSec)
-        consumedTokenHashes[hash] = max(consumedTokenHashes[hash] ?? 0, cacheExpiry)
+        let peerHex = peerUserId?.hexString
+        let prev = consumedTokenHashes[hash]
+        if let prev {
+            if cacheExpiry > prev.expiresAt {
+                consumedTokenHashes[hash] = ConsumedToken(expiresAt: cacheExpiry,
+                                                          peerUserIdHex: peerHex ?? prev.peerUserIdHex,
+                                                          releasedForOwner: prev.releasedForOwner)
+            } else if prev.peerUserIdHex == nil, let peerHex {
+                // A legacy entry written before the peer binding existed is attributed, not extended,
+                // so an already-wedged install recovers without a wipe.
+                consumedTokenHashes[hash] = ConsumedToken(expiresAt: prev.expiresAt,
+                                                          peerUserIdHex: peerHex,
+                                                          releasedForOwner: prev.releasedForOwner)
+            }
+        } else {
+            consumedTokenHashes[hash] = ConsumedToken(expiresAt: cacheExpiry, peerUserIdHex: peerHex)
+        }
         if activeQRToken?.tokenHash == hash {
             activeQRToken = nil
         }
         schedulePersistConsumedTokens()
     }
 
-    public func isTokenConsumed(_ token: Data, now: UInt32? = nil) -> Bool {
+    /// Is this token already spent? `byPeer` is the peer presenting it: a token released by an unpair
+    /// is spent for everyone EXCEPT that peer. With no `byPeer` the strict answer is returned.
+    public func isTokenConsumed(_ token: Data, now: UInt32? = nil, byPeer: Data? = nil) -> Bool {
         let hash = PairingCrypto.sha256(token)
-        guard let expiry = consumedTokenHashes[hash] else { return false }
+        guard let entry = consumedTokenHashes[hash] else { return false }
+        if entry.releasedForOwner, let byPeer, entry.peerUserIdHex == byPeer.hexString {
+            return false
+        }
         if let ts = now {
-            return ts <= expiry
+            return ts <= entry.expiresAt
         }
         return true
+    }
+
+    /// PAIR-ONCE-BROKEN (7a355ed6): release the consumed-token entries [peerUserId] created, for that
+    /// peer only. The entries are KEPT (flagged, not deleted) so the token stays dead for any other
+    /// peer who captured the same QR; they still expire with the token.
+    @discardableResult
+    public func releaseConsumedTokens(forPeer peerUserId: Data) -> Int {
+        let peerHex = peerUserId.hexString
+        var released = 0
+        // Collect first, then mutate: never mutate a Dictionary while iterating it.
+        let owned = consumedTokenHashes.filter { $0.value.peerUserIdHex == peerHex && !$0.value.releasedForOwner }
+        for (hash, entry) in owned {
+            consumedTokenHashes[hash] = ConsumedToken(expiresAt: entry.expiresAt,
+                                                      peerUserIdHex: entry.peerUserIdHex,
+                                                      releasedForOwner: true)
+            released += 1
+        }
+        if released > 0 { schedulePersistConsumedTokens() }
+        return released
+    }
+
+    /// PAIR-ONCE-BROKEN (7a355ed6): reset exactly the pairing state scoped to [peerUserId] when that
+    /// friend is unpaired, so the same two phones can pair again without wiping the app.
+    ///
+    /// Released: the consumed-token entries this peer created, and any in-flight request/SAS prompt for
+    /// it (an in-flight prompt makes the next FRIEND_REQ fail `promptBusy` with nothing on screen).
+    /// Deliberately kept, for security: consumed tokens of every OTHER peer, the device identity keys,
+    /// and the §6.1 relay dedup set. The active QR token is NOT rotated -- rotating it would turn the
+    /// same-payload re-pair into `badQRProof`.
+    @discardableResult
+    public func onFriendUnpaired(_ peerUserId: Data) -> Int {
+        let released = releaseConsumedTokens(forPeer: peerUserId)
+        if let prompt = activeInboundPrompt, prompt.peerUserId == peerUserId {
+            activeInboundPrompt = nil
+        }
+        if let session = outboundSession, session.peerUserId == peerUserId {
+            outboundSession = nil
+        }
+        // A prompt that outlived its deadline wedges EVERY later attempt (promptBusy) whichever peer
+        // sends it, so clear a stale one regardless of who it belonged to.
+        if let prompt = activeInboundPrompt, nowProvider() > prompt.ackSentAt &+ Self.sasTimeoutSec {
+            activeInboundPrompt = nil
+        }
+        return released
     }
 
     /// Builds the device's `v=2` pairing QR URI with the active (or newly issued) single-use token.
@@ -506,7 +584,7 @@ public final class PairingEngine {
         guard let activeToken = activeQRToken else {
             return .drop(.expiredToken)
         }
-        if isTokenConsumed(activeToken.token, now: ts) {
+        if isTokenConsumed(activeToken.token, now: ts, byPeer: frame.srcId) {
             return .drop(.usedToken)
         }
         if ts > activeToken.expiresAt {
@@ -873,7 +951,7 @@ public final class PairingEngine {
             return .noActivePrompt
         }
         prompt.userConfirmed = true
-        markTokenConsumed(prompt.token, expiresAt: prompt.tokenExpiresAt)
+        markTokenConsumed(prompt.token, expiresAt: prompt.tokenExpiresAt, peerUserId: prompt.peerUserId)
 
         if let heldConfirm = prompt.pendingConfirm {
             if case let .completed(peer, receipt) = finalizeInboundPrompt(prompt, confirmFrame: heldConfirm, now: ts) {
@@ -888,7 +966,7 @@ public final class PairingEngine {
     /// Called when B's user taps Decline on the SAS prompt. Consumes token `t` and clears state.
     public func declineOnResponder(now: UInt32? = nil) {
         guard let prompt = activeInboundPrompt else { return }
-        markTokenConsumed(prompt.token, expiresAt: prompt.tokenExpiresAt)
+        markTokenConsumed(prompt.token, expiresAt: prompt.tokenExpiresAt, peerUserId: prompt.peerUserId)
         activeInboundPrompt = nil
     }
 
@@ -939,7 +1017,7 @@ public final class PairingEngine {
 
         // Inbound 60 s timeout from FRIEND_ACK on B
         if let prompt = activeInboundPrompt, ts > prompt.ackSentAt &+ Self.sasTimeoutSec {
-            markTokenConsumed(prompt.token, expiresAt: prompt.tokenExpiresAt)
+            markTokenConsumed(prompt.token, expiresAt: prompt.tokenExpiresAt, peerUserId: prompt.peerUserId)
             events.append(.inboundPromptTimeout(peerDisplayName: prompt.peerDisplayName))
             activeInboundPrompt = nil
         }
@@ -966,7 +1044,7 @@ public final class PairingEngine {
         confirmFrame: LinkUpFrame,
         now: UInt32
     ) -> FriendConfirmOutcome {
-        markTokenConsumed(prompt.token, expiresAt: prompt.tokenExpiresAt)
+        markTokenConsumed(prompt.token, expiresAt: prompt.tokenExpiresAt, peerUserId: prompt.peerUserId)
         let receipt = buildDirectReceipt(to: prompt.peerUserId, ackedMsgId: confirmFrame.msgId, now: now)
         let peer = PairedPeerResult(
             userId: prompt.peerUserId,
@@ -1007,14 +1085,17 @@ public final class PairingEngine {
     private static func loadConsumedTokens(
         from url: URL,
         now: UInt32?
-    ) -> (entries: [Data: UInt32], didModify: Bool) {
+    ) -> (entries: [Data: ConsumedToken], didModify: Bool) {
         guard let data = try? Data(contentsOf: url),
               let snapshot = try? JSONDecoder().decode(PersistedConsumedTokens.self, from: data),
-              snapshot.version == 1 else {
+              snapshot.version == 1 || snapshot.version == 2 else {
             return ([:], false)
         }
-        var loaded = [Data: UInt32]()
+        var loaded = [Data: ConsumedToken]()
         var didModify = false
+        // A v1 file has no peer binding and no released flag: those entries stay strict (spent for
+        // everyone) until the token expires, which is the safe default.
+        let releasedSet = Set(snapshot.released ?? [])
         for (hexHash, expiry) in snapshot.entries {
             guard let hash = Data(hexString: hexHash), hash.count == 32 else {
                 didModify = true
@@ -1024,14 +1105,28 @@ public final class PairingEngine {
                 didModify = true
                 continue
             }
-            loaded[hash] = expiry
+            loaded[hash] = ConsumedToken(
+                expiresAt: expiry,
+                peerUserIdHex: snapshot.peers?[hexHash],
+                releasedForOwner: releasedSet.contains(hexHash)
+            )
         }
         return (loaded, didModify)
     }
 
-    private static func writeConsumedTokens(_ snapshot: [Data: UInt32], to url: URL) {
-        let hexEntries = Dictionary(uniqueKeysWithValues: snapshot.map { ($0.key.hexString, $0.value) })
-        let payload = PersistedConsumedTokens(version: 1, entries: hexEntries)
+    private static func writeConsumedTokens(_ snapshot: [Data: ConsumedToken], to url: URL) {
+        var hexEntries = [String: UInt32]()
+        var peers = [String: String]()
+        var released = [String]()
+        for (hash, entry) in snapshot {
+            let hex = hash.hexString
+            hexEntries[hex] = entry.expiresAt
+            if let peer = entry.peerUserIdHex { peers[hex] = peer }
+            if entry.releasedForOwner { released.append(hex) }
+        }
+        let payload = PersistedConsumedTokens(version: 2, entries: hexEntries,
+                                              peers: peers.isEmpty ? nil : peers,
+                                              released: released.isEmpty ? nil : released)
         guard let data = try? JSONEncoder().encode(payload) else { return }
         let directory = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
