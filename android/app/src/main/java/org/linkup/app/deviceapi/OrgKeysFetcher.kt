@@ -22,13 +22,21 @@ import org.linkup.app.uplink.UplinkConfig
  * **The wire contract** (`GET /org/v1/keys`, 200, `application/json`), matched field-for-field with the
  * iOS half (`ios/LinkUp/Models/OrganizerKeyFetch.swift`) so both platforms read one shape:
  *
+ * The route exists on `feat/org-keys-endpoint` (not deployed yet). What it really answers, taken from
+ * `keysResponse()` in `server/org/keys.mjs`, is:
+ *
  * ```json
- * { "schema": "linkup-org-keys-v1", "ttl_sec": 1800,
- *   "keys": [ { "key_id": 1, "pk": "<64 hex>", "src_id": "<16 hex>", "label": "Nibiru desk" } ] }
+ * { "keys": [ { "key_id": 1, "pk_hex": "<64 hex>", "src_id": "<16 hex>",
+ *               "created_ts": 1797000000, "status": "active" } ],
+ *   "authoritative_key_ids": [1], "precedence": "server_wins",
+ *   "collisions": [ { "key_id": 1, "resolution": "server_wins", … } ], "server_time": 1797132100 }
  * ```
  *
- * A bare array (`[{"key_id":1,"pk":"…","label":"…"}]`, the `org_keys.json` shape) is accepted too, so a
- * static `keys.json` on the same origin works without a server change. `src_id` is optional but, when
+ * `pk_hex` is the wire spelling (`ORG_KEY_FIELDS`, and what the iOS DTO decodes); `pk` — the
+ * `org_keys.json` spelling — is accepted as well, so a static `keys.json` or a bare array works too.
+ * An optional `ttl_sec` (this route does not send one) overrides the default. `precedence` is recorded
+ * for the log and **never obeyed**: the client's order is fixed by the ruling, since letting the wire
+ * choose could hand `key_id 1` back to the repo-published demo key. `src_id` is optional but, when
  * present, must equal `SHA-256(pk)[0..8]` — the same binding §7.1 checks on the frame.
  *
  * The body is read **row by row**, exactly like iOS: one unusable row (a `key_id` outside 1..8, a `pk`
@@ -85,7 +93,15 @@ sealed class OrgKeysParse {
      * that publishes nothing yet, or a body whose every row was unusable) — the caller treats that as
      * "nothing to change", never as a revocation.
      */
-    data class Ok(val keys: List<OrganizerKey>, val ttlSec: Long, val skipped: Int) : OrgKeysParse()
+    data class Ok(
+        val keys: List<OrganizerKey>,
+        val ttlSec: Long,
+        val skipped: Int,
+        /** The server's own `precedence` token, recorded for the log. Never acted on: the client's
+         *  order is fixed by the ruling, because letting the wire choose could hand key_id 1 back to
+         *  the repo-published demo key. */
+        val precedence: String? = null,
+    ) : OrgKeysParse()
 
     /** Not a JSON body at all (a captive portal, an error page). The caller keeps the previous set. */
     data class Invalid(val reason: String) : OrgKeysParse()
@@ -101,6 +117,7 @@ object OrgKeysFeed {
         val text = body.trim()
         if (text.isEmpty()) return OrgKeysParse.Invalid("empty_body")
         var ttlSec = OrgKeysContract.DEFAULT_TTL_SEC
+        var precedence: String? = null
         val array: JSONArray?
         try {
             if (text.startsWith("[")) {
@@ -116,6 +133,7 @@ object OrgKeysFeed {
                 // iOS parity: `{}` (the route still being rolled out) is a valid "nothing published",
                 // not an error; `keys` present but not an array is a shape defect (iOS `parse` -> nil).
                 // `schema` is emitted by Android but never required, exactly as on iOS.
+                precedence = obj.optString("precedence", "").ifBlank { null }
                 val rawKeys = obj.optJSONArray("keys")
                 if (rawKeys == null && obj.has("keys") && !obj.isNull("keys")) {
                     return OrgKeysParse.Invalid("keys_shape")
@@ -126,7 +144,7 @@ object OrgKeysFeed {
             return OrgKeysParse.Invalid("malformed_json")
         }
 
-        if (array == null) return OrgKeysParse.Ok(emptyList(), ttlSec, skipped = 0)
+        if (array == null) return OrgKeysParse.Ok(emptyList(), ttlSec, skipped = 0, precedence = precedence)
         val byId = LinkedHashMap<Int, OrganizerKey>()
         var skipped = 0
         for (i in 0 until array.length()) {
@@ -138,7 +156,9 @@ object OrgKeysFeed {
             // 1..8 (§7.2); 0 is the self-signed/install slot and is never an organizer identity.
             if (id < 1 || id > BleSpec.MAX_ORG_KEYS) { skipped += 1; continue }
 
-            val pkText = obj.optString("pk", "")
+            // The desk route spells it `pk_hex` (server/org/keys.mjs ORG_KEY_FIELDS, and what the iOS
+            // DTO decodes); `pk` is the `org_keys.json` spelling a static file or bare array uses.
+            val pkText = if (obj.has("pk_hex")) obj.optString("pk_hex", "") else obj.optString("pk", "")
             if (!HEX64.matches(pkText)) { skipped += 1; continue }
             val pk = pkText.hexToBytes()
             if (pk.size != 32) { skipped += 1; continue }
@@ -158,7 +178,7 @@ object OrgKeysFeed {
             // Duplicate key_id: last row wins, the same rule the store applies (iOS `usableKeys`).
             byId[id] = OrganizerKey(keyId = id, publicKey = pk, label = label)
         }
-        return OrgKeysParse.Ok(byId.values.toList(), ttlSec, skipped)
+        return OrgKeysParse.Ok(byId.values.toList(), ttlSec, skipped, precedence)
     }
 }
 
@@ -183,6 +203,8 @@ sealed class OrgKeyFetchOutcome {
         val served: Int,
         /** Rows dropped for being unusable (bad hex, out-of-range id, src_id that does not match). */
         val skipped: Int,
+        /** The server's stated precedence token (`server_wins` today). Logged, never obeyed. */
+        val precedence: String? = null,
     ) : OrgKeyFetchOutcome()
 
     /** Nothing changed. [reason] is a stable word for the log; [keptKeys] is still the trusted set. */
@@ -284,6 +306,7 @@ class OrgKeysFetcher(
                         ttlSec = parsed.ttlSec,
                         served = parsed.keys.size,
                         skipped = parsed.skipped,
+                        precedence = parsed.precedence,
                     )
                 }
             }

@@ -16,33 +16,50 @@ The desk's **public** half is not a secret — `tools/org/desk_org_uri.mjs` prin
 `GET /org/v1/health` already advertises `org_key_id`. So the phone can simply ask for it, over the same
 HTTPS origin it already uses, and verify what it receives. That is what this branch adds for Android.
 
-## 2. The wire contract (what the desk must serve)
+## 2. The wire contract (what the desk actually serves)
 
 ```
 GET /org/v1/keys                     no Authorization header, no install identity
 200  application/json
 ```
 
+Copied from `keysResponse()` in `server/org/keys.mjs` (route implemented on `feat/org-keys-endpoint`,
+**not deployed** — see §5):
+
 ```json
 {
-  "schema": "linkup-org-keys-v1",
-  "ttl_sec": 1800,
   "keys": [
-    { "key_id": 1, "pk": "<64 lowercase hex>", "src_id": "332fdabfc91856f6", "label": "Nibiru desk" }
-  ]
+    { "key_id": 1, "pk_hex": "<64 lowercase hex>", "src_id": "332fdabfc91856f6",
+      "created_ts": 1797000000, "status": "active" }
+  ],
+  "authoritative_key_ids": [1],
+  "precedence": "server_wins",
+  "collisions": [
+    { "key_id": 1, "conflicts_with": "debug_bundled_demo_key",
+      "bundled_pk_hex": "d75a9801…", "bundled_src_id": "21fe31dfa154a261",
+      "served_pk_hex": "fc7eba49…", "served_src_id": "332fdabfc91856f6",
+      "resolution": "server_wins" }
+  ],
+  "server_time": 1797132100
 }
 ```
 
-* `keys` — 0..8 entries (§7.2 cap). `key_id` is 1..8; `0` is the self-signed install slot and is refused.
-* `pk` — 64 hex characters, either case (normalised to lowercase).
-* `src_id` — **optional**; when present it must equal `SHA-256(pk)[0..8]`, which is the same binding §7.1
-  checks on every frame. A mismatch rejects the whole response.
-* `ttl_sec` — **optional**, 1..86400, default 1800. It governs *refetching only* (§3, rule 2).
-* A bare array (`[{"key_id":1,"pk":"…","label":"…"}]`, i.e. the `org_keys.json` shape) is also accepted,
-  so a static file on the same origin works without a server change.
+Read defensively, because this is a network body:
 
-`key_id 1` is deliberately allowed: the live desk signs with `key_id 1`, and refusing it would make the
-whole feature a no-op on the deployment it exists for. See §4 for why that does not cost the demo key.
+* **`pk_hex`** is the wire spelling (`ORG_KEY_FIELDS`, and what the iOS DTO decodes). The
+  `org_keys.json` spelling **`pk`** is accepted too, so a static `keys.json` or a bare array
+  (`[{"key_id":1,"pk":"…","label":"…"}]`) works without a server change.
+* `key_id` — 1..8 (§7.2 cap). `0` is the self-signed install slot and is refused.
+* `src_id` — **optional**; when present it must equal `SHA-256(pk)[0..8]`, the same binding §7.1
+  checks on every frame. A mismatch costs only that row.
+* `created_ts`, `status`, `authoritative_key_ids`, `collisions`, `server_time` — ignored. No
+  `ttl_sec` is sent today; the client then uses its own default (1800 s, see the parity table in §5.1).
+* **`precedence` is recorded and never obeyed.** It says `server_wins`, which is the same order this
+  client implements — but the client's order comes from the ruling (§4), not from the wire, because a
+  body that could set precedence could hand `key_id 1` back to the repo-published demo key.
+* Rows are read one at a time (iOS parity): an unusable row costs only itself, a duplicate `key_id`
+  keeps the last row, `{}` is a valid "nothing published", and a body that is not JSON — or a `keys`
+  that is not an array — is refused whole.
 
 ## 3. The four trust rules
 

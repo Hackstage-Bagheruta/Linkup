@@ -201,6 +201,55 @@ class FetchedOrgKeyVerificationTest {
         assertEquals(key.keyId, (verdict as BroadcastVerifyResult.Valid).key.keyId)
     }
 
+    @Test
+    fun theRealDeskRouteBodyIsReadAndItsKeyWins() {
+        // Pinned VERBATIM from the real server code on feat/org-keys-endpoint (0208036), produced by:
+        //   node -e 'import("./server/org/keys.mjs").then(m => console.log(JSON.stringify(
+        //     m.keysResponse({ entries: [m.keyRecord({ keyId: 1, pkHex: "<live desk pk>",
+        //       createdTs: 1797000000, status: "active" })], serverTime: 1797132100 }))))'
+        // Note `pk_hex` (not `pk`), and the `collisions` block that states the key_id 1 resolution.
+        val serverBody = """
+            {"keys":[{"key_id":1,
+              "pk_hex":"fc7eba49104204372c61ffc0228da2427e89de23bc103f316d01f9eee8da249b",
+              "src_id":"332fdabfc91856f6","created_ts":1797000000,"status":"active"}],
+             "authoritative_key_ids":[1],"precedence":"server_wins",
+             "collisions":[{"key_id":1,"conflicts_with":"debug_bundled_demo_key",
+               "bundled_pk_hex":"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+               "bundled_src_id":"21fe31dfa154a261",
+               "served_pk_hex":"fc7eba49104204372c61ffc0228da2427e89de23bc103f316d01f9eee8da249b",
+               "served_src_id":"332fdabfc91856f6","resolution":"server_wins"}],
+             "server_time":1797132100}
+        """.trimIndent()
+
+        val store = OrgKeyStore(listOf(OrganizerKey(1, demoPk.hexToBytes(), "Demo Organizer (bundled)")))
+        val f = OrgKeysFetcher(
+            baseUrl = "https://desk.test",
+            transport = ScriptedTransport(mutableListOf(DeviceApiHttpResult(200, serverBody))),
+            clockSec = { nowSec },
+        )
+        val outcome = f.refresh()
+        assertTrue("the real body must be accepted, got $outcome", outcome is OrgKeyFetchOutcome.Fetched)
+        outcome as OrgKeyFetchOutcome.Fetched
+        assertEquals("one row served", 1, outcome.served)
+        assertEquals("no row skipped", 0, outcome.skipped)
+        assertEquals("`pk_hex` is what the wire sends", deskPk, outcome.keys.single().publicKey.toLowerHex())
+        assertEquals("server_wins is recorded", "server_wins", outcome.precedence)
+        store.trustFetched(outcome.keys)
+
+        // The live desk key now owns key_id 1; the bundled demo key cannot validate there.
+        assertEquals(deskPk, store.publicKeysById()[1]?.toLowerHex())
+        assertEquals(
+            "the demo key must not validate at a key_id the desk owns",
+            BroadcastVerifyResult.Invalid(DropReason.ORGANIZER_SOURCE),
+            store.verifyBroadcast(
+                signedAlert(
+                    "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60".hexToBytes(),
+                    1, "FIRE at the main gate", "919293a4b5c6d7e8",
+                ),
+            ),
+        )
+    }
+
     // ==== DELIVERABLE 2: the DEMO key is REFUSED at that id after the fetch ====================
 
     @Test
