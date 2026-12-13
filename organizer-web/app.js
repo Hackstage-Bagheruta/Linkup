@@ -27,6 +27,7 @@ import {
   resolveApiBase,
   reportActions,
   reportCounts,
+  STATUS_LABELS,
   utf8Length,
   validateAnnouncement,
   visibleReports,
@@ -62,6 +63,8 @@ const state = {
   sentLocal: [],
   announcementsRemote: [],
   announcementsOk: false,
+  /** Last detail-panel confirmation, kept until interaction or DETAIL_CONFIRM_MS. */
+  detailConfirm: null,
   pendingPayload: null,
   lastSyncTs: null,
   zoom: 1,
@@ -437,6 +440,15 @@ function renderDetail() {
   }
   box.hidden = false;
   const actions = reportActions(report);
+  // A confirmation ("Saved as Resolved.") used to vanish on the next 5 s poll, because this panel
+  // re-renders from scratch and the text lived only in the detached node. Keep it until the
+  // operator does something else or DETAIL_CONFIRM_MS passes - the toast already carries the same
+  // words for screen readers, so this is purely for people who look away for two seconds.
+  const kept = state.detailConfirm && state.detailConfirm.reportId === report.id
+    && Date.now() < state.detailConfirm.until
+    ? state.detailConfirm
+    : null;
+  if (!kept) state.detailConfirm = null;
   box.innerHTML = `
     <h3>${esc(report.categoryLabel)}</h3>
     <div class="report-meta">
@@ -460,7 +472,7 @@ function renderDetail() {
       ${actions.map((action) => `<button type="button" class="${action.status === "dismissed" ? "secondary-button" : "primary-button"}" data-action="${esc(action.status)}">${esc(action.label)}</button>`).join("")}
       <button type="button" class="secondary-button" id="close-detail">Close</button>
     </div>
-    <p class="form-status" id="detail-status" role="status" aria-live="polite"></p>`;
+    <p class="form-status" id="detail-status" role="status" aria-live="polite"${kept ? ` data-tone="${esc(kept.tone)}"` : " hidden"}>${esc(kept ? kept.message : "")}</p>`;
   $("#close-detail").addEventListener("click", () => {
     state.selectedId = null;
     renderList();
@@ -472,21 +484,55 @@ function renderDetail() {
   }
 }
 
+/**
+ * Upper bound on how long a detail-panel confirmation stays without interaction.
+ *
+ * Bounded on purpose: the panel is not a log, and a line that outlives the operator's attention
+ * is a line that lies about being news. The toast live region keeps the same words for anyone
+ * using a screen reader, so nothing is announced only here.
+ */
+const DETAIL_CONFIRM_MS = 30_000;
+
+let detailConfirmTimer = null;
+let detailConfirmInteraction = null;
+
+/** Keep a confirmation for this report for DETAIL_CONFIRM_MS or until the next interaction. */
+function keepDetailConfirmation(reportId, message, tone = "ok") {
+  state.detailConfirm = { reportId, message, tone, until: Date.now() + DETAIL_CONFIRM_MS };
+  if (detailConfirmTimer) clearTimeout(detailConfirmTimer);
+  if (detailConfirmInteraction) document.removeEventListener("pointerdown", detailConfirmInteraction, true);
+  const clear = () => {
+    state.detailConfirm = null;
+    if (detailConfirmTimer) clearTimeout(detailConfirmTimer);
+    detailConfirmTimer = null;
+    if (detailConfirmInteraction) document.removeEventListener("pointerdown", detailConfirmInteraction, true);
+    detailConfirmInteraction = null;
+    if (state.selectedId) renderDetail();
+  };
+  detailConfirmInteraction = clear;
+  // Capture phase, once, so it observes the next click without swallowing it.
+  document.addEventListener("pointerdown", clear, { capture: true, once: true });
+  detailConfirmTimer = setTimeout(clear, DETAIL_CONFIRM_MS);
+}
+
 async function updateReportStatus(reportId, status, button) {
   const previous = state.reports;
   if (button) button.disabled = true;
   setStatus($("#detail-status"), "Saving...", "info");
   try {
     state.reports = await api.setReportStatus(state.reports, reportId, status);
+    keepDetailConfirmation(reportId, `Saved as ${STATUS_LABELS[status] ?? status}. The next poll confirms it with the server.`, "ok");
     renderAll();
-    setStatus($("#detail-status"), `Saved as ${status}. The next poll confirms it with the server.`, "ok");
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
       state.reports = previous.filter((report) => report.id !== reportId);
       state.selectedId = null;
       renderAll();
     }
-    setStatus($("#detail-status"), error?.message ?? "Status update failed.", "error");
+    if (state.selectedId) {
+      keepDetailConfirmation(reportId, error?.message ?? "Status update failed.", "error");
+      renderDetail();
+    }
   } finally {
     if (button) button.disabled = false;
   }

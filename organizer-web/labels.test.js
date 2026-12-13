@@ -121,6 +121,20 @@ test("the desk stays keyboard reachable", () => {
   assert.ok(!/\bonclick=|\bonchange=|\boninput=|\bonmouseover=/i.test(appJs), "no inline event handlers in templates");
 });
 
+test("the detail confirmation is kept, and bounded", () => {
+  // "Saved as Resolved." used to be written into a node that the next 5 s poll threw away, so it
+  // flickered for under a second. The panel now renders it from state and clears it on the next
+  // interaction or after DETAIL_CONFIRM_MS - guard all three parts, because dropping any one of
+  // them brings the flicker (or an immortal line) back.
+  assert.match(appJs, /const DETAIL_CONFIRM_MS = 30_000;/, "the confirmation has a 30 s upper bound");
+  assert.match(appJs, /state\.detailConfirm = \{ reportId, message, tone, until: Date\.now\(\) \+ DETAIL_CONFIRM_MS \}/, "it records when it expires");
+  assert.match(appJs, /addEventListener\("pointerdown", clear, \{ capture: true, once: true \}\)/, "the next interaction clears it");
+  assert.match(appJs, /const kept = state\.detailConfirm && state\.detailConfirm\.reportId === report\.id/, "renderDetail reads it back from state");
+  assert.match(appJs, /\$\{kept \? ` data-tone="\$\{esc\(kept\.tone\)\}"` : " hidden"\}/, "and hides the line when there is nothing to say");
+  assert.match(appJs, /keepDetailConfirmation\(reportId, `Saved as \$\{STATUS_LABELS\[status\]/, "the success path goes through the keeper");
+  assert.ok(/^\s+STATUS_LABELS,$/m.test(appJs), "STATUS_LABELS is imported, not assumed in scope");
+});
+
 test("the shell declares language, landmark structure and named images", () => {
   assert.match(html, /<html lang="[a-z]{2}"/);
   assert.match(html, /<meta name="viewport"/);
