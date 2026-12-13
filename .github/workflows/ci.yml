@@ -105,6 +105,13 @@ jobs:
       # VENUE-HALO + REPORT-3VENUES: venues.json (incl. the derived beach_please box) is generated,
       # so it needs the same --check drift gate as the other fixtures.
       - run: python3 tools/map/build_venues.py --check && python3 tools/map/test_build_venues.py
+      # IOS-SCOPE-LINT (0c9926d0): the merge-only `error: invalid redeclaration of 'X'` class that cost
+      # three Mac round trips on feat/field-build-all (b8996d3: `sigma` at RadarUWBCoordinator.swift:422,
+      # fixed by hand in 9dcb257). `swiftc -parse` passes it and `swiftc -typecheck` cannot reach the body
+      # on Linux, so this is the only lane that sees it before the Mac. Self-test + negative control + the
+      # full ios/ scan, in one command. docs/ops/IOS-SCOPE-LINT.md.
+      - name: "iOS scope lint (no duplicate let/var binding in one brace scope)"
+        run: tools/ios/swift_scope_gate.sh
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
