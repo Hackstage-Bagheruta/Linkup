@@ -46,6 +46,17 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     /// `source` (gps | pdr | stationary), `hdg_acc_b`, `sigma_b`. Never coordinates, never a raw course.
     case velocitySample = "velocity_sample"
     #if DEBUG
+    /// FIND-X-BUTTON-HANG (task aeb2124f): one record per step of leaving Find — `close_tap` (the handler ran),
+    /// `stop_begin` / `stop_end` (the blocking teardown, with `elapsed_ms`), `stop_noop` (a tap that found Find
+    /// already closed, which is what a second tap during teardown becomes) and `stop_skipped` (a queued teardown that
+    /// belonged to a session a newer Find already replaced). Detail is `phase`, `friend_present`, `turn_active` and,
+    /// when known, `elapsed_ms` — booleans, a phase name and a duration, never a peer id and never a token.
+    ///
+    /// Additive LOG-v1 event under the `uwb_exchange` addendum rules (`docs/spec/LOG-v1-relay-counters.md`): an
+    /// existing name keeps its meaning, and Gate 2 tooling ignores an `ev` it does not grade. It is a new name rather
+    /// than a phase on `find_gate` because `find_gate` means "a Find start attempt and the condition that refused it",
+    /// and one tap in the field has to answer "handler ran / state was / teardown undid it" by itself.
+    case findClose = "find_close"
     /// UWB-GUIDED-TURN instrumentation: the Find guidance state changed (`walking` | `turning` | `settled`). Written
     /// on CHANGE only, so it is self-rate-limiting. Additive LOG-v1 event under the `relay_stats` addendum rules.
     case promptStateChanged = "prompt_state_changed"
@@ -672,6 +683,51 @@ public final class EventLogger {
                 "line": .string(String(line.prefix(240))),
             ]
         ))
+    }
+    /// FIND-X-BUTTON-HANG: one step of leaving Find. `phase` is one of `FindCloseLogEvent`'s five names;
+    /// `friend_present` is whether Find still had a friend when the step ran (the X must see `true` at the tap and
+    /// `false` at `stop_begin`); `elapsed_ms` is how long the blocking teardown took, present only on `stop_end`.
+    /// No peer id and no token: the whole record is two booleans, a phase name and a duration.
+    public func logFindClose(phase: String, friendPresent: Bool, turnActive: Bool, elapsedMs: Int? = nil,
+                             nowMs: Int64? = nil) {
+        var detail: [String: LogDetailValue] = [
+            FindCloseLogEvent.phaseKey: .string(phase),
+            FindCloseLogEvent.friendPresentKey: .bool(friendPresent),
+            FindCloseLogEvent.turnActiveKey: .bool(turnActive),
+        ]
+        if let elapsedMs {
+            detail[FindCloseLogEvent.elapsedKey] = .int(elapsedMs)
+        }
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .findClose,
+            peer: nil,
+            detail: detail
+        ))
+    }
+
+    /// The `detail` values and keys of `find_close`. Pinned by a test: a renamed phase silently breaks the one grep
+    /// a field run is read with, instead of failing anything.
+    public enum FindCloseLogEvent {
+        public static let phaseKey = "phase"
+        public static let friendPresentKey = "friend_present"
+        public static let turnActiveKey = "turn_active"
+        public static let elapsedKey = "elapsed_ms"
+
+        /// The tap handler ran, while Find still had a friend.
+        public static let tap = "close_tap"
+        /// The blocking teardown (NI invalidate + CoreMotion stop) started.
+        public static let begin = "stop_begin"
+        /// The blocking teardown returned, with `elapsed_ms`.
+        public static let end = "stop_end"
+        /// A tap that found Find already closed — a retry during teardown lands here, and that is the whole point.
+        public static let noop = "stop_noop"
+        /// A queued teardown skipped because a newer Find session replaced the one it belonged to.
+        public static let skipped = "stop_skipped"
+
+        /// Every phase, in the order one field tap produces them.
+        public static let all = [tap, begin, end, noop, skipped]
     }
     /// UWB-FIND-TOKEN: the exchange's own status line (no token bytes, no peer id).
     public func logUWBExchange(line: String, nowMs: Int64? = nil) {

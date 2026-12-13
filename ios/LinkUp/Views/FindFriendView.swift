@@ -115,6 +115,12 @@ struct FindFriendView: View {
                         Image(systemName: "chevron.down.circle.fill")
                             .font(.title)
                             .foregroundStyle(LUColor.textSecondary)
+                            // FIND-X-BUTTON-HANG (task aeb2124f): the glyph is 28 pt, so a bare symbol Button is
+                            // tappable only across those 28 pt. 44 pt frame + explicit hit shape = the platform
+                            // minimum, in a corner of a fullScreenCover where a miss reads as a dead button.
+                            .frame(minWidth: FindChromeMetrics.minTapTarget,
+                                   minHeight: FindChromeMetrics.minTapTarget)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Back to Compass")
                     .accessibilityIdentifier("find.minimize")
@@ -130,6 +136,12 @@ struct FindFriendView: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.title)
                         .foregroundStyle(LUColor.textSecondary)
+                        // FIND-X-BUTTON-HANG (task aeb2124f): same rule as the chevron. This is the reported
+                        // "does nothing" control: at 28 pt the target was below the 44 pt minimum, so a tap that
+                        // visibly landed on the glyph could miss it entirely, intermittently.
+                        .frame(minWidth: FindChromeMetrics.minTapTarget,
+                               minHeight: FindChromeMetrics.minTapTarget)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Close Find")
                 .accessibilityIdentifier("find.close")
@@ -326,14 +338,19 @@ struct FindFriendView: View {
 
     @ViewBuilder
     private func requestPinButton(for friend: PairedFriend, label: String, now: Date) -> some View {
-        let recentlyRequested = pinRequestedAt.map { now.timeIntervalSince($0) < 10 } ?? false
+        // FIND-X-BUTTON-HANG (task aeb2124f): this used to be `.disabled(true)` for 10 s with a label that only
+        // changed on the same 0.5 s tick the whole screen redraws on — the second half of "some buttons do not work
+        // sometimes". The countdown now comes from the pure `FindPinCooldown`, so a disabled button always says how
+        // long it is disabled for, and `isEnabled` is the same arithmetic the label uses.
+        let remaining = FindPinCooldown.remaining(lastRequestedAt: pinRequestedAt, now: now)
+        let recentlyRequested = !FindPinCooldown.isEnabled(lastRequestedAt: pinRequestedAt, now: now)
         Button {
             if appState.sendPinRequest(to: friend) {
                 pinRequestedAt = now
             }
         } label: {
             Label(
-                recentlyRequested ? "Location requested" : label,
+                recentlyRequested ? FindPinCooldown.label(remaining: remaining, readyLabel: label) : label,
                 systemImage: recentlyRequested ? "checkmark.circle.fill" : "location.magnifyingglass"
             )
             .font(.subheadline.weight(.semibold))
@@ -515,6 +532,12 @@ struct FindFriendView: View {
                 } label: {
                     Text(Radar6Wording.turnAgain)
                         .font(.caption.weight(.semibold))
+                        // FIND-X-BUTTON-HANG (task aeb2124f): a `.caption` text button is ~22 pt tall, i.e. half the
+                        // minimum target. Same defect class as the X: the control is visible, the tap region is not.
+                        .padding(.vertical, 11)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: FindChromeMetrics.minTapTarget)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("find.turn.again")
             } else if appState.isFindingTurn {
@@ -531,6 +554,13 @@ struct FindFriendView: View {
                 } label: {
                     Text("Cancel")
                         .font(.caption.weight(.semibold))
+                        // FIND-X-BUTTON-HANG (task aeb2124f): identical to "Turn again" above — this is the button
+                        // that reads as "cancel did nothing" when the tap misses, because the turn-start prompt it
+                        // falls back to is already on screen.
+                        .padding(.vertical, 11)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: FindChromeMetrics.minTapTarget)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("find.turn.cancel")
             } else if friend != nil {
