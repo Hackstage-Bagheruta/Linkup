@@ -137,6 +137,13 @@ struct FindFriendView: View {
             Spacer()
             if let pinFind {
                 pinSection(pinFind, friend: friend, pairedFriend: pairedFriend, now: now)
+            } else if liveArrowShown(friend: friend) {
+                // #9044 / rares REQ: no pin, but the live GPS bearing is known (F2 + wedge <= 25°) — show the same
+                // arrow + ±sigma wedge the Compass dial shows, so dial and Find never disagree.
+                compassSection(friend: friend)
+                if let pairedFriend {
+                    requestPinButton(for: pairedFriend, label: PinWording.requestLocation, now: now)
+                }
             } else {
                 noPinSection(name: name, friend: friend, pairedFriend: pairedFriend, now: now)
             }
@@ -273,7 +280,9 @@ struct FindFriendView: View {
                 .font(.system(size: 32, weight: .bold, design: .rounded))
                 .foregroundStyle(LUColor.textPrimary)
                 .accessibilityIdentifier("find.ble.nearby")
-            distanceText(Radar6Wording.findDistance(friend) ?? Radar6Wording.cardDistance(friend))
+            // #9044: honest band copy ("nearby" / "distance uncertain"), never "close by" for a GPS error bar.
+            distanceText(appState.findCompass?.distanceText ?? Radar6Wording.findDistance(friend)
+                ?? Radar6Wording.cardDistance(friend))
             Text("Request \(name)'s location pin to get a compass arrow.")
                 .font(.footnote)
                 .foregroundStyle(LUColor.textSecondary)
@@ -315,7 +324,18 @@ struct FindFriendView: View {
         .accessibilityIdentifier("find.requestLocation")
     }
 
-    /// FIND-COMPASS (a72003be, docs/spec/FIND-COMPASS.md) for a friend without a pin: unchanged behaviour.
+    /// True when the live FIND-COMPASS tick would draw an arrow right now (same rule as the Compass dial).
+    private func liveArrowShown(friend: Radar6Friend?) -> Bool {
+        guard friend != nil else { return false }
+        if case .arrow = FindCompass.screen(appState.findCompass, hasFriend: true, headingDeg: appState.headingDegrees,
+                                            headingAccuracyDeg: appState.findCompassHeadingAccuracyDeg) {
+            return true
+        }
+        return false
+    }
+
+    /// FIND-COMPASS (a72003be, docs/spec/FIND-COMPASS.md) for a friend without a pin: shown only while the live
+    /// bearing is known (`liveArrowShown`); otherwise `noPinSection`.
     @ViewBuilder
     private func compassSection(friend: Radar6Friend?) -> some View {
         // The mode comes from `FindCompass.step`, stepped once per radar tick. Arrow only when the bearing is
