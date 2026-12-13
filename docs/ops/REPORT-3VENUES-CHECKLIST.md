@@ -12,6 +12,18 @@ Automated equivalent (no phones): `node --test core/reports/*.test.mjs`, `node c
 `report_inside_halo_ok`, `report_inside_beach_please_ok`, `report_outside_all_three_rejected` in
 `core/reports/traces/report_vectors.json` are the same four cases this checklist walks through by hand.
 
+> **Reviewer note — two mobile suites are RED on this branch, on purpose.** Adding a third venue to
+> `fixtures/map/venues.json` makes two pinned mobile expectations fail until the mobile halves of
+> `4a5e5911` land (they need build slots, queued behind `android/rename/organdroid`):
+> - `ios/LinkUpTests/VenueSelectionTests.swift:88` — `XCTAssertEqual(catalog.venues.count, 2)`;
+> - `android/app/src/test/java/org/linkup/app/protocol/FieldReportEndToEndTest.kt:152` —
+>   `venueBoundsMatchFixturesVenuesJsonSelectionBboxes` (fixture-derived expectation vs the two hardcoded
+>   `ReportConstants.VENUE_BOUNDS` literals).
+>
+> Both are owned by the mobile halves, not by the core branch, and both are tracked by NEED messages on the
+> task thread. Nothing in the fixtures/core half is being relaxed to hide them, and no test in this branch
+> is skipped: everything I own runs green. Do not read either red as a regression in the report bounds.
+
 ## 0. Preconditions (check before leaving the desk)
 
 1. **Venue registry is the three-venue one.** `fixtures/map/venues.json` lists `nibiru`, `halo`,
@@ -90,14 +102,14 @@ the hall). Probe: **44.475200 N, 26.069000 E**.
 Admission box: **lat 43.960176 … 43.964269, lon 28.645732 … 28.650384**.
 Probe: the middle of the sand, **43.961921 N, 28.647915 E** (the sand polygon's own area centroid).
 
-> **This box sits entirely inside Nibiru's** — Beach Please is the beach frontage of the same resort. Two
-> consequences a tester must not report as a bug:
+> **This box sits entirely inside Nibiru's** — Beach Please is the beach frontage of the same resort.
+> A tester must not report this as a bug:
 > - Reports on the sand would be accepted by Nibiru's box anyway; what this section proves is that the fix is
 >   attributed to **Beach Please**, i.e. the tighter box wins (see `resolveVenueId`).
-> - At the north-west corner of the beach box (~43.9642 N, 28.6458 E) the venue *pill* may still say
->   **Nibiru** (the pill's picker uses nearest centre) while the report is attributed to `beach_please`.
->   Known divergence, pinned in `core/reports/venue_bounds.test.mjs`; do not "fix" it in the field. Test at the
->   probe point above, where both agree on **Beach Please**.
+> - The venue *pill* uses the SAME rule, so the pill and the report label cannot disagree: inside this box —
+>   including at its north-west corner (~43.9642 N, 28.6458 E), where the old nearest-centre picker answered
+>   `Nibiru` — both must say **Beach Please**. If a phone shows `Nibiru` anywhere on the sand, the mobile half
+>   has not ported `pickVenueForFix` yet; file it against that half, not against the box.
 
 1. **Both phones:** open **Map**, tap the venue pill → **Beach Please**.
    - Phone A must show pill `Beach Please`; same on Phone B. The map framed on the sand (default zoom 17.5).
@@ -145,7 +157,7 @@ from the desk with a simulated location.
 | Report enabled at the sand but dot never reaches Phone B | BLE relay, not bounds | relay/transport, not this task |
 | Report disabled at the sand, message `Reports work only inside the festival area.` | app read only Nibiru + Halo literals (Android) / `VenueBounds` not reading the asset (iOS) | the queued mobile half of this task |
 | Report enabled everywhere, including Bucharest | mobile port widened the box instead of reading `selection_bbox` | the queued mobile half of this task |
-| Pill says `Nibiru` in the middle of the sand (43.961921, 28.647915) | picker divergence beyond the pinned corner | `core/map/venues.mjs` + mobile `selectVenue` port |
+| Pill says `Nibiru` anywhere on the sand (e.g. 43.961921, 28.647915) | mobile `selectVenue` still uses nearest centre instead of `pickVenueForFix` | the queued mobile half of this task |
 | Category sheet opens but `Send` stays disabled | no fresh fix (≤ 2 min) | phones, not code |
 
 ## 6. Provenance of the three boxes (for whoever reads a failure)
@@ -158,3 +170,6 @@ from the desk with a simulated location.
 
 No official festival map, no Beach Please logo, no Beach Please asset is used anywhere in this chain: only our
 own `tools/map/osm_export.json` copy and geometry derived from it.
+
+Both the pill and the report use one rule on every surface — the tightest containing `selection_bbox`
+(`core/map/venues.mjs` `pickVenueForFix`), exact-area tie to the earlier `venues.json` row.

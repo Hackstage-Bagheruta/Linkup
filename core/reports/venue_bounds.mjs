@@ -25,23 +25,23 @@
  *
  *   1. Admission needs no tie-break. `inBounds`/`inAnyVenueBounds` ask "is this inside ANY venue", so a box
  *      nested in another is simply redundant: every Beach Please fix was already a Nibiru fix.
- *   2. Attribution does. `resolveVenueId` answers "which venue does this fix count as", and it is decided by
- *      GEOMETRY, not by the fixture's row order: the TIGHTEST containing `selection_bbox` wins, because a
- *      tighter box is a more specifically located venue (a beach inside a resort). Only if two containing
- *      boxes have exactly the same area does the row order in `venues.json` decide, and that backstop is
- *      pinned by a test instead of being an accident of `Array.prototype.find`.
+ *   2. Attribution does. `resolveVenueId` answers "which venue does this fix count as": the TIGHTEST
+ *      containing `selection_bbox` wins, because a tighter box is a more specifically located venue (a beach
+ *      inside a resort). Only if two containing boxes have exactly the same area does the row order in
+ *      `venues.json` decide, and that backstop is pinned by a test instead of being an accident of
+ *      `Array.prototype.find`.
  *
- *     `resolveVenueId` is deliberately NOT the same rule as the map picker (`core/map/venues.mjs`
- *     `selectVenue`, nearest centre whose box contains the fix): nearest-centre mislabels the inland edge of
- *     a nested venue, where the outer venue's centre is closer than the inner venue's own centroid. The picker
- *     keeps its own precedence so this module stays pure and doc-agnostic; `venue_bounds.test.mjs` pins
- *     exactly where the two rules disagree (the north-west corner of the beach box), so nobody "fixes" one of
- *     them by accident.
+ *     ONE RULE (human-lead ruling, REPORT-3VENUES): `resolveVenueIdIn` delegates to
+ *     `core/map/venues.mjs` `pickVenueForFix`, which is also what the map picker (`selectVenue`) uses. So the
+ *     venue pill and the report attribution cannot disagree — a fix inside both `beach_please` and `nibiru`
+ *     is `beach_please` on both paths, including at the north-west corner of the beach box where the old
+ *     nearest-centre picker used to answer `nibiru`.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pickVenueForFix } from '../map/venues.mjs';
 
 /** Repo-relative path of the single truth. */
 export const VENUE_BOUNDS_SOURCE = 'fixtures/map/venues.json';
@@ -148,10 +148,6 @@ export function inVenueBounds(latE6, lonE6, venueId) {
   return latE6 >= b.minLatE6 && latE6 <= b.maxLatE6 && lonE6 >= b.minLonE6 && lonE6 <= b.maxLonE6;
 }
 
-function containsE6(b, latE6, lonE6) {
-  return latE6 >= b.minLatE6 && latE6 <= b.maxLatE6 && lonE6 >= b.minLonE6 && lonE6 <= b.maxLonE6;
-}
-
 /**
  * Which venue a fix counts as, given an already-derived bounds list (pure; used by the tests to prove the
  * tie-break on synthetic/nested boxes). Precedence, in this order:
@@ -162,12 +158,12 @@ function containsE6(b, latE6, lonE6) {
  * Returns `null` when the fix is inside no venue at all.
  */
 export function resolveVenueIdIn(bounds, latE6, lonE6) {
-  let best = null;
-  for (const b of bounds) {
-    if (!containsE6(b, latE6, lonE6)) continue;
-    if (best === null || b.selectionAreaDeg2 < best.selectionAreaDeg2) best = b;
-  }
-  return best ? best.venueId : null;
+  // Delegates to the single selection rule so the map pill and the report label can never disagree.
+  // The bounds' degree values are the same grid as the E6 twins (venues.json is generated with 6
+  // decimals, and venue_bounds.test.mjs pins that the E6 round trip is exact).
+  const venues = bounds.map((b) => ({ id: b.venueId, selection_bbox: [b.minLon, b.minLat, b.maxLon, b.maxLat] }));
+  const best = pickVenueForFix(venues, latE6 / 1e6, lonE6 / 1e6);
+  return best ? best.id : null;
 }
 
 /**
