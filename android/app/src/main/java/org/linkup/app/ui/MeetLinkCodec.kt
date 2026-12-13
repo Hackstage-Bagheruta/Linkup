@@ -101,10 +101,17 @@ object MeetLinkCodec {
      * Cuts the sentence on extended grapheme cluster boundaries so total UTF-8 bytes <= 280.
      * Never cuts the link. Empty trimmed sentence produces the link alone (no leading newline).
      */
-    fun formatMessage(sentence: String, poiId: String, lat: Double, lon: Double): MeetFormatResult {
-        val link = formatLink(poiId, lat, lon)
+    fun formatMessage(sentence: String, poiId: String, lat: Double, lon: Double): MeetFormatResult =
+        composeMessage(sentence, formatLink(poiId, lat, lon))
+
+    /**
+     * Shared 280-byte composer for any MEET/PIN last line: trims the sentence, cuts it on extended
+     * grapheme-cluster boundaries, appends U+2026, and never truncates [line]. Empty sentence means
+     * the line alone (no leading newline). PIN-1 (docs/spec/PIN-1.md §3) reuses this verbatim.
+     */
+    fun composeMessage(sentence: String, line: String): MeetFormatResult {
         var text = sentence.trim()
-        val budget = MeetLinkConstants.MAX_MESSAGE_BYTES - utf8Length(link) - 1 // 1 byte for '\n'
+        val budget = MeetLinkConstants.MAX_MESSAGE_BYTES - utf8Length(line) - 1 // 1 byte for '\n'
         var truncated = false
         if (utf8Length(text) > budget) {
             truncated = true
@@ -119,7 +126,7 @@ object MeetLinkCodec {
             }
             text = sb.toString().trimEnd() + MeetLinkConstants.ELLIPSIS
         }
-        val message = if (text.isEmpty()) link else "$text\n$link"
+        val message = if (text.isEmpty()) line else "$text\n$line"
         return MeetFormatResult(
             message = message,
             truncated = truncated,
