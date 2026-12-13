@@ -160,4 +160,7 @@ The whole MSG text stays within **280 UTF-8 bytes** (SPEC §5.3), with MEET-1's 
   deliberately avoids ties (float haversine), so ports prove half-away-from-zero rounding and `<=` here.
 - **Future pins on display**: parsing is clock-independent; at display time a pin whose `pinStatus` is
   `future` renders as plain text, `expired` renders the card in its "Pin expired" state (see `status` group).
+  Layering: the chat bubble decides (future → plain text, no Find button). `pinGuidance` still returns
+  `expired` / `Pin not valid yet` for a future pin because a card shown as fresh can become future on screen
+  if the receiver's clock is rolled back; that is the only way to reach that row, and why its vector stays.
 
