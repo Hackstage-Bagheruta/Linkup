@@ -667,6 +667,8 @@ public struct LinkUpFrame: Equatable, Hashable, Sendable {
             throw FrameValidationError.cannotRelay
         }
 
+        // RANGE-CARRIER-RX-PEER relies on this: an originator always writes hop_count 0 and only this relay path
+        // raises it, so a verified hop-0 frame names the phone that wrote it (CentralPeerBinder).
         let newHopCount = hopCount + 1
         let sigLen = type.hasTrailingSignature ? BLEConstants.signatureSize : 0
         let newTotalLen = BLEConstants.headerSize + (8 * Int(newHopCount)) + payload.count + sigLen

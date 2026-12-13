@@ -153,6 +153,9 @@ public final class LinkUpBLEManager: NSObject,
     private var peripheralsById: [UUID: CBPeripheral] = [:]
     /// Cached `peripheral.identifier -> PeerIdentity` (`SPEC.md §3.2`).
     private var identityByPeripheralId: [UUID: PeerIdentity] = [:]
+    /// RANGE-CARRIER-RX-PEER (da438063): `CBCentral.identifier -> user_id` for the write path, which the
+    /// peripheral-keyed map above can never answer (different UUID per role). `bleQueue`-only.
+    private var centralPeerBinder = CentralPeerBinder()
     /// Most recent known peripheral handle for each `user_id`.
     private var latestPeripheralIdByUserId: [Data: UUID] = [:]
     /// Most recent valid RSSI observed per peripheral handle.
@@ -369,6 +372,7 @@ public final class LinkUpBLEManager: NSObject,
             // BUGHUNT-1 F3: a stopped transport has no live links, so no half-reassembled frame can ever
             // complete. Keeping them would let a later reconnect's chunk at the same `frame_seq` mix with them.
             self.chunkReassembler.removeAll()
+            self.centralPeerBinder.removeAll()
             self.publishState(isScanning: false, isAdvertising: false, connectedCount: 0)
             self.log("BLE transport stopped")
         }
@@ -750,15 +754,22 @@ public final class LinkUpBLEManager: NSObject,
                     // trace, no relay, no dedup. It leaves the ordinary path here, before any frame decoding, and a
                     // Release build compiles none of this: `0x08` stays "Other → drop" (docs/SPEC.md §5.1).
                     if UWBRangeCarrier.looksLikeCarrier(completeFrame) {
-                        let peerUserId = identityByPeripheralId[centralId]?.userId
+                        let peerUserId = writerUserId(centralId)
                         debugRangeCarriersReceived += 1
-                        log("Debug RANGE carrier \(completeFrame.count) B (peer known: \(peerUserId != nil))")
-                        onDebugRangeCarrier?(completeFrame, peerUserId)
+                        if let peerUserId {
+                            log("Debug RANGE carrier \(completeFrame.count) B (peer known: true)")
+                            onDebugRangeCarrier?(completeFrame, peerUserId)
+                        } else {
+                            // RANGE-CARRIER-RX-PEER: not refused - parked until this central writes a frame
+                            // that names it (hop 0), then delivered with the right peer.
+                            let parkedCount = centralPeerBinder.park(carrier: completeFrame, centralId: centralId, now: now)
+                            log("Debug RANGE carrier \(completeFrame.count) B parked (peer unknown yet, \(parkedCount) waiting)")
+                        }
                         continue
                     }
                     #endif
                     let decoded = try? LinkUpFrame.decode(completeFrame)
-                    let peerId = identityByPeripheralId[centralId]?.userId
+                    let peerId = writerUserId(centralId)
                     eventLogger?.logRxFrame(
                         byteCount: completeFrame.count,
                         frame: decoded,
@@ -770,7 +781,7 @@ public final class LinkUpBLEManager: NSObject,
                     eventLogger?.logDrop(
                         reason: DropReason.oversized.rawValue,
                         frame: nil,
-                        peerId: identityByPeripheralId[centralId]?.userId
+                        peerId: writerUserId(centralId)
                     )
                     log("Dropped oversized reassembled frame (\(completeFrame.count) B)")
                 }
@@ -779,6 +790,41 @@ public final class LinkUpBLEManager: NSObject,
 
         // CoreBluetooth requires responding once to the first request in the batch.
         peripheral.respond(to: firstRequest, withResult: .success)
+    }
+
+    /// RANGE-CARRIER-RX-PEER: `AppState` authenticated a frame that `centralId` wrote (a `LOC` opened with paired
+    /// friend `userId`'s key). Only this call ever binds a central; carriers parked for it are delivered now.
+    public func bindVerifiedWriter(centralId: UUID, userId: Data, hopCount: UInt8) {
+        bleQueue.async { [weak self] in
+            guard let self else { return }
+            let released = self.centralPeerBinder.learnVerified(
+                centralId: centralId,
+                hopCount: hopCount,
+                srcId: userId,
+                now: Date()
+            )
+            #if DEBUG
+            if !released.isEmpty {
+                self.log("Debug RANGE carrier x\(released.count) released (writer verified)")
+                for carrier in released { self.onDebugRangeCarrier?(carrier, userId) }
+            }
+            #else
+            _ = released
+            #endif
+        }
+    }
+
+    /// RANGE-CARRIER-RX-PEER: the friend was removed; no central keeps naming them.
+    public func forgetWriterBinding(userId: Data) {
+        bleQueue.async { [weak self] in
+            self?.centralPeerBinder.forget(userId: userId)
+        }
+    }
+
+    /// The `user_id` of the central that wrote to our inbox: the peripheral-role map first (same UUID only when
+    /// CoreBluetooth happens to reuse it), then the binding learned from that central's verified hop-0 frames.
+    private func writerUserId(_ centralId: UUID) -> Data? {
+        identityByPeripheralId[centralId]?.userId ?? centralPeerBinder.userId(for: centralId)
     }
 
     // MARK: - Central Role Setup & Delegate (§3.2, §3.3, §6.2)
