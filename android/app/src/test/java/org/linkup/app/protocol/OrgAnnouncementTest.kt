@@ -218,15 +218,22 @@ class OrgAnnouncementTest {
         assertTrue(urgent.wantsBanner)
         assertFalse(page(listOf(item(frame, priority = 1))).announcements[0].wantsBanner)
 
-        // Review N1: out-of-range values are clamped into 0..2 (coerceIn), never passed through.
-        assertEquals(2, page(listOf(item(frame, priority = 9))).announcements[0].priority)
+        // Review N1 (ruling): junk priority must fail to the LEAST alarming state, never the most.
+        // 255 / 9 / 3 all become 0 (no banner) and -1 / -7 clamp up to 0; only a legitimate 0..2
+        // keeps its emphasis. Nothing rendered is taken from this field — it is emphasis only.
+        assertEquals(0, page(listOf(item(frame, priority = 9))).announcements[0].priority)
+        assertEquals(0, page(listOf(item(frame, priority = 255))).announcements[0].priority)
+        assertEquals(0, page(listOf(item(frame, priority = 3))).announcements[0].priority)
         assertEquals(0, page(listOf(item(frame, priority = -1))).announcements[0].priority)
-        assertEquals(2, OrgAnnouncementFeed.sanitizePriority(255))
-        assertEquals(2, OrgAnnouncementFeed.sanitizePriority(3))
+        assertEquals(0, OrgAnnouncementFeed.sanitizePriority(255))
+        assertEquals(0, OrgAnnouncementFeed.sanitizePriority(3))
+        assertEquals(0, OrgAnnouncementFeed.sanitizePriority(Int.MAX_VALUE))
+        assertEquals(0, OrgAnnouncementFeed.sanitizePriority(-7))
+        assertEquals(0, OrgAnnouncementFeed.sanitizePriority(Int.MIN_VALUE))
+        // …and a legitimate value keeps exactly what the desk sent.
         assertEquals(2, OrgAnnouncementFeed.sanitizePriority(2))
         assertEquals(1, OrgAnnouncementFeed.sanitizePriority(1))
         assertEquals(0, OrgAnnouncementFeed.sanitizePriority(0))
-        assertEquals(0, OrgAnnouncementFeed.sanitizePriority(-7))
         assertEquals(OrgAnnouncementFeed.MAX_PRIORITY, 2)
     }
 

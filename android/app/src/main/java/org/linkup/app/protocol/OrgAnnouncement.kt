@@ -196,14 +196,20 @@ object OrgAnnouncementFeed {
     }
 
     /**
-     * Clamps the desk priority into the contract's `0..2`.
+     * Priority as the UI is allowed to use it: `0..2`, and **junk fails to the least alarming state**.
      *
-     * Review N1: an out-of-range value is coerced to the nearest legal value (`coerceIn`) instead of
-     * being passed through or collapsed to 0. Priority only decides UI emphasis — a clamped 2 can
-     * raise the banner, but nothing about *what* is shown is taken from this field, so clamping
-     * cannot widen what the app trusts.
+     * Review N1 (ruling): a value above [MAX_PRIORITY] becomes `0` — never the maximum — and anything
+     * below [MIN_PRIORITY] is coerced up to `0`. So `255`, `3` and `-7` all lose their emphasis,
+     * while a legitimately parsed `0..2` keeps it.
+     *
+     * Why it matters: priority decides **emphasis only** — nothing rendered, trusted or displayed is
+     * taken from this field (what an announcement *says* comes from the signed frame). Clamping a
+     * junk byte upward to the maximum is precisely how a malformed or hostile announcement ends up
+     * shouting at a crowd, so an unparseable value must fail to the least alarming state, never to
+     * the most. The only cost is a missed banner on a value the desk never legitimately produces.
      */
-    fun sanitizePriority(raw: Int): Int = raw.coerceIn(MIN_PRIORITY, MAX_PRIORITY)
+    fun sanitizePriority(raw: Int): Int =
+        if (raw > MAX_PRIORITY) MIN_PRIORITY else raw.coerceIn(MIN_PRIORITY, MAX_PRIORITY)
 
     private fun isHex16(value: String): Boolean =
         value.length == 16 && value.all { it.isDigit() || it in 'a'..'f' }
