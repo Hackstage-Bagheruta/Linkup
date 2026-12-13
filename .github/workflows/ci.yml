@@ -144,6 +144,7 @@ jobs:
       # of a cross-platform contract, not a JS unit test. tools/check_vectors.mjs picks up its generator
       # automatically (core/ranging/gen_velocity_bearing.mjs).
       - run: node --test core/ranging/velocity_bearing.test.mjs
+      - run: node --test tools/ranging/bearing_error_budget.test.mjs
       - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js organizer-web/seed.test.mjs organizer-web/api.test.js organizer-web/poll.test.js organizer-web/labels.test.js organizer-web/a11y.test.js
       # BUGHUNT-3 (fb8749a3) cross-platform parity gate: fails on a new iOS/Android divergence from core and on
       # a documented one that stops reproducing without the audit doc moving with it.
