@@ -42,7 +42,7 @@ itself answers, stays "live", and states the heat uplink is down.
 ```bash
 curl -sS -A "$UA" -X POST 'https://linkup.zuik.us.to/org/v1/session' \
   -H 'Content-Type: application/json' -H 'Accept: application/json' \
-  -d '{"user":"mara.desk","pass":"NibiruDesk2026!x"}' -D - -o login-mara.json -w 'HTTP %{http_code}\n'
+  -d "{\"user\":\"mara.desk\",\"pass\":\"$DESK_PASS\"}" -D - -o login-mara.json -w 'HTTP %{http_code}\n'
 ```
 
 `HTTP 200`, `content-type: application/json; charset=utf-8`, `cache-control: no-store`, no `Set-Cookie`
@@ -278,7 +278,7 @@ for f in app.js api.js domain.js poll.js styles.css; do
 done
 
 TOK=$(curl -sS -A "$UA" -X POST "$H/org/v1/session" -H 'Content-Type: application/json' \
-  -d '{"user":"mara.desk","pass":"NibiruDesk2026!x"}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
+  -d "{\"user\":\"mara.desk\",\"pass\":\"$DESK_PASS\"}" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
 
 for p in reports heat venues announcements; do
   curl -sS -A "$UA" -H "Authorization: Bearer $TOK" "$H/org/v1/$p" -o "p-$p.json" \

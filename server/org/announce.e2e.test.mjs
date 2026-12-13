@@ -51,7 +51,12 @@ const ORG_KEYS = Object.freeze({ 1: ORG_PK });
 const T0 = 1_797_100_000;
 
 const DESK_USER = 'mara.desk';
-const DESK_PASS = 'NibiruDesk2026!x';
+/**
+ * A FIXTURE password, never a real one: `boot()` is an in-memory server and `deskSession()` creates this
+ * account itself (`POST /org/v1/users`), so the string only has to match itself. The live desk password was
+ * committed here by mistake and is now on origin; it must never come back into a repo file.
+ */
+const DESK_PASS = 'fixture-desk-pass-not-live';
 const BOOTSTRAP_TOKEN = 'announce-e2e-bootstrap-lead-0123456789';
 
 const hex = (buf) => Buffer.from(buf).toString('hex');
