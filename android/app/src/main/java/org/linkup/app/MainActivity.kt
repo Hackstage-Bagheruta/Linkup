@@ -66,6 +66,9 @@ import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.ble.Radar6FindBridge
 import org.linkup.app.ble.Radar6ListEntry
 import org.linkup.app.ble.StageCardState
+import org.linkup.app.ble.radar6SourceHints
+import org.linkup.app.ble.radar6TurnBearingText
+import org.linkup.app.ble.radar6TurnProgressText
 import org.linkup.app.ble.canvasPoints
 import org.linkup.app.debug.DeveloperTools
 import org.linkup.app.map.FestivalMapView
@@ -209,6 +212,9 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var radar6FindOverlay: Radar6FindOverlay? = null
     private var radar6FindPeerId: String? = null
     private var radar6FindPeerName: String? = null
+    private var radar6FindPeerBytes: Bytes8? = null
+    private var radar6TurnActive: Boolean = false
+    private var radar6TurnRssiDbm: Int? = null
 
     // Tab 1: Conversations
     private lateinit var notificationsOffBanner: LinearLayout
@@ -344,6 +350,15 @@ class MainActivity : Activity(), LinkUpUiListener {
             context = this,
             onHeadingChanged = { heading ->
                 currentHeadingDeg = heading
+                // LOC-RSSI-EST C2: one (heading, RSSI) pair per compass update while a turn runs.
+                if (radar6TurnActive) {
+                    val bridge = bleService as? Radar6FindBridge
+                    val peerId = radar6FindPeerBytes
+                    val rssi = radar6TurnRssiDbm
+                    if (bridge != null && peerId != null && rssi != null) {
+                        bridge.addRadar6TurnSample(peerId, heading, rssi)
+                    }
+                }
                 runOnUiThread { updateRadarOnly() }
             },
             onSensorAccuracyChanged = { accuracy ->
@@ -1566,9 +1581,21 @@ class MainActivity : Activity(), LinkUpUiListener {
         val precision = point?.let { "\u00B1${it.haloM.roundToInt()} m \u00B7 ${it.labelKind}" }
             ?: "No GPS fix yet"
         val age = snapshot?.ageSec?.let { "$it s ago" } ?: "just now"
+        // LOC-FUSE §4: the fused method badge, the imprecise hint for points, and the honest
+        // "RSSI only" wording for no-direction entries (they have no conflict flag).
+        val hints = radar6SourceHints(
+            sources = point?.sources ?: listEntry?.sources.orEmpty(),
+            imprecise = snapshot?.imprecise == true,
+            isListEntry = listEntry != null,
+        )
+        val message = buildString {
+            append("$distance\nUpdated $age \u00B7 $precision")
+            hints?.label?.takeIf { it.isNotBlank() }?.let { append("\n$it") }
+            hints?.detail?.let { append("\n$it") }
+        }
         AlertDialog.Builder(this, dialogTheme())
             .setTitle(name)
-            .setMessage("$distance\nUpdated $age \u00B7 $precision")
+            .setMessage(message)
             .setPositiveButton("Find") { _, _ -> startRadar6Find(peerIdHex, name) }
             .setNegativeButton("Close", null)
             .show()
@@ -1580,6 +1607,9 @@ class MainActivity : Activity(), LinkUpUiListener {
         bridge.startRadar6Find(peerId)
         radar6FindPeerId = peerIdHex
         radar6FindPeerName = name
+        radar6FindPeerBytes = peerId
+        radar6TurnActive = false
+        radar6TurnRssiDbm = null
         radar6FindOverlay?.show(name)
         updateRadar6FindOverlay()
     }
@@ -1588,10 +1618,30 @@ class MainActivity : Activity(), LinkUpUiListener {
         // Guard: onStop and selectTab both call this; the service stop is idempotent, but repeated
         // calls should not hide/relog anything.
         if (radar6FindPeerId == null && radar6FindOverlay?.visibility != View.VISIBLE) return
+        radar6TurnActive = false
+        (bleService as? Radar6FindBridge)?.stopRadar6Turn()
         (bleService as? Radar6FindBridge)?.stopRadar6Find()
         radar6FindPeerId = null
         radar6FindPeerName = null
+        radar6FindPeerBytes = null
+        radar6TurnRssiDbm = null
         radar6FindOverlay?.hide()
+    }
+
+    /** LOC-RSSI-EST C2: body-turn capture started from the Find overlay. */
+    private fun startRadar6TurnCapture() {
+        val bridge = bleService as? Radar6FindBridge ?: return
+        val peerId = radar6FindPeerBytes ?: return
+        bridge.startRadar6Turn(peerId)
+        radar6TurnActive = true
+        updateRadar6FindOverlay()
+    }
+
+    /** Cancels the current turn (keeps no cone); leaving Find calls the service stop as well. */
+    private fun stopRadar6TurnCapture() {
+        radar6TurnActive = false
+        (bleService as? Radar6FindBridge)?.stopRadar6Turn()
+        updateRadar6FindOverlay()
     }
 
     /** Pushes the service's Find snapshot into the overlay on the existing 1 s render cadence. */
@@ -1602,16 +1652,42 @@ class MainActivity : Activity(), LinkUpUiListener {
         val snapshot = bridge.radar6FindSnapshot()?.takeIf { it.peerIdHex == peerIdHex }
         val point = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
             ?.points?.firstOrNull { it.peerIdHex == peerIdHex }
-        val relativeBearingDeg = point?.let {
+        radar6TurnRssiDbm = snapshot?.rssiDbm
+        val gpsRelativeBearingDeg = point?.let {
             RadarHeading.relativeBearingDeg(it.bearingDeg, currentHeadingDeg, radarHeadingUp)
         }
+        // LOC-RSSI-EST C2: once a cone exists it wins over the (possibly absent) GPS arrow.
+        val turnEstimate = bridge.radar6TurnEstimate()
+        if (turnEstimate != null && radar6TurnActive) {
+            radar6TurnActive = false
+            bridge.stopRadar6Turn()
+        }
+        val turnRelativeBearingDeg = turnEstimate?.let {
+            RadarHeading.relativeBearingDeg(it.bearingDeg, currentHeadingDeg, radarHeadingUp)
+        }
+        val turnProgress = bridge.radar6TurnProgress()
+        val isListEntry = snapshot != null && snapshot.haloM == null
+        val hints = radar6SourceHints(
+            sources = snapshot?.sources ?: point?.sources.orEmpty(),
+            imprecise = snapshot?.imprecise == true,
+            isListEntry = isListEntry,
+        )
         overlay.update(
-            relativeBearingDeg = relativeBearingDeg,
+            relativeBearingDeg = turnRelativeBearingDeg ?: gpsRelativeBearingDeg,
             distanceM = snapshot?.distanceM ?: point?.distanceM,
             ageSec = snapshot?.ageSec,
             accuracyM = snapshot?.accuracyM ?: point?.haloM,
             label = snapshot?.label ?: point?.label,
             warmerColder = snapshot?.warmerColder ?: Radar6FindController.WarmerColder.NONE,
+            sourceLabel = hints?.label,
+            impreciseHint = hints?.detail,
+            turn = Radar6FindOverlay.TurnUi(
+                active = radar6TurnActive,
+                relativeBearingDeg = turnRelativeBearingDeg,
+                spreadDeg = turnEstimate?.spreadDeg,
+                progressText = turnProgress?.let { radar6TurnProgressText(it) },
+                bearingText = turnEstimate?.let { radar6TurnBearingText(it) },
+            ),
         )
     }
 
@@ -2648,6 +2724,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         // card so it never covers the heading toggle or the no-direction list.
         radar6FindOverlay = Radar6FindOverlay(this@MainActivity).apply {
             onExit = { stopRadar6Find() }
+            onStartTurn = { startRadar6TurnCapture() }
+            onCancelTurn = { stopRadar6TurnCapture() }
         }
         addView(radar6FindOverlay)
 

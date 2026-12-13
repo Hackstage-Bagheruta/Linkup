@@ -66,6 +66,7 @@ import org.linkup.app.protocol.Radar6
 import org.linkup.app.protocol.Radar6FindController
 import org.linkup.app.protocol.Radar6FixHistory
 import org.linkup.app.protocol.Radar6Plot
+import org.linkup.app.protocol.Radar6TurnCapture
 import org.linkup.app.protocol.QrParseResult
 import org.linkup.app.protocol.QrPayload
 import org.linkup.app.protocol.QrPayloadCodec
@@ -245,6 +246,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     // RADAR-6 Phase 2: RAM-only r6 smoothing history + Find state machine. See Radar6FindBridge.
     private val radar6History = Radar6FixHistory()
     private val radar6Find = Radar6FindController()
+    /** LOC-RSSI-EST C2 body-turn buffer (RAM only, ~20 s window). */
+    private val radar6Turn = Radar6TurnCapture()
+    private var turnPeer: Bytes8? = null
     @Volatile
     private var findPeer: Bytes8? = null
     private var findGpsMode = false
@@ -797,6 +801,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         // RADAR-6 Phase 2: end Find and drop the RAM-only smoothing history.
         radar6Find.exit()
         findPeer = null
+        radar6Turn.clear()
+        turnPeer = null
         findLastRssi = null
         findWarmerColder = Radar6FindController.WarmerColder.NONE
         setFindGpsMode(false)
@@ -1600,6 +1606,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         findPeer = peerId
         findLastRssi = null
         findWarmerColder = Radar6FindController.WarmerColder.NONE
+        radar6Turn.clear()
+        turnPeer = null
         val nowSec = System.currentTimeMillis() / 1000L
         radar6Find.enter(peerId.toHex(), nowSec)
         // Take the location FGS type while Find needs GPS, then switch to the 1 s high-accuracy mode.
@@ -1617,11 +1625,53 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         if (findPeer == null && !radar6Find.isActive) return
         radar6Find.exit()
         findPeer = null
+        radar6Turn.clear()
+        turnPeer = null
         findLastRssi = null
         findWarmerColder = Radar6FindController.WarmerColder.NONE
         setFindGpsMode(false)
         appendLog("Find stopped")
         notifyUi()
+    }
+
+    // --- LOC-RSSI-EST C2: body-turn capture (RAM only; a cone, never a position) ---
+
+    override fun startRadar6Turn(peerId: Bytes8) {
+        if (findPeer != peerId) return
+        turnPeer = peerId
+        radar6Turn.start(System.currentTimeMillis() / 1000.0)
+        // §7: no ids or coordinates in logs.
+        appendLog("Turn capture started")
+    }
+
+    override fun stopRadar6Turn() {
+        if (turnPeer == null) return
+        radar6Turn.stop()
+        appendLog("Turn capture stopped")
+    }
+
+    override fun addRadar6TurnSample(peerId: Bytes8, headingDeg: Double, rssiDbm: Int) {
+        if (turnPeer != peerId) return
+        radar6Turn.add(
+            headingDeg = headingDeg,
+            rssiDbm = rssiDbm.toDouble(),
+            atSec = System.currentTimeMillis() / 1000.0,
+        )
+    }
+
+    override fun radar6TurnEstimate(): RssiEst.TurnEstimate? {
+        if (turnPeer == null) return null
+        return radar6Turn.estimate(System.currentTimeMillis() / 1000.0)
+    }
+
+    override fun radar6TurnProgress(): Radar6TurnProgress? {
+        if (turnPeer == null) return null
+        val progress = radar6Turn.progress(System.currentTimeMillis() / 1000.0) ?: return null
+        return Radar6TurnProgress(
+            samples = progress.samples,
+            targetSamples = progress.targetSamples,
+            coverageDeg = progress.coverageDeg,
+        )
     }
 
     /** One Find update: r6 plot -> controller.tick -> REQ / vibrate. Runs after the LOC loop. */
