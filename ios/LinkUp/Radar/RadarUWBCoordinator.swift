@@ -411,6 +411,29 @@ final class RadarUWBCoordinator {
         guard fresh,
               let direction = observation.direction,
               let relativeAzimuth = UWBFindAzimuth.relativeDegrees(from: direction, attitude: attitude) else {
+            // FIND-DIRECTION-UI-TRUTH (task b38e79f6): no native direction — the 15 Pro / 15 Pro Max case, where
+            // `uwb_caps` logs `direction=false, precise_distance=true`. The RANGE still arrives, so our own
+            // range-rate solver can have a bearing for this friend in `latch` (filled by `directionSource` below),
+            // and until this branch existed that solved angle never reached the Find screen: `bearingFix` returned a
+            // distance-only fix, `UWBFindFeed.plot` marked it `bearingKnown: false`, and Find said "Direction unknown
+            // here" while the friend's radar plot carried an arrow from the same radio.
+            //
+            // The held angle is handed over with TWO ages, which is the whole point of `bearingAgeSeconds`: the
+            // distance is as old as the sample, the ANGLE is as old as the hold. `UWBFindFeed.plot` withdraws the
+            // angle past `FindArrowTruth.solvedHoldMaxAgeSec`, so a stopped walker loses the arrow instead of
+            // keeping a frozen one.
+            if let held = latch?.held,
+               let age = latch?.heldAgeSec(nowMs: Self.latchNowMs()) {
+                let heldSigma = latch?.sigmaDeg(for: friendID.hexString) ?? held.sigmaDeg
+                return UWBFindFix(
+                    bearingDeg: RadarDirectionMath.normalizeDegrees(held.bearingDeg),
+                    distanceM: meters,
+                    bearingSigmaDeg: max(UWBBearingSigma.minimumDegrees, heldSigma),
+                    ageSeconds: sample.ageSeconds,
+                    bearingAgeSeconds: age,
+                    bearingOrigin: .solved
+                )
+            }
             // Distance-only (or stale) fix: a precise distance that may not point (F2/REQ-C). Never nil here - the
             // number is still a measurement; only the arrow is withheld.
             return fix
@@ -426,7 +449,11 @@ final class RadarUWBCoordinator {
             bearingDeg: RadarDirectionMath.normalizeDegrees(headingDegrees + relativeAzimuth),
             distanceM: meters,
             bearingSigmaDeg: measuredSigma,
-            ageSeconds: sample.ageSeconds
+            ageSeconds: sample.ageSeconds,
+            // A measured angle is as fresh as its sample: the OS took it in the same sample the distance came from,
+            // so the two ages are the same number and nothing changes for a phone whose `direction` is real.
+            bearingAgeSeconds: sample.ageSeconds,
+            bearingOrigin: .measured
         )
     }
 
@@ -451,6 +478,16 @@ final class RadarUWBCoordinator {
     func latchedBearing(for friendID: Data) -> BearingLatch.Held? {
         guard let held = latch?.held, held.peerKey == friendID.hexString else { return nil }
         return held
+    }
+
+    /// How old the latched bearing for `friendID` is, seconds, or `nil` when nothing is held for it.
+    ///
+    /// FIND-DIRECTION-UI-TRUTH (task b38e79f6): the DEBUG Find-path line prints this next to `arrow held`, because
+    /// "the arrow was on screen" and "the arrow was on screen pointing where the friend was eight seconds ago" are
+    /// the same string otherwise.
+    func latchedBearingAgeSec(for friendID: Data) -> Double? {
+        guard let held = latch?.held, held.peerKey == friendID.hexString else { return nil }
+        return latch?.heldAgeSec(nowMs: Self.latchNowMs())
     }
 
     /// Merges active UWB sources into `AppState.radarDirectionSources` in place without disturbing

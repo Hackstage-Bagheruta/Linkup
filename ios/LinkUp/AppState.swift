@@ -4643,6 +4643,8 @@ extension AppState {
             arrowHeld: debugLatchedArrowHeld,
             pitch: uwbCoordinator?.pitchDebugValue ?? FindPathStatus.assumedPitch,
             refusal: debugRangeRateRefusal,
+            arrowOrigin: debugFindArrowOrigin,
+            arrowAgeSec: debugFindArrowAgeSec,
             sessionRefusal: debugRangingDiagnostics.lastRefusal?.rawValue,
             sessionRefusalAgeSec: debugRangingDiagnostics.lastRefusalAgeSec,
             capabilities: debugFindCapabilities
@@ -4680,6 +4682,22 @@ extension AppState {
     private var debugLatchedArrowHeld: Bool {
         guard let id = findFriendId else { return false }
         return uwbCoordinator.latchedBearing(for: id) != nil
+    }
+
+    /// FIND-DIRECTION-UI-TRUTH (task b38e79f6): which arrow Find is drawing, for the DEBUG line and the DEBUG Find
+    /// row. `.solved` wins when the latch holds an angle for the open friend — that is the branch `bearingFix` hands
+    /// over on a phone whose `NINearbyObject.direction` is nil.
+    var debugFindArrowOrigin: FindArrowTruth.Origin? {
+        guard let id = findFriendId else { return nil }
+        if uwbCoordinator.latchedBearing(for: id) != nil { return .solved }
+        return uwbCoordinator.bearingFix(for: id)?.bearingOrigin
+    }
+
+    /// Age of the drawn angle, seconds: the HOLD's age when the solver produced it, the sample's age otherwise.
+    var debugFindArrowAgeSec: Double? {
+        guard let id = findFriendId else { return nil }
+        if let held = uwbCoordinator.latchedBearingAgeSec(for: id) { return held }
+        return uwbCoordinator.bearingFix(for: id)?.bearingAgeSeconds
     }
 
     /// Is the live Nearby Interaction peer the friend Find is open for.
@@ -4998,15 +5016,14 @@ extension AppState {
         let uwb = uwbFindPlot(for: friend.id)
         let gps = friend.plot.map { FindCompass.PlotInput(point: $0) }
         let list = FindCompass.PlotInput.list(rssiDistanceM: friend.rssiDistanceM)
-        // FIND-DISTANCE-TRUTH: the order is a tested rule (`UWBFindSource.preferred`), not an implicit chain of
-        // `if let`s — a live UWB fix beats a GPS/RSSI plot for the same friend (`UWB > GPS > RSSI`). Written as
-        // comparisons on purpose: this file is not compiled by the Linux lane, so it stays free of optional-pattern
-        // bridges it cannot prove.
-        let preferred = UWBFindSource.preferred(uwb: uwb != nil, gps: gps != nil,
-                                                rssi: friend.rssiDistanceM != nil)
-        if preferred == .uwb { return uwb }
-        if preferred == .gps { return gps }
-        return list
+        // FIND-DIRECTION-UI-TRUTH (task b38e79f6): the DIRECTION question, not the distance one.
+        //
+        // FIND-DISTANCE-TRUTH's `UWBFindSource.preferred` (`UWB > GPS > RSSI`) is the rule for the NUMBER, and it is
+        // still what `UWBFindFeed.choose` falls back to. It is the wrong rule for the ARROW: on a phone whose
+        // `NINearbyObject.direction` is nil (15 Pro / 15 Pro Max) the UWB plot is distance-only, `preferred` picks it
+        // anyway, and Find loses an arrow that `RadarUWBCoordinator.latchedOr` had already solved for the same friend
+        // from the same radio. A source that cannot point no longer shadows one that can.
+        return UWBFindFeed.choose(uwb: uwb, gps: gps, rssi: list)
     }
 
     /// The UWB fix for the Find screen, or nil when the live NI peer is not the friend Find is open for.
@@ -5016,7 +5033,8 @@ extension AppState {
                                  findFriendID: findFriendId),
               let fix = uwbCoordinator.bearingFix(for: friendID) else { return nil }
         return UWBFindFeed.plot(bearingDeg: fix.bearingDeg, distanceM: fix.distanceM,
-                                bearingSigmaDeg: fix.bearingSigmaDeg, ageSeconds: fix.ageSeconds)
+                                bearingSigmaDeg: fix.bearingSigmaDeg, ageSeconds: fix.ageSeconds,
+                                bearingAgeSeconds: fix.bearingAgeSeconds)
     }
 
     #if DEBUG
