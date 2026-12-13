@@ -17,6 +17,9 @@ struct QRScannerView: View {
     @State private var isScanningActive: Bool = true
     @State private var lastScannedPayload: String?
     @State private var lastScanTimestamp: Date?
+    /// QR-PAIR-FIX: a code that was already refused stays refused (decoding is deterministic), so holding the
+    /// camera on it must not replay the error haptic + toast every 2.5 s.
+    @State private var lastFailedPayload: String?
     @State private var toast: ScannerToast?
     @State private var dismissTask: Task<Void, Never>?
 
@@ -333,6 +336,7 @@ struct QRScannerView: View {
 
     private func handleCameraDetection(_ payload: String) {
         guard isScanningActive else { return }
+        guard !QRScanDebounce.isRepeatOfRefusedCode(payload, lastFailedPayload: lastFailedPayload) else { return }
         let now = Date()
         if let lastPayload = lastScannedPayload,
            let lastTime = lastScanTimestamp,
@@ -342,10 +346,13 @@ struct QRScannerView: View {
         }
         lastScannedPayload = payload
         lastScanTimestamp = now
-        applyURI(payload, clearInputOnSuccess: false)
+        let accepted = applyURI(payload, clearInputOnSuccess: false)
+        lastFailedPayload = accepted ? nil : payload
     }
 
-    private func applyURI(_ raw: String, clearInputOnSuccess: Bool) {
+    /// Returns `false` when the code was refused (error toast shown).
+    @discardableResult
+    private func applyURI(_ raw: String, clearInputOnSuccess: Bool) -> Bool {
         let result = appState.handleScannedQRURI(raw)
         let generator = UINotificationFeedbackGenerator()
         switch result {
@@ -353,7 +360,7 @@ struct QRScannerView: View {
             // AUDIT-2 (e9d18722): ask before trusting a new organizer key instead of dismissing.
             if appState.pendingOrganizerKeyImport != nil {
                 isScanningActive = false
-                return
+                return true
             }
             generator.notificationOccurred(.success)
             isScanningActive = false
@@ -367,11 +374,23 @@ struct QRScannerView: View {
                 guard !Task.isCancelled else { return }
                 dismiss()
             }
+            return true
 
         case .failure(let scanError):
             generator.notificationOccurred(.error)
             toast = ScannerToast(message: scanError.message, isError: true)
+            return false
         }
+    }
+}
+
+// MARK: - Scan debounce (pure, unit tested)
+
+enum QRScanDebounce {
+    /// True when `payload` is the code the scanner just refused; it would be refused again, identically.
+    static func isRepeatOfRefusedCode(_ payload: String, lastFailedPayload: String?) -> Bool {
+        guard let lastFailedPayload else { return false }
+        return payload == lastFailedPayload
     }
 }
 
@@ -447,8 +466,9 @@ private struct CameraQRPreviewRepresentable: UIViewRepresentable {
 
         func setScanningActive(_ isActive: Bool) {
             isAcceptingMetadata = isActive
-            sessionQueue.async { [weak self] in
-                guard let self else { return }
+            // QR-PAIR-FIX: hold the coordinator for the hop. With `[weak self]` a stop queued during teardown
+            // found `self == nil` and never ran, leaving the capture session (camera light) running.
+            sessionQueue.async {
                 self.sessionShouldRun = isActive
                 guard self.isConfigured else { return }
                 if isActive && !self.session.isRunning {
@@ -459,10 +479,12 @@ private struct CameraQRPreviewRepresentable: UIViewRepresentable {
             }
         }
 
+        /// Called from `dismantleUIView`. The block captures the coordinator strongly on purpose: SwiftUI drops
+        /// its reference right after dismantling, and a weak capture made this stop a no-op, so a scanner closed
+        /// while (or just after) its session was starting kept the camera running.
         func stop() {
             isAcceptingMetadata = false
-            sessionQueue.async { [weak self] in
-                guard let self else { return }
+            sessionQueue.async {
                 self.sessionShouldRun = false
                 if self.session.isRunning {
                     self.session.stopRunning()

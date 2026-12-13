@@ -158,6 +158,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var lastQrUriRendered: String? = null
     private var lastQrStatus: String = ""
     private var lastQrStatusIsError: Boolean = false
+    /** QR-PAIR-FIX: a scan result that arrived before the service binding (see onActivityResult). */
+    private var pendingScannedQrUri: String? = null
     private var activeSasDialog: AlertDialog? = null
     /** RADAR-3 §3: the one-time "share your position" prompt is showing. */
     private var locationPromptShowing = false
@@ -191,6 +193,10 @@ class MainActivity : Activity(), LinkUpUiListener {
     private val red get() = LinkUpTheme.alert
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    /** QR-PAIR-FIX: side of the white QR plate in the pairing sheet (fits the dialog on a 360 dp phone). */
+    private fun qrPlateSidePx(): Int =
+        minOf(dp(280), resources.displayMetrics.widthPixels - dp(110)).coerceAtLeast(dp(210))
 
     private fun withAlpha(color: Int, alphaFraction: Float): Int =
         LinkUpTheme.withAlpha(color, alphaFraction)
@@ -348,6 +354,10 @@ class MainActivity : Activity(), LinkUpUiListener {
                 openAnnouncementsFromNotification()
             }
             svc.setActiveChatPeer(conversationNav.openPeerId())
+            pendingScannedQrUri?.let { uri ->
+                pendingScannedQrUri = null
+                applyQrImportOutcome(svc.importQrUri(uri))
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -1175,9 +1185,15 @@ class MainActivity : Activity(), LinkUpUiListener {
         if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK) {
             val uri = data?.getStringExtra(QrScanActivity.EXTRA_QR_URI)?.trim()
             if (!uri.isNullOrEmpty()) {
-                val res = bleService?.importQrUri(uri)
-                    ?: QrImportOutcome(ReleaseWording.SERVICE_NOT_READY_ERROR, isError = true)
-                applyQrImportOutcome(res)
+                val svc = bleService
+                if (svc == null) {
+                    // QR-PAIR-FIX: if this activity was recreated while the camera was open, the service binding
+                    // is not back yet when the result arrives; the scan was dropped as "not ready". Apply it
+                    // as soon as the service connects instead.
+                    pendingScannedQrUri = uri
+                } else {
+                    applyQrImportOutcome(svc.importQrUri(uri))
+                }
             }
         }
     }
@@ -2411,7 +2427,10 @@ class MainActivity : Activity(), LinkUpUiListener {
         qrUriView.visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
         if (pairUri != lastQrUriRendered) {
             lastQrUriRendered = pairUri
-            runCatching { QrCodeRenderer.renderQrBitmap(pairUri, 440) }.getOrNull()?.let {
+            // QR-PAIR-FIX: render at the view's own pixel size (minus the plate padding) so modules are not
+            // resampled (the old fixed 440 px bitmap was scaled into ~190 dp and blurred module edges).
+            val qrPx = (qrPlateSidePx() - 2 * dp(10)).coerceAtLeast(dp(160))
+            runCatching { QrCodeRenderer.renderQrBitmap(pairUri, qrPx) }.getOrNull()?.let {
                 qrImageView.setImageBitmap(it)
             }
         }
@@ -3838,7 +3857,12 @@ class MainActivity : Activity(), LinkUpUiListener {
             displayNameInput.setSelection(displayNameInput.text.length)
         }
         renderState()
-        showSheet(ReleaseWording.PAIR_SHEET_TITLE, pairingSheetView)
+        val sheet = showSheet(ReleaseWording.PAIR_SHEET_TITLE, pairingSheetView)
+        // QR-PAIR-FIX: at night (auto-brightness low, dark UI) the other phone's camera could not lock onto the
+        // code. Window-scoped: the system brightness comes back by itself when the sheet closes.
+        sheet.window?.let { w ->
+            w.attributes = w.attributes.apply { screenBrightness = QR_SHEET_BRIGHTNESS }
+        }
     }
 
     private fun openBatteryOptimizationSettings() {
@@ -3860,14 +3884,14 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
     }
 
-    private fun showSheet(title: String, panel: View) {
+    private fun showSheet(title: String, panel: View): AlertDialog {
         (panel.parent as? ViewGroup)?.removeView(panel)
         val scroll = ScrollView(this).apply {
             setBackgroundColor(canvasColor)
             setPadding(dp(16), dp(8), dp(16), dp(12))
             addView(panel)
         }
-        AlertDialog.Builder(this, dialogTheme())
+        return AlertDialog.Builder(this, dialogTheme())
             .setTitle(title)
             .setView(scroll)
             .setPositiveButton("Done", null)
@@ -4985,10 +5009,13 @@ class MainActivity : Activity(), LinkUpUiListener {
             background = LinkUpTheme.featuredVioletCard(this@MainActivity)
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
+        // QR-PAIR-FIX: a v=2 code is ~53 modules; at 210 dp (190 dp of code) the iPhone had to come very close.
+        // As large as the sheet allows, capped at 280 dp.
+        val qrSide = qrPlateSidePx()
         qrImageView = ImageView(this@MainActivity).apply {
             background = LinkUpTheme.qrFrame(this@MainActivity)
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(dp(210), dp(210)).apply {
+            layoutParams = LinearLayout.LayoutParams(qrSide, qrSide).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 bottomMargin = dp(10)
             }
@@ -5218,6 +5245,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     companion object {
         private const val REQ_BLE_PERMS = 101
         private const val REQ_QR_SCAN = 102
+        /** QR-PAIR-FIX: window brightness while the own pairing code is on screen. */
+        private const val QR_SHEET_BRIGHTNESS = 1f
         private const val REQ_NOTIF_PERM = 103
         private const val REQ_RADAR_LOCATION = 104
         private const val NOTIF_PREFS_NAME = "linkup_notification_prefs"

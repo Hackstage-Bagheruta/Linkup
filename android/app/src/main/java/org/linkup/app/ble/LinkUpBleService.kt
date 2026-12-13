@@ -65,6 +65,7 @@ import org.linkup.app.protocol.OrganizerKey
 import org.linkup.app.protocol.OrganizerKeyImportCoordinator
 import org.linkup.app.protocol.PairingAckPolicy
 import org.linkup.app.protocol.PairingEngine
+import org.linkup.app.protocol.PairingScanDecision
 import org.linkup.app.protocol.Radar3
 import org.linkup.app.protocol.PairingPromptState
 import org.linkup.app.protocol.PairingReplayStore
@@ -1037,6 +1038,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 if (confirmFrame != null) {
                     relayEngine.enqueueDirectFrame(confirmFrame)
                     gattClient?.nudgeKnownPeers()
+                    // QR-PAIR-FIX: one-shot like FRIEND_ACK/RECEIPT; the 60 s SAS window is all A has.
+                    gattClient?.requestUrgentPairingDelivery(prompt.peerUserId)
                     appendLog("Sent FRIEND_CONFIRM -> ${prompt.peerUserId.shortHex()} (waiting for RECEIPT)")
                 }
             }
@@ -1071,7 +1074,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     fun declineActivePairing() {
         val prompt = pairingEngine.activePrompt() ?: return
         when (prompt.role) {
-            PairingPromptState.Role.INITIATOR_A -> pairingEngine.onInitiatorUserDecline()
+            PairingPromptState.Role.INITIATOR_A -> {
+                // QR-PAIR-FIX: a declined request must not still reach the peer later.
+                pairingEngine.outboundReqMsgId(prompt.peerUserId)?.let { relayEngine.removeQueuedFrame(it) }
+                pairingEngine.onInitiatorUserDecline()
+            }
             PairingPromptState.Role.RESPONDER_B -> pairingEngine.onResponderUserDecline()
         }
         appendLog("Declined pairing with ${prompt.peerDisplayName}")
@@ -1087,8 +1094,15 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         when (frame.type) {
             FrameType.FRIEND_REQ -> {
                 val existing = peerRegistry.friendKeysFor(frame.srcId)
+                val ownReqBefore = pairingEngine.outboundReqMsgId(frame.srcId)
                 when (val outcome = pairingEngine.onReceiveFriendReq(frame, existingFriendKeys = existing)) {
                     is FriendReqOutcome.PromptAndAck -> {
+                        // QR-PAIR-FIX crossed scans: the engine answered the peer's request and retired ours, so
+                        // our own FRIEND_REQ must not leave later and open a second prompt on the peer.
+                        if (ownReqBefore != null && pairingEngine.outboundReqMsgId(frame.srcId) == null) {
+                            relayEngine.removeQueuedFrame(ownReqBefore)
+                            appendLog("Crossed scan: answering ${frame.srcId.shortHex()}'s request, own request withdrawn")
+                        }
                         relayEngine.enqueueDirectFrame(outcome.ackFrame)
                         gattClient?.nudgeKnownPeers()
                         // PAIR-ACK (513d0bd2, iOS fe31fd99): at this instant we usually have never scanned
@@ -2081,15 +2095,39 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                     }
                     is FriendQrDecision.PairV2 -> {
                         val payload = decision.payload
-                        val reqFrame = pairingEngine.initiateFromV2Qr(payload, identityStore.getDisplayName())
-                        relayEngine.enqueueDirectFrame(reqFrame)
-                        gattClient?.nudgeKnownPeers()
-                        appendLog("Sent FRIEND_REQ (v2) -> ${payload.userId.shortHex()}")
-                        notifyUi()
-                        QrImportOutcome(
+                        val waiting = QrImportOutcome(
                             "Request sent to ${payload.displayName} \u2014 waiting for verification code\u2026",
                             isError = false,
                         )
+                        when (pairingEngine.scanDecision(payload.userId, requireNotNull(payload.qrToken))) {
+                            PairingScanDecision.ALREADY_RESPONDING -> {
+                                // QR-PAIR-FIX: the friend's request is already on screen; answering it pairs both ways.
+                                appendLog("QR scan ignored: already answering ${payload.userId.shortHex()}")
+                                return QrImportOutcome(
+                                    "${payload.displayName} is already adding you. Compare the code on both phones.",
+                                    isError = false,
+                                )
+                            }
+                            PairingScanDecision.ALREADY_WAITING -> {
+                                // QR-PAIR-FIX: same QR scanned twice. Restarting would orphan the first request.
+                                gattClient?.requestUrgentPairingDelivery(payload.userId)
+                                appendLog("QR scan ignored: FRIEND_REQ already pending -> ${payload.userId.shortHex()}")
+                                return waiting
+                            }
+                            PairingScanDecision.START -> Unit
+                        }
+                        // A dead or superseded request (older QR, other friend) must not leave after the new one.
+                        pairingEngine.outboundReqMsgId()?.let { relayEngine.removeQueuedFrame(it) }
+                        val reqFrame = pairingEngine.initiateFromV2Qr(payload, identityStore.getDisplayName())
+                        relayEngine.enqueueDirectFrame(reqFrame)
+                        gattClient?.nudgeKnownPeers()
+                        // QR-PAIR-FIX: the initiator has usually not IDENTITY-read the responder yet either, so the
+                        // nudge found nobody and the request waited behind the unknown-peer backoff / identity
+                        // throttle while the 30 s FRIEND_ACK timer ran. Same urgent window as FRIEND_ACK.
+                        gattClient?.requestUrgentPairingDelivery(payload.userId)
+                        appendLog("Sent FRIEND_REQ (v2) -> ${payload.userId.shortHex()}")
+                        notifyUi()
+                        waiting
                     }
                 }
                 is QrPayload.OrgKey -> when (val ev = orgKeyImport.requestImport(p.keyId, p.publicKey, p.label)) {

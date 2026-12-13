@@ -142,6 +142,20 @@ public enum ReceiptPairingOutcome: Equatable, Sendable {
     case ignored
 }
 
+/// What a fresh scan of a peer's `v=2` QR should do, given any pairing already running with that peer
+/// (QR-PAIR-FIX). Local UX policy only: no frame is built, changed or dropped by it.
+public enum PairingScanDecision: Equatable, Sendable {
+    /// Nothing running with this peer (or the old attempt is dead / was for an older QR): send `FRIEND_REQ`.
+    case start
+    /// The same QR (same token `t`) was already scanned and that request is still live. A second
+    /// `FRIEND_REQ` would replace the session, so the first `FRIEND_ACK` would be dropped as `unknown_req`
+    /// while the second request is dropped by the peer as `prompt_busy`: neither phone would ever match.
+    case alreadyWaiting
+    /// The peer's own request to us is on screen: answering it pairs both ways, a second transcript
+    /// would only put a different 6-digit code on each phone.
+    case alreadyResponding
+}
+
 public enum PairingTimeoutEvent: Equatable, Sendable {
     case outboundAckTimeout(peerDisplayName: String)
     case outboundSASTimeout(peerDisplayName: String)
@@ -307,6 +321,39 @@ public final class PairingEngine {
         default:
             return nil
         }
+    }
+
+    // MARK: - Scan Guard & Crossed-Scan Tie-Break (QR-PAIR-FIX)
+
+    /// True while `session` can still lead to a pairing: waiting for `FRIEND_ACK` (30 s from the request)
+    /// or inside the 60 s SAS window measured from `FRIEND_ACK`.
+    public static func isOutboundLive(_ session: OutboundPairingSession, at ts: UInt32) -> Bool {
+        if let ackAt = session.ackReceivedAt {
+            return ts <= ackAt &+ sasTimeoutSec
+        }
+        return ts <= session.createdAt &+ outboundAckTimeoutSec
+    }
+
+    /// Crossed scans (both people scanned each other's QR before either request arrived): the transcript
+    /// started by the lower `user_id` (unsigned lexicographic, the same order as the SAS salt) is kept on
+    /// both phones, so both show the SAME 6-digit code. Deterministic and symmetric: exactly one side wins.
+    public static func initiatorWinsCrossedScan(ownId: Data, peerId: Data) -> Bool {
+        ownId.lexicographicallyPrecedes(peerId)
+    }
+
+    /// See `PairingScanDecision`.
+    public func scanDecision(peerUserId: Data, token: Data, now: UInt32? = nil) -> PairingScanDecision {
+        let ts = now ?? nowProvider()
+        if let prompt = activeInboundPrompt, prompt.peerUserId == peerUserId {
+            return .alreadyResponding
+        }
+        if let session = outboundSession,
+           session.peerUserId == peerUserId,
+           session.token == token,
+           Self.isOutboundLive(session, at: ts) {
+            return .alreadyWaiting
+        }
+        return .start
     }
 
     // MARK: - Initiator (Phone A): Start Outbound Pairing
@@ -477,6 +524,21 @@ public final class PairingEngine {
             return .drop(.badQRProof)
         }
 
+        // QR-PAIR-FIX crossed scans: we also sent this peer a FRIEND_REQ (both people scanned). Answering
+        // both would leave each phone showing the code of a DIFFERENT transcript, so the codes never match.
+        // Keep one transcript on both phones: ours if the peer already answered it or we have the lower
+        // user_id (drop theirs as prompt_busy, the token stays unused); otherwise answer theirs and retire
+        // ours (the caller also purges our queued FRIEND_REQ).
+        var retiresOutboundSession = false
+        if let outbound = outboundSession,
+           outbound.peerUserId == frame.srcId,
+           Self.isOutboundLive(outbound, at: ts) {
+            if outbound.nonceB != nil || Self.initiatorWinsCrossedScan(ownId: ownId, peerId: frame.srcId) {
+                return .drop(.promptBusy)
+            }
+            retiresOutboundSession = true
+        }
+
         // Valid FRIEND_REQ: generate nonce_B, build signed FRIEND_ACK, derive 6-digit SAS
         let nonceB = randomBytesProvider(16)
         let ackMsgId = randomBytesProvider(BLEConstants.msgIdLength)
@@ -551,6 +613,9 @@ public final class PairingEngine {
             pendingConfirm: nil
         )
         self.activeInboundPrompt = prompt
+        if retiresOutboundSession {
+            self.outboundSession = nil
+        }
         return .promptAndSendAck(prompt: prompt, ackFrame: ackFrame)
     }
 
