@@ -1,0 +1,502 @@
+/* ============================================================================================
+   LinkUp pitch deck — tokens.css
+   --------------------------------------------------------------------------------------------
+   EVERY value below is copied from the shipped product, not invented. The source is named on
+   each line as file:line so a reviewer can diff the deck against the app.
+
+   Sources, in precedence order:
+     1. docs/design/tokens.md           — "single source of truth" for the visual design
+     2. ios/LinkUp/Theme.swift          — LUColor / LUFont / LUSpacing / LURadius (the app itself)
+     3. android/app/src/main/java/org/linkup/app/ui/theme/LinkUpTheme.kt + CrowdScale.kt
+                                        — the same values on Android; DesignTokenSourceGuardTest.kt
+                                          is the file that declares which files may name a colour
+     4. organizer-web/styles.css        — the organizer desk look (:root block)
+
+   No webfont is loaded and none is bundled: the app ships no font file (verified: no .ttf/.otf/
+   .woff* anywhere under ios/, android/, organizer-web/), so the deck uses the same system stack
+   the app does. See docs/pitch/SOURCES.md §type.
+   ============================================================================================ */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- surfaces -------------------------------------------------------------------------
+     The app canvas is pure black; the desk sits slightly off-black. Cards are #161816. */
+  --bg:            #000000;                    /* Theme.swift:13  LUColor.background              */
+  --surface-0:     #0C0D0C;                    /* Theme.swift:15  LUColor.surface0  tab/nav strip */
+  --surface-1:     #161816;                    /* Theme.swift:17  LUColor.surface1  solid cards   */
+  --surface-2:     #191B19;                    /* Theme.swift:19  LUColor.surface2  pressed/nested*/
+  --desk-bg:       #080908;                    /* organizer-web/styles.css:3  --bg (desk canvas)  */
+  --desk-panel:    #111311;                    /* organizer-web/styles.css:4  --panel             */
+  --desk-stroke:   #282d28;                    /* organizer-web/styles.css:6  --stroke            */
+
+  /* glass card = white 5% fill + white 9% hairline (both platforms) */
+  --glass-fill:    rgba(255, 255, 255, 0.05);  /* Theme.swift:22 / LinkUpTheme.kt:28 glassFill     */
+  --glass-stroke:  rgba(255, 255, 255, 0.09);  /* Theme.swift:24 / LinkUpTheme.kt:29 glassBorder   */
+
+  /* ---- text ----------------------------------------------------------------------------- */
+  --text:          #FFFFFF;                    /* Theme.swift:27  LUColor.textPrimary             */
+  --text-2:        rgba(255, 255, 255, 0.66);  /* Theme.swift:29  textSecondary                   */
+  --text-3:        rgba(255, 255, 255, 0.46);  /* Theme.swift:31  textTertiary                    */
+
+  /* ---- accents ------------------------------------------------------------------------- */
+  --accent:        #00FF00;                    /* Theme.swift:35  / LinkUpTheme.kt:38  #00FF00    */
+  --on-accent:     #000000;                    /* Theme.swift:37  black on every solid accent     */
+  --accent-soft:   rgba(0, 255, 0, 0.16);      /* Theme.swift:39  accentSoft @16%                 */
+  --accent-dim:    #1F7A1F;                    /* organizer-web/styles.css:12  --green-dim        */
+  --violet:        #E24CF8;                    /* Theme.swift:49  people / messages / QR frame    */
+  --violet-soft:   rgba(226, 76, 248, 0.16);   /* Theme.swift:51  violetSoft @16%                 */
+  --violet-glow:   #DF0BF6;                    /* Theme.swift:53  violetGlow (featured tint)      */
+  --alert:         #FF6A60;                    /* Theme.swift:42  / LinkUpTheme.kt:44  urgency    */
+  --alert-soft:    rgba(255, 106, 96, 0.16);   /* Theme.swift:44  alertSoft @16%                  */
+  --featured-tint: rgba(223, 11, 246, 0.07);   /* Theme.swift:61  featuredTintOpacity 0.07        */
+
+  /* ---- CROWD-COLORS data scale (crowd0..4) ------------------------------------------------
+     Only ever used as a data scale. The status slide reuses it for its three honest columns,
+     which is why it earns a place here. */
+  --crowd-0:       #00FF00;                    /* CrowdScale.kt:10  GREEN  = crowd0, crowd1       */
+  --crowd-2:       #FFE14D;                    /* CrowdScale.kt:12  YELLOW = crowd2               */
+  --crowd-3:       #FF9F1C;                    /* CrowdScale.kt:14  ORANGE = crowd3               */
+  --crowd-4:       #FF3B30;                    /* CrowdScale.kt:16  RED    = crowd4               */
+
+  /* ---- radii ---------------------------------------------------------------------------- */
+  --radius-card:   22px;                       /* Theme.swift:135 LURadius.card / LinkUpTheme.kt:30 CARD_RADIUS_DP */
+  --radius-inner:  14px;                       /* Theme.swift:136 LURadius.inner                  */
+  --radius-pill:   999px;                      /* LUPillButtonStyle, Theme.swift:155              */
+
+  /* ---- spacing (LUSpacing) --------------------------------------------------------------- */
+  --space-xs:      4px;                        /* Theme.swift:128                                 */
+  --space-s:       8px;                        /* Theme.swift:129                                 */
+  --space-m:       16px;                       /* Theme.swift:130  card padding / screen margin   */
+  --space-l:       24px;                       /* Theme.swift:131  between sections               */
+
+  /* ---- desk spacing + type scale (the deck's information density, from the desk pass) ---- */
+  --space-3:       12px;                       /* organizer-web/styles.css:25                     */
+  --space-5:       24px;                       /* organizer-web/styles.css:27                     */
+  --fs-h2:         15px;                       /* organizer-web/styles.css:31                     */
+  --fs-body:       13px;                       /* organizer-web/styles.css:33                     */
+  --fs-meta:       11px;                       /* organizer-web/styles.css:35  the floor          */
+  --tap:           44px;                       /* organizer-web/styles.css:37                     */
+
+  /* ---- type -----------------------------------------------------------------------------
+     LUFont.display is SF .largeTitle .black .compressed and LUFont.mono is .caption2.monospaced.
+     SF Compressed exists only on Apple platforms, so off-Apple the deck reproduces the *role*
+     (heavy + tight tracking + upper case) and says so on the type note in the appendix.
+     LINKUP_DISPLAY_SP / SECTION_SP are the Android counterparts. */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --title-sp:      32px;                       /* LinkUpTheme.kt:153  TITLE_SP                    */
+  --section-sp:    14px;                       /* LinkUpTheme.kt:154  SECTION_SP                  */
+
+  /* ---- projection scale -----------------------------------------------------------------
+     The deck is read at 1440x900 and on a projector; these are the deck's own layout steps and
+     are derived from the tokens above (they are not app tokens). */
+  --slide-pad:     64px;
+  --rail:          3px;                        /* progress rail thickness                         */
+}
+
+/* ============================================================================================
+   Deck layout. Deliberately small: flex + grid, no framework, no external anything.
+   ============================================================================================ */
+
+* { box-sizing: border-box; }
+
+html, body { height: 100%; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 20px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The one glow per screen, at the app's approved opacity (Theme.swift:59 maxGlowOpacity 0.08). */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 70% 55% at 12% -8%, rgba(0, 255, 0, 0.08), transparent 60%);
+  z-index: 0;
+}
+
+.deck { position: relative; z-index: 1; height: 100%; }
+
+/* One slide fills the viewport. Only the active one is displayed, which is also what makes the
+   print rules below produce exactly one page per slide. */
+.slide {
+  display: none;
+  min-height: 100vh;
+  padding: var(--slide-pad) var(--slide-pad) 96px;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-l);
+}
+
+.slide.is-active { display: flex; }
+
+/* ---- type roles, mirroring LUFont ------------------------------------------------------- */
+
+.eyebrow {
+  font-size: var(--fs-h2);
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin: 0;
+}
+
+h1, h2, h3 { margin: 0; font-weight: 800; letter-spacing: -0.02em; }
+
+h1 {
+  font-size: clamp(48px, 7vw, 104px);
+  line-height: 0.92;
+  letter-spacing: -0.045em;
+  font-weight: 900;
+}
+
+h2 {
+  font-size: clamp(32px, 4vw, 56px);
+  line-height: 1;
+  letter-spacing: -0.035em;
+  font-weight: 900;
+}
+
+h3 { font-size: clamp(20px, 1.6vw, 26px); }
+
+/* The one highlighted word per heading — the app does this with LUColor.accent. */
+.hi { color: var(--accent); }
+.hi-violet { color: var(--violet); }
+
+.lede {
+  font-size: clamp(20px, 1.9vw, 30px);
+  line-height: 1.35;
+  color: var(--text-2);
+  max-width: 22ch;
+  margin: 0;
+}
+
+.lede-wide { max-width: 46ch; }
+
+.body { font-size: clamp(17px, 1.25vw, 21px); color: var(--text-2); margin: 0; max-width: 62ch; }
+
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* ---- glass card, radius from LURadius.card --------------------------------------------- */
+.card {
+  background: linear-gradient(0deg, var(--glass-fill), var(--glass-fill)), var(--surface-1);
+  border: 1px solid var(--glass-stroke);
+  border-radius: var(--radius-card);
+  padding: var(--space-l);
+}
+
+.card-quiet {
+  background: var(--surface-1);
+  border: 1px solid var(--glass-stroke);
+  border-radius: var(--radius-card);
+  padding: var(--space-m) var(--space-l);
+}
+
+.card-featured {
+  background: linear-gradient(0deg, var(--featured-tint), var(--featured-tint)), var(--surface-1);
+  border: 1px solid var(--glass-stroke);
+  border-radius: var(--radius-card);
+  padding: var(--space-l);
+}
+
+/* ---- pills / chips (LUPillButtonStyle) ------------------------------------------------- */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-s);
+  border-radius: var(--radius-pill);
+  padding: 8px 16px;
+  font-size: var(--fs-h2);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: 1px solid var(--glass-stroke);
+  color: var(--text-2);
+  background: var(--glass-fill);
+  white-space: nowrap;
+}
+
+.pill-accent { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.pill-violet { color: var(--violet); border-color: var(--violet); background: var(--violet-soft); }
+.pill-alert  { color: var(--alert);  border-color: var(--alert);  background: var(--alert-soft); }
+
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+
+/* ---- layout helpers -------------------------------------------------------------------- */
+.row { display: flex; gap: var(--space-l); flex-wrap: wrap; align-items: flex-start; }
+.row-tight { gap: var(--space-m); }
+.col { display: flex; flex-direction: column; gap: var(--space-m); flex: 1 1 0; min-width: 0; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-m); }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-m); }
+.spread { justify-content: space-between; }
+.center { align-items: center; }
+.mt-auto { margin-top: auto; }
+
+/* ---- bullets --------------------------------------------------------------------------- */
+.list { display: flex; flex-direction: column; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+
+.list li {
+  position: relative;
+  padding-left: 28px;
+  font-size: clamp(16px, 1.15vw, 20px);
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+.list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.6em;
+  width: 12px;
+  height: 2px;
+  background: var(--accent);
+}
+
+.list-violet li::before { background: var(--violet); }
+.list-alert li::before { background: var(--alert); }
+
+.list b, .list strong { color: var(--text); font-weight: 700; }
+
+/* ---- the big number tile --------------------------------------------------------------- */
+.stat { display: flex; flex-direction: column; gap: var(--space-xs); }
+.stat-v { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: clamp(40px, 4.4vw, 68px); font-weight: 700; line-height: 1; letter-spacing: -0.03em; }
+.stat-k { font-size: var(--fs-h2); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-3); font-weight: 700; }
+.stat-accent .stat-v { color: var(--accent); }
+.stat-violet .stat-v { color: var(--violet); }
+.stat-alert .stat-v { color: var(--alert); }
+
+/* ---- tables (claims appendix, status) -------------------------------------------------- */
+.table { width: 100%; border-collapse: collapse; font-size: clamp(13px, 0.95vw, 16px); }
+.table th, .table td { text-align: left; padding: 10px var(--space-3); border-bottom: 1px solid var(--glass-stroke); vertical-align: top; }
+.table th { font-size: var(--fs-meta); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); font-weight: 700; padding-top: 0; }
+.table td:last-child, .table th:last-child { padding-right: 0; }
+.table tr:last-child td { border-bottom: 0; }
+.table .src { font-family: var(--font-mono); color: var(--text-3); font-size: 0.88em; white-space: nowrap; }
+
+/* ---- status columns -------------------------------------------------------------------- */
+.status-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-m); align-items: start; }
+
+.status-col { border-radius: var(--radius-card); border: 1px solid var(--glass-stroke); background: var(--surface-1); overflow: hidden; display: flex; flex-direction: column; }
+
+.status-head { display: flex; align-items: center; gap: var(--space-s); padding: var(--space-3) var(--space-m); font-size: var(--fs-h2); font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
+
+.status-col[data-tier="proven"] .status-head  { color: var(--on-accent); background: var(--crowd-0); }
+.status-col[data-tier="field"] .status-head   { color: #000; background: var(--crowd-2); }
+.status-col[data-tier="unbuilt"] .status-head { color: #000; background: var(--crowd-4); }
+
+.status-body { padding: var(--space-m); display: flex; flex-direction: column; gap: 10px; }
+.status-body li { font-size: clamp(13px, 0.95vw, 16px); color: var(--text-2); }
+.status-body .list { gap: var(--space-s); }
+.status-body .list li { padding-left: 22px; }
+.status-body .list li::before { width: 9px; }
+.status-note { font-size: var(--fs-meta); color: var(--text-3); margin: 0; }
+
+/* ---- the honesty marker ---------------------------------------------------------------- */
+.flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  color: var(--text-3);
+  border: 1px dashed var(--glass-stroke);
+  border-radius: var(--radius-pill);
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+
+.flag-built { color: var(--crowd-0); border-color: var(--crowd-0); border-style: solid; }
+.flag-field { color: var(--crowd-2); border-color: var(--crowd-2); border-style: solid; }
+.flag-notyet { color: var(--crowd-4); border-color: var(--crowd-4); border-style: solid; }
+
+/* ---- the phone-to-phone diagram (pure CSS, no images) ---------------------------------- */
+.diagram { display: flex; align-items: center; justify-content: center; gap: clamp(16px, 3vw, 48px); flex-wrap: wrap; }
+
+.node { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+
+.node-ring {
+  width: clamp(64px, 7vw, 92px);
+  height: clamp(64px, 7vw, 92px);
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  display: grid;
+  place-items: center;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: clamp(18px, 1.6vw, 24px);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.node-ring-violet { border-color: var(--violet); color: var(--violet); background: var(--violet-soft); }
+.node-ring-quiet { border-color: var(--glass-stroke); color: var(--text-3); background: var(--glass-fill); }
+.node-k { font-size: var(--fs-meta); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-3); font-weight: 700; }
+
+.link {
+  flex: 1 1 60px;
+  min-width: 48px;
+  max-width: 200px;
+  height: 2px;
+  background: repeating-linear-gradient(90deg, var(--accent) 0 10px, transparent 10px 18px);
+  position: relative;
+}
+
+.link::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  top: -4px;
+  border-left: 9px solid var(--accent);
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+}
+
+.link-violet { background: repeating-linear-gradient(90deg, var(--violet) 0 10px, transparent 10px 18px); }
+.link-violet::after { border-left-color: var(--violet); }
+
+/* ---- chrome: counter, progress rail, hint ---------------------------------------------- */
+.chrome {
+  position: fixed;
+  inset: auto 0 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-m);
+  padding: 14px var(--slide-pad);
+  font-family: var(--font-mono);
+  font-size: var(--fs-h2);
+  color: var(--text-3);
+  background: linear-gradient(0deg, var(--bg) 55%, transparent);
+  z-index: 5;
+  pointer-events: none;
+}
+
+.chrome-brand { color: var(--text-3); letter-spacing: 0.14em; text-transform: uppercase; font-weight: 700; }
+.chrome-count { color: var(--text); }
+.chrome-count b { color: var(--accent); }
+.chrome-hint { color: var(--text-3); }
+
+.rail { position: fixed; top: 0; left: 0; right: 0; height: var(--rail); background: rgba(255, 255, 255, 0.06); z-index: 6; }
+.rail-fill { height: 100%; width: 0; background: var(--accent); transition: width 180ms linear; }
+
+/* ---- skip link (same contract as the desk) --------------------------------------------- */
+.skip {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translate(-50%, -140%);
+  z-index: 40;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 800;
+  font-size: var(--fs-h2);
+  padding: 0 var(--space-m);
+  min-height: var(--tap);
+  display: inline-flex;
+  align-items: center;
+  border-radius: 0 0 12px 12px;
+  text-decoration: none;
+  transition: transform 120ms ease;
+}
+
+.skip:focus { transform: translate(-50%, 0); outline: 3px solid #fff; outline-offset: 2px; }
+
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+/* ---- presenter notes (press n). Never printed: the PDF is the judge-facing artefact. -------- */
+.notes { display: none; }
+
+body.notes-on .notes {
+  display: block;
+  margin-top: var(--space-l);
+  border-left: 3px solid var(--accent);
+  background: var(--surface-1);
+  border-radius: 0 var(--radius-inner) var(--radius-inner) 0;
+  padding: var(--space-m) var(--space-l);
+  max-height: none;
+}
+
+.notes-k {
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin: 0 0 var(--space-s);
+}
+
+.notes-list { margin: 0 0 var(--space-m); padding-left: 20px; display: flex; flex-direction: column; gap: var(--space-s); }
+.notes-list li { font-size: clamp(13px, 0.95vw, 16px); color: var(--text-2); line-height: 1.45; }
+.notes-list b { color: var(--text); }
+
+/* ---- reduced motion -------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ============================================================================================
+   PRINT — "prints to PDF from the browser" is a hard requirement, so the deck flattens to one
+   landscape page per slide with no chrome, no glow and no hidden content.
+   ============================================================================================ */
+@media print {
+  @page { size: A4 landscape; margin: 0; }
+
+  html, body { height: auto; background: #000 !important; }
+
+  body::before { display: none; }
+
+  .chrome, .rail, .skip, .notes { display: none !important; }
+
+  .deck { height: auto; }
+
+  /* Every slide prints, not just the active one. */
+  .slide {
+    display: flex !important;
+    min-height: 0;
+    height: 210mm;
+    padding: 16mm 18mm;
+    break-after: page;
+    page-break-after: always;
+    justify-content: center;
+    gap: var(--space-m);
+  }
+
+  .slide:last-of-type { break-after: auto; page-break-after: auto; }
+
+  .card, .card-quiet, .card-featured, .status-col {
+    break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  h1 { font-size: 54pt; }
+  h2 { font-size: 30pt; }
+  .lede { font-size: 15pt; }
+  .body, .list li, .table { font-size: 10.5pt; }
+  .num, .stat-v { font-size: 24pt; }
+
+  .status-body li { font-size: 9.5pt; }
+  .table th { font-size: 7.5pt; }
+  .table td { font-size: 9pt; }
+
+  /* Decorative only, and a black-on-black gradient is a printer's ink bill. */
+  .link { display: none; }
+}

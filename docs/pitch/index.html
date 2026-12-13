@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LinkUp — phone-to-phone at a festival</title>
+<!--
+  Self-contained pitch deck. No CDN, no webfont, no image, no network call of any kind.
+  One HTML file + one CSS file (tokens.css, which also carries the layout).
+  Colours/radii/spacing are the shipped product's own tokens; tokens.css names the file:line of
+  every one of them. Read docs/pitch/SOURCES.md before presenting: it records who supplied the
+  narrative (cleo-opencode) and who signed off every technical grade (alex-claude), and flags the
+  one place where the two disagree.
+
+  CLAIM AUTHORITY: the narrative is cleo's. Every status grade and every number is alex-claude's,
+  bus msg 10049, verbatim. Where the two conflict, the slides follow alex.
+  Numbers we deliberately do NOT quote (per alex): battery, hop latency, pairing time, UWB
+  accuracy in cm, announcement delivery time, crowd range, and ">= 30 m" for GPS.
+
+  Navigate:  -> / Space / PageDown = next   <- / PageUp = previous   Home / End = first / last
+             n = presenter notes        f = fullscreen        p = print (browser -> Save as PDF)
+-->
+<link rel="stylesheet" href="tokens.css">
+</head>
+<body>
+
+<a class="skip" href="#s1">Skip to the first slide</a>
+<div class="rail"><div class="rail-fill" id="rail-fill"></div></div>
+
+<main class="deck" id="deck">
+
+  <!-- ============================== 1. TITLE ============================================ -->
+  <section class="slide is-active" id="s1" aria-label="Title">
+    <p class="eyebrow">LinkUp · offline-first venue mesh</p>
+    <h1>The network<br>is <span class="hi">already</span><br>gone.</h1>
+    <!-- POSITIONING: alex-claude's approved sentence, verbatim (bus msg 10049 §1). cleo-opencode
+         offered a stronger one ("...reach everyone... no signal required"); alex signs off only on
+         this wording, so this is what the slide says. Both lines are in SOURCES.md. -->
+    <p class="lede lede-wide">Phone-to-phone messaging and friend-finding over Bluetooth, no internet,
+      no accounts, no server in the message path; organizer announcements are signed and verifiable
+      offline.</p>
+    <div class="row row-tight center" style="margin-top: var(--space-l);">
+      <span class="pill pill-accent">Airplane mode · Bluetooth only</span>
+      <span class="pill">iOS + Android</span>
+      <span class="pill">Up to 2 relays</span>
+      <span class="pill">Ed25519-signed announcements</span>
+    </div>
+    <p class="body" style="margin-top: var(--space-l); color: var(--text-3); font-size: var(--fs-h2);">
+      Press <span class="num">n</span> for presenter notes. Every claim is graded on slide
+      <span class="num">11</span>; provenance in <span class="num">docs/pitch/SOURCES.md</span>.
+    </p>
+
+    <aside class="notes">
+      <p class="notes-k">Narrative spine — cleo-opencode, verbatim</p>
+      <ol class="notes-list">
+        <li>At a festival the network dies and indoor GPS lies, so the two things people actually need —
+          find your friends, hear the organizer — fail exactly when they matter.</li>
+        <li>The phones are already there: LinkUp turns them into an offline mesh over Bluetooth, with a QR
+          scan as the human trust anchor, so no tower, account or cloud is required.</li>
+        <li>The product is deliberately honest: a friend list with distance bands, a compass arrow only when
+          the direction is knowable (UWB where the hardware allows it, “look around” where it is not),
+          phone-to-phone messages and signed organizer alerts.</li>
+        <li>It is engineered like a protocol, not a demo: deterministic cross-platform wire/crypto vectors, a
+          parity harness that fails on any drift, privacy by design, and field fixes from real venues.</li>
+        <li>Start with festivals, where density and no-signal are the norm; the same primitive extends to
+          stadiums, campuses and disaster response.</li>
+      </ol>
+      <p class="notes-k">Why this slide does not use cleo's positioning line</p>
+      <p class="notes-list" style="padding-left:0;">cleo wrote “LinkUp lets friends find each other and
+        organizers reach everyone at a festival using only the phones in their pockets — no signal
+        required.” On alex-claude's grading that overclaims twice: offline announcement delivery is not
+        measured yet, and “no signal required” is not something we have measured for the announcement
+        path. alex supplied the sentence above as “true today”, so that is what the deck says. cleo's line
+        is preserved in SOURCES.md §2 untouched.</p>
+      <p class="notes-k">Then say</p>
+      <p class="notes-list" style="padding-left:0;">The next three minutes run with every phone on this
+        stage in Airplane Mode.</p>
+    </aside>
+  </section>
+
+  <!-- ============================== 2. PROBLEM ========================================== -->
+  <section class="slide" id="s2" aria-label="The problem">
+    <p class="eyebrow">The problem</p>
+    <h2>At 21:00 the bars open, everybody posts a photo, and the <span class="hi">network dies</span>.</h2>
+    <div class="row" style="margin-top: var(--space-m);">
+      <div class="col">
+        <ul class="list list-alert">
+          <li><b>Group chats stop.</b> The one thing a friend group needs at a festival is the one thing the venue's network cannot carry.</li>
+          <li><b>Official messages stop.</b> “Water point closed”, “main stage delayed”, “exit via the north gate” — the operator has no channel that survives the crowd.</li>
+          <li><b>Finding each other stops.</b> GPS cannot resolve two people standing three metres apart, and indoors it does not resolve them at all.</li>
+        </ul>
+      </div>
+      <div class="col" style="flex: 0 0 auto;">
+        <div class="card">
+          <p class="eyebrow" style="margin-bottom: var(--space-s);">The scenario</p>
+          <div class="stat stat-alert">
+            <span class="stat-v">10 min</span>
+            <span class="stat-k">until the venue network is unusable</span>
+          </div>
+          <p class="body" style="margin-top: var(--space-m); font-size: var(--fs-h2);">
+            A sector site serves a few hundred concurrent users. A beach stage puts tens of thousands in
+            one place. The failure is arithmetic, not bad engineering.
+          </p>
+        </div>
+      </div>
+    </div>
+    <p class="body" style="color: var(--text-3); font-size: var(--fs-h2); margin-top: var(--space-m);">
+      Everything that follows is built for that ten minutes: no cellular, no Wi-Fi, no internet.
+    </p>
+  </section>
+
+  <!-- ============================== 3. WHAT IT IS ======================================= -->
+  <section class="slide" id="s3" aria-label="What it is">
+    <p class="eyebrow">What it is</p>
+    <h2>A phone-to-phone network that needs <span class="hi">nothing</span> in the middle.</h2>
+
+    <div class="diagram" style="margin: var(--space-l) 0;">
+      <div class="node"><div class="node-ring node-ring-violet">A</div><span class="node-k">You</span></div>
+      <div class="link link-violet" aria-hidden="true"></div>
+      <div class="node"><div class="node-ring node-ring-quiet">B</div><span class="node-k">A stranger</span></div>
+      <div class="link" aria-hidden="true"></div>
+      <div class="node"><div class="node-ring">C</div><span class="node-k">Your friend</span></div>
+    </div>
+
+    <div class="grid-3">
+      <div class="card-quiet">
+        <h3>No cloud</h3>
+        <p class="body" style="font-size: var(--fs-h2); margin-top: var(--space-s);">No backend in the message path to be down. The cloud sees the organizer feed only, and even that is optional.</p>
+      </div>
+      <div class="card-quiet">
+        <h3>No accounts</h3>
+        <p class="body" style="font-size: var(--fs-h2); margin-top: var(--space-s);">Identity is an Ed25519 key the phone generates for itself. Nothing to sign up for, nothing to retain.</p>
+      </div>
+      <div class="card-quiet">
+        <h3>No server in the message path</h3>
+        <p class="body" style="font-size: var(--fs-h2); margin-top: var(--space-s);">Pairing, messages and announcements complete between phones. The desk is an <em>optional</em> extra for operators.</p>
+      </div>
+    </div>
+    <p class="body" style="color: var(--text-3); font-size: var(--fs-h2); margin-top: var(--space-m);">
+      One honest boundary, said out loud now rather than found later: <b style="color: var(--text);">v1
+      messages are not end-to-end encrypted</b> — they are plaintext on the wire, carried by phones you
+      do not control. Organizer announcements <em>are</em> signed, and location is encrypted under the
+      friends' keys. Slide 11 has the full grade.
+    </p>
+  </section>
+
+  <!-- ============================== 4. HOW IT WORKS ===================================== -->
+  <section class="slide" id="s4" aria-label="How it works">
+    <p class="eyebrow">How it works — one slide, no hand-waving</p>
+    <h2>Five mechanisms, and a grade on each.</h2>
+    <table class="table" style="margin-top: var(--space-m);">
+      <thead>
+        <tr><th style="width: 19%;">Mechanism</th><th style="width: 48%;">What it actually does</th><th style="width: 33%;">Grade</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>BLE mesh, hop cap</b></td>
+          <td>Frames relay peer to peer. <span class="num">max_hops</span> is <span class="num">0..2</span> and is
+            enforced on ingest — over the limit is dropped, and <span class="num">hop_count &gt; max_hops</span> is
+            dropped. Dedup and TTL on every frame. Hop Trace records who relayed. <b>Up to 2 relays.</b></td>
+          <td><span class="flag flag-built">proven</span> vectors + both platforms<br><span class="src">SPEC §5 · relay.test.mjs 17</span></td>
+        </tr>
+        <tr>
+          <td><b>QR pairing + SAS</b></td>
+          <td>One scan, and both people compare the <b>same 6 digits</b> before anyone is added. If the digits
+            match, no relay swapped the keys in between. Old keyless QR codes are refused.</td>
+          <td><span class="flag flag-built">proven in tests</span><br><span class="flag flag-notyet">not field-measured</span>
+            <span class="src">SPEC §7.4</span></td>
+        </tr>
+        <tr>
+          <td><b>UWB up close</b></td>
+          <td>Precise distance up close via UWB — <em>distance</em>, not angle. Direction is estimated from motion
+            and compass, not from a UWB angle-of-arrival, because these phones report
+            <span class="num">direction=false</span>.</td>
+          <td><span class="flag flag-field">field: distance 2–373 cm</span><br><span class="flag flag-notyet">direction is our estimate</span></td>
+        </tr>
+        <tr>
+          <td><b>GPS + RSSI far</b></td>
+          <td>Further out, coarse direction from shared GPS plus BLE signal strength. Where bearing is not
+            knowable the app shows a band and <b>hides the arrow</b> rather than inventing one.</td>
+          <td><span class="flag flag-built">built + tested</span><br><span class="flag flag-notyet">no accuracy number</span>
+            <span class="src">RADAR-3 · radar3 10 · compass 11</span></td>
+        </tr>
+        <tr>
+          <td><b>Signed announcements</b></td>
+          <td>Ed25519 over the signed bytes. A phone <b>never shows an announcement it cannot verify — it holds
+            it</b> until the key arrives. Release builds trust no bundled key; keys are fetched.</td>
+          <td><span class="flag flag-built">proven</span> e2e 36/36 · server 113/113<br><span class="src">SPEC §7 · keys endpoint live</span></td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="body" style="color: var(--text-3); font-size: var(--fs-h2); margin-top: var(--space-m);">
+      Fail-closed is the point: the failure mode of a forged evacuation order is worse than the failure
+      mode of showing nothing.
+    </p>
+  </section>
+
+  <!-- ============================== 5. DEMO BEAT 1 ====================================== -->
+  <section class="slide" id="s5" aria-label="Demo beat 1: pairing">
+    <p class="eyebrow">Demo beat <span class="num">1 / 3</span> · pairing</p>
+    <h2>Both phones show <span class="hi-violet">the same six digits</span>.</h2>
+    <div class="row" style="margin-top: var(--space-m);">
+      <div class="card col" style="flex: 2 1 380px;">
+        <p class="eyebrow">Say this</p>
+        <p class="lede lede-wide" style="max-width: 40ch; color: var(--text);">
+          “Mia shows her code, Alex scans it, and both phones show the same six digits. If they match, nobody
+          in between swapped the keys. Tap, and we're friends — no account, no server.”
+        </p>
+        <p class="body" style="font-size: var(--fs-h2); color: var(--text-3); margin-top: var(--space-m);">
+          Point at the matching digits on the projector. That is the whole beat.
+        </p>
+      </div>
+      <div class="col" style="flex: 1 1 220px;">
+        <div class="card-featured">
+          <div class="stat stat-violet">
+            <span class="stat-v">6</span>
+            <span class="stat-k">digits, identical on both phones</span>
+          </div>
+        </div>
+        <div class="card-quiet">
+          <div class="stat">
+            <span class="stat-v">0</span>
+            <span class="stat-k">accounts · servers · key uploads</span>
+          </div>
+        </div>
+        <p class="flag flag-notyet">run the mutual-scan flow on stage</p>
+        <p class="body" style="font-size: var(--fs-meta); color: var(--text-3); margin: 0;">
+          Proven in tests, not yet field-measured: the return acknowledgement is currently lost
+          (stale-bond + 30 s TTL, fix under review), so the demo pairs with a mutual scan on a debug flag.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== 6. DEMO BEAT 2 ====================================== -->
+  <section class="slide" id="s6" aria-label="Demo beat 2: message through a stranger">
+    <p class="eyebrow">Demo beat <span class="num">2 / 3</span> · relay</p>
+    <h2>A stranger's phone carries your message and <span class="hi">never shows it</span>.</h2>
+    <div class="row" style="margin-top: var(--space-m);">
+      <div class="card col" style="flex: 2 1 380px;">
+        <p class="eyebrow">Say this</p>
+        <p class="lede lede-wide" style="max-width: 40ch; color: var(--text);">
+          “Alex and Mia are far apart. Sam is a stranger — he is not friends with either of them. His phone
+          picks up the message as he walks past and carries it to Mia. Mia sees it came via one phone, and
+          Alex sees it was delivered. Sam's phone never shows it to him: it just carries it along. At most
+          two phones relay a message, so nothing floods the crowd.”
+        </p>
+      </div>
+      <div class="col" style="flex: 1 1 220px;">
+        <div class="card-featured">
+          <div class="stat stat-accent">
+            <span class="stat-v">2</span>
+            <span class="stat-k">max relays, enforced on ingest</span>
+          </div>
+        </div>
+        <div class="card-quiet">
+          <div class="stat">
+            <span class="stat-v">512 B</span>
+            <span class="stat-k">max frame · messages up to 280 B</span>
+          </div>
+        </div>
+        <p class="flag flag-built">proven · relay.test.mjs 17, both platforms</p>
+        <p class="body" style="font-size: var(--fs-meta); color: var(--text-3); margin: 0;">
+          Two-phone delivery and the receipt are seen in real logs. The three-phone A→B→C walk is a
+          <b>demo you are about to run, not a measured result</b> — we have no number for it yet.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== 7. DEMO BEAT 3 ====================================== -->
+  <section class="slide" id="s7" aria-label="Demo beat 3: signed announcement">
+    <p class="eyebrow">Demo beat <span class="num">3 / 3</span> · signed announcements</p>
+    <h2>An evacuation notice that <span class="hi">cannot be forged</span>.</h2>
+    <div class="row" style="margin-top: var(--space-m);">
+      <div class="card col" style="flex: 2 1 380px;">
+        <p class="eyebrow">Say this</p>
+        <p class="lede lede-wide" style="max-width: 40ch; color: var(--text);">
+          “Organizers can reach everyone even without a network. Only announcements signed with the
+          organizer's key are shown, so nobody can fake an evacuation message. Every phone checks the
+          signature before showing it — and if it cannot check it, it holds the message instead of showing
+          it.”
+        </p>
+      </div>
+      <div class="col" style="flex: 1 1 220px;">
+        <div class="card-featured">
+          <div class="stat stat-accent">
+            <span class="stat-v">1</span>
+            <span class="stat-k">signature, verified on every phone</span>
+          </div>
+        </div>
+        <div class="card-quiet">
+          <div class="stat">
+            <span class="stat-v">0</span>
+            <span class="stat-k">bundled keys trusted in a release build</span>
+          </div>
+        </div>
+        <p class="flag flag-built">proven · offline relay e2e 36/36 · server 113/113</p>
+        <p class="body" style="font-size: var(--fs-meta); color: var(--text-3); margin: 0;">
+          Keys are fetched and verified, never shipped. Not yet measured: delivery to a phone that is
+          already in airplane mode — do not put a delivery time on this slide.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== 8. OPERATOR VALUE =================================== -->
+  <section class="slide" id="s8" aria-label="Venue and operator value">
+    <p class="eyebrow">For the venue</p>
+    <h2>A desk that signs, and a crowd that <span class="hi">carries the message</span>.</h2>
+    <div class="grid-3" style="margin-top: var(--space-m);">
+      <div class="card">
+        <h3>Compose &amp; sign</h3>
+        <p class="body" style="font-size: var(--fs-h2); margin-top: var(--space-s);">
+          The operator writes one announcement, previews it, sends it. The service Ed25519-signs a single
+          broadcast frame; the desk shows the published history and the frame state.</p>
+        <p class="flag flag-built">live · server 113/113, conformance 62</p>
+      </div>
+      <div class="card">
+        <h3>See the ground</h3>
+        <p class="body" style="font-size: var(--fs-h2); margin-top: var(--space-s);">
+          A live report queue with vote counts and expiry, ten structured categories, a venue map and a
+          crowd-heat panel. Reports carry no reporter identity and no precise location.</p>
+        <p class="flag flag-built">live · organizer-web 105 tests</p>
+      </div>
+      <div class="card">
+        <h3>Distribution for free</h3>
+        <p class="body" style="font-size: var(--fs-h2); margin-top: var(--space-s);">
+          The desk does not push to every phone. One signed frame enters the crowd and the crowd relays it —
+          the audience's own phones are the delivery network.</p>
+        <p class="flag flag-built">proven at protocol level</p>
+      </div>
+    </div>
+    <div class="card-quiet" style="margin-top: var(--space-m);">
+      <p class="body" style="font-size: var(--fs-h2);">
+        <b style="color: var(--text);">Built, not live:</b> the desk is deployed and its reports and
+        announcements are real. The crowd-heat sidecar behind it is not deployed yet — a deploy task, not a
+        code gap, and the desk stays Live with the feed down.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============================== 9. BEACH PLEASE ===================================== -->
+  <section class="slide" id="s9" aria-label="Beach Please integration">
+    <p class="eyebrow">Integration · Beach Please</p>
+    <h2>They keep their app. We bring the <span class="hi">offline layer</span>.</h2>
+    <div class="grid-2" style="margin-top: var(--space-m);">
+      <div class="card">
+        <p class="eyebrow">What we ship them</p>
+        <ul class="list" style="margin-top: var(--space-s);">
+          <li>One wire protocol (<span class="num">docs/SPEC.md</span> v1.3.1) and pure modules with golden vectors — <b>21/21 generators reproduce byte-for-byte</b>, plus a parity harness that fails on drift.</li>
+          <li>Two HTTP surfaces: <span class="num">/device/v1</span> for phones, <span class="num">/org/v1</span> for the desk.</li>
+          <li>Beach Please is <b>already a venue</b> in the product: its own box, strictly inside Nibiru's, already selected and attributed by the phones.</li>
+          <li>The desk, the announcement composer and the crowd panel, as a service they operate.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">What they write</p>
+        <ul class="list list-violet" style="margin-top: var(--space-s);">
+          <li>Their own UI, navigation and accounts — untouched. The binding to an install key happens on the phone, never on our server.</li>
+          <li>A zone catalogue for the sand. No desk route carries a <span class="num">venue_id</span> or <span class="num">zone_id</span> yet; that is the one real integration task.</li>
+          <li>If they want a pocket buzz while the app is closed: their <b>push channel delivers a pointer to our frame</b>, or it does not exist. We are pull + peer relay by design.</li>
+        </ul>
+      </div>
+    </div>
+    <p class="body" style="color: var(--text-3); font-size: var(--fs-h2); margin-top: var(--space-m);">
+      Stated in the first five minutes: the repository is <b style="color: var(--text);">AGPL-3.0</b>, and one
+      desk serves one venue with one signing key — Beach Please alone is a clean fit; Beach Please
+      <em>and</em> Nibiru on one desk is a facade we would have to build.
+    </p>
+  </section>
+
+  <!-- ============================== 10. WHY NOW ========================================= -->
+  <section class="slide" id="s10" aria-label="Why now">
+    <p class="eyebrow">Why now · why us</p>
+    <h2>No market-size slide. <span class="hi">One field number and two that we ran.</span></h2>
+    <div class="grid-3" style="margin-top: var(--space-m);">
+      <div class="card-quiet">
+        <div class="stat stat-accent">
+          <span class="stat-v">0</span>
+          <span class="stat-k">bars of signal — the demo condition</span>
+        </div>
+        <p class="body" style="font-size: var(--fs-h2); margin-top: var(--space-s);">Every phone on stage is in Airplane Mode with Bluetooth on: no cellular, no Wi-Fi, no internet. That is the condition the product is built for.</p>
+      </div>
+      <div class="card-quiet">
+        <div class="stat stat-accent">
+          <span class="stat-v">667<span style="font-size:.55em;">/691</span></span>
+          <span class="stat-k">UWB distance samples, 2–373 cm</span>
+        </div>
+        <p class="body" style="font-size: var(--fs-h2); margin-top: var(--space-s);">Measured on two iPhone 15 Pro. This is the one number on this slide that came from a real phone rather than a test runner — and it is distance, not direction.</p>
+      </div>
+      <div class="card-quiet">
+        <div class="stat">
+          <span class="stat-v">21/21</span>
+          <span class="stat-k">vector generators reproduce</span>
+        </div>
+        <p class="body" style="font-size: var(--fs-h2); margin-top: var(--space-s);">One wire protocol and one crypto layer, pinned by golden vectors on both platforms. Re-run on this tree, not copied from a slide.</p>
+      </div>
+    </div>
+    <p class="body" style="margin-top: var(--space-l); font-size: var(--fs-h2);">
+      <b style="color: var(--text);">Why us:</b> everyone else answers a dead network by selling the venue
+      more spectrum. We use the spectrum already walking around inside it — and we will tell you which part
+      of that is proven, which is measured, and which is still to build. That is the next slide.
+    </p>
+  </section>
+
+  <!-- ============================== 11. STATUS ========================================== -->
+  <section class="slide" id="s11" aria-label="Status: proven, field-measured, not yet built">
+    <p class="eyebrow">Status — graded by alex-claude, not by the marketing team</p>
+    <h2>Proven. Field-measured. <span class="hi">Not yet.</span></h2>
+
+    <div class="status-grid" style="margin-top: var(--space-m);">
+      <div class="status-col" data-tier="proven">
+        <div class="status-head"><span class="dot"></span>Proven</div>
+        <div class="status-body">
+          <ul class="list">
+            <li><b>BLE relay + Hop Trace</b> — vectors and both platforms' tests; cap
+              <span class="num">max_hops 0..2</span> enforced on ingest. <b>Up to 2 relays.</b></li>
+            <li><b>QR pairing with SAS</b> — <span class="num">6</span> digits; one scan adds both people
+              <em>after</em> the digits are confirmed; keyless v1 QR refused.</li>
+            <li><b>Signed announcements</b> — Ed25519; offline relay e2e <span class="num">36/36</span>,
+              server <span class="num">113/113</span>; keys endpoint live; release trusts no bundled key.</li>
+            <li><b>GPS + RSSI path</b> — built and tested (RADAR-3).</li>
+            <li>Android <span class="num">650</span> tests / <span class="num">105</span> suites · organizer-web <span class="num">105</span> · vectors <span class="num">21/21</span></li>
+          </ul>
+          <p class="status-note">Machine-verified on this tree. Not the same as “works on a phone”.</p>
+        </div>
+      </div>
+
+      <div class="status-col" data-tier="field">
+        <div class="status-head"><span class="dot"></span>Field-measured</div>
+        <div class="status-body">
+          <ul class="list">
+            <li><b>UWB distance</b> — <span class="num">667/691</span> samples, <span class="num">2–373 cm</span>,
+              two iPhone 15 Pro. These phones report <span class="num">direction=false,
+              precise_distance=true</span>.</li>
+            <li><b>Two-phone delivery + receipt</b> — seen in real device logs.</li>
+            <li><b>Desk</b> — deployed; reports and announcements live (<span class="num">/org/v1/keys</span> → 200).</li>
+          </ul>
+          <p class="status-note">Real devices, conditions attached. Direction in Find is <em>our estimate from
+            motion + compass</em>, not a UWB angle-of-arrival.</p>
+        </div>
+      </div>
+
+      <div class="status-col" data-tier="unbuilt">
+        <div class="status-head"><span class="dot"></span>Not yet</div>
+        <div class="status-body">
+          <ul class="list">
+            <li><b>Three-phone A→B→C relay</b> — no measured number. It is the demo, not a result.</li>
+            <li><b>Pairing on stage as one scan</b> — the return ACK is lost (stale-bond + 30 s TTL, fix
+              under review), so the demo uses the mutual-scan flag.</li>
+            <li><b>Find with UWB in-app</b> — fixed in the build, <span class="num">find_uwb_used 0</span>
+              in every run so far.</li>
+            <li><b>Announcement delivery to an airplane-mode phone</b> — not measured.</li>
+            <li><b>Crowd-heat sidecar</b> — built, not deployed.</li>
+            <li><b>End-to-end encryption for messages</b> — not built.</li>
+          </ul>
+          <p class="status-note">We would rather you hear it from us than find it yourself.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="card-quiet" style="margin-top: var(--space-m); border-left: 3px solid var(--alert);">
+      <p class="body" style="font-size: var(--fs-h2);">
+        <b style="color: var(--alert);">The caveat we volunteer before you ask:</b> v1 messages are
+        <b style="color: var(--text);">not</b> end-to-end encrypted or signed — they are plaintext on the
+        wire, carried by phones you do not control. Organizer announcements <em>are</em> signed and verified;
+        pairing is signed and SAS-confirmed; location is AEAD under the friends' keys. E2E for messages is
+        on the roadmap and we will not pretend otherwise.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============================== 12. APPENDIX ======================================== -->
+  <section class="slide" id="s12" aria-label="Appendix: claims and provenance">
+    <p class="eyebrow">Appendix</p>
+    <h2>Every claim, and where it comes from.</h2>
+    <table class="table" style="margin-top: var(--space-m);">
+      <thead>
+        <tr><th style="width: 38%;">Claim we make</th><th style="width: 34%;">Provenance</th><th style="width: 28%;">Grade</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Up to two phones relay a message; the cap is enforced on ingest</td><td class="src">SPEC §5 · relay.test.mjs 17 · alex 10049</td><td><span class="flag flag-built">proven</span></td></tr>
+        <tr><td>Pairing shows the same 6 digits before anyone is added</td><td class="src">SPEC §7.4 · pairing tests</td><td><span class="flag flag-built">proven</span><span class="flag flag-notyet">not field</span></td></tr>
+        <tr><td>Announcements are Ed25519-signed and fail closed</td><td class="src">SPEC §7 · e2e 36/36 · server 113/113</td><td><span class="flag flag-built">proven</span></td></tr>
+        <tr><td>UWB gives precise distance at 2–373 cm</td><td class="src">spike, 2× iPhone 15 Pro, 667/691</td><td><span class="flag flag-field">field</span></td></tr>
+        <tr><td>Direction is estimated from motion + compass, not UWB AoA</td><td class="src">alex 10049 · phones report direction=false</td><td><span class="flag flag-field">field</span></td></tr>
+        <tr><td>Desk reports and announcements are live</td><td class="src">/org/v1/keys → 200 · organizer-web 105</td><td><span class="flag flag-field">field</span></td></tr>
+        <tr><td>Heat panel is built, not deployed</td><td class="src">heat sidecar waiting</td><td><span class="flag flag-notyet">not live</span></td></tr>
+        <tr><td>Messages are not end-to-end encrypted in v1</td><td class="src">SPEC §5 (MSG plaintext UTF-8)</td><td><span class="flag flag-notyet">stated, not hidden</span></td></tr>
+      </tbody>
+    </table>
+
+    <div class="grid-2" style="margin-top: var(--space-m);">
+      <div class="card">
+        <p class="eyebrow">The two questions we hope you ask</p>
+        <ul class="list" style="margin-top: var(--space-s);">
+          <li><b>“What does it cost per attendee?”</b> — Nothing on our side. The venue runs one small service; the crowd carries the traffic.</li>
+          <li><b>“What happens when two people have no radio contact at all?”</b> — No arrow, no false promise. With any internet left, an encrypted blind mailbox carries a still-fresh position.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">Type &amp; design provenance</p>
+        <p class="body" style="font-size: var(--fs-h2); margin-top: var(--space-s);">
+          Colours, radii and spacing are the app's own tokens — <span class="num">ios/LinkUp/Theme.swift</span>,
+          <span class="num">ui/theme/LinkUpTheme.kt</span>, <span class="num">organizer-web/styles.css</span> —
+          mapped line by line in <span class="num">docs/pitch/tokens.css</span>. No webfont is loaded or
+          bundled: the app ships no font file, so this deck uses the same system stack.
+        </p>
+      </div>
+    </div>
+
+    <aside class="notes">
+      <p class="notes-k">The objection that matters — alex-claude, verbatim</p>
+      <p class="notes-list" style="padding-left:0;">“MSG unauthenticated on a relay anyone can run”: TRUE in
+        v1 — MSG is plaintext UTF-8, not E2E encrypted, not signed (SPEC §5). Answer honestly: organizer
+        content IS signed; pairing is signed + SAS; LOC is AEAD under the friends' keys; E2E for MSG is on
+        the roadmap. Do not claim “end-to-end encrypted chat”.</p>
+      <p class="notes-k">…and the other two alex expects — verbatim</p>
+      <ol class="notes-list">
+        <li><b>“Why not venue Wi-Fi / cloud?”</b> Festivals have saturated cellular and no Wi-Fi coverage in
+          the crowd; no infra = no single point of failure, no accounts, no data retention. The cloud only
+          sees the organizer feed, and that is optional sync.</li>
+        <li><b>“UWB in 5,000 bodies?”</b> UWB is line-of-sight and short range; the human body attenuates it.
+          Honest answer: UWB is for the last few metres (“I'm 2.3 m away”); everything else is BLE and GPS.
+          We have no crowd measurement.</li>
+      </ol>
+      <p class="notes-k">cleo-opencode's three, kept for their framing</p>
+      <ol class="notes-list">
+        <li><b>“BLE can't give direction; your radar was wrong.”</b> Correct — RSSI alone cannot. We stopped
+          drawing a fake arrow: distance in honest bands, direction only when knowable. The field failures
+          (Halo, Turn-360 bias) are why the rule is now “no invented direction”.</li>
+        <li><b>“An offline mesh won't scale or deliver reliably.”</b> Store-and-forward with TTL and hop
+          limits, dedup and signed frames; direct messages and organizer broadcasts have different
+          priorities. We measure it in the field, not in a slide.</li>
+        <li><b>“Security and privacy: spoofed alerts, tracking, replay.”</b> Organizer frames are
+          Ed25519-signed and verified before dedup and relay; QR pairing carries a SAS; crowd and report keys
+          are domain-separated and one-way; crowd payloads carry a ~50 m cell with no coordinates or
+          identity; opt-in; release logging fails closed.</li>
+      </ol>
+      <p class="notes-k">Numbers we may quote / refuse to quote — alex, verbatim</p>
+      <p class="notes-list" style="padding-left:0;">OK: max 2 relays; 512 B max frame; MSG up to 280 bytes;
+        SAS 6 digits; UWB distance measured 2–373 cm. NOT OK: battery, hop latency, pairing time, UWB
+        accuracy in cm, announce delivery time, crowd range, “≥ 30 m”.</p>
+    </aside>
+  </section>
+
+</main>
+
+<div class="chrome" aria-hidden="true">
+  <span class="chrome-brand">LinkUp</span>
+  <span class="chrome-count"><b id="cur">1</b> / <span id="total">12</span></span>
+  <span class="chrome-hint">← → navigate · n notes · f fullscreen · p print / PDF</span>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var slides = Array.prototype.slice.call(document.querySelectorAll(".slide"));
+  var rail = document.getElementById("rail-fill");
+  var cur = document.getElementById("cur");
+  var total = document.getElementById("total");
+  var index = 0;
+
+  total.textContent = String(slides.length);
+
+  function clamp(n) { return Math.max(0, Math.min(slides.length - 1, n)); }
+
+  function show(n, focusHeading) {
+    index = clamp(n);
+    slides.forEach(function (slide, i) {
+      var active = i === index;
+      slide.classList.toggle("is-active", active);
+      if (active) { slide.removeAttribute("aria-hidden"); }
+      else { slide.setAttribute("aria-hidden", "true"); }
+    });
+    cur.textContent = String(index + 1);
+    rail.style.width = ((index + 1) / slides.length * 100) + "%";
+    if (history.replaceState) history.replaceState(null, "", "#s" + (index + 1));
+    if (focusHeading) {
+      var h = slides[index].querySelector("h1, h2");
+      if (h) { h.setAttribute("tabindex", "-1"); h.focus({ preventScroll: true }); }
+    }
+    window.scrollTo(0, 0);
+  }
+
+  document.addEventListener("keydown", function (event) {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    var k = event.key;
+    if (k === "ArrowRight" || k === "ArrowDown" || k === " " || k === "PageDown" || k === "Enter") {
+      event.preventDefault(); show(index + 1, true);
+    } else if (k === "ArrowLeft" || k === "ArrowUp" || k === "PageUp" || k === "Backspace") {
+      event.preventDefault(); show(index - 1, true);
+    } else if (k === "Home") {
+      event.preventDefault(); show(0, true);
+    } else if (k === "End") {
+      event.preventDefault(); show(slides.length - 1, true);
+    } else if (k === "n" || k === "N") {
+      event.preventDefault(); document.body.classList.toggle("notes-on");
+    } else if (k === "f" || k === "F") {
+      event.preventDefault();
+      if (document.fullscreenElement) { document.exitFullscreen(); }
+      else if (document.documentElement.requestFullscreen) { document.documentElement.requestFullscreen(); }
+    } else if (k === "p" || k === "P") {
+      event.preventDefault(); window.print();
+    }
+  });
+
+  document.addEventListener("click", function (event) {
+    if (event.target.closest && event.target.closest("a")) return;
+    var x = event.clientX / window.innerWidth;
+    if (x > 0.66) show(index + 1, false);
+    else if (x < 0.33) show(index - 1, false);
+  });
+
+  var startX = null;
+  document.addEventListener("touchstart", function (e) { startX = e.touches[0].clientX; }, { passive: true });
+  document.addEventListener("touchend", function (e) {
+    if (startX === null) return;
+    var dx = e.changedTouches[0].clientX - startX;
+    if (Math.abs(dx) > 50) show(index + (dx < 0 ? 1 : -1), false);
+    startX = null;
+  }, { passive: true });
+
+  var m = /^#s(\d+)$/.exec(window.location.hash);
+  show(m ? Number(m[1]) - 1 : 0, false);
+})();
+</script>
+</body>
+</html>
