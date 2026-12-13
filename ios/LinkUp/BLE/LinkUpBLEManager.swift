@@ -1798,12 +1798,18 @@ public final class LinkUpBLEManager: NSObject,
 
     /// The connect gate: the 60 s stale-bond backoff, except while a delivery is urgent (a pairing `FRIEND_ACK` /
     /// `RECEIPT`), when a retry is allowed `urgentStaleBondRetryInterval` after the last stale-bond failure.
+    ///
+    /// The predicate itself lives in `StaleBondRetryGate` (Foundation only) so its arithmetic — does the 3 s fit in
+    /// a 30 s ACK, how many attempts per window, does the 60 s come back — is unit-tested on a host with no radio.
     internal func isStaleBondBlockingConnect(peripheralId: UUID, now: Date = Date()) -> Bool {
-        guard isInStaleBondBackoff(peripheralId: peripheralId, now: now) else { return false }
-        guard hasUrgentDelivery(now: now),
-              let backoffUntil = pairingErrorBackoffUntilByPeripheralId[peripheralId] else { return true }
-        let failedAt = backoffUntil.addingTimeInterval(-Self.pairingErrorBackoffSeconds)
-        return now.timeIntervalSince(failedAt) < Self.urgentStaleBondRetryInterval
+        let backoffUntil = pairingErrorBackoffUntilByPeripheralId[peripheralId]
+        return StaleBondRetryGate.isBlocking(
+            failedAt: backoffUntil?.addingTimeInterval(-Self.pairingErrorBackoffSeconds),
+            now: now,
+            backoffSeconds: Self.pairingErrorBackoffSeconds,
+            urgent: hasUrgentDelivery(now: now),
+            urgentRetryInterval: Self.urgentStaleBondRetryInterval
+        )
     }
 
     /// Clears any active stale-bond backoff for `peripheralId` (invoked on successful `didConnect`).
