@@ -54,7 +54,10 @@ struct RadarView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 4) {
                         Image(systemName: "location.north.fill")
-                            .rotationEffect(.degrees(-appState.headingDegrees))
+                            // FIND-COMPASS-WRAP-UI (cf58ecdf): a heading arrow turns against `-heading`, and
+                            // `heading` is wrapped into [0,360), so the sign flip makes 359 -> 1 a 358-degree
+                            // animation. Shortest arc: `-heading` moves by 2 degrees across the crossing.
+                            .shortestArcRotation(-ShortestArc.normalize180(appState.headingDegrees))
                             .foregroundStyle(LUColor.accent)
                         Text(cardinalDirection(for: appState.headingDegrees))
                             .font(.caption.monospacedDigit().bold())

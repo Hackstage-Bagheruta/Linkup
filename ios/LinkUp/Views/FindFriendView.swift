@@ -188,8 +188,9 @@ struct FindFriendView: View {
             Image(systemName: "location.north.fill")
                 .font(.system(size: 160, weight: .bold))
                 .foregroundStyle(LUColor.violet)
-                .rotationEffect(.degrees(angle))
-                .animation(.easeOut(duration: 0.25), value: angle)
+                // FIND-COMPASS-WRAP-UI (cf58ecdf): shortest arc, so a bearing crossing north moves 2 degrees
+                // instead of spinning 358. Never `.rotationEffect(.degrees(angle))` on a wrapped angle.
+                .shortestArcRotation(angle, animation: .easeOut(duration: 0.25))
                 .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
                 .accessibilityIdentifier("find.arrow")
             distanceText(label)
@@ -353,15 +354,15 @@ struct FindFriendView: View {
                     FindWedge(halfAngleDeg: w)
                         .fill(LUColor.violet.opacity(0.18))
                         .frame(width: 240, height: 240)
-                        .rotationEffect(.degrees(angle))
-                        .animation(.easeOut(duration: 0.3), value: angle)
+                        // FIND-COMPASS-WRAP-UI (cf58ecdf): the wedge turns with the needle, and the needle's
+                        // relative bearing is wrapped into [0,360), so both must take the shorter arc.
+                        .shortestArcRotation(angle)
                         .accessibilityHidden(true)
                 }
                 Image(systemName: "location.north.fill")
                     .font(.system(size: 160, weight: .bold))
                     .foregroundStyle(LUColor.violet)
-                    .rotationEffect(.degrees(angle))
-                    .animation(.easeOut(duration: 0.3), value: angle)
+                    .shortestArcRotation(angle)
                     .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
                     .accessibilityIdentifier("find.arrow")
             }
@@ -457,10 +458,12 @@ struct FindFriendView: View {
                         .stroke(LUColor.violet.opacity(0.9), lineWidth: 1)
                 }
                 .frame(width: 160, height: 160)
-                .rotationEffect(.degrees(RadarDirectionMath.relativeBearing(
+                // FIND-COMPASS-WRAP-UI (cf58ecdf): same rule for the turn cone — relativeBearing is wrapped into
+                // [0,360), so the cone must not swing the long way when the heading crosses north.
+                .shortestArcRotation(RadarDirectionMath.relativeBearing(
                     targetBearingDegrees: bearing.bearingDeg,
                     deviceHeadingDegrees: appState.headingDegrees
-                )))
+                ))
                 .accessibilityIdentifier("find.turn.cone")
                 Button {
                     appState.cancelFindTurn()
