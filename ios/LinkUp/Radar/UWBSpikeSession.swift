@@ -100,6 +100,18 @@ final class UWBSpikeSession: NSObject, ObservableObject {
     private var ownToken: NIDiscoveryToken?
     private var peerToken: NIDiscoveryToken?
     private var runStartedAt: TimeInterval?
+
+    // MARK: - LOG-v1 instrumentation (SPIKE-COPY-RESULTS, task b3f7d823)
+
+    /// The app's own `EventLogger`, attached by the debug screen (`attach(eventLogger:)`), so a two-phone run
+    /// leaves a machine-readable `uwb_sample` trace in `linkup-events.jsonl` instead of only on the screen.
+    ///
+    /// `nil` until the screen is opened, and then it is **the app's** logger and not a second one: two
+    /// `EventLogger` instances appending to one file would interleave their independent queues.
+    private var eventLogger: EventLogger?
+    /// At most one record per second per session, plus the first sample and every `hasDirection` flip
+    /// (`UWBSpikeSampleRateLimit` documents the rule and the test drives a 5 s stream through it).
+    private var sampleLog = UWBSpikeSampleRateLimit()
     private let logLimit = 240
 
     /// `nonisolated` because it is the default argument of `reading(now:)`, and a default argument is
@@ -113,6 +125,18 @@ final class UWBSpikeSession: NSObject, ObservableObject {
     func prepareIfNeeded() {
         if session != nil, ownToken != nil { return }
         prepare()
+    }
+
+    /// Hand this session the app's `EventLogger` so samples reach `linkup-events.jsonl` as `uwb_sample`.
+    ///
+    /// Called from the debug screen's `onAppear` with `AppState.eventLogger` — never constructed here, because a
+    /// second logger on the same file would interleave two write queues. Idempotent: attaching twice is harmless.
+    /// Instrumentation only; nothing in this method touches the radio, the token or the phase.
+    func attach(eventLogger: EventLogger) {
+        guard self.eventLogger !== eventLogger else { return }
+        self.eventLogger = eventLogger
+        sampleLog.reset()
+        appendLog("log: uwb_sample writer attached (at most 1/s, first sample + every hasDirection flip)")
     }
 
     /// Mint a **new** discovery token. The other phone must rescan afterwards; the screen says so.
@@ -242,6 +266,9 @@ final class UWBSpikeSession: NSObject, ObservableObject {
             peerToken = token
             session.run(config)
             runStartedAt = Self.uptime
+            // Per-session rate limit: "the first sample of this run is written at once" is only true if the
+            // limiter forgets the previous run. Instrumentation; the run itself is unchanged.
+            sampleLog.reset()
             phase = .running(directionExpected: directionExpected)
             appendLog("run: directionExpected=\(directionExpected)"
                       + " cameraAssistance=\(config.isCameraAssistanceEnabled)"
@@ -406,9 +433,28 @@ final class UWBSpikeSession: NSObject, ObservableObject {
         }
         latest = sample
         if phase == .suspended { phase = .running(directionExpected: phase.directionExpected ?? false) }
+        // SPIKE-COPY-RESULTS: the same sample, as a LOG-v1 record, at most once a second (`hasDirection` is
+        // "the OS measured a bearing for this sample", which is not the same question as "we would draw an
+        // arrow"). Written after the counters move so a record can never describe a sample the screen has not
+        // seen yet, and it changes neither `latest` nor the phase — the ranging path is untouched.
+        logSampleIfDue(sample)
         let azimuth = sample.relativeAzimuthDegrees.map { String(format: "%.1f", $0) } ?? "nil"
         let source = sample.horizontalAngleDegrees == nil ? "direction" : "horizontalAngle"
         appendLog("d=\(String(format: "%.2f", sample.distanceMeters)) m az=\(azimuth)° via=\(source)")
+    }
+
+    /// Emit one `uwb_sample` record when the rate limit allows it. Split out of `record(sample:)` so the
+    /// instrumentation is one call at the sample site and the log line above it reads exactly as before.
+    private func logSampleIfDue(_ sample: Sample) {
+        guard let eventLogger else { return }
+        let hasDirection = sample.relativeAzimuthDegrees != nil
+        guard sampleLog.admit(sampledAt: sample.sampledAt, hasDirection: hasDirection) else { return }
+        let ageMs = max(0, Int(((Self.uptime - sample.sampledAt) * 1000).rounded()))
+        eventLogger.logUWBSample(
+            distanceB: UWBSpikeSampleEvent.distanceCentimetres(sample.distanceMeters),
+            hasDirection: hasDirection,
+            ageMs: ageMs
+        )
     }
 }
 
