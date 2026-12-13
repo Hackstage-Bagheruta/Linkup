@@ -8,6 +8,8 @@ import UIKit
 struct QRScannerView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    /// P1 (11a6cd45, audit be1b09e0 §5.4): returning from iOS Settings re-reads the camera answer.
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var authorizationStatus: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
     @State private var manualURI: String = ""
@@ -74,6 +76,11 @@ struct QRScannerView: View {
             }
             .onAppear {
                 refreshCameraPermission()
+            }
+            .onChange(of: scenePhase) { phase in
+                // Only a re-read: `refreshCameraPermission()` asks the OS solely when `.notDetermined`, so this
+                // can never loop the camera prompt (that is the Android defect this mirrors).
+                if phase == .active { refreshCameraPermission() }
             }
             .onDisappear {
                 dismissTask?.cancel()
@@ -183,27 +190,19 @@ struct QRScannerView: View {
             .frame(maxWidth: .infinity)
             .glassCard(padding: 18)
         } else if authorizationStatus == .denied || authorizationStatus == .restricted {
+            // P1 (11a6cd45, audit be1b09e0 §4.2): one shared permission card for every screen, so the QR
+            // scanner's Settings route, wording and restricted handling match the map, radar and announcements.
             VStack(spacing: 10) {
-                Image(systemName: "camera.fill.badge.ellipsis")
-                    .font(.system(size: 36))
-                    .foregroundStyle(LUColor.alert)
-                Text("Camera Permission Needed")
-                    .font(LUFont.cardTitle)
-                    .textCase(.uppercase)
-                Text("Allow Camera access in Settings → LinkUp to scan codes, or paste an invite link below.")
-                    .font(.subheadline)
-                    .foregroundStyle(LUColor.textSecondary)
-                    .multilineTextAlignment(.center)
-
-                Button {
-                    if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(settingsURL)
-                    }
-                } label: {
-                    Label("Open Settings", systemImage: "gear")
-                        .fontWeight(.semibold)
+                PermissionSettingsCard(
+                    kind: .camera,
+                    outcome: PermissionOutcome.from(camera: authorizationStatus)
+                )
+                if let fallback = PermissionCopy.fallbackHint(for: .camera) {
+                    Text(fallback)
+                        .font(.subheadline)
+                        .foregroundStyle(LUColor.textSecondary)
+                        .multilineTextAlignment(.center)
                 }
-                .pillButton(primary: false)
             }
             .frame(maxWidth: .infinity)
             .glassCard(padding: 18)
