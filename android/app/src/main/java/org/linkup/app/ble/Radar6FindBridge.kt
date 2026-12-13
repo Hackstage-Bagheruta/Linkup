@@ -23,6 +23,8 @@ data class Radar6Point(
     val peerIdHex: String,
     val name: String,
     val bearingDeg: Double,
+    /** RADAR-PRECISION F2: the bearing may be drawn; false -> "direction unknown" presentation. */
+    val bearingKnown: Boolean,
     val distanceM: Double,
     val trueDistanceM: Double,
     val haloM: Double,
@@ -195,6 +197,7 @@ fun Radar6Plot.Point.toRadar6Point(
     peerIdHex = peerIdHex,
     name = name,
     bearingDeg = bearingDeg,
+    bearingKnown = bearingKnown,
     distanceM = distanceM,
     trueDistanceM = trueDistanceM,
     haloM = haloM,
@@ -255,6 +258,7 @@ fun Radar6Point.toCanvasPoint(): Radar6Plot.Point {
     )
     return Radar6Plot.Point(
         bearingDeg = bearingDeg,
+        bearingKnown = bearingKnown,
         distanceM = distanceM,
         trueDistanceM = trueDistanceM,
         haloM = haloM,

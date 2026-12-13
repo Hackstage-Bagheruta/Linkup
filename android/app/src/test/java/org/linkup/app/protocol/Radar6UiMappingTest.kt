@@ -30,8 +30,10 @@ class Radar6UiMappingTest {
         labelKind: String = "exact",
         clamped: Boolean = false,
         rangeM: Int? = 100,
+        bearingKnown: Boolean = true,
     ): Radar6Plot.Point = Radar6Plot.Point(
         bearingDeg = bearingDeg,
+        bearingKnown = bearingKnown,
         distanceM = distanceM,
         trueDistanceM = trueDistanceM,
         haloM = haloM,
