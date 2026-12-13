@@ -92,6 +92,22 @@ them): `arrowEnterTicks = 2`, `arrowExitSec = 5`, `maxHeadingAccuracyDeg = RADAR
 `COMPASS_MODE` is `{ arrow: "arrow", lookAround: "look_around", noData: "no_data" }` — the key names are internal,
 **the string values are the contract**.
 
+## 3a. Honest distance copy and the ±sigma wedge (#9044, human lead approved 2026-12-13)
+
+LIVE Find only — a PIN-1 pin keeps its own rule (arrow always outside 3 m, PIN-1 §5 v1.1).
+
+- `distanceText(plot)` replaces the "close by" halo label for a GPS point:
+  `d > 2u` → `"~N m"` (a measurement); `u > 25` → `"distance uncertain"`; otherwise bands on the **upper bound**
+  `d + u`: `≤ 2` `"right here"`, `≤ 10` `"nearby"`, `≤ 25` `"same area"`, else `"distance uncertain"`. The UI pairs
+  `"distance uncertain"` with the FIND-WARMTH level. A list row (BLE only) keeps its RSSI label (F3).
+- `wedgeDeg(plot)` = `atan(u / d)` in degrees, 0.1° half away from zero. The arrow is drawn as a wedge of ±that
+  angle and labelled `"±N°"`; the F2 gate additionally requires `wedgeDeg ≤ 25` (`maxWedgeDeg`), so a wedge wider
+  than 25° is "Look around". `findCompassState` returns `distanceText` and `wedgeDeg` (null without an arrow).
+- Precision UWB at 2–10 m indoors is same-platform only (iPhone↔iPhone, UWB Android↔Android); iPhone↔Android
+  keeps the BLE/GPS bands.
+- Vectors: group `bands` (`text`: distanceText + wedgeDeg per plot; `ticks`: findCompassState). `cases` and
+  `sequences` gained `distanceText`/`wedgeDeg` in `expected`; their old fields are unchanged.
+
 ## 4. Hysteresis — the arrow must not flicker
 
 A bearing sitting on the F2 boundary would flip arrow ↔ look_around every tick (the same flicker

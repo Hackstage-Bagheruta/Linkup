@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { COMPASS, COMPASS_MODE, findCompassState, newCompassState } from './compass.mjs';
+import { COMPASS, COMPASS_MODE, DISTANCE_TEXT, distanceText, findCompassState, newCompassState, wedgeDeg } from './compass.mjs';
 import { RADAR6, normalizeDegrees } from './radar.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -158,4 +158,27 @@ test('the held arrow follows the phone when it turns (review 877f0fd0)', () => {
   assert.equal(turned.expected.mode, COMPASS_MODE.arrow, 'a turned phone still holds the arrow');
   assert.equal(turned.expected.arrowDeg, 0, 'bearing 90 with the heading turned to 90 is dead ahead');
   assert.equal(turned.expected.state.lastBearingDeg, 90, 'the state keeps the absolute bearing, not the angle');
+});
+
+test('#9044 bands group replays: distance text and wedge', () => {
+  assert.ok(V.bands.text.length >= 9 && V.bands.ticks.length >= 3);
+  for (const c of V.bands.text) {
+    assert.equal(distanceText(c.input.plot), c.expected.distanceText, c.id);
+    assert.equal(wedgeDeg(c.input.plot), c.expected.wedgeDeg, c.id);
+  }
+  for (const c of V.bands.ticks) {
+    const out = findCompassState(c.input);
+    for (const k of ['mode', 'arrowDeg', 'distanceText', 'wedgeDeg']) assert.equal(out[k], c.expected[k], `${c.id}.${k}`);
+  }
+});
+
+test('#9044: never "close by" for a GPS point; a 50 m halo is "distance uncertain"; a wide wedge hides the arrow', () => {
+  for (const c of V.bands.text) if (c.input.plot.kind === 'point') assert.notEqual(c.expected.distanceText, 'close by', c.id);
+  for (const c of V.cases) if (c.input.plot && c.input.plot.kind === 'point') assert.notEqual(c.expected.distanceText, 'close by', c.id);
+  const t = Object.fromEntries(V.bands.text.map((c) => [c.id, c]));
+  assert.equal(t.uncertain_poor_halo_50m_close_by_never.expected.distanceText, DISTANCE_TEXT.uncertain);
+  const k = Object.fromEntries(V.bands.ticks.map((c) => [c.id, c]));
+  assert.equal(k.wedge_26deg_too_wide_look_around.expected.mode, COMPASS_MODE.lookAround);
+  assert.equal(k.wedge_24_9deg_still_arrow.expected.mode, COMPASS_MODE.arrow);
+  assert.equal(COMPASS.maxWedgeDeg, 25);
 });
