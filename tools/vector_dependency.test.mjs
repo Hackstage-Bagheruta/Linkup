@@ -105,6 +105,13 @@ const PROBES = {
   'core/netloc/gen_netloc.mjs': [
     { file: 'core/netloc/netloc.mjs', from: "hkdfInfoPrefix: 'linkup-netloc-v1',", to: "hkdfInfoPrefix: 'linkup-netloc-probe'," },
   ],
+  'core/ranging/gen_velocity_bearing.mjs': [
+    // The sigma gate decides whether an arrow is drawn AT ALL, so tightening it must turn resolved cases into
+    // refusals — lines that cannot be the echoed constant because they carry verdict/reason/source instead.
+    // (Not `nativeMaxSigmaDeg`, whose text also contains `maxSigmaDeg`: the probe snippet must be unique, and
+    // the two spaces anchor it to the VB_CONSTANTS line.)
+    { file: 'core/ranging/velocity_bearing.mjs', from: '  maxSigmaDeg: 25,', to: '  maxSigmaDeg: 5,' },
+  ],
   'core/radar/gen_assist.mjs': [
     { file: 'core/radar/assist.mjs', from: 'ownMaxAgeSec: 10,', to: 'ownMaxAgeSec: 11,' },
   ],

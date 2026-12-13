@@ -168,6 +168,63 @@ function ar1(gauss, n, sigma, tauS, dtS) {
   return out;
 }
 
+/**
+ * Seeded UNIFORM generator, same LCG constants as motion_bearing_sim.makeRng (1664525 / 1013904223) so both
+ * sims shuffle identically, but returning [0,1) instead of a gaussian.
+ *
+ * The NLOS model below needs Bernoulli and uniform draws. Deriving a uniform from a gaussian would need the
+ * normal CDF and would silently bias the epoch lengths, which is the sort of quiet modelling error the rest of
+ * this file exists to avoid — so the decision stream is its own generator and the seed is part of the case.
+ */
+export function makeUniformRng(seed = 12345) {
+  let s = seed >>> 0;
+  return () => ((s = (1664525 * s + 1013904223) >>> 0) / 4294967296);
+}
+
+/**
+ * NLOS bias as a JUMP, not a drift (UWB-DIRECTION-ALGO, 563ada23).
+ *
+ * UWB ranging error indoors is not white: 1-10 cm of zero-mean noise on a clear line of sight, and then a
+ * BIAS THE MOMENT THE DIRECT PATH IS BLOCKED. A body in the path lengthens the measured range (the first
+ * arrival is a reflection), and it stays lengthened for as long as the blockage lasts. Two properties matter
+ * and neither is modelled by the AR(1) drift the RSSI rows use:
+ *
+ *  - the transition is a STEP, so a bias jump that lands inside a 3-sample slope window produces a fake range
+ *    rate of about bias/dt (0.6 m at dt = 0.25 s is 2.4 m/s of range rate, twice a walker's speed), and a
+ *    slope fit cannot average a step away however wide it is;
+ *  - the sign is always POSITIVE in range: an obstruction can only make the peer look further away.
+ *
+ * Epochs are drawn from the uniform stream: with probability `prob` an epoch starts, it lasts
+ * `minEpochS .. maxEpochS`, and its depth is `biasM × U(0.5, 1.5)` — a body edge is never exactly the nominal
+ * occlusion depth. `minEpochS` is the axis that decides whether a receiver could have averaged the epoch
+ * away: at 0.5 s an epoch is shorter than or equal to the slope window on both sides of a hop, which is the
+ * worst honest case; at 4 s the epoch is longer than the window and only the two hops cost anything.
+ *
+ * @param {() => number} u uniform stream
+ * @param {number} n number of range samples
+ * @param {{prob:number, biasM:number, minEpochS:number, maxEpochS:number}} nlos
+ * @param {number} dtS sample cadence, seconds
+ * @returns {number[]} additive bias per sample, metres, always >= 0
+ */
+export function nlosEpochs(u, n, { prob, biasM, minEpochS, maxEpochS }, dtS) {
+  const out = new Array(n).fill(0);
+  if (n <= 0 || !(biasM > 0) || !(prob > 0)) return out;
+  const minN = Math.max(1, Math.round(minEpochS / dtS));
+  const maxN = Math.max(minN, Math.round(maxEpochS / dtS));
+  let k = 0;
+  while (k < n) {
+    if (u() < prob) {
+      const len = minN + Math.floor(u() * (maxN - minN + 1));
+      const depth = biasM * (0.5 + u());
+      for (let j = k; j < Math.min(n, k + len); j += 1) out[j] = depth;
+      k += len;
+    } else {
+      k += 1 + Math.floor(u() * minN);
+    }
+  }
+  return out;
+}
+
 function rotate(vx, vy, deg) {
   const a = deg * RAD;
   const c = Math.cos(a);
@@ -209,9 +266,14 @@ export const HANDSHAKE_RX = Object.freeze({ dtS: 0.2, window: 3, peerDtS: 0.2, q
 
 /**
  * Build one trial's observation: the (Δv, ρ̇) pairs plus a truth function. Shared by every table.
- * @returns {{pairs:object[], truthAt:(t:number)=>number, durationS:number, dvRms:number}}
+ *
+ * `uniform` is the decision stream for the NLOS model (see nlosEpochs) and is only consulted when
+ * `cfg.nlos` is set — so every case that existed before UWB-DIRECTION-ALGO takes exactly the same path
+ * through this function and produces exactly the same numbers.
+ *
+ * @returns {{pairs:object[], truthAt:(t:number)=>number, durationS:number, dvRms:number, nlosRate:number}}
  */
-export function buildObservation(scn, cfg, gauss) {
+export function buildObservation(scn, cfg, gauss, uniform = null) {
   const c = { ...DEFAULTS, ...cfg };
   const finder = makePath(scn.finderWps, scn.finderSpeed);
   const peerStart = {
@@ -233,9 +295,11 @@ export function buildObservation(scn, cfg, gauss) {
     track.push({ t, f, p, trueRange: Math.sqrt((p.x - f.x) ** 2 + (p.y - f.y) ** 2) });
   }
   const bias = c.biasM > 0 ? ar1(gauss, n, c.biasM, c.biasTauS ?? 8, c.dtS) : new Array(n).fill(0);
+  const jump = c.nlos ? nlosEpochs(uniform ?? makeUniformRng(c.nlos.seed ?? 1), n, c.nlos, c.dtS) : null;
+  const nlosRate = jump ? jump.filter((b) => b > 0).length / Math.max(n, 1) : 0;
   const ranges = track.map((r, k) => ({
     t: r.t,
-    rho: Math.max(0.05, r.trueRange + c.sigmaRangeM * gauss() + bias[k]),
+    rho: Math.max(0.05, r.trueRange + c.sigmaRangeM * gauss() + bias[k] + (jump ? jump[k] : 0)),
   }));
 
   // The peer's own velocity broadcast: on the peer's timeline, through the real 12-byte codec.
@@ -287,7 +351,23 @@ export function buildObservation(scn, cfg, gauss) {
     // what a confident arrow is made of.
     const sigmaPeer = (found.sigmaMmps || 0) / 1000;
     const sigmaDv = Math.sqrt(c.sigmaVelMps * c.sigmaVelMps + sigmaPeer * sigmaPeer + (c.quantMmps / 1000) ** 2 / 12);
-    pairs.push({ t, px: track[k].f.x, py: track[k].f.y, rho: ranges[k].rho, dx, dy, rhoDot, sigmaDv });
+    // `vSelf*` / `vPeer*` are what let the promoted entry point (recoverBearing) name the two "nobody moved"
+    // refusals instead of collapsing them into motion_too_small. The two solvers never read them, so carrying
+    // them cannot move a number: the refusal SET is identical, only the reason is more specific.
+    pairs.push({
+      t,
+      px: track[k].f.x,
+      py: track[k].f.y,
+      rho: ranges[k].rho,
+      dx,
+      dy,
+      rhoDot,
+      sigmaDv,
+      vSelfX: selfVel.x,
+      vSelfY: selfVel.y,
+      vPeerX: found.x,
+      vPeerY: found.y,
+    });
   }
 
   const truthAt = (t) => {
@@ -295,7 +375,7 @@ export function buildObservation(scn, cfg, gauss) {
     const p = peer.at(t);
     return bearingBetween({ x: f.x, y: f.y }, { x: p.x, y: p.y });
   };
-  return { pairs, truthAt, durationS: duration, dvRms: pairs.length ? Math.sqrt(dvSq / pairs.length) : 0 };
+  return { pairs, truthAt, durationS: duration, dvRms: pairs.length ? Math.sqrt(dvSq / pairs.length) : 0, nlosRate };
 }
 
 /**

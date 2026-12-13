@@ -27,7 +27,22 @@
  *   motion_too_small     rms|Δv| is less than `minMotionRatio` × the declared velocity uncertainty: the
  *                        two phones moved together (or stood still), so Δv is noise and any bearing
  *                        fitted to it is noise with a tight-looking error bar
+ *   peer_stationary      NEITHER party moved (rms speed below `minPeerSpeedMps` on both sides). Sits inside
+ *                        motion_too_small's territory and is reported first because "you are both standing
+ *                        still" is a thing the UI can say, while "your relative velocity is inside your
+ *                        error bar" is not. See UWB-DIRECTION-ALGO's refusal table.
+ *   co_walking           BOTH parties moved faster than `minPeerSpeedMps`, yet rms|Δv| is under
+ *                        `cowalkSpeedRatio` × their own rms speed: side by side at the same pace. Distinct
+ *                        from peer_stationary — the "am I moving?" check that would catch a standstill passes
+ *                        here, and the window is completely flat.
  *   too_few_pairs        fewer than `minPairs` (ρ̇, Δv) pairs survive the window
+ *   ranging_too_coarse   the caller declared the ranging source's own 1-sigma above `maxRangingSigmaM`.
+ *                        Below that number a bearing is worth solving for; above it the honest answer is the
+ *                        native direction if it is good, and "look around" if it is not.
+ *   clock_offset_unbounded  the caller did not declare a bound on the inter-phone clock offset, or declared
+ *                        one above `maxClockOffsetMs`. A constant offset is invisible to every check in this
+ *                        file (see maxClockOffsetMs), so an undeclared one is a refusal, not a default of 0.
+ *   clock_offset_exceeded   the declared offset itself is outside `maxClockOffsetMs`.
  *   degenerate_geometry  the Δv directions are (nearly) collinear: only the component of r̂ along that
  *                        single direction is observable, so the perpendicular component is whatever the
  *                        noise says — including, silently, the mirror image
@@ -68,6 +83,42 @@
 /** Gate thresholds. Every one of these is a number a port must hardcode; they are in the vectors file too. */
 export const VB_CONSTANTS = Object.freeze({
   minPairs: 6,
+  /**
+   * UWB-DIRECTION-ALGO (563ada23): below this rms speed (m/s) a party is treated as NOT MOVING. 0.15 m/s is
+   * a quarter of a slow walk and above any PDR/IMU noise floor we have measured, so a phone that reports
+   * less than this is standing still wearing a noisy accelerometer rather than crawling.
+   */
+  minPeerSpeedMps: 0.15,
+  /**
+   * Co-walking: both parties move faster than minPeerSpeedMps, yet |Δv| is below this fraction of their own
+   * speed. Two people walking side by side at the same pace are the canonical case, and it is a DIFFERENT
+   * failure from standing still: a "am I moving?" check passes, ρ̇ ≈ 0 for the whole window, and any bearing
+   * fitted to it is fitted to nothing. Kept strict (0.25) so it names the degeneracy without eating ordinary
+   * slow relative motion.
+   */
+  cowalkSpeedRatio: 0.25,
+  /**
+   * The largest clock offset between the two phones that this estimator can survive, milliseconds.
+   *
+   * This is the one input the estimator cannot see. A constant offset τ makes every peer-velocity lookup τ
+   * early, so Δv gains a spurious a·τ (a = the walker's acceleration) that does not look like noise in the
+   * residuals and does not look stale in any freshness gate. tools/ranging/velocity_bearing_sim.mjs T4
+   * measures it; the ranging round-trip has to bound τ BELOW this for a bearing to be claimed at all, which
+   * is why the caller must declare the bound instead of leaving it undefined.
+   */
+  maxClockOffsetMs: 50,
+  /**
+   * Coarsest declared ranging 1-sigma the near-field solver will accept, metres. T7 shows the error budget
+   * crossing the 25 deg gate between 1 m and 2 m, so 1 m is the last declared sigma that is worth solving
+   * with; above it the honest answer is the native bearing or nothing.
+   */
+  maxRangingSigmaM: 1.0,
+  /**
+   * A native UWB direction whose own declared sigma exceeds this many degrees is not used: it is replaced by
+   * the recovered bearing. Equal to maxSigmaDeg by design — the gate that decides "is this bearing good
+   * enough to draw" is the same gate that decides "is the native bearings good enough to prefer".
+   */
+  nativeMaxSigmaDeg: 25,
   /** λ_min/λ_max of the Δv scatter matrix. 0.12 ⇒ the two dominant Δv directions differ by ≥ 38°. */
   minDiversity: 0.12,
   /** |u| below this is not a unit bearing vector any more: refuse rather than normalise a bad fit. */
@@ -163,17 +214,105 @@ export function windowedRangeRate(samples, centre, window) {
   return den > 0 ? num / den : NaN;
 }
 
-export function motionGate(pairs, c = VB_CONSTANTS) {
-  let sum = 0;
-  let sigma = 0;
+/**
+ * rms of |v_self|, |v_peer| and |Δv| over the window, plus the declared sigma, in one pass.
+ *
+ * `|Δv|` is what the estimator actually solves with; `|v_self|` and `|v_peer|` are what distinguishes
+ * "nobody is moving" from "both are moving together". Both of the latter are recoverable from Δv and one of
+ * the two velocities, but the pair is carried explicitly so a port never has to reconstruct it.
+ *
+ * @param {{dx:number, dy:number, vSelfX?:number, vSelfY?:number, vPeerX?:number, vPeerY?:number,
+ *          sigmaDv:number}[]} pairs
+ */
+export function motionStats(pairs) {
+  let sDelta = 0;
+  let sSelf = 0;
+  let sPeer = 0;
+  let sigmaMax = 0;
+  let unknown = false;
+  // The two individual velocities are OPTIONAL: the solvers never read them, and a caller that does not carry
+  // them must not be told "both parties are standing still" when the truth is "this window says nothing about
+  // who was moving". `complete` is therefore a fact about the input, not an inference.
+  let complete = pairs.length > 0;
   for (const p of pairs) {
-    const s = p.sigmaDv;
-    if (!Number.isFinite(s) || s <= 0) return 'velocity_uncertainty_unknown';
-    if (s > sigma) sigma = s;
-    sum += p.dx * p.dx + p.dy * p.dy;
+    const sd = p.sigmaDv;
+    if (!Number.isFinite(sd) || sd <= 0) unknown = true;
+    else if (sd > sigmaMax) sigmaMax = sd;
+    sDelta += p.dx * p.dx + p.dy * p.dy;
+    const sx = p.vSelfX;
+    const sy = p.vSelfY;
+    const px = p.vPeerX;
+    const py = p.vPeerY;
+    if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(px) || !Number.isFinite(py)) {
+      complete = false;
+      continue;
+    }
+    sSelf += sx * sx + sy * sy;
+    sPeer += px * px + py * py;
   }
-  const rms = Math.sqrt(sum / Math.max(pairs.length, 1));
-  return rms >= c.minMotionRatio * sigma ? '' : 'motion_too_small';
+  const n = Math.max(pairs.length, 1);
+  const denom = complete ? n : 0; // NaN, not 0, when the input cannot answer the question
+  return {
+    n: pairs.length,
+    complete,
+    rmsDelta: Math.sqrt(sDelta / n),
+    rmsSelf: complete ? Math.sqrt(sSelf / denom) : NaN,
+    rmsPeer: complete ? Math.sqrt(sPeer / denom) : NaN,
+    sigmaMax,
+    unknown,
+  };
+}
+
+/**
+ * The motion gates, in the order they run: unknown sigma first (nothing can be judged without it), then the
+ * three degeneracies — nothing moves at all, everything moves together, or the relative motion is inside its
+ * own error bar. Returns `''` when the window carries real relative motion.
+ */
+export function motionGate(pairs, c = VB_CONSTANTS) {
+  const st = motionStats(pairs);
+  if (st.unknown) return 'velocity_uncertainty_unknown';
+  if (!(st.rmsDelta >= c.minMotionRatio * st.sigmaMax)) {
+    // Both regressions are subsets of the parent refusal: they only ever name an existing refusal more
+    // precisely, never turn one into an arrow. That is why adding them cannot move a published number.
+    if (st.complete && st.rmsSelf < c.minPeerSpeedMps && st.rmsPeer < c.minPeerSpeedMps) return 'peer_stationary';
+    if (st.complete && st.rmsSelf >= c.minPeerSpeedMps && st.rmsPeer >= c.minPeerSpeedMps
+      && st.rmsDelta < c.cowalkSpeedRatio * Math.min(st.rmsSelf, st.rmsPeer)) return 'co_walking';
+    return 'motion_too_small';
+  }
+  return '';
+}
+
+/**
+ * The clock-offset gate. `clock` is `{offsetMs, boundMs}` where `boundMs` is the round-trip-derived bound on
+ * |τ| and `offsetMs` the current estimate of τ itself.
+ *
+ * A MISSING bound is a refusal, deliberately: defaulting to 0 would silently bless the one error the rest of
+ * this file cannot detect. A caller that genuinely has synchronised clocks says so with `boundMs: 0`.
+ *
+ * @param {{offsetMs?:number, boundMs?:number}|null|undefined} clock
+ * @returns {string} refusal reason, or '' when the offset is bounded well enough
+ */
+export function clockGate(clock, c = VB_CONSTANTS) {
+  if (!clock || !Number.isFinite(clock.boundMs)) return 'clock_offset_unbounded';
+  if (clock.boundMs > c.maxClockOffsetMs) return 'clock_offset_unbounded';
+  const offset = Number.isFinite(clock.offsetMs) ? clock.offsetMs : 0;
+  if (Math.abs(offset) > c.maxClockOffsetMs) return 'clock_offset_exceeded';
+  return '';
+}
+
+/**
+ * The ranging gate: `ranging` is `{source, sigmaRangeM}` as the receiver would declare it. Absent means "the
+ * caller has already vouched for its ranges" and no gate runs, which is what keeps the BLE-CS/RTT tables of
+ * velocity_bearing_sim.mjs comparable with the numbers published before this gate existed.
+ *
+ * @param {{source?:string, sigmaRangeM?:number}|null|undefined} ranging
+ * @returns {string} refusal reason, or '' when the ranging is precise enough to solve against
+ */
+export function rangingGate(ranging, c = VB_CONSTANTS) {
+  if (!ranging) return '';
+  const s = ranging.sigmaRangeM;
+  if (!Number.isFinite(s) || s < 0) return 'ranging_too_coarse';
+  return s <= c.maxRangingSigmaM ? '' : 'ranging_too_coarse';
 }
 
 /** Bearing of the relative motion when it is too weak to trust as a bearing, for the UI's "distance only". */
@@ -489,4 +628,266 @@ export function solveBoth(pairs, opts = {}) {
     far: solveFarField(pairs, opts),
     near: solveNearField(pairs, opts),
   };
+}
+
+// ---------------------------------------------------------------------------------------------------
+// UWB-DIRECTION-ALGO (563ada23): the one entry point a platform port should call
+// ---------------------------------------------------------------------------------------------------
+
+/**
+ * Recover a bearing for ONE window, given whatever the UWB session could measure.
+ *
+ * This is the function the platform ports call, and the reason it exists as one function rather than as
+ * "call solveNearField and remember the gates" is that the gate order is the algorithm. Every refusal below
+ * is a thing a user would otherwise be shown as an arrow.
+ *
+ * The input is deliberately plain data — no session objects, no SDK types, no clock:
+ *
+ *   pairs    the (Δv, ρ̇) window, as `relativeVelocities()` / `windowedRangeRate()` produce it. Each pair may
+ *            optionally carry `vSelfX/vSelfY` and `vPeerX/vPeerY` (both parties' own velocities); without
+ *            them the two "nobody moved" refusals cannot run and the estimator says so rather than guessing.
+ *   native   the platform's own direction measurement for the same instant, `{bearingDeg, sigmaDeg}`, or
+ *            null when there is none. UWB gives one only while a session runs and its sigma is what decides
+ *            whether it is worth drawing — NOT whether it exists. A `sigmaDeg` above `nativeMaxSigmaDeg`
+ *            (25 deg) means the native arrow is replaced, which is exactly the "unreliable near the FOV
+ *            edge" case.
+ *   ranging  `{source, sigmaRangeM}` — the ranging source's declared 1-sigma. Absent ⇒ no gate (the caller
+ *            vouches for its own ranges). UWB declares ~0.01-0.10 m; 1.0 m is the last value worth solving.
+ *   clock    `{offsetMs, boundMs}` — the inter-phone offset and the round-trip-derived bound on it. A
+ *            MISSING bound is a refusal: see maxClockOffsetMs. `{boundMs: 0}` is a caller that really did
+ *            synchronise.
+ *
+ * Verdict 'ok' means: draw this arrow. Verdict 'refuse' means: say "look around". There is no third state
+ * and no numeric bearing on a refusal — that is the whole contract.
+ *
+ * `source` reports WHICH measurement was drawn: 'native' (the platform's own direction), 'velocity' (the
+ * near-field solve over UWB range + both velocities), or 'none'. `refusals` carries the reason each branch
+ * declined, so a UI can distinguish "UWB has no direction and you are standing still" from "the session is
+ * fine, the peer is too far".
+ *
+ * @param {{pairs?:object[], native?:{bearingDeg:number, sigmaDeg:number}|null,
+ *          ranging?:{source?:string, sigmaRangeM?:number}|null,
+ *          clock?:{offsetMs?:number, boundMs?:number}|null}} input
+ * @param {object} [opts] overrides for VB_CONSTANTS
+ */
+export function recoverBearing(input, opts = {}) {
+  const c = { ...VB_CONSTANTS, ...opts };
+  const src = input ?? {};
+  const pairs = Array.isArray(src.pairs) ? src.pairs : [];
+  const native = src.native ?? null;
+
+  // The native direction is preferred whenever its OWN declared sigma is inside the wedge gate. Presence is
+  // not evidence: on our phones direction arrives only with camera assistance, and when it does arrive it is
+  // the least reliable measurement in the system near the FOV edge — which is the case this task exists for.
+  const nativeUsable = Boolean(
+    native
+    && Number.isFinite(native.bearingDeg)
+    && Number.isFinite(native.sigmaDeg)
+    && native.sigmaDeg >= 0
+    && native.sigmaDeg <= Math.min(c.nativeMaxSigmaDeg, c.maxSigmaDeg),
+  );
+
+  const refusals = { native: nativeUsable ? '' : (native ? 'native_uncertain' : 'native_absent'), velocity: '' };
+  let velocity = null;
+
+  if (pairs.length < c.minPairs) {
+    refusals.velocity = 'too_few_pairs';
+  } else {
+    const gate = rangingGate(src.ranging, c) || clockGate(src.clock, c) || motionGate(pairs, c);
+    if (gate) {
+      refusals.velocity = gate;
+    } else {
+      velocity = solveNearField(pairs, c);
+      refusals.velocity = velocity.verdict === 'ok' ? '' : (velocity.reason || 'uncertain');
+    }
+  }
+
+  const base = {
+    verdict: 'refuse',
+    reason: '',
+    bearingDeg: null,
+    sigmaDeg: null,
+    source: 'none',
+    nativeUsable,
+    refusals,
+    stats: motionStats(pairs),
+  };
+
+  if (nativeUsable) {
+    return {
+      ...base,
+      verdict: 'ok',
+      bearingDeg: wrap360(native.bearingDeg),
+      sigmaDeg: native.sigmaDeg,
+      source: 'native',
+    };
+  }
+  if (velocity && velocity.verdict === 'ok') {
+    return {
+      ...base,
+      verdict: 'ok',
+      bearingDeg: velocity.bearingDeg,
+      sigmaDeg: velocity.sigmaDeg,
+      source: 'velocity',
+    };
+  }
+  return { ...base, reason: refusals.velocity || 'too_few_pairs' };
+}
+
+/**
+ * Piecewise-linear lookup of a velocity stream at instant `t`, with the two refusals a real receiver must
+ * make: a gap wider than `maxGapMs` is not interpolated across, and a sample older than `maxAgeMs` is not
+ * used. Clamping the ends (rather than extrapolating) is deliberate: extrapolating a walker's velocity is how
+ * a receiver invents acceleration it never measured.
+ *
+ * @param {{t:number, x:number, y:number}[]} samples ascending in `t` (seconds)
+ * @param {number} t seconds
+ * @param {{maxAgeMs?:number, maxGapMs?:number, assumeSigmaMps?:number}} [opts]
+ * @returns {{verdict:'ok'|'refuse', reason:string, x:number, y:number, sigmaMps:number}}
+ */
+export function velocityAt(samples, t, opts = {}) {
+  const maxAge = (opts.maxAgeMs ?? 500) / 1000;
+  const maxGap = (opts.maxGapMs ?? 1000) / 1000;
+  const assume = Number.isFinite(opts.assumeSigmaMps) ? opts.assumeSigmaMps : 0;
+  const refuse = (reason) => ({ verdict: 'refuse', reason, x: NaN, y: NaN, sigmaMps: NaN });
+  if (!Array.isArray(samples) || samples.length === 0) return refuse('no_velocity_samples');
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  const clamp = (s, reason) => ({ verdict: 'ok', reason, x: s.x, y: s.y, sigmaMps: s.sigmaMps ?? assume });
+  if (t <= first.t) return first.t - t > maxAge ? refuse('stale') : clamp(first, 'clamped_first');
+  if (t >= last.t) return t - last.t > maxAge ? refuse('stale') : clamp(last, 'clamped_last');
+  for (let i = 1; i < samples.length; i += 1) {
+    const a = samples[i - 1];
+    const b = samples[i];
+    if (t > b.t) continue;
+    const gap = b.t - a.t;
+    if (gap > maxGap) return refuse('gap_too_wide');
+    if (!(gap > 0)) return clamp(a, 'duplicate_instant');
+    const f = (t - a.t) / gap;
+    return {
+      verdict: 'ok',
+      reason: 'interpolated',
+      x: a.x + (b.x - a.x) * f,
+      y: a.y + (b.y - a.y) * f,
+      sigmaMps: Math.max(a.sigmaMps ?? assume, b.sigmaMps ?? assume),
+    };
+  }
+  return refuse('stale');
+}
+
+/**
+ * THE entry point for a platform that has peer range and its own velocity (UWB-DIRECTION-ALGO, 563ada23).
+ *
+ * This is the function named in the task: peer range samples in, a bearing plus a sigma or an explicit REFUSE
+ * out. It exists so a port never has to re-derive the pipeline — differencing the ranges, pairing them with the
+ * velocities, applying the gates in the right order — because each of those steps has a failure mode that
+ * produces a confident wrong arrow rather than an error.
+ *
+ * `peerVel` is optional and `null` means "the peer did not send a velocity": the peer is then treated as
+ * stationary, which is the ordinary Find case (you walk, they stand still). That assumption is NOT free — an
+ * unmodelled walking peer is exactly the thing that makes an arrow lie — so it is charged to the declared
+ * uncertainty as `peerStationarySigmaMps` and the motion gate then refuses more often. Say `peerStationarySigmaMps: 0`
+ * only if you actually know the peer is not moving.
+ *
+ *   const out = solveBearingFromRangeRate({
+ *     ranges:  [{t: 0.0, rho: 4.02}, {t: 0.25, rho: 3.91}, ...],   // peer range, metres, ascending t
+ *     selfVel: [{t: 0.0, x: 0.1, y: 1.29, sigmaMps: 0.08}, ...],   // MY velocity: x east, y north, m/s
+ *     peerVel: null,                                               // neutral
+ *     ranging: { source: 'uwb', sigmaRangeM: 0.05 },
+ *     clock:   { offsetMs: 0, boundMs: 10 },                       // from the ranging round trip
+ *   });
+ *   if (out.verdict === 'ok') draw(out.bearingDeg, out.sigmaDeg); else lookAround(out.reason);
+ *
+ * @param {{ranges: {t:number, rho:number}[],
+ *          selfVel: {t:number, x:number, y:number, sigmaMps?:number}[],
+ *          peerVel?: {t:number, x:number, y:number, sigmaMps?:number}[]|null,
+ *          window?: number, peerStationarySigmaMps?: number, selfSigmaMps?: number,
+ *          native?: {bearingDeg:number, sigmaDeg:number}|null,
+ *          ranging?: {source?:string, sigmaRangeM?:number}|null,
+ *          clock?: {offsetMs?:number, boundMs?:number}|null}} input
+ * @param {object} [opts] overrides for VB_CONSTANTS
+ */
+export function solveBearingFromRangeRate(input, opts = {}) {
+  const c = { ...VB_CONSTANTS, ...opts };
+  const src = input ?? {};
+  const ranges = Array.isArray(src.ranges) ? src.ranges : [];
+  const window = Number.isFinite(src.window) ? src.window : 3;
+  const selfSigma = Number.isFinite(src.selfSigmaMps) ? src.selfSigmaMps : 0.08;
+  const peerSigma = Number.isFinite(src.peerStationarySigmaMps) ? src.peerStationarySigmaMps : 0.3;
+
+  const empty = {
+    verdict: 'refuse',
+    reason: '',
+    bearingDeg: null,
+    sigmaDeg: null,
+    source: 'none',
+    nPairs: 0,
+    refusals: { native: '', velocity: '' },
+  };
+  if (window < 3 || window % 2 === 0) return { ...empty, reason: 'bad_window' };
+  if (src.peerVel != null && (!Array.isArray(src.peerVel) || src.peerVel.length === 0)) {
+    return { ...empty, reason: 'no_velocity_samples' };
+  }
+
+  const half = (window - 1) / 2;
+  const pairs = [];
+  let refuseReason = '';
+  for (let k = half; k < ranges.length - half; k += 1) {
+    const rhoDot = windowedRangeRate(ranges, k, window);
+    if (!Number.isFinite(rhoDot)) continue;
+    const t = ranges[k].t;
+    const self = velocityAt(src.selfVel, t, { assumeSigmaMps: selfSigma });
+    if (self.verdict !== 'ok') { refuseReason = self.reason; continue; }
+    let peer;
+    if (src.peerVel == null) {
+      peer = { verdict: 'ok', reason: 'neutral', x: 0, y: 0, sigmaMps: peerSigma };
+    } else {
+      peer = velocityAt(src.peerVel, t, { assumeSigmaMps: peerSigma });
+      if (peer.verdict !== 'ok') { refuseReason = peer.reason; continue; }
+    }
+    const dx = peer.x - self.x;
+    const dy = peer.y - self.y;
+    pairs.push({
+      t,
+      px: NaN,
+      py: NaN,
+      rho: ranges[k].rho,
+      dx,
+      dy,
+      rhoDot,
+      sigmaDv: Math.sqrt(self.sigmaMps * self.sigmaMps + peer.sigmaMps * peer.sigmaMps),
+      vSelfX: self.x,
+      vSelfY: self.y,
+      vPeerX: peer.x,
+      vPeerY: peer.y,
+    });
+  }
+
+  if (pairs.length < c.minPairs) {
+    const out = recoverBearing({ pairs: [], native: src.native, ranging: src.ranging, clock: src.clock }, c);
+    return { ...out, reason: out.reason || refuseReason || 'too_few_pairs', nPairs: pairs.length };
+  }
+
+  // The near-field cost function needs each sample's own position (`px`, `py`) to rebuild the peer track
+  // outward from the middle sample. The finder's position is NOT supplied by a range-only caller, so it is
+  // integrated from the self velocity — which is exactly what a phone does with PDR, and the reason `selfVel`
+  // is compulsory rather than nice to have: without a position track the near-field model degrades to the
+  // far-field one, whose constant-r̂ bias is the 0%-within-20° result this whole task exists to replace.
+  const mid = (pairs.length - 1) >> 1;
+  const origin = mid;
+  pairs[origin].px = 0;
+  pairs[origin].py = 0;
+  for (let k = origin + 1; k < pairs.length; k += 1) {
+    const dt = pairs[k].t - pairs[k - 1].t;
+    pairs[k].px = pairs[k - 1].px + pairs[k - 1].vSelfX * dt;
+    pairs[k].py = pairs[k - 1].py + pairs[k - 1].vSelfY * dt;
+  }
+  for (let k = origin - 1; k >= 0; k -= 1) {
+    const dt = pairs[k + 1].t - pairs[k].t;
+    pairs[k].px = pairs[k + 1].px - pairs[k + 1].vSelfX * dt;
+    pairs[k].py = pairs[k + 1].py - pairs[k + 1].vSelfY * dt;
+  }
+
+  const out = recoverBearing({ pairs, native: src.native, ranging: src.ranging, clock: src.clock }, c);
+  return { ...out, nPairs: pairs.length };
 }
