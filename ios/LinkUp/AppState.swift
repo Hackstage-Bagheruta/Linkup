@@ -13,6 +13,8 @@ import WidgetKit
 private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     var onHeadingUpdate: ((Double, Double) -> Void)?
+    /// OWN-VELOCITY: raw heading (deg), whether it is true north (else magnetic), accuracy (deg), sample time.
+    var onRawHeading: ((Double, Bool, Double, Date) -> Void)?
     /// CAL-3: location fixes for the offline stage geofence (stays on the device).
     var onLocationUpdate: ((CLLocation) -> Void)?
 
@@ -136,6 +138,7 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
         let heading = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
         onHeadingUpdate?(heading, newHeading.headingAccuracy)
+        onRawHeading?(heading, newHeading.trueHeading >= 0, newHeading.headingAccuracy, newHeading.timestamp)
     }
 }
 
@@ -469,6 +472,13 @@ final class AppState: ObservableObject {
     /// (never per redraw, or the enter counter would outrun the data). RAM only; reset when the selection changes.
     private var findCompassState = FindCompass.State()
     @Published private(set) var findCompass: FindCompass.Output?
+    /// OWN-VELOCITY: this phone's own velocity (east/north m/s) while Find is open, nil otherwise. Input of the
+    /// near-field velocity direction solver; RAM only, never sent or persisted from here.
+    @Published private(set) var ownVelocity: OwnVelocity?
+    /// Runs CMDeviceMotion / CMPedometer only while Find is open and the app is in the foreground.
+    private let ownVelocitySource = OwnVelocitySource()
+    /// `velocity_sample` LOG-v1 rate limit (≤ 1/s).
+    private var lastVelocityLogMs: Int64?
     private var findUsedUWB = false
     private var findUWBTask: Task<Void, Never>?
     private(set) var radar6FindSessions = 0
@@ -1649,6 +1659,14 @@ final class AppState: ObservableObject {
                 self?.applyHeadingUpdate(rawDegrees: rawHeading, accuracyDegrees: accuracy)
             }
         }
+        headingMonitor.onRawHeading = { [weak self] heading, isTrueNorth, accuracy, at in
+            Task { @MainActor in
+                self?.ownVelocitySource.ingest(headingDeg: heading, isTrueNorth: isTrueNorth, accuracyDeg: accuracy, at: at)
+            }
+        }
+        ownVelocitySource.onEstimate = { [weak self] velocity in
+            self?.applyOwnVelocity(velocity)
+        }
 
         Publishers.CombineLatest3(
             bleManager.$centralState,
@@ -1670,6 +1688,8 @@ final class AppState: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.refreshBluetoothState()
+                // OWN-VELOCITY: motion sensors resume only if Find is still open.
+                if self?.findFriendId != nil { self?.ownVelocitySource.start() }
             }
             .store(in: &cancellables)
 
@@ -1679,6 +1699,8 @@ final class AppState: ObservableObject {
                 self?.uwbStartTask?.cancel()
                 self?.uwbStartTask = nil
                 self?.uwbCoordinator.handleAppBackground()
+                // OWN-VELOCITY: no background motion use.
+                self?.ownVelocitySource.stop()
             }
             .store(in: &cancellables)
 
@@ -2653,6 +2675,7 @@ final class AppState: ObservableObject {
     /// REPORT when the user taps Report.
     func handleLocationFix(_ location: CLLocation, now: Date = Date()) {
         lastLocation = location
+        if findFriendId != nil { ownVelocitySource.ingest(location: location) }
         indoorFixState = IndoorFix.step(indoorFixState, IndoorFix.Sample(
             at: location.timestamp.timeIntervalSince1970,
             accuracyM: location.horizontalAccuracy,
@@ -4163,6 +4186,8 @@ extension AppState {
         findTurnBearing = nil
         radar6FindSessions += 1
         headingMonitor.setFindMode(true)
+        lastVelocityLogMs = nil
+        if UIApplication.shared.applicationState != .background { ownVelocitySource.start() }
         findUWBTask?.cancel()
         findUWBTask = Task { @MainActor [weak self] in
             await self?.uwbCoordinator.startFind(for: friendId)
@@ -4187,6 +4212,8 @@ extension AppState {
         findUWBTask = nil
         uwbCoordinator.stopFind(for: id)
         headingMonitor.setFindMode(false)
+        ownVelocitySource.stop()
+        if ownVelocity != nil { ownVelocity = nil }
         refreshRadar3BackgroundLocation()
     }
 
@@ -4370,6 +4397,26 @@ extension AppState {
                                    now: now.timeIntervalSince1970)
         findCompassState = out.state
         if out != findCompass { findCompass = out }
+    }
+
+    // MARK: OWN-VELOCITY (own velocity for the near-field direction solver)
+
+    /// Publishes the latest own-velocity estimate and writes `velocity_sample` at most once per second while
+    /// Find is open (buckets only, never coordinates or a raw course).
+    func applyOwnVelocity(_ velocity: OwnVelocity?, now: Date = Date()) {
+        guard findFriendId != nil else {
+            if ownVelocity != nil { ownVelocity = nil }
+            return
+        }
+        if velocity != ownVelocity { ownVelocity = velocity }
+        guard let velocity else { return }
+        let nowMs = Int64((now.timeIntervalSince1970 * 1000).rounded())
+        if let last = lastVelocityLogMs, nowMs - last < 1_000 { return }
+        lastVelocityLogMs = nowMs
+        eventLogger.logVelocitySample(
+            buckets: OwnVelocityEstimator.logBuckets(velocity, headingAccuracyDeg: radar6HeadingAccuracyDeg),
+            nowMs: nowMs
+        )
     }
 
     // MARK: FIND-WARMTH (d4b9c76f, core/radar/warmth.mjs)

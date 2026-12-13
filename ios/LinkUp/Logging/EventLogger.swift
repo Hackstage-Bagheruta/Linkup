@@ -42,6 +42,9 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     #endif
     /// UWB-CAPS: once per launch, what this phone's Nearby Interaction hardware reports (no peer, no coordinates).
     case uwbCaps = "uwb_caps"
+    /// OWN-VELOCITY: the phone's own velocity estimate while Find is open (≤ 1/s), as buckets only: `speed_b`,
+    /// `source` (gps | pdr | stationary), `hdg_acc_b`, `sigma_b`. Never coordinates, never a raw course.
+    case velocitySample = "velocity_sample"
 }
 
 /// Typed JSON value for the `detail` dictionary of a `LOG-v1` record.
@@ -541,6 +544,18 @@ public final class EventLogger {
         ))
     }
     #endif
+
+    /// OWN-VELOCITY `velocity_sample`: `detail` from `OwnVelocityEstimator.logBuckets`, buckets only.
+    public func logVelocitySample(buckets: [String: String], nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .velocitySample,
+            peer: nil,
+            detail: buckets.mapValues { LogDetailValue.string($0) }
+        ))
+    }
+
     /// UWB-CAPS: the four NIDeviceCapability booleans, so a field log answers "can this phone give a direction
     /// without the camera?" without anyone reading the screen.
     public func logUWBCaps(detail: [String: LogDetailValue], nowMs: Int64? = nil) {
