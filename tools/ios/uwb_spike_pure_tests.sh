@@ -86,6 +86,10 @@ test_sources=(
     "ios/LinkUpTests/FindPathStatusTests.swift"
     # OWN-VELOCITY's own suite, extended with the PDR travel accumulator the guidance reads.
     "ios/LinkUpTests/OwnVelocityEstimatorTests.swift"
+    # UWB-FIND-GATE-DIAG (task e97f4f81): one test per Find start refusal, the two post-gate families, the
+    # `find_gate` record, and the gate/caps segments of the DEBUG Find-path line. `PrecisionRanging` and
+    # `FindPathStatus` are already copied above; this suite needs nothing Linux cannot compile.
+    "ios/LinkUpTests/UWBFindGateTests.swift"
 )
 for source in "${test_sources[@]}"; do
     cp "$repo_root/$source" "$work/Tests/LinkUpTests/"

@@ -1015,6 +1015,15 @@ final class AppState: ObservableObject {
                 exchange.announce(localToken: token, for: friendID)
             }
         }
+        // UWB-FIND-GATE-DIAG: one `find_gate` record per Find start attempt. Without it the gate's verdict exists
+        // only on the screen, and field run #2 could not say which of five conditions refused (find_sessions > 0,
+        // find_uwb_used = 0, zero RANGE frames). Strings only: the line carries no token and no peer id.
+        self.uwbCoordinator.setGateDiagnosticSink { [weak self] diagnostic in
+            self?.eventLogger.logFindGate(
+                refusal: diagnostic.refusal?.rawValue ?? "none",
+                line: diagnostic.line
+            )
+        }
         #endif
 
         configureCallbacks()
@@ -4479,7 +4488,28 @@ extension AppState {
             turnDeg: Int(findTurn.turnDeg.rounded()),
             travelM: ownVelocitySource.travelM,
             arrowHeld: debugLatchedArrowHeld,
-            refusal: debugRangeRateRefusal
+            refusal: debugRangeRateRefusal,
+            sessionRefusal: debugRangingDiagnostics.lastRefusal?.rawValue,
+            sessionRefusalAgeSec: debugRangingDiagnostics.lastRefusalAgeSec,
+            capabilities: debugFindCapabilities
+        )
+    }
+
+    /// UWB-FIND-GATE-DIAG: the ranging gate's diagnostics (last start refusal + age + capability answers + the
+    /// exchange's token-refusal word). Read-only, and cheap: one struct of value types.
+    private var debugRangingDiagnostics: PrecisionRanging.Diagnostics {
+        uwbCoordinator.rangingDiagnostics
+    }
+
+    /// The capability answers the Find start gate reads, in the shape the debug line prints them.
+    private var debugFindCapabilities: FindPathStatus.Capabilities {
+        let caps = debugRangingDiagnostics.capabilities
+        return FindPathStatus.Capabilities(
+            osSupported: caps.osSupported,
+            appActive: caps.appActive,
+            preciseDistance: caps.supportsPreciseDistance,
+            direction: caps.supportsDirection,
+            measured: caps.measured
         )
     }
 
