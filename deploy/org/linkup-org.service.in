@@ -1,0 +1,49 @@
+[Unit]
+# LinkUp organizer backend — templates rendered by deploy/org/install.sh (see __TOKENS__).
+Description=LinkUp organizer backend (desk /org/v1 + device /device/v1)
+Documentation=file://__PREFIX__/current/docs/ORG-DEPLOY.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__SERVICE_USER__
+Group=__SERVICE_GROUP__
+WorkingDirectory=__PREFIX__/current
+# ALL secrets come from this file. Nothing secret is ever an ExecStart argument:
+# deploy/org/verify.sh greps the running command line and the journal for every value.
+EnvironmentFile=__ENV_FILE__
+# --preserve-symlinks-main is load-bearing: the payload is reached through the `current`
+# symlink, and node resolves the main module's real path by default. An entry point that
+# guards on `import.meta.url === process.argv[1]` (server/org does) would then skip its CLI
+# branch and the unit would start, log nothing and exit 0. See ORG-DEPLOY.md §7 D6.
+ExecStart=__NODE_BIN__ --preserve-symlinks-main __PREFIX__/current/__SERVICE_ENTRY__
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+UMask=0077
+
+# Hardening. Deliberately NO MemoryDenyWriteExecute: V8 needs W+X pages for its JIT and
+# the service would die at startup. /var/lib/linkup-org is the only writable path.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+ReadWritePaths=__STATE_DIR__
+LockPersonality=yes
+RestrictRealtime=yes
+
+# Journal only. The service must never write a client IP (contract §4 do-not-log rule:
+# "the service never writes a client IP or port to a log file"). SyslogIdentifier keeps
+# the entries greppable as `journalctl -u linkup-org`.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=linkup-org
+
+[Install]
+WantedBy=multi-user.target
