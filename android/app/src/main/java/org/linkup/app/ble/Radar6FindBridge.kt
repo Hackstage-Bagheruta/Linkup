@@ -23,6 +23,8 @@ data class Radar6Point(
     val peerIdHex: String,
     val name: String,
     val bearingDeg: Double,
+    /** RADAR-PRECISION F2: false -> no dot at a bearing, no Find arrow (direction unknown). */
+    val bearingKnown: Boolean = true,
     val distanceM: Double,
     val trueDistanceM: Double,
     val haloM: Double,
@@ -87,10 +89,10 @@ interface Radar6FindBridge {
     fun stopRadar6Find()
 
     /** Current r6 radar for [nowSec], or null while the bridge has nothing to draw yet. */
-    fun radar6RadarData(nowSec: Long): Radar6RadarData?
+    fun radar6RadarData(nowSec: Long, headingAccuracyDeg: Double? = null): Radar6RadarData?
 
     /** Current Find session state, or null when no session is active. */
-    fun radar6FindSnapshot(): Radar6FindSnapshot?
+    fun radar6FindSnapshot(headingAccuracyDeg: Double? = null): Radar6FindSnapshot?
 
     /**
      * LOC-RSSI-EST C2: starts buffering (heading, RSSI) pairs for [peerId]'s body-turn cone.
@@ -103,6 +105,13 @@ interface Radar6FindBridge {
 
     /** One compass update while a turn is running; ignored unless [peerId] is the Find target. */
     fun addRadar6TurnSample(peerId: Bytes8, headingDeg: Double, rssiDbm: Int)
+
+    /**
+     * RADAR-PRECISION F4: the current compass heading (true north). The service stamps the
+     * per-advert RAW RSSI with this heading at the scanner callback, so the turn cone is not
+     * biased by the 1 s snapshot / CAL-2 filter (~+60 deg lag).
+     */
+    fun setRadar6TurnHeading(headingDeg: Double)
 
     /** Body-turn cone, or null before the estimator has enough samples/coverage. Never a position. */
     fun radar6TurnEstimate(): RssiEst.TurnEstimate?
@@ -195,6 +204,7 @@ fun Radar6Plot.Point.toRadar6Point(
     peerIdHex = peerIdHex,
     name = name,
     bearingDeg = bearingDeg,
+    bearingKnown = bearingKnown,
     distanceM = distanceM,
     trueDistanceM = trueDistanceM,
     haloM = haloM,

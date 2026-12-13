@@ -19,9 +19,10 @@ import kotlin.math.abs
  *
  * The shared verdicts come from main (`feat/radar6-core @ 6acf1af` merged as b101ef8) and are
  * float-rounded to 1e-6, so every numeric assertion uses the vector's own float_tolerance.
- * Vector counts: 11 smooth, 16 range (one NaN/null input), 32 plot. The 8 `find_cadence`
- * vectors are NOT replayed here: their consumer (`senderDecision` `lastReqAt` wiring) lives in
- * LinkUpBleService and is Phase 2.
+ * Vector counts: 16 smooth, 16 range (one NaN/null input), 64 plot (incl. the RADAR-PRECISION
+ * F1/F2/F3 groups), 10 rssi_bound, 13 contradiction_seq. The 8 `find_cadence` vectors are NOT
+ * replayed here: their consumer (`senderDecision` `lastReqAt` wiring) lives in LinkUpBleService
+ * and is Phase 2.
  */
 class Radar6ModelTest {
     private fun loadVectors(): JSONObject {
@@ -82,8 +83,26 @@ class Radar6ModelTest {
         } else {
             Radar6.PEER_FIX_TTL_SEC
         },
-        rssiDbm = if (input.isNull("rssiDbm")) null else input.getDouble("rssiDbm"),
-        rssiAgeSec = if (input.isNull("rssiAgeSec")) null else input.getDouble("rssiAgeSec"),
+        rssiDbm = if (input.has("rssiDbm") && !input.isNull("rssiDbm")) {
+            input.getDouble("rssiDbm")
+        } else {
+            null
+        },
+        rssiAgeSec = if (input.has("rssiAgeSec") && !input.isNull("rssiAgeSec")) {
+            input.getDouble("rssiAgeSec")
+        } else {
+            null
+        },
+        rssiContradicted = if (input.has("rssiContradicted") && !input.isNull("rssiContradicted")) {
+            input.getBoolean("rssiContradicted")
+        } else {
+            null
+        },
+        headingAccuracyDeg = if (input.has("headingAccuracyDeg") && !input.isNull("headingAccuracyDeg")) {
+            input.getDouble("headingAccuracyDeg")
+        } else {
+            null
+        },
     )
 
     @Test
@@ -96,37 +115,15 @@ class Radar6ModelTest {
         assertEquals(constants.getLong("peerFixTtlSec"), Radar6.PEER_FIX_TTL_SEC)
         assertEquals(constants.getLong("findReqMaxAgeSec"), Radar6.FIND_REQ_MAX_AGE_SEC)
         assertEquals(constants.getLong("findMinTxIntervalSec"), Radar6.FIND_MIN_TX_INTERVAL_SEC)
-        assertEquals(constants.getDouble("closeRssiDbm"), Radar6.CLOSE_RSSI_DBM, 0.0)
-        assertEquals(constants.getDouble("closeRssiMaxAgeSec"), Radar6.CLOSE_RSSI_MAX_AGE_SEC, 0.0)
-        assertEquals(constants.getDouble("closeRssiMinGpsM"), Radar6.CLOSE_RSSI_MIN_GPS_M, 0.0)
-    }
-
-    /** LOC-FAR (6db53ab1): the Sala Halo field bug, phones ~2 m apart, indoor GPS 180 m off. */
-    @Test
-    fun locFarStrongFreshRssiOverridesFarIndoorGps() {
-        val cases = loadVectors().getJSONArray("plot")
-        val byId = (0 until cases.length()).associate { cases.getJSONObject(it).getString("id") to cases.getJSONObject(it) }
-        for (id in listOf(
-            "indoor_poor_gps_close_rssi", "indoor_poor_gps_rssi_just_over_minus65_override",
-            "indoor_poor_gps_rssi_age_10s_override", "indoor_poor_gps_rssi_unknown_distance",
-        )) {
-            val p = plotFor(byId.getValue(id).getJSONObject("input")) as Radar6Plot.Point
-            assertTrue("$id override", p.rssiOverride)
-            assertEquals("$id close", "close", p.labelKind)
-            assertTrue("$id near", p.distanceM < 10.0 && p.trueDistanceM > 100.0)
-        }
-        for (id in listOf(
-            "indoor_poor_gps_rssi_boundary_minus65_no_override", "indoor_poor_gps_rssi_stale_11s_no_override",
-            "near_gps_strong_rssi_keeps_gps", "weak_rssi_far_gps_keeps_gps",
-        )) {
-            val p = plotFor(byId.getValue(id).getJSONObject("input")) as Radar6Plot.Point
-            assertFalse("$id no override", p.rssiOverride)
-        }
-        assertEquals("close", (plotFor(byId.getValue("both_acc_bigger_than_distance_close_by").getJSONObject("input")) as Radar6Plot.Point).labelKind)
-        assertTrue(plotFor(byId.getValue("stale_fix_far").getJSONObject("input")) is Radar6Plot.ListEntry)
-        assertFalse("strict -65", Radar6.strongRssiOverridesGps(180.0, -65.0, 1.0))
-        assertTrue(Radar6.strongRssiOverridesGps(180.0, -64.9, 1.0))
-        assertFalse("near GPS kept", Radar6.strongRssiOverridesGps(9.0, -50.0, 1.0))
+        assertEquals(constants.getLong("closeRssiMaxAgeSec"), Radar6.CLOSE_RSSI_MAX_AGE_SEC)
+        assertEquals(constants.getDouble("rssiBoundTxDbm"), Radar6.RSSI_BOUND_TX_DBM, 0.0)
+        assertEquals(constants.getDouble("rssiBoundNMin"), Radar6.RSSI_BOUND_N_MIN, 0.0)
+        assertEquals(constants.getDouble("rssiBoundMarginDb"), Radar6.RSSI_BOUND_MARGIN_DB, 0.0)
+        assertEquals(constants.getInt("contradictEnterTicks"), Radar6.CONTRADICT_ENTER_TICKS)
+        assertEquals(constants.getLong("contradictExitSec"), Radar6.CONTRADICT_EXIT_SEC)
+        assertEquals(constants.getDouble("bearingMaxAccuracyM"), Radar6.BEARING_MAX_ACCURACY_M, 0.0)
+        assertEquals(constants.getDouble("compassMaxAccuracyDeg"), Radar6.COMPASS_MAX_ACCURACY_DEG, 0.0)
+        assertEquals(constants.getDouble("rssiNumberMinM"), Radar6.RSSI_NUMBER_MIN_M, 0.0)
     }
 
     /** LOC-FAR LOG-v1 `radar_plot` buckets (LOC-FUSE §8) against `log_buckets`. */
@@ -273,8 +270,9 @@ class Radar6ModelTest {
             if (exp.getString("kind") == "point") {
                 val point = plot as Radar6Plot.Point
                 assertEquals("$id labelKind", exp.getString("labelKind"), point.labelKind)
-                assertEquals("$id rssiOverride", exp.getBoolean("rssiOverride"), point.rssiOverride)
                 assertEquals("$id clamped", exp.getBoolean("clamped"), point.clamped)
+                assertEquals("$id bearingKnown", exp.getBoolean("bearingKnown"), point.bearingKnown)
+                assertEquals("$id rssiOverride", exp.getBoolean("rssiOverride"), point.rssiOverride)
                 assertNear(exp.getDouble("bearingDeg"), point.bearingDeg, "$id bearing", tolerance)
                 assertNear(exp.getDouble("distanceM"), point.distanceM, "$id distance", tolerance)
                 assertNear(exp.getDouble("trueDistanceM"), point.trueDistanceM, "$id trueDistance", tolerance)
@@ -372,6 +370,110 @@ class Radar6ModelTest {
         }
         // The model must actually clamp at 25 / 50 / 250 m (r6 §5 auto-zoom).
         assertTrue("expected clamped points for 25/50/250", clampedRanges.containsAll(listOf(25, 50, 250)))
+    }
+
+    @Test
+    fun rssiUpperBoundVectorsReplayExactly() {
+        val vectors = loadVectors()
+        val tolerance = tol(vectors)
+        val cases = vectors.getJSONArray("rssi_bound")
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val rssi = c.getDouble("rssiDbm")
+            assertNear(c.getDouble("boundM"), Radar6.rssiUpperBoundM(rssi), "bound $rssi", tolerance)
+        }
+    }
+
+    @Test
+    fun contradictionHysteresisVectorsReplayExactly() {
+        val cases = loadVectors().getJSONArray("contradiction_seq")
+        var state: Radar6.ContradictionState? = null
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val id = "contradiction_seq[$i]"
+            val input = c.getJSONObject("input")
+            val now = input.getLong("now")
+            val contradicted = Radar6.rssiContradictsGps(
+                gpsDistanceM = input.getDouble("gpsDistanceM"),
+                rssiDbm = input.getDouble("rssiDbm"),
+                rssiAgeSec = input.getDouble("rssiAgeSec"),
+            )
+            val exp = c.getJSONObject("expected")
+            assertEquals("$id contradicted", exp.getBoolean("contradicted"), contradicted)
+            state = Radar6.rssiContradictionStep(state, now, contradicted)
+            assertEquals("$id active", exp.getBoolean("active"), state!!.active)
+            assertEquals("$id streak", exp.getInt("streak"), state!!.streak)
+            if (exp.isNull("lastAt")) {
+                assertNull("$id lastAt", state!!.lastAt)
+            } else {
+                assertEquals("$id lastAt", exp.getLong("lastAt"), state!!.lastAt)
+            }
+        }
+    }
+
+    @Test
+    fun bearingIsHiddenUnlessEveryGatePasses() {
+        val vectors = loadVectors()
+        val byId = HashMap<String, JSONObject>()
+        val cases = vectors.getJSONArray("plot")
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            byId[c.getString("id")] = c
+        }
+
+        fun point(id: String): Radar6Plot.Point =
+            plotFor(byId.getValue(id).getJSONObject("input")) as Radar6Plot.Point
+
+        // F2: d <= u, u < d <= 2u, accuracy > 20 m and a bad compass all hide the bearing.
+        assertFalse("d <= u", point("bearing_hidden_d_le_u").bearingKnown)
+        assertFalse("u < d <= 2u", point("bearing_hidden_approx_u_lt_d_le_2u").bearingKnown)
+        assertFalse("accuracy > 20 m", point("bearing_hidden_acc_gt_20").bearingKnown)
+        assertFalse("compass 60 deg", point("bearing_hidden_compass_60").bearingKnown)
+        assertFalse("negative compass accuracy", point("bearing_hidden_compass_invalid_negative").bearingKnown)
+        // Outdoor/precise: d > 2u and both accuracies <= 20 m (and the compass is usable).
+        assertTrue("precise outdoor", point("bearing_shown_precise_outdoor").bearingKnown)
+        assertTrue("acc 20 / compass 45 is still usable", point("bearing_shown_acc_20_compass_45").bearingKnown)
+
+        // F1 override always hides the bearing and uses the RSSI distance.
+        val override = point("rssi_bound_m75_gps_150_contradicted")
+        assertTrue("override flag", override.rssiOverride)
+        assertFalse("override has no bearing", override.bearingKnown)
+        assertEquals("override uses the RSSI distance", 5.05, override.distanceM, tol(vectors))
+    }
+
+    @Test
+    fun closeLabelsNeverPrintAnUncertaintyOrASubFiveMetreNumber() {
+        val vectors = loadVectors()
+        val byId = HashMap<String, JSONObject>()
+        val cases = vectors.getJSONArray("plot")
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            byId[c.getString("id")] = c
+        }
+
+        // F3(a): the halo is not a distance; no "close by (~25 m)".
+        assertEquals("close halo", "close by", labelOf(plotFor(byId.getValue("close_halo_dominant").getJSONObject("input"))))
+        assertEquals(
+            "close geometry",
+            "close by",
+            labelOf(plotFor(byId.getValue("both_acc_bigger_than_distance_close_by").getJSONObject("input"))),
+        )
+        // F3(d): RSSI distances below 5 m stay words.
+        assertEquals(
+            "contradicted 4.9 m",
+            "close by",
+            labelOf(plotFor(byId.getValue("contradicted_rssi_4_9m_close_by").getJSONObject("input"))),
+        )
+        assertEquals(
+            "list 2 m",
+            "Close by, no direction",
+            labelOf(plotFor(byId.getValue("stale_fix_far").getJSONObject("input"))),
+        )
+        assertEquals(
+            "list 7.4 m",
+            "Nearby, no direction (~7 m)",
+            labelOf(plotFor(byId.getValue("list_rssi_7m_number").getJSONObject("input"))),
+        )
     }
 
     private fun kindOf(plot: Radar6Plot): String = when (plot) {

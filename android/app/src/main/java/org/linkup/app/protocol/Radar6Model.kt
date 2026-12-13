@@ -1,6 +1,7 @@
 package org.linkup.app.protocol
 
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
@@ -31,17 +32,31 @@ object Radar6 {
     // Phase 2: used by senderDecision lastReqAt wiring (2 s floor while a REQ is fresh).
     const val FIND_MIN_TX_INTERVAL_SEC = 2L
 
+    /** RSSI at most this old (s) may contradict GPS (LOC-FAR 6db53ab1). */
+    const val CLOSE_RSSI_MAX_AGE_SEC = 10L
+
     /**
-     * LOC-FAR (6db53ab1, LOC-FUSE §8): a fresh Kalman RSSI strictly above this (dBm) means the friend is
-     * next to you, whatever an indoor GPS says.
+     * RADAR-PRECISION F1 (5151407c): RSSI as a physical upper bound on distance,
+     * dMax = 10^((tx - r + margin) / (10 * nMin)); -75 dBm -> ~24 m.
      */
-    const val CLOSE_RSSI_DBM = -65.0
+    const val RSSI_BOUND_TX_DBM = -59.0
+    const val RSSI_BOUND_N_MIN = 1.6
+    const val RSSI_BOUND_MARGIN_DB = 6.0
 
-    /** The RSSI must be at most this old (s) to override GPS. */
-    const val CLOSE_RSSI_MAX_AGE_SEC = 10.0
+    /** Hysteresis: enter after this many consecutive contradicted ticks ... */
+    const val CONTRADICT_ENTER_TICKS = 2
 
-    /** Only a GPS distance beyond this (m) is overridden; a near GPS point keeps its distance. */
-    const val CLOSE_RSSI_MIN_GPS_M = 10.0
+    /** ... and leave only when the last contradiction is older than this (s). */
+    const val CONTRADICT_EXIT_SEC = 10L
+
+    /** F2: a GPS bearing needs both smoothed accuracies at most this (m) ... */
+    const val BEARING_MAX_ACCURACY_M = 20.0
+
+    /** ... and a compass heading accuracy within 0..this (deg). */
+    const val COMPASS_MAX_ACCURACY_DEG = 45.0
+
+    /** F3: an RSSI distance below this (m) is never printed as a number. */
+    const val RSSI_NUMBER_MIN_M = 5.0
 
     /** LOG-v1 `radar_plot` (LOC-FUSE §8): metres buckets, inclusive upper bounds. */
     val LOG_METER_BOUNDS = listOf(2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 250.0)
@@ -167,6 +182,12 @@ object Radar6 {
      * r6 §1/§2/§4/§5: point + halo, or a "Nearby, no direction" list entry without GPS.
      * [peerMaxAgeSec] is 45 s for BLE and 60 s for a NET-LOC mailbox fix (caller picks); a [peer]
      * without [PeerFix.rxAt] ages on the newest [peerHistory] stamp and is rejected without one.
+     *
+     * RADAR-PRECISION F1/F2/F3: an RSSI whose physical upper bound is below the GPS distance
+     * contradicts the GPS (or [rssiContradicted], the hysteresis result, can force it); then the
+     * distance is the RSSI estimate and [Radar6Plot.Point.bearingKnown] is false. Even without a
+     * contradiction, a bearing is only emitted when d > 2u, both accuracies are <= 20 m and the
+     * compass is usable. [rssiAgeSec] older than 10 s is ignored.
      */
     fun plotR6(
         now: Long,
@@ -179,6 +200,8 @@ object Radar6 {
         peerMaxAgeSec: Long = PEER_FIX_TTL_SEC,
         rssiDbm: Double? = null,
         rssiAgeSec: Double? = null,
+        rssiContradicted: Boolean? = null,
+        headingAccuracyDeg: Double? = null,
     ): Radar6Plot {
         val ownOk = own != null &&
             own.lat.isFinite() && own.lon.isFinite() &&
@@ -202,59 +225,112 @@ object Radar6 {
                 val trueDistanceM = Radar3.haversineMeters(smOwn.lat, smOwn.lon, smPeer.lat, smPeer.lon)
                 val bearingDeg = Radar3.initialBearingDegrees(smOwn.lat, smOwn.lon, smPeer.lat, smPeer.lon)
                 val haloM = sqrt(smOwn.accuracyM * smOwn.accuracyM + smPeer.accuracyM * smPeer.accuracyM)
-                if (strongRssiOverridesGps(trueDistanceM, rssiDbm, rssiAgeSec)) {
-                    // LOC-FAR: an indoor GPS can be confidently wrong by 100+ m; a strong fresh BLE signal
-                    // cannot. "close by", at the RSSI distance (0 when unknown), never on the rim.
-                    val d = rssiDistanceM?.takeIf { it.isFinite() }?.let { max(0.0, it) }
+                val contradicted = rssiContradicted
+                    ?: rssiContradictsGps(trueDistanceM, rssiDbm, rssiAgeSec)
+                if (contradicted) {
+                    // LOC-FAR + F1: an indoor GPS can be confidently wrong by 100+ m; BLE bounds the distance.
+                    // Distance = the RSSI estimate (0 when unknown), never at the rim; no bearing (F2).
+                    val d = if (rssiDistanceM != null && rssiDistanceM.isFinite()) {
+                        max(0.0, rssiDistanceM)
+                    } else {
+                        null
+                    }
+                    val (kind, label) = rssiLabel(d)
                     return Radar6Plot.Point(
                         bearingDeg = bearingDeg,
+                        bearingKnown = false,
                         distanceM = d ?: 0.0,
                         trueDistanceM = trueDistanceM,
                         haloM = haloM,
-                        label = if (d == null) "close by" else "close by (~${jsRound(d)} m)",
-                        labelKind = "close",
+                        label = label,
+                        labelKind = kind,
                         clamped = false,
                         rangeM = rangeM,
+                        rssiOverride = true,
                         own = smOwn,
                         peer = smPeer,
-                        rssiOverride = true,
                     )
                 }
-                val labelKind = labelKind(trueDistanceM, haloM)
+                val kind = labelKind(trueDistanceM, haloM)
                 val clamped = rangeM != null && rangeM > 0 && trueDistanceM > rangeM
+                val bearingKnown = trueDistanceM > 2.0 * haloM &&
+                    smOwn.accuracyM <= BEARING_MAX_ACCURACY_M &&
+                    smPeer.accuracyM <= BEARING_MAX_ACCURACY_M &&
+                    compassOk(headingAccuracyDeg)
                 return Radar6Plot.Point(
                     bearingDeg = bearingDeg,
+                    bearingKnown = bearingKnown,
                     distanceM = if (clamped) rangeM!!.toDouble() else trueDistanceM,
                     trueDistanceM = trueDistanceM,
                     haloM = haloM,
-                    label = labelFor(labelKind, trueDistanceM, haloM),
-                    labelKind = labelKind,
+                    label = labelFor(kind, trueDistanceM),
+                    labelKind = kind,
                     clamped = clamped,
                     rangeM = rangeM,
+                    rssiOverride = false,
                     own = smOwn,
                     peer = smPeer,
                 )
             }
         }
 
-        val distanceM = if (rssiDistanceM != null && rssiDistanceM.isFinite()) {
-            max(0.0, rssiDistanceM)
-        } else {
-            null
-        }
-        val label = if (distanceM == null) {
-            "Nearby, no direction"
-        } else {
-            "Nearby, no direction (~${jsRound(distanceM)} m)"
-        }
-        return Radar6Plot.ListEntry(distanceM = distanceM, label = label)
+        val distanceM = listDistance(rssiDistanceM)
+        return Radar6Plot.ListEntry(distanceM = distanceM, label = r6ListLabel(rssiDistanceM))
     }
 
-    /** LOC-FAR (core `strongRssiOverridesGps`): RSSI > -65 dBm (strict), 0 <= age <= 10 s, GPS distance > 10 m. */
-    fun strongRssiOverridesGps(gpsDistanceM: Double, rssiDbm: Double?, rssiAgeSec: Double?): Boolean =
-        gpsDistanceM.isFinite() && gpsDistanceM > CLOSE_RSSI_MIN_GPS_M &&
-            rssiDbm != null && rssiDbm.isFinite() && rssiDbm > CLOSE_RSSI_DBM &&
-            rssiAgeSec != null && rssiAgeSec.isFinite() && rssiAgeSec >= 0.0 && rssiAgeSec <= CLOSE_RSSI_MAX_AGE_SEC
+    /** F1: largest distance (m) physically compatible with this RSSI; NaN when not finite. */
+    fun rssiUpperBoundM(rssiDbm: Double): Double {
+        if (!rssiDbm.isFinite()) return Double.NaN
+        return 10.0.pow(
+            (RSSI_BOUND_TX_DBM - rssiDbm + RSSI_BOUND_MARGIN_DB) / (10.0 * RSSI_BOUND_N_MIN),
+        )
+    }
+
+    /** F1 (instantaneous): a fresh RSSI (0..10 s) whose upper bound is below the GPS distance. */
+    fun rssiContradictsGps(gpsDistanceM: Double, rssiDbm: Double?, rssiAgeSec: Double?): Boolean {
+        if (!gpsDistanceM.isFinite() || rssiDbm == null || !rssiDbm.isFinite()) return false
+        if (rssiAgeSec == null || !rssiAgeSec.isFinite()) return false
+        if (rssiAgeSec < 0.0 || rssiAgeSec > CLOSE_RSSI_MAX_AGE_SEC) return false
+        return gpsDistanceM > rssiUpperBoundM(rssiDbm)
+    }
+
+    /** F1 hysteresis state per friend (RAM only). */
+    data class ContradictionState(
+        val active: Boolean = false,
+        val streak: Int = 0,
+        val lastAt: Long? = null,
+    )
+
+    /**
+     * F1 hysteresis, one call per radar tick per friend: enter after [CONTRADICT_ENTER_TICKS]
+     * consecutive contradicted ticks; stay while the last contradiction is at most
+     * [CONTRADICT_EXIT_SEC] old.
+     */
+    fun rssiContradictionStep(
+        state: ContradictionState?,
+        now: Long,
+        contradicted: Boolean,
+    ): ContradictionState {
+        val s = state ?: ContradictionState()
+        if (contradicted) {
+            val streak = s.streak + 1
+            return ContradictionState(
+                active = s.active || streak >= CONTRADICT_ENTER_TICKS,
+                streak = streak,
+                lastAt = now,
+            )
+        }
+        val keep = s.active && s.lastAt != null && now - s.lastAt <= CONTRADICT_EXIT_SEC
+        return ContradictionState(active = keep, streak = 0, lastAt = if (keep) s.lastAt else null)
+    }
+
+    /** F2: unknown compass accuracy (null) counts as usable; else 0..45 deg. */
+    fun compassOk(headingAccuracyDeg: Double?): Boolean {
+        if (headingAccuracyDeg == null) return true
+        return headingAccuracyDeg.isFinite() &&
+            headingAccuracyDeg >= 0.0 &&
+            headingAccuracyDeg <= COMPASS_MAX_ACCURACY_DEG
+    }
 
     /** LOG-v1 metres bucket; not finite / negative -> `none`. */
     fun meterBucket(m: Double?): String {
@@ -286,10 +362,26 @@ object Radar6 {
         else -> "close"
     }
 
-    private fun labelFor(kind: String, distanceM: Double, haloM: Double): String = when (kind) {
+    private fun labelFor(kind: String, distanceM: Double): String = when (kind) {
         "exact" -> "${jsRound(distanceM)} m"
         "approx" -> "~${jsRound(distanceM)} m"
-        else -> "close by (~${jsRound(haloM)} m)"
+        else -> "close by"
+    }
+
+    /** F3: RSSI distance label: unknown or < 5 m -> "close by", else "~N m". */
+    private fun rssiLabel(distanceM: Double?): Pair<String, String> {
+        if (distanceM == null || distanceM < RSSI_NUMBER_MIN_M) return "close" to "close by"
+        return "approx" to "~${jsRound(distanceM)} m"
+    }
+
+    private fun listDistance(rssiDistanceM: Double?): Double? =
+        if (rssiDistanceM != null && rssiDistanceM.isFinite()) max(0.0, rssiDistanceM) else null
+
+    /** "Nearby, no direction" row: unknown -> plain; < 5 m -> "Close by, no direction" (F3); else "(~N m)". */
+    fun r6ListLabel(rssiDistanceM: Double?): String {
+        val d = listDistance(rssiDistanceM) ?: return "Nearby, no direction"
+        if (d < RSSI_NUMBER_MIN_M) return "Close by, no direction"
+        return "Nearby, no direction (~${jsRound(d)} m)"
     }
 
     /** JS `Math.round` (ties towards +infinity); every r6 distance/halo is positive. */
@@ -303,20 +395,25 @@ object Radar6 {
 sealed class Radar6Plot {
     data class Point(
         val bearingDeg: Double,
+        /**
+         * RADAR-PRECISION F2: the direction can be known. False -> draw on the centre
+         * "direction unknown" marker, never at a made-up bearing.
+         */
+        val bearingKnown: Boolean = true,
         /** Distance used for layout: clamped to [rangeM] at the rim. */
         val distanceM: Double,
         /** Unsolved distance (may exceed [rangeM]); drives the label. */
         val trueDistanceM: Double,
         /** Halo radius u = sqrt(own_acc^2 + peer_acc^2). */
         val haloM: Double,
-        val label: String, // "60 m" | "~30 m" | "close by (~14 m)"
+        val label: String, // "60 m" | "~30 m" | "close by"
         val labelKind: String, // "exact" | "approx" | "close"
         val clamped: Boolean,
         val rangeM: Int?,
+        /** F1: the RSSI upper bound contradicted the GPS; the distance is the RSSI estimate. */
+        val rssiOverride: Boolean = false,
         val own: Radar6.SmoothedFix,
         val peer: Radar6.SmoothedFix,
-        /** LOC-FAR: a strong fresh BLE RSSI replaced a far GPS distance ([distanceM] = RSSI distance). */
-        val rssiOverride: Boolean = false,
     ) : Radar6Plot()
 
     data class ListEntry(val distanceM: Double?, val label: String) : Radar6Plot()
