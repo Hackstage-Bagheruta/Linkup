@@ -10,6 +10,7 @@ on:
       - feat/uwb-spike-mac-kit
       - fix/uwb-spike-mac-helper-args
       - feat/ios-uwb-spike-89220f17
+      - tools/uwb-field-install
     paths:
       - 'ios/**'
       - 'tools/ios/**'
@@ -45,6 +46,16 @@ jobs:
           set -euo pipefail
           /bin/bash --version | head -1
           /bin/bash tools/ios/uwb_spike_mac_kit_selftest.sh
+
+      # IOS-UWB-FIELD-INSTALL: the wrapper that merges origin/main + feat/uwb-spike-now into a throwaway
+      # branch and calls the kit above. Its self-test stubs the toolchain but keeps git real, so the merges,
+      # the conflict abort, the device stops and the no-push check run here. This is also the first place
+      # these two scripts meet macOS's own /bin/bash 3.2 - they were written to that subset and run under
+      # bash 5.3 on Linux only.
+      - name: Self-test the field-install wrapper (bash 3.2, real git)
+        run: |
+          set -euo pipefail
+          /bin/bash tools/ios/uwb_field_install_selftest.sh
 
       - name: Install xcodegen
         run: brew install xcodegen
