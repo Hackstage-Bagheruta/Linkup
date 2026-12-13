@@ -324,6 +324,81 @@ class SignalParityTest {
         }
     }
 
+    // -----------------------------------------------------------------------------------------
+    // ANDROID-VECTOR-GROUP-PARITY (573f3bb1): group list derived from the file, not from this class.
+    // -----------------------------------------------------------------------------------------
+
+    private val REPLAYED_GROUPS = setOf(
+        "frozen_defaults",
+        "kalman_traces",
+        "hash64_vectors",
+        "hll_vectors",
+        "compass_gate_vectors",
+    )
+
+    /** Groups that cannot be replayed on Android, with the reason. Empty is the good state. */
+    private val NOT_REPLAYED_GROUPS = mapOf<String, String>()
+
+    private val VECTOR_FILE_METADATA = setOf("schema_version", "generator")
+
+    private fun vectorGroups(doc: JSONObject): Set<String> =
+        doc.keys().asSequence().filter { it !in VECTOR_FILE_METADATA }.toSet()
+
+    @Test
+    fun everyVectorGroupInTheFileIsReplayedOrExplicitlySkipped() {
+        val groups = vectorGroups(loadParityVectorsDoc())
+        val covered = REPLAYED_GROUPS + NOT_REPLAYED_GROUPS.keys
+        assertEquals(
+            "parity_vectors.json groups vs groups this suite proves: " +
+                "unverified=${(groups - covered).sorted()} stale=${(covered - groups).sorted()}",
+            groups.sorted(),
+            covered.sorted(),
+        )
+        assertEquals(
+            "iterated group count must equal the group count in the file",
+            groups.size,
+            REPLAYED_GROUPS.size + NOT_REPLAYED_GROUPS.size,
+        )
+        for ((group, reason) in NOT_REPLAYED_GROUPS) {
+            println("SKIP parity group '$group': $reason")
+        }
+    }
+
+    /**
+     * `frozen_defaults`: the Kalman / compass / HLL default tables the iOS suite pins from
+     * `SignalParityTests.swift`. Android used to leave this group unread, so a core default change
+     * would have passed here on constants nobody compared. All three production types are present,
+     * so it is replayed rather than skipped.
+     */
+    @Test
+    fun goldenParityVectorsFrozenDefaultsMatchTheProductionDefaults() {
+        val frozen = loadParityVectorsDoc().getJSONObject("frozen_defaults")
+
+        val kalman = frozen.getJSONObject("kalman")
+        val kf = KalmanConfig()
+        assertEquals("kalman processNoiseQ", kalman.getDouble("processNoiseQ"), kf.processNoiseQ, 1e-12)
+        assertEquals("kalman measurementNoiseR", kalman.getDouble("measurementNoiseR"), kf.measurementNoiseR, 1e-12)
+        assertEquals("kalman txPowerDbm", kalman.getDouble("txPowerDbm"), kf.txPowerDbm, 1e-12)
+        assertEquals("kalman pathLossExponent", kalman.getDouble("pathLossExponent"), kf.pathLossExponent, 1e-12)
+        assertEquals("kalman minDistanceM", kalman.getDouble("minDistanceM"), kf.minDistanceM, 1e-12)
+        assertEquals("kalman maxDistanceM", kalman.getDouble("maxDistanceM"), kf.maxDistanceM, 1e-12)
+
+        val compass = frozen.getJSONObject("compass")
+        val gate = CompassGateConfig()
+        assertEquals("compass halfWindowDeg", compass.getDouble("halfWindowDeg"), gate.halfWindowDeg, 1e-12)
+        assertEquals("compass hysteresisDeg", compass.getDouble("hysteresisDeg"), gate.hysteresisDeg, 1e-12)
+        // `smoothingAlpha: null` in the vectors == "no circular EMA out of the box".
+        assertTrue("compass smoothingAlpha must be absent", compass.isNull("smoothingAlpha"))
+        assertNull("compass smoothingAlpha must default to null", gate.smoothingAlpha)
+
+        val hll = frozen.getJSONObject("hll")
+        assertEquals("hll precision", hll.getInt("precision"), HllHash.DEFAULT_PRECISION)
+        val sketch = HyperLogLog()
+        assertEquals("hll m (register count)", hll.getInt("m"), sketch.m)
+        assertEquals("hll memory_bytes", hll.getInt("memory_bytes"), sketch.memoryBytes())
+        assertEquals("hll serialized_bytes", hll.getInt("serialized_bytes"), sketch.serializedBytes())
+    }
+
     @Test
     fun goldenParityVectorsCompassGate14StepsMatchExact() {
         val doc = loadParityVectorsDoc()
