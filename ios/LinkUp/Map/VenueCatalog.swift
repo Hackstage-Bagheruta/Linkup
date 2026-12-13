@@ -139,6 +139,21 @@ public struct VenueCatalogDocument: Codable, Equatable, Sendable {
                 heatZones: nil,
                 isPlaceholderLocation: true
             ),
+            VenueEntry(
+                id: "beach_please",
+                name: "Beach Please",
+                displayName: "BEACH PLEASE (Costinesti, Constanta)",
+                geojson: "nibiru.geojson",
+                center: [28.647915, 43.961921],
+                defaultZoom: 17.5,
+                bearingDeg: 0,
+                bbox: [28.646355, 43.960626, 28.649761, 43.963819],
+                selectionBbox: [28.645732, 43.960176, 28.650384, 43.964269],
+                stages: ["Garden Stage", "Main Stage"],
+                hasHeatmap: false,
+                heatZones: nil,
+                isPlaceholderLocation: false
+            ),
         ]
     )
 }
@@ -193,6 +208,30 @@ public enum VenueSelector {
         return lon >= west && lon <= east && lat >= south && lat <= north
     }
 
+    public static func selectionBboxAreaDeg2(_ bbox: [Double]) -> Double {
+        guard bbox.count == 4 else { return Double.infinity }
+        let width = bbox[2] - bbox[0]
+        let height = bbox[3] - bbox[1]
+        guard width.isFinite, height.isFinite, width >= 0, height >= 0 else { return Double.infinity }
+        return width * height
+    }
+
+    /// Tightest containing `selection_bbox` for `(lat, lon)`; strict `<` keeps earlier row on exact tie
+    /// (matches `pickVenueForFix` in `core/map/venues.mjs` and `VenueBounds.resolveVenueId`).
+    public static func pickVenueForFix(_ venues: [VenueEntry], lat: Double, lon: Double) -> VenueEntry? {
+        guard lat.isFinite, lon.isFinite else { return nil }
+        var best: VenueEntry?
+        var bestArea = Double.infinity
+        for venue in venues where inBbox(lon: lon, lat: lat, bbox: venue.selectionBbox) {
+            let area = selectionBboxAreaDeg2(venue.selectionBbox)
+            if area < bestArea {
+                bestArea = area
+                best = venue
+            }
+        }
+        return best
+    }
+
     public static func selectVenue(
         _ doc: VenueCatalogDocument,
         gpsFix: (lat: Double, lon: Double)? = nil,
@@ -206,29 +245,9 @@ public enum VenueSelector {
             return VenueSelection(venue: manual, mode: .manual)
         }
 
-        // 2. Automatic selection by GPS: nearest venue whose selection_bbox contains (lon, lat).
-        if let gpsFix, gpsFix.lat.isFinite, gpsFix.lon.isFinite {
-            var best: VenueEntry?
-            var bestDist = Double.infinity
-            for venue in venues {
-                guard inBbox(lon: gpsFix.lon, lat: gpsFix.lat, bbox: venue.selectionBbox),
-                      venue.center.count >= 2 else {
-                    continue
-                }
-                let dist = haversineMeters(
-                    lat1: gpsFix.lat,
-                    lon1: gpsFix.lon,
-                    lat2: venue.center[1],
-                    lon2: venue.center[0]
-                )
-                if dist < bestDist {
-                    bestDist = dist
-                    best = venue
-                }
-            }
-            if let best {
-                return VenueSelection(venue: best, mode: .autoGPS)
-            }
+        // 2. Automatic selection by GPS: tightest venue whose selection_bbox contains (lon, lat).
+        if let gpsFix, let best = pickVenueForFix(venues, lat: gpsFix.lat, lon: gpsFix.lon) {
+            return VenueSelection(venue: best, mode: .autoGPS)
         }
 
         // 3. Default fallback.
