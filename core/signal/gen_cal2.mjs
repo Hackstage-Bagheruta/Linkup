@@ -13,6 +13,8 @@ import {
   Cal2RssiTracker,
   classifyRssiBand,
   formatProximityDisplay,
+  rssiToCal2DistanceMeters,
+  txPowerForPlatform,
 } from './cal2_rssi.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -37,6 +39,7 @@ function runScenario(id, txPowerDbm, events) {
           filtered_rssi: round6(out.filteredRssiDbm),
           band: out.band,
           display_text: out.displayText,
+          distance_m: round6(out.distanceM),
         },
       });
     } else if (ev.op === 'check_timeout') {
@@ -120,6 +123,23 @@ function buildVectors() {
       { band: 'NEAR', distance_m: 4.7, expected: formatProximityDisplay('NEAR', 4.7) },
       { band: 'FAR', distance_m: 18.0, expected: formatProximityDisplay('FAR', 18.0) },
       { band: 'OUT_OF_RANGE', distance_m: 50.0, expected: formatProximityDisplay('OUT_OF_RANGE', 50.0) },
+    ],
+    platform_tx_vectors: [
+      { peer_platform: 'ios', expected_tx_power_dbm: txPowerForPlatform('ios') },
+      { peer_platform: 'android', expected_tx_power_dbm: txPowerForPlatform('android') },
+      { peer_platform: 'unknown', expected_tx_power_dbm: txPowerForPlatform('unknown') },
+    ],
+    distance_monotonicity_vectors: [
+      ...['android', 'ios'].flatMap((platform) => {
+        const tx = txPowerForPlatform(platform);
+        const rssis = [-40.0, -56.0, -60.0, -62.0, -65.0, -65.1, -73.0, -75.0, -85.0, -90.0];
+        return rssis.map((rssi) => ({
+          peer_platform: platform,
+          tx_power_dbm: tx,
+          filtered_rssi: rssi,
+          expected_distance_m: round6(rssiToCal2DistanceMeters(rssi, tx)),
+        }));
+      }),
     ],
     scenarios: [
       runScenario('step_away_5hz_android_tx', CAL2_CONSTANTS.txPowerAndroidDbm, stepAway),

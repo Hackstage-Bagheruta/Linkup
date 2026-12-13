@@ -2,7 +2,9 @@ package org.linkup.app.signal
 
 import java.util.Locale
 import kotlin.math.floor
+import kotlin.math.log10
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.round
 
 /**
@@ -40,14 +42,45 @@ object Cal2Calibration {
     const val UNCALIBRATED_RX_OFFSET_ANDROID_DBM: Double = 0.0
     const val UNCALIBRATED_RX_OFFSET_IOS_DBM: Double = 0.0
 
-    /** Short-range path-loss exponent (used ONLY for "About X m" inside Very close). */
+    /** Short-range path-loss exponent (d <= BREAKPOINT_DISTANCE_M). */
     const val PATH_LOSS_SHORT_N: Double = 2.0
 
-    /** UNCALIBRATED: far-band crowd path-loss exponent (far bands hide meters). */
+    /** UNCALIBRATED: far-band crowd path-loss exponent (continuous two-slope above BREAKPOINT_DISTANCE_M). */
     const val UNCALIBRATED_PATH_LOSS_CROWD_N: Double = 2.7
+
+    /** Breakpoint distance (meters) where the continuous two-slope model switches from short to crowd exponent. */
+    const val BREAKPOINT_DISTANCE_M: Double = 2.0
 
     const val MIN_VALID_RSSI_DBM: Double = -127.0
     const val MAX_VALID_RSSI_DBM: Double = 20.0
+
+    /** RADAR-CAL-1 (91bddc30 Part A): per-platform reference TX power at 1 m. */
+    fun txPowerForPlatform(peerPlatform: String?): Double =
+        if (peerPlatform?.trim()?.equals("ios", ignoreCase = true) == true) {
+            UNCALIBRATED_TX_POWER_IOS_DBM
+        } else {
+            UNCALIBRATED_TX_POWER_ANDROID_DBM
+        }
+
+    /**
+     * RADAR-CAL-1 (91bddc30 Part A): continuous, strictly monotonic two-slope log-distance estimator.
+     * Exact parity with `core/signal/cal2_rssi.mjs#rssiToCal2DistanceMeters`.
+     */
+    fun rssiToDistanceMeters(
+        filteredRssiDbm: Double,
+        txPowerDbm: Double = UNCALIBRATED_TX_POWER_ANDROID_DBM,
+    ): Double {
+        val deltaBp = 10.0 * PATH_LOSS_SHORT_N * log10(BREAKPOINT_DISTANCE_M)
+        val rssiAtBp = txPowerDbm - deltaBp
+        return if (filteredRssiDbm >= rssiAtBp) {
+            SignalKalman.rssiToDistanceMeters(
+                filteredRssiDbm,
+                KalmanConfig(txPowerDbm = txPowerDbm, pathLossExponent = PATH_LOSS_SHORT_N),
+            )
+        } else {
+            BREAKPOINT_DISTANCE_M * 10.0.pow((rssiAtBp - filteredRssiDbm) / (10.0 * UNCALIBRATED_PATH_LOSS_CROWD_N))
+        }
+    }
 }
 
 /**
@@ -238,14 +271,9 @@ class Cal2RssiTracker(
         lastFilteredRssi = est.filteredRssiDbm
         currentBand = RssiBandClassifier.classify(est.filteredRssiDbm, currentBand)
 
-        val n = if (currentBand == ProximityBucket.IMMEDIATE) {
-            Cal2Calibration.PATH_LOSS_SHORT_N
-        } else {
-            Cal2Calibration.UNCALIBRATED_PATH_LOSS_CROWD_N
-        }
-        val distanceM = SignalKalman.rssiToDistanceMeters(
-            est.filteredRssiDbm,
-            KalmanConfig(txPowerDbm = txPowerDbm, pathLossExponent = n),
+        val distanceM = Cal2Calibration.rssiToDistanceMeters(
+            filteredRssiDbm = est.filteredRssiDbm,
+            txPowerDbm = txPowerDbm,
         )
         lastDistanceM = distanceM
 

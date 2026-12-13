@@ -89,6 +89,12 @@ class Cal2RssiPipelineTest {
                         )
                         assertEquals("$id[$i] band", ProximityBucket.valueOf(exp.getString("band")), out.band)
                         assertEquals("$id[$i] display", exp.getString("display_text"), out.displayText)
+                        if (exp.has("distance_m")) {
+                            assertTrue(
+                                "$id[$i] distance_m mismatch: exp=${exp.getDouble("distance_m")} act=${out.distanceM}",
+                                abs(out.distanceM - exp.getDouble("distance_m")) <= 1e-5,
+                            )
+                        }
                     }
                     "check_timeout" -> {
                         val expBand = ProximityBucket.valueOf(st.getJSONObject("expected").getString("band"))
@@ -123,5 +129,43 @@ class Cal2RssiPipelineTest {
         val stale = reg.snapshots().single()
         assertEquals(ProximityBucket.OUT_OF_RANGE, stale.proximity)
         assertEquals("Not nearby", stale.proximityLabel)
+    }
+
+    @Test
+    fun radarCal1DistanceIsStrictlyMonotonicAndRespectsPlatformTxPower() {
+        val root = loadVectors()
+        val platformTx = root.getJSONArray("platform_tx_vectors")
+        for (i in 0 until platformTx.length()) {
+            val v = platformTx.getJSONObject(i)
+            assertEquals(
+                v.getDouble("expected_tx_power_dbm"),
+                Cal2Calibration.txPowerForPlatform(v.getString("peer_platform")),
+                1e-9,
+            )
+        }
+
+        val mono = root.getJSONArray("distance_monotonicity_vectors")
+        val byPlatform = HashMap<String, MutableList<Pair<Double, Double>>>()
+        for (i in 0 until mono.length()) {
+            val row = mono.getJSONObject(i)
+            val platform = row.getString("peer_platform")
+            val tx = row.getDouble("tx_power_dbm")
+            val rssi = row.getDouble("filtered_rssi")
+            val expDist = row.getDouble("expected_distance_m")
+            val actual = Cal2Calibration.rssiToDistanceMeters(rssi, tx)
+            assertTrue(
+                "monotonicity[$i] $platform@$rssi: exp=$expDist act=$actual",
+                abs(actual - expDist) <= 1e-5,
+            )
+            byPlatform.getOrPut(platform) { ArrayList() }.add(rssi to actual)
+        }
+        assertEquals(setOf("android", "ios"), byPlatform.keys)
+        for ((platform, pairs) in byPlatform) {
+            var prev = 0.0
+            for ((rssi, dist) in pairs) {
+                assertTrue("distanceM must strictly increase as RSSI drops ($platform@$rssi: $dist <= $prev)", dist > prev)
+                prev = dist
+            }
+        }
     }
 }
