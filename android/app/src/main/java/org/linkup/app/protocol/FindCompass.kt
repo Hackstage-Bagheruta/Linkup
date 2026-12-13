@@ -112,7 +112,7 @@ object FindCompass {
         val bearingKnown = point != null && point.bearingKnown && headingOk
         val precisionM = point?.haloM?.takeIf { it.isFinite() }
 
-        if (bearingKnown && point != null && headingDeg != null) {
+        if (point != null && bearingKnown && headingDeg != null) {
             val knownStreak = prevState.knownStreak + 1
             val arrowDeg = CompassMath.normalizeAngleDeg(point.bearingDeg - headingDeg)
             val latched = prevState.mode == CompassMode.ARROW
