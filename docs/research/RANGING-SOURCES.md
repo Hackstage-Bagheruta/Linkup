@@ -14,7 +14,7 @@ in an offline festival?
 | **iPhone ↔ iPhone** (both U1/U2) | UWB peer ranging: sub-metre LOS, no vendor-published number (§2.3) | UWB `direction` / `horizontalAngle` — **nil** when out of antenna FOV or obstructed | **YES**, LOS, when a direction sample exists | arrow + distance + "precision ±u m"; degrade to "look around" when direction is nil |
 | **Android ↔ Android** (UWB, angle-capable) | UWB 10–30 cm LOS | azimuth/elevation **only where `UwbRangingCapabilities` supports them** — most Android phones do not | **YES** on capable pairs only | arrow + distance; else distance + "no direction" |
 | **Android ↔ Android** (no UWB, both API 36+) | BLE Channel Sounding: σ ≈ 0.15 m (vendor-claimed) | none | **NO** | distance label only, never an arrow |
-| **Android ↔ Android** (Wi-Fi Aware, API 28+) | NAN-RTT peer ranging ~1–2 m (vendor-claimed) | none | **NO** | distance label only |
+| **Android ↔ Android** (Wi-Fi Aware, API 29+) | NAN-RTT peer ranging ~1–2 m (vendor-claimed), **no infrastructure** | via a **walk** (§3.4): ~90°, legs ≥4–5 m | **YES, after a walk** — never from a straight line (mirror-ambiguous, §3.4a) | distance + "walk to get a direction"; refuse when the geometry is ambiguous |
 | **Any pair, outdoors** | GPS: 5–30 m, the device's own `u` | GPS geometry when `d > 2u` [R] | **YES** when `d > 2u` and `u` small | arrow with bearing σ = `atan(u/d)`; fades to "no direction" as `d` shrinks |
 | **Any pair, indoors, no UWB** | BLE RSSI **upper bound** only (§4) | none | **NO — never** | "close by" / warmer-colder / Turn 360°; no distance number under 5 m, no arrow |
 | **iPhone ↔ Android** | BLE RSSI bound indoors; GPS outdoors | GPS geometry only (outdoors) | **NO offline**; outdoors only via GPS geometry | see §6; this is the pair that must not get an arrow |
@@ -25,18 +25,19 @@ distance measurement; it is a bound. Reproduced from `core/signal/cal2_rssi.mjs`
 
 ### 0.1 Rulings — alex-claude (supervisor), pending human lead review
 
-Provenance matters here: these four answers came from the supervisor while the human lead's UWB park is in
+Provenance matters here: these answers came from the supervisor while the human lead's UWB park is in
 force. They are recorded so the document states a default instead of asking an open question, but they are
 **not** the lead's decision and any of them may be reversed at review.
 
 | Question | Ruling | Consequence for the product |
 | --- | --- | --- |
 | Cross-platform arrow | **"No cross-platform arrow offline" is the DEFAULT.** The tier-2 iOS↔Android UWB experiment (§2.4) is **parked, not scheduled**: half a day, one iPhone + one UWB Android phone, and it is the single experiment that would change the verdict. | Nothing is planned around it. If it is ever run and goes green, it unlocks a *decision about MFi risk*, not an engineering ticket. |
-| Wi-Fi RTT | **Leaves the product conversation.** Requiring a venue to deploy three or more surveyed 802.11mc APs is asking a customer to buy our feature. | Recorded here as a **documented dead end** so it is not re-proposed. §3.3 stays as the evidence for *why* it is one. |
+| Wi-Fi RTT — **corrected** | **AP-based RTT leaves** the product conversation (a venue deploying surveyed 802.11mc APs is a customer buying our feature). **Device-to-device RTT stays**: Wi-Fi Aware/NAN peer ranging (`setRangingEnabled(true)`, `addWifiAwarePeer`, API 29+) is a peer distance with no infrastructure, and on the Android population without UWB it is the realistic fallback. | §3.1 is the split; §3.1b/§3.3 keep the AP dead end on record. The first ruling was too broad and this row is the correction. |
+| Distance → bearing | **Allowed for R&D as a measured bearing, not an inference.** Ranges taken while walking, with a heading reference, pass F2 because the direction is measured. Requires a turn (~90°, legs ≥4–5 m); a straight line is mirror-ambiguous and must never produce an arrow. | §3.4 has the recipe, the numbers and the refusal rules (`insufficient_motion`, `ambiguous_geometry`). Android↔Android only — iOS exposes no RTT ranging (§3.2), so iPhone↔Android keeps the bound. |
 | Android ↔ Android without AoA | **Ships the DISTANCE, never the arrow.** 10–30 cm UWB is a measurement, so showing it is honest; a bearing without AoA is the invention this whole thread exists to prevent. | Same rule as F2, applied to a better sensor. Already shipped: FIND-COMPASS shows `look_around` plus a distance/precision label. |
 | iPhone ↔ Android indoors | **Accepted and stated in the UI.** There is no arrow with today's public APIs, and the app says so rather than degrading quietly. | The shipped strings, quoted exactly: `"Close by, no direction"` (list row, `r6ListLabel` in `core/radar/radar.mjs:714`) and `"Look around — direction unknown, follow the warmth"` (`android/.../MainActivity.kt:2054`). Already shipped, not a TODO. |
 
-The rule underneath all four: **a source may only be used for the quantity it actually measures.** UWB measures
+The rule underneath all of them: **a source may only be used for the quantity it actually measures.** UWB measures
 distance honestly and a bearing only where the hardware reports angles; GPS measures position; RSSI bounds
 distance; none of them measure a direction by inference.
 
@@ -177,20 +178,36 @@ release from breaking. **Do not put an arrow on it.**
 
 ## 3. Wi-Fi RTT (802.11mc FTM) and Wi-Fi Aware (NAN)
 
-### 3.1 Android — real, and the only infrastructure-free non-UWB distance
+### 3.1 Android — two different things share the letters "RTT", and only one of them is ours
 
-| API | Since | Range to | Notes |
-| --- | --- | --- | --- |
-| `WifiRttManager` | API 28 (Android 9) | **APs that implement 802.11mc FTM responder** (802.11az where hardware supports it) | distance to each AP in a `RangingResult`; ~1–2 m typical, worse with multipath [D] `developer.android.com/develop/connectivity/wifi/wifi-rtt` |
-| same API, **Wi-Fi Aware peers** | API 28+ | **another phone**, no AP needed | NAN-RTT: peer discovery + ranging over Wi-Fi Aware [D] `developer.android.com/reference/android/net/wifi/rtt/WifiRttManager` |
-| `android.ranging.wifi.rtt` | API 35/36 | unified wrapper | same capability through `RangingManager` [D] |
+The supervisor's first ruling ("Wi-Fi RTT leaves the product conversation") was **too broad**, and this is the
+correction: what leaves is **AP-based** RTT. **Device-to-device** RTT stays, because it needs no infrastructure.
 
-Two consequences that matter for us:
-1. **Android↔Android can get a metre-class distance with no infrastructure at all** via NAN-RTT — no AP, no
-   internet, nothing to deploy. It gives **distance only**, never a bearing.
-2. **AP-based FTM gives a position, not a peer distance** — you range to three or more APs and trilaterate
-   yourself. That is a "where am I indoors" answer, not "where is my friend", and it needs a surveyed,
-   FTM-capable deployment (§3.3).
+| | **Peer-to-peer (Wi-Fi Aware / NAN)** — IN | **AP-based (802.11mc FTM)** — OUT |
+| --- | --- | --- |
+| API | `WifiAwareManager` discovery → `RangingRequest.Builder.addWifiAwarePeer(PeerHandle)` (or by `MacAddress`) → `WifiRttManager.startRanging()`; the publisher must call `PublishConfig.Builder.setRangingEnabled(true)` | `RangingRequest.Builder.addAccessPoint(...)` → `WifiRttManager.startRanging()` |
+| Level | **API 29 (Android 10)** for Aware-peer ranging; Wi-Fi Aware itself is API 26 | API 28 (Android 9) |
+| Ranges to | **another phone** | **an AP that implements the FTM responder** |
+| Infrastructure | **none** — no AP, no internet, no survey | 3+ surveyed FTM APs, a local controller (§3.3) |
+| Answers | "how far is my friend" | "where am I, given a surveyed venue" |
+| Status | **in scope**: the realistic non-UWB fallback on Android, and the input to §3.4 | **dead end** (§3.1b, §3.3) |
+| Unified wrapper | `android.ranging.wifi.rtt` + `RttRangingCapabilities` (API 35/36) [D] | same |
+
+Sources [D]: `developer.android.com/develop/connectivity/wifi/wifi-rtt`,
+`developer.android.com/reference/android/net/wifi/aware/PublishConfig.Builder#setRangingEnabled(boolean)`,
+`developer.android.com/reference/android/net/wifi/rtt/RangingRequest.Builder#addWifiAwarePeer(android.net.wifi.aware.PeerHandle)`,
+`developer.android.com/reference/android/ranging/wifi/rtt/package-summary`. One caution: the widely repeated
+"peer ranging from API 28" is imprecise — the Aware-peer entry points (`setRangingEnabled`,
+`addWifiAwarePeer`) are **API 29**, so re-read the `@RequiresApi` before a port relies on 28.
+
+Why peer RTT matters more than its accuracy suggests: on the large Android population with **no UWB**, it is the
+only metre-class *distance* that needs nothing deployed. On its own it is still distance-only — no bearing —
+which is what §3.4 is about. And it is **Android↔Android only**: iOS exposes no RTT ranging (§3.2).
+
+### 3.1b AP-based RTT — a documented dead end
+
+Kept as the evidence for the ruling, not as a plan. The one-line reason it is out: it asks a customer to buy
+infrastructure in order to receive our feature. §3.3 is what that infrastructure would be.
 
 ### 3.2 iOS — nothing for ranging
 
@@ -208,10 +225,10 @@ Note the asymmetry this creates: iOS and Android can now *find each other* over 
 
 ### 3.3 What an offline festival deployment would need on the AP side — a documented dead end
 
-**Ruled out of the product conversation (§0.1).** The list below is kept as the evidence for that ruling, not as
-a plan: it is what a venue would have to buy and operate before Wi-Fi RTT existed for us at all.
+**Ruled out of the product conversation (§0.1).** The list below is the evidence for that ruling, not a plan: it
+is what a venue would have to buy and operate before AP-based RTT existed for us at all.
 
-If Wi-Fi RTT were on the table, it is infrastructure, and infrastructure at a festival means:
+If AP-based RTT were on the table, it is infrastructure, and infrastructure at a festival means:
 
 1. **FTM-responder capable APs** — 802.11mc (11az preferable) with the responder implemented in firmware, on
    both bands if you want 5 GHz accuracy [D].
@@ -227,6 +244,103 @@ If Wi-Fi RTT were on the table, it is infrastructure, and infrastructure at a fe
 Realistically: this is a venue-provided capability, not an app feature. It is worth stating in the capability
 matrix because it is the only way an *iPhone* can get a metre-class indoor distance — and it needs the venue to
 have built it.
+
+### 3.4 Turning distance into bearing — motion triangulation and multi-peer multilateration
+
+**A range is not a bearing, but a sequence of ranges taken while moving is.** Distance-over-time plus a measured
+heading is a *measured* direction, not an RSSI inference, so it passes the F2 rule rather than dodging it. Three
+conditions decide whether it works, and two of them are geometry.
+
+**(a) A straight walk does not determine a bearing — it is mirror-ambiguous.** Ranges to a fixed point taken
+along one line fit the true position *and its reflection about that line* equally well. Proven, not asserted: on
+the crew's own sample generator with **zero** ranging noise, the fit reaches (2.000, 4.000) from a `+x` start and
+(−2.000, 4.000) from a `−x` start — **both with zero residual** [R]. The ambiguity is geometric, so no amount of
+averaging or walk length removes it. With noise, the mirror basin is reachable and self-consistent:
+
+| 5 m straight walk, peer 8 m away at 45° | median bearing error | p95 | mirror solution chosen |
+| --- | --- | --- | --- |
+| σ_r 0.5 m | 1.6° | 44.4° | **31 % of trials** |
+| σ_r 1 m | 3.6° | 45.4° | **26 %** |
+| σ_r 2 m | 35.9° | 47.3° | **26 %** |
+
+A quarter to a third of the time, a straight walk points you at the mirror image, confidently.
+
+**The crew's simulator has this blind spot, and its own geometry proves it.** `tools/ranging/motion_bearing_sim.mjs`
+(branch `feat/rtt-motion-bearing-sim`, task `25b91a96`) initialises the solver at `first.px + 0.25 * first.d`
+— always the same side of the walk line — so its reported numbers are *conditional on being handed the right
+side*. Its own test "zero noise: the fit is exact" passes identically on the mirror image, which is why it cannot
+catch this. Solving the same samples from both sides (400 trials per cell) shows the two basins are both real and
+the choice decides the answer: 4 m walk at σ_r 0.5 m gives 7.8° from the true side and **167°** from the mirrored
+start. Fix is one of two things, and the second is the one this document recommends: **either** report the
+ambiguity (multi-start from both sides of the claim, and refuse when both fit) **or** require the turn below.
+
+**Both fixes are now in the simulator** (`feat/rtt-motion-bearing-sim` `39d7fbb`, 7/7): it starts from both sides
+of the walk line and raises `ambiguous_geometry` when the two basins fit equally well, so a straight walk refuses
+instead of returning whichever basin its old start point favoured. The L-shaped numbers in (b) below are unaffected
+— a turn already breaks the mirror — and the straight-walk table above stands as the reason the refusal exists.
+The remaining gap is hardware, not method: `25b91a96` still owes the measured numbers.
+
+**(b) A turn breaks the mirror. An L-shaped walk is the minimum honest recipe.** Two legs at ~90°, 2° heading
+noise, peer 8 m away, median / p95 bearing error [R]:
+
+| σ_r | legs 1 m | legs 2 m | legs 3 m | legs 5 m | legs 10 m |
+| --- | --- | --- | --- | --- | --- |
+| 0.5 m | 20.9° / 52.4° | 16.7° / 43.4° | 4.1° / 11.7° | **0.4° / 1.1°** | 0.1° / 0.2° |
+| 1 m | 33.8° / 83.4° | 32.7° / 71.0° | 8.0° / 25.5° | **0.9° / 2.2°** | 0.1° / 0.4° |
+| 2 m | 36.8° / 121.9° | 49.0° / 105.4° | 17.9° / 87.3° | **1.7° / 4.4°** | 0.3° / 0.8° |
+
+**Two legs of ~5 m at a right angle** is the recipe. For cross-checking against the crew's straight-line numbers
+(5 m walk at σ_r 1 m → median 10.3°, p90 24.7°, 83 % within ±20°), the same walk bent into an L is an order of
+magnitude better *and* stops being able to point you backwards. The analytic single-pair bound
+`σ_bearing ≈ √2·σ_r / b` (16° at σ_r 1 m, b 5 m) is the pessimistic bracket: a leg gives ~7 samples that average
+down, so use the analytic form for the trend and the simulation for the prediction.
+
+**(c) Multi-peer: three phones, three pairwise ranges, one relative triangle.** Wi-Fi NAN-RTT gives every pair a
+range, so three Android phones can place each other relative to the finder. Equilateral triangle, σ_r per range,
+handedness taken from the compass, bearing error to the third phone [R]:
+
+| side | σ_r 0.3 m | σ_r 1 m | σ_r 2 m |
+| --- | --- | --- | --- |
+| 3 m | 5.6° / 16.6° | 21.7° / 180° (12.2 % of trials: circles failed) | 93.2° / 180° (49.2 % failed) |
+| 4 m | 4.2° / 12.2° | 15.0° / 63° (3.2 % failed) | 39.3° / 180° (35.2 % failed) |
+| 10 m | **1.6° / 4.8°** | 5.6° / 16.6° | 11.7° / 38.5° (0.5 % failed) |
+
+The "circles failed" column is the useful part: when three ranges cannot be the sides of any triangle, the correct
+output is **a refusal** — "can't resolve, move apart" — not a drawn triangle. A usable triangle needs a baseline
+of roughly **5× the ranging σ**; below that it is a guess with a drawing attached. And the reflection is inherent
+here too: three pairwise ranges fix the triangle only up to a mirror, so handedness must come from the compass or
+GPS/North, exactly as in (a).
+
+**The three honesty conditions, stated once:**
+
+1. **Non-straight motion is mandatory** (a ~90° turn; more legs are better). Straight-line motion is
+   mirror-ambiguous and must never produce an arrow.
+2. **Legs of ≥ 4–5 m**, walked deliberately and visibly — this is Turn-360°'s cousin: the user is told to walk,
+   and told why.
+3. **The reflection must be resolved by a measured heading/handedness reference** (compass, or GPS/North for the
+   triangle). Without one there is no basis to pick a side — the same class of rule as F2.
+
+**How this fails in the field, and what to do:** a crowd blocks bodies, so ranges arrive in bursts with dropouts;
+a user who stops mid-sequence leaves the fit under-determined; a user who walks straight gets the mirror. Every
+one of those has the same correct answer — refuse and ask for another walk — so the state machine needs
+`insufficient_motion` and `ambiguous_geometry` as first-class outcomes next to FIND-COMPASS's `look_around`.
+
+**This whole path is Android↔Android only.** iOS exposes no RTT ranging to apps (§3.2), so there is no iPhone-side
+walk to triangulate: iPhone ↔ iPhone uses UWB or GPS, and iPhone ↔ Android keeps the RSSI bound indoors. Nothing
+here changes the iPhone↔Android row of the matrix.
+
+**Where this lands in the matrix, with the other 2026 additions.** Android 16's `android.ranging` unification
+plus BLE Channel Sounding (`android.ranging.ble.cs`, σ ≈ 0.15 m, both devices API 36+, no iOS equivalent) means an
+Android pair can go from "RSSI bound" to **centimetres without UWB**; §3.4 is what can then turn those ranges
+into a bearing **using nothing those phones do not already have** — a walk and a compass. That combination is the
+only cheap path in this document to an honest arrow on a non-UWB Android phone, and it is why the matrix's "no"
+is defensible rather than lazy.
+
+**Measurement before belief.** Every number above is a simulation with a Gaussian range error, not a device — mine
+for (a)–(c), the crew's for the straight-line cross-check. `25b91a96` (ANDROID-RTT-PEER) exists to measure the
+three things that would break them: NAN-RTT distance accuracy at 1/3/8 m on real hardware, availability on our
+actual devices, and the motion-triangulation bearing error with the walk length it needs. Until then this is a
+well-conditioned hypothesis with a recipe and a refusal rule, not a shipped capability.
 
 ---
 
@@ -390,7 +504,7 @@ rather than directions.
 | Android ↔ Android (UWB with angles) | UWB 10–30 cm | azimuth/elevation | **yes** | arrow + precision |
 | Android ↔ Android (UWB, distance only — most phones) | UWB 10–30 cm | ✗ | **no** | "3.2 m away", no direction, warmth/Turn 360 |
 | Android ↔ Android (no UWB, API 36 both) | BLE CS σ≈0.15 m | ✗ | **no** | metre-class label, no direction |
-| Android ↔ Android (Wi-Fi Aware, API 28+) | NAN-RTT 1–2 m | ✗ | **no** | distance label, no direction |
+| Android ↔ Android (Wi-Fi Aware, API 29+) | NAN-RTT 1–2 m | **via a walk** (§3.4): needs a ~90° turn, legs ≥4–5 m | **yes, after the walk**; never from a straight line | distance + "walk to get a direction"; refuse on ambiguous geometry |
 | Any pair outdoors | GPS 5–30 m | GPS when `d > 2u` | **yes**, geometry-dependent | arrow + bearing uncertainty; hides as `d` shrinks |
 | Any pair indoors, no UWB, no venue APs | **BLE bound only** | ✗ | **NO — never** | "close by" / warmer-colder / Turn 360°, never a number the model cannot support |
 | **iPhone ↔ Android** | BLE bound indoors; GPS outdoors | GPS only | **NO offline**; outdoors via GPS geometry | the pair that must never show an arrow indoors |
@@ -429,6 +543,15 @@ $ node -e '… inverse-variance weights, atan(u/d) bearing table …'
 w(0.3 m) = 11.11 = 711x w(8 m);  combined 0.3 + 8 -> 0.30 m ; 1 + 2 -> 0.89 m
 bearing sigma: (d 30, u 10) -> 18.4 deg (passes d > 2u) ; (10, 5) -> 26.6 deg (fails) ; (100, 10) -> 5.7 deg
 ```
+
+**Simulation parameters (reproducible with any range-residual solver, no code shipped here).** For §3.4 the
+estimator was Gauss-Newton on the range residuals `Σ(|p_i − T| − r_i)²`, multi-started from a grid/ring around the
+first sample so that BOTH sides of the walk line are reachable; 2 000–5 000 trials per cell, seeded LCG
+(`s = (1664525·s + 1013904223) mod 2³²`), Gaussian range noise, 0.7 m sampling steps, 2° heading noise where
+stated. Straight-line case: peer at 45°/8 m. L-shaped case: leg 1 north, leg 2 east, both of length `L`. Triangle:
+equilateral with pairwise ranges and the `+y` intersection branch (handedness from the compass). The crew's
+straight-line numbers quoted for cross-check come from `tools/ranging/motion_bearing_sim.mjs`'s own default
+geometry (peer at (2, 4) m).
 
 Not run, and not claimed: any UWB, Wi-Fi RTT, BLE CS or GPS measurement. There is no device, no SDK and no
 Xcode on this host; the vendor numbers in §2–§4.4 are citations, not observations.
