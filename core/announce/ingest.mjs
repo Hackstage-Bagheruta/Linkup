@@ -187,31 +187,48 @@ export class AnnouncementIngest {
    * the key exists. A frame that is *badly* signed is refused here, so a peer cannot win by making the phone
    * wait: the wait ends in verification, not in trust.
    *
-   * @returns {{added: boolean, reverified: object[], refused: {rawHex: string, reason: string}[], pending: number}}
+   * ANNOUNCE-OFFLINE-RELAY: the re-verified frame is also handed back as a relay copy (`relayed`), because a
+   * phone that was holding it was, until this moment, not transmitting it — and it may be the only phone in
+   * radio range of the ones that still need it. `docs/ops/ANNOUNCE-OFFLINE-RELAY.md` §4 is the operator view;
+   * both phone engines do the same thing one level down (`RelayEngine.kt` `reverifyPendingLocked` calls
+   * `onReceiveRaw`, which enqueues; `AppState.reverifyHeldOrganizerFrames` calls `handleIncomingRawFrame`,
+   * which does too). Leaving it out is what turned "held, then verified" into "held, then verified, then
+   * silently stops travelling".
+   *
+   * @returns {{added: boolean, reverified: object[], relayed: string[], refused: {rawHex: string, reason: string}[],
+   *            pending: number}}
    */
   addOrgKey(keyId, pkHex) {
     const added = this.#setKey(keyId, pkHex);
     const reverified = [];
+    const relayed = [];
     const refused = [];
     if (added) {
       for (const [rawHex, ctx] of [...this.#pending]) {
         const result = this.#pipeline(rawHex, ctx);
         if (result.outcome === INGEST_OUTCOME.PENDING) continue;
         this.#pending.delete(rawHex);
-        if (result.outcome === INGEST_OUTCOME.DELIVER) reverified.push(result.announcement);
-        else refused.push({ rawHex, reason: result.reason });
+        if (result.outcome === INGEST_OUTCOME.DELIVER) {
+          reverified.push(result.announcement);
+          // The copy to put on the air now that the frame is verified (`null` when the budget is spent or this
+          // phone is not identified, which are the same rules as an ordinary relay).
+          if (result.relayedFrameHex) relayed.push(result.relayedFrameHex);
+        } else {
+          refused.push({ rawHex, reason: result.reason });
+        }
       }
     }
-    return { added, reverified, refused, pending: this.#pending.size };
+    return { added, reverified, relayed, refused, pending: this.#pending.size };
   }
 
   /** Adds/replaces a batch of keys; the return value is `addOrgKey`'s, accumulated. */
   addOrgKeys(orgKeys) {
-    const out = { added: false, reverified: [], refused: [], pending: this.#pending.size };
+    const out = { added: false, reverified: [], relayed: [], refused: [], pending: this.#pending.size };
     for (const [keyId, pkHex] of Object.entries(orgKeys)) {
       const one = this.addOrgKey(Number(keyId), pkHex);
       out.added = out.added || one.added;
       out.reverified.push(...one.reverified);
+      out.relayed.push(...one.relayed);
       out.refused.push(...one.refused);
       out.pending = one.pending;
     }
@@ -343,10 +360,23 @@ export class AnnouncementIngest {
     this.#evictDelivered();
     this.#pending.delete(rawHex); // a copy of this msg_id is now on screen; the held copy is moot
 
-    // §6.1 step 7: forward it onward, from the radio path only. A frame fetched over HTTP is not a hop, so it
-    // keeps its own `hop_count` (the desk's rows are hop 0) and costs no budget.
+    // §6.1 step 7: a verified announcement is forwarded onward, WHICHEVER path delivered it.
+    //
+    // ANNOUNCE-OFFLINE-RELAY: this is the link the whole offline relay hangs on. A festival has one phone with a
+    // usable connection at a time; the phones around it have none, and they can only hear the desk's signature
+    // because this phone rebroadcasts the bytes it fetched. Skipping the queue for `path === 'http'` — which this
+    // module did until 7ae700aa — means the ONE phone that can reach the desk never hands the frame to the radio,
+    // so every offline phone in range gets nothing. Both phone engines already rebroadcast a fetched frame
+    // (`RelayEngine.kt` step 7 via `canRelay`, `RelayEngine.swift` step 7 via `canRelay`); this keeps the
+    // reference honest with them.
+    //
+    // What a fetch must NOT do, and still does not: spend hop budget. "An HTTP fetch is not a hop" means the
+    // received `hop_count` is left exactly as the desk signed it (0) and is not reset or renumbered — the budget
+    // is spent by the transmission below, once, like any other relay. `relayedFrameHex` is the copy this phone
+    // puts on the air, so for a desk row it is hop 1 with this phone in the trace, byte-identical payload and
+    // signature.
     let relayedFrameHex = null;
-    if (ctx.path === INGEST_PATH.BLE && this.ownId && decoded.hopCount < decoded.maxHops) {
+    if (this.ownId && decoded.hopCount < decoded.maxHops) {
       relayedFrameHex = relayCopy(rawHex, this.ownId);
     }
 
