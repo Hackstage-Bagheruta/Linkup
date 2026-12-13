@@ -86,6 +86,76 @@ node --test organizer-web/*.test.js
   text nodes, every control labelled, keyboard reachable, live regions for async status, no
   inline handlers, no remote script/style/CSS framework references, and useful copy when the
   network is down.
+- `a11y.test.js` - the deeper accessibility pass (task `3334f049`): WCAG contrast maths over the
+  design tokens at the sizes they are used (`--faint` had to move from `#687068` to `#8d948d` to
+  clear 4.5:1), a source-level audit of the shipped markup and of every template string in
+  `app.js` (labels, live regions, roles, table headers, skip link, `aria-current`), a
+  focus-indicator coverage check, `prefers-reduced-motion`, one and only one polite live region,
+  and a **negative-control test** that deletes each guard in turn and asserts the audit then
+  fails, so the audit cannot silently become vacuous. It also locks the LOW-6 category labels
+  and the frozen routes so an accessibility change cannot drift the data contract.
+
+## Accessibility
+
+This is a keyboard-first desk: staff operate it during an event, sometimes one-handed, often in
+glare, and a status change that is not announced is a status change that did not happen.
+
+- **Keyboard only.** Everything works with Tab, Enter, Space, the arrow keys and Escape: sign
+  in, filter the list, open a report, acknowledge/resolve/dismiss/reopen it, post an
+  announcement, change a POI status. No flow needs a pointer.
+- **Skip link.** The first Tab on the desk reveals `Skip to the report list`, which moves focus
+  (not just scroll) to `#report-list`, because the list is the working surface. The map is
+  `aria-hidden` decoration; the list is the accessible equivalent and says so.
+- **Visible focus everywhere.** One `:focus-visible` rule gives every focusable thing a 3px
+  ring with a 2px offset; green controls get a white ring so it never disappears against the
+  brand colour. `outline: none` is never used without a replacement.
+- **Roles, not clickable divs.** Report cards, map/filter controls, actions and the POI editor
+  are real `<button>`, `<select>`, `<input>` and `<table>` elements with `<caption>` and
+  `<th scope="col">`. The heat grid and the sent-announcement list are real `<ul>`/`<li>` lists.
+- **Live regions.** One polite region (`#desk-toast`) announces confirmations - a resolve says
+  "Report marked Resolved. The next poll confirms it with the server." - and `#feed-status`
+  announces new reports on a poll without re-announcing the whole list. The feed carries
+  `aria-busy` while a request is in flight so a screen reader is not flooded mid-update. Poll
+  updates are diffed by signature, so a 5 s cadence does not turn into a 5 s monologue.
+- **No dialog trap.** The report detail is a labelled `region`, not a modal: focus moves into it
+  when it opens, its first Tab lands on the first action, and tabbing on leaves it. `Escape` and
+  the `Close` button return focus to the card that opened it.
+- **Labels, not placeholders.** Every field has a `<label for>`; placeholders are only examples.
+  The active filter chips use `aria-current="true"` and can be removed with the keyboard.
+- **Contrast.** Body text is `--text` on `--bg`; the muted token was raised to `#8d948d` so the
+  11-12px metadata that actually ships clears AA. The focus ring clears 3:1.
+- **Reduced motion.** `prefers-reduced-motion: reduce` neutralises every transition, animation
+  and transform, including the skip link slide and the live dot pulse.
+- **No uppercase.** No `text-transform: uppercase` and no all-caps text nodes anywhere; section
+  eyebrows are mixed case by design.
+
+### Proving it
+
+The static tests above run in CI. The interactive behaviour is proved by two harnesses kept out
+of the repo (they need a headless browser, which the repo does not depend on):
+
+```sh
+# axe-core 4.14.1 injected over 4 states (sign-in, desk, report detail, announcement preview)
+DESK_URL=http://127.0.0.1:4288/organizer-web/index.html python3 axe-run.py out.json after
+
+# keyboard-only walkthrough: fails if Tab order skips a control, if a focused control has
+# no >=3px ring, if a resolve/announce is not announced, or if focus is trapped in the detail
+DESK_URL=http://127.0.0.1:4288/organizer-web/index.html python3 kbd-walkthrough.py --label after
+```
+
+Both are run against a seeded stub of the frozen `/org/v1` contract. Results from the pass that
+shipped this work: axe went from 3 rules / 78 violating nodes (color-contrast 71,
+label-content-name-mismatch 4, nested-interactive 3) to **0 violations in 4 states**, and the
+walkthrough covers 32 checks over 31 tab stops, all passing. Negative controls are in the report:
+deleting the skip link, the toast's `aria-live` and the global focus ring fails 5 node tests and
+the walkthrough; replacing a label with a placeholder makes axe report `label-title-only` again.
+
+### What axe cannot see
+
+Axe cannot know that a skip link is required, that a confirmation must be announced, or that a
+poll must not re-announce the whole list. Those are covered by `a11y.test.js` and the keyboard
+walkthrough, and the manual checklist in the task report covers what neither can: a real screen
+reader (Orca) reading the feed, a 200% zoom pass, and Windows High Contrast Mode.
 
 ## Behaviour under failure
 
