@@ -752,4 +752,15 @@ final class SignalParityTests: XCTestCase {
             )
         }
     }
+
+    /// PARITY-FIX-1 (a900532b D5): rho64 masks to the lower `width` bits so bits above `width` match
+    /// core/signal/hll.mjs and Android HyperLogLog.kt without trapping on `UInt8`.
+    func testHyperLogLogRho64IgnoresBitsAboveWidth() {
+        let withHighBit: UInt64 = (UInt64(1) << 60) | (UInt64(1) << 40)
+        XCTAssertEqual(HyperLogLogCrowdEstimator.rho64(withHighBit, width: 53), 13)
+        XCTAssertEqual(HyperLogLogCrowdEstimator.rho64(UInt64(1) << 60, width: 53), 54)
+        XCTAssertEqual(HyperLogLogCrowdEstimator.rho64(0, width: 53), 54)
+        XCTAssertEqual(HyperLogLogCrowdEstimator.rho64(UInt64(1) << 52, width: 53), 1)
+        XCTAssertEqual(HyperLogLogCrowdEstimator.rho64(UInt64.max, width: 64), 1)
+    }
 }

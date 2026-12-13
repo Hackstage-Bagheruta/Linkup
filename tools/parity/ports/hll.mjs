@@ -46,16 +46,16 @@ export function coreRho64(value, width) {
 }
 
 /**
- * iOS rho64 (SignalBridge.swift:560): `leadingZeroBitCount - (64 - width)`, then UInt8(...).
- * `leadingZeroBitCount` counts across all 64 bits, so this is only equivalent while the caller has already
- * masked the value to `width` bits (as `add` does). With a stray high bit it returns a value outside
- * 1..width+1 — in Swift, `UInt8(clz + 1)` TRAPS when the result is negative.
+ * iOS rho64 (SignalBridge.swift:560, PARITY-FIX-1 D5): masks `value` to the lower `width` bits first,
+ * then `leadingZeroBitCount - (64 - width) + 1`, matching core and Android even with stray high bits.
  */
 export function iosRho64(value, width) {
-  if (value === 0n) return width + 1;
-  const lz = 64n - BigInt(value.toString(2).length); // leadingZeroBitCount for a 64-bit word
+  const mask = width === 64 ? MASK64 : (1n << BigInt(width)) - 1n;
+  const masked = value & mask;
+  if (masked === 0n) return width + 1;
+  const lz = 64n - BigInt(masked.toString(2).length); // leadingZeroBitCount for a 64-bit word
   const clz = Number(lz) - (64 - width);
-  return Number(clz) + 1; // UInt8(clz + 1) — negative here means a trap in Swift
+  return Number(clz) + 1;
 }
 
 export function alphaForM(m) {
