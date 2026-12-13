@@ -62,42 +62,67 @@ export function categoryOf(code) {
 }
 
 /**
- * LOW-6 wire states. The desk's own action set stays new|ack|resolved|dismissed (the frozen
- * contract); the wire value is kept verbatim so the panel can show it when it says something
- * the desk label does not, instead of silently relabelling.
+ * LOW-6 wire states, and the reason this file refuses to invent a third action.
+ *
+ * The organizer service owns report status: `PATCH /org/v1/reports/{id}` accepts exactly
+ * `{status: "resolved"}` or `{status: "dismissed"}` (server/org/server.mjs, "Frozen spellings
+ * (msg 7313 + ORGANIZER-PLATFORM section 6)") and answers anything else with 400
+ * `invalid_status`. A desk that emits a status the server does not accept is therefore a wire
+ * bug, not a UX nicety: the request fails, the optimistic state is a lie, and the affordance it
+ * was gating never unlocks.
+ *
+ * That is exactly what happened here. The desk used to invent a local `ack` state, offer
+ * Acknowledge on open reports and hide Resolve behind it. `{status:"ack"}` came back 400, the
+ * ack never happened, and an organizer could not resolve a report from the desk at all (the
+ * platform rehearsal caught it: UI-4/UI-5 FAIL). So:
+ *
+ *   - there is no `ack` status and no Acknowledge action anymore; `escalated` is its own state
+ *     instead of being flattened into `new`, so an escalated report keeps its tone and its
+ *     Resolve button;
+ *   - Resolve and Dismiss are offered from every non-terminal state (`new`, `escalated`);
+ *   - terminal states (`resolved`, `dismissed`) offer nothing, because the server has no
+ *     un-resolve: reopening would itself be an unsupported status;
+ *   - every status the desk can emit is in SERVER_ACCEPTED_STATUSES, and domain.test.mjs
+ *     asserts that inclusion so a future action cannot reintroduce `invalid_status`.
+ *
+ * Nothing local outlives a poll: the desk renders the wire status on every refresh, so a report
+ * the server calls resolved is resolved here too and stays that way.
  */
 export const WIRE_STATUSES = Object.freeze(["active", "escalated", "resolved", "expired"]);
 
-const WIRE_TO_DESK = Object.freeze({ active: "new", escalated: "new", resolved: "resolved", expired: "dismissed" });
+const WIRE_TO_DESK = Object.freeze({ active: "new", escalated: "escalated", resolved: "resolved", expired: "dismissed" });
 
-export const STATUSES = Object.freeze(["new", "ack", "resolved", "dismissed"]);
+/** The only statuses the organizer service accepts on PATCH /org/v1/reports/{id}. */
+export const SERVER_ACCEPTED_STATUSES = Object.freeze(["resolved", "dismissed"]);
+
+export const STATUSES = Object.freeze(["new", "escalated", "resolved", "dismissed"]);
+
+/** States with no further wire action: the server has no un-resolve, so the desk offers none. */
+export const TERMINAL_STATUSES = Object.freeze(["resolved", "dismissed"]);
 
 export const STATUS_LABELS = Object.freeze({
   new: "New",
-  ack: "Acknowledged",
+  escalated: "Escalated",
   resolved: "Resolved",
   dismissed: "Dismissed",
 });
 
 /**
- * Allowed desk status transitions. A `new` report can be acknowledged or dismissed; an
- * acknowledged report can be resolved, dismissed or handed back to `new`; a resolved or
- * dismissed report can be reopened by acknowledging it again or returning it to `new`.
- * The server owns the final word - this table only decides which buttons the desk shows
- * and catches impossible requests before they leave the browser.
+ * Allowed desk transitions. For every non-terminal state this is deliberately identical to
+ * SERVER_ACCEPTED_STATUSES, so `reportActions()` can only ever render buttons whose request the
+ * server accepts. The table still decides what the desk shows and still catches impossible
+ * requests before they leave the browser.
  */
 export const TRANSITIONS = Object.freeze({
-  new: Object.freeze(["ack", "dismissed"]),
-  ack: Object.freeze(["resolved", "dismissed", "new"]),
-  resolved: Object.freeze(["ack", "new"]),
-  dismissed: Object.freeze(["ack", "new"]),
+  new: Object.freeze(["resolved", "dismissed"]),
+  escalated: Object.freeze(["resolved", "dismissed"]),
+  resolved: Object.freeze([]),
+  dismissed: Object.freeze([]),
 });
 
 export const STATUS_ACTION_LABELS = Object.freeze({
-  ack: "Acknowledge",
   resolved: "Resolve",
   dismissed: "Dismiss",
-  new: "Reopen",
 });
 
 export const PRIORITIES = Object.freeze([
@@ -375,7 +400,7 @@ export function emptyListMessage({ loaded = 0, filtered = false, connection = { 
 
 /** Counts for the summary strip; derived from fetched reports only, nothing invented. */
 export function reportCounts(reports) {
-  const counts = { total: reports.length, new: 0, ack: 0, resolved: 0, dismissed: 0, confirmed: 0, unknownCategory: 0 };
+  const counts = { total: reports.length, new: 0, escalated: 0, resolved: 0, dismissed: 0, confirmed: 0, unknownCategory: 0 };
   for (const report of reports) {
     counts[report.status] += 1;
     if (report.confirmed === true && report.status !== "resolved" && report.status !== "dismissed") counts.confirmed += 1;

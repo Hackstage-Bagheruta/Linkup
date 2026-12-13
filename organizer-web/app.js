@@ -428,10 +428,12 @@ function filteredReports() {
 
 function renderSummary() {
   const counts = reportCounts(state.reports);
-  const open = counts.new + counts.ack;
+  // "Open" is every report the desk can still act on: new and escalated. There is no local
+  // acknowledged bucket, because the server has no acknowledged state (see domain.js header).
+  const open = counts.new + counts.escalated;
   $("#summary").innerHTML = [
     `<div class="metric" title="New and acknowledged reports"><b>${open}</b><span>Open</span></div>`,
-    `<div class="metric"><b>${counts.ack}</b><span>Acknowledged</span></div>`,
+    `<div class="metric" title="Open reports the service has escalated"><b>${counts.escalated}</b><span>Escalated</span></div>`,
     `<div class="metric" title="Reports whose yes votes reached the category threshold"><b class="urgent">${counts.confirmed}</b><span>At threshold</span></div>`,
     `<div class="metric"><b>${state.lastSyncTs ? formatClock(state.lastSyncTs).slice(0, 8) : "-"}</b><span>Last sync (UTC)</span></div>`,
   ].join("");
@@ -545,7 +547,7 @@ function renderDetail() {
     <p class="detail-coarse">${esc(report.createdLabel)} · ${esc(report.source)} · ${esc(report.locationLabel)}. Report ids carry no reporter identity.</p>
     ${report.photoUrl ? `<p><a class="detail-photo" href="${esc(report.photoUrl)}" rel="noreferrer noopener" target="_blank">Open the attached photo</a></p>` : ""}
     <div class="detail-actions">
-      ${actions.map((action) => `<button type="button" class="${action.status === "ack" ? "secondary-button" : "primary-button"}" data-action="${esc(action.status)}">${esc(action.label)}</button>`).join("")}
+      ${actions.map((action) => `<button type="button" class="${action.status === "dismissed" ? "secondary-button" : "primary-button"}" data-action="${esc(action.status)}">${esc(action.label)}</button>`).join("")}
       <button type="button" class="secondary-button" id="close-detail" aria-keyshortcuts="Escape">Close</button>
     </div>
     <p class="form-status" id="detail-status"></p>`;

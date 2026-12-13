@@ -378,7 +378,7 @@ main { max-width: 1600px; margin: auto; padding: 26px 4.2vw 36px; }
 .report-card:hover { border-color: #3a433a; }
 .report-card.selected { border-color: var(--green-dim); border-left-color: var(--green); background: #101710; }
 .report-card[data-status="new"] { border-left-color: var(--coral); }
-.report-card[data-status="ack"] { border-left-color: var(--yellow); }
+.report-card[data-status="escalated"] { border-left-color: var(--yellow); }
 .report-card[data-status="resolved"] { border-left-color: var(--green); }
 .report-card[data-status="dismissed"] { border-left-color: var(--faint); }
 
@@ -399,7 +399,7 @@ main { max-width: 1600px; margin: auto; padding: 26px 4.2vw 36px; }
 }
 
 .status-pill[data-status="new"] { color: var(--coral); border-color: #ff6a604d; background: #ff6a6014; }
-.status-pill[data-status="ack"] { color: var(--yellow); border-color: #ffe14d4d; background: #ffe14d14; }
+.status-pill[data-status="escalated"] { color: var(--yellow); border-color: #ffe14d4d; background: #ffe14d14; }
 .status-pill[data-status="resolved"] { color: var(--green); border-color: #00ff0035; background: #00ff0011; }
 .status-pill[data-status="dismissed"] { color: var(--faint); }
 
@@ -511,8 +511,8 @@ main { max-width: 1600px; margin: auto; padding: 26px 4.2vw 36px; }
 .report-pin .pin-core { fill: var(--coral); }
 .report-pin[data-status="resolved"] .pin-core { fill: var(--green); }
 .report-pin[data-status="resolved"] .pin-halo { fill: #00ff0033; }
-.report-pin[data-status="ack"] .pin-core { fill: var(--yellow); }
-.report-pin[data-status="ack"] .pin-halo { fill: #ffe14d33; }
+.report-pin[data-status="escalated"] .pin-core { fill: var(--yellow); }
+.report-pin[data-status="escalated"] .pin-halo { fill: #ffe14d33; }
 .report-pin.selected .pin-halo { fill: #ffffff44; }
 .pin-count { fill: #08120a; font-size: 11px; font-weight: 900; text-anchor: middle; }
 

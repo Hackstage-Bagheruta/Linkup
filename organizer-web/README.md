@@ -31,8 +31,16 @@ This directory implements the desk side only; the server lives in `server/org/` 
 - **Live reports** - LOW-6 §3 integer categories (`0..9`, never a bucket of our own, an
   out-of-range code renders as `Unknown (<n>)`), yes/no votes, ordered by votes then age; there
   is no severity on the wire and none in the model. Filters by status, category code, zone and
-  free text; a detail panel with the actions the current status allows (`new → ack|dismissed`, `ack → resolved|dismissed|new`,
-  `resolved|dismissed → ack|new`) written with `PATCH /org/v1/reports/{id}`.
+  free text; a detail panel with the actions the current status allows, written with
+  `PATCH /org/v1/reports/{id}`. The organizer service accepts exactly `{status: "resolved"}` and
+  `{status: "dismissed"}` (server/org/server.mjs, frozen spellings), so those are the only two
+  actions the desk has and they are offered from every non-terminal state - `new` and
+  `escalated` alike. There is no Acknowledge button: the desk used to invent a local `ack`
+  status, the server answered `{status:"ack"}` with `400 invalid_status`, and because Resolve was
+  gated behind that ack nobody could resolve anything from the desk (caught by the platform
+  rehearsal, `test/platform-e2e`). Terminal states (`resolved`, `dismissed`) offer nothing
+  because the service has no un-resolve. `domain.test.mjs` asserts that every status the desk
+  can emit is inside the server's accepted set, so a future action cannot bring the 400 back.
 - **Venue map** - the venue geometry from `GET /org/v1/venues`, with coarse report pins for
   reports that carry the reporter's opt-in `coarse_latlon`. No tiles, no precise coordinates.
 - **Crowd heat** - `GET /org/v1/heat` rendered exactly as published (`0..4` CrowdScale, `0x0F`
@@ -197,8 +205,11 @@ unfrozen name (`/org/v1/login`, `/org/v1/logout`, `/org/v1/heatmap`, `/org/v1/he
 - Categories are the LOW-6 §3 codes 0..9 with their exact labels; thresholds and TTLs are
   mirrored from `core/reports/report.mjs` so the desk can show "votes to threshold". An unknown
   or missing code is displayed as `Unknown (<n>)` / `Category not reported` - never coerced into
-  a real category. LOW-6 wire states (`active|escalated|resolved|expired`) are shown verbatim in
-  the detail panel when they say something the desk's own status label does not.
+  a real category. LOW-6 wire states (`active|escalated|resolved|expired`) map onto the desk
+  states `new|escalated|resolved|dismissed`; `escalated` keeps its own state - its own filter
+  option, its own tone and its own Resolve button - instead of being flattened into `new`, and
+  the wire value is still shown verbatim in the detail panel when it says something the desk
+  label does not.
 - `GET /org/v1/venues` may answer with a GeoJSON `FeatureCollection` or a plain POI list. When
   some entries carry a `status`, only those are listed as points of interest and the rest is
   drawn as map background; when none do, every entry is listed so nothing disappears silently.

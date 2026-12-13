@@ -73,7 +73,7 @@ test("reports map the DTO list and only send active filters", async () => {
     if (call.url.endsWith("/org/v1/session") && call.method === "POST") return okJson(session);
     return okJson([
       { id: "R-1", created_ts: NOW / 1000 - 30, category: "crowd", severity: 2, zone_id: 0, note: "crowd", status: "new", source: "phone" },
-      { id: "R-2", created_ts: NOW / 1000 - 300, category: "medical", severity: 3, zone_id: 3, note: "aid", status: "ack", source: "phone" },
+      { id: "R-2", created_ts: NOW / 1000 - 300, category: "medical", severity: 3, zone_id: 3, note: "aid", status: "escalated", source: "phone" },
     ]);
   });
   await api.login({ user: "ops", password: "x" });
@@ -146,16 +146,25 @@ test("report status updates validate the transition before touching the network"
   ];
 
   const callsBefore = fetchImpl.calls.length;
-  await assert.rejects(() => api.setReportStatus(reports, "R-1", "resolved"), /Cannot move report R-1/);
+  // ack was never a wire status: the server answered {status:"ack"} with 400 invalid_status, so
+  // the desk must refuse to send it at all (this is the regression that blocked every resolve).
+  await assert.rejects(() => api.setReportStatus(reports, "R-1", "ack"), /Unsupported report status/);
+  await assert.rejects(() => api.setReportStatus(reports, "R-1", "new"), /Cannot move report R-1/);
   assert.equal(fetchImpl.calls.length, callsBefore, "an impossible transition never leaves the browser");
 
-  const next = await api.setReportStatus(reports, "R-1", "ack");
+  const next = await api.setReportStatus(reports, "R-1", "resolved");
   const call = fetchImpl.calls.at(-1);
   assert.equal(call.method, "PATCH");
   assert.equal(call.url, "/org/v1/reports/R-1");
-  assert.deepEqual(JSON.parse(call.body), { status: "ack" });
-  assert.equal(next[0].status, "ack");
+  assert.deepEqual(JSON.parse(call.body), { status: "resolved" });
+  assert.equal(next[0].status, "resolved");
   assert.equal(reports[0].status, "new");
+
+  // the same for an escalated report: resolve and dismiss are both offered and both accepted
+  const escalated = [{ id: "R-2", status: "escalated", createdTs: NOW }];
+  const dismissed = await api.setReportStatus(escalated, "R-2", "dismissed");
+  assert.deepEqual(JSON.parse(fetchImpl.calls.at(-1).body), { status: "dismissed" });
+  assert.equal(dismissed[0].status, "dismissed");
 });
 
 test("heat, venues and POI writes use the contract paths", async () => {
@@ -297,7 +306,7 @@ test("the desk speaks only the frozen route set", async () => {
   await api.heat();
   await api.venues();
   await api.announcements();
-  await api.setReportStatus([{ id: "R-1", status: "new" }], "R-1", "ack");
+  await api.setReportStatus([{ id: "R-1", status: "new" }], "R-1", "resolved");
   await api.setPoiStatus([{ id: "water-north", status: "open" }], "water-north", "busy");
   await api.sendAnnouncement({ title: "t", body: "b", priority: 0, audience: { kind: "all" }, expires_ts: NOW / 1000 + 60 });
   await api.logout();
