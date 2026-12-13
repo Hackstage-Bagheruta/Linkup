@@ -71,26 +71,65 @@ class LinkUpAppWidgetProvider : AppWidgetProvider() {
             for (id in ids) render(context, mgr, id)
         }
 
-        /** The persisted snapshot written by `StageWidgetStore.toWidgetSummaryJson`, else the bundled seed. */
+        /**
+         * The persisted snapshot written by `StageWidgetStore.toWidgetSummaryJson`, else the bundled seed.
+         *
+         * Defensive on purpose (review 7ba130d0 item 3): the widget is rendered by the launcher at times the
+         * app cannot help, so a missing preference, a value stored under the wrong type (an `Int` written by a
+         * future/older writer makes `getString` throw `ClassCastException`), an unreadable asset or malformed
+         * JSON must all degrade to "no stages" — never to a crash or a blank card.
+         */
         fun snapshot(context: Context): List<WidgetStageRow> {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val raw = prefs.getString(KEY_STAGES_JSON, null) ?: loadSeedFallback(context)
+            val raw: String? = try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                if (prefs.contains(KEY_STAGES_JSON)) {
+                    // Present but not a String = a writer bug or an older/other type: treat it as "no data"
+                    // (empty state) rather than silently showing the cold-start seed, and never as a crash.
+                    prefs.all[KEY_STAGES_JSON] as? String
+                } else {
+                    // Absent = first run before the service ever wrote a snapshot: the bundled seed is the
+                    // intended cold start (TEST_MATRIX F5-01).
+                    loadSeedFallback(context)
+                }
+            } catch (_: Exception) {
+                null
+            }
             return WidgetContentMapper.parseStages(raw)
         }
 
-        /** Small/large content for one render, from the same snapshot. */
+        /** Small/large content for one render, from the same snapshot. Never throws. */
         fun content(context: Context, small: Boolean): WidgetContent {
-            val stages = snapshot(context)
-            val people = WidgetContentMapper.peopleRangeOf(stages)
-            return if (small) WidgetContentMapper.small(stages, people) else WidgetContentMapper.medium(stages, people)
+            val stages = try {
+                snapshot(context)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            return try {
+                val people = WidgetContentMapper.peopleRangeOf(stages)
+                if (small) WidgetContentMapper.small(stages, people) else WidgetContentMapper.medium(stages, people)
+            } catch (_: Exception) {
+                emptyContent(small)
+            }
         }
+
+        /** The frozen empty state for a family — what every failure path falls back to. */
+        fun emptyContent(small: Boolean): WidgetContent =
+            if (small) WidgetContentMapper.small(emptyList(), null) else WidgetContentMapper.medium(emptyList(), null)
 
         /**
          * Builds the view tree for one family. Public so the Robolectric smoke test can assert layout ids,
          * the two fixed empty-state strings and the palette without an `AppWidgetManager`.
          */
         fun buildViews(context: Context, small: Boolean): RemoteViews {
-            val content = content(context, small)
+            try {
+                return buildContentViews(context, small, content(context, small))
+            } catch (_: Exception) {
+                // A render failure must still leave a valid, tappable widget on the launcher.
+                return buildContentViews(context, small, emptyContent(small))
+            }
+        }
+
+        private fun buildContentViews(context: Context, small: Boolean, content: WidgetContent): RemoteViews {
             val layout = if (small) R.layout.widget_linkup_small else R.layout.widget_linkup_medium
             val views = RemoteViews(context.packageName, layout)
 
@@ -113,7 +152,8 @@ class LinkUpAppWidgetProvider : AppWidgetProvider() {
             }
 
             views.setContentDescription(R.id.widget_root, WidgetContentMapper.contentDescription(content))
-            views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context))
+            val tap = openAppIntentOrNull(context)
+            if (tap != null) views.setOnClickPendingIntent(R.id.widget_root, tap)
             return views
         }
 
@@ -238,6 +278,13 @@ class LinkUpAppWidgetProvider : AppWidgetProvider() {
             val crowdLabel: Int,
             val dots: IntArray,
         )
+
+        /** `null` when the PendingIntent cannot be created, so the widget still renders without a tap target. */
+        fun openAppIntentOrNull(context: Context): PendingIntent? = try {
+            openAppIntent(context)
+        } catch (_: Exception) {
+            null
+        }
 
         /** Tapping the widget opens the app on the Stages tab (iOS widgets are tap-to-open too). */
         fun openAppIntent(context: Context): PendingIntent {

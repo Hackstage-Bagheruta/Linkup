@@ -45,6 +45,9 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // PARITY 7ba130d0: the widget test inflates both RemoteViews layouts through the real
+        // RemoteViews.apply() path, which needs the merged resources in the unit-test runtime.
+        unitTests.isIncludeAndroidResources = true
     }
 
     sourceSets {
