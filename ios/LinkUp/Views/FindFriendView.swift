@@ -78,6 +78,11 @@ struct FindFriendView: View {
     /// Hides the screen while Find keeps running (back to the Compass dial, which reopens it). nil → no button.
     var onMinimize: (() -> Void)? = nil
     @State private var pinRequestedAt: Date? = nil
+    /// FIND-COMPASS-WRAP-UI (cf58ecdf): the CONTINUOUS angle the pin arrow is drawn at, and the one the live
+    /// bearing arrow + wedge are drawn at. `nil` until the needle is first drawn; `CompassArc` advances them from
+    /// the normalized model angle so a 0/360 crossing turns 2 degrees instead of spinning the long way round.
+    @State private var pinArrowDrawnDegrees: Double? = nil
+    @State private var liveArrowDrawnDegrees: Double? = nil
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { context in
@@ -185,11 +190,19 @@ struct FindFriendView: View {
     ) -> some View {
         switch pinFind.nav.screen {
         case .arrow(let angle, let label):
+            // The model angle is normalized to [0, 360); the DRAWN angle continues from what is on screen, so the
+            // crossing is the shorter arc (`CompassArc`, tools/ios/compass_arc_pure_tests.sh).
+            let drawn = pinArrowDrawnDegrees ?? CompassArc.rendered(previousDegrees: nil, targetDegrees: angle)
             Image(systemName: "location.north.fill")
                 .font(.system(size: 160, weight: .bold))
                 .foregroundStyle(LUColor.violet)
-                .rotationEffect(.degrees(angle))
-                .animation(.easeOut(duration: 0.25), value: angle)
+                .rotationEffect(.degrees(drawn))
+                .animation(.easeOut(duration: 0.25), value: drawn)
+                .onAppear { pinArrowDrawnDegrees = CompassArc.rendered(previousDegrees: nil, targetDegrees: angle) }
+                .onChange(of: angle) { target in
+                    pinArrowDrawnDegrees = CompassArc.rendered(previousDegrees: pinArrowDrawnDegrees ?? drawn,
+                                                               targetDegrees: target)
+                }
                 .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
                 .accessibilityIdentifier("find.arrow")
             distanceText(label)
@@ -347,23 +360,31 @@ struct FindFriendView: View {
                                   headingAccuracyDeg: appState.findCompassHeadingAccuracyDeg) {
         case .arrow(let angle):
             // Clockwise from the top = the phone's facing direction (0 = the friend is straight ahead).
+            // The wedge and the needle are drawn at the SAME continuous angle, so a bearing and a heading that
+            // straddle 0/360 (`bearing - heading` wrapped) turn by the real delta instead of spinning.
+            let drawn = liveArrowDrawnDegrees ?? CompassArc.rendered(previousDegrees: nil, targetDegrees: angle)
             ZStack {
                 // #9044: the ±sigma wedge behind the needle — the direction is somewhere inside it, not a line.
                 if let w = compass?.wedgeDeg, w > 0 {
                     FindWedge(halfAngleDeg: w)
                         .fill(LUColor.violet.opacity(0.18))
                         .frame(width: 240, height: 240)
-                        .rotationEffect(.degrees(angle))
-                        .animation(.easeOut(duration: 0.3), value: angle)
+                        .rotationEffect(.degrees(drawn))
+                        .animation(.easeOut(duration: 0.3), value: drawn)
                         .accessibilityHidden(true)
                 }
                 Image(systemName: "location.north.fill")
                     .font(.system(size: 160, weight: .bold))
                     .foregroundStyle(LUColor.violet)
-                    .rotationEffect(.degrees(angle))
-                    .animation(.easeOut(duration: 0.3), value: angle)
+                    .rotationEffect(.degrees(drawn))
+                    .animation(.easeOut(duration: 0.3), value: drawn)
                     .accessibilityLabel(Radar6Wording.arrowAccessibility(angle))
                     .accessibilityIdentifier("find.arrow")
+            }
+            .onAppear { liveArrowDrawnDegrees = CompassArc.rendered(previousDegrees: nil, targetDegrees: angle) }
+            .onChange(of: angle) { target in
+                liveArrowDrawnDegrees = CompassArc.rendered(previousDegrees: liveArrowDrawnDegrees ?? drawn,
+                                                            targetDegrees: target)
             }
             distanceText(compass?.distanceText ?? distance ?? compass?.label)
             if let w = Radar6Wording.findWedge(compass?.wedgeDeg) {
