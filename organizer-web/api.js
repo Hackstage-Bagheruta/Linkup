@@ -166,10 +166,21 @@ export function createOrgApi({
       return { revoked: hadSession };
     },
 
-    /** GET /org/v1/reports?since&status&category&zone */
+    /** GET /org/v1/reports?since&status&category&zone
+     *
+     * §6.3 the server also returns its own aggregate `counts` next to the rows. The desk shows the
+     * server's Escalated number instead of re-tallying the (client-filtered) rows, so the two can
+     * never disagree. The counts ride on the array as a non-enumerable property: every existing
+     * caller still gets exactly the array it expects, and `Object.keys`/deepEqual are unaffected.
+     */
     async reports({ since = null, status = "all", category = "all", zone = "all" } = {}) {
       const payload = await request("/reports", { query: { since, status, category, zone } });
-      return mapReports(Array.isArray(payload) ? payload : payload?.reports, now());
+      const reports = mapReports(Array.isArray(payload) ? payload : payload?.reports, now());
+      const counts = !Array.isArray(payload) && payload && typeof payload.counts === "object" && payload.counts !== null
+        ? payload.counts
+        : null;
+      if (counts) Object.defineProperty(reports, "serverCounts", { value: counts, enumerable: false });
+      return reports;
     },
 
     /** PATCH /org/v1/reports/{id} {status}. Keeps the optimistic list consistent. */
@@ -230,6 +241,7 @@ export async function fetchDeskSnapshot(api) {
   if (authExpired) throw errors.find((error) => error?.authExpired);
   return {
     reports: reports.status === "fulfilled" ? reports.value : null,
+    reportCounts: reports.status === "fulfilled" ? (reports.value?.serverCounts ?? null) : null,
     heat: heat.status === "fulfilled" ? heat.value : null,
     venues: venues.status === "fulfilled" ? venues.value : null,
     announcements: announcements.status === "fulfilled" ? announcements.value : null,

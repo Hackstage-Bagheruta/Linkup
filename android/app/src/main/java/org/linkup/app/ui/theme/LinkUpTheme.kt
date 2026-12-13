@@ -44,6 +44,13 @@ object LinkUpTheme {
     val alert: Int = 0xFFFF6A60.toInt()                   // #FF6A60 errors, announcements, urgent alerts
     val alertSoft: Int = 0x29FF6A60.toInt()               // #FF6A60 @ 16%
 
+    // --- FIND-WARMTH level scale (mirrors iOS FindFriendView.levelColor: red -> blue) ---
+    val warmthVeryHot: Int = 0xFFFF453A.toInt()
+    val warmthHot: Int = 0xFFFF9F0A.toInt()
+    val warmthWarm: Int = 0xFFFFD60A.toInt()
+    val warmthCool: Int = 0xFF30B0C7.toInt()
+    val warmthCold: Int = 0xFF0A84FF.toInt()
+
     /**
      * REDESIGN-3 (tokens.md rule 2 + §6 Android): one active tab style for every tab — no per-tab
      * colour. The pill is solid green and the icon/label on it is black, so the tab bar reads the

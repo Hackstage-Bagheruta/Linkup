@@ -509,6 +509,11 @@ final class AppState: ObservableObject {
     private var crowdLevelHysteresis = CrowdLevelHysteresis()
     private let stageGeofence = StageGeofence.bundled
     private var lastLocation: CLLocation?
+    /// RADAR-INDOOR-1 (5f65ead9, F6): fold of the own fixes' accuracy / motion-accuracy fields (never coordinates).
+    private var indoorFixState = IndoorFix.State()
+    /// F6 "positioning is approximate here": >= 20 s of Wi-Fi-grade own fixes. While true the radar shows no
+    /// bearing (F2), distances come from the Bluetooth bands, and the friend row says "GPS imprecise here".
+    @Published private(set) var ownPositionApproximate = false
     /// LOC-ASSIST phase 1 (0fff0301): my approximate position from nearby friends when my own fix is missing,
     /// stale, poor or indoor-wrong. LOCAL ONLY: map dot + venue pick; never sent in LOC / NET-LOC / uploads.
     @Published private(set) var assistedOwnPosition: LocAssist.Estimate?
@@ -549,6 +554,16 @@ final class AppState: ObservableObject {
     private let autoStartsTransport: Bool
     private let headingMonitor = HeadingMonitor()
     private var seenNamesByUserId: [Data: String] = [:]
+    /// BUGHUNT-1 F1: a peer that has not advertised for this long is no longer "nearby".
+    ///
+    /// `discoveredPeers` was append-only: a friend who walked away kept the RSSI, the CAL-2 band and the derived
+    /// distance of their last advert, and the radar list ("Friends nearby") has no age gate of its own, so it
+    /// went on saying "Very close · About 1 m" hours later. 20 s is twice the CAL-2 10 s window and ~10 crowd
+    /// ticks, so a peer that is genuinely there is never dropped by a missed advert.
+    static let peerStaleAfterSec: TimeInterval = 20
+    /// BUGHUNT-1 F1: cap on the remembered `user_id → name` map (peer-controlled keys: any phone can present a
+    /// fresh `user_id`, and a name is cosmetic — hop traces fall back to hex when it is evicted).
+    static let maxRememberedPeerNames = 512
     private var cancellables: Set<AnyCancellable> = []
     private var started = false
     private var didRequestNotificationPermission = false
@@ -1356,6 +1371,8 @@ final class AppState: ObservableObject {
         guard let friend = pairedFriends.first(where: { $0.id == peer.userId }) else { return nil }
         let source = directionSource(for: peer)
         if case .uwb = source { return nil }
+        // F6: Wi-Fi-grade own fixes for >= 20 s — no direction can be trusted here, whatever the friend sends.
+        if ownPositionApproximate, friend.x25519PublicKey != nil { return .gpsImprecise }
         let ts = UInt32(Date().timeIntervalSince1970)
         let plot = RadarDirectionMath.evaluate(source: source, deviceHeadingDegrees: headingDegrees)
         var reliable = false
@@ -1675,13 +1692,21 @@ final class AppState: ObservableObject {
         )
     }
 
-    private func handlePeerDiscovered(userId: Data, name: String, rssi: Int, peripheralId: UUID) {
+    private func handlePeerDiscovered(
+        userId: Data,
+        name: String,
+        rssi: Int,
+        peripheralId: UUID,
+        now: Date = Date()
+    ) {
         guard userId != ownUserId else { return }
         if !name.isEmpty {
+            if seenNamesByUserId[userId] == nil, seenNamesByUserId.count >= Self.maxRememberedPeerNames {
+                seenNamesByUserId.removeAll(keepingCapacity: true)
+            }
             seenNamesByUserId[userId] = name
         }
 
-        let now = Date()
         #if DEBUG
         let t = now.timeIntervalSince1970
         // CAL-3 batching: the finished bucket's ambient adverts may still be in the batcher; feed them
@@ -1744,6 +1769,23 @@ final class AppState: ObservableObject {
             )
         }
         discoveredPeers.sort { $0.smoothedRSSI > $1.smoothedRSSI }
+    }
+
+    /// BUGHUNT-1 F1: drops peers whose last advert is older than `peerStaleAfterSec`, together with their CAL-2
+    /// filter state, so the radar list, `radar3SeenAgo` and the "Friends nearby" count all describe *now*.
+    ///
+    /// Called from the 2 s crowd tick (`refreshCrowdDisplay`), which is also the first thing that runs when the
+    /// app comes back to the foreground — exactly where the list used to stay frozen at the last background
+    /// advert. Peer-keyed state belonging to friends survives (a friend's history is managed by
+    /// `radar6PeerHistory` / `locationSharing`, not here).
+    private func pruneStalePeers(now: Date) {
+        guard !discoveredPeers.isEmpty else { return }
+        let before = discoveredPeers.count
+        discoveredPeers.removeAll { now.timeIntervalSince($0.lastSeen) > Self.peerStaleAfterSec }
+        let removed = before - discoveredPeers.count
+        guard removed > 0 else { return }
+        let live = Set(discoveredPeers.map(\.userId))
+        rssiTrackersByPeer = rssiTrackersByPeer.filter { live.contains($0.key) }
     }
 
     /// CAL-3: stage the phone is in, from the latest fresh location fix and the map's stage polygons.
@@ -1880,6 +1922,7 @@ final class AppState: ObservableObject {
 
     func refreshCrowdDisplay(now: Date = Date()) {
         let t = now.timeIntervalSince1970
+        pruneStalePeers(now: now)
         // CAL-3: geofenced stage (nil = "Near you") replaces stages.first.
         let stage = geofencedStageName(now: now)
         if stage != crowdStageName {
@@ -1979,6 +2022,19 @@ final class AppState: ObservableObject {
         eventLogger.clear()
         logByteCount = 0
         logEventCount = 0
+    }
+
+    // MARK: - BUGHUNT-1 test seams
+
+    /// Drives one peer discovery at an explicit `now`. CoreBluetooth cannot report a real advert in a unit test,
+    /// and the staleness rules below are about the clock, so `now` has to be injectable.
+    internal func registerPeerForTesting(userId: Data, name: String, rssi: Int, peripheralId: UUID, now: Date) {
+        handlePeerDiscovered(userId: userId, name: name, rssi: rssi, peripheralId: peripheralId, now: now)
+    }
+
+    /// Live entry counts of the peer-keyed caches (`discoveredPeers`, CAL-2 trackers, remembered names).
+    internal var peerCacheCountsForTesting: (peers: Int, trackers: Int, names: Int) {
+        (discoveredPeers.count, rssiTrackersByPeer.count, seenNamesByUserId.count)
     }
 
     #if DEBUG
@@ -2337,6 +2393,15 @@ final class AppState: ObservableObject {
     /// REPORT when the user taps Report.
     func handleLocationFix(_ location: CLLocation, now: Date = Date()) {
         lastLocation = location
+        indoorFixState = IndoorFix.step(indoorFixState, IndoorFix.Sample(
+            at: location.timestamp.timeIntervalSince1970,
+            accuracyM: location.horizontalAccuracy,
+            speedAccuracy: location.speedAccuracy,
+            courseAccuracy: location.courseAccuracy
+        ))
+        if ownPositionApproximate != indoorFixState.approximate {
+            ownPositionApproximate = indoorFixState.approximate
+        }
         if location.horizontalAccuracy > 0 {
             radar6RecordOwnFix(Radar6.Fix(
                 latitude: location.coordinate.latitude,
@@ -3617,13 +3682,29 @@ extension AppState {
         let peerHistory = history.filter { $0.viaInternet == viaInternet }.map(\.fix)
         // LOC-FAR + RADAR-PRECISION F1: the friend's fresh BLE signal (CAL-2 Kalman RSSI) bounds the distance.
         let blePeer = discoveredPeers.first { $0.userId == friendId }
-        guard let plot = Radar6.plotGPS(now: t, own: ownNow, peer: peer, ownHistory: ownHistory,
+        guard let gpsPlot = Radar6.plotGPS(now: t, own: ownNow, peer: peer, ownHistory: ownHistory,
                                         peerHistory: peerHistory,
                                         rssiDbm: blePeer?.smoothedRSSI,
                                         rssiAgeSec: blePeer.map { t - $0.lastSeen.timeIntervalSince1970 },
                                         rssiDistanceM: blePeer?.estimatedMeters,
                                         rssiContradicted: rssiContradicted,
                                         headingAccuracyDeg: radar6HeadingAccuracyDeg) else { return nil }
+        // RADAR-INDOOR-1 (F6): my own position is approximate here → no bearing (F2) and the distance comes
+        // from the Bluetooth bands when the friend is heard (fresh RSSI); without RSSI the GPS distance stays,
+        // still without a direction. `rssiOverride` is left alone: it feeds the F1 hysteresis.
+        var plot = gpsPlot
+        if IndoorFix.effects(approximate: ownPositionApproximate).bearingKnown == false {
+            plot.bearingKnown = false
+            let rssiAge = blePeer.map { t - $0.lastSeen.timeIntervalSince1970 }
+            if let peer = blePeer, let age = rssiAge, age >= 0, age <= Radar6.closeRssiMaxAgeSec,
+               peer.estimatedMeters.isFinite {
+                let r = Swift.max(0, peer.estimatedMeters)
+                let l = Radar6.rssiLabel(r)
+                plot.distanceM = r
+                plot.precision = l.precision
+                plot.label = l.label
+            }
+        }
         // Age of the freshest method that contributed: the fused fix is stamped `now`, but the GPS reading
         // inside it may be tens of seconds old, and the card must say so.
         let contributing = sources.filter { fused.used.contains($0.source) }

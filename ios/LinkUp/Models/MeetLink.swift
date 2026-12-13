@@ -9,7 +9,8 @@ public enum MeetLink {
     public static let maxMessageBytes = 280
     public static let ellipsis = "\u{2026}"
 
-    /// Festival bounding box (nibiru.geojson extent, padded). Inclusive.
+    /// Festival bounding box (inclusive). Values come from `VenueBounds`, i.e. `fixtures/map/venues.json`
+    /// (task 850023c5) — never a literal.
     public struct Bounds: Equatable, Sendable {
         public let minLat: Double
         public let maxLat: Double
@@ -21,7 +22,12 @@ public enum MeetLink {
         }
     }
 
-    public static let festivalBounds = Bounds(minLat: 43.945, maxLat: 43.985, minLon: 28.61, maxLon: 28.665)
+    /// The default venue's `selection_bbox` from `venues.json` (`VenueBounds.defaultBox`): the same numbers the
+    /// MEET-1 vectors pin, now read from the single source instead of a Swift literal.
+    public static let festivalBounds: Bounds = {
+        let box = VenueBounds.defaultBox
+        return Bounds(minLat: box.minLat, maxLat: box.maxLat, minLon: box.minLon, maxLon: box.maxLon)
+    }()
 
     /// A parsed meeting place. `lat`/`lon` keep the exact 6 dp strings from the message.
     public struct Place: Equatable, Hashable, Sendable {

@@ -1,4 +1,8 @@
 import test from "node:test";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -137,6 +141,37 @@ test("the desk stays keyboard reachable", () => {
   assert.ok(!/event\.key === "(Enter| |Space)"/.test(appJs), "no hand-rolled Enter/Space activation");
   assert.ok(!/\bonclick=|\bonchange=|\boninput=|\bonmouseover=/i.test(html), "no inline event handlers in the markup");
   assert.ok(!/\bonclick=|\bonchange=|\boninput=|\bonmouseover=/i.test(appJs), "no inline event handlers in templates");
+});
+
+test("every desk module parses (a duplicate import once killed the whole desk)", () => {
+  // A duplicated STATUS_LABELS in app.js's import list is a SyntaxError, so the module never
+  // loads, the login form has no listener and every UI assertion fails at once - while a
+  // source-level audit happily reports the markup as fine. node --check is the cheap truth.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "desk-parse-"));
+  try {
+    for (const file of ["app.js", "domain.js", "api.js", "poll.js"]) {
+      const copy = path.join(tmp, `${file}.mjs`);
+      fs.copyFileSync(new URL(`./${file}`, import.meta.url), copy);
+      // Throws on a SyntaxError, with the file name in the message.
+      execFileSync(process.execPath, ["--check", copy], { stdio: "pipe" });
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("the detail confirmation is kept, and bounded", () => {
+  // "Saved as Resolved." used to be written into a node that the next 5 s poll threw away, so it
+  // flickered for under a second. The panel now renders it from state and clears it on the next
+  // interaction or after DETAIL_CONFIRM_MS - guard all three parts, because dropping any one of
+  // them brings the flicker (or an immortal line) back.
+  assert.match(appJs, /const DETAIL_CONFIRM_MS = 30_000;/, "the confirmation has a 30 s upper bound");
+  assert.match(appJs, /state\.detailConfirm = \{ reportId, message, tone, until: Date\.now\(\) \+ DETAIL_CONFIRM_MS \}/, "it records when it expires");
+  assert.match(appJs, /addEventListener\("pointerdown", clear, \{ capture: true, once: true \}\)/, "the next interaction clears it");
+  assert.match(appJs, /const kept = state\.detailConfirm && state\.detailConfirm\.reportId === report\.id/, "renderDetail reads it back from state");
+  assert.match(appJs, /\$\{kept \? ` data-tone="\$\{esc\(kept\.tone\)\}"` : " hidden"\}/, "and hides the line when there is nothing to say");
+  assert.match(appJs, /keepDetailConfirmation\(reportId, `Saved as \$\{STATUS_LABELS\[status\]/, "the success path goes through the keeper");
+  assert.ok(/^\s+STATUS_LABELS,$/m.test(appJs), "STATUS_LABELS is imported, not assumed in scope");
 });
 
 test("the shell declares language, landmark structure and named images", () => {

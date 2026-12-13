@@ -205,11 +205,15 @@ unfrozen name (`/org/v1/login`, `/org/v1/logout`, `/org/v1/heatmap`, `/org/v1/he
 - Categories are the LOW-6 §3 codes 0..9 with their exact labels; thresholds and TTLs are
   mirrored from `core/reports/report.mjs` so the desk can show "votes to threshold". An unknown
   or missing code is displayed as `Unknown (<n>)` / `Category not reported` - never coerced into
-  a real category. LOW-6 wire states (`active|escalated|resolved|expired`) map onto the desk
-  states `new|escalated|resolved|dismissed`; `escalated` keeps its own state - its own filter
-  option, its own tone and its own Resolve button - instead of being flattened into `new`, and
-  the wire value is still shown verbatim in the detail panel when it says something the desk
-  label does not.
+  a real category. `GET /org/v1/reports` carries TWO fields (§6.3): `state` is the LOW-6
+  lifecycle (`active|escalated|resolved|expired`, read-only) and `status` is the organizer
+  workflow (`new|resolved|dismissed`). The desk renders the lifecycle from `state`, falling
+  back to `status` for an older server, and maps it to `new|escalated|resolved|expired`; a
+  desk `dismissed` is the organizer's own closure, not an expired report. `escalated` and
+  `expired` each keep their own filter option and tone, and `escalated` keeps its Resolve
+  button instead of being flattened into `new`. The summary strip takes `counts.escalated`
+  from the server so it cannot disagree with the rows, and the wire value is still shown
+  verbatim in the detail panel when it says something the desk label does not.
 - `GET /org/v1/venues` may answer with a GeoJSON `FeatureCollection` or a plain POI list. When
   some entries carry a `status`, only those are listed as points of interest and the rest is
   drawn as map background; when none do, every entry is listed so nothing disappears silently.

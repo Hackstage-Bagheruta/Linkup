@@ -80,8 +80,9 @@ export function categoryOf(code) {
  *     instead of being flattened into `new`, so an escalated report keeps its tone and its
  *     Resolve button;
  *   - Resolve and Dismiss are offered from every non-terminal state (`new`, `escalated`);
- *   - terminal states (`resolved`, `dismissed`) offer nothing, because the server has no
- *     un-resolve: reopening would itself be an unsupported status;
+ *   - terminal states (`expired`, `resolved`, `dismissed`) offer nothing, because the server has
+ *     no un-resolve: reopening would itself be an unsupported status. `expired` is its own
+ *     terminal label and tone, not a synonym for a desk dismissal;
  *   - every status the desk can emit is in SERVER_ACCEPTED_STATUSES, and domain.test.mjs
  *     asserts that inclusion so a future action cannot reintroduce `invalid_status`.
  *
@@ -90,19 +91,20 @@ export function categoryOf(code) {
  */
 export const WIRE_STATUSES = Object.freeze(["active", "escalated", "resolved", "expired"]);
 
-const WIRE_TO_DESK = Object.freeze({ active: "new", escalated: "escalated", resolved: "resolved", expired: "dismissed" });
+const WIRE_TO_DESK = Object.freeze({ active: "new", escalated: "escalated", resolved: "resolved", expired: "expired" });
 
 /** The only statuses the organizer service accepts on PATCH /org/v1/reports/{id}. */
 export const SERVER_ACCEPTED_STATUSES = Object.freeze(["resolved", "dismissed"]);
 
-export const STATUSES = Object.freeze(["new", "escalated", "resolved", "dismissed"]);
+export const STATUSES = Object.freeze(["new", "escalated", "expired", "resolved", "dismissed"]);
 
 /** States with no further wire action: the server has no un-resolve, so the desk offers none. */
-export const TERMINAL_STATUSES = Object.freeze(["resolved", "dismissed"]);
+export const TERMINAL_STATUSES = Object.freeze(["expired", "resolved", "dismissed"]);
 
 export const STATUS_LABELS = Object.freeze({
   new: "New",
   escalated: "Escalated",
+  expired: "Expired",
   resolved: "Resolved",
   dismissed: "Dismissed",
 });
@@ -116,6 +118,7 @@ export const STATUS_LABELS = Object.freeze({
 export const TRANSITIONS = Object.freeze({
   new: Object.freeze(["resolved", "dismissed"]),
   escalated: Object.freeze(["resolved", "dismissed"]),
+  expired: Object.freeze([]),
   resolved: Object.freeze([]),
   dismissed: Object.freeze([]),
 });
@@ -294,7 +297,12 @@ function readLocation(dto) {
 export function mapReport(dto, now = Date.now()) {
   const createdTs = toMillis(dto?.created_ts ?? dto?.created_at);
   const category = categoryOf(dto?.category);
-  const wireStatus = typeof dto?.status === "string" ? dto.status : null;
+  // v1.1 GET /org/v1/reports carries BOTH: `state` is the LOW-6 lifecycle off the network and
+  // `status` is the organizer workflow. Render the lifecycle; fall back to `status` for an older
+  // server that has not been upgraded yet. Reading `status` alone is what showed escalated as New.
+  const wireStatus = typeof dto?.state === "string"
+    ? dto.state
+    : typeof dto?.status === "string" ? dto.status : null;
   const status = STATUSES.includes(wireStatus) ? wireStatus : (WIRE_TO_DESK[wireStatus] ?? "new");
   const rawZone = Number(dto?.zone_id);
   const zoneId = Number.isInteger(rawZone) && rawZone >= 0 && rawZone <= MAX_ZONE_ID ? rawZone : null;
@@ -400,10 +408,10 @@ export function emptyListMessage({ loaded = 0, filtered = false, connection = { 
 
 /** Counts for the summary strip; derived from fetched reports only, nothing invented. */
 export function reportCounts(reports) {
-  const counts = { total: reports.length, new: 0, escalated: 0, resolved: 0, dismissed: 0, confirmed: 0, unknownCategory: 0 };
+  const counts = { total: reports.length, new: 0, escalated: 0, expired: 0, resolved: 0, dismissed: 0, confirmed: 0, unknownCategory: 0 };
   for (const report of reports) {
     counts[report.status] += 1;
-    if (report.confirmed === true && report.status !== "resolved" && report.status !== "dismissed") counts.confirmed += 1;
+    if (report.confirmed === true && !TERMINAL_STATUSES.includes(report.status)) counts.confirmed += 1;
     if (!report.categoryKnown) counts.unknownCategory += 1;
   }
   return counts;

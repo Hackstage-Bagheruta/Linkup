@@ -28,7 +28,7 @@ public enum Cal2Constants {
     /// UNCALIBRATED crowd far-band exponent (continuous two-slope above breakpointDistanceM).
     public static let pathLossCrowdN: Double = 2.7
     /// Breakpoint distance (m) where the continuous two-slope model switches from pathLossShortN to pathLossCrowdN.
-    public static let breakpointDistanceM: Double = 2.0
+    public static let breakpointDistanceM: Double = 1.0
     public static let minValidRssiDbm: Double = -127.0
     public static let maxValidRssiDbm: Double = 20.0
 }

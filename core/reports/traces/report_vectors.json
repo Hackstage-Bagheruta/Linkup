@@ -1282,5 +1282,51 @@
         "0103000002007a5be79b00f238696b1d923a06ae21633b98328e6d9fffffffffffffffff002c00040100bf01a55f0f3e164aecf8020cce156d792d5bbde3595bff6c55796db8ecd79c3b933c2d31e54287efd6aeabf341f8a4135c442ba6a4b9b105832b7e30ccbf57396d06dae375867547f14f1bfc2a127e144a11e70e0cc4dfa0380e7ef46267a7746248f3c0e9ce050d"
       ]
     }
-  }
+  },
+  "bounds": [
+    {
+      "id": "report_inside_nibiru_ok",
+      "lat": 43.964269,
+      "lon": 28.642998,
+      "lat_e6": 43964269,
+      "lon_e6": 28642998,
+      "expected": {
+        "in_bounds": true,
+        "venue_id": "nibiru"
+      }
+    },
+    {
+      "id": "report_inside_halo_ok",
+      "lat": 44.4752,
+      "lon": 26.069,
+      "lat_e6": 44475200,
+      "lon_e6": 26069000,
+      "expected": {
+        "in_bounds": true,
+        "venue_id": "halo"
+      }
+    },
+    {
+      "id": "report_inside_beach_please_ok",
+      "lat": 43.961921,
+      "lon": 28.647915,
+      "lat_e6": 43961921,
+      "lon_e6": 28647915,
+      "expected": {
+        "in_bounds": true,
+        "venue_id": "beach_please"
+      }
+    },
+    {
+      "id": "report_outside_all_three_rejected",
+      "lat": 44.4268,
+      "lon": 26.1025,
+      "lat_e6": 44426800,
+      "lon_e6": 26102500,
+      "expected": {
+        "in_bounds": false,
+        "venue_id": null
+      }
+    }
+  ]
 }

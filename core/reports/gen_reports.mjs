@@ -22,11 +22,14 @@ import {
   decodeFrame,
   distanceM,
   encodeHeader,
+  inBounds,
   keyFromSeed,
+  resolveVenueId,
   sha256,
   shouldPrompt,
   signedBytes,
   srcIdFor,
+  toMicro,
   voteTtlSec,
 } from './report.mjs';
 
@@ -281,6 +284,31 @@ const server = {
   },
 };
 
+// MARK: venue bounds vectors (REPORT-3VENUES, task 4a5e5911)
+
+/**
+ * The Report button must accept a fix at EACH venue and reject one outside all three. `venue_id` is the
+ * attribution decision from core/reports/venue_bounds.mjs `resolveVenueId` (tightest containing
+ * `selection_bbox`); `beach_please` nests inside nibiru, which is exactly why the tie-break is a vector and
+ * not a comment. A port that reads the fixture gets all four lines for free; a port that hardcodes floats
+ * fails `report_inside_beach_please_ok` instead of shipping a dead Report button at Costinesti.
+ */
+const boundsCases = [
+  ['report_inside_nibiru_ok', 43.964269, 28.642998, 'nibiru', true],
+  ['report_inside_halo_ok', 44.4752, 26.069, 'halo', true],
+  ['report_inside_beach_please_ok', 43.961921, 28.647915, 'beach_please', true],
+  // Between the venues (Bucharest city centre): inside no venue at all.
+  ['report_outside_all_three_rejected', 44.4268, 26.1025, null, false],
+].map(([id, lat, lon, venueId, expectedInBounds]) => {
+  const latE6 = toMicro(lat);
+  const lonE6 = toMicro(lon);
+  const actualInBounds = inBounds(latE6, lonE6);
+  const actualVenueId = resolveVenueId(latE6, lonE6);
+  if (actualInBounds !== expectedInBounds) throw new Error(`bounds ${id}: inBounds ${actualInBounds}`);
+  if (actualVenueId !== venueId) throw new Error(`bounds ${id}: venue ${actualVenueId}`);
+  return { id, lat, lon, lat_e6: latE6, lon_e6: lonE6, expected: { in_bounds: actualInBounds, venue_id: actualVenueId } };
+});
+
 const vectors = {
   spec: 'docs/spec/LOW-6.md',
   constants: { ...REPORT_CONSTANTS, bbox: { ...REPORT_CONSTANTS.bbox } },
@@ -297,6 +325,8 @@ const vectors = {
   prompt,
   rate_limit: rateLimit,
   server,
+  // Appended last (REPORT-3VENUES) so every pre-existing entry above keeps its bytes.
+  bounds: boundsCases,
 };
 
 const json = JSON.stringify(vectors, null, 2) + '\n';
