@@ -312,7 +312,13 @@ export function mapReport(dto, now = Date.now()) {
     ? dto.state
     : typeof dto?.status === "string" ? dto.status : null;
   const status = STATUSES.includes(wireStatus) ? wireStatus : (WIRE_TO_DESK[wireStatus] ?? "new");
-  const rawZone = Number(dto?.zone_id);
+  // `null` is a VALUE here, not a missing field: the server sends `zone_id: null` for a fix that is
+  // outside every bundled zone polygon (REPORTS-VISIBILITY Z2). `Number(null)` is 0, so reading the
+  // id through Number() alone turned every out-of-zone report into "Zone 0 - Main Stage" and made it
+  // match the zone-0 filter — an invented zone, the same trap parseCoarseLatLon() guards above.
+  const rawZone = dto?.zone_id === null || dto?.zone_id === undefined || dto?.zone_id === ""
+    ? null
+    : Number(dto.zone_id);
   const zoneId = Number.isInteger(rawZone) && rawZone >= 0 && rawZone <= MAX_ZONE_ID ? rawZone : null;
   const note = typeof dto?.note === "string" ? dto.note.trim() : "";
   const votesYes = countOf(dto?.yes ?? dto?.votes_yes);
@@ -322,7 +328,9 @@ export function mapReport(dto, now = Date.now()) {
     : category.threshold;
   const votesToThreshold = countOf(dto?.votes_to_threshold)
     ?? (threshold !== null && votesYes !== null ? Math.max(0, threshold - votesYes) : null);
-  const ageSec = Number.isInteger(Number(dto?.age_sec)) && Number(dto?.age_sec) >= 0
+  // Same null trap: `age_sec: null` must fall back to the age derived from created_at, never become
+  // "0 s ago" for a two-hour-old report.
+  const ageSec = dto?.age_sec !== null && Number.isInteger(Number(dto?.age_sec)) && Number(dto?.age_sec) >= 0
     ? Number(dto.age_sec)
     : createdTs === null ? null : Math.max(0, Math.round((now - createdTs) / 1000));
   const location = readLocation(dto);

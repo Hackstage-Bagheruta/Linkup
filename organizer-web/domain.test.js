@@ -132,6 +132,35 @@ test("a v2 DTO renders the LOW-6 state, never the workflow status", () => {
   assert.equal(legacy.status, "expired", "the state ?? status fallback keeps an old server working");
 });
 
+test("zone_id: null stays \"No zone\" and is never read as zone 0 (REPORTS-VISIBILITY Z2)", () => {
+  const base = { id: "Z-1", created_at: NOW / 1000 - 30, category: 1, state: "active" };
+
+  // The server sends zone_id:null for a fix outside every bundled polygon. Number(null) is 0, so a
+  // bare Number() read put those reports in "Zone 0 - Main Stage" and matched the zone-0 filter.
+  const outside = mapReport({ ...base, zone_id: null }, NOW);
+  assert.equal(outside.zoneId, null, "an out-of-zone report must not be attributed to zone 0");
+  assert.equal(zoneLabel(outside.zoneId), "No zone");
+  assert.deepEqual(visibleReports([outside], { zone: "0" }), [], "the zone-0 filter must not claim it");
+
+  assert.equal(mapReport({ ...base, zone_id: 0 }, NOW).zoneId, 0, "zone 0 is a real zone and must survive");
+  assert.equal(mapReport({ ...base, zone_id: "12" }, NOW).zoneId, 12, "a numeric string still maps");
+  assert.equal(mapReport({ ...base, zone_id: "" }, NOW).zoneId, null, "an empty string is missing, not zone 0");
+  assert.equal(mapReport({ ...base, zone_id: 99 }, NOW).zoneId, null, "outside 0..31 is not a zone");
+  assert.equal(mapReport({ ...base }, NOW).zoneId, null, "an absent field is not zone 0 either");
+
+  const zones = [outside, mapReport({ ...base, id: "Z-2", zone_id: 0 }, NOW)];
+  assert.deepEqual(visibleReports(zones, { zone: "0" }).map((r) => r.id), ["Z-2"],
+    "the zone filter keeps only the report that is really in that zone");
+});
+
+test("age_sec:null falls back to the age derived from created_at, never \"0 s ago\"", () => {
+  const row = mapReport({ id: "A-1", created_at: NOW / 1000 - 7200, category: 1, age_sec: null }, NOW);
+  assert.equal(row.ageSec, 7200, "a null age_sec must not read as zero seconds");
+  assert.equal(row.ageLabel, "2 hr ago");
+  const sent = mapReport({ id: "A-2", created_at: NOW / 1000 - 7200, category: 1, age_sec: 90 }, NOW);
+  assert.equal(sent.ageSec, 90, "a server-supplied age still wins");
+});
+
 test("reportCounts buckets expired separately and never counts it as confirmed", () => {
   const rows = [
     mapReport({ id: "e-1", category: 0, yes: 10, threshold: 10, state: "expired", status: "new" }, NOW),

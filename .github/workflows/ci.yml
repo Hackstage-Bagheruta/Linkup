@@ -180,6 +180,13 @@ jobs:
         # own output). Mutation-checked: breaking the served bytes, the cursor, the zone filter, the
         # verifier or the auth gate each turns a subtest red.
         run: node --test server/org/announce.e2e.test.mjs
+      - name: "Reports visibility E2E (REPORTS-VISIBILITY: can an organizer SEE reports?)"
+        # Boots the real org service, enrols real installs and posts real signed LOW-6 REPORT/VOTE
+        # frames through POST /device/v1/frames, then drives the desk's OWN client modules
+        # (organizer-web/api.js -> fetchDeskSnapshot, domain.js -> mapReports/visibleReports) to check
+        # counts, the list, every panel filter (status / category / zone / since) and that no DTO field
+        # the panel renders is missing from the wire. Exit 1 = a report an organizer cannot see.
+        run: node server/org/reports-visibility.e2e.mjs
       - name: Organizer platform conformance (desk + device, independent harness)
         # One harness, both halves: /org/v1 desk surface and /device/v1 device surface (task 1d93e33b).
         # Skips-with-reason while server/org/server.mjs is absent (never a silent pass) and runs the
