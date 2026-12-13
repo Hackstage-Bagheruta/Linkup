@@ -852,10 +852,12 @@ private final class AssistedPositionAnnotation: MLNPointAnnotation {
 }
 
 enum LocAssistWording {
-    static let label = "Approximate, via nearby friends"
+    /// Spec text (LOC-ASSIST.md): caption, annotation title and accessibility label are all this one string.
+    static let label = "Approximate position, via nearby friends"
 
-    static func accessibility(_ e: LocAssist.Estimate) -> String {
-        "You are here, approximately: within about \(Int(e.accuracyM.rounded())) m, from nearby friends"
+    /// Accessibility value: how wide the circle is.
+    static func accuracyValue(_ e: LocAssist.Estimate) -> String {
+        "within about \(Int(e.accuracyM.rounded())) m"
     }
 }
 
@@ -888,7 +890,8 @@ private final class AssistedPositionAnnotationView: MLNAnnotationView {
         addSubview(label)
 
         isAccessibilityElement = true
-        accessibilityLabel = LocAssistWording.accessibility(annotation.estimate)
+        accessibilityLabel = LocAssistWording.label
+        accessibilityValue = LocAssistWording.accuracyValue(annotation.estimate)
         accessibilityIdentifier = "map.assistedPosition"
     }
 

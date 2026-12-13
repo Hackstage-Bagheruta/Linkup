@@ -4,6 +4,9 @@ import XCTest
 /// the map shows "Approximate, via nearby friends" and the venue picker auto-selects Sala Halo.
 /// `-LinkUpUITestLocAssist` (DEBUG) seeds the friends; no BLE, no location prompt.
 final class LocAssistUITests: XCTestCase {
+    /// = `LocAssistWording.label` (docs/spec/LOC-ASSIST.md).
+    static let assistedLabel = "Approximate position, via nearby friends"
+
     func testMapShowsApproximatePositionAndSelectsHalo() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -21,8 +24,8 @@ final class LocAssistUITests: XCTestCase {
 
         let dot = app.descendants(matching: .any)["map.assistedPosition"]
         XCTAssertTrue(dot.waitForExistence(timeout: 15))
-        // MapLibre may expose the annotation title ("Approximate, via nearby friends") instead of the view's
-        // longer label ("You are here, approximately: …"); both say it is approximate, never a GPS fix.
-        XCTAssertTrue(dot.label.lowercased().contains("approximate"), dot.label)
+        // Same string as LocAssistWording.label (UI tests cannot import the app module): caption, annotation
+        // title and accessibility label are one constant, so MapLibre exposes it whichever it picks.
+        XCTAssertEqual(dot.label, Self.assistedLabel)
     }
 }
