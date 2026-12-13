@@ -125,6 +125,7 @@ import org.linkup.app.ui.OrganizerKeyConfirmDialog
 import org.linkup.app.ui.PoiMeetingTarget
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
+import org.linkup.app.ui.CompassDialView
 import org.linkup.app.ui.RadarCanvasView
 import org.linkup.app.ui.Radar6CanvasLayout
 import org.linkup.app.ui.Radar6FindOverlay
@@ -230,6 +231,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var radarLimitedModeSettings: TextView
     private lateinit var radarHeadingToggle: TextView
     private lateinit var radarCanvas: RadarCanvasView
+    private lateinit var compassDial: CompassDialView
     private var currentHeadingAccuracy: Int = CompassAccuracy.MEDIUM
     private var radarHeadingUp: Boolean = true
     private lateinit var nearbyHeaderTitle: TextView
@@ -1250,7 +1252,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             conversationNav.selectTab(idx)
         }
         appTitle.text = when (idx) {
-            0 -> "Radar"
+            0 -> "Compass"
             1 -> ConversationNavController.TAB_LABEL_CONVERSATIONS
             else -> "Stages & Alerts"
         }
@@ -2016,7 +2018,11 @@ class MainActivity : Activity(), LinkUpUiListener {
     /** Pushes the service's Find snapshot into the overlay on the existing 1 s render cadence. */
     private fun updateRadar6FindOverlay() {
         val overlay = radar6FindOverlay ?: return
-        val peerIdHex = radar6FindPeerId ?: return
+        val peerIdHex = radar6FindPeerId
+        if (peerIdHex == null) {
+            compassDial.setState(currentHeadingDeg, null, null, "Tap Find on a friend")
+            return
+        }
         val bridge = bleService as? Radar6FindBridge ?: return
         val snapshot = bridge.radar6FindSnapshot()?.takeIf { it.peerIdHex == peerIdHex }
         val point = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
@@ -2139,6 +2145,20 @@ class MainActivity : Activity(), LinkUpUiListener {
                 progressText = turnProgress?.let { radar6TurnProgressText(it) },
                 bearingText = turnEstimate?.let { radar6TurnBearingText(it) },
             ),
+        )
+        // COMPASS dial: same state as the Find screen; no arrow in look_around/no_data.
+        val dialCaption = when {
+            compassMode == CompassMode.ARROW -> compassLabel ?: ""
+            compassHint != null && compassLabel != null && compassHint != compassLabel ->
+                "$compassHint \u00B7 $compassLabel"
+            compassHint != null -> compassHint!!
+            else -> compassLabel ?: ""
+        }
+        compassDial.setState(
+            headingDeg = currentHeadingDeg,
+            arrowDeg = compassArrowDeg,
+            friendName = radar6FindPeerName,
+            caption = dialCaption,
         )
     }
 
@@ -2888,7 +2908,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         toolbarRow.addView(compassChipView)
 
         appTitle = TextView(this).apply {
-            text = "Radar"
+            text = "Compass"
             setTextColor(textColor)
             textSize = LinkUpTheme.TITLE_SP
             LinkUpTheme.styleHeading(this)
@@ -3016,7 +3036,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
         }
-        val labels = listOf("Radar", ConversationNavController.TAB_LABEL_CONVERSATIONS, "Stages")
+        val labels = listOf("Compass", ConversationNavController.TAB_LABEL_CONVERSATIONS, "Stages")
         val icons = listOf(R.drawable.ic_tab_radar, R.drawable.ic_tab_messages, R.drawable.ic_tab_stages)
         tabButtons = labels.mapIndexed { i, lbl ->
             Button(this).apply {
@@ -3112,7 +3132,21 @@ class MainActivity : Activity(), LinkUpUiListener {
         idRow.addView(radarHeadingToggle)
         addView(idRow)
 
-        // Radar scope card (300dp height, 20dp corner radius)
+        // COMPASS tab: the dial sits in the main slot where the radar circle used to be.
+        compassDial = CompassDialView(this@MainActivity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+            onTap = {
+                if (radar6FindPeerId != null) {
+                    radar6FindOverlay?.show(radar6FindPeerName ?: "Friend")
+                }
+            }
+        }
+        addView(compassDial)
+
+        // Radar scope card (300dp height, 20dp corner radius); FIND-COMPASS keeps it GONE.
         radarCanvas = RadarCanvasView(this@MainActivity).apply {
             background = LinkUpTheme.glassCard(this@MainActivity)
             isClickable = true
@@ -3126,6 +3160,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         // card so it never covers the heading toggle or the no-direction list.
         radar6FindOverlay = Radar6FindOverlay(this@MainActivity).apply {
             onExit = { stopRadar6Find() }
+            onMinimize = { radar6FindOverlay?.hide() }
             onStartTurn = { startRadar6TurnCapture() }
             onCancelTurn = { stopRadar6TurnCapture() }
         }
