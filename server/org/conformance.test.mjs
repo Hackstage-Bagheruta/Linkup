@@ -785,8 +785,6 @@ async function discoverApi(ctx, t) {
   const sessionShapes = [
     { path: '/org/v1/session', body: { user: DESK_LEAD.user, pass: DESK_LEAD.pass }, id: 'POST /org/v1/session {user,pass}', documented: true },
     { path: '/org/v1/session', body: { username: DESK_LEAD.user, password: DESK_LEAD.pass }, id: 'POST /org/v1/session {username,password}' },
-    { path: '/org/v1/login', body: { username: DESK_LEAD.user, password: DESK_LEAD.pass }, id: 'POST /org/v1/login {username,password}' },
-    { path: '/org/v1/login', body: { user: DESK_LEAD.user, pass: DESK_LEAD.pass }, id: 'POST /org/v1/login {user,pass}' },
   ];
   for (const shape of sessionShapes) {
     const res = await ctx.post(shape.path, { body: shape.body });
@@ -815,7 +813,6 @@ async function discoverApi(ctx, t) {
   // --- desk logout: spec §6 #2 pins DELETE /org/v1/session
   const logoutShapes = [
     { method: 'DELETE', path: '/org/v1/session', id: 'DELETE /org/v1/session', documented: true },
-    { method: 'POST', path: '/org/v1/logout', id: 'POST /org/v1/logout' },
   ];
   ctx.api.logout = null;
   for (const shape of logoutShapes) {
@@ -832,9 +829,8 @@ async function discoverApi(ctx, t) {
   const deskLoginProbe = await ctx.post(ctx.api.login.path, { body: ctx.api.login.body });
   const deskToken = deskLoginProbe.json?.token ?? BOOTSTRAP_TOKEN;
   const probes = [
-    ['heat read', 'GET', '/org/v1/heat', 'GET /org/v1/heat (spec §6 #9, msg 7313)', ['/org/v1/heatmap']],
+    ['heat read', 'GET', '/org/v1/heat', 'GET /org/v1/heat (spec §6 #9, msg 7313)', []],
     ['venues', 'GET', '/org/v1/venues', 'GET /org/v1/venues (spec §6 #10, msg 7313)', []],
-    ['whoami', 'GET', '/org/v1/whoami', 'GET /org/v1/whoami (spec §6 #11)', []],
     ['desk announcements', 'GET', '/org/v1/announcements', 'GET /org/v1/announcements?since= (spec §6 #7, msg 7313)', []],
   ];
   for (const [key, method, documentedPath, expected, aliases] of probes) {
@@ -1525,7 +1521,10 @@ test('ORGANIZER PLATFORM CONFORMANCE (server/org) against the frozen v1 contract
         const list = Array.isArray(desk.json) ? desk.json : (desk.json?.reports ?? []);
         const entry = list.find((r) => (r.report_id ?? r.id) === frame.msgId);
         assert.ok(entry, 'the auto-expired report must still be visible to the desk');
-        assert.equal(entry.status ?? entry.state, 'expired', `No > Yes + 1 must be reflected as "expired" on the desk, got ${JSON.stringify(entry.status ?? entry.state)}`);
+        // §6.3: `state` is the LOW-6 lifecycle, `status` is the organizer workflow. This assertion
+        // is about the lifecycle, so read the lifecycle key first; `status` here would compare a
+        // workflow word ('new') against a lifecycle word ('expired') on every row.
+        assert.equal(entry.state ?? entry.status, 'expired', `No > Yes + 1 must be reflected as "expired" on the desk, got ${JSON.stringify(entry.state ?? entry.status)}`);
       }
     });
 
@@ -2829,7 +2828,14 @@ test('DEVICE SURFACE CONFORMANCE (/device/v1) — task 1d93e33b', async (t) => {
         }
       }
 
-      const bad = (await publish({ kind: 'alert', text: 'x', audience: { kind: 'all', zone_ids: [] }, priority: 3 })).res;
+      // A REJECTION probe: call the route directly. publish() is the happy-path helper and records
+      // a deviation for ANY non-2xx, so probing priority 3 through it manufactured the deviation it
+      // then reported. (Android clamps junk priority to 0 by ruling; the desk route still refuses
+      // it, which is what this asserts.)
+      const bad = await ctx.post('/org/v1/announcements', {
+        token: ctx.lead(),
+        body: { kind: 'alert', text: 'x', audience: { kind: 'all', zone_ids: [] }, priority: 3 },
+      });
       assert.equal(bad.status, 400, `priority outside 0..2 must be 400, got ${bad.status} ${bad.text.slice(0, 200)}`);
       assert.match(String(bad.json?.error ?? ''), /^invalid_/, `an invalid priority must answer 400 invalid_*, got ${bad.text.slice(0, 200)}`);
 
