@@ -116,9 +116,20 @@ class BeachPleaseBuilderTests(unittest.TestCase):
         errors = bv.validate_halo_and_venues({"features": []}, widened, nibiru_doc)
         self.assertTrue(any("must stay inside nibiru" in e for e in errors), errors)
 
+        # Derive the box from the stage that is actually in the fixture instead of hard-coding a
+        # coordinate: the stage footprints are POI data (tools/map/poi_plan.json) and move when the
+        # plan changes, while this assertion is about the P2.11 rule, not about where a stage sits.
         staged = json.loads(json.dumps(self.venues))
         entry = next(v for v in staged["venues"] if v["id"] == "beach_please")
-        entry["selection_bbox"] = [28.6420, 43.9650, 28.6440, 43.9665]  # covers the Main Stage
+        stage = next(f for f in nibiru_doc["features"] if (f.get("properties") or {}).get("kind") == "stage")
+        ring = stage["geometry"]["coordinates"][0]
+        pad = 2e-4  # a few metres, so the box certainly covers the whole footprint
+        entry["selection_bbox"] = [
+            min(p[0] for p in ring) - pad,
+            min(p[1] for p in ring) - pad,
+            max(p[0] for p in ring) + pad,
+            max(p[1] for p in ring) + pad,
+        ]
         errors = bv.validate_halo_and_venues({"features": []}, staged, nibiru_doc)
         self.assertTrue(any("must not reach the festival stages" in e for e in errors), errors)
 

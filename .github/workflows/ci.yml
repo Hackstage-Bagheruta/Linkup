@@ -106,10 +106,13 @@ jobs:
       - run: python3 tools/release_leak_sweep.py
       # The sweep must fail when a leak is reintroduced, otherwise it is decoration.
       - run: python3 tools/release_leak_sweep.py --negative-control
+      # POI-1 (1c868f8c): the invented POI layer is generated data, so it gets a drift gate and its
+      # geometry suite in the same step order as the other fixtures (build first, then assert).
+      - run: python3 tools/map/build_poi_shapes.py --check && python3 tools/map/test_poi_shapes.py
       - run: python3 tools/map/build_map.py --check && python3 tools/map/test_build_map.py
       # VENUE-HALO + REPORT-3VENUES: venues.json (incl. the derived beach_please box) is generated,
       # so it needs the same --check drift gate as the other fixtures.
-      - run: python3 tools/map/build_venues.py --check && python3 tools/map/test_build_venues.py
+      - run: python3 tools/map/build_venues.py --check && python3 tools/map/test_build_venues.py && python3 tools/map/test_measure_venue_offset.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

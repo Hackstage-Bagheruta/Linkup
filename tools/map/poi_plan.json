@@ -1,0 +1,397 @@
+{
+ "plan_version": 1,
+ "seed": 20261213,
+ "venue_id": "nibiru",
+ "output_geojson": "nibiru.geojson",
+ "generator": "tools/map/build_poi_shapes.py",
+ "rule": "INVENTED DATA ONLY. No festival map, poster, site asset, photo, image, text or coordinate from NIBIRU or Beach Please! is used anywhere in this file or in anything generated from it, and no position here is reverse-engineered from a published plan. The only inputs are this repo's own fixtures: fixtures/map/venues.json (venue bbox, staged list, the beach_please-inside-Nibiru relation) and the drawn venue area already shipped in fixtures/map/nibiru.geojson. Positions and footprints below are a generic, seeded, plausible arrangement. Every one of them is ASSUMED, machine-readably, in the generated fixture.",
+ "frame_note": "Two frames, both from repo data: 'venue_area' = centroid of the drawn venue area (fixtures/map/nibiru.geojson#osm-way-1366545872); 'beach_please' = centre of the beach_please bbox in fixtures/map/venues.json. Anchors are metres east/north of the frame origin, so the whole layer can be re-anchored by one offset (see --center-override) when a real fix arrives.",
+ "jitter_m": 4.0,
+ "jitter_note": "Deterministic per-feature offset derived from sha256('<seed>:<id>') so the layout is not a visible grid. Change the seed and every shape moves by <= jitter_m; the output stays inside the frame and non-overlapping (pinned by tests).",
+ "assumed_rule": "assumed_fields is computed by the generator, never hand-written: position+size+name for every shape, plus height whenever height_m differs from the MAP-v1 default for that kind.",
+ "height_rules": {
+  "basis": "default_m is the MAP-v1 DEFAULT_HEIGHT_M from our own contract (tools/map/build_map.py). The min/max band around it is ASSUMED.",
+  "stage": {
+   "default_m": 8.0,
+   "min_m": 6.0,
+   "max_m": 12.0
+  },
+  "tent": {
+   "default_m": 4.0,
+   "min_m": 3.0,
+   "max_m": 6.0
+  },
+  "bar": {
+   "default_m": 3.0,
+   "min_m": 2.5,
+   "max_m": 4.5
+  },
+  "food": {
+   "default_m": 3.0,
+   "min_m": 2.5,
+   "max_m": 4.5
+  },
+  "wc": {
+   "default_m": 2.5,
+   "min_m": 2.0,
+   "max_m": 3.5
+  },
+  "medical": {
+   "default_m": 2.5,
+   "min_m": 2.0,
+   "max_m": 3.5
+  },
+  "info": {
+   "default_m": 2.5,
+   "min_m": 2.0,
+   "max_m": 3.5
+  },
+  "charging": {
+   "default_m": 2.5,
+   "min_m": 2.0,
+   "max_m": 3.5
+  },
+  "area": {
+   "default_m": 0.0,
+   "min_m": 0.0,
+   "max_m": 6.0
+  },
+  "exit": {
+   "default_m": 0.0,
+   "min_m": 0.0,
+   "max_m": 0.0
+  },
+  "water": {
+   "default_m": 0.0,
+   "min_m": 0.0,
+   "max_m": 0.0
+  }
+ },
+ "placements": [
+  {
+   "id": "stage-main",
+   "kind": "stage",
+   "name": "Main Stage",
+   "stage": "Main Stage",
+   "frame": "venue_area",
+   "anchor_m": [
+    -9.2,
+    43.1
+   ],
+   "size_m": [
+    60,
+    40
+   ],
+   "height_m": 8.0,
+   "note": "Largest invented footprint, nearest the frame origin: the headline stage every layout needs. Stage name comes from our own fixtures/widget-seed.json."
+  },
+  {
+   "id": "area-backstage",
+   "kind": "area",
+   "name": "Backstage",
+   "frame": "venue_area",
+   "anchor_m": [
+    0.0,
+    90.0
+   ],
+   "size_m": [
+    55,
+    35
+   ],
+   "height_m": 4.0,
+   "note": "Behind the main stage by construction. kind is 'area' on purpose: MAP-v1 has no 'backstage' kind, and the SPEC_CHANGE proposing one has been sent (see docs/MAP-POI-SHAPES.md)."
+  },
+  {
+   "id": "tent-hospitality",
+   "kind": "tent",
+   "name": "Hospitality Tent",
+   "frame": "venue_area",
+   "anchor_m": [
+    150,
+    90
+   ],
+   "size_m": [
+    30,
+    20
+   ],
+   "height_m": 4.0,
+   "note": "Generic tent of the kind any site has; placed in the north-east quadrant to fill the frame rather than for any observed reason."
+  },
+  {
+   "id": "bar-main",
+   "kind": "bar",
+   "name": "Main Bar",
+   "frame": "venue_area",
+   "anchor_m": [
+    -140,
+    50
+   ],
+   "size_m": [
+    40,
+    25
+   ],
+   "height_m": 3.0,
+   "note": "West of the stage, on the walking line between the stage and the west side of the frame."
+  },
+  {
+   "id": "bar-garden",
+   "kind": "bar",
+   "name": "Garden Bar",
+   "frame": "venue_area",
+   "anchor_m": [
+    -140.0,
+    4.0
+   ],
+   "size_m": [
+    35,
+    25
+   ],
+   "height_m": 3.0,
+   "note": "Second bar, south of the first one, so the app has more than one bar to route to."
+  },
+  {
+   "id": "food-court",
+   "kind": "food",
+   "name": "Food Court",
+   "frame": "venue_area",
+   "anchor_m": [
+    120,
+    45
+   ],
+   "size_m": [
+    50,
+    30
+   ],
+   "height_m": 3.0,
+   "note": "East of the stage; the largest food block."
+  },
+  {
+   "id": "food-market",
+   "kind": "food",
+   "name": "Food Market",
+   "frame": "venue_area",
+   "anchor_m": [
+    65.6,
+    46.5
+   ],
+   "size_m": [
+    40,
+    25
+   ],
+   "height_m": 3.0,
+   "note": "Second food block, south of the Food Court."
+  },
+  {
+   "id": "wc-north",
+   "kind": "wc",
+   "name": "WC North",
+   "frame": "venue_area",
+   "anchor_m": [
+    -80,
+    120
+   ],
+   "size_m": [
+    18,
+    6
+   ],
+   "height_m": 2.5,
+   "note": "Small block on the north side. 18 x 6 m = 108 m2, invented."
+  },
+  {
+   "id": "wc-central",
+   "kind": "wc",
+   "name": "WC Central",
+   "frame": "venue_area",
+   "anchor_m": [
+    60,
+    120
+   ],
+   "size_m": [
+    18,
+    6
+   ],
+   "height_m": 2.5,
+   "note": "Second block on the north side, ~140 m east of WC North."
+  },
+  {
+   "id": "wc-south",
+   "kind": "wc",
+   "name": "WC South",
+   "frame": "venue_area",
+   "anchor_m": [
+    -35.0,
+    -41.9
+   ],
+   "size_m": [
+    18,
+    6
+   ],
+   "height_m": 2.5,
+   "note": "South side block, so all three WC features are on different sides of the site."
+  },
+  {
+   "id": "medical-first-aid",
+   "kind": "medical",
+   "name": "First Aid",
+   "frame": "venue_area",
+   "anchor_m": [
+    -61.7,
+    -36.8
+   ],
+   "size_m": [
+    12,
+    6
+   ],
+   "height_m": 2.5,
+   "note": "Invented; placed south-west of the origin, in the empty middle of the frame."
+  },
+  {
+   "id": "info-desk",
+   "kind": "info",
+   "name": "Info Desk",
+   "frame": "venue_area",
+   "anchor_m": [
+    -15.9,
+    -18.6
+   ],
+   "size_m": [
+    9,
+    6
+   ],
+   "height_m": 2.5,
+   "note": "Invented; near the origin so the app has an info point in the middle of the layout."
+  },
+  {
+   "id": "charging-hub",
+   "kind": "charging",
+   "name": "Charging Hub",
+   "frame": "venue_area",
+   "anchor_m": [
+    -95,
+    15
+   ],
+   "size_m": [
+    6,
+    3
+   ],
+   "height_m": 2.5,
+   "note": "Invented; a single small block (18 m2) on the west walking line."
+  },
+  {
+   "id": "exit-north",
+   "kind": "exit",
+   "name": "Exit North",
+   "frame": "venue_area",
+   "anchor_m": [
+    0.0,
+    207.0
+   ],
+   "size_m": [
+    0,
+    0
+   ],
+   "height_m": 0.0,
+   "note": "Point by contract (MAP-v1 allows only Point for kind=exit). Invented position on the north edge; the number and positions of real secondary exits are unpublished and must be surveyed."
+  },
+  {
+   "id": "exit-south",
+   "kind": "exit",
+   "name": "Exit South",
+   "frame": "venue_area",
+   "anchor_m": [
+    -26.3,
+    -48.3
+   ],
+   "size_m": [
+    0,
+    0
+   ],
+   "height_m": 0.0,
+   "note": "Point by contract. Invented position towards the south edge."
+  },
+  {
+   "id": "water-north",
+   "kind": "water",
+   "name": "Water Point North",
+   "frame": "venue_area",
+   "anchor_m": [
+    -60,
+    60
+   ],
+   "size_m": [
+    0,
+    0
+   ],
+   "height_m": 0.0,
+   "note": "Point by contract (MAP-v1 allows only Point for kind=water). Invented."
+  },
+  {
+   "id": "water-south",
+   "kind": "water",
+   "name": "Water Point South",
+   "frame": "venue_area",
+   "anchor_m": [
+    116.6,
+    -59.5
+   ],
+   "size_m": [
+    0,
+    0
+   ],
+   "height_m": 0.0,
+   "note": "Point by contract. Invented."
+  },
+  {
+   "id": "stage-garden",
+   "kind": "stage",
+   "name": "Garden Stage",
+   "stage": "Garden Stage",
+   "frame": "venue_area",
+   "anchor_m": [
+    171.7,
+    130.4
+   ],
+   "size_m": [
+    30,
+    20
+   ],
+   "height_m": 8.0,
+   "note": "The second widget-seed stage. Deliberately placed in the Nibiru frame and NORTH of the beach_please box: tools/map/build_venues.py enforces P2.11 (no stage point inside beach_please's selection_bbox, so venue attribution stays Nibiru at the stages). Stage name from our fixtures/widget-seed.json."
+  },
+  {
+   "id": "food-market-beach",
+   "kind": "food",
+   "name": "Food Market (beach_please frame)",
+   "frame": "beach_please",
+   "anchor_m": [
+    -70,
+    -40
+   ],
+   "size_m": [
+    30,
+    20
+   ],
+   "height_m": 3.0,
+   "note": "Invented; gives the nested venue a food block of its own."
+  },
+  {
+   "id": "wc-beach",
+   "kind": "wc",
+   "name": "WC (beach_please frame)",
+   "frame": "beach_please",
+   "anchor_m": [
+    65,
+    -55
+   ],
+   "size_m": [
+    15,
+    6
+   ],
+   "height_m": 2.5,
+   "note": "Invented; gives the nested venue a WC of its own."
+  }
+ ],
+ "min_frame_margin_m": 30.0,
+ "margin_note": "min_frame_margin_m is the FLOOR every shape must keep from its frame boundary, always. The committed layout additionally keeps reanchor_budget_m on top of it (30 + 15 = 45 m), so a measured correction of up to 15 m in any direction re-anchors the whole layer and still leaves every shape >= 30 m inside the venue. A larger correction is refused (G7) instead of being drawn outside. Pinned by test_t11 and test_t11b.",
+ "reanchor_budget_m": 15.0
+}
