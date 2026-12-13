@@ -92,7 +92,14 @@ const HEAT_TOKEN = 'qa-heat-organizer-token-0123456789abcdef';
  *  password users it needs through whatever admin route exists and tries the documented login. */
 const BOOTSTRAP_TOKEN = crypto.randomBytes(32).toString('hex');
 
-/** Spec v2 §5.0 [RULED]: the enroll preimage is domain || pubkey, 55 bytes, no timestamp. */
+/**
+ * The enroll preimage, in BOTH shapes that exist in the field:
+ *   RULED  (ORGANIZER-PLATFORM §5.0, doc f33cfe4): "linkup-org-enroll-v1" || ts(uint32 BE) || pubkey = 56 B
+ *   legacy (pre-ruling clients, still accepted mid-rollout): "linkup-device-enroll-v1" || pubkey = 55 B
+ * This suite proves the two are distinct messages (domain separation) and that the server accepts the
+ * documented client; the end-to-end assertion for the RULED form lives in
+ * tools/e2e/platform_rehearsal.mjs (SEED-1/SEED-2), which compares it against the pinned doc.
+ */
 const ENROLL_DOMAIN = 'linkup-device-enroll-v1';
 const ENROLL_DOMAIN_BYTES = 23;
 const ENROLL_PREIMAGE_BYTES = ENROLL_DOMAIN_BYTES + 32; // 55
@@ -785,8 +792,6 @@ async function discoverApi(ctx, t) {
   const sessionShapes = [
     { path: '/org/v1/session', body: { user: DESK_LEAD.user, pass: DESK_LEAD.pass }, id: 'POST /org/v1/session {user,pass}', documented: true },
     { path: '/org/v1/session', body: { username: DESK_LEAD.user, password: DESK_LEAD.pass }, id: 'POST /org/v1/session {username,password}' },
-    { path: '/org/v1/login', body: { username: DESK_LEAD.user, password: DESK_LEAD.pass }, id: 'POST /org/v1/login {username,password}' },
-    { path: '/org/v1/login', body: { user: DESK_LEAD.user, pass: DESK_LEAD.pass }, id: 'POST /org/v1/login {user,pass}' },
   ];
   for (const shape of sessionShapes) {
     const res = await ctx.post(shape.path, { body: shape.body });
@@ -815,7 +820,6 @@ async function discoverApi(ctx, t) {
   // --- desk logout: spec §6 #2 pins DELETE /org/v1/session
   const logoutShapes = [
     { method: 'DELETE', path: '/org/v1/session', id: 'DELETE /org/v1/session', documented: true },
-    { method: 'POST', path: '/org/v1/logout', id: 'POST /org/v1/logout' },
   ];
   ctx.api.logout = null;
   for (const shape of logoutShapes) {
@@ -828,13 +832,13 @@ async function discoverApi(ctx, t) {
   }
   if (!ctx.api.logout) note('desk logout', 'DELETE /org/v1/session (spec §6 #2, msg 7313)', 'no logout route');
 
-  // --- read paths: spec §6 #9 pins GET /org/v1/heat; msg 7313 pins /org/v1/venues + /org/v1/whoami
+  // --- read paths: spec §6 #9 pins GET /org/v1/heat; msg 7313 pins /org/v1/venues. D4 removed the
+  // /org/v1/{login,logout,whoami,heatmap} aliases, so only the canonical spellings are probed here.
   const deskLoginProbe = await ctx.post(ctx.api.login.path, { body: ctx.api.login.body });
   const deskToken = deskLoginProbe.json?.token ?? BOOTSTRAP_TOKEN;
   const probes = [
-    ['heat read', 'GET', '/org/v1/heat', 'GET /org/v1/heat (spec §6 #9, msg 7313)', ['/org/v1/heatmap']],
+    ['heat read', 'GET', '/org/v1/heat', 'GET /org/v1/heat (spec §6 #9, msg 7313)', []],
     ['venues', 'GET', '/org/v1/venues', 'GET /org/v1/venues (spec §6 #10, msg 7313)', []],
-    ['whoami', 'GET', '/org/v1/whoami', 'GET /org/v1/whoami (spec §6 #11)', []],
     ['desk announcements', 'GET', '/org/v1/announcements', 'GET /org/v1/announcements?since= (spec §6 #7, msg 7313)', []],
   ];
   for (const [key, method, documentedPath, expected, aliases] of probes) {
@@ -1167,13 +1171,19 @@ test('ORGANIZER PLATFORM CONFORMANCE (server/org) against the frozen v1 contract
       assert.equal(ok.status, 200, `GET /org/v1/reports with a valid session must be 200, got ${ok.status} ${ok.text.slice(0, 300)}`);
       ctx.sessions.organizer = (await login(ctx, t, DESK_ORGANIZER)).token;
 
-      const whoami = await ctx.get('/org/v1/whoami', { token: session.token });
-      if (whoami.status === 200) {
-        const keyId = whoami.json?.key_id ?? whoami.json?.signer_key_id;
-        if (Number.isInteger(keyId)) {
-          assert.ok(keyId >= 1 && keyId <= 8, `whoami signer key_id must be 1..8, got ${keyId}`);
-          diag(t, `whoami signer key_id=${keyId}`);
-        }
+      // D4 removed /org/v1/whoami, and the frozen contract says the session identity — username,
+      // role, signer key_id — is returned by POST /org/v1/session "and by nothing else", so the
+      // signer key is read from the session response instead of from a route that no longer exists.
+      const sessionKeyId = session.key_id ?? session.signer_key_id;
+      if (Number.isInteger(sessionKeyId)) {
+        assert.ok(sessionKeyId >= 1 && sessionKeyId <= 8, `session signer key_id must be 1..8, got ${sessionKeyId}`);
+        diag(t, `session signer key_id=${sessionKeyId}`);
+      } else {
+        ctx.deviations.push({
+          area: 'session fields',
+          expected: 'key_id (signer) on POST /org/v1/session (ORGANIZER-PLATFORM §3; /whoami is gone in D4)',
+          found: 'absent from the session response',
+        });
       }
     });
 
@@ -1525,7 +1535,10 @@ test('ORGANIZER PLATFORM CONFORMANCE (server/org) against the frozen v1 contract
         const list = Array.isArray(desk.json) ? desk.json : (desk.json?.reports ?? []);
         const entry = list.find((r) => (r.report_id ?? r.id) === frame.msgId);
         assert.ok(entry, 'the auto-expired report must still be visible to the desk');
-        assert.equal(entry.status ?? entry.state, 'expired', `No > Yes + 1 must be reflected as "expired" on the desk, got ${JSON.stringify(entry.status ?? entry.state)}`);
+        // §6.3: `state` is the LOW-6 lifecycle, `status` is the organizer workflow. This assertion
+        // is about the lifecycle, so read the lifecycle key first; `status` here would compare a
+        // workflow word ('new') against a lifecycle word ('expired') on every row.
+        assert.equal(entry.state ?? entry.status, 'expired', `No > Yes + 1 must be reflected as "expired" on the desk, got ${JSON.stringify(entry.state ?? entry.status)}`);
       }
     });
 
@@ -1605,7 +1618,7 @@ test('ORGANIZER PLATFORM CONFORMANCE (server/org) against the frozen v1 contract
       const device = await enroll(ctx, t, 'isolation-device');
       const deskRoutes = [];
       // Only routes the desk can actually read are meaningful for isolation.
-      for (const route of ['/org/v1/reports', '/org/v1/heat', '/org/v1/heatmap', '/org/v1/venues', '/org/v1/whoami', '/org/v1/announcements']) {
+      for (const route of ['/org/v1/reports', '/org/v1/heat', '/org/v1/venues', '/org/v1/announcements']) {
         const asDesk = await ctx.get(route, { token: ctx.lead() });
         if (asDesk.status === 200) deskRoutes.push(route);
         else diag(t, `${route} is not a desk GET route on this build (${asDesk.status}) — isolation not applicable`);
@@ -2350,9 +2363,11 @@ test('DEVICE SURFACE CONFORMANCE (/device/v1) — task 1d93e33b', async (t) => {
     });
 
     // -----------------------------------------------------------------------------------------
-    // D1. Enrol preimage — spec v2 §5.0 [RULED]: "linkup-device-enroll-v1" || pubkey(32) = 55 B
+    // D1. Enrol preimage — the RULED form is "linkup-org-enroll-v1" || ts || pubkey (56 B, §5.0 doc
+    // f33cfe4); the 55-byte "linkup-device-enroll-v1" || pubkey form below is the pre-ruling client
+    // shape, kept in the field mid-rollout. What this test pins is that they are DIFFERENT messages.
     // -----------------------------------------------------------------------------------------
-    await t.test('enroll: the signed bytes are exactly domain(23) || pubkey(32) = 55 bytes, with no timestamp', () => {
+    await t.test('enroll: domain separation — the legacy 55 B preimage and a timestamped 59 B layout are different messages', () => {
       const head = Buffer.from(ENROLL_DOMAIN, 'ascii');
       assert.equal(head.length, ENROLL_DOMAIN_BYTES, 'the ASCII domain "linkup-device-enroll-v1" is 23 bytes');
       const key = keyFromSeed(seedFor('device:selfcheck-enroll'));
@@ -2375,10 +2390,10 @@ test('DEVICE SURFACE CONFORMANCE (/device/v1) — task 1d93e33b', async (t) => {
         false,
         'domain separation: a signature over the 55-byte RULED preimage must not verify any timestamped layout',
       );
-      diag(t, `enroll preimage: ${ENROLL_PREIMAGE_BYTES} B = "${ENROLL_DOMAIN}"(23) || pubkey(32)`);
+      diag(t, `enroll legacy preimage: ${ENROLL_PREIMAGE_BYTES} B = "${ENROLL_DOMAIN}"(23) || pubkey(32); RULED form is the 56 B "linkup-org-enroll-v1" || ts || pubkey (asserted end to end by the platform rehearsal)`);
     });
 
-    await t.test('enroll: the RULED body answers 201 {enrolled:true,install_pubkey} and the bearer IS the pubkey hex', async () => {
+    await t.test('enroll: a valid install key answers 201 {enrolled:true,install_pubkey} and the bearer IS the pubkey hex', async () => {
       const label = 'dev-enroll-ruled';
       const key = keyFromSeed(seedFor(`device:${label}`));
       const pkHex = hex(key.publicKey);
@@ -2829,7 +2844,14 @@ test('DEVICE SURFACE CONFORMANCE (/device/v1) — task 1d93e33b', async (t) => {
         }
       }
 
-      const bad = (await publish({ kind: 'alert', text: 'x', audience: { kind: 'all', zone_ids: [] }, priority: 3 })).res;
+      // A REJECTION probe: call the route directly. publish() is the happy-path helper and records
+      // a deviation for ANY non-2xx, so probing priority 3 through it manufactured the deviation it
+      // then reported. (Android clamps junk priority to 0 by ruling; the desk route still refuses
+      // it, which is what this asserts.)
+      const bad = await ctx.post('/org/v1/announcements', {
+        token: ctx.lead(),
+        body: { kind: 'alert', text: 'x', audience: { kind: 'all', zone_ids: [] }, priority: 3 },
+      });
       assert.equal(bad.status, 400, `priority outside 0..2 must be 400, got ${bad.status} ${bad.text.slice(0, 200)}`);
       assert.match(String(bad.json?.error ?? ''), /^invalid_/, `an invalid priority must answer 400 invalid_*, got ${bad.text.slice(0, 200)}`);
 
