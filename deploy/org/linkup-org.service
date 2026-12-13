@@ -1,0 +1,72 @@
+[Unit]
+# LinkUp organizer backend (server/org/server.mjs): /org/v1 desk API + /device/v1 LOW-6 frame sync.
+# Installed by deploy/org/install.sh; see deploy/org/RUNBOOK-paragraph.md. Runs behind the same nginx
+# as the uplink (linkup.zuik.us.to), on loopback only.
+Description=LinkUp organizer backend (desk API + LOW-6 frame sync, 127.0.0.1:8788)
+Documentation=file:/opt/linkup-org/RUNBOOK.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=linkup-org
+Group=linkup-org
+WorkingDirectory=/opt/linkup-org
+
+# Root-only secrets: ORG_SIGNING_SEED_HEX (organizer Ed25519 key, signs RESOLVE + STAGE_UPDATE),
+# ORG_DESK_TOKEN (bootstrap lead token), ORG_BOOTSTRAP_* optional.
+EnvironmentFile=/etc/linkup-org/org.env
+Environment=NODE_ENV=production
+Environment=ORG_PORT=8788
+Environment=ORG_HOST=127.0.0.1
+Environment=ORG_DB_PATH=/var/lib/linkup-org/org.db
+Environment=ORG_HEAT_URL=http://127.0.0.1:8787
+ExecStart=/usr/bin/node /opt/linkup-org/server/org/server.mjs
+
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+KillSignal=SIGTERM
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=linkup-org
+
+# --- storage (the only writable path) ---------------------------------------
+StateDirectory=linkup-org
+StateDirectoryMode=0750
+ReadWritePaths=/var/lib/linkup-org
+
+# --- hardening ---------------------------------------------------------------
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+# SQLite + JSON for a festival-sized desk (~200 reports/24 h) fits comfortably in 256 MB.
+MemoryMax=256M
+TasksMax=64
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
