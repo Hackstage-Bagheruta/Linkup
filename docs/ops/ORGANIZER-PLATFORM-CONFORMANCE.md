@@ -252,9 +252,10 @@ Independent gate for the phone teams writing against `/device/v1` (`feat/org-ios
 | Situation | Result | Reads as |
 |---|---|---|
 | **ORG-BACKEND absent** (this branch on its own, i.e. landed before the service) | `# tests 9 · pass 7 · fail 0 · skipped 2` | Both contract suites **skip with a reason**; only the self-check runs. Safe to land ahead of the service — and it can **never** pass silently. |
-| **ORG-BACKEND present, current** (`origin/feat/org-backend @ ba73a3d`, D4: the `/org/v1/{login,logout,whoami,heatmap}` aliases are gone) | `# tests 61 · pass 61 · fail 0 · skipped 0 · 5.9 s` | **GATE GREEN.** Every item in §8.1 passes. |
+| **ORG-BACKEND present, current** (`origin/feat/org-backend @ ba73a3d`, D4: the `/org/v1/{login,logout,whoami,heatmap}` aliases are gone) | `# tests 62 · pass 62 · fail 0 · skipped 0 · 6.0 s` | **GATE GREEN.** Every item in §8.1 passes, plus the D4 removal pin below. |
 | ORG-BACKEND present, historical (`049339c`) | `# tests 61 · pass 56 · fail 5 · skipped 0` | The five device-side defects this document reported, all since closed. |
 | **Negative control**: the PRE-D4 suite against `ba73a3d` | `# tests 61 · pass 56 · fail 5` | The five D4 edits are load-bearing, not added tolerance. |
+| **Negative control**: this suite against `049339c` (the aliases still exist) | `# tests 62 · pass 52 · fail 10` | The D4 route-removal pin bites: `POST /org/v1/login` answers `200 {token, role, …}` there. A pin that cannot fail is decoration. |
 
 Measured with Node v22.23.4, a random port, a temp SQLite db and the SPEC §7.2 test org key.
 
@@ -302,6 +303,13 @@ reported by the device surface. The four historical failures closed as follows:
 | 16 | `priority` accepted on the ruled alert body | priorities 0..2 published and read back from the device feed; `priority 3` still `400 invalid_*`, now probed directly instead of through the happy-path helper (see §8.4) |
 | 19 | `server_time` in the device announcement envelope | envelope is `{server_time, announcements[…]}` |
 | 22 | the install-key binding on frame posts | device A's bearer posting a frame signed by device B is refused |
+
+**The removal is pinned, not merely avoided.** Deleting the probes for the superseded routes made the
+suite silent about them, which teaches the alias to the next reader. Instead, one subtest now asserts
+that `POST /org/v1/login`, `POST /org/v1/logout`, `GET /org/v1/whoami` and `GET /org/v1/heatmap` all
+answer `404 {error:"not_found"}` — a `405` with `Allow` would mean the route came back under another
+verb, which is why the status is checked and not just the absence of a 200. It fails against `049339c`
+(see the control row above), so it is a gate rather than a comment.
 
 **The two enroll shapes are a dated bridge, decided — not drift.** `ba73a3d` accepts both preimages:
 the RULED 56-byte timed form *and* the pre-ruling 55-byte `"linkup-device-enroll-v1" ‖ pubkey` form,

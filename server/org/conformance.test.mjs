@@ -1187,6 +1187,35 @@ test('ORGANIZER PLATFORM CONFORMANCE (server/org) against the frozen v1 contract
       }
     });
 
+    await t.test('D4: the four superseded desk routes are gone, not merely undocumented', async () => {
+      // D4 removed /org/v1/{login,logout,whoami,heatmap}. A harness that keeps calling them teaches the
+      // alias to the next reader, so instead of dropping the probes this PINS the removal: each one must
+      // answer 404 not_found. 405 with an Allow header would mean the route still exists for another
+      // method, which is the alias coming back under a different verb.
+      const superseded = [
+        ['POST', '/org/v1/login', { body: { user: DESK_LEAD.user, pass: DESK_LEAD.pass } }],
+        ['POST', '/org/v1/logout', { token: ctx.lead() }],
+        ['GET', '/org/v1/whoami', { token: ctx.lead() }],
+        ['GET', '/org/v1/heatmap', { token: ctx.lead() }],
+      ];
+      for (const [method, path, options] of superseded) {
+        const res = method === 'GET'
+          ? await ctx.get(path, options)
+          : await ctx.post(path, options);
+        assert.equal(
+          res.status,
+          404,
+          `${method} ${path} was superseded in D4 and must answer 404 not_found, got ${res.status} ${res.text.slice(0, 200)}`,
+        );
+        assert.equal(
+          res.json?.error,
+          'not_found',
+          `${method} ${path} must answer the documented 404 envelope {error:"not_found"}, got ${res.text.slice(0, 200)}`,
+        );
+      }
+      diag(t, 'D4: POST /org/v1/login, POST /org/v1/logout, GET /org/v1/whoami and GET /org/v1/heatmap all answer 404 not_found');
+    });
+
     await t.test('desk auth: the documented logout revokes the session', async () => {
       const extra = await login(ctx, t, DESK_ORGANIZER);
       const shape = ctx.api.logout ?? { method: 'DELETE', path: '/org/v1/session' };
