@@ -84,19 +84,29 @@ data class FetchedTrustChange(
 /**
  * §7.2 Key store holding up to 8 preloaded / QR-imported organizer Ed25519 public keys.
  *
- * ANNOUNCE-KEY-FETCH adds a **second, strictly additive** source: keys fetched from the desk origin
- * over HTTPS ([trustFetched]). They live in their own slot-per-`key_id` table and are consulted by
- * [verifyBroadcast] *after* the bundled/imported table, never in place of it, because the live desk
- * signs with `key_id 1` and `key_id 1` is also the bundled demo key: an implicit replace would silently
- * revoke the attendee's own demo/imported trust (AUDIT-2 forbids a silent replacement — that decision
- * belongs to the confirmation dialog). Verification is the only reader, and `src_id` +
- * `SHA-256(pk)[0..8]` binds a candidate to a frame, so "try the other key with the same id" cannot make
- * a frame pass under a key it was not signed with.
+ * ANNOUNCE-KEY-FETCH adds a second source: keys fetched from the desk origin over HTTPS
+ * ([trustFetched]). They live in their own slot-per-`key_id` table, and **a fetched key OWNS a `key_id`
+ * it publishes**: for a claimed id the fetched key is the only one [verifyBroadcast] consults, so the
+ * bundled/imported entry at that id is shadowed and can no longer validate a signature there. For an id
+ * the fetched set does not claim, the bundled/imported entry keeps verifying normally.
+ *
+ * This mirrors iOS `OrganizerKeyTrustOrder` (ANNOUNCE-TRUST-FETCH R7: `fetched > imported > bundled`,
+ * applied last so it takes the slot). The mechanism differs — iOS rewrites the single table and the
+ * bundled key is then literally absent; Android keeps the bundled entry and shadows it, so a later
+ * fetched set that stops publishing the id restores the bundled key — but the verification result is
+ * the same at every moment: at a claimed id, only the fetched key can validate.
+ *
+ * The ordering is a security requirement, not a preference. The debug build bundles the RFC 8032 demo
+ * key at `key_id 1` **whose seed is published in this repository**, and the live desk signs at
+ * `key_id 1`. If the bundled key won that slot, anybody within BLE range could sign an "official"
+ * announcement with a repo-known seed and a debug phone would render it. `src_id` +
+ * `SHA-256(pk)[0..8]` still binds the winner to the frame, so shadowing narrows what verifies and never
+ * widens it.
  */
 class OrgKeyStore(initialKeys: Collection<OrganizerKey> = emptyList()) {
     private val keys = LinkedHashMap<Int, OrganizerKey>()
 
-    /** HTTPS-fetched candidates, at most one per `key_id`, never shadowing [keys]. */
+    /** HTTPS-fetched keys, at most one per `key_id`; a claimed id is taken out of [keys]' hands. */
     private val fetchedKeys = LinkedHashMap<Int, OrganizerKey>()
 
     init {
@@ -123,14 +133,17 @@ class OrgKeyStore(initialKeys: Collection<OrganizerKey> = emptyList()) {
     /**
      * ANNOUNCE-KEY-FETCH: install the key set the desk published over HTTPS.
      *
-     * Additive by construction — [all] (the bundled + confirmed-import table) is never modified, so a
-     * fetch can never revoke a key the attendee confirmed, and a debug build keeps its demo key. A
-     * rotation at the same `key_id` replaces only a previously *fetched* key, which is the one identity
-     * the network is allowed to move. Each accepted key still passed `src_id == SHA-256(pk)[0..8]` in
-     * the fetcher's parser; the frame check repeats it.
+     * Two rules, both from the iOS half (ANNOUNCE-TRUST-FETCH R6/R7) so the platforms agree on the
+     * result:
      *
-     * Calling this with an empty list clears the fetched set (the desk published no key), which can only
-     * narrow what verifies.
+     *  * **A fetched key owns its `key_id`.** After this call, [verifyBroadcast] consults the fetched
+     *    key for a claimed id and nothing else, so a bundled/imported key at that id can no longer
+     *    validate a signature there. Ids the fetched set does not claim are untouched.
+     *  * **Fetching never revokes.** A shorter answer (or an empty one) does not delete trust: a key
+     *    that was fetched once keeps verifying, because "the server returned fewer keys" is not a
+     *    statement a phone should turn into "forget the key that signed the closing-gate
+     *    announcement". Rotation is the desk republishing the same `key_id` with a new `pk`, which
+     *    replaces that slot.
      */
     @Synchronized
     fun trustFetched(fetched: Collection<OrganizerKey>): FetchedTrustChange {
@@ -138,20 +151,22 @@ class OrgKeyStore(initialKeys: Collection<OrganizerKey> = emptyList()) {
         val replaced = ArrayList<OrganizerKey>()
         val unchanged = ArrayList<OrganizerKey>()
         val refused = ArrayList<OrganizerKey>()
-        val next = LinkedHashMap<Int, OrganizerKey>()
+        // R6: start from what was already fetched, so an id the desk stopped publishing keeps its key.
+        val next = LinkedHashMap<Int, OrganizerKey>(fetchedKeys)
         for (key in fetched) {
-            val existing = next[key.keyId]
-            if (existing != null) {
-                if (existing.publicKey.contentEquals(key.publicKey)) unchanged.add(key) else refused.add(key)
-                continue
-            }
-            if (next.size >= BleSpec.MAX_ORG_KEYS && !next.containsKey(key.keyId)) {
-                refused.add(key)
-                continue
-            }
-            when (val old = fetchedKeys[key.keyId]) {
-                null -> added.add(key)
-                else -> if (old.publicKey.contentEquals(key.publicKey)) unchanged.add(key) else replaced.add(key)
+            when (val old = next[key.keyId]) {
+                null -> {
+                    if (next.size >= BleSpec.MAX_ORG_KEYS) {
+                        refused.add(key)
+                        continue
+                    }
+                    added.add(key)
+                }
+                else -> if (old.publicKey.contentEquals(key.publicKey)) {
+                    unchanged.add(key)
+                } else {
+                    replaced.add(key)
+                }
             }
             next[key.keyId] = key
         }
@@ -160,22 +175,21 @@ class OrgKeyStore(initialKeys: Collection<OrganizerKey> = emptyList()) {
         return FetchedTrustChange(added, replaced, unchanged, refused)
     }
 
-    /** The HTTPS-fetched candidates currently trusted (one per `key_id`); read-only view. */
+    /** The HTTPS-fetched keys currently trusted (one per `key_id`); read-only view. */
     @Synchronized
     fun fetched(): List<OrganizerKey> = fetchedKeys.values.toList()
 
     /**
      * key_id -> public key, for [ReportProtocol.decodeFrame] (RESOLVE verifies against the organizer key).
      *
-     * The bundled/imported table wins a `key_id` collision (a fetched key only fills a gap), because this
-     * map is single-valued and the local, human-confirmed identity is the one that must keep meaning what
-     * it meant. Announcement/BCAST verification does not use this map and tries both candidates.
+     * Same precedence as [verifyBroadcast]: a fetched key wins its slot, so this single-valued map never
+     * hands the RESOLVE path a shadowed key that verification would have refused.
      */
     @Synchronized
     fun publicKeysById(): Map<Int, ByteArray> {
         val out = LinkedHashMap<Int, ByteArray>()
-        for ((id, key) in fetchedKeys) out[id] = key.publicKey
         for ((id, key) in keys) out[id] = key.publicKey
+        for ((id, key) in fetchedKeys) out[id] = key.publicKey
         return out
     }
 
@@ -210,31 +224,23 @@ class OrgKeyStore(initialKeys: Collection<OrganizerKey> = emptyList()) {
         if (keyId == ReportConstants.SELF_SIGNED_KEY_ID) {
             return BroadcastVerifyResult.Invalid(DropReason.UNKNOWN_KEY)
         }
-        // Candidates: the bundled/imported key first (unchanged behaviour), then any HTTPS-fetched key
-        // for the same id. The first candidate whose src_id binds to the frame decides — a match that
-        // fails Ed25519 is BAD_SIGNATURE, exactly as before, so adding a candidate can only turn an
-        // UNKNOWN_KEY / ORGANIZER_SOURCE drop into a verified frame, never the other way round.
-        val primary = get(keyId)
-        val alternate = synchronized(this) { fetchedKeys[keyId] }
-        val candidates = ArrayList<OrganizerKey>(2).apply {
-            if (primary != null) add(primary)
-            if (alternate != null && (primary == null || !alternate.publicKey.contentEquals(primary.publicKey))) {
-                add(alternate)
-            }
-        }
-        if (candidates.isEmpty()) {
-            return BroadcastVerifyResult.Invalid(DropReason.UNKNOWN_KEY)
+        // Precedence (mirrors iOS OrganizerKeyTrustOrder R7: fetched > imported > bundled): a fetched key
+        // OWNS the key_id it publishes, so the bundled/imported entry at that id is shadowed and cannot
+        // validate a signature there. This is load-bearing at key_id 1, where the debug build bundles the
+        // demo key whose seed is public in this repository while the live desk signs with its own key: if
+        // the bundled key won, anyone in BLE range could forge an "official" announcement that a debug
+        // phone would render. Ids the fetched set does not claim still use the bundled/imported key.
+        val key = synchronized(this) { fetchedKeys[keyId] ?: keys[keyId] }
+            ?: return BroadcastVerifyResult.Invalid(DropReason.UNKNOWN_KEY)
+        if (frame.srcId != key.expectedSrcId) {
+            return BroadcastVerifyResult.Invalid(DropReason.ORGANIZER_SOURCE)
         }
         val signed = FrameCodec.signedBytes(frame)
-        for (key in candidates) {
-            if (frame.srcId != key.expectedSrcId) continue
-            return if (Ed25519Crypto.verify(key.publicKey, signed, sig)) {
-                BroadcastVerifyResult.Valid(key)
-            } else {
-                BroadcastVerifyResult.Invalid(DropReason.BAD_SIGNATURE)
-            }
+        return if (Ed25519Crypto.verify(key.publicKey, signed, sig)) {
+            BroadcastVerifyResult.Valid(key)
+        } else {
+            BroadcastVerifyResult.Invalid(DropReason.BAD_SIGNATURE)
         }
-        return BroadcastVerifyResult.Invalid(DropReason.ORGANIZER_SOURCE)
     }
 
     companion object {
