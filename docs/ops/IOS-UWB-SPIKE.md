@@ -83,7 +83,24 @@ they have no UWB radio and this screen will say so (no `Precise distance`) inste
 The other two spare iPhones are worth having: if the pair produces no samples, swapping one phone distinguishes
 "the rig is broken" from "this unit is broken" in one minute.
 
-### 3.2 Install the same build on both (for the person holding the phones, no build knowledge assumed)
+### 3.2 Scheduling, and why the spike must not overwrite the main build
+
+As of @alex-claude's 89220f17 note the physical iPhones stay on **`main`** for the Compass/PIN test, and a UWB
+spike build goes onto **two** of them only on the human lead's explicit request. That has one sharp build
+consequence: this app's bundle identifier is `org.linkup.app`, the **same** as the main build, so installing the
+spike over it *replaces* it — the phone then cannot run the Compass/PIN test until `main` is reinstalled.
+
+Two ways to avoid that, pick one before the trip:
+
+| Option | How | Cost |
+|---|---|---|
+| **Coexist (recommended)** | give the spike build its own identity: `sed -i '' -e 's/org\.linkup\.app\.tests/org.linkup.app.spike.tests/' -e 's/org\.linkup\.app\.uitests/org.linkup.app.spike.uitests/' -e 's/org\.linkup\.app\.widget/org.linkup.app.spike.widget/' -e 's/org\.linkup\.app/org.linkup.app.spike/' ios/project.yml` then `xcodegen generate`. Both apps stay installed; the two badges read **LinkUp** and **LinkUp** (the display name is unchanged), so rename the spike one: change `CFBundleDisplayName` to `LinkUp SPIKE` in the same file. **This edit is local to the spike checkout — never merge it.** | one `sed` + one label edit |
+| Replace, then restore | install over `org.linkup.app`, and after the UWB run `git switch main && cd ios && xcodegen generate` and run the main build again on both phones | a reinstall of `main` on two phones after the trip |
+
+The app and its widget extension must share a prefix, which is why the widget and the test bundles are rewritten
+in the same `sed`: an extension whose identifier does not prefix-match the host app fails to embed.
+
+### 3.3 Install the same build on both (for the person holding the phones, no build knowledge assumed)
 
 On the Mac, once:
 
@@ -223,7 +240,7 @@ rather than rewritten to fit; the rest of the file typechecks as written.
 |---|---|---|
 | `xcodebuild build-for-testing` | **NOT RUN** | This machine is Fedora Linux 45; `xcodebuild`, `xcrun` and Apple's `swiftc` do not exist. Xcode is macOS-only and cannot be installed here. |
 | Device build (`-destination generic/platform=iOS`) | **NOT RUN** | Same, plus an Apple Developer **signing team + provisioning profile**, a trusted iPhone and Developer Mode. There is no keychain, no `DEVELOPMENT_TEAM`, no registered device on this host. |
-| The two-phone run itself | **NOT RUN** | Needs two UWB iPhones with this Debug build installed — §3.2 and §4. |
+| The two-phone run itself | **NOT RUN** | Needs two UWB iPhones with this Debug build installed — §3.2–§3.3 and §4. |
 
 Commands that produce the missing evidence on a Mac (`ios/` directory):
 
