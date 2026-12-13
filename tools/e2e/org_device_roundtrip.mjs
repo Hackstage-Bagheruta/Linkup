@@ -476,6 +476,18 @@ async function walk(opts, call, desks) {
   if (!desks) return null;
 
   // --- 11. a desk session ------------------------------------------------------------------
+  // Created HERE, not before the walk: a wrong desk password must cost the desk leg and nothing
+  // else, never the device half that already ran above.
+  if (!desks.token && desks.secret) {
+    const session = await call('POST', '/org/v1/session', { body: { secret: desks.secret } });
+    desks.sessionResponse = session;
+    desks.token = session.json?.token ?? null;
+  }
+  if (!desks.token) {
+    check(desks.sessionResponse?.status === 201, 'the desk credential produces a session',
+      `got ${desks.sessionResponse?.status} ${JSON.stringify(desks.sessionResponse?.json?.error ?? '')}`);
+    return null;
+  }
   const deskBearer = desks.token;
   if (desks.sessionResponse) {
     const s = desks.sessionResponse;
@@ -600,14 +612,14 @@ async function main() {
     run.target = opts.base;
     run.mode = opts.local ? 'local' : 'live';
 
-    // A desk credential is required for the desk leg. Resolve it before touching the network so a
-    // missing credential is a clear exit 2, not a half-run that looks like a server defect.
+    // A desk credential is required for the desk leg. A missing one is a clear exit 2; a WRONG one
+    // costs the desk leg only (the session is created at step 11, after the device half has run).
     let desks = null;
     if (!opts.deviceOnly) {
       if (opts.deskToken) {
-        desks = { token: opts.deskToken, sessionResponse: null };
+        desks = { token: opts.deskToken, secret: null, sessionResponse: null };
       } else if (opts.deskSecret) {
-        desks = { token: null, sessionResponse: null };
+        desks = { token: null, secret: opts.deskSecret, sessionResponse: null };
       } else {
         note('desk leg skipped: no desk credential. Pass --desk-secret=<desk password>, --desk-token=<org/v1 bearer>, or run --local.');
         exitCode = 2;
@@ -617,20 +629,7 @@ async function main() {
     }
 
     const call = makeClient({ base: opts.base, timeoutMs: opts.timeoutMs, verbose: opts.verbose });
-
-    // The desk session is created inside the walk (step 11) so the exchange order stays readable.
-    const callWithSession = async (method, pathname, o = {}) => call(method, pathname, o);
-    if (desks && desks.token === null) {
-      const session = await call('POST', '/org/v1/session', { body: { secret: opts.deskSecret } });
-      desks.sessionResponse = session;
-      desks.token = session.json?.token ?? null;
-      if (!desks.token) {
-        check(session.status === 201, 'the desk credential produces a session', `got ${session.status} ${JSON.stringify(session.json?.error ?? '')}`);
-        desks = null;
-      }
-    }
-
-    const result = await walk(opts, callWithSession, desks);
+    const result = await walk(opts, call, desks);
 
     printExchanges();
     const notesBlock = run.notes.length ? `\nNotes\n${run.notes.map((n) => `  - ${n}`).join('\n')}\n` : '';
