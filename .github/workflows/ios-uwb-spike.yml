@@ -1,0 +1,53 @@
+name: iOS UWB spike (build only)
+
+# IOS-UWB-SPIKE-MAC (task fe5914d2). Compiles the Debug spike on a macOS runner so a Swift break is caught
+# without a phone in hand. It does NOT sign for a device, install anything, or deploy anywhere: a real
+# field run is `tools/ios/xcodebuild_uwb_spike.sh` on the Mac (docs/ops/IOS-UWB-SPIKE-BUILD.md §1).
+
+on:
+  push:
+    branches:
+      - feat/uwb-spike-mac-kit
+      - feat/ios-uwb-spike-89220f17
+    paths:
+      - 'ios/**'
+      - 'tools/ios/**'
+      - '.github/workflows/ios-uwb-spike.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - 'tools/ios/**'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-uwb-spike-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-for-testing:
+    runs-on: macos-14
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate the project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build for testing (Debug, no signing)
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project LinkUp.xcodeproj -scheme LinkUp \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData-spike" \
+            CODE_SIGNING_ALLOWED=NO \
+            build-for-testing
