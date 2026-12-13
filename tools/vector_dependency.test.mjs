@@ -74,6 +74,11 @@ function snapshot() {
  * `json` mutations edit a parsed input. Neither touches a generator's own output.
  */
 const PROBES = {
+  'core/uwb/gen_uwb.mjs': [
+    // The contract's floor is this generator's premise: raise minAndroidApi from 31 to 32 and every case that
+    // sits exactly on the Jetpack boundary flips its negotiate() verdict, so the committed vectors must move.
+    { file: 'core/uwb/uwb.mjs', from: 'minAndroidApi: 31,', to: 'minAndroidApi: 32,' },
+  ],
   'core/heatmap/gen_heatmap.mjs': [
     { file: 'core/heatmap/heatmap.mjs', from: 'minReporters: 3,', to: 'minReporters: 4,' },
   ],
