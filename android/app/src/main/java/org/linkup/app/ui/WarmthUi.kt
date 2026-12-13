@@ -2,6 +2,7 @@ package org.linkup.app.ui
 
 import org.linkup.app.protocol.Trend
 import org.linkup.app.protocol.WarmthLevel
+import org.linkup.app.ui.theme.LinkUpTheme
 
 /**
  * FIND-WARMTH presentation (pure Kotlin: no Android types, no resources).
@@ -18,12 +19,12 @@ object WarmthUi {
     const val LABEL_COLD = "Cold"
     const val LABEL_SEARCHING = "Searching\u2026"
 
-    // iOS FindFriendView.levelColor: red, orange, yellow, teal, blue. ARGB for Android text.
-    val COLOR_VERY_HOT: Int = 0xFFFF453A.toInt()
-    val COLOR_HOT: Int = 0xFFFF9F0A.toInt()
-    val COLOR_WARM: Int = 0xFFFFD60A.toInt()
-    val COLOR_COOL: Int = 0xFF30B0C7.toInt()
-    val COLOR_COLD: Int = 0xFF0A84FF.toInt()
+    // iOS FindFriendView.levelColor: red, orange, yellow, teal, blue (tokens in LinkUpTheme).
+    val COLOR_VERY_HOT: Int get() = LinkUpTheme.warmthVeryHot
+    val COLOR_HOT: Int get() = LinkUpTheme.warmthHot
+    val COLOR_WARM: Int get() = LinkUpTheme.warmthWarm
+    val COLOR_COOL: Int get() = LinkUpTheme.warmthCool
+    val COLOR_COLD: Int get() = LinkUpTheme.warmthCold
 
     /** Headline level title; `null` is the honest "no estimate yet" state, never a false Cold. */
     fun label(level: WarmthLevel?): String = when (level) {
