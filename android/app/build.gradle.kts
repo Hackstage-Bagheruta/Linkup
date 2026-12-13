@@ -45,6 +45,37 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.all { test ->
+            // CI-1 (692f5662): opt-in mirror/offline controls for Robolectric's runtime
+            // MavenDependencyResolver so HTTP 429 from repo1.maven.org does not fail tests.
+            val gcsMirror = "https://maven-central.storage-download.googleapis.com/maven2"
+            val mirrorUrl = (
+                (project.findProperty("LINKUP_MAVEN_MIRROR_URL") as String?)
+                    ?: System.getenv("LINKUP_MAVEN_MIRROR_URL")
+                )?.trim()?.takeIf { it.isNotEmpty() }
+                ?: if (
+                    (
+                        (project.findProperty("LINKUP_USE_GCS_MAVEN_MIRROR") as String?)
+                            ?: System.getenv("LINKUP_USE_GCS_MAVEN_MIRROR")
+                        ).equals("true", ignoreCase = true)
+                ) {
+                    gcsMirror
+                } else {
+                    null
+                }
+            if (mirrorUrl != null) {
+                test.systemProperty("robolectric.dependency.repo.url", mirrorUrl)
+                test.systemProperty("robolectric.dependency.repo.id", "linkup-maven-mirror")
+            }
+            val depDir = (
+                (project.findProperty("LINKUP_ROBOLECTRIC_DEPENDENCY_DIR") as String?)
+                    ?: System.getenv("LINKUP_ROBOLECTRIC_DEPENDENCY_DIR")
+                )?.trim()?.takeIf { it.isNotEmpty() }
+            if (depDir != null) {
+                test.systemProperty("robolectric.offline", "true")
+                test.systemProperty("robolectric.dependency.dir", depDir)
+            }
+        }
     }
 
     sourceSets {
