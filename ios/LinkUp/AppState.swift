@@ -520,7 +520,8 @@ final class AppState: ObservableObject {
     private var storedIssueReportFrames: [(hex: String, expiresAt: UInt32)] = []
     private static let maxStoredIssueReportFrames = 1_024
 
-    // ORG-IOS (task f0ff4363): `/device/v1` sync — ORGANIZER-PLATFORM §5 (four routes, LOW-6 §6 bodies).
+    // ORG-IOS (task f0ff4363): `/device/v1` sync — ORGANIZER-PLATFORM v1.2 @ 4cdb2dc §5 (four routes, LOW-6
+    // §6 bodies).
     // Frames only: the queue holds the bytes `IssueReportCodec` already signed for BLE. Nil transport = this build
     // has no organizer host, which keeps every online path inert and LOW-6 exactly as it shipped.
     private let organizerTransport: OrganizerDeviceTransport?
@@ -532,11 +533,10 @@ final class AppState: ObservableObject {
     private var organizerReportsSince: UInt32 = 0
     /// §5.0 enroll is once per install; the bearer itself is the install pubkey, so there is no token to store.
     @Published private(set) var organizerEnrolled: Bool = false
-    /// Reports the server calls `resolved`/`expired`: hidden from the map like a resolved BLE report. Persisted, so a
-    /// restart before the signed RESOLVE frame arrives does not resurrect the dot.
-    @Published private(set) var serverResolvedReportIds: Set<Data> = []
-    /// `resolved`/`expired` rows exactly as the server reported them, for the organizer list ("from the organizers").
-    @Published private(set) var serverEndedReports: [IssueReportPin] = []
+    /// Reports the server's lifecycle *mirror* calls `resolved`/`expired` while this phone has **not** verified the
+    /// signed RESOLVE frame yet (v1.2 §5.2/§6.3.4). They stay on the map, labelled as pending; nothing here is
+    /// persisted and nothing hides a pin — the list clears the moment the RESOLVE verifies.
+    @Published private(set) var pendingResolutionHints: [IssueReportPin] = []
     /// Queued-but-unsent frames, for the status line.
     @Published private(set) var deviceOutboxCount: Int = 0
     /// A priority-2 announcement (from BLE or HTTPS, verified either way), shown as an in-app banner.
@@ -564,6 +564,15 @@ final class AppState: ObservableObject {
     }
     /// The queued frames themselves (diagnostics and tests): one entry per LOW-6 `msg_id`.
     var deviceOutboxEntries: [DeviceFrameOutbox.Entry] { deviceOutbox.entries }
+
+    /// Exact counts last reported by the server for `id`; `nil` means the LOW-6 "~" approximation is in use. Never a
+    /// lifecycle verdict — that is `issueReportStoreState(for:)`, which comes only from verified frames.
+    func serverExactCounts(for id: Data) -> IssueReportState? { serverReportStates[id] }
+
+    /// The LOW-6 state of a report as this phone computed it from **verified frames** (nil = never seen).
+    func issueReportStoreState(for id: Data) -> IssueReportState? {
+        issueReportStore.state(id: id, now: UInt32(Date().timeIntervalSince1970))
+    }
     // HEAT-2 crowd heatmap (docs/spec/HEAT.md)
     /// Fixed Nibiru zones (fixtures/map/heat_zones.json), nil if the resource is missing.
     let heatZones: HeatZonesDocument?
@@ -618,7 +627,6 @@ final class AppState: ObservableObject {
         static let organizerEnrolled = "linkup.org.enrolled.v1"
         static let organizerReportsSince = "linkup.org.reportsSince.v1"
         static let organizerAnnouncementCursor = "linkup.org.announcementCursor.v1"
-        static let organizerResolvedReportIds = "linkup.org.resolvedReportIds.v1"
     }
 
     init(
@@ -721,8 +729,8 @@ final class AppState: ObservableObject {
         )
         self.organizerReportsSince = UInt32(clamping: userDefaults.integer(forKey: DefaultsKey.organizerReportsSince))
         self.organizerEnrolled = userDefaults.bool(forKey: DefaultsKey.organizerEnrolled)
-        self.serverResolvedReportIds = Self.loadResolvedReportIds(userDefaults)
-        self.shareIssueReportsOnline = userDefaults.object(forKey: DefaultsKey.shareIssueReportsOnline) as? Bool ?? true
+        // OFF by default (lead ruling): nothing is queued or fetched until the user turns it on in Settings.
+        self.shareIssueReportsOnline = userDefaults.object(forKey: DefaultsKey.shareIssueReportsOnline) as? Bool ?? false
         let storedUserId = Self.loadOrCreateUserId(from: userDefaults)
         // Decide onboarding before loadOrCreateDisplayName writes a silent default on fresh installs.
         let showOnboarding = UsernameOnboardingPolicy.shouldShowOnboarding(
@@ -2494,18 +2502,21 @@ final class AppState: ObservableObject {
         issueReportStore.prune(now: t)
         let pins = issueReportStore.reports.values.compactMap { report -> IssueReportPin? in
             guard let state = issueReportStore.state(id: report.id, now: t), state.status.isVisible,
-                  !serverResolvedReportIds.contains(report.id),
                   let category = IssueReportCategory.category(code: report.category) else { return nil }
             // ORG-IOS: the server's counts are every vote, not just the BLE subset, so they are shown without "~";
-            // offline (`serverReportStates` empty) the LOW-6 "~" approximation stays exactly as it was.
+            // offline (`serverReportStates` empty) the LOW-6 "~" approximation stays exactly as it was. Only the
+            // *counts* come from the server: whether a report leaves the map is decided by the verified RESOLVE frame
+            // (`state.status.isVisible`), and Confirmed is the local §4 rule on that exact count — never the HTTPS
+            // lifecycle string.
             let server = serverReportStates[report.id]
-            if let server, !server.status.isVisible { return nil }
-            let confirmed = server?.status == .escalated || state.status == .escalated
+            let yes = server?.yes ?? state.yes
+            let no = server?.no ?? state.no
             return IssueReportPin(
                 id: report.id, category: category, latitude: report.latitude, longitude: report.longitude,
                 createdAt: report.createdAt, expiresAt: report.expiresAt,
-                yes: server?.yes ?? state.yes, no: server?.no ?? state.no,
-                status: confirmed ? .escalated : .active, isOwn: report.reporter == anonymousReportSourceId,
+                yes: yes, no: no,
+                status: yes >= category.threshold ? .escalated : .active,
+                isOwn: report.reporter == anonymousReportSourceId,
                 hasVoted: votedIssueReportIds[report.id] != nil || report.votes[anonymousReportSourceId] != nil,
                 countsAreApproximate: server == nil
             )
@@ -2631,18 +2642,6 @@ final class AppState: ObservableObject {
             .appendingPathComponent("organizer-frames-outbox-v1.json")
     }
 
-    private static func loadResolvedReportIds(_ defaults: UserDefaults) -> Set<Data> {
-        let saved = defaults.array(forKey: DefaultsKey.organizerResolvedReportIds) as? [String] ?? []
-        return Set(saved.compactMap { Data(hexString: $0) })
-    }
-
-    private func saveOrganizerResolvedReportIds() {
-        userDefaults.set(
-            serverResolvedReportIds.map(\.hexString).sorted(),
-            forKey: DefaultsKey.organizerResolvedReportIds
-        )
-    }
-
     private func saveAnnouncementCursor() {
         userDefaults.set(announcementCursor.encoded(), forKey: DefaultsKey.organizerAnnouncementCursor)
     }
@@ -2684,7 +2683,9 @@ final class AppState: ObservableObject {
             createdAt: event.createdAt,
             expiresAt: UInt32(clamping: frame.expiresAt)
         ) else { return }
-        deviceOutbox.save()
+        // N5: the queue is durable, but the write must not sit in the radio callback — snapshot + background write,
+        // still atomic, and the in-memory entry is already valid when this returns.
+        deviceOutbox.saveOffMain()
         publishOutboxCount()
         // Try at once when the phone has a network; offline this is a no-op that keeps the entry queued.
         organizerSyncTick(now: now)
@@ -2788,66 +2789,109 @@ final class AppState: ObservableObject {
         publishOutboxCount()
     }
 
-    /// §5.2 `GET /device/v1/reports/active?since=` — exact counts, status, and the signed frames this phone has not
-    /// seen. Frames go through `handleIncomingRawFrame`, i.e. the ordinary BLE verify/dedup/apply/relay path, so the
-    /// server never becomes a second decoder.
+    /// §5.2 `GET /device/v1/reports/active?since=` — exact counts, the mirrored lifecycle, and the signed frames
+    /// this phone has not seen.
+    ///
+    /// **Authority for what leaves the map (v1.2 §5.2 + §6.3.4):** a report goes away when the *signed* RESOLVE frame
+    /// has been verified by `IssueReportCodec` and applied by `IssueReportStore` — the identical path a radio frame
+    /// takes — never because an HTTPS JSON field said so. The `status` string is the LOW-6 lifecycle *mirror*; when
+    /// it says a report is over but no verified RESOLVE has been applied yet, that becomes a **pending hint**
+    /// (`pendingResolutionHints`): the pin stays visible, the organizer list labels it, and the `since` cursor is
+    /// dropped so the next round re-pulls `frames[]`, which is where the frame actually is (§5.2).
     func refreshActiveReports(transport: OrganizerDeviceTransport, now: UInt32) async {
-        guard let response = try? await transport.fetchActiveReports(since: organizerReportsSince) else { return }
+        let response: ActiveReportsResponse
+        do {
+            response = try await transport.fetchActiveReports(since: organizerReportsSince)
+        } catch {
+            // A failed read is a skipped round, never a state change — but it must be visible in LOG-v1.
+            eventLogger.logDrop(
+                reason: "organizer_reports_active_failed",
+                extra: ["why": .string((error as? OrganizerDeviceError)?.label ?? "error")],
+                nowMs: Int64(now) * 1_000
+            )
+            return
+        }
         var states: [Data: IssueReportState] = [:]
-        var resolved: Set<Data> = []
-        var ended: [IssueReportPin] = []
+        var endedRows: [(id: Data, category: IssueReportCategory, dto: ActiveReportDTO,
+                         lifecycle: IssueReportStatus)] = []
         for dto in response.reports {
             guard let id = Data(hexString: dto.reportId) else { continue }
-            // Categories are integers 0..9 (§8.2): 10..255 is not a report this app can render, so it is dropped
-            // rather than mapped onto something invented.
+            // Categories are integers 0..9 (§8.2): 10..255 is not a report this app can render.
             guard dto.category >= 0, dto.category <= 255,
                   let category = IssueReportCategory.category(code: UInt8(dto.category)) else { continue }
-            let status = IssueReportStatus(rawValue: dto.status) ?? .active
-            if status.isVisible {
-                states[id] = IssueReportState(yes: dto.yes, no: dto.no, status: status)
+            // A lifecycle value this app does not know is dropped, never rendered as something it might not be.
+            guard let lifecycle = IssueReportStatus(rawValue: dto.status) else { continue }
+            // The 6-dp strings must parse into the festival bbox; a hostile row is dropped rather than placed at 0,0.
+            guard let lat = Double(dto.lat), let lon = Double(dto.lon),
+                  let latE6 = IssueReportRules.toMicro(lat), let lonE6 = IssueReportRules.toMicro(lon),
+                  IssueReportRules.inBounds(latE6: latE6, lonE6: lonE6) else { continue }
+            if lifecycle.isVisible {
+                states[id] = IssueReportState(yes: dto.yes, no: dto.no, status: lifecycle)
             } else {
-                resolved.insert(id)
-                ended.append(IssueReportPin(
-                    id: id, category: category,
-                    latitude: Double(dto.lat) ?? 0, longitude: Double(dto.lon) ?? 0,
-                    createdAt: dto.createdAt, expiresAt: dto.expiresAt, yes: dto.yes, no: dto.no,
-                    status: status, isOwn: false, hasVoted: false, countsAreApproximate: false
-                ))
+                endedRows.append((id, category, dto, lifecycle))
             }
         }
         if serverReportStates != states { serverReportStates = states }
-        if serverEndedReports != ended {
-            serverEndedReports = ended.sorted { $0.createdAt > $1.createdAt }
-        }
-        if !resolved.isSubset(of: serverResolvedReportIds) {
-            serverResolvedReportIds.formUnion(resolved)
-            saveOrganizerResolvedReportIds()
-        }
+
+        // frames[] first: this is the convergence mechanism, so a RESOLVE inside this response is applied (and seen
+        // by the hint check below) before anything is rendered.
         isApplyingServerFrames = true
         for hex in response.frames {
             guard let raw = Data(hexString: hex) else { continue }
             handleIncomingRawFrame(raw, fromPeerId: nil, now: now)
         }
         isApplyingServerFrames = false
-        if response.serverTime > organizerReportsSince {
-            organizerReportsSince = response.serverTime
-            userDefaults.set(Int(response.serverTime), forKey: DefaultsKey.organizerReportsSince)
+
+        // A hint is not a verdict: it survives only while the signed RESOLVE is still missing for that report.
+        let hints = endedRows.compactMap { row -> IssueReportPin? in
+            guard issueReportStore.state(id: row.id, now: now)?.status != .resolved else { return nil }
+            return IssueReportPin(
+                id: row.id, category: row.category,
+                latitude: Double(row.dto.lat) ?? 0, longitude: Double(row.dto.lon) ?? 0,
+                createdAt: row.dto.createdAt, expiresAt: row.dto.expiresAt, yes: row.dto.yes, no: row.dto.no,
+                status: row.lifecycle, isOwn: false, hasVoted: false, countsAreApproximate: false
+            )
+        }
+        let sortedHints = hints.sorted { $0.createdAt > $1.createdAt }
+        if pendingResolutionHints != sortedHints { pendingResolutionHints = sortedHints }
+
+        if sortedHints.isEmpty {
+            if response.serverTime > organizerReportsSince {
+                organizerReportsSince = response.serverTime
+                userDefaults.set(Int(response.serverTime), forKey: DefaultsKey.organizerReportsSince)
+            }
+        } else {
+            // The server says a report is over but its frame has not reached this phone: ask for every frame again
+            // next round instead of trusting the field. Bounded by the server's active set, and it stops the moment
+            // the RESOLVE verifies.
+            organizerReportsSince = 0
+            userDefaults.set(0, forKey: DefaultsKey.organizerReportsSince)
         }
         refreshIssueReports(now: Date(timeIntervalSince1970: TimeInterval(now)))
     }
 
     /// §5.3 `GET /device/v1/announcements?since=` — id-deduped, then each frame takes the BLE BCAST path.
+    ///
+    /// The cursor advances on the **server's** clock (`server_time`), never the device's: `since` filters
+    /// `created_at` server-side, so a phone whose clock runs ahead would otherwise skip announcements forever.
     func refreshOrganizerAnnouncements(transport: OrganizerDeviceTransport, now: UInt32) async {
-        let pollStart = now
-        guard let response = try? await transport.fetchAnnouncements(since: announcementCursor.requestSince) else {
+        let response: DeviceAnnouncementsResponse
+        do {
+            response = try await transport.fetchAnnouncements(since: announcementCursor.requestSince)
+        } catch {
+            eventLogger.logDrop(
+                reason: "organizer_announcements_failed",
+                extra: ["why": .string((error as? OrganizerDeviceError)?.label ?? "error")],
+                nowMs: Int64(now) * 1_000
+            )
             return
         }
         for item in response.announcements {
             ingestOrganizerAnnouncement(item, now: now)
         }
-        // The cursor moves to when the poll *started*, so anything published mid-flight is fetched again and the id
-        // set turns that repeat into a no-op.
-        announcementCursor.advanceSince(pollStart)
+        // The server's own clock, monotone: an in-flight publish is re-fetched next round and the seen-id set makes
+        // that repeat a no-op, while a skewed device clock can no longer create a permanent gap.
+        announcementCursor.advanceSince(response.serverTime)
         saveAnnouncementCursor()
     }
 

@@ -108,11 +108,15 @@ struct IssueReportDetailSheet: View {
             Group {
                 if let pin {
                     content(pin)
-                } else if appState.serverResolvedReportIds.contains(reportId) {
-                    // ORG-IOS: the organizers resolved it (GET /device/v1/reports/active), even if the signed
-                    // RESOLVE frame has not reached this phone over BLE yet.
-                    Label("Resolved by the organizers.", systemImage: "checkmark.seal.fill")
+                } else if appState.pendingResolutionHints.contains(where: { $0.id == reportId }) {
+                    // ORG-IOS (v1.2 §5.2/§6.3.4): the organizers' lifecycle mirror says this is over, but the
+                    // *signed* RESOLVE frame has not verified on this phone yet — so it is pending, not resolved,
+                    // and the dot stays on the map until the frame arrives through BLE or `frames[]`.
+                    Label("The organizers marked this resolved. Waiting for the signed confirmation.",
+                          systemImage: "clock.arrow.circlepath")
+                        .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
+                        .padding()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Text("This report has ended.")
@@ -214,23 +218,27 @@ struct IssueReportOrganizerListSheet: View {
                     Text("No active reports.")
                         .foregroundStyle(.secondary)
                 }
-                // ORG-IOS: what the *server* says has ended (resolved or expired), so the desk and the phone agree
-                // even when this phone never received the signed RESOLVE over BLE.
-                if !appState.serverEndedReports.isEmpty {
-                    Section("Ended (from the organizers)") {
-                        ForEach(appState.serverEndedReports) { pin in
+                // ORG-IOS (v1.2 §5.2/§6.3.4): reports the organizers' lifecycle mirror calls over, but whose signed
+                // RESOLVE frame this phone has not verified yet. They stay on the map (the pins above), so this is a
+                // *pending* list, never a hidden one — the signed frame is what ends a report, not this JSON field.
+                if !appState.pendingResolutionHints.isEmpty {
+                    Section("Organizers marked resolved — confirming") {
+                        ForEach(appState.pendingResolutionHints) { pin in
                             HStack(spacing: 12) {
                                 IssueReportIcon(category: pin.category, size: 30)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(pin.category.label)
                                         .font(.subheadline.weight(.semibold))
-                                    Text("\(pin.status == .resolved ? "Resolved" : "Expired") · \(pin.yes) yes · \(pin.no) no")
+                                    Text("\(pin.status == .resolved ? "Resolved" : "Expired") by the organizers · waiting for the signed frame")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Text("\(pin.yes) yes · \(pin.no) no")
                                         .font(.caption.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
                             }
-                            .accessibilityIdentifier("report.ended.\(pin.id.hexString)")
+                            .accessibilityIdentifier("report.pendingResolve.\(pin.id.hexString)")
                         }
                     }
                 }

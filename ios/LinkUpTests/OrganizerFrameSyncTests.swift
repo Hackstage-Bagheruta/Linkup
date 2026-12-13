@@ -4,16 +4,20 @@ import Foundation
 import XCTest
 @testable import LinkUp
 
-// ORG-IOS (task f0ff4363): the `/device/v1` sync — ORGANIZER-PLATFORM §5 (four RULED routes, LOW-6 §6 bodies) —
-// driven against a stub transport, with no network and no wall-clock sleeping.
+// ORG-IOS (task f0ff4363): the `/device/v1` sync — ORGANIZER-PLATFORM v1.2 @ 4cdb2dc §5 (four RULED routes, LOW-6
+// §6 bodies) — driven against a stub transport, with no network and no wall-clock sleeping.
 //
 // HONESTY NOTE: this file was written on a Linux host with no Swift toolchain and no Xcode, so it has NOT been run.
 // What did run is the static probe in the task report (JSON key names against core/reports/traces/report_vectors.json,
 // brace/structure check) and `node --test core/reports/report.test.mjs`. A Mac must run:
 //
 //   xcodebuild test -scheme LinkUp -destination 'platform=iOS Simulator,name=iPhone 15' \
+//     -skip-testing:LinkUpUITests -only-testing:LinkUpTests/OrganizerFrameSyncTests
+//
+// and, because this branch also turns `ReportSyncSettings.isEnabled` into a consent gate, the neighbours:
+//
+//   xcodebuild test -scheme LinkUp -destination 'platform=iOS Simulator,name=iPhone 15' \
 //     -skip-testing:LinkUpUITests \
-//     -only-testing:LinkUpTests/OrganizerFrameSyncTests \
 //     -only-testing:LinkUpTests/IssueReportTests \
 //     -only-testing:LinkUpTests/AnnouncementsTests \
 //     -only-testing:LinkUpTests/LogV1Tests
@@ -130,15 +134,54 @@ final class OrganizerFrameSyncTests: XCTestCase {
         for entry in frames + errors where entry["id"] as? String == id {
             return try XCTUnwrap(Data(hexString: try XCTUnwrap(entry["frame"] as? String)))
         }
-        throw XCTSkip("no vector frame \(id)")
+        // A renamed or missing vector must break the canonical assertion, never silently switch it off (review N7a).
+        XCTFail("vector frame \(id) is missing from core/reports/traces/report_vectors.json")
+        throw XCTSkip("missing vector \(id)")
+    }
+
+    /// A real organizer-signed RESOLVE frame (LOW-6 §2.3, `key_id` 1), optionally with a broken signature.
+    private func makeSignedResolveFrame(
+        reportId: Data,
+        createdAt: UInt32,
+        keyStore: OrganizerKeyStore,
+        tamperSignature: Bool = false
+    ) throws -> String {
+        let unlocked = try OrganizerAnnouncementSigner.unlockSigningKey(
+            seedHex: OrganizerAnnouncementSigner.demoTestKey1SeedHex,
+            in: keyStore
+        ).get()
+        var frame = try IssueReportCodec.makeResolveFrame(
+            reportId: reportId, createdAt: createdAt, signingKey: unlocked, keyStore: keyStore
+        )
+        if tamperSignature, var sig = frame.signature {
+            sig[0] ^= 0xFF
+            frame = LinkUpFrame(
+                type: frame.type,
+                flags: frame.flags,
+                hopCount: frame.hopCount,
+                maxHops: frame.maxHops,
+                msgId: frame.msgId,
+                createdAt: frame.createdAt,
+                ttlSec: frame.ttlSec,
+                srcId: frame.srcId,
+                dstId: frame.dstId,
+                hopTrace: frame.hopTrace,
+                payload: frame.payload,
+                signature: sig
+            )
+        }
+        return try frame.encode().hexString
     }
 
     private func fix(_ coordinate: CLLocationCoordinate2D, at date: Date) -> CLLocation {
         CLLocation(coordinate: coordinate, altitude: 0, horizontalAccuracy: 5, verticalAccuracy: -1, timestamp: date)
     }
 
+    /// Builds the app with a stub transport. `shareIssueReportsOnline` defaults to **OFF** in the app (lead ruling),
+    /// so the tests that exercise the mirror turn it on explicitly; `consent: false` keeps it off.
     private func makeApp(
         transport: StubOrganizerTransport?,
+        consent: Bool = true,
         outboxURL: URL? = nil
     ) -> AppState {
         let app = AppState(
@@ -153,6 +196,7 @@ final class OrganizerFrameSyncTests: XCTestCase {
         // The "sent one, try now" tick is foreground-only; switching it off makes each round explicit below instead of
         // racing a background Task.
         app.setAppActive(false)
+        if consent { app.shareIssueReportsOnline = true }
         // Demo Organizer Test Key #1, as in AnnouncementsTests (the test bundle may omit org_keys.json).
         if app.keyStore.key(for: 1) == nil,
            let pk = Data(hexString: OrganizerAnnouncementSigner.demoTestKey1PublicKeyHex) {
@@ -338,6 +382,18 @@ final class OrganizerFrameSyncTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(withPriority.announcements.first).isPriorityBanner)
         XCTAssertNil(withPriority.announcements.first?.msgId, "msg_id is optional: the frame has one")
 
+        // N1: `priority` is not in the §5.3 device item at all (v1.2 §6.1: desk-side ordering only), so only 0...2 is
+        // honoured — an out-of-range or hostile number can never promote an announcement to urgent.
+        XCTAssertEqual(DeviceAnnouncementDTO(frameHex: "0a0b", priority: 0).priorityLevel, 0)
+        XCTAssertEqual(DeviceAnnouncementDTO(frameHex: "0a0b", priority: 1).priorityLevel, 1)
+        XCTAssertEqual(DeviceAnnouncementDTO(frameHex: "0a0b", priority: 2).priorityLevel, 2)
+        for junk in [3, 7, 255, -1, Int.min, Int.max] {
+            let junkItem = DeviceAnnouncementDTO(frameHex: "0a0b", priority: junk)
+            XCTAssertNil(junkItem.priorityLevel, "priority \(junk) is out of range")
+            XCTAssertFalse(junkItem.isPriorityBanner, "priority \(junk) must not raise a banner")
+        }
+        XCTAssertFalse(DeviceAnnouncementDTO(frameHex: "0a0b").isPriorityBanner, "absent = no banner")
+
         // Impossible payloads never reach the decoder.
         XCTAssertNil(DeviceAnnouncementDTO(frameHex: "zz").frameData)
         XCTAssertNil(DeviceAnnouncementDTO(frameHex: "").frameData)
@@ -377,7 +433,7 @@ final class OrganizerFrameSyncTests: XCTestCase {
 
         // The frame decoder agrees, on the official victim frames from the vectors.
         let vectors = try loadVectors()
-        let store = OrganizerKeyStore()
+        let store = try OrganizerKeyStore()
         for id in ["report_category_10", "report_category_255"] {
             let raw = try vectorFrame(id, in: vectors)
             guard case let .failure(reason) = IssueReportCodec.decode(rawFrame: raw, keyStore: store) else {
@@ -404,8 +460,8 @@ final class OrganizerFrameSyncTests: XCTestCase {
         )
         await app.refreshActiveReports(transport: transport, now: t)
         XCTAssertTrue(app.issueReportPins.isEmpty, "nothing was invented for codes 10/255")
-        XCTAssertTrue(app.serverEndedReports.isEmpty)
-        XCTAssertTrue(app.serverResolvedReportIds.isEmpty)
+        XCTAssertTrue(app.pendingResolutionHints.isEmpty, "and no lifecycle hint was derived from them")
+        XCTAssertTrue(app.serverReportStatesAreEmptyForTests, "no count overlay either")
     }
 
     // MARK: - 4. The bbox gate (§8.1/§8.2: the phone's own fix, inside the festival bbox)
@@ -442,7 +498,7 @@ final class OrganizerFrameSyncTests: XCTestCase {
         // The official out-of-bbox victim frame is refused by the decoder as well.
         let vectors = try loadVectors()
         let raw = try vectorFrame("report_outside_bbox", in: vectors)
-        guard case let .failure(reason) = IssueReportCodec.decode(rawFrame: raw, keyStore: OrganizerKeyStore()) else {
+        guard case let .failure(reason) = IssueReportCodec.decode(rawFrame: raw, keyStore: try OrganizerKeyStore()) else {
             return XCTFail("report_outside_bbox must not decode")
         }
         XCTAssertEqual(reason, .outOfBounds)
@@ -560,8 +616,13 @@ final class OrganizerFrameSyncTests: XCTestCase {
     }
 
     @MainActor
-    func testConsentOffAndNoHostKeepEverythingOffline() throws {
+    func testConsentDefaultsOffAndNoHostKeepsEverythingOffline() throws {
         let transport = StubOrganizerTransport()
+        // No explicit consent here: the app's own default must be OFF (lead ruling on the review).
+        let fresh = makeApp(transport: transport, consent: false)
+        XCTAssertFalse(fresh.shareIssueReportsOnline, "the switch ships OFF")
+        XCTAssertFalse(fresh.organizerSyncAllowed)
+
         let app = makeApp(transport: transport)
         app.shareIssueReportsOnline = false
         XCTAssertFalse(app.organizerSyncAllowed)
@@ -621,7 +682,7 @@ final class OrganizerFrameSyncTests: XCTestCase {
     // MARK: - 8. §5.2 exact counts, status, and the resolved/dismissed feed
 
     @MainActor
-    func testServerCountsAreExactAndResolvedRendersAsResolved() async throws {
+    func testServerCountsAreExactButResolutionNeedsTheSignedFrame() async throws {
         let transport = StubOrganizerTransport()
         let app = makeApp(transport: transport)
         let now = Date(timeIntervalSince1970: 1_797_100_000)
@@ -634,6 +695,7 @@ final class OrganizerFrameSyncTests: XCTestCase {
         XCTAssertTrue(offlinePin.countsAreApproximate, "offline: the LOW-6 \"~\" stays")
         XCTAssertEqual(offlinePin.confirmationsText, "~0/3")
 
+        // (1) Exact counts come from the server, and Confirmed is the local §4 rule on that exact count.
         transport.activeResponse = ActiveReportsResponse(
             serverTime: t + 60,
             reports: [
@@ -643,14 +705,16 @@ final class OrganizerFrameSyncTests: XCTestCase {
             frames: []
         )
         await app.refreshActiveReports(transport: transport, now: t + 60)
-        let exact = try XCTUnwrap(app.issueReportPins.first { $0.id == frame.msgId })
-        XCTAssertFalse(exact.countsAreApproximate, "the server counts every vote: no \"~\"")
-        XCTAssertEqual(exact.confirmationsText, "2/3")
-        XCTAssertEqual(exact.no, 1)
-        XCTAssertFalse(exact.isConfirmed)
-        XCTAssertTrue(app.serverEndedReports.isEmpty)
+        var pin = try XCTUnwrap(app.issueReportPins.first { $0.id == frame.msgId })
+        XCTAssertFalse(pin.countsAreApproximate, "the server counts every vote: no \"~\"")
+        XCTAssertEqual(pin.confirmationsText, "2/3")
+        XCTAssertEqual(pin.no, 1)
+        XCTAssertFalse(pin.isConfirmed)
+        XCTAssertTrue(app.pendingResolutionHints.isEmpty)
+        XCTAssertEqual(app.serverExactCounts(for: frame.msgId)?.yes, 2)
 
-        // The organizers resolve it: the dot goes, the status is resolved, and it is listed as ended.
+        // (2) F1 (a): the lifecycle mirror says "resolved" but NO signed frame has arrived. The report must stay on
+        // the map — pending, never hidden — and nothing may be persisted as resolved.
         transport.activeResponse = ActiveReportsResponse(
             serverTime: t + 120,
             reports: [
@@ -660,19 +724,79 @@ final class OrganizerFrameSyncTests: XCTestCase {
             frames: []
         )
         await app.refreshActiveReports(transport: transport, now: t + 120)
-        XCTAssertNil(app.issueReportPins.first { $0.id == frame.msgId }, "resolved renders as resolved")
-        XCTAssertTrue(app.serverResolvedReportIds.contains(frame.msgId))
-        XCTAssertEqual(app.serverEndedReports.first?.status, .resolved)
-        XCTAssertEqual(app.serverEndedReports.first?.category.code, 1)
-        XCTAssertEqual(
-            (defaults.array(forKey: "linkup.org.resolvedReportIds.v1") as? [String]) ?? [],
-            [frame.msgId.hexString],
-            "persisted, so a restart before the signed RESOLVE arrives does not resurrect the dot"
-        )
+        pin = try XCTUnwrap(app.issueReportPins.first { $0.id == frame.msgId },
+                            "a status string must never hide a report on its own")
+        XCTAssertEqual(app.pendingResolutionHints.map(\.id), [frame.msgId], "it is listed as pending instead")
+        XCTAssertEqual(app.pendingResolutionHints.first?.status, .resolved)
+        XCTAssertNil(defaults.array(forKey: "linkup.org.resolvedReportIds.v1"),
+                     "the old latch key is gone: nothing about resolution is persisted")
+        // The hint is a fetch trigger: the cursor is dropped so the next round re-reads frames[].
+        XCTAssertEqual(defaults.integer(forKey: "linkup.org.reportsSince.v1"), 0)
+        XCTAssertEqual(transport.activeSinceCalls.last, t + 60, "the previous round advanced the cursor")
 
-        // `since` follows the server clock forward and is remembered across launches.
-        XCTAssertEqual(transport.activeSinceCalls, [0, t + 60])
-        XCTAssertEqual(defaults.integer(forKey: "linkup.org.reportsSince.v1"), Int(t + 120))
+        // (3) F1 (b): the *signed* RESOLVE frame arrives through frames[] — that is what ends the report.
+        let resolveFrame = try makeSignedResolveFrame(reportId: frame.msgId, createdAt: t + 130, keyStore: app.keyStore)
+        transport.activeResponse = ActiveReportsResponse(
+            serverTime: t + 180,
+            reports: [
+                ActiveReportDTO(reportId: frame.msgId.hexString, category: 1, lat: "43.965850", lon: "28.643050",
+                                createdAt: t, expiresAt: t + 1_800, yes: 3, no: 1, status: "resolved")
+            ],
+            frames: [resolveFrame]
+        )
+        await app.refreshActiveReports(transport: transport, now: t + 180)
+        XCTAssertNil(app.issueReportPins.first { $0.id == frame.msgId }, "the verified RESOLVE frame ends the report")
+        XCTAssertEqual(app.issueReportStoreState(for: frame.msgId)?.status, .resolved, "state comes from the frame")
+        XCTAssertTrue(app.pendingResolutionHints.isEmpty, "the hint clears once the frame verifies")
+        XCTAssertEqual(defaults.integer(forKey: "linkup.org.reportsSince.v1"), Int(t + 180),
+                       "and the cursor advances again on the server clock")
+    }
+
+    @MainActor
+    func testStatusOnlyResolveNeverHidesAndAForgedResolveChangesNothing() async throws {
+        let transport = StubOrganizerTransport()
+        let app = makeApp(transport: transport)
+        let now = Date(timeIntervalSince1970: 1_797_100_000)
+        app.handleLocationFix(fix(festivalSpot, at: now), now: now)
+        let medical = try XCTUnwrap(IssueReportCategory.category(code: 1))
+        let frame = try app.sendIssueReport(category: medical, now: now).get()
+        let t = UInt32(now.timeIntervalSince1970)
+
+        // F1 (c): a forged RESOLVE (bad signature) inside frames[] must change nothing at all.
+        let forged = try makeSignedResolveFrame(
+            reportId: frame.msgId, createdAt: t + 10, keyStore: app.keyStore, tamperSignature: true
+        )
+        let forgedRaw = try XCTUnwrap(Data(hexString: forged))
+        XCTAssertEqual(app.handleIncomingRawFrame(forgedRaw, now: t + 10), .drop(.badSignature))
+        transport.activeResponse = ActiveReportsResponse(
+            serverTime: t + 20,
+            reports: [
+                ActiveReportDTO(reportId: frame.msgId.hexString, category: 1, lat: "43.965850", lon: "28.643050",
+                                createdAt: t, expiresAt: t + 1_800, yes: 0, no: 0, status: "active")
+            ],
+            frames: [forged]
+        )
+        await app.refreshActiveReports(transport: transport, now: t + 20)
+        XCTAssertNotNil(app.issueReportPins.first { $0.id == frame.msgId }, "a forged RESOLVE hides nothing")
+        XCTAssertEqual(app.issueReportStoreState(for: frame.msgId)?.status, .active, "and applies nothing")
+        XCTAssertTrue(app.pendingResolutionHints.isEmpty)
+
+        // A row the desk is still working on, plus an unknown lifecycle value: dropped, never guessed (review N4).
+        transport.activeResponse = ActiveReportsResponse(
+            serverTime: t + 40,
+            reports: [
+                ActiveReportDTO(reportId: "aa11bb22cc33dd46", category: 1, lat: "43.965850", lon: "28.643050",
+                                createdAt: t, expiresAt: t + 1_800, yes: 0, no: 0, status: "dismissed"),
+                ActiveReportDTO(reportId: "aa11bb22cc33dd47", category: 1, lat: "43.965850", lon: "28.643050",
+                                createdAt: t, expiresAt: t + 1_800, yes: 0, no: 0, status: ""),
+                ActiveReportDTO(reportId: "aa11bb22cc33dd48", category: 1, lat: "0.000000", lon: "0.000000",
+                                createdAt: t, expiresAt: t + 1_800, yes: 0, no: 0, status: "resolved"),
+            ],
+            frames: []
+        )
+        await app.refreshActiveReports(transport: transport, now: t + 40)
+        XCTAssertTrue(app.pendingResolutionHints.isEmpty, "unknown workflow values and out-of-bbox rows are dropped")
+        XCTAssertNil(app.serverExactCounts(for: try XCTUnwrap(Data(hexString: "aa11bb22cc33dd46"))))
     }
 
     @MainActor
@@ -724,14 +848,17 @@ final class OrganizerFrameSyncTests: XCTestCase {
         XCTAssertFalse(app.ingestOrganizerAnnouncement(broken, now: t))
         XCTAssertTrue(logContains(app, reason: "organizer_announcement_rejected", needle: "broken"))
 
-        // `?since=` = when the poll started; the id set makes the overlap a no-op.
+        // `?since=` follows the **server's** clock (review N2): the device clock is deliberately 3 h ahead here, and
+        // the next poll must still resume from the server's own `server_time` — using `now` would skip every
+        // announcement published in between, permanently.
         transport.announcementResponse = DeviceAnnouncementsResponse(
             serverTime: t + 30, announcements: [item]
         )
-        await app.refreshOrganizerAnnouncements(transport: transport, now: t + 30)
+        await app.refreshOrganizerAnnouncements(transport: transport, now: t + 10_800)
         XCTAssertEqual(transport.announcementSinceCalls, [0], "the first poll asks for everything")
-        await app.refreshOrganizerAnnouncements(transport: transport, now: t + 90)
-        XCTAssertEqual(transport.announcementSinceCalls, [0, t + 30], "then it resumes from the previous poll's start")
+        await app.refreshOrganizerAnnouncements(transport: transport, now: t + 21_600)
+        XCTAssertEqual(transport.announcementSinceCalls, [0, t + 30],
+                       "the cursor is the server's clock, never the skewed device clock")
         XCTAssertEqual(app.organizerAlerts.count, 1, "re-fetching the same announcement changed nothing")
         XCTAssertNotNil(defaults.data(forKey: "linkup.org.announcementCursor.v1"), "cursor persisted")
 
@@ -758,6 +885,14 @@ final class OrganizerFrameSyncTests: XCTestCase {
         app.dismissPriorityAnnouncementBanner()
         XCTAssertNil(app.priorityAnnouncementBanner)
         XCTAssertEqual(app.organizerAlerts.count, 2, "dismissing the banner keeps the announcement")
+
+        // An out-of-range priority is ignored: still a verified announcement, but no banner.
+        let junkRaw = try makeSignedAlertBytes(text: "Priority 7", createdAt: t + 2, keyStore: app.keyStore)
+        XCTAssertTrue(app.ingestOrganizerAnnouncement(
+            DeviceAnnouncementDTO(frameHex: junkRaw.hexString, msgId: "p7", priority: 7), now: t + 2
+        ))
+        XCTAssertNil(app.priorityAnnouncementBanner, "priority 7 is not 2")
+        XCTAssertEqual(app.organizerAlerts.count, 3, "it is still in Messages")
     }
 
     func testAnnouncementCursorOnlyMovesForwardAndStaysBounded() {

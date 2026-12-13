@@ -8,7 +8,7 @@ struct SettingsView: View {
     /// switch is shown unconditionally; nothing is sent until the user turns it on (OFF by default).
     static let shareCrowdDataFooter = "When you're online, shares only an anonymous crowd level for your festival zone. Never your name or exact location."
     /// ORG-IOS: what the report mirror actually sends (a category and the position of the report), in plain words.
-    static let shareIssueReportsFooter = "When you're online, sends the reports you post on the map — the category and where the problem is — to the organisers, so their map matches yours. Never your name, and never your phone's position when you are not reporting. Off: reports stay with nearby phones over Bluetooth."
+    static let shareIssueReportsFooter = "When you're online, sends the map reports you post — and the ones your phone passes on for people nearby — to the organisers, so their map matches yours. Each one is only a category and where the problem is. Never your name, and never your phone's position when you are not reporting. Off: reports stay with nearby phones over Bluetooth only."
     /// NET-LOC opt-in (Android parity: MainActivity "Friend location over internet", same copy).
     static let netLocationTitle = "Friend location over internet"
     static let netLocationFooter = "Off by default. Lets friends outside Bluetooth range appear on the radar as encrypted blobs the server cannot read. Only while the app is open, and only when you share your position."

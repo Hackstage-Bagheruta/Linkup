@@ -1,7 +1,9 @@
 import Foundation
 
-// ORG-IOS (task f0ff4363): the `/device/v1` transport — the four RULED routes of docs/ops/ORGANIZER-PLATFORM.md §5
-// (committed on the ORG-SPEC branch @ d67ef9d), bodies frozen by LOW-6 §6.
+// ORG-IOS (task f0ff4363): the `/device/v1` transport — the four RULED routes of docs/ops/ORGANIZER-PLATFORM.md v1.2
+// (spec commit 4cdb2dc), bodies frozen by LOW-6 §6. v1.2 §6.3 is the status-vs-state ruling this file obeys: the
+// device `status` is the LOW-6 lifecycle mirror, and a report leaves a phone's map only when the signed RESOLVE frame
+// has been verified — see `AppState.refreshActiveReports`.
 //
 //   POST /device/v1/enroll                  {"install_pubkey":"<64 hex>","sig":"<128 hex>"}
 //   POST /device/v1/frames                  {"frame":"<hex>"} -> {"accepted":true,"msg_id":"<16 hex>"}
@@ -59,10 +61,11 @@ public struct DeviceEnrollResponse: Codable, Equatable, Sendable {
 
 /// One item of `GET /device/v1/announcements?since=<unix>`.
 ///
-/// Pinned shape: `{msg_id, kind, key_id, created_at, ttl_sec, frame_hex}`. Every field except `frame_hex` is a
-/// convenience mirror of the frame's own bytes, so they are all optional here and only ever used for checking the
-/// mirror: **the authoritative values are inside the signed frame**. Unknown keys are tolerated (Codable ignores
-/// them), which is how the desk-added `priority` (0..2, §5.3 + lead ruling) reaches the banner without a spec edit.
+/// Pinned shape (v1.2 §5.3): `{msg_id, kind, key_id, created_at, ttl_sec, frame_hex}`. Every field except
+/// `frame_hex` is a convenience mirror of the frame's own bytes, so they are all optional here and only ever used for
+/// checking the mirror: **the authoritative values are inside the signed frame**. Unknown keys are tolerated
+/// (Codable ignores them), which is how a `priority` echoed by a future backend reaches the banner without a spec
+/// edit — see `priorityLevel`.
 public struct DeviceAnnouncementDTO: Codable, Equatable, Sendable {
     public let msgId: String?
     /// `alert` | `stage_update` — mirror of the frame's payload byte 1.
@@ -72,7 +75,8 @@ public struct DeviceAnnouncementDTO: Codable, Equatable, Sendable {
     public let ttlSec: UInt16?
     /// Hex of the exact signed BCAST 0x01/0x02 frame: verified against `org_keys.json` exactly like a BLE frame.
     public let frameHex: String
-    /// Not part of the pinned item shape: read tolerantly, absent = 0 (no banner). `2` = in-app banner.
+    /// **Not** part of the pinned §5.3 item shape. v1.2 §6.1 defines `priority` as desk-side ordering only ("it is
+    /// not in the frame and cannot be pushed to phones"), so this is read defensively and never required.
     public let priority: Int?
 
     enum CodingKeys: String, CodingKey {
@@ -112,8 +116,15 @@ public struct DeviceAnnouncementDTO: Codable, Equatable, Sendable {
         return data
     }
 
-    /// Dedup key when the item carries no `msg_id` (the frame's own `msg_id` is used instead by the caller).
-    public var isPriorityBanner: Bool { (priority ?? 0) >= 2 }
+    /// A usable priority: only `0...2` is meaningful (v1.2 §6.1 range). Anything outside is ignored rather than
+    /// clamped up, so a junk or hostile value cannot turn itself into a banner.
+    public var priorityLevel: Int? {
+        guard let priority, (0...2).contains(priority) else { return nil }
+        return priority
+    }
+
+    /// Priority 2 asks for the in-app banner. Absent, out-of-range or 0/1 → no banner.
+    public var isPriorityBanner: Bool { priorityLevel == 2 }
 }
 
 public struct DeviceAnnouncementsResponse: Codable, Equatable, Sendable {

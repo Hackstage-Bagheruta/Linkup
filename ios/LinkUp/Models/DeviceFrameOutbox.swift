@@ -9,8 +9,9 @@ import Foundation
 // - idempotency is by `msg_id`, so a retry of a frame the server already applied is harmless;
 // - offline degradation is explicit: exponential backoff `min(900, 30·2^(n−1))`, at most 50 items, entries survive a
 //   relaunch, expired frames are dropped (the server would answer `400 expired` anyway);
-// - nothing here touches BLE: plain value types plus one small JSON file, written from a `Task`, never from the
-//   CoreBluetooth queue.
+// - nothing here touches BLE: plain value types plus one small JSON file. The BLE receive path only takes an
+//   in-memory snapshot (`saveOffMain`), and the atomic write runs on the outbox's own utility queue — never inside a
+//   CoreBluetooth callback.
 
 public struct DeviceFrameOutbox: Equatable {
     /// Which LOW-6 frame the entry carries. The desk needs all three: a phone also posts frames it received over
@@ -175,6 +176,24 @@ public struct DeviceFrameOutbox: Equatable {
 
     public func save() {
         guard let fileURL else { return }
+        Self.write(entries, to: fileURL)
+    }
+
+    /// Same durability as `save()`, without blocking the caller: the BLE receive path uses this, so a ≤50-entry
+    /// atomic write never sits inside a CoreBluetooth callback. The snapshot is taken now, the write happens on the
+    /// outbox's own utility queue (serial, so the last write always wins and no reader sees a partial file).
+    public func saveOffMain() {
+        guard let fileURL else { return }
+        let snapshot = entries
+        Self.writeQueue.async { Self.write(snapshot, to: fileURL) }
+    }
+
+    private static let writeQueue = DispatchQueue(
+        label: "org.linkup.deviceframeoutbox.write.v1",
+        qos: .utility
+    )
+
+    private static func write(_ entries: [Entry], to fileURL: URL) {
         guard let data = try? JSONEncoder().encode(entries) else { return }
         try? FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(),
@@ -193,9 +212,10 @@ public struct DeviceFrameOutbox: Equatable {
 
 /// Client state of `GET /device/v1/announcements?since=<unix>`.
 ///
-/// `since` is the Unix time the last successful poll *started*: using the start time (not the end) means an
-/// announcement published while the request was in flight is fetched again next round, and the id set makes that
-/// repeat a no-op. Both rules together are the "?since dedup" the task asks for.
+/// `since` is the **server's** clock (`server_time` from the response), never the device's: the server filters
+/// `created_at >= since`, so a phone whose clock runs fast would otherwise skip every new announcement for good.
+/// A publish that lands while a request is in flight is re-fetched next round, and the seen-id set makes that repeat
+/// a no-op. Both rules together are the "?since dedup" the task asks for.
 public struct OrganizerAnnouncementCursor: Codable, Equatable, Sendable {
     public private(set) var since: UInt32
     public private(set) var seenIds: [String]
