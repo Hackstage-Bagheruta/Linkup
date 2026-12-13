@@ -40,6 +40,18 @@ struct CompassDialView: View {
     /// Reopens the Find screen; only called while a Find is active.
     let onOpenFind: () -> Void
 
+    /// FIND-COMPASS-WRAP-UI (cf58ecdf): the heading, unwrapped into a continuous value.
+    ///
+    /// Twelve ticks and four cardinals all turn against this ONE number, so it is unwrapped once here rather than
+    /// per child: a dial whose ticks each took their own arc could disagree with itself for a frame. It starts
+    /// at the first real heading (no animation in from zero) and moves by the shorter arc from then on, so
+    /// `359 -> 1` shifts the dial by 2 degrees instead of spinning it 358.
+    @State private var continuousHeading: Double?
+
+    private var renderedHeading: Double {
+        ShortestArc.advance(continuousHeading ?? appState.headingDegrees, toward: appState.headingDegrees)
+    }
+
     private let size: CGFloat = 220
 
     var body: some View {
@@ -62,6 +74,14 @@ struct CompassDialView: View {
             }
             .accessibilityIdentifier("compass.dial")
             .frame(maxWidth: .infinity)
+        }
+        // FIND-COMPASS-WRAP-UI (cf58ecdf): seed on first appearance (a position, not a movement) and then move
+        // the unwrapped heading by the shorter arc every time a new sample arrives. `renderedHeading` also
+        // advances on the fly, so a heading that changes between hooks is never rendered a frame late; the two
+        // agree because advancing an already-advanced value by the same target is a no-op.
+        .onAppear { if continuousHeading == nil { continuousHeading = appState.headingDegrees } }
+        .onChange(of: appState.headingDegrees) { next in
+            continuousHeading = ShortestArc.advance(continuousHeading ?? next, toward: next)
         }
     }
 
@@ -86,7 +106,9 @@ struct CompassDialView: View {
     }
 
     private func dialBody(_ model: CompassDialModel) -> some View {
-        let heading = appState.headingDegrees
+        // The unwrapped heading: see `continuousHeading`. Never `appState.headingDegrees` directly — that value
+        // is wrapped into [0,360) and rotates the dial the long way round on every north crossing.
+        let heading = renderedHeading
         return VStack(spacing: 10) {
             ZStack {
                 Circle()
@@ -117,7 +139,9 @@ struct CompassDialView: View {
                     Image(systemName: "location.north.fill")
                         .font(.system(size: 64, weight: .bold))
                         .foregroundStyle(LUColor.violet)
-                        .rotationEffect(.degrees(deg))
+                        // FIND-COMPASS-WRAP-UI (cf58ecdf): shortest arc for the friend arrow too; its angle is a
+                        // relative bearing in [0,360).
+                        .shortestArcRotation(deg)
                         .accessibilityIdentifier("compass.arrow")
                 } else {
                     Circle()
