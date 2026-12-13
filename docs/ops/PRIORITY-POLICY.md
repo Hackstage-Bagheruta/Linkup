@@ -43,3 +43,21 @@ Parity work re-enters at P0 the moment it is the *cause* of a broken path. Concr
   one: a working arrow beats a matched pair of arrows that both point nowhere.
 - Review bandwidth follows the same ladder: review P0/P1 branches first, and post-hoc reviews of P2 branches are
   welcome but never displace a P0/P1 merge.
+
+## Bias to the usable artifact (human lead, added mid-run)
+
+Viability research is the wrong default. A study that concludes "this could work" has produced nothing a
+human can hold, run or show; a rough build that works on one phone for ten seconds has. When the choice is
+between measuring whether an approach is feasible and exercising an approach end to end, exercise it.
+
+Concretely:
+
+- **Prefer the shortest path to something a person can run.** If the answer requires a subagent to write a
+  document, a vector set or a sensitivity grid first, ask whether the same hour could instead produce a
+  branch that runs on a device or a desk.
+- **Simulations are for choosing between designs, not for confirming one.** Timebox them to the single
+  number that decides, then go and build. A second sweep that tightens an error bar nobody is blocked on is
+  waste.
+- **A negative result must be cheap.** If a study cannot change what we ship this week, do not run it.
+- **Testing the real path beats predicting it.** Prefer a DEBUG-gated call site that a phone executes over a
+  model of that call site, even when the model is cleaner.
