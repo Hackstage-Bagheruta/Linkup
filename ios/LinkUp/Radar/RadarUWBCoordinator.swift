@@ -640,7 +640,8 @@ final class RadarUWBCoordinator {
         // over. `rangeRateOutcome` is the last window's own numbers, so this describes the solve the arrow came from
         // rather than a fresh guess about it.
         if let obtained = latch?.held, obtained != before, let emit = onArrowBearing {
-            let outcome = rangeRate?.outcome
+            // `rangeRate` is the non-optional `guard let` binding above; Xcode rejects `?.` on it.
+            let outcome: RangeRateBearingTracker.Outcome? = rangeRate.outcome
             let age = max(0, Self.latchNowMsSeconds() - (outcome?.takenAt ?? Self.latchNowMsSeconds()))
             emit(FindBearingEvent.Inputs(
                 bearingDeg: obtained.bearingDeg,
