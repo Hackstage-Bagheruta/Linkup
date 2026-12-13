@@ -308,7 +308,8 @@ plus fixture re-runs (`fixtures/ble-v1.json` results must be identical). Filed a
    `requestUrgentDelivery`/`relayTransportCountersSnapshot` (`:534`, F7 — a latency bug, not a deadlock: nothing on
    `bleQueue` ever waits on main). `EventLogger`'s `queue.sync` (`flush`/`stats`/`exportFileURL`/`clear`) is never
    called from its own queue. `RelayEngine.deinit`/`flushDedupPersistence` sync on `persistenceQueue`, which never
-   calls back. `LocationSharingEngine.flushSequencePersistence` (added here) has the same shape.
+   calls back — `RelayEngine.deinit` is the one place that now writes an owed dedup snapshot on the way out (F4),
+   and it takes `stateLock` only to copy the set, before syncing on the write queue.
 5. **Timers and retain cycles.** Five timers in `AppState` (`radar3Timer`, `crowdRefreshTimer`, `relayStatsTimer`,
    `pairingTimer`, DEBUG `radar6FixtureTimer` at `:3774`) — all `[weak self]`, all invalidated by `stop()`, and
    `pairingTimer` only exists while a prompt/session is live (`updatePairingTimerState` invalidates it as soon as
