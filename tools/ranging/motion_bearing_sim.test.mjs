@@ -2,39 +2,55 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bearingErrorDeg, collectSamples, solvePosition, makeRng } from './motion_bearing_sim.mjs';
 
-test('zero noise: the fit is exact, so the estimator is not the source of the error', () => {
+test('zero noise, straight walk: the fit is exact AND correctly reported as mirror-ambiguous', () => {
   const rng = makeRng(1);
-  const samples = collectSamples({ walkM: 4, sigma: 0, rng });
+  const samples = collectSamples({ leg1M: 4, sigma: 0, rng });
+  const peer = solvePosition(samples);
+  // Geometry is mirror-symmetric about the walk line, so BOTH (2,4) and (-2,4) fit perfectly.
+  assert.ok(Math.abs(peer.x) > 1.9 && Math.abs(peer.x) < 2.1, `|x| should be ~2, got ${peer.x}`);
+  assert.ok(Math.abs(peer.y - 4) < 0.05, `peer y ${peer.y}`);
+  assert.equal(peer.ambiguous, true, 'a straight walk must be reported ambiguous, never silently resolved');
+});
+
+test('the mirror-image failure is reachable: solving from the wrong side is not silently accepted', () => {
+  const rng = makeRng(7);
+  const samples = collectSamples({ leg1M: 4, sigma: 0.5, rng });
+  const peer = solvePosition(samples);
+  if (!peer.ambiguous) {
+    // If it dares to resolve, it must have resolved to the true side (+x).
+    assert.ok(peer.x > 0, `resolved to the mirror side (x=${peer.x}) without flagging ambiguity`);
+  }
+});
+
+test('a turn breaks the symmetry: L-shaped walk at zero noise resolves exactly and is not ambiguous', () => {
+  const rng = makeRng(3);
+  const samples = collectSamples({ leg1M: 4, leg2M: 4, sigma: 0, rng });
   const peer = solvePosition(samples);
   assert.ok(Math.abs(peer.x - 2) < 0.05, `peer x ${peer.x}`);
   assert.ok(Math.abs(peer.y - 4) < 0.05, `peer y ${peer.y}`);
+  assert.equal(peer.ambiguous, false, 'an L-shaped walk must resolve, not refuse');
 });
 
-test('a 2 m walk at 1 m ranging noise is not an arrow: p90 worse than 20 deg', () => {
-  const r = bearingErrorDeg({ walkM: 2, sigma: 1.0 });
-  assert.ok(r.p90 > 20, `expected p90 over 20 deg, got ${r.p90}`);
+test('L-shaped 5 m + 5 m at 0.5 m ranging noise gives an arrow-grade bearing', () => {
+  const r = bearingErrorDeg({ leg1M: 5, leg2M: 5, sigma: 0.5 });
+  assert.ok(r.p90 <= 10, `p90 ${r.p90} deg is not arrow-grade`);
+  assert.ok(r.ambiguousRate < 0.05, `refusal rate ${r.ambiguousRate} too high for an L walk`);
 });
 
-test('5 m at 0.5 m ranging noise: p90 inside 20 deg for most runs', () => {
-  const r = bearingErrorDeg({ walkM: 5, sigma: 0.5 });
-  assert.ok(r.p90 <= 20, `p90 ${r.p90} deg is worse than the 20 deg we would draw an arrow for`);
+test('a straight walk refuses often - that is the honest output, not a failure', () => {
+  const r = bearingErrorDeg({ leg1M: 5, sigma: 0.5 });
+  assert.ok(r.ambiguousRate > 0.05, `a straight walk should refuse sometimes; got ${r.ambiguousRate}`);
 });
 
 test('more noise never improves the estimate', () => {
-  const good = bearingErrorDeg({ walkM: 5, sigma: 0.5 });
-  const bad = bearingErrorDeg({ walkM: 5, sigma: 2.0 });
+  const good = bearingErrorDeg({ leg1M: 5, leg2M: 5, sigma: 0.5 });
+  const bad = bearingErrorDeg({ leg1M: 5, leg2M: 5, sigma: 2.0 });
   assert.ok(bad.median > good.median, `median did not degrade: ${good.median} -> ${bad.median}`);
 });
 
-test('a longer walk never hurts (more information, same geometry)', () => {
-  const short = bearingErrorDeg({ walkM: 2, sigma: 1.0 });
-  const long = bearingErrorDeg({ walkM: 6, sigma: 1.0 });
-  assert.ok(long.p90 <= short.p90, `p90 did not improve: ${short.p90} -> ${long.p90}`);
-});
-
 test('deterministic: the same seed gives the same numbers', () => {
-  const a = bearingErrorDeg({ walkM: 4, sigma: 1.0, trials: 50, seed: 42 });
-  const b = bearingErrorDeg({ walkM: 4, sigma: 1.0, trials: 50, seed: 42 });
+  const a = bearingErrorDeg({ leg1M: 4, leg2M: 4, sigma: 1.0, trials: 50, seed: 42 });
+  const b = bearingErrorDeg({ leg1M: 4, leg2M: 4, sigma: 1.0, trials: 50, seed: 42 });
   assert.deepEqual(a, b);
 });
 
