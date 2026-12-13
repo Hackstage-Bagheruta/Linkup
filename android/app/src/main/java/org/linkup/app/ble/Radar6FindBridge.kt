@@ -25,6 +25,8 @@ data class Radar6Point(
     val bearingDeg: Double,
     /** RADAR-PRECISION F2: false -> no dot at a bearing, no Find arrow (direction unknown). */
     val bearingKnown: Boolean = true,
+    /** RADAR-PRECISION F1: the distance comes from the RSSI bound (LOG/radar only). */
+    val rssiOverride: Boolean = false,
     val distanceM: Double,
     val trueDistanceM: Double,
     val haloM: Double,
@@ -66,6 +68,10 @@ data class Radar6FindSnapshot(
     val sources: List<String> = emptyList(),
     /** LOC-FUSE: methods disagree (or RSSI alone) -> the UI shows the imprecise-location hint. */
     val imprecise: Boolean = false,
+    /** RADAR-PRECISION F2: false -> no Find arrow, no bearing sector (turn 360° instead). */
+    val bearingKnown: Boolean = true,
+    /** RADAR-PRECISION F1: the distance comes from the RSSI upper bound, not the GPS fix. */
+    val rssiOverride: Boolean = false,
 )
 
 data class Radar6RadarData(
@@ -194,6 +200,17 @@ fun radar6TurnProgressText(progress: Radar6TurnProgress): String {
 fun radar6TurnBearingText(estimate: RssiEst.TurnEstimate): String =
     "Direction \u00B1${estimate.spreadDeg.roundToInt()}\u00B0 from the body turn"
 
+/**
+ * N1 (RADAR-PRECISION): the radar peer row reuses the CAL-2 proximity label, whose "Very close"
+ * band prints "Very close \u00B7 About 1 m" \u2014 a number RSSI cannot honestly support. Below
+ * [Radar6.RSSI_NUMBER_MIN_M] the row says "Close by", exactly like [Radar6.r6ListLabel]; every
+ * other band keeps its existing wording (Nearby / Far / Not nearby).
+ */
+fun radarPeerRowLabel(proximityLabel: String, distanceM: Double?): String {
+    if (distanceM == null || !distanceM.isFinite()) return proximityLabel
+    return if (distanceM < Radar6.RSSI_NUMBER_MIN_M) "Close by" else proximityLabel
+}
+
 /** r6 model point -> UI DTO. [name] comes from the peer registry; range falls back to the radar zoom. */
 fun Radar6Plot.Point.toRadar6Point(
     peerIdHex: String,
@@ -205,6 +222,7 @@ fun Radar6Plot.Point.toRadar6Point(
     name = name,
     bearingDeg = bearingDeg,
     bearingKnown = bearingKnown,
+    rssiOverride = rssiOverride,
     distanceM = distanceM,
     trueDistanceM = trueDistanceM,
     haloM = haloM,
@@ -265,6 +283,9 @@ fun Radar6Point.toCanvasPoint(): Radar6Plot.Point {
     )
     return Radar6Plot.Point(
         bearingDeg = bearingDeg,
+        // F2: the canvas must be able to hide the bearing; dropping this flag would make every
+        // point (including an RSSI override with no direction) draw at a made-up angle.
+        bearingKnown = bearingKnown,
         distanceM = distanceM,
         trueDistanceM = trueDistanceM,
         haloM = haloM,
@@ -272,6 +293,7 @@ fun Radar6Point.toCanvasPoint(): Radar6Plot.Point {
         labelKind = labelKind,
         clamped = clamped,
         rangeM = rangeM,
+        rssiOverride = rssiOverride,
         own = placeholder,
         peer = placeholder,
     )

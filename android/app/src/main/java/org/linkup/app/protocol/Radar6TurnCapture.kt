@@ -33,6 +33,7 @@ class Radar6TurnCapture(
         get() = startedAtSec != null
 
     /** Starts a fresh turn: drops the previous samples and cone. */
+    @Synchronized
     fun start(atSec: Double) {
         samples.clear()
         lastEstimate = null
@@ -40,18 +41,21 @@ class Radar6TurnCapture(
     }
 
     /** Stops sampling but keeps the last cone, so the UI can still show the result. */
+    @Synchronized
     fun stop() {
         startedAtSec = null
         samples.clear()
     }
 
     /** Stops sampling and forgets the cone (Find session ended / transport stopped). */
+    @Synchronized
     fun clear() {
         stop()
         lastEstimate = null
     }
 
     /** Records one compass/RSSI pair; returns false while inactive or for non-finite input. */
+    @Synchronized
     fun add(headingDeg: Double, rssiDbm: Double, atSec: Double): Boolean {
         if (!isActive) return false
         if (!headingDeg.isFinite() || !rssiDbm.isFinite() || !atSec.isFinite()) return false
@@ -66,6 +70,7 @@ class Radar6TurnCapture(
      * only called after the same sample/coverage gates it enforces itself; contrast/fit failures
      * keep returning the previous cone so a single noisy sector cannot erase the answer.
      */
+    @Synchronized
     fun estimate(nowSec: Double): RssiEst.TurnEstimate? {
         if (!isActive) return lastEstimate
         prune(nowSec)
@@ -86,6 +91,7 @@ class Radar6TurnCapture(
     }
 
     /** Progress while active, else null; [nowSec] prunes samples older than [windowSec]. */
+    @Synchronized
     fun progress(nowSec: Double): Progress? {
         if (!isActive) return null
         prune(nowSec)

@@ -11,6 +11,9 @@ import android.widget.TextView
 import org.linkup.app.protocol.WarmthState
 import org.linkup.app.ui.theme.LinkUpTheme
 
+/** RADAR-PRECISION F2: shown instead of the arrow/bearing sector when the direction is unknown. */
+const val DIRECTION_UNKNOWN_HINT = "Direction unknown \u2014 turn 360\u00B0"
+
 /**
  * RADAR-6 §Find overlay: title (friend name), Exit, the big-arrow [Radar6FindView], the fused
  * source badge, the LOC-RSSI-EST C2 body-turn button/progress/cone and the
@@ -36,6 +39,7 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
     private val warmthTitleView: TextView
     private val warmthTrendView: TextView
     private val findView: Radar6FindView
+    private val directionUnknownView: TextView
     private val turnResultView: TextView
     private val turnProgressView: TextView
     private val turnActionView: TextView
@@ -145,6 +149,18 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
         }
         column.addView(findView)
 
+        // RADAR-PRECISION F2: no arrow and no bearing sector when the direction is unknown; the
+        // distance label above stays, and this line explains what to do instead.
+        directionUnknownView = TextView(context).apply {
+            text = DIRECTION_UNKNOWN_HINT
+            setTextColor(LinkUpTheme.textSecondary)
+            textSize = 12f
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(0, dp(2), 0, dp(2))
+        }
+        column.addView(directionUnknownView)
+
         turnResultView = TextView(context).apply {
             setTextColor(LinkUpTheme.textSecondary)
             textSize = 12f
@@ -213,6 +229,8 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
     /**
      * Pushes one Find snapshot. [warmth] is the level-by-distance state (main headline); the
      * [sourceLabel] / [impreciseHint] LOC-FUSE decisions and the [turn] cone are unchanged.
+     * [bearingKnown] is RADAR-PRECISION F2: false hides the arrow/bearing sector (no made-up
+     * direction) and shows the "turn 360°" hint instead; every other line stays.
      */
     fun update(
         relativeBearingDeg: Double?,
@@ -224,14 +242,18 @@ class Radar6FindOverlay(context: Context) : FrameLayout(context) {
         sourceLabel: String? = null,
         impreciseHint: String? = null,
         turn: TurnUi? = null,
+        bearingKnown: Boolean = true,
     ) {
-        findView.setBearing(relativeBearingDeg)
+        findView.setBearing(if (bearingKnown) relativeBearingDeg else null)
         findView.setDistance(distanceM, ageSec, accuracyM, label)
         applyWarmth(warmth)
         sourcesView.text = sourceLabel.orEmpty()
         sourcesView.visibility = if (sourceLabel.isNullOrBlank()) View.GONE else View.VISIBLE
         impreciseView.text = impreciseHint.orEmpty()
         impreciseView.visibility = if (impreciseHint.isNullOrBlank()) View.GONE else View.VISIBLE
+        // A body-turn cone is a direction of its own, so the hint only replaces a missing arrow.
+        directionUnknownView.visibility =
+            if (!bearingKnown && turn?.bearingText == null) View.VISIBLE else View.GONE
         applyTurn(turn)
     }
 

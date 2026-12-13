@@ -33,7 +33,7 @@ object Radar6 {
     const val FIND_MIN_TX_INTERVAL_SEC = 2L
 
     /** RSSI at most this old (s) may contradict GPS (LOC-FAR 6db53ab1). */
-    const val CLOSE_RSSI_MAX_AGE_SEC = 10L
+    const val CLOSE_RSSI_MAX_AGE_SEC = 10.0
 
     /**
      * RADAR-PRECISION F1 (5151407c): RSSI as a physical upper bound on distance,

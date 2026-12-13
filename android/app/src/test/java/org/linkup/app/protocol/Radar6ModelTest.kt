@@ -115,7 +115,7 @@ class Radar6ModelTest {
         assertEquals(constants.getLong("peerFixTtlSec"), Radar6.PEER_FIX_TTL_SEC)
         assertEquals(constants.getLong("findReqMaxAgeSec"), Radar6.FIND_REQ_MAX_AGE_SEC)
         assertEquals(constants.getLong("findMinTxIntervalSec"), Radar6.FIND_MIN_TX_INTERVAL_SEC)
-        assertEquals(constants.getLong("closeRssiMaxAgeSec"), Radar6.CLOSE_RSSI_MAX_AGE_SEC)
+        assertEquals(constants.getDouble("closeRssiMaxAgeSec"), Radar6.CLOSE_RSSI_MAX_AGE_SEC, 0.0)
         assertEquals(constants.getDouble("rssiBoundTxDbm"), Radar6.RSSI_BOUND_TX_DBM, 0.0)
         assertEquals(constants.getDouble("rssiBoundNMin"), Radar6.RSSI_BOUND_N_MIN, 0.0)
         assertEquals(constants.getDouble("rssiBoundMarginDb"), Radar6.RSSI_BOUND_MARGIN_DB, 0.0)

@@ -260,6 +260,28 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     private var r6PointCount = 0
     private var r6ListCount = 0
 
+    /**
+     * RADAR-PRECISION F1: per-friend RSSI-vs-GPS hysteresis (2-tick enter / 10 s exit). RAM only,
+     * cleared whenever the Find session or the transport ends. Key = userId hex.
+     */
+    private val radar6Contradictions = HashMap<String, Radar6.ContradictionState>()
+    private val radar6ContradictionLock = Any()
+
+    /** F2: latest compass accuracy (deg) seen by the bridge; null = no compass reading yet. */
+    @Volatile
+    private var radar6HeadingAccuracyDeg: Double? = null
+
+    /**
+     * F4: latest compass heading, written by [setRadar6TurnHeading] on every compass update and
+     * read at the advert callback, so a turn sample is stamped with the heading at advert time.
+     */
+    @Volatile
+    private var radar6TurnHeadingDeg: Double = 0.0
+
+    /** F4: the advert timestamp of the last turn sample; the scanner may deliver a duplicate. */
+    @Volatile
+    private var radar6TurnLastAdvertMs: Long = 0L
+
     // LOC-RSSI-EST method C inputs (RAM only): per-peer RSSI + the finder's own GPS track.
     private val rssiEstLog = RssiEstSampleLog()
     private val rssiEstLock = Any()
@@ -465,6 +487,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         peerRegistry = PeerSessionRegistry(
             friendStore = PairedFriendStore(File(filesDir, "friends/paired_v1.dat")),
         )
+        // RADAR-PRECISION F4: every advert of the Find target feeds the body-turn buffer with the
+        // RAW RSSI + the heading at advert time (never the poll-time snapshot / CAL-2 value).
+        peerRegistry.onAdvertRssi = { userId, rssi, atMs ->
+            recordRadar6TurnAdvert(userId, rssi, atMs)
+        }
         stageWidgetStore = StageWidgetStore(StageCrowdAggregator())
         logV1 = LogV1Logger(
             ownUserId = ownUserId,
@@ -815,6 +842,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         netHistoryRxAt.clear()
         r6LastPointIds = emptySet()
         r6LastListIds = emptySet()
+        synchronized(radar6ContradictionLock) { radar6Contradictions.clear() }
+        radar6TurnLastAdvertMs = 0L
         if (::sharedLocation.isInitialized) {
             sharedLocation.setSharingEnabled(false)
         }
@@ -1167,8 +1196,12 @@ class LinkUpBleService : Service(), Radar6FindBridge {
      * or a no-direction list entry. NET mailbox fixes are added to the history on read so the
      * same smoothing path serves BLE and NET (60 s at read time).
      */
-    override fun radar6RadarData(nowSec: Long): Radar6RadarData {
+    override fun radar6RadarData(nowSec: Long, headingAccuracyDeg: Double?): Radar6RadarData {
         refreshRssiEstInputs()
+        // RADAR-PRECISION F2: the Find overlay and the radar must gate the bearing on the same
+        // compass accuracy; remember the latest value for service-internal Find ticks.
+        radar6HeadingAccuracyDeg = headingAccuracyDeg
+        val nowMs = System.currentTimeMillis()
         val own = ownRadarFix(nowSec)
         val ownFix = own?.let { Radar6.OwnFix(it.lat, it.lon, it.fix.accuracyM, it.fix.age) }
         val ownHistory = radar6History.ownHistory()
@@ -1181,9 +1214,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 peerId = snap.userId,
                 peerIdHex = peerIdHex,
                 nowSec = nowSec,
+                nowMs = nowMs,
                 ownFix = ownFix,
                 ownHistory = ownHistory,
-                rssiDistanceM = snap.distanceM,
+                snap = snap,
+                headingAccuracyDeg = headingAccuracyDeg,
             )
             when (val plot = state.plot) {
                 is Radar6Plot.Point ->
@@ -1212,26 +1247,29 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         )
     }
 
-    override fun radar6FindSnapshot(): Radar6FindSnapshot? {
+    override fun radar6FindSnapshot(headingAccuracyDeg: Double?): Radar6FindSnapshot? {
         val peerId = findPeer ?: return null
         val nowSec = System.currentTimeMillis() / 1000L
+        val nowMs = System.currentTimeMillis()
         val peerIdHex = peerId.toHex()
         refreshRssiEstInputs()
         val name = peerRegistry.resolveDisplayName(peerId) ?: peerId.shortHex()
         val own = ownRadarFix(nowSec)
         val ownFix = own?.let { Radar6.OwnFix(it.lat, it.lon, it.fix.accuracyM, it.fix.age) }
-        val peerSnapshot = peerRegistry.snapshots().firstOrNull { it.userId == peerId }
-        val rssi = peerSnapshot?.distanceM
+        val snap = peerRegistry.snapshots().firstOrNull { it.userId == peerId }
         // FIND-WARMTH trend input: the 1 s tick writes findLastRssi; before that (or when the
         // peer has not been seen this tick) fall back to the peer's own filtered RSSI.
-        val findRssiDbm = findLastRssi ?: peerSnapshot?.filteredRssiDbm
+        val findRssiDbm = findLastRssi ?: snap?.filteredRssiDbm
+        radar6HeadingAccuracyDeg = headingAccuracyDeg
         val state = fusedPlotFor(
             peerId = peerId,
             peerIdHex = peerIdHex,
             nowSec = nowSec,
+            nowMs = nowMs,
             ownFix = ownFix,
             ownHistory = radar6History.ownHistory(),
-            rssiDistanceM = rssi,
+            snap = snap,
+            headingAccuracyDeg = headingAccuracyDeg,
         )
         val fused = state.fused
         // Age of the newest method that actually contributed to the fused fix.
@@ -1259,6 +1297,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 rssiDbm = findRssiDbm,
                 sources = state.methodKeys,
                 imprecise = imprecise,
+                bearingKnown = plot.bearingKnown,
+                rssiOverride = plot.rssiOverride,
             )
             is Radar6Plot.ListEntry -> Radar6FindSnapshot(
                 peerIdHex = peerIdHex,
@@ -1275,6 +1315,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 rssiDbm = findRssiDbm,
                 sources = state.methodKeys,
                 imprecise = false,
+                // A list entry has no GPS fix, so it has no direction either (F2).
+                bearingKnown = false,
             )
         }
     }
@@ -1370,39 +1412,56 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         if (::logV1.isInitialized) logV1.radarPlot(peerId, detail)
     }
 
-    /** Fuse the friend's methods, then hand the fused fix to r6 (never a second "where" notion). */
+    /**
+     * Fuse the friend's methods, then hand the fused fix to r6 (never a second "where" notion).
+     * RADAR-PRECISION F1: the per-friend RSSI (and its age from the advert time) is passed to r6
+     * so a physically impossible GPS distance is overridden, and the hysteresis state is stepped
+     * after the plot so the next tick sees the result (2-tick enter, 10 s exit).
+     */
     private fun fusedPlotFor(
         peerId: Bytes8,
         peerIdHex: String,
         nowSec: Long,
+        nowMs: Long,
         ownFix: Radar6.OwnFix?,
         ownHistory: List<Radar6.Fix>,
-        rssiDistanceM: Double?,
+        snap: PeerSnapshot?,
+        headingAccuracyDeg: Double?,
     ): FusedPlotState {
         val sources = locFuseSourcesFor(peerId, peerIdHex, nowSec)
-        // LOC-FAR (6db53ab1, LOC-FUSE §8): the friend's fresh CAL-2 Kalman RSSI overrides a far indoor GPS distance.
-        val snap = peerRegistry.snapshots().firstOrNull { it.userId == peerId }
-        val rssiAgeSec = snap?.takeIf { it.lastSeenMs > 0L }?.let { (nowSec * 1000L - it.lastSeenMs) / 1000.0 }
-        val rssiDbm = rssiAgeSec?.let { snap?.filteredRssiDbm }
+        val rssiDbm = snap?.filteredRssiDbm
+        // [PeerSnapshot.lastSeenMs] is the advert time (0 = never seen): never let it go negative.
+        val rssiAgeSec = snap?.lastSeenMs?.takeIf { it > 0L }
+            ?.let { ((nowMs - it) / 1000.0).coerceAtLeast(0.0) }
+        val prev = synchronized(radar6ContradictionLock) { radar6Contradictions[peerIdHex] }
         val result = LocFuse.plotR6Fused(
             now = nowSec,
             own = ownFix,
             sources = sources,
             ownHistory = ownHistory,
             peerHistory = radar6History.history(peerIdHex),
-            rssiDistanceM = rssiDistanceM,
+            rssiDistanceM = snap?.distanceM,
             rangeM = null,
             peerMaxAgeSec = Radar6.PEER_FIX_TTL_SEC,
             rssiDbm = rssiDbm,
             rssiAgeSec = rssiAgeSec,
+            // The active hysteresis result is the only override; the first tick still falls back
+            // to the instantaneous check inside plotR6 (rssiContradicted == null).
+            rssiContradicted = prev?.active,
+            headingAccuracyDeg = headingAccuracyDeg,
         )
-        (result.plot as? Radar6Plot.Point)?.let { point ->
+        val plot = result.plot
+        if (plot is Radar6Plot.Point) {
             val fresh = rssiDbm.takeIf { rssiAgeSec != null && rssiAgeSec in 0.0..Radar6.CLOSE_RSSI_MAX_AGE_SEC }
-            logRadarPlot(peerId, peerIdHex, Radar6.logDetail(point, fresh), nowSec)
+            logRadarPlot(peerId, peerIdHex, Radar6.logDetail(plot, fresh), nowSec)
+            // Measure against the GPS distance, not the override one.
+            val contradictedNow = Radar6.rssiContradictsGps(plot.trueDistanceM, rssiDbm, rssiAgeSec)
+            val next = Radar6.rssiContradictionStep(prev, nowSec, contradictedNow)
+            synchronized(radar6ContradictionLock) { radar6Contradictions[peerIdHex] = next }
         }
         return FusedPlotState(
             fused = result.fused,
-            plot = result.plot,
+            plot = plot,
             sources = sources,
             methodKeys = locFuseMethodKeys(result.fused, sources),
         )
@@ -1634,6 +1693,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         findLastRssi = null
         findWarmerColder = Radar6FindController.WarmerColder.NONE
         radar6Turn.clear()
+        radar6TurnLastAdvertMs = 0L
         turnPeer = null
         val nowSec = System.currentTimeMillis() / 1000L
         radar6Find.enter(peerId.toHex(), nowSec)
@@ -1653,9 +1713,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         radar6Find.exit()
         findPeer = null
         radar6Turn.clear()
+        radar6TurnLastAdvertMs = 0L
         turnPeer = null
         findLastRssi = null
         findWarmerColder = Radar6FindController.WarmerColder.NONE
+        synchronized(radar6ContradictionLock) { radar6Contradictions.clear() }
         setFindGpsMode(false)
         appendLog("Find stopped")
         notifyUi()
@@ -1666,6 +1728,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     override fun startRadar6Turn(peerId: Bytes8) {
         if (findPeer != peerId) return
         turnPeer = peerId
+        // A new turn must accept its first advert even when it arrives in the same millisecond
+        // as the previous session's last one.
+        radar6TurnLastAdvertMs = 0L
         radar6Turn.start(System.currentTimeMillis() / 1000.0)
         // §7: no ids or coordinates in logs.
         appendLog("Turn capture started")
@@ -1683,6 +1748,30 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             headingDeg = headingDeg,
             rssiDbm = rssiDbm.toDouble(),
             atSec = System.currentTimeMillis() / 1000.0,
+        )
+    }
+
+    /**
+     * RADAR-PRECISION F4: the compass heading at advert time. The Activity pushes every compass
+     * update here (no per-tick turn sample any more); only [recordRadar6TurnAdvert] consumes it.
+     */
+    override fun setRadar6TurnHeading(headingDeg: Double) {
+        if (headingDeg.isFinite()) radar6TurnHeadingDeg = headingDeg
+    }
+
+    /**
+     * RADAR-PRECISION F4: one RAW advert RSSI for the Find target while a turn is running, stamped
+     * with the current heading. The scanner can deliver the same advertisement more than once with
+     * the same timestamp, so an unchanged advert time is skipped (Radar6TurnCapture has no dedupe).
+     */
+    private fun recordRadar6TurnAdvert(userId: Bytes8, rssi: Int, atMs: Long) {
+        if (findPeer != userId || !radar6Turn.isActive) return
+        if (atMs == radar6TurnLastAdvertMs) return
+        radar6TurnLastAdvertMs = atMs
+        radar6Turn.add(
+            headingDeg = radar6TurnHeadingDeg,
+            rssiDbm = rssi.toDouble(),
+            atSec = atMs / 1000.0,
         )
     }
 
@@ -1714,9 +1803,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             peerId = peerId,
             peerIdHex = peerId.toHex(),
             nowSec = nowSec,
+            nowMs = System.currentTimeMillis(),
             ownFix = ownFix,
             ownHistory = radar6History.ownHistory(),
-            rssiDistanceM = snap?.distanceM,
+            snap = snap,
+            headingAccuracyDeg = radar6HeadingAccuracyDeg,
         )
         val plot = fusedState.plot
         val actions = when (plot) {

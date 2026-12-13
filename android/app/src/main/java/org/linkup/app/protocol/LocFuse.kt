@@ -146,8 +146,11 @@ object LocFuse {
         rangeM: Int? = null,
         peerMaxAgeSec: Long? = null,
         k: Double? = null,
+        // RADAR-PRECISION F1/F2: passed straight through to r6; defaults keep every existing caller.
         rssiDbm: Double? = null,
         rssiAgeSec: Double? = null,
+        rssiContradicted: Boolean? = null,
+        headingAccuracyDeg: Double? = null,
     ): FusedPlot {
         val fused = fuseLocations(sources, now.toDouble(), k)
         val plot = Radar6.plotR6(
@@ -161,6 +164,8 @@ object LocFuse {
             peerMaxAgeSec = peerMaxAgeSec ?: Radar6.PEER_FIX_TTL_SEC,
             rssiDbm = rssiDbm,
             rssiAgeSec = rssiAgeSec,
+            rssiContradicted = rssiContradicted,
+            headingAccuracyDeg = headingAccuracyDeg,
         )
         return FusedPlot(fused, plot)
     }

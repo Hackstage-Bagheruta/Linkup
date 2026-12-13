@@ -369,6 +369,8 @@ class RadarCanvasView(context: Context) : View(context) {
 
         val rangeM = r6RangeM.coerceAtLeast(1)
         for ((userIdHex, point) in r6Points) {
+            if (!point.bearingKnown) continue // F2: drawn on the centre markers below, never at an angle
+
             val relDeg = RadarHeading.relativeBearingDeg(point.bearingDeg, headingDeg, headingUp)
             val rad = Math.toRadians(relDeg - 90.0)
             val normDist = (point.distanceM / rangeM).coerceIn(0.0, 1.0).toFloat()
@@ -396,6 +398,31 @@ class RadarCanvasView(context: Context) : View(context) {
                 ?: pairedPeers.firstOrNull { it.userId.toHex() == userIdHex }?.displayName
             val label = if (name.isNullOrBlank()) point.label else "$name \u00B7 ${point.label}"
             drawPeerPill(canvas, px, py, label)
+        }
+
+        // RADAR-PRECISION F2: a point whose direction is unknown (RSSI override / bad compass)
+        // must NOT be drawn at its bearing: proximity markers sit on a small stable ring around
+        // the centre, each with "?" and the honest label ("close by" / "~N m").
+        val unknown = r6Points.entries
+            .filter { !it.value.bearingKnown }
+            .sortedWith(compareBy({ it.value.label }, { it.key }))
+        val unknownRingR = 34f * density
+        for ((index, entry) in unknown.withIndex()) {
+            val slotDeg = if (unknown.size == 1) -90.0 else -90.0 + 360.0 * index / unknown.size
+            val rad = Math.toRadians(slotDeg)
+            val px = cx + (unknownRingR * cos(rad)).toFloat()
+            val py = cy + (unknownRingR * sin(rad)).toFloat()
+
+            blipPaint.color = violet
+            canvas.drawCircle(px, py, 6f * density, blipPaint)
+            canvas.drawCircle(px, py, 6f * density, blipStrokePaint)
+            canvas.drawText("?", px, py + 3.5f * density, blipTextPaint)
+            r6HitTargets.add(R6HitTarget(entry.key, px, py))
+
+            val name = r6Names[entry.key]
+                ?: pairedPeers.firstOrNull { it.userId.toHex() == entry.key }?.displayName
+            val label = if (name.isNullOrBlank()) entry.value.label else "$name \u00B7 ${entry.value.label}"
+            drawPeerPill(canvas, px, py, "$label \u00B7 ?")
         }
 
         if (r6ListCount > 0) {

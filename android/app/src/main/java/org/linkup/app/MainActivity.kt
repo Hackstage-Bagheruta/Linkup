@@ -71,6 +71,7 @@ import org.linkup.app.ble.OnboardingPermissionPolicy
 import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.ble.Radar6FindBridge
 import org.linkup.app.ble.Radar6FindSnapshot
+import org.linkup.app.ble.radarPeerRowLabel
 import org.linkup.app.ble.Radar6ListEntry
 import org.linkup.app.ble.StageCardState
 import org.linkup.app.ble.radar6SourceHints
@@ -380,15 +381,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             context = this,
             onHeadingChanged = { heading ->
                 currentHeadingDeg = heading
-                // LOC-RSSI-EST C2: one (heading, RSSI) pair per compass update while a turn runs.
-                if (radar6TurnActive) {
-                    val bridge = bleService as? Radar6FindBridge
-                    val peerId = radar6FindPeerBytes
-                    val rssi = radar6TurnRssiDbm
-                    if (bridge != null && peerId != null && rssi != null) {
-                        bridge.addRadar6TurnSample(peerId, heading, rssi)
-                    }
-                }
+                // RADAR-PRECISION F4: the service stamps each advert's RAW RSSI with this heading
+                // at the scanner callback, so the turn cone is not biased by the snapshot cadence.
+                (bleService as? Radar6FindBridge)?.setRadar6TurnHeading(heading)
                 runOnUiThread { updateRadarOnly() }
             },
             onSensorAccuracyChanged = { accuracy ->
@@ -1750,8 +1745,21 @@ class MainActivity : Activity(), LinkUpUiListener {
         return dirs[idx]
     }
 
+    /**
+     * RADAR-PRECISION F2: the compass accuracy as the cone half-angle the r6 model gates the
+     * bearing on (HIGH 10°, MEDIUM 20°, LOW 35°, UNRELIABLE 60°; the model's 45° limit means only
+     * an unreliable compass hides the direction).
+     */
+    private fun headingAccuracyConeDeg(): Double =
+        CompassAccuracy.coneHalfAngleDeg(currentHeadingAccuracy)
+
     private fun updateRadarOnly() {
         val svc = bleService ?: return
+        // RADAR-PRECISION F9: keep the magnetic declination in sync with the shared own fix so
+        // every heading the radar/Find uses is true north.
+        if (::compassTracker.isInitialized) {
+            compassTracker.updateReferenceLocation(svc.sharedLocation.lastLocation)
+        }
         val pairedLive = svc.peerRegistry.snapshots().filter { it.isPaired }
         syncLocationUiState(svc)
         val radar6Bridge = svc as? Radar6FindBridge
@@ -1773,7 +1781,7 @@ class MainActivity : Activity(), LinkUpUiListener {
      * [Radar6FindBridge]; otherwise the old `updateRadar` path above is untouched.
      */
     private fun renderRadar6Radar(bridge: Radar6FindBridge) {
-        val data = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
+        val data = bridge.radar6RadarData(System.currentTimeMillis() / 1000L, headingAccuracyConeDeg())
         if (data == null) {
             radarCanvas.updateRadar(currentHeadingDeg, emptyList(), currentHeadingAccuracy, radarHeadingUp)
             renderRadar6NoDirection(emptyList())
@@ -1833,13 +1841,13 @@ class MainActivity : Activity(), LinkUpUiListener {
     /** Friend card for an r6 point or no-direction row: name, distance, age, precision, Find/Close. */
     private fun showRadar6Card(peerIdHex: String) {
         val bridge = bleService as? Radar6FindBridge ?: return
-        val data = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
+        val data = bridge.radar6RadarData(System.currentTimeMillis() / 1000L, headingAccuracyConeDeg())
         val point = data?.points?.firstOrNull { it.peerIdHex == peerIdHex }
         val listEntry = data?.nearbyNoDirection?.firstOrNull { it.peerIdHex == peerIdHex }
         val name = point?.name?.takeIf { it.isNotBlank() }
             ?: listEntry?.name?.takeIf { it.isNotBlank() }
             ?: "Friend"
-        val snapshot = bridge.radar6FindSnapshot()?.takeIf { it.peerIdHex == peerIdHex }
+        val snapshot = bridge.radar6FindSnapshot(headingAccuracyConeDeg())?.takeIf { it.peerIdHex == peerIdHex }
         val distance = point?.let {
             it.label + if (it.clamped) " (beyond the current range)" else ""
         } ?: listEntry?.label ?: "Nearby, no direction"
@@ -1921,12 +1929,15 @@ class MainActivity : Activity(), LinkUpUiListener {
         val overlay = radar6FindOverlay ?: return
         val peerIdHex = radar6FindPeerId ?: return
         val bridge = bleService as? Radar6FindBridge ?: return
-        val snapshot = bridge.radar6FindSnapshot()?.takeIf { it.peerIdHex == peerIdHex }
-        val point = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
+        val snapshot = bridge.radar6FindSnapshot(headingAccuracyConeDeg())?.takeIf { it.peerIdHex == peerIdHex }
+        val point = bridge.radar6RadarData(System.currentTimeMillis() / 1000L, headingAccuracyConeDeg())
             ?.points?.firstOrNull { it.peerIdHex == peerIdHex }
         updateRadar6FindWarmth(snapshot)
         radar6TurnRssiDbm = snapshot?.rssiDbm?.roundToInt()
         val gpsRelativeBearingDeg = point?.let {
+        // RADAR-PRECISION F2: a point with an unknowable bearing must not produce an arrow at all.
+        val gpsBearingKnown = snapshot?.bearingKnown ?: point?.bearingKnown ?: true
+        val gpsRelativeBearingDeg = point?.takeIf { gpsBearingKnown }?.let {
             RadarHeading.relativeBearingDeg(it.bearingDeg, currentHeadingDeg, radarHeadingUp)
         }
         // LOC-RSSI-EST C2: once a cone exists it wins over the (possibly absent) GPS arrow.
@@ -1961,6 +1972,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 progressText = turnProgress?.let { radar6TurnProgressText(it) },
                 bearingText = turnEstimate?.let { radar6TurnBearingText(it) },
             ),
+            // A body-turn cone is a real direction; otherwise the GPS bearing must be knowable.
+            bearingKnown = turnRelativeBearingDeg != null || gpsBearingKnown,
         )
     }
 
@@ -2334,7 +2347,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 gravity = Gravity.END
             }
             rightCol.addView(TextView(this).apply {
-                text = p.proximityLabel
+                // N1 (5151407c): RSSI cannot support a sub-5 m number; the row says "Close by".
+                text = radarPeerRowLabel(p.proximityLabel, p.distanceM)
                 setTextColor(textColor)
                 textSize = 14f
                 setTypeface(null, Typeface.BOLD)

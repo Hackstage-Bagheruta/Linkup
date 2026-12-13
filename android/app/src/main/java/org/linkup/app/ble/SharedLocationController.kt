@@ -10,6 +10,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
 import android.os.Looper
+import android.os.SystemClock
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -186,7 +187,9 @@ class SharedLocationController(
             var bestCached: Location? = lastLocation
             for (p in providers) {
                 lm.getLastKnownLocation(p)?.let { loc ->
-                    if (bestCached == null || loc.time > bestCached!!.time) {
+                    // F9: order by elapsedRealtimeNanos; wall clock can jump (NTP, timezone) and an
+                    // older fix delivered late must not replace a newer one.
+                    if (bestCached == null || isNewerFix(loc, bestCached!!)) {
                         bestCached = loc
                     }
                 }
@@ -233,10 +236,37 @@ class SharedLocationController(
         ) {
             return
         }
+        // RADAR-PRECISION F9: on top of the LOC-FAR selection, order by elapsedRealtimeNanos and
+        // never let a coarse NETWORK/PASSIVE fix overwrite a fresh precise GPS fix.
+        if (!LocationFixPolicy.shouldAccept(
+                previous = prev?.let { toFixSample(it) },
+                next = toFixSample(loc),
+            )
+        ) {
+            return
+        }
         lastLocation = loc
         lastFixTimeMs = if (loc.time > 0L) loc.time else System.currentTimeMillis()
         for (l in listeners) {
             l(loc)
         }
+    }
+
+    private fun toFixSample(loc: Location): FixSample = FixSample(
+        elapsedRealtimeNanos = fixElapsedNanos(loc),
+        fromGps = loc.provider == LocationManager.GPS_PROVIDER,
+        // A fix without accuracy is the worst possible quality, not a 0 m precise fix.
+        accuracyM = if (loc.hasAccuracy()) loc.accuracy else Float.MAX_VALUE,
+    )
+
+    /** F9: `elapsedRealtimeNanos` is the only monotonic fix stamp; 0 for mocks -> process clock. */
+    private fun fixElapsedNanos(loc: Location): Long =
+        if (loc.elapsedRealtimeNanos > 0L) loc.elapsedRealtimeNanos else SystemClock.elapsedRealtimeNanos()
+
+    private fun isNewerFix(candidate: Location, current: Location): Boolean {
+        val a = fixElapsedNanos(candidate)
+        val b = fixElapsedNanos(current)
+        if (a != b) return a > b
+        return candidate.time > current.time
     }
 }

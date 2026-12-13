@@ -74,6 +74,13 @@ class PeerSessionRegistry(
     private val pairedX25519PubByUser = HashMap<Bytes8, ByteArray>()
     private val blockedPeers = HashSet<Bytes8>()
 
+    /**
+     * RADAR-PRECISION F4: optional observer for the RAW RSSI of one scan advertisement, called
+     * with the resolved user_id and the advert timestamp. RAM only (never persisted); the service
+     * uses it to stamp body-turn samples with the heading at advert time.
+     */
+    var onAdvertRssi: ((userId: Bytes8, rssi: Int, atMs: Long) -> Unit)? = null
+
     init {
         friendStore?.all()?.forEach { rec ->
             pairedFriends[rec.userId] = rec.displayName
@@ -119,6 +126,8 @@ class PeerSessionRegistry(
             it.latestAddress = address
             it.recordRssi(rssi, now)
         }
+        // F4: after the record, so a listener can never see half-updated state.
+        onAdvertRssi?.invoke(uid, rssi, now)
         return uid
     }
 
