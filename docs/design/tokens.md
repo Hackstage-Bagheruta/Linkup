@@ -93,6 +93,23 @@ Queue chips use the colour as text on the same colour at 16% (`chip` style).
 
 Alpha → ARGB byte: 5% = `0x0D`, 9% = `0x17`, 16% = `0x29`, 46% = `0x75`, 66% = `0xA8`.
 
+### 1d. FIND-WARMTH level scale
+
+Find screen (FIND-WARMTH): the friend's distance level, red → blue. Same five steps on both
+platforms — iOS resolves them as semantic system colours (`ios/LinkUp/Views/FindFriendView.swift`,
+`levelColor`), Android pins the matching ARGB in `ui/theme/LinkUpTheme.kt` (`warmth0..4`).
+Data scale only: never for buttons or brand. `ui/WarmthUi.kt` maps level → token and names no hex.
+
+| Token | Hex | System colour | Level | Word |
+|---|---|---|---|---|
+| `warmth0` | `#FF453A` | red | `VERY_HOT` | Very hot |
+| `warmth1` | `#FF9F0A` | orange | `HOT` | Hot |
+| `warmth2` | `#FFD60A` | yellow | `WARM` | Warm |
+| `warmth3` | `#30B0C7` | teal | `COOL` | Cool |
+| `warmth4` | `#0A84FF` | blue | `COLD` | Cold |
+
+No estimate at all is **not** Cold: the level is `null` and the caller keeps `textSecondary`.
+
 ## 2. Type scale
 
 Display and headings are **UPPERCASE, heavy and condensed, with tight tracking**. Body copy uses the regular

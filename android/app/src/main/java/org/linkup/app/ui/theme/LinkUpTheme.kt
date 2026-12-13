@@ -67,6 +67,22 @@ object LinkUpTheme {
     val crowd3: Int get() = CrowdScale.ORANGE
     val crowd4: Int get() = CrowdScale.RED
 
+    // --- FIND-WARMTH level scale (tokens.md §1d; iOS `FindFriendView.levelColor`) ---
+    /**
+     * The Find screen's warmth level by distance. These are the ARGB values iOS gets from the
+     * semantic `.red .orange .yellow .teal .blue` system colours, so the two platforms paint the
+     * same five steps. Data scale only: never for buttons or brand.
+     *
+     * The values live here — not in `WarmthUi` — because this is a file of record for colour
+     * values (DesignTokenSourceGuardTest); `WarmthUi` maps a level to one of these and names no
+     * hex itself.
+     */
+    val warmthVeryHot: Int = 0xFFFF453A.toInt()           // `warmth0` systemRed    #FF453A
+    val warmthHot: Int = 0xFFFF9F0A.toInt()               // `warmth1` systemOrange #FF9F0A
+    val warmthWarm: Int = 0xFFFFD60A.toInt()              // `warmth2` systemYellow #FFD60A
+    val warmthCool: Int = 0xFF30B0C7.toInt()              // `warmth3` systemTeal   #30B0C7
+    val warmthCold: Int = 0xFF0A84FF.toInt()              // `warmth4` systemBlue   #0A84FF
+
     // --- Scrims drawn over map / radar imagery (no tokens.md row; the one value lives here) ---
     /** Label / report scrim on the dark scheme (`#2C2C2E` @ 82%). */
     val scrim: Int get() = 0xD22C2C2E.toInt()

@@ -64,6 +64,18 @@ class LinkUpThemeTest {
     }
 
     @Test
+    fun warmthScaleMatchesIosSystemColours() {
+        // tokens.md §1d: iOS `FindFriendView.levelColor` returns the semantic system colours
+        // .red .orange .yellow .teal .blue; these are the ARGB values it paints on the dark scheme.
+        // Pinned here so the scale cannot drift while WarmthUi just maps level -> token.
+        assertEquals(0xFFFF453A.toInt(), LinkUpTheme.warmthVeryHot)
+        assertEquals(0xFFFF9F0A.toInt(), LinkUpTheme.warmthHot)
+        assertEquals(0xFFFFD60A.toInt(), LinkUpTheme.warmthWarm)
+        assertEquals(0xFF30B0C7.toInt(), LinkUpTheme.warmthCool)
+        assertEquals(0xFF0A84FF.toInt(), LinkUpTheme.warmthCold)
+    }
+
+    @Test
     fun scrimsStayTranslucentAndQrInkStaysMachineReadable() {
         // Scrims are overlays over map/radar/camera imagery: translucent, never opaque.
         assertTrue((LinkUpTheme.scrim ushr 24) in 1..254)

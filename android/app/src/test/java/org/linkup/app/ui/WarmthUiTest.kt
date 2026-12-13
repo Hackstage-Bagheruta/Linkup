@@ -8,6 +8,7 @@ import org.junit.Test
 import org.linkup.app.protocol.FindWarmth
 import org.linkup.app.protocol.Trend
 import org.linkup.app.protocol.WarmthLevel
+import org.linkup.app.ui.theme.LinkUpTheme
 
 /**
  * FIND-WARMTH UI (d4b9c76f) without Robolectric: the level title/colour mapping, the secondary
@@ -57,7 +58,7 @@ class WarmthUiTest {
             val state = find.update(second.toDouble(), distanceM = 1.5, rssiDbm = rssi)
             assertEquals("t=${second}s level", WarmthLevel.VERY_HOT, state.level)
             assertEquals("Very hot", WarmthUi.label(state.level))
-            assertEquals(WarmthUi.COLOR_VERY_HOT, WarmthUi.color(state.level))
+            assertEquals(LinkUpTheme.warmthVeryHot, WarmthUi.color(state.level))
         }
     }
 
