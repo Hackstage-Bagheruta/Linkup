@@ -164,6 +164,11 @@ public final class LinkUpBLEManager: NSObject,
     /// The `FRIEND_ACK` case is the one that matters: 30 s TTL, and the responder usually has **no** identified
     /// peripheral for the initiator, so `notifyNewEligibleFrame(for:)` alone connects nowhere.
     private var urgentDeliveryUntilByUserId: [Data: Date] = [:]
+    #if DEBUG
+    /// 42c15e2f (DEBUG only): obstacle filter peer IDs for 3-phone 1–2 hop relay QA (mirrors Android `setDemoBlockedPeer`).
+    private let demoBlockedLock = NSLock()
+    private var demoBlockedPeerIds: Set<Data> = []
+    #endif
     /// Last urgent `IDENTITY`-connect attempt (global rate limit for the urgent window).
     private var lastUrgentUnknownConnectAt: Date = .distantPast
     /// Extended 60 s backoff for peripherals failing with `CBError.Code.peerRemovedPairingInformation` (code 14).
@@ -465,6 +470,32 @@ public final class LinkUpBLEManager: NSObject,
         centralManager?.stopScan()
         ensureCentralScanning()
     }
+
+    #if DEBUG
+    /// 42c15e2f (DEBUG only): blocks/unblocks direct RX and outbound BLE transfers for a peer `user_id`
+    /// so 1–2 hop relay and dedup/TTL paths can be verified on a 3-phone table (mirrors Android `setDemoBlockedPeer`).
+    public func setDemoBlockedPeer(_ id: Data, _ blocked: Bool) {
+        demoBlockedLock.lock()
+        if blocked {
+            demoBlockedPeerIds.insert(id)
+        } else {
+            demoBlockedPeerIds.remove(id)
+        }
+        demoBlockedLock.unlock()
+    }
+
+    public func isDemoBlockedPeer(_ id: Data) -> Bool {
+        demoBlockedLock.lock()
+        defer { demoBlockedLock.unlock() }
+        return demoBlockedPeerIds.contains(id)
+    }
+
+    public var demoBlockedPeers: Set<Data> {
+        demoBlockedLock.lock()
+        defer { demoBlockedLock.unlock() }
+        return demoBlockedPeerIds
+    }
+    #endif
 
     /// Triggers a pass over known peers to deliver any eligible frames.
     public func triggerTransferCheck() {
@@ -1087,6 +1118,12 @@ public final class LinkUpBLEManager: NSObject,
     }
 
     private func evaluateKnownPeer(userId: Data) -> KnownPeerCandidate? {
+        #if DEBUG
+        if isDemoBlockedPeer(userId) {
+            log("Demo obstacle active -> skipping transfer to \(userId.hexString.prefix(8))")
+            return nil
+        }
+        #endif
         guard isRunning,
               (testConnectOverride != nil || centralManager?.state == .poweredOn),
               let peripheralId = latestPeripheralIdByUserId[userId]
@@ -1539,6 +1576,14 @@ public final class LinkUpBLEManager: NSObject,
             }
             return
         }
+
+        #if DEBUG
+        if isDemoBlockedPeer(identity.userId) {
+            log("Demo obstacle active -> skipping transfer to \(identity.userId.hexString.prefix(8))")
+            disconnect(peripheral)
+            return
+        }
+        #endif
 
         let eligibleFrames = eligibleFramesProvider?(identity.userId) ?? []
         cooldownBypassUserIds.remove(identity.userId)

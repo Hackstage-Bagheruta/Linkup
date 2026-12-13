@@ -30,6 +30,7 @@ import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStatus
 import org.linkup.app.protocol.HeatmapSnapshot
 import org.linkup.app.ui.theme.CrowdScale
+import org.linkup.app.ui.theme.LinkUpTheme
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -126,6 +127,9 @@ class FestivalMapView @JvmOverloads constructor(
     private lateinit var heatButton: TextView
     private lateinit var heatLegend: TextView
     private var lastReports: List<ReportSnapshot> = emptyList()
+    private var lastHeatmapRenderKey: MapHeatmapRenderKey? = null
+    private var lastReportButtonHasFix: Boolean? = null
+    private val locationThrottler = MapLocationUpdateThrottler()
     private var pendingMeetFocus: Triple<Double, Double, String?>? = null
     private var mapDocument: MapV1Document? = null
 
@@ -168,12 +172,15 @@ class FestivalMapView @JvmOverloads constructor(
         if (controller != null) {
             gpsTracker.stop()
             controller.addListener(sharedLocationListener)
+            controller.lastLon?.let { lon ->
+                controller.lastLat?.let { lat -> updateOwnLocationDot(lon, lat, force = true) }
+            }
             updateReportButtonState()
         }
     }
 
     init {
-        setBackgroundColor(Color.parseColor(MapPalette.backgroundHex(darkMode)))
+        setBackgroundColor(MapPalette.colorOf(MapPalette.backgroundHex(darkMode)))
 
         // Initialize MapLibre in strict offline mode BEFORE constructing MapView
         MapLibre.getInstance(context.applicationContext)
@@ -219,7 +226,7 @@ class FestivalMapView @JvmOverloads constructor(
         }
         controlsCol.addView(toggle3DButton, marginBottomParams(dp(8)))
         controlsCol.addView(recenterButton, marginBottomParams(dp(8)))
-        controlsCol.addView(locationButton, LinearLayout.LayoutParams(dp(44), dp(40)))
+        controlsCol.addView(locationButton, marginBottomParams(dp(8)))
         heatButton = buildControlPill("Heat").apply {
             contentDescription = "Toggle crowd heatmap"
             setOnClickListener { heatVisible = !heatVisible; refreshHeatmap() }
@@ -239,12 +246,29 @@ class FestivalMapView @JvmOverloads constructor(
         attributionView = TextView(context).apply {
             text = parsed?.metadata?.attribution ?: "\u00A9 OpenStreetMap contributors"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextColor(if (darkMode) Color.parseColor("#D1D5DB") else Color.parseColor("#1F2937"))
+            setTextColor(
+                MapPalette.colorOf(
+                    if (darkMode) MapPalette.LABEL_MUTED_DARK_HEX else MapPalette.LABEL_MUTED_LIGHT_HEX,
+                ),
+            )
             setPadding(dp(10), dp(4), dp(10), dp(4))
             background = GradientDrawable().apply {
                 cornerRadius = dp(10).toFloat()
-                setColor(if (darkMode) Color.argb(205, 17, 19, 24) else Color.argb(225, 255, 255, 255))
-                setStroke(dp(1), if (darkMode) Color.argb(45, 255, 255, 255) else Color.argb(35, 0, 0, 0))
+                setColor(
+                    if (darkMode) {
+                        MapPalette.scrimOver(MapPalette.BG_DARK_HEX, 0.804f)
+                    } else {
+                        MapPalette.scrimOver(MapPalette.INK_ON_DARK_HEX, 0.882f)
+                    },
+                )
+                setStroke(
+                    dp(1),
+                    if (darkMode) {
+                        MapPalette.scrimOver(MapPalette.INK_ON_DARK_HEX, 0.176f)
+                    } else {
+                        MapPalette.scrimOver(MapPalette.SHADOW_HEX, 0.137f)
+                    },
+                )
             }
         }
         val attrParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
@@ -255,10 +279,10 @@ class FestivalMapView @JvmOverloads constructor(
         }
         addView(attributionView, attrParams)
         heatLegend = TextView(context).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(LinkUpTheme.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setPadding(dp(8), dp(4), dp(8), dp(4))
-            setBackgroundColor(Color.argb(210, 17, 19, 24))
+            setBackgroundColor(MapPalette.scrimOver(MapPalette.BG_DARK_HEX, 0.824f))
             visibility = GONE
         }
         addView(heatLegend, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
@@ -343,6 +367,8 @@ class FestivalMapView @JvmOverloads constructor(
         meetPinSource = null
         reportsSource = null
         heatSource = null
+        lastHeatmapRenderKey = null
+        locationThrottler.reset()
     }
 
     /** VENUE-HALO: updates GPS fix and auto-switches venue when in Auto (GPS) mode. */
@@ -403,10 +429,13 @@ class FestivalMapView @JvmOverloads constructor(
     private fun loadVenueGeoJson(venue: VenueEntry): MapV1Document? {
         val candidates = listOf(venue.assetPath, venue.geojson, MapV1Parser.ASSET_PATH).distinct()
         for (path in candidates) {
-            val parsed = runCatching {
-                val raw = context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
-                MapV1Parser.parseAndValidate(raw)
-            }.getOrNull()
+            val cacheKey = "${venue.id}:$path"
+            val parsed = MapVenueDocumentCache.getOrLoad(cacheKey) {
+                runCatching {
+                    val raw = context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    MapV1Parser.parseAndValidate(raw)
+                }.getOrNull()
+            }
             if (parsed != null) return parsed
         }
         return null
@@ -484,16 +513,27 @@ class FestivalMapView @JvmOverloads constructor(
 
     fun updateReportButtonState() {
         val hasFix = currentFreshFix() != null
+        if (lastReportButtonHasFix == hasFix) return
+        lastReportButtonHasFix = hasFix
         reportButton.alpha = if (hasFix) 1f else 0.48f
-        reportButton.setTextColor(if (hasFix) Color.BLACK else Color.WHITE)
+        // `crowd3` while a fresh fix exists (urgency), the dark scrim when disabled (tokens.md §1c + rule 2).
+        reportButton.setTextColor(if (hasFix) LinkUpTheme.onAccent else LinkUpTheme.textPrimary)
         reportButton.background = GradientDrawable().apply {
             cornerRadius = dp(20).toFloat()
-            setColor(if (hasFix) Color.parseColor("#FF9F1C") else Color.argb(210, 44, 44, 46))
-            setStroke(dp(1), if (hasFix) Color.parseColor("#FFB347") else Color.argb(65, 255, 255, 255))
+            setColor(if (hasFix) CrowdScale.ORANGE else LinkUpTheme.scrim)
+            setStroke(
+                dp(1),
+                if (hasFix) {
+                    MapPalette.colorOf(MapPalette.REPORT_STROKE_HEX)
+                } else {
+                    MapPalette.scrimOver(MapPalette.INK_ON_DARK_HEX, 0.255f)
+                },
+            )
         }
     }
 
     fun setReports(reports: List<ReportSnapshot>) {
+        if (reports == lastReports) return
         lastReports = reports
         reportsSource?.setGeoJson(buildReportsGeoJson(reports))
     }
@@ -504,20 +544,24 @@ class FestivalMapView @JvmOverloads constructor(
     }
 
     private fun refreshHeatmap() {
-        val features = JSONArray()
         val snapshot = heatSnapshot
-        if (heatVisible && activeVenueHasHeatmap && snapshot != null) {
-            val zones = heatZones
-            if (zones != null) for (i in 0 until zones.length()) {
-                val zone = zones.getJSONObject(i)
-                val level = snapshot.levels.getOrNull(zone.getInt("id"))
-                val color = if (level == null) "#808080" else String.format("#%06X", CrowdScale.colorForLevel(level) and 0xffffff)
-                features.put(JSONObject().put("type", "Feature")
-                    .put("properties", JSONObject().put("color", color))
-                    .put("geometry", JSONObject().put("type", "Polygon").put("coordinates", zone.getJSONArray("polygon"))))
+        val renderKey = MapHeatmapRenderKey.of(heatVisible, activeVenueHasHeatmap, snapshot)
+        if (renderKey != lastHeatmapRenderKey) {
+            val features = JSONArray()
+            if (heatVisible && activeVenueHasHeatmap && snapshot != null) {
+                val zones = heatZones
+                if (zones != null) for (i in 0 until zones.length()) {
+                    val zone = zones.getJSONObject(i)
+                    val level = snapshot.levels.getOrNull(zone.getInt("id"))
+                    val color = if (level == null) MapPalette.HEAT_UNKNOWN_HEX else MapPalette.hexOf(CrowdScale.colorForLevel(level))
+                    features.put(JSONObject().put("type", "Feature")
+                        .put("properties", JSONObject().put("color", color))
+                        .put("geometry", JSONObject().put("type", "Polygon").put("coordinates", zone.getJSONArray("polygon"))))
+                }
             }
+            heatSource?.setGeoJson(JSONObject().put("type", "FeatureCollection").put("features", features).toString())
+            if (heatSource != null) lastHeatmapRenderKey = renderKey
         }
-        heatSource?.setGeoJson(JSONObject().put("type", "FeatureCollection").put("features", features).toString())
         if (::heatButton.isInitialized) heatButton.visibility = if (activeVenueHasHeatmap) VISIBLE else GONE
         if (::heatLegend.isInitialized) {
             heatLegend.visibility = if (heatVisible && activeVenueHasHeatmap) VISIBLE else GONE
@@ -526,7 +570,7 @@ class FestivalMapView @JvmOverloads constructor(
                 heatLegend.text = "Crowd: no current data"
             } else {
                 val labels = listOf("● Quiet / Easy", "● Busy", "● Crowded", "● Packed", "● Unknown")
-                val colors = listOf(CrowdScale.GREEN, CrowdScale.YELLOW, CrowdScale.ORANGE, CrowdScale.RED, Color.LTGRAY)
+                val colors = listOf(CrowdScale.GREEN, CrowdScale.YELLOW, CrowdScale.ORANGE, CrowdScale.RED, MapPalette.colorOf(MapPalette.HEAT_UNKNOWN_HEX))
                 val legend = android.text.SpannableStringBuilder()
                 labels.forEachIndexed { index, label ->
                     if (index > 0) legend.append("  ")
@@ -657,8 +701,10 @@ class FestivalMapView @JvmOverloads constructor(
         val styleJson = MapStyleBuilder.buildOfflineBaseStyleJson(darkMode)
         map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
             populateOfflineStyle(style, doc)
-            gpsTracker.lastLon?.let { lon ->
-                gpsTracker.lastLat?.let { lat -> updateOwnLocationDot(lon, lat) }
+            val initLon = sharedLocation?.lastLon ?: gpsTracker.lastLon
+            val initLat = sharedLocation?.lastLat ?: gpsTracker.lastLat
+            if (initLon != null && initLat != null) {
+                updateOwnLocationDot(initLon, initLat, force = true)
             }
         }
 
@@ -710,15 +756,21 @@ class FestivalMapView @JvmOverloads constructor(
         val density = resources.displayMetrics.density
         val kindsNeeded = doc.features.map { it.kind }.toSet()
         for (kind in kindsNeeded) {
-            style.addImage("poi_$kind", MapIconFactory.createPoiBadgeBitmap(kind, density))
+            val id = "poi_$kind"
+            if (style.getImage(id) == null) {
+                style.addImage(id, MapIconFactory.createPoiBadgeBitmap(kind, density))
+            }
         }
         for (feat in doc.features) {
             val labelText = feat.name
             if (!labelText.isNullOrEmpty() && feat.kind != "area" && feat.kind != "fence" && feat.kind != "path") {
-                style.addImage(
-                    "lbl_${feat.id}",
-                    MapIconFactory.createLabelPillBitmap(labelText, feat.kind, darkMode, density),
-                )
+                val id = "lbl_${feat.id}"
+                if (style.getImage(id) == null) {
+                    style.addImage(
+                        id,
+                        MapIconFactory.createLabelPillBitmap(labelText, feat.kind, darkMode, density),
+                    )
+                }
             }
         }
     }
@@ -739,7 +791,10 @@ class FestivalMapView @JvmOverloads constructor(
         style.addSource(anchSrc)
         val locSrc = GeoJsonSource(
             MapStyleBuilder.SOURCE_OWN_LOCATION,
-            MapStyleBuilder.buildOwnLocationGeoJson(gpsTracker.lastLon, gpsTracker.lastLat),
+            MapStyleBuilder.buildOwnLocationGeoJson(
+                sharedLocation?.lastLon ?: gpsTracker.lastLon,
+                sharedLocation?.lastLat ?: gpsTracker.lastLat,
+            ),
         )
         ownLocationSource = locSrc
         style.addSource(locSrc)
@@ -855,23 +910,33 @@ class FestivalMapView @JvmOverloads constructor(
         }
         style.addLayer(poiLayer)
 
-        // 8. Feature name pill labels (stages prioritized & always visible)
-        val labelLayer = SymbolLayer(MapStyleBuilder.LAYER_LABELS, MapStyleBuilder.SOURCE_ANCHORS).apply {
-            setFilter(Expression.eq(Expression.get("has_label"), Expression.literal(true)))
+        // 8. Feature name pill labels (stages prioritized & always visible).
+        // `icon-allow-overlap` is NOT data-driven in MapLibre — a `get` / `==` expression there is
+        // rejected with "data expressions not supported" (MAP-LABELS 4b18ff82), so the old
+        // `match(is_stage, ...)` never applied. Per-feature overlap is expressed the only way the SDK
+        // allows: two layers with a LITERAL allow-overlap and complementary filters. POI labels go
+        // first so the always-visible stage labels are drawn above them.
+        val poiLabelLayer = SymbolLayer(MapStyleBuilder.LAYER_LABELS, MapStyleBuilder.SOURCE_ANCHORS).apply {
+            setFilter(MapStyleExpressions.poiLabelFilter())
             setProperties(
                 PropertyFactory.iconImage(Expression.get("label_id")),
                 PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
                 PropertyFactory.iconOffset(arrayOf(0f, -18f)),
-                PropertyFactory.iconAllowOverlap(
-                    Expression.match(
-                        Expression.get("is_stage"),
-                        Expression.literal(false),
-                        Expression.stop(true, true),
-                    )
-                ),
+                PropertyFactory.iconAllowOverlap(false),
             )
         }
-        style.addLayer(labelLayer)
+        style.addLayer(poiLabelLayer)
+        val stageLabelLayer = SymbolLayer(MapStyleBuilder.LAYER_LABELS_STAGE, MapStyleBuilder.SOURCE_ANCHORS).apply {
+            setFilter(MapStyleExpressions.stageLabelFilter())
+            setProperties(
+                PropertyFactory.iconImage(Expression.get("label_id")),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                PropertyFactory.iconOffset(arrayOf(0f, -18f)),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+            )
+        }
+        style.addLayer(stageLabelLayer)
 
         // 9. Own GPS blue dot + soft translucent accuracy halo
         val locHalo = CircleLayer(MapStyleBuilder.LAYER_OWN_LOCATION_HALO, MapStyleBuilder.SOURCE_OWN_LOCATION).apply {
@@ -885,7 +950,7 @@ class FestivalMapView @JvmOverloads constructor(
         // 10. MEET-1 meeting-point highlight pin
         val meetHalo = CircleLayer(LAYER_MEET_PIN_HALO, SOURCE_MEET_PIN).apply {
             setProperties(
-                PropertyFactory.circleColor("#FF453A"),
+                PropertyFactory.circleColor(MapPalette.MEET_PIN_HEX),
                 PropertyFactory.circleOpacity(0.28f),
                 PropertyFactory.circleRadius(22f),
                 PropertyFactory.circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
@@ -893,9 +958,9 @@ class FestivalMapView @JvmOverloads constructor(
         }
         val meetDot = CircleLayer(LAYER_MEET_PIN_DOT, SOURCE_MEET_PIN).apply {
             setProperties(
-                PropertyFactory.circleColor("#FF453A"),
+                PropertyFactory.circleColor(MapPalette.MEET_PIN_HEX),
                 PropertyFactory.circleRadius(8.5f),
-                PropertyFactory.circleStrokeColor("#FFFFFF"),
+                PropertyFactory.circleStrokeColor(MapPalette.INK_ON_DARK_HEX),
                 PropertyFactory.circleStrokeWidth(2.5f),
                 PropertyFactory.circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
             )
@@ -904,15 +969,9 @@ class FestivalMapView @JvmOverloads constructor(
         style.addLayer(meetDot)
         val reportsDotLayer = CircleLayer(LAYER_REPORTS_DOT, SOURCE_REPORTS).apply {
             setProperties(
-                PropertyFactory.circleColor(
-                    Expression.switchCase(
-                        Expression.eq(Expression.get("escalated"), Expression.literal(true)),
-                        Expression.literal("#FF453A"),
-                        Expression.literal("#FF9F1C"),
-                    )
-                ),
+                PropertyFactory.circleColor(MapStyleExpressions.reportsDotColor()),
                 PropertyFactory.circleRadius(13f),
-                PropertyFactory.circleStrokeColor("#FFFFFF"),
+                PropertyFactory.circleStrokeColor(MapPalette.INK_ON_DARK_HEX),
                 PropertyFactory.circleStrokeWidth(2f),
             )
         }
@@ -933,7 +992,7 @@ class FestivalMapView @JvmOverloads constructor(
             setProperties(
                 PropertyFactory.circleColor(MapPalette.OWN_LOCATION_HEX),
                 PropertyFactory.circleRadius(7f),
-                PropertyFactory.circleStrokeColor("#FFFFFF"),
+                PropertyFactory.circleStrokeColor(MapPalette.INK_ON_DARK_HEX),
                 PropertyFactory.circleStrokeWidth(2.5f),
             )
         }
@@ -941,7 +1000,12 @@ class FestivalMapView @JvmOverloads constructor(
         style.addLayer(locDot)
     }
 
-    private fun updateOwnLocationDot(lon: Double, lat: Double) {
+    private fun updateOwnLocationDot(lon: Double, lat: Double, force: Boolean = false) {
+        if (!force && !locationThrottler.shouldEmit(System.currentTimeMillis(), lat, lon)) return
+        if (force) {
+            locationThrottler.reset()
+            locationThrottler.shouldEmit(System.currentTimeMillis(), lat, lon)
+        }
         ownLocationSource?.setGeoJson(MapStyleBuilder.buildOwnLocationGeoJson(lon, lat))
     }
 
@@ -988,11 +1052,24 @@ class FestivalMapView @JvmOverloads constructor(
         gravity = Gravity.CENTER
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        setTextColor(if (darkMode) Color.WHITE else Color.parseColor("#111318"))
+        setTextColor(if (darkMode) LinkUpTheme.textPrimary else MapPalette.colorOf(MapPalette.INK_ON_LIGHT_HEX))
         background = GradientDrawable().apply {
             cornerRadius = dp(12).toFloat()
-            setColor(if (darkMode) Color.argb(220, 28, 32, 42) else Color.argb(235, 255, 255, 255))
-            setStroke(dp(1), if (darkMode) Color.argb(55, 255, 255, 255) else Color.argb(40, 0, 0, 0))
+            setColor(
+                if (darkMode) {
+                    MapPalette.scrimOver(MapPalette.CONTROL_FILL_DARK_HEX, 0.863f)
+                } else {
+                    MapPalette.scrimOver(MapPalette.INK_ON_DARK_HEX, 0.922f)
+                },
+            )
+            setStroke(
+                dp(1),
+                if (darkMode) {
+                    MapPalette.scrimOver(MapPalette.INK_ON_DARK_HEX, 0.216f)
+                } else {
+                    MapPalette.scrimOver(MapPalette.SHADOW_HEX, 0.157f)
+                },
+            )
         }
     }
 
@@ -1031,7 +1108,7 @@ class FestivalMapView @JvmOverloads constructor(
         val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = LinkUpTheme.textPrimary
             textSize = 13f * density
             textAlign = Paint.Align.CENTER
         }

@@ -25,6 +25,7 @@ import {
   haversineMeters,
   normalizeDegrees,
 } from './rssi_est.mjs';
+import { Cal2RssiTracker } from '../signal/cal2_rssi.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OUT_PATH = path.join(__dirname, 'traces', 'rssi_est_vectors.json');
@@ -204,12 +205,50 @@ function buildVectors() {
     makeTurnTrace({ id: 'turn_null_too_few_samples', seed: 403, trueBearingDeg: 90, shadowDb: 16, noiseSigmaDb: 2.0, count: 5 }),
   ];
 
+  // RADAR-PRECISION F4 (5151407c): the same 12 s turn at 10 adverts/s, fed RAW vs through CAL-2 (p75 2 s +
+  // Kalman). The filter lag biases the bearing by tens of degrees in the turn direction; raw is unbiased.
+  // Ports replay `samples` through estimateBearingFromTurn; the generator alone runs CAL-2.
+  const turnLag = [];
+  for (const [dir, sign] of [['cw', 1], ['ccw', -1]]) {
+    const rng = mulberry32(dir === 'cw' ? 501 : 502);
+    const trueBearingDeg = 90;
+    const raw = [];
+    const filtered = [];
+    const tracker = new Cal2RssiTracker();
+    const count = 120;
+    for (let i = 0; i < count; i += 1) {
+      const t = 2000 + i * 0.1;
+      const h = normalizeDegrees(sign * (360 * i) / count);
+      const deltaRad = (h - trueBearingDeg) * DEG_TO_RAD;
+      const rssi = -62 - 0.5 * 14 * (1 - Math.cos(deltaRad)) + gaussian(rng, 4.0);
+      raw.push({ headingDeg: round(h, 2), rssi: round(rssi, 2) });
+      const f = tracker.update(rssi, t).filteredRssiDbm;
+      filtered.push({ headingDeg: round(h, 2), rssi: round(f, 2) });
+    }
+    for (const [kind, samples] of [['raw', raw], ['filtered', filtered]]) {
+      const est = estimateBearingFromTurn(samples);
+      turnLag.push({
+        id: `turn_lag_${kind}_${dir}_10hz_12s`,
+        input: kind,
+        trueBearingDeg,
+        samples,
+        expected: est && {
+          bearingDeg: round(est.bearingDeg, 4),
+          spreadDeg: round(est.spreadDeg, 4),
+          samplesUsed: est.samplesUsed,
+          errorDeg: round(angleDiffDeg(est.bearingDeg, trueBearingDeg), 3),
+        },
+      });
+    }
+  }
+
   return {
     schema: 'linkup-loc-rssi-est-vectors-v1',
     float_tolerance: 1e-4,
     constants: RSSI_EST,
     walk: walkCases,
     turn: turnCases,
+    turn_lag: turnLag,
   };
 }
 

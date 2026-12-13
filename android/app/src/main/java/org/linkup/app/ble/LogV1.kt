@@ -42,6 +42,9 @@ enum class LogV1Event(val wireName: String) {
      */
     PAIRING_ACK_QUEUED("pairing_ack_queued"),
     PAIRING_ACK_TX_PATH("pairing_ack_tx_path"),
+
+    /** LOC-FAR (`6db53ab1`, LOC-FUSE §8): one r6 GPS point as buckets. Never coordinates. */
+    RADAR_PLOT("radar_plot"),
 }
 
 data class LogV1Record(
@@ -195,12 +198,16 @@ class JsonlRingLogStore(
 
 /**
  * Typed LOG-v1 event emitter backed by [JsonlRingLogStore].
+ *
+ * AUDIT-X: [enabled] defaults to `false` so a new construction site that forgets the gate cannot
+ * ship the peer log into a release build (AUDIT-5 wired the production site to
+ * `enabled = BuildConfig.DEBUG`; this makes the class fail closed instead of fail open).
  */
 class LogV1Logger(
     ownUserId: Bytes8,
     val store: JsonlRingLogStore,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
 ) {
     private val devHex: String = ownUserId.toHex()
 
@@ -398,6 +405,10 @@ class LogV1Logger(
     /** TE-0 addendum `relay_stats`: cumulative relay counters, written every 60 s while transport runs. */
     fun relayStats(detail: Map<String, Any?>): LogV1Record =
         emit(LogV1Event.RELAY_STATS, detail = detail)
+
+    /** LOC-FAR `radar_plot`: [detail] from `Radar6.logDetail` (buckets + label + rssi_override only). */
+    fun radarPlot(peerId: Bytes8, detail: Map<String, Any?>): LogV1Record =
+        emit(LogV1Event.RADAR_PLOT, peer = peerId, detail = detail)
 
     /**
      * PAIR-ACK: a `FRIEND_ACK` (or `RECEIPT`) was queued. `had_identified_link == false` is the case that

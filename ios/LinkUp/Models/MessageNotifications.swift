@@ -6,32 +6,28 @@ import UserNotifications
 
 // MARK: - First-run order
 
-/// First-launch steps, same order as Android `FirstRunSequencer`: username → notifications → Bluetooth.
-/// Bluetooth has no step of its own here: the system prompt appears when the BLE manager starts, which
-/// happens only once the sequencer reaches `.done`.
+/// First-launch steps (task 11a6cd45, audit be1b09e0 §5): **username → Bluetooth**. Two steps, and the only
+/// OS prompt the first run can produce is Bluetooth, from an explicit button on step 2.
+///
+/// Notifications, camera and location are NOT part of the first run: they are asked just-in-time by the screen
+/// that needs them (announcements, QR scanner, map), so no optional permission can stack on top of onboarding.
 enum FirstRunStep: Equatable, Sendable {
     case username
-    case notifications
-    /// The notification permission status is still being read; show nothing yet (no BLE prompt either).
-    case waiting
+    /// The single Bluetooth explainer ("Enable Bluetooth" / "Not now" → Limited Read-Only Mode).
+    case bluetooth
     case done
 }
 
 enum FirstRunSequencer {
     /// - Parameters:
     ///   - needsUsername: username onboarding (LOW-8) is still pending.
-    ///   - notificationStepDone: the explainer card was answered once ("Allow" or "Not now").
-    ///   - authStatus: system notification status, `nil` while unknown.
-    static func step(
-        needsUsername: Bool,
-        notificationStepDone: Bool,
-        authStatus: AnnouncementNotificationAuthStatus?
-    ) -> FirstRunStep {
+    ///   - bluetoothStepAnswered: the Bluetooth explainer was answered once ("Enable" or "Not now").
+    /// - Returns: the step to show. Nothing here reads a permission status, so step 1 can never be preceded or
+    ///   interrupted by an OS prompt, and returning from Settings never re-opens a step.
+    static func step(needsUsername: Bool, bluetoothStepAnswered: Bool) -> FirstRunStep {
         if needsUsername { return .username }
-        if notificationStepDone { return .done }
-        guard let authStatus else { return .waiting }
-        // Asked once: only when the system has never asked. Already allowed or denied → straight on.
-        return authStatus == .notDetermined ? .notifications : .done
+        if bluetoothStepAnswered { return .done }
+        return .bluetooth
     }
 
     /// "Notifications are off · Turn on" banner (Settings and Conversations).
@@ -68,11 +64,14 @@ enum MessageNotificationPolicy {
         var appIsActive: Bool
         var authorized: Bool
         var hidePreviews: Bool
+        /// "Mute alerts" (Android parity, NotificationPolicy `isMuted`): no message notification at all.
+        var muted: Bool = false
     }
 
     /// The notification to post, or `nil` when none should be shown.
     static func content(for input: Input) -> MessageNotificationContent? {
         guard input.authorized,
+              !input.muted,
               input.isNewMessage,
               !input.isOutgoing,
               let friendName = input.friendName else { return nil }
@@ -85,6 +84,18 @@ enum MessageNotificationPolicy {
             threadIdentifier: "linkup.chat.\(friendHex)",
             friendIdHex: friendHex
         )
+    }
+
+    /// Organizer announcement (LOW-5) notification: Android `NotificationPolicy.shouldNotifyBroadcast`. The
+    /// announcement itself still shows in the app; only the system notification is suppressed when muted.
+    static func shouldNotifyAnnouncement(muted: Bool, isDuplicate: Bool) -> Bool {
+        !muted && !isDuplicate
+    }
+
+    /// "Notifications are off · Turn on" banner: system permission denied (NOTIF-1) or alerts muted in LinkUp
+    /// (Android `shouldShowNotificationsOffBanner`: `isMuted` → banner; tapping it unmutes).
+    static func showsOffBanner(systemDenied: Bool, muted: Bool) -> Bool {
+        systemDenied || muted
     }
 }
 

@@ -26,7 +26,9 @@ import kotlin.math.max
  * 5. **Trend** is only a secondary arrow. It compares the newest RSSI sample with the newest sample
  *    that is at least 4 s older; a change of at least 3 dB is CLOSER/FARTHER, otherwise NONE.
  *    RSSI samples older than 10 s are pruned. No arrow is produced during the first 6 s
- *    (inclusive) of a Find session: `now - startedAt > 6`.
+ *    (inclusive) of a Find session: `now - startedAt > 6`. `startedAt` is the `now` of the
+ *    session's first step; [reset] starts a new session, restarting the warm-up and making the
+ *    first post-restart level `changed = false`.
  * 6. **Null / insufficient distance**: a non-finite median keeps the previous level. Before any
  *    level exists the level is `null` (the UI shows "no estimate"), not COLD. [WarmthState.changed]
  *    is true only when the new level differs from the previous non-null level (one haptic per
@@ -88,10 +90,21 @@ class FindWarmth(private val medianWindowSec: Double = MEDIAN_WINDOW_SEC) {
         val changed = previous != null && level != null && level != previous
         lastLevel = level
 
-        return WarmthState(level = level, distanceM = median, trend = trend, changed = changed)
+        return WarmthState(
+            level = level,
+            distanceM = median,
+            trend = trend,
+            changed = changed,
+            startedAt = startedAt,
+        )
     }
 
-    /** Forgets the median window, the level, the session warm-up and the RSSI history. */
+    /**
+     * New Find session: forgets the median window, the level, the session warm-up and the RSSI
+     * history. Call this **before** the first [update] of a reopened Find (input `restart` in the
+     * shared vectors); the next update starts `startedAt` at its `now`, restarts the 6 s warm-up
+     * and reports `changed = false` because there is no previous level to change from.
+     */
     fun reset() {
         samples.clear()
         rssiSamples.clear()
@@ -300,10 +313,13 @@ data class WarmthRssiSample(
  * @property trend secondary Kalman-RSSI trend; [Trend.NONE] unless the 3 dB / 4 s rule is met
  *   after the 6 s warm-up.
  * @property changed true only when [level] differs from the previous non-null level.
+ * @property startedAt the `now` of the first step of the current Find session (or of the step
+ *   after [FindWarmth.reset]); the 6 s trend warm-up is measured from here.
  */
 data class WarmthState(
     val level: WarmthLevel?,
     val distanceM: Double?,
     val trend: Trend,
     val changed: Boolean,
+    val startedAt: Double,
 )

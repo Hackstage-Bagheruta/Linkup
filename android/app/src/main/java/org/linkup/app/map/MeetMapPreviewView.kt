@@ -127,7 +127,7 @@ class MeetMapPreviewView(
 
     private val density = resources.displayMetrics.density
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor(MapPalette.BG_DARK_HEX)
+        color = MapPalette.colorOf(MapPalette.BG_DARK_HEX)
         style = Paint.Style.FILL
     }
     private val polyFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -143,7 +143,7 @@ class MeetMapPreviewView(
         strokeJoin = Paint.Join.ROUND
     }
     private val pinHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(72, 255, 69, 58)
+        color = MapPalette.scrimOver(MapPalette.MEET_PIN_HEX, 0.282f)
         style = Paint.Style.FILL
     }
     private val pinBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -151,7 +151,7 @@ class MeetMapPreviewView(
         style = Paint.Style.FILL
     }
     private val pinRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+        color = LinkUpTheme.textPrimary
         style = Paint.Style.STROKE
         strokeWidth = 2f * density
     }
@@ -196,16 +196,16 @@ class MeetMapPreviewView(
                     if (idx == 0) drawPath.moveTo(x, y) else drawPath.lineTo(x, y)
                 }
                 drawPath.close()
-                val baseColor = Color.parseColor(MapPalette.hexForKind(poly.kind, darkMode = true))
+                val baseColor = MapPalette.colorOf(MapPalette.hexForKind(poly.kind, darkMode = true))
                 val isHighlighted = poly.id == poiId
                 polyFillPaint.color = if (poly.kind == "area" || poly.kind == "camping") {
                     baseColor
                 } else {
-                    Color.argb(if (isHighlighted) 235 else 175, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+                    LinkUpTheme.withAlpha(baseColor, if (isHighlighted) 0.922f else 0.686f)
                 }
                 canvas.drawPath(drawPath, polyFillPaint)
                 if (isHighlighted) {
-                    polyStrokePaint.color = Color.WHITE
+                    polyStrokePaint.color = LinkUpTheme.textPrimary
                     canvas.drawPath(drawPath, polyStrokePaint)
                 }
             }
@@ -218,7 +218,7 @@ class MeetMapPreviewView(
                     val y = toY(pt[1])
                     if (idx == 0) drawPath.moveTo(x, y) else drawPath.lineTo(x, y)
                 }
-                linePaint.color = Color.parseColor(MapPalette.hexForKind(line.kind, darkMode = true))
+                linePaint.color = MapPalette.colorOf(MapPalette.hexForKind(line.kind, darkMode = true))
                 linePaint.strokeWidth = (if (line.kind == "path") 2.2f else 1.2f) * density
                 canvas.drawPath(drawPath, linePaint)
             }
@@ -227,7 +227,7 @@ class MeetMapPreviewView(
                 val x = toX(pt.lon)
                 val y = toY(pt.lat)
                 if (x < -12f || x > w + 12f || y < -12f || y > h + 12f) continue
-                polyFillPaint.color = Color.parseColor(MapPalette.hexForKind(pt.kind, darkMode = true))
+                polyFillPaint.color = MapPalette.colorOf(MapPalette.hexForKind(pt.kind, darkMode = true))
                 canvas.drawCircle(x, y, 3.5f * density, polyFillPaint)
             }
         }

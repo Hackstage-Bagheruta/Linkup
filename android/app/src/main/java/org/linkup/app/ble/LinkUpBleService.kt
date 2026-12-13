@@ -66,6 +66,7 @@ import org.linkup.app.protocol.Radar6
 import org.linkup.app.protocol.Radar6FindController
 import org.linkup.app.protocol.Radar6FixHistory
 import org.linkup.app.protocol.Radar6Plot
+import org.linkup.app.protocol.Radar6TurnCapture
 import org.linkup.app.protocol.QrParseResult
 import org.linkup.app.protocol.QrPayload
 import org.linkup.app.protocol.QrPayloadCodec
@@ -245,6 +246,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     // RADAR-6 Phase 2: RAM-only r6 smoothing history + Find state machine. See Radar6FindBridge.
     private val radar6History = Radar6FixHistory()
     private val radar6Find = Radar6FindController()
+    /** LOC-RSSI-EST C2 body-turn buffer (RAM only, ~20 s window). */
+    private val radar6Turn = Radar6TurnCapture()
+    private var turnPeer: Bytes8? = null
     @Volatile
     private var findPeer: Bytes8? = null
     private var findGpsMode = false
@@ -797,6 +801,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         // RADAR-6 Phase 2: end Find and drop the RAM-only smoothing history.
         radar6Find.exit()
         findPeer = null
+        radar6Turn.clear()
+        turnPeer = null
         findLastRssi = null
         findWarmerColder = Radar6FindController.WarmerColder.NONE
         setFindGpsMode(false)
@@ -1214,7 +1220,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         val name = peerRegistry.resolveDisplayName(peerId) ?: peerId.shortHex()
         val own = ownRadarFix(nowSec)
         val ownFix = own?.let { Radar6.OwnFix(it.lat, it.lon, it.fix.accuracyM, it.fix.age) }
-        val rssi = peerRegistry.snapshots().firstOrNull { it.userId == peerId }?.distanceM
+        val peerSnapshot = peerRegistry.snapshots().firstOrNull { it.userId == peerId }
+        val rssi = peerSnapshot?.distanceM
+        // FIND-WARMTH trend input: the 1 s tick writes findLastRssi; before that (or when the
+        // peer has not been seen this tick) fall back to the peer's own filtered RSSI.
+        val findRssiDbm = findLastRssi ?: peerSnapshot?.filteredRssiDbm
         val state = fusedPlotFor(
             peerId = peerId,
             peerIdHex = peerIdHex,
@@ -1246,7 +1256,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 accuracyM = plot.peer.accuracyM,
                 warmerColder = findWarmerColder,
                 sessionCount = radar6Find.sessionCount,
-                rssiDbm = findLastRssi?.toInt(),
+                rssiDbm = findRssiDbm,
                 sources = state.methodKeys,
                 imprecise = imprecise,
             )
@@ -1262,7 +1272,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                 accuracyM = null,
                 warmerColder = findWarmerColder,
                 sessionCount = radar6Find.sessionCount,
-                rssiDbm = findLastRssi?.toInt(),
+                rssiDbm = findRssiDbm,
                 sources = state.methodKeys,
                 imprecise = false,
             )
@@ -1347,6 +1357,19 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         return collectLocFuseSources(ble, net, rssi)
     }
 
+    /** LOC-FAR: last `radar_plot` detail + time per friend (RAM only). */
+    private val radarPlotLogState = HashMap<String, Pair<Map<String, Any>, Long>>()
+
+    /** LOG-v1 `radar_plot`: at most once per friend per 30 s unless the detail changes. Never coordinates. */
+    private fun logRadarPlot(peerId: Bytes8, peerIdHex: String, detail: Map<String, Any>, nowSec: Long) {
+        synchronized(radarPlotLogState) {
+            val last = radarPlotLogState[peerIdHex]
+            if (last != null && last.first == detail && nowSec - last.second < Radar6.LOG_MIN_INTERVAL_SEC) return
+            radarPlotLogState[peerIdHex] = detail to nowSec
+        }
+        if (::logV1.isInitialized) logV1.radarPlot(peerId, detail)
+    }
+
     /** Fuse the friend's methods, then hand the fused fix to r6 (never a second "where" notion). */
     private fun fusedPlotFor(
         peerId: Bytes8,
@@ -1357,6 +1380,10 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         rssiDistanceM: Double?,
     ): FusedPlotState {
         val sources = locFuseSourcesFor(peerId, peerIdHex, nowSec)
+        // LOC-FAR (6db53ab1, LOC-FUSE §8): the friend's fresh CAL-2 Kalman RSSI overrides a far indoor GPS distance.
+        val snap = peerRegistry.snapshots().firstOrNull { it.userId == peerId }
+        val rssiAgeSec = snap?.takeIf { it.lastSeenMs > 0L }?.let { (nowSec * 1000L - it.lastSeenMs) / 1000.0 }
+        val rssiDbm = rssiAgeSec?.let { snap?.filteredRssiDbm }
         val result = LocFuse.plotR6Fused(
             now = nowSec,
             own = ownFix,
@@ -1366,7 +1393,13 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             rssiDistanceM = rssiDistanceM,
             rangeM = null,
             peerMaxAgeSec = Radar6.PEER_FIX_TTL_SEC,
+            rssiDbm = rssiDbm,
+            rssiAgeSec = rssiAgeSec,
         )
+        (result.plot as? Radar6Plot.Point)?.let { point ->
+            val fresh = rssiDbm.takeIf { rssiAgeSec != null && rssiAgeSec in 0.0..Radar6.CLOSE_RSSI_MAX_AGE_SEC }
+            logRadarPlot(peerId, peerIdHex, Radar6.logDetail(point, fresh), nowSec)
+        }
         return FusedPlotState(
             fused = result.fused,
             plot = result.plot,
@@ -1600,6 +1633,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         findPeer = peerId
         findLastRssi = null
         findWarmerColder = Radar6FindController.WarmerColder.NONE
+        radar6Turn.clear()
+        turnPeer = null
         val nowSec = System.currentTimeMillis() / 1000L
         radar6Find.enter(peerId.toHex(), nowSec)
         // Take the location FGS type while Find needs GPS, then switch to the 1 s high-accuracy mode.
@@ -1617,11 +1652,53 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         if (findPeer == null && !radar6Find.isActive) return
         radar6Find.exit()
         findPeer = null
+        radar6Turn.clear()
+        turnPeer = null
         findLastRssi = null
         findWarmerColder = Radar6FindController.WarmerColder.NONE
         setFindGpsMode(false)
         appendLog("Find stopped")
         notifyUi()
+    }
+
+    // --- LOC-RSSI-EST C2: body-turn capture (RAM only; a cone, never a position) ---
+
+    override fun startRadar6Turn(peerId: Bytes8) {
+        if (findPeer != peerId) return
+        turnPeer = peerId
+        radar6Turn.start(System.currentTimeMillis() / 1000.0)
+        // §7: no ids or coordinates in logs.
+        appendLog("Turn capture started")
+    }
+
+    override fun stopRadar6Turn() {
+        if (turnPeer == null) return
+        radar6Turn.stop()
+        appendLog("Turn capture stopped")
+    }
+
+    override fun addRadar6TurnSample(peerId: Bytes8, headingDeg: Double, rssiDbm: Int) {
+        if (turnPeer != peerId) return
+        radar6Turn.add(
+            headingDeg = headingDeg,
+            rssiDbm = rssiDbm.toDouble(),
+            atSec = System.currentTimeMillis() / 1000.0,
+        )
+    }
+
+    override fun radar6TurnEstimate(): RssiEst.TurnEstimate? {
+        if (turnPeer == null) return null
+        return radar6Turn.estimate(System.currentTimeMillis() / 1000.0)
+    }
+
+    override fun radar6TurnProgress(): Radar6TurnProgress? {
+        if (turnPeer == null) return null
+        val progress = radar6Turn.progress(System.currentTimeMillis() / 1000.0) ?: return null
+        return Radar6TurnProgress(
+            samples = progress.samples,
+            targetSamples = progress.targetSamples,
+            coverageDeg = progress.coverageDeg,
+        )
     }
 
     /** One Find update: r6 plot -> controller.tick -> REQ / vibrate. Runs after the LOC loop. */

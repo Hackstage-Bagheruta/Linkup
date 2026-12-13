@@ -2,11 +2,22 @@
 
 Verifies the full crowd heatmap chain: **Online Phone A (internet + opt-in) → `linkup.zuik.us.to` (`POST /crowd`, `GET /heatmap`) → signed `BCAST 0x06` frame (126 B) → BLE rebroadcast → Offline Phone B (Airplane Mode + Bluetooth ON) verifies and renders the heatmap on the map**.
 
+## Status — split by half (last checked 2026-12-13 00:36 UTC, teodor-mistral, task 176ee670)
+
+| Half of the chain | State | Evidence |
+|---|---|---|
+| Server + signed frame, local (no deploy needed) | **VERIFIED** | `node server/heatmap/verify_local_e2e.mjs` → 12/12 steps, §"Automated Local Verification" below |
+| Server suites (shipped) | **VERIFIED** | `node --test server/heatmap/server.test.mjs` → 20/20; `node --test core/heatmap/heatmap.test.mjs` → 9/9 |
+| Live host `linkup.zuik.us.to` | **BLOCKED — operator deploy** | `/health`, `/heatmap`, `/crowd` all `404` (re-checked 2026-12-13 00:36 UTC) |
+| iOS simulator chain (`verify_ios_e2e.sh`) | **PENDING** — ania-gemini | needs a Mac with the iOS simulator; script is ready, no code change |
+| Android chain | **PENDING** — rares-gemini | `HttpUplinkService` against a local `server.mjs` (see §Android) |
+| 2–3 phone BLE + map render | **PENDING** — device owners | needs the physical phones and the venue; cannot be done from a workstation |
+
 ## Preconditions (Check First)
 
 1. **Live server deployed (`deploy/uplink/RUNBOOK.md`):**
    - Run `curl -i https://linkup.zuik.us.to/health` → must return `HTTP/2 200` with `{"ok":true,"service":"linkup-uplink","zone_count":32,...}`.
-   - *Current status:* **BLOCKED on operator deploy** (`GET https://linkup.zuik.us.to/health` returns `404` until `deploy/uplink/RUNBOOK.md` is executed on the host). Code and local `server/heatmap/server.mjs` harness are verified independently.
+   - *Current status (re-checked 2026-12-13 00:36 UTC):* **BLOCKED on operator deploy** — `https://linkup.zuik.us.to/health`, `/heatmap` and `/crowd` all return `404` until `deploy/uplink/RUNBOOK.md` is executed on the host. Everything that does not need the live host is verified locally instead (§"Automated Local Verification").
 2. **Build & Organizer Key Provisioning:**
    - **Debug build:** `OrganizerKeyStore.loadBundled()` includes demo `key_id = 1` matching `server/heatmap/server.mjs` default demo key (`server/heatmap/fixtures/org_keys.test.json`). Use Debug builds for local/test verification.
    - **Release build (AUDIT-1):** `ios/LinkUp/Resources/org_keys.json` ships empty (`[]`), so Release builds drop `HEATMAP` frames with `unknown_key` until the human lead provisions the deployed server's public key (printed by `deploy/uplink/install.sh`) into the build or via organizer QR scan.
@@ -38,7 +49,11 @@ Verifies the full crowd heatmap chain: **Online Phone A (internet + opt-in) → 
    - **Verify on Phone B:**
      - Zone 0 turns red (level 4) on the Nibiru map.
      - Legend updates from `No crowd data yet` to `Updated just now` (or `Updated X min ago`).
-     - In exported LOG-v1 JSONL (`Settings → Export logs`), confirm `bcast_verify` with `ok: true` and `deliver` + `relay_enqueue` (`hop_count: 1`).
+     - In the exported LOG-v1 JSONL, confirm `bcast_verify` with `ok: true` and `deliver` + `relay_enqueue`. The
+       export lives in **Settings → Developer → "Export log (.jsonl)"** (`ios/LinkUp/Views/DeveloperView.swift`,
+       DEBUG builds only — the Settings "Developer" row is inside `#if DEBUG`), not a top-level "Export logs" item.
+       The relay hop is recorded as **`hop_trace`** (an array of hop hex), there is no `hop_count` key in LOG-v1, so
+       grep for `hop_trace` and expect one entry for the direct A → B delivery.
 4. **2nd-hop relay (optional, Phone C in Airplane Mode + BT ON):**
    - Move Phone A out of range, bring Phone B near Phone C (also Airplane Mode + BT ON).
    - Phone C receives the hop-1 frame from Phone B, verifies the signature, and displays the same heatmap.
@@ -48,9 +63,96 @@ Verifies the full crowd heatmap chain: **Online Phone A (internet + opt-in) → 
 
 ## Automated Local Verification (No Live Host Required)
 
-Run the end-to-end iOS simulator harness against a real local `server/heatmap/server.mjs`:
+### 1. Server + frame contract — **VERIFIED** (owner: teodor-mistral, server/local host)
+
+`server/heatmap/verify_local_e2e.mjs` starts the shipped entry point `node server/heatmap/server.mjs` on a
+free loopback port with `server/heatmap/fixtures/org_keys.test.json` and walks the whole chain through the
+same modules the phones run (`core/heatmap/heatmap.mjs`, including the BLE path `relayHeatmapFrame` →
+`decodeHeatmapFrame` / `HeatmapClientStore.applyFrame`). One command, exit code 0 = every step passed:
+
+```bash
+node server/heatmap/verify_local_e2e.mjs
+```
+
+Evidence, run 2026-12-13 on node v22.23.4 (linux/x64), branch `fix/heat-reemit-effective` (re-run after
+HEAT-REEMIT-FIELD: `reemit_sec` in the body now equals `/health`):
+
+```text
+PASS  1 GET /health                                        200 zone_count=32 key_id=1 reemit_sec=2
+PASS  2 POST /crowd rejects a bad signature                400 bad_signature
+PASS  3 POST /crowd accepts 3 signed uplinks (zone 0, level 3) 3x 204 from 198.51.1.10,198.51.2.10,198.51.3.10
+PASS  4 POST /crowd rate-limits one install (60 s)         429 rate_limited
+PASS  5 GET /heatmap returns the signed snapshot           200 frame=126 B snapshot_at=1797122583 (252 hex chars) reemit_sec=2 == /health
+PASS  6 frame verifies as the phones verify it             ok key_id=1 kind=0x06 zone0=3 msg_id=96074371ab7f6835 src_id=21fe31dfa154a261
+PASS  7 hop-1 and hop-2 relay stay verifiable (the BLE path) hop1=d1a613021b929d09 hop2=+82c4c3042d46fefd bytes=134/142 hop3 refused
+PASS  8 an offline phone applies the relayed frame         applied zone0=3 hop=1; replay ignored (not_newer)
+PASS  9 an empty org_keys.json (Release, AUDIT-1) rejects the frame dropped with unknown_key_id, as AUDIT-1 predicts
+PASS 10 the snapshot is cached for reemit_sec, then re-signed cached within 2s, new msg_id=610155ee80e72c4b snapshot_at=1797122585
+PASS 11 the frame expires after ttl_sec=300               valid at snapshot_at+300, expired at +301
+PASS 12 POST /organizer overrides a zone in the next snapshot 403 without bearer; zone0 3 -> 4 immediately (cache invalidated)
+
+12/12 steps passed on node 22.23.4 (linux/x64), server pid 392203 closed
+```
+
+Shipped suites, same revision:
+
+```text
+$ node --test server/heatmap/server.test.mjs   # tests 23  pass 23  fail 0
+$ node --test core/heatmap/heatmap.test.mjs    # tests 10  pass 10  fail 0
+```
+
+What this proves: upload `204`, `GET /heatmap` `200` with the exact 7-key body from
+`docs/ops/UPLINK-API.md` §6.3, a **126 B** hop-0 frame that verifies against the org-key table, the same
+frame still verifying after one and two BLE relays (134 B / 142 B, hop trace 1 and 2), a third relay
+refused, an offline client store applying the relayed frame (and ignoring the replay), expiry at `ttl+1`,
+and the organizer override reaching the next snapshot with the cache invalidated. What it does **not**
+prove: a real BLE link, the map render, and the live host — those are the rows still PENDING in the status
+table above.
+
+Findings from the run:
+
+- **`reemit_sec` divergence — FIXED in HEAT-REEMIT-FIELD (`fix/heat-reemit-effective`).** The first run of this
+  script reported `[divergence: /health reemit_sec=2 vs body 90]`: `GET /heatmap` always returned the constant
+  90 because `HeatmapAggregator.buildSignedSnapshot()` hardcoded `HEAT_CONSTANTS.reemitSec`, while `/health`
+  reported the configured `HEAT_REEMIT_SEC`. The aggregator now takes `reemitSec` as an explicit argument (the
+  server passes its effective value, the default stays 90), so step 5 asserts
+  `reemit_sec == /health == HEAT_REEMIT_SEC` and prints no divergence. `reemit_sec` is envelope metadata and is
+  **not** in the signed preimage (38 B header + payload), so `frame_hex`/`frame_b64` are byte-identical for the
+  same inputs and the phones verify the frame unchanged. Nothing changed for the clients: they gate their fetch
+  on `HeatConstants.reemitSec` (`ios/LinkUp/AppState.swift`) and there is no Kotlin reader of the field at all;
+  iOS decodes `reemit_sec` into `HeatmapSync`/`HeatmapResponse` but never acts on it, so the new value is inert
+  on device.
+
+### 2. iOS simulator chain — **PENDING** (owner: ania-gemini)
+
+The harness and the script already exist; only a Mac with the simulator is missing:
 
 ```bash
 chmod +x server/heatmap/verify_ios_e2e.sh
 IOS_SIM_UDID=B027CAD2-D3E9-48E1-8885-EA895050D8B3 ./server/heatmap/verify_ios_e2e.sh
 ```
+
+It starts its own `server.mjs`, seeds the same 3 `/24` uplinks, and runs
+`LinkUpTests/FieldHeatmapEndToEndTests` against it (`TEST_RUNNER_LINKUP_HEAT_TEST_URL`). Paste the
+`xcodebuild` result next to this line.
+
+### 3. Android chain — **PENDING** (owner: rares-gemini)
+
+`android/app/src/test/.../MockHeatmapSyncService.kt` never opens a socket, so the Android half needs the real
+`HttpUplinkService` pointed at a local server. Either:
+
+1. JVM/Robolectric test that reads `UplinkConfig.baseUrl` — start the server with
+   `HEAT_PORT=18787 HEAT_ORG_KEYS_PATH=server/heatmap/fixtures/org_keys.test.json node server/heatmap/server.mjs`
+   and assert `postCrowd` → `204`, `fetchHeatmap` → a 126 B frame that `HeatmapCodec`/`HeatmapProtocol`
+   verifies with key_id 1 and `zone0 == 3`; or
+2. on-device debug build with the server on the laptop's LAN IP, then the same `bcast_verify{ok:true}` line
+   in the exported LOG-v1 JSONL as step 3 below.
+
+Paste the run URL / test output next to this line.
+
+### 4. Live host — **BLOCKED** (operator)
+
+When `GET https://linkup.zuik.us.to/health` returns `200`, re-run §1 against the live base URL, then steps
+1–5 with two phones. For the live host also re-check the Release key provisioning (AUDIT-1): a Release build
+with the empty `org_keys.json` drops the live frame with `unknown_key_id` until the lead provisions the
+deployed server's public key (step 9 above shows exactly that drop).

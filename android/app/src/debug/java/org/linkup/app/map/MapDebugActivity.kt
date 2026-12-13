@@ -2,13 +2,13 @@ package org.linkup.app.map
 
 import android.app.Activity
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
 import android.widget.FrameLayout
 import android.widget.TextView
+import org.linkup.app.ui.theme.LinkUpTheme
 
 /**
  * Debug-only standalone launcher for verifying FestivalMapView in Airplane Mode:
@@ -35,13 +35,13 @@ class MapDebugActivity : Activity() {
         statusBanner = TextView(this).apply {
             val venue = mapView.metadata()?.venue ?: "Nibiru Map"
             text = "$venue \u2022 100% Offline 3D"
-            setTextColor(Color.WHITE)
+            setTextColor(LinkUpTheme.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setPadding(24, 12, 24, 12)
             background = GradientDrawable().apply {
                 cornerRadius = 24f
-                setColor(Color.argb(215, 17, 19, 24))
-                setStroke(2, Color.argb(80, 10, 132, 255))
+                setColor(MapPalette.scrimOver(MapPalette.BG_DARK_HEX, 0.843f))
+                setStroke(2, MapPalette.scrimOver(MapPalette.OWN_LOCATION_HEX, 0.314f))
             }
         }
         val bannerParams = FrameLayout.LayoutParams(

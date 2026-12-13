@@ -195,6 +195,25 @@ final class RssiEstVectorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(Double(withinSpread) / Double(known), 0.8, "within-spread hit rate")
     }
 
+    /// RADAR-PRECISION F4 (5151407c): the same 12 s turn fed raw vs CAL-2-filtered; raw is unbiased (≤ 15°),
+    /// filtered lags ~60° in the turn direction — the reason `findTurnSamples` takes the raw advert RSSI.
+    func testTurnLagVectorsRawUnbiasedFilteredBiased() throws {
+        let cases = try XCTUnwrap(try vectors()["turn_lag"] as? [[String: Any]])
+        XCTAssertEqual(cases.count, 4)
+        for c in cases {
+            let id = c["id"] as? String ?? "?"
+            let expected = try XCTUnwrap(c["expected"] as? [String: Any], id)
+            let got = try XCTUnwrap(RssiEst.estimateBearingFromTurn(turnSamples(c["samples"])), id)
+            XCTAssertEqual(got.bearingDeg, num(expected["bearingDeg"]) ?? .nan, accuracy: Self.roundedFieldTolerance, id)
+            let err = try XCTUnwrap(num(expected["errorDeg"]))
+            if (c["input"] as? String) == "raw" {
+                XCTAssertLessThanOrEqual(err, 15, id)
+            } else {
+                XCTAssertGreaterThanOrEqual(err, 30, id)
+            }
+        }
+    }
+
     func testTurnRefusesToInventADirection() {
         XCTAssertNil(RssiEst.estimateBearingFromTurn([]))
         // A partial turn (one sector) has neither coverage nor contrast.

@@ -7,6 +7,8 @@ import SwiftUI
 struct DeveloperView: View {
     @EnvironmentObject private var appState: AppState
     @State private var clearedNotice = false
+    @State private var obstaclePeerHex = ""
+    @State private var diagnosticFeedback: String?
 
     private var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: Int64(appState.logByteCount), countStyle: .file)
@@ -48,6 +50,49 @@ struct DeveloperView: View {
             }
 
             CalibrationLogSection(logFile: appState.calibrationLog)
+
+            Section("Demo & Diagnostic Tools") {
+                Button {
+                    appState.resetPassiveCrowdCounter()
+                    diagnosticFeedback = "Passive HLL counter reset."
+                } label: {
+                    Label("Reset Passive HLL Counter", systemImage: "arrow.counterclockwise")
+                }
+                .accessibilityIdentifier("developer.resetPassiveHLL")
+
+                TextField("Obstacle filter: peer user_id (16 hex)", text: $obstaclePeerHex)
+                    .font(.caption.monospaced())
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                    .accessibilityIdentifier("developer.obstaclePeerField")
+
+                HStack(spacing: 12) {
+                    Button("Block Direct") {
+                        applyObstacleFilter(blocked: true)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(LUColor.alert)
+                    .accessibilityIdentifier("developer.blockDirect")
+
+                    Button("Unblock") {
+                        applyObstacleFilter(blocked: false)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("developer.unblockDirect")
+                }
+
+                if !appState.demoBlockedPeers.isEmpty {
+                    let sorted = appState.demoBlockedPeers.map(\.hexString).sorted()
+                    LabeledContent("Blocked direct RX", value: sorted.map { String($0.prefix(8)) }.joined(separator: ", "))
+                        .font(.caption.monospaced())
+                }
+
+                if let diagnosticFeedback {
+                    Label(diagnosticFeedback, systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(LUColor.accent)
+                }
+            }
 
             Section("Radio (raw)") {
                 if appState.discoveredPeers.isEmpty {
@@ -95,6 +140,19 @@ struct DeveloperView: View {
         .onAppear {
             appState.refreshLogStats()
         }
+    }
+
+    private func applyObstacleFilter(blocked: Bool) {
+        let trimmed = obstaclePeerHex.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard trimmed.count == BLEConstants.userIdLength * 2,
+              let peerId = Data(hexString: trimmed),
+              peerId.count == BLEConstants.userIdLength else {
+            diagnosticFeedback = "Enter a valid 16-hex peer user_id."
+            return
+        }
+        appState.setDemoBlockedPeer(peerId, blocked)
+        let shortHex = String(trimmed.prefix(8))
+        diagnosticFeedback = blocked ? "Blocked direct RX from \(shortHex)" : "Unblocked \(shortHex)"
     }
 }
 

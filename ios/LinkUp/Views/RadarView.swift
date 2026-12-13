@@ -13,6 +13,7 @@ struct RadarView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     statusHeader
+                    limitedModeCard
                     if appState.bluetoothAvailability.showsPersistentWarning {
                         BluetoothStatusBanner(availability: appState.bluetoothAvailability)
                     }
@@ -201,6 +202,35 @@ struct RadarView: View {
             : plot.bearingDeg
     }
 
+    /// RADAR-PRECISION F2: friends whose direction cannot be known are not drawn at a bearing. They sit on the
+    /// "direction unknown" marker under me, one row each, with their label.
+    @ViewBuilder
+    private func r6UnknownBearingView(friend: Radar6Friend, plot: Radar6.Plot, index: Int) -> some View {
+        let suffix = friend.viaInternet ? " · " + Radar3Wording.viaInternet : ""
+        let text = "\(friend.name) · \(plot.label) · direction unknown\(suffix)"
+        Button {
+            cardFriend = Radar6CardID(id: friend.id)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "questionmark.circle.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(LUColor.violet)
+                Text(text)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(LUColor.textPrimary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(LUColor.surface1.opacity(0.9), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .offset(y: CGFloat(22 + index * 18))
+        .accessibilityLabel(text)
+        .accessibilityHint("Show card")
+        .accessibilityIdentifier("radar.unknownBearing.\(friend.id.hexString)")
+    }
+
     @ViewBuilder
     private func r6PointView(friend: Radar6Friend, plot: Radar6.Plot, rangeM: Double, maxPlotRadius: CGFloat) -> some View {
         let screen = Radar6.screenRadius(distanceM: plot.distanceM, rangeM: rangeM, maxRadius: Double(maxPlotRadius))
@@ -208,7 +238,7 @@ struct RadarView: View {
         let x = CGFloat(screen.radius * sin(radians))
         let y = CGFloat(-screen.radius * cos(radians))
         let haloPx = CGFloat(min(Double(maxPlotRadius), plot.haloM / rangeM * Double(maxPlotRadius)))
-        let haloOpacity = plot.precision == .closeBy ? 0.08 : 0.18
+        let haloOpacity = plot.precision == .closeBy ? 0.15 : 0.18
         let distanceText = screen.clamped ? "\(Int(plot.distanceM.rounded())) m" : plot.label
         let suffix = friend.viaInternet ? " · " + Radar3Wording.viaInternet : ""
         ZStack {
@@ -315,6 +345,51 @@ struct RadarView: View {
         .accessibilityHint("Switch between Heading up and North up")
     }
 
+    /// P1 permission onboarding (11a6cd45, audit be1b09e0 §5.3): "Not now" on step 2 — or a denial — leaves the
+    /// app fully navigable (stages, offline map, saved chats, My QR) with the transport off. This is the way back
+    /// in: "Enable Bluetooth" starts the managers (and the one OS prompt) without leaving the radar.
+    @ViewBuilder
+    private var limitedModeCard: some View {
+        if appState.limitedMode, !appState.bluetoothAvailability.showsPersistentWarning {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "antenna.radiowaves.left.and.right.slash")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(LUColor.violet)
+                    Text(PermissionCopy.limitedModeTitle)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(LUColor.textPrimary)
+                    Spacer(minLength: 0)
+                    Text(PermissionCopy.limitedModeBadge)
+                        .font(LUFont.chip)
+                        .textCase(.uppercase)
+                        .foregroundStyle(LUColor.textSecondary)
+                }
+                Text(PermissionCopy.limitedModeBody)
+                    .font(.caption2)
+                    .foregroundStyle(LUColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    appState.enableBluetoothFromLimitedMode()
+                } label: {
+                    Text(PermissionCopy.limitedModeEnable)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(LUColor.accent)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("radar.limitedMode.enable")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(LUColor.surface1, in: RoundedRectangle(cornerRadius: LURadius.inner, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: LURadius.inner, style: .continuous)
+                    .strokeBorder(LUColor.glassStroke, lineWidth: 1)
+            )
+            .accessibilityIdentifier("radar.limitedMode")
+        }
+    }
+
     private var radarScope: some View {
         let compassRotation = orientationMode == .headingUp ? -appState.headingDegrees : 0.0
         let coneRotation = orientationMode == .headingUp ? 0.0 : appState.headingDegrees
@@ -335,11 +410,12 @@ struct RadarView: View {
                 let rangeM = r6RangeM
 
                 ZStack {
-                    // Concentric distance rings (5m, 12m, 25m)
+                    // Concentric distance rings, on the SAME scale as the points (RADAR-PRECISION F3: a friend at
+                    // the range is drawn exactly on the outer ring, not 12 % inside it).
                     ForEach([0.33, 0.66, 1.0], id: \.self) { fraction in
                         Circle()
                             .stroke(LUColor.accent.opacity(fraction == 1.0 ? 0.55 : 0.32), lineWidth: 1)
-                            .frame(width: size * fraction, height: size * fraction)
+                            .frame(width: 2 * maxPlotRadius * fraction, height: 2 * maxPlotRadius * fraction)
                     }
 
                     // Crosshair axes rotated by device compass heading in Heading-up mode (fixed North in North-up mode)
@@ -375,7 +451,7 @@ struct RadarView: View {
                         Text("\(Int((rangeM * fraction).rounded()))m")
                             .font(.system(size: 9, design: .monospaced))
                             .foregroundStyle(LUColor.textTertiary)
-                            .offset(x: 18, y: fraction == 1.0 ? -radius + 22 : -radius * fraction)
+                            .offset(x: 18, y: -maxPlotRadius * fraction + 6)
                     }
                     .accessibilityIdentifier("radar.range")
 
@@ -402,9 +478,16 @@ struct RadarView: View {
                         .shadow(color: LUColor.accent.opacity(0.8), radius: 6)
 
                     // r6 (9ba33e47): every friend with a GPS / UWB fix is a POINT with a halo around the point.
-                    ForEach(r6Points, id: \.id) { friend in
+                    ForEach(r6Points.filter { $0.plot?.bearingKnown == true }, id: \.id) { friend in
                         if let plot = friend.plot {
                             r6PointView(friend: friend, plot: plot, rangeM: rangeM, maxPlotRadius: maxPlotRadius)
+                        }
+                    }
+                    // F2: no bearing → the centre "direction unknown" marker, never a guessed direction.
+                    let unknown = r6Points.filter { $0.plot?.bearingKnown == false }
+                    ForEach(Array(unknown.enumerated()), id: \.element.id) { index, friend in
+                        if let plot = friend.plot {
+                            r6UnknownBearingView(friend: friend, plot: plot, index: index)
                         }
                     }
                 }

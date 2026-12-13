@@ -22,6 +22,9 @@ public enum DropReason: String, Equatable, Hashable, Sendable {
     case organizerSource = "organizer_source"
     case badSignature = "bad_signature"
     case cannotRelay = "cannot_relay"
+    #if DEBUG
+    case demoObstacle = "demo_obstacle"
+    #endif
 }
 
 public enum ReceiveOutcome: Equatable, Sendable {

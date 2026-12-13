@@ -221,11 +221,14 @@ Non-negotiable rules:
   `nonce || ciphertext || tag`. It never sees a user id, a name, coordinates, or a key.
 - The app is offline-first and works 100 % without internet. NET only adds.
 - The host is **frozen**: **`https://linkup.zuik.us.to`** — see [`docs/ops/UPLINK-API.md`](../ops/UPLINK-API.md)
-  **v1** (human lead `teodor`, 2026-12-13; `uplink.zuik.us.to` is retired). Clients read that base URL from **build
-  config** (iOS `LinkUpNetLocBaseURL` in `ios/project.yml`, Android `NetLocClient.Config.baseUrl`), never from code.
-- NET stays OFF in the shipped build (`netLocEnabled = false`, base URL empty) until a separate reviewed client
-  change; there is still no served `/loc` on that host (the origin answers the static organizer prototype only, see
-  UPLINK-API §2), and the reference server (ania-opencode) otherwise runs locally only.
+  **v1.1** (human lead `teodor`, 2026-12-13; `uplink.zuik.us.to` is retired). Clients read that base URL from **build
+  config**, never from code: iOS `LINKUP_CLOUD_BASE_URL` in `ios/project.yml` → Info.plist `LinkUpNetLocBaseURL`
+  (resolved by `CloudBackend`), Android `BuildConfig.UPLINK_BASE_URL` via `UplinkConfig.baseUrl`. That host is
+  **already compiled into both shipped builds** as of `main @ cd06f57`.
+- NET is **opt-in, OFF by default**: `NetLoc.netLocEnabled(shareLocationNearby:netLocationOptIn:baseURL:)` requires
+  RADAR-3 sharing *and* the "Friend location over internet" switch (Android `UplinkOptIn.isNetLocationEnabled`), so a
+  fresh install uploads nothing. There is still no served `/loc` on that host (the origin answers the static
+  organizer prototype only, see UPLINK-API §2), and the reference server otherwise runs locally only.
 
 ### NET.1 Keys and mailbox id
 

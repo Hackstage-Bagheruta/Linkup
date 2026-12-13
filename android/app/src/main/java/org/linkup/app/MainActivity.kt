@@ -24,6 +24,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
@@ -62,10 +64,18 @@ import org.linkup.app.ble.LocalIdentityStore
 import org.linkup.app.ble.MessageDeliveryStatus
 import org.linkup.app.ble.MessageStatusMachine
 import org.linkup.app.ble.NotificationPolicy
+import org.linkup.app.ble.OnboardingDecision
+import org.linkup.app.ble.OnboardingFeature
+import org.linkup.app.ble.OnboardingPermissionInput
+import org.linkup.app.ble.OnboardingPermissionPolicy
 import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.ble.Radar6FindBridge
+import org.linkup.app.ble.Radar6FindSnapshot
 import org.linkup.app.ble.Radar6ListEntry
 import org.linkup.app.ble.StageCardState
+import org.linkup.app.ble.radar6SourceHints
+import org.linkup.app.ble.radar6TurnBearingText
+import org.linkup.app.ble.radar6TurnProgressText
 import org.linkup.app.ble.canvasPoints
 import org.linkup.app.debug.DeveloperTools
 import org.linkup.app.map.FestivalMapView
@@ -74,10 +84,12 @@ import org.linkup.app.map.MapV1Feature
 import org.linkup.app.map.MeetMapPreviewView
 import org.linkup.app.map.MeetMapClickBinder
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.FindWarmth
 import org.linkup.app.protocol.HeatmapSyncSettings
 import org.linkup.app.protocol.PairingPromptState
 import org.linkup.app.protocol.Radar3
-import org.linkup.app.protocol.Radar6FindController
+import org.linkup.app.protocol.WarmthLevel
+import org.linkup.app.protocol.WarmthState
 import org.linkup.app.protocol.ReportCategory
 import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
@@ -88,6 +100,8 @@ import org.linkup.app.signal.CompassAccuracy
 import org.linkup.app.signal.FusedCrowdLevel
 import org.linkup.app.signal.RadarHeading
 import org.linkup.app.ui.AnnouncementsNavController
+import org.linkup.app.ui.AnnouncementsNavSnapshot
+import org.linkup.app.widget.LinkUpAppWidgetProvider
 import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.ConversationNavController
 import org.linkup.app.ui.ConversationPreviewFormatter
@@ -124,6 +138,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var notificationsAskedOnce = false
     private var notifExplainerShowing = false
     private var usernameOnboardingShowing = false
+    /** P1 11a6cd45: Step 2 of the first run (the single Bluetooth explainer) is on screen. */
+    private var bluetoothExplainerShowing = false
     private var reportConfirmDialogShowing = false
     private var bluetoothRequestedThisSession = false
     private var lastQrUriRendered: String? = null
@@ -145,8 +161,9 @@ class MainActivity : Activity(), LinkUpUiListener {
     private val night: Boolean
         get() = LinkUpTheme.IS_DARK
     private val canvasColor get() = LinkUpTheme.background
-    private val surface get() = LinkUpTheme.surface2
-    private val elevatedSurface get() = LinkUpTheme.surface3
+    // `surface` = tokens.md `surface1` (solid cards); `elevatedSurface` = `surface2` (pressed/nested).
+    private val surface get() = LinkUpTheme.surface1
+    private val elevatedSurface get() = LinkUpTheme.surface2
     private val dividerColor get() = LinkUpTheme.glassBorder
     private val textColor get() = LinkUpTheme.textPrimary
     private val secondary get() = LinkUpTheme.textSecondary
@@ -154,16 +171,16 @@ class MainActivity : Activity(), LinkUpUiListener {
     private val green get() = LinkUpTheme.accent
     private val violet get() = LinkUpTheme.violet
     private val violetSoft get() = LinkUpTheme.violetSoft
-    private val yellow get() = Color.parseColor("#FFD60A")
-    private val orange get() = Color.parseColor("#FF9F0A")
+    // REDESIGN-3: the only "warning" colours the palette allows are the CROWD-COLORS tokens
+    // (tokens.md §1c) — no stray #FFD60A/#FF9F0A system yellows/oranges.
+    private val yellow get() = CrowdScale.YELLOW
+    private val orange get() = CrowdScale.ORANGE
     private val red get() = LinkUpTheme.alert
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
-    private fun withAlpha(color: Int, alphaFraction: Float): Int {
-        val a = (alphaFraction.coerceIn(0f, 1f) * 255f).roundToInt()
-        return (color and 0x00FFFFFF) or (a shl 24)
-    }
+    private fun withAlpha(color: Int, alphaFraction: Float): Int =
+        LinkUpTheme.withAlpha(color, alphaFraction)
 
     private fun rounded(color: Int, radiusDp: Int = 14, strokeColor: Int? = null): GradientDrawable =
         GradientDrawable().apply {
@@ -194,6 +211,11 @@ class MainActivity : Activity(), LinkUpUiListener {
     // Tab 0: Radar
     private lateinit var bleStatusPill: TextView
     private lateinit var radarBluetoothOffBanner: LinearLayout
+    /** P1 11a6cd45 Limited Read-Only Mode banner (Bluetooth declined/denied): Radar only, never blocking. */
+    private lateinit var radarLimitedModeBanner: LinearLayout
+    private lateinit var radarLimitedModeMessage: TextView
+    private lateinit var radarLimitedModeAction: TextView
+    private lateinit var radarLimitedModeSettings: TextView
     private lateinit var nearbyHllPill: TextView
     private lateinit var crowdLevelChipView: TextView
     private lateinit var meNameView: TextView
@@ -210,6 +232,14 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var radar6FindOverlay: Radar6FindOverlay? = null
     private var radar6FindPeerId: String? = null
     private var radar6FindPeerName: String? = null
+    private var radar6FindPeerBytes: Bytes8? = null
+    private var radar6TurnActive: Boolean = false
+    private var radar6TurnRssiDbm: Int? = null
+
+    // FIND-WARMTH: the headline is a level by best distance; RSSI only feeds the secondary arrow.
+    private val radar6FindWarmth = FindWarmth()
+    private var radar6FindWarmthState: WarmthState? = null
+    private var radar6FindWarmthLastStepSec = 0.0
 
     // Tab 1: Conversations
     private lateinit var notificationsOffBanner: LinearLayout
@@ -263,6 +293,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var announcementsPageScroll: ScrollView
     private val announcementsNav = AnnouncementsNavController()
     private var pendingOpenAnnouncements = false
+    private var pendingOpenStages = false
 
     // Modal sheet views (hidden by default)
     private lateinit var pairingSheetView: LinearLayout
@@ -298,6 +329,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             festivalMapView?.bindSharedLocationSource(svc.sharedLocation)
             syncLocationUiState(svc)
             renderState()
+            if (pendingOpenStages) {
+                pendingOpenStages = false
+                selectTab(AnnouncementsNavSnapshot.TAB_STAGES)
+            }
             if (pendingOpenAnnouncements) {
                 pendingOpenAnnouncements = false
                 openAnnouncementsFromNotification()
@@ -345,6 +380,15 @@ class MainActivity : Activity(), LinkUpUiListener {
             context = this,
             onHeadingChanged = { heading ->
                 currentHeadingDeg = heading
+                // LOC-RSSI-EST C2: one (heading, RSSI) pair per compass update while a turn runs.
+                if (radar6TurnActive) {
+                    val bridge = bleService as? Radar6FindBridge
+                    val peerId = radar6FindPeerBytes
+                    val rssi = radar6TurnRssiDbm
+                    if (bridge != null && peerId != null && rssi != null) {
+                        bridge.addRadar6TurnSample(peerId, heading, rssi)
+                    }
+                }
                 runOnUiThread { updateRadarOnly() }
             },
             onSensorAccuracyChanged = { accuracy ->
@@ -374,6 +418,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     override fun onResume() {
         super.onResume()
+        renderLimitedModeBanner()
         compassTracker.start()
         festivalMapView?.let {
             if (!mapLifecycleResumed) {
@@ -445,6 +490,12 @@ class MainActivity : Activity(), LinkUpUiListener {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES, false)) {
+            // PARITY 7ba130d0: widget tap -> Stages tab (same tab for both widget sizes).
+            intent.removeExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES)
+            selectTab(AnnouncementsNavSnapshot.TAB_STAGES)
+            return
+        }
         if (intent.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false)) {
             if (bleService != null) {
                 openAnnouncementsFromNotification()
@@ -507,6 +558,69 @@ class MainActivity : Activity(), LinkUpUiListener {
             .apply()
     }
 
+    /** P1 `11a6cd45`: "Not now" on the Bluetooth explainer, or a denial, enters Limited Read-Only Mode. */
+    private fun isLimitedModeChosen(): Boolean =
+        getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_LIMITED_MODE, false)
+
+    private fun setLimitedModeChosen(chosen: Boolean) {
+        getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LIMITED_MODE, chosen)
+            .apply()
+    }
+
+    private fun hasPromptedBleOnce(): Boolean =
+        getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_BLE_PROMPTED_ONCE, false)
+
+    private fun markBlePromptedOnce() {
+        getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BLE_PROMPTED_ONCE, true)
+            .apply()
+    }
+
+    /**
+     * P1 `11a6cd45`: the single source of truth for "what should happen with the mesh permission now".
+     * Built from three cheap facts plus the two persisted user intents, then resolved by the pure matrix in
+     * [OnboardingPermissionPolicy] (granted / limited / prompt-once / settings-required).
+     */
+    private fun bluetoothPermissionDecision(): OnboardingDecision {
+        val missing = BlePermissions.missingBlePermissions(this)
+        val askedBefore = hasPromptedBleOnce()
+        return OnboardingPermissionPolicy.decide(
+            OnboardingPermissionInput(
+                feature = OnboardingFeature.BLUETOOTH,
+                granted = missing.isEmpty(),
+                askedBefore = askedBefore,
+                canAskAgain = !askedBefore || missing.any { shouldShowRequestPermissionRationale(it) },
+                optedOut = isLimitedModeChosen(),
+            )
+        )
+    }
+
+    /**
+     * The **only** place a denied Bluetooth permission may be requested again: an explicit user tap
+     * ("Allow again" on the Limited Mode banner or the status pill). The OS dialog never re-fires on its own,
+     * and once the OS stops offering it the tap goes straight to App Settings instead of doing nothing.
+     */
+    private fun requestBlePermissionsFromUserAction() {
+        val missing = BlePermissions.missingBlePermissions(this)
+        if (missing.isEmpty()) {
+            startBleService()
+            return
+        }
+        val canAsk = missing.any { shouldShowRequestPermissionRationale(it) }
+        if (!canAsk && hasPromptedBleOnce()) {
+            setLimitedModeChosen(true)
+            renderState()
+            openAppDetailsSettings()
+            return
+        }
+        setLimitedModeChosen(false)
+        markBlePromptedOnce()
+        requestPermissions(missing.toTypedArray(), REQ_BLE_PERMS)
+    }
+
     /** LOW-8: username counts as chosen once the user picked a name (or migrated from a real saved name). */
     private fun hasStoredUsername(): Boolean =
         !LocalIdentityStore(this).needsUsernameOnboarding()
@@ -515,28 +629,62 @@ class MainActivity : Activity(), LinkUpUiListener {
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
 
     /**
-     * NOTIF-1 first-run sequencer: username -> notifications card -> POST_NOTIFICATIONS -> Bluetooth.
-     * Each step starts only after the previous one finished, so prompts never overlap.
+     * P1 `11a6cd45` two-step first run (audit §5): username (LOW-8) -> one Bluetooth explainer -> done.
+     * Each step starts only after the previous one finished, so prompts never overlap, and nothing optional
+     * (camera / map location / notifications) is asked here: those are requested just in time from their own
+     * feature.
      */
     private fun advanceFirstRun() {
-        if (notifExplainerShowing || usernameOnboardingShowing) return
+        if (notifExplainerShowing || bluetoothExplainerShowing || usernameOnboardingShowing) return
+        // The Step 2 card is shown once ever, not once per launch: a returning user who already answered it
+        // (Enable -> OS dialog, or "Not now" -> Limited Mode) has the persisted flag and is not nagged again.
         val step = FirstRunSequencer.nextStep(
             hasUsername = hasStoredUsername(),
-            sdkInt = Build.VERSION.SDK_INT,
-            isNotificationPermissionGranted = isPostNotificationsGranted(),
-            notificationsAlreadyPrompted = hasPromptedNotificationsOnce(),
             hasBluetoothPermissions = BlePermissions.hasAllBlePermissions(this),
-            bluetoothRequestedThisSession = bluetoothRequestedThisSession,
+            bluetoothRequestedThisSession = bluetoothRequestedThisSession ||
+                hasPromptedBleOnce() || isLimitedModeChosen(),
         )
         when (step) {
             FirstRunStep.USERNAME -> showUsernameOnboarding()
-            FirstRunStep.NOTIFICATIONS -> showFirstLaunchNotificationExplainer()
-            FirstRunStep.BLUETOOTH -> {
-                bluetoothRequestedThisSession = true
-                startBleService()
-            }
+            FirstRunStep.BLUETOOTH -> showBluetoothExplainer()
             FirstRunStep.DONE -> Unit
         }
+    }
+
+    /**
+     * Step 2 of the first run: a single focused explainer instead of the old "up to five permissions at once"
+     * dump. "Enable Bluetooth" is the only place the first run touches the OS; "Not now" is a first-class
+     * choice that enters Limited Read-Only Mode and is never re-prompted automatically.
+     */
+    private fun showBluetoothExplainer() {
+        if (bluetoothExplainerShowing) return
+        bluetoothExplainerShowing = true
+        val needsLegacyLocation = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+        val message = buildString {
+            append(ReleaseWording.BLUETOOTH_EXPLAINER_BODY)
+            if (needsLegacyLocation) {
+                append("\n\n")
+                append(ReleaseWording.BLUETOOTH_EXPLAINER_LOCATION_LEGACY)
+            }
+        }
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle(ReleaseWording.BLUETOOTH_EXPLAINER_TITLE)
+            .setMessage(message)
+            .setCancelable(false)
+            .setPositiveButton(ReleaseWording.BLUETOOTH_EXPLAINER_ENABLE) { _, _ ->
+                bluetoothExplainerShowing = false
+                bluetoothRequestedThisSession = true
+                setLimitedModeChosen(false)
+                startBleService()
+            }
+            .setNegativeButton(ReleaseWording.BLUETOOTH_EXPLAINER_NOT_NOW) { _, _ ->
+                bluetoothExplainerShowing = false
+                bluetoothRequestedThisSession = true
+                setLimitedModeChosen(true)
+                renderLimitedModeBanner()
+                renderState()
+            }
+            .show()
     }
 
     private fun showUsernameOnboarding() {
@@ -724,6 +872,23 @@ class MainActivity : Activity(), LinkUpUiListener {
         return page
     }
 
+    /**
+     * P1 `11a6cd45` (audit §5.1 + §6.4): notifications are optional and **never** part of the first run. The
+     * single, non-looping offer happens just in time, the first time the user opens Announcements — that is the
+     * feature whose offline alerts actually need it.
+     */
+    private fun maybeOfferNotificationOptIn() {
+        val decision = OnboardingPermissionPolicy.notificationDecision(
+            sdkInt = Build.VERSION.SDK_INT,
+            granted = isPostNotificationsGranted(),
+            askedBefore = hasPromptedNotificationsOnce(),
+            canAskAgain = true,
+        )
+        if (OnboardingPermissionPolicy.shouldRequestNow(decision, requestedThisSession = false)) {
+            showFirstLaunchNotificationExplainer()
+        }
+    }
+
     private fun showFirstLaunchNotificationExplainer() {
         if (notifExplainerShowing) return
         notifExplainerShowing = true
@@ -816,6 +981,62 @@ class MainActivity : Activity(), LinkUpUiListener {
         runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
     }
 
+    /**
+     * P1 `11a6cd45` Limited Read-Only Mode banner: what the Radar shows when the mesh permission was declined
+     * ("Not now" or a denial). It never blocks a tab, never re-opens an OS dialog by itself, and swaps
+     * "Allow again" for the App Settings shortcut once the OS stops offering the dialog.
+     */
+    private fun buildLimitedModeBanner(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(surface, 14, withAlpha(orange, 0.55f))
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        visibility = View.GONE
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(10) }
+
+        radarLimitedModeMessage = TextView(this@MainActivity).apply {
+            text = ReleaseWording.LIMITED_MODE_BANNER
+            setTextColor(textColor)
+            textSize = 12.5f
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }
+        addView(radarLimitedModeMessage)
+
+        val actions = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        radarLimitedModeAction = TextView(this@MainActivity).apply {
+            text = ReleaseWording.LIMITED_MODE_ALLOW_AGAIN
+            setTextColor(LinkUpTheme.onAccent)
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            background = LinkUpTheme.pill(this@MainActivity, accent)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            isClickable = true
+            isFocusable = true
+            contentDescription = ReleaseWording.LIMITED_MODE_ALLOW_AGAIN
+            setOnClickListener { requestBlePermissionsFromUserAction() }
+        }
+        radarLimitedModeSettings = TextView(this@MainActivity).apply {
+            text = ReleaseWording.LIMITED_MODE_OPEN_SETTINGS
+            setTextColor(secondary)
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(12), dp(6), 0, dp(6))
+            isClickable = true
+            isFocusable = true
+            contentDescription = ReleaseWording.LIMITED_MODE_OPEN_SETTINGS
+            setOnClickListener { openAppDetailsSettings() }
+        }
+        actions.addView(radarLimitedModeAction)
+        actions.addView(radarLimitedModeSettings)
+        addView(actions)
+    }
+
     private fun buildBluetoothOffBanner(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -847,20 +1068,41 @@ class MainActivity : Activity(), LinkUpUiListener {
         })
     }
 
+    /**
+     * Starts the offline mesh, asking for the permissions it needs only when the user asked for it.
+     *
+     * P1 `11a6cd45`: the OS dialog fires **once** ([OnboardingDecision.PROMPT_ONCE]); a denial drops to Limited
+     * Read-Only Mode with an inline banner instead of re-prompting; a permanent denial leaves the banner with
+     * the App Settings shortcut; a device restriction explains itself and offers no action at all.
+     * `startForegroundService` is only ever called with all BLE grants in place.
+     */
     private fun startBleService() {
         val missingBle = BlePermissions.missingBlePermissions(this)
         if (missingBle.isNotEmpty()) {
-            val prefs = getSharedPreferences(NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
-            val promptedBefore = prefs.getBoolean(KEY_BLE_PROMPTED_ONCE, false)
-            val permanentlyDenied = promptedBefore && missingBle.none { shouldShowRequestPermissionRationale(it) }
-            if (permanentlyDenied) {
-                openAppDetailsSettings()
-            } else {
-                prefs.edit().putBoolean(KEY_BLE_PROMPTED_ONCE, true).apply()
-                requestPermissions(missingBle.toTypedArray(), REQ_BLE_PERMS)
+            when (bluetoothPermissionDecision()) {
+                OnboardingDecision.PROMPT_ONCE -> {
+                    markBlePromptedOnce()
+                    requestPermissions(missingBle.toTypedArray(), REQ_BLE_PERMS)
+                }
+                OnboardingDecision.SETTINGS_REQUIRED -> {
+                    setLimitedModeChosen(true)
+                    renderState()
+                }
+                OnboardingDecision.LIMITED -> {
+                    // Already declined once: stay in Limited Mode, never re-fire the dialog on our own.
+                    setLimitedModeChosen(true)
+                    renderState()
+                }
+                OnboardingDecision.RESTRICTED -> {
+                    // Equipment policy blocks it: no dialog, and the banner offers no Settings route.
+                    setLimitedModeChosen(true)
+                    renderState()
+                }
+                OnboardingDecision.ALLOWED -> Unit
             }
             return
         }
+        setLimitedModeChosen(false)
         val intent = Intent(this, LinkUpBleService::class.java)
         startForegroundService(intent)
         bleService?.startBleTransport()
@@ -873,13 +1115,22 @@ class MainActivity : Activity(), LinkUpUiListener {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_BLE_PERMS && BlePermissions.hasAllBlePermissions(this)) {
-            val intent = Intent(this, LinkUpBleService::class.java)
-            startForegroundService(intent)
-            bleService?.startBleTransport()
+        if (requestCode == REQ_BLE_PERMS) {
+            markBlePromptedOnce()
+            if (BlePermissions.hasAllBlePermissions(this)) {
+                setLimitedModeChosen(false)
+                val intent = Intent(this, LinkUpBleService::class.java)
+                startForegroundService(intent)
+                bleService?.startBleTransport()
+            } else {
+                // Granted partially or denied: Limited Read-Only Mode, no automatic re-request.
+                setLimitedModeChosen(true)
+            }
+            renderLimitedModeBanner()
+            renderState()
         } else if (requestCode == REQ_NOTIF_PERM) {
-            // Notifications step finished (granted or denied) -> continue with Bluetooth.
-            advanceFirstRun()
+            // Notifications are optional and just-in-time: refresh the in-app state, prompt nothing else.
+            renderState()
         } else if (requestCode == FestivalMapView.REQ_CODE_MAP_LOCATION &&
             grantResults.any { it == PackageManager.PERMISSION_GRANTED }
         ) {
@@ -1003,14 +1254,15 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         tabButtons.forEachIndexed { i, btn ->
             val selected = i == idx
-            val tabColor = LinkUpTheme.tabAccent(i)
+            // REDESIGN-3 (5c9b760d): every tab shares one active style — solid green pill with a
+            // black icon/label (tokens.md §6). No per-tab colour any more.
             btn.isSelected = selected
             btn.background = if (selected) {
                 LinkUpTheme.pill(this, LinkUpTheme.tabPillFill(i))
             } else {
                 rounded(Color.TRANSPARENT, 22)
             }
-            val tint = if (selected) tabColor else secondary
+            val tint = if (selected) LinkUpTheme.tabActiveInk(i) else secondary
             btn.setTextColor(tint)
             btn.compoundDrawables.filterNotNull().forEach { it.mutate().setTint(tint) }
         }
@@ -1188,7 +1440,11 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     private fun maybePromptNearbyReport(lat: Double, lon: Double) {
-        if (reportConfirmDialogShowing || usernameOnboardingShowing || notifExplainerShowing) return
+        if (reportConfirmDialogShowing || usernameOnboardingShowing || notifExplainerShowing ||
+            bluetoothExplainerShowing
+        ) {
+            return
+        }
         val svc = bleService ?: return
         val report = svc.nextPromptableMapReport(lat, lon) ?: return
         reportConfirmDialogShowing = true
@@ -1259,7 +1515,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     private fun showPoiSheet(kind: String, name: String?, feature: MapV1Feature? = null) {
         val displayTitle = name?.takeIf { it.isNotBlank() } ?: MapPalette.humanKindLabel(kind)
-        val kindColor = Color.parseColor(MapPalette.hexForKind(kind, night))
+        val kindColor = MapPalette.colorOf(MapPalette.hexForKind(kind, night))
         val wrapper = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(canvasColor)
@@ -1274,7 +1530,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         val badge = TextView(this).apply {
             text = MapPalette.shortGlyphForKind(kind)
             gravity = Gravity.CENTER
-            setTextColor(if (kind == "charging" || kind == "info") Color.BLACK else Color.WHITE)
+            setTextColor(if (kind == "charging" || kind == "info") LinkUpTheme.onAccent else LinkUpTheme.textPrimary)
             textSize = 16f
             setTypeface(null, Typeface.BOLD)
             background = rounded(kindColor, 12)
@@ -1559,7 +1815,7 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             leftCol.addView(TextView(this).apply {
                 text = entry.name.ifBlank { "Friend" }
-                setTextColor(violet)
+                setTextColor(textColor)
                 textSize = 15f
                 setTypeface(null, Typeface.BOLD)
             })
@@ -1590,9 +1846,21 @@ class MainActivity : Activity(), LinkUpUiListener {
         val precision = point?.let { "\u00B1${it.haloM.roundToInt()} m \u00B7 ${it.labelKind}" }
             ?: "No GPS fix yet"
         val age = snapshot?.ageSec?.let { "$it s ago" } ?: "just now"
+        // LOC-FUSE §4: the fused method badge, the imprecise hint for points, and the honest
+        // "RSSI only" wording for no-direction entries (they have no conflict flag).
+        val hints = radar6SourceHints(
+            sources = point?.sources ?: listEntry?.sources.orEmpty(),
+            imprecise = snapshot?.imprecise == true,
+            isListEntry = listEntry != null,
+        )
+        val message = buildString {
+            append("$distance\nUpdated $age \u00B7 $precision")
+            hints?.label?.takeIf { it.isNotBlank() }?.let { append("\n$it") }
+            hints?.detail?.let { append("\n$it") }
+        }
         AlertDialog.Builder(this, dialogTheme())
             .setTitle(name)
-            .setMessage("$distance\nUpdated $age \u00B7 $precision")
+            .setMessage(message)
             .setPositiveButton("Find") { _, _ -> startRadar6Find(peerIdHex, name) }
             .setNegativeButton("Close", null)
             .show()
@@ -1604,6 +1872,13 @@ class MainActivity : Activity(), LinkUpUiListener {
         bridge.startRadar6Find(peerId)
         radar6FindPeerId = peerIdHex
         radar6FindPeerName = name
+        radar6FindPeerBytes = peerId
+        radar6TurnActive = false
+        radar6TurnRssiDbm = null
+        // FIND-WARMTH: a new Find session starts a new median window and 6 s trend warm-up.
+        radar6FindWarmth.reset()
+        radar6FindWarmthState = null
+        radar6FindWarmthLastStepSec = 0.0
         radar6FindOverlay?.show(name)
         updateRadar6FindOverlay()
     }
@@ -1612,10 +1887,33 @@ class MainActivity : Activity(), LinkUpUiListener {
         // Guard: onStop and selectTab both call this; the service stop is idempotent, but repeated
         // calls should not hide/relog anything.
         if (radar6FindPeerId == null && radar6FindOverlay?.visibility != View.VISIBLE) return
+        radar6TurnActive = false
+        (bleService as? Radar6FindBridge)?.stopRadar6Turn()
         (bleService as? Radar6FindBridge)?.stopRadar6Find()
         radar6FindPeerId = null
         radar6FindPeerName = null
+        radar6FindPeerBytes = null
+        radar6TurnRssiDbm = null
+        radar6FindWarmth.reset()
+        radar6FindWarmthState = null
+        radar6FindWarmthLastStepSec = 0.0
         radar6FindOverlay?.hide()
+    }
+
+    /** LOC-RSSI-EST C2: body-turn capture started from the Find overlay. */
+    private fun startRadar6TurnCapture() {
+        val bridge = bleService as? Radar6FindBridge ?: return
+        val peerId = radar6FindPeerBytes ?: return
+        bridge.startRadar6Turn(peerId)
+        radar6TurnActive = true
+        updateRadar6FindOverlay()
+    }
+
+    /** Cancels the current turn (keeps no cone); leaving Find calls the service stop as well. */
+    private fun stopRadar6TurnCapture() {
+        radar6TurnActive = false
+        (bleService as? Radar6FindBridge)?.stopRadar6Turn()
+        updateRadar6FindOverlay()
     }
 
     /** Pushes the service's Find snapshot into the overlay on the existing 1 s render cadence. */
@@ -1626,17 +1924,74 @@ class MainActivity : Activity(), LinkUpUiListener {
         val snapshot = bridge.radar6FindSnapshot()?.takeIf { it.peerIdHex == peerIdHex }
         val point = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
             ?.points?.firstOrNull { it.peerIdHex == peerIdHex }
-        val relativeBearingDeg = point?.let {
+        updateRadar6FindWarmth(snapshot)
+        radar6TurnRssiDbm = snapshot?.rssiDbm?.roundToInt()
+        val gpsRelativeBearingDeg = point?.let {
             RadarHeading.relativeBearingDeg(it.bearingDeg, currentHeadingDeg, radarHeadingUp)
         }
+        // LOC-RSSI-EST C2: once a cone exists it wins over the (possibly absent) GPS arrow.
+        val turnEstimate = bridge.radar6TurnEstimate()
+        if (turnEstimate != null && radar6TurnActive) {
+            radar6TurnActive = false
+            bridge.stopRadar6Turn()
+        }
+        val turnRelativeBearingDeg = turnEstimate?.let {
+            RadarHeading.relativeBearingDeg(it.bearingDeg, currentHeadingDeg, radarHeadingUp)
+        }
+        val turnProgress = bridge.radar6TurnProgress()
+        val isListEntry = snapshot != null && snapshot.haloM == null
+        val hints = radar6SourceHints(
+            sources = snapshot?.sources ?: point?.sources.orEmpty(),
+            imprecise = snapshot?.imprecise == true,
+            isListEntry = isListEntry,
+        )
         overlay.update(
-            relativeBearingDeg = relativeBearingDeg,
+            relativeBearingDeg = turnRelativeBearingDeg ?: gpsRelativeBearingDeg,
             distanceM = snapshot?.distanceM ?: point?.distanceM,
             ageSec = snapshot?.ageSec,
             accuracyM = snapshot?.accuracyM ?: point?.haloM,
             label = snapshot?.label ?: point?.label,
-            warmerColder = snapshot?.warmerColder ?: Radar6FindController.WarmerColder.NONE,
+            warmth = radar6FindWarmthState,
+            sourceLabel = hints?.label,
+            impreciseHint = hints?.detail,
+            turn = Radar6FindOverlay.TurnUi(
+                active = radar6TurnActive,
+                relativeBearingDeg = turnRelativeBearingDeg,
+                spreadDeg = turnEstimate?.spreadDeg,
+                progressText = turnProgress?.let { radar6TurnProgressText(it) },
+                bearingText = turnEstimate?.let { radar6TurnBearingText(it) },
+            ),
         )
+    }
+
+    /**
+     * FIND-WARMTH at roughly the 1 s render cadence: feed the best distance ([trueDistanceM]
+     * first) plus the Kalman RSSI to the pure tracker. The tracker keeps the last level when a
+     * tick has no distance, so the overlay always renders the last state (Searching before any
+     * fix). One short vibration per actual level change, never on the first level.
+     */
+    private fun updateRadar6FindWarmth(snapshot: Radar6FindSnapshot?) {
+        val nowSec = System.currentTimeMillis() / 1000.0
+        if (radar6FindWarmthState != null && nowSec - radar6FindWarmthLastStepSec < 0.9) return
+        radar6FindWarmthLastStepSec = nowSec
+        val distanceM = snapshot?.trueDistanceM ?: snapshot?.distanceM
+        val state = radar6FindWarmth.update(nowSec, distanceM, snapshot?.rssiDbm)
+        radar6FindWarmthState = state
+        if (state.changed) state.level?.let { vibrateFindWarmth(it) }
+    }
+
+    /** Per-level buzz guarded by the normal VIBRATE permission and device capability. */
+    private fun vibrateFindWarmth(level: WarmthLevel) {
+        val durationMs = FindWarmth.hapticFor(level)
+        if (durationMs <= 0L) return
+        if (checkSelfPermission(Manifest.permission.VIBRATE) != PackageManager.PERMISSION_GRANTED) return
+        val vibrator = getSystemService(Vibrator::class.java) ?: return
+        if (!vibrator.hasVibrator()) return
+        try {
+            vibrator.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (_: Exception) {
+            // Vibrator can disappear (battery saver, OEM policy); Find continues silently.
+        }
     }
 
     /**
@@ -1728,6 +2083,35 @@ class MainActivity : Activity(), LinkUpUiListener {
             .show()
     }
 
+    /**
+     * P1 `11a6cd45`: the Limited Read-Only Mode notice on the Radar tab, driven purely by the permission matrix.
+     * Kept independent of the bound service so it renders right after the Step 2 card or a permission result,
+     * and refreshed on every `onResume` so returning from App Settings clears it without a restart.
+     */
+    private fun renderLimitedModeBanner() {
+        if (!::radarLimitedModeBanner.isInitialized) return
+        val decision = bluetoothPermissionDecision()
+        val visible = OnboardingPermissionPolicy.showsLimitedNotice(decision)
+        radarLimitedModeBanner.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!visible) return
+        // A device restriction (Screen Time / work profile / no hardware) cannot be lifted from Settings, so it
+        // gets an explanation and NO action: no "Allow again", no "Open settings" (task fix/perm-restricted-state).
+        if (OnboardingPermissionPolicy.isRestricted(decision)) {
+            radarLimitedModeMessage.text =
+                ReleaseWording.restrictedTitle(OnboardingFeature.BLUETOOTH) + "\n\n" +
+                ReleaseWording.restrictedBody(OnboardingFeature.BLUETOOTH)
+            radarLimitedModeAction.visibility = View.GONE
+            radarLimitedModeSettings.visibility = View.GONE
+            return
+        }
+        radarLimitedModeMessage.text = ReleaseWording.LIMITED_MODE_BANNER
+        // "Allow again" only where retrying can actually work; a permanent denial gets Settings instead.
+        radarLimitedModeAction.visibility =
+            if (OnboardingPermissionPolicy.allowsRetry(decision)) View.VISIBLE else View.GONE
+        radarLimitedModeSettings.visibility =
+            if (OnboardingPermissionPolicy.needsSettingsShortcut(decision)) View.VISIBLE else View.GONE
+    }
+
     private fun renderState() {
         val svc = bleService ?: return
         val running = svc.isTransportRunning
@@ -1759,6 +2143,9 @@ class MainActivity : Activity(), LinkUpUiListener {
         radarBluetoothOffBanner.visibility = btBannerVis
         messagesBluetoothOffBanner.visibility = btBannerVis
         chatBluetoothOffBanner.visibility = btBannerVis
+
+        // P1 11a6cd45: Limited Read-Only Mode notice (see renderLimitedModeBanner).
+        renderLimitedModeBanner()
 
         val peopleCrowd = svc.crowdPeopleEstimate()
         nearbyHllPill.text = peopleCrowd.displayText
@@ -2037,7 +2424,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
                 topRow.addView(TextView(this).apply {
                     text = name
-                    setTextColor(violet)
+                    // REDESIGN-3: titles are white; pink stays on the avatar/badge, never a whole row.
+                    setTextColor(textColor)
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
                     maxLines = 1
@@ -2130,7 +2518,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
                 topRow.addView(TextView(this).apply {
                     text = name
-                    setTextColor(violet)
+                    // REDESIGN-3: titles are white; pink stays on the avatar/badge, never a whole row.
+                    setTextColor(textColor)
                     textSize = 16f
                     setTypeface(null, Typeface.BOLD)
                     maxLines = 1
@@ -2515,7 +2904,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         val tabPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = LinkUpTheme.pill(this@MainActivity, LinkUpTheme.surface1, LinkUpTheme.glassBorder)
+            background = LinkUpTheme.pill(this@MainActivity, LinkUpTheme.surface0, LinkUpTheme.glassBorder)
             setPadding(dp(5), dp(4), dp(5), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -2577,6 +2966,8 @@ class MainActivity : Activity(), LinkUpUiListener {
                 when (ReleaseWording.radarStatusState(bleService?.isTransportRunning == true, hasPerms, btOn)) {
                     ReleaseWording.RadarPillState.ACTIVE -> bleService?.stopBleTransport()
                     ReleaseWording.RadarPillState.BLUETOOTH_OFF -> openBluetoothEnableFlow()
+                    // P1 11a6cd45: the pill is an explicit tap, so this is the one legal re-ask point.
+                    ReleaseWording.RadarPillState.PERMISSIONS_NEEDED -> requestBlePermissionsFromUserAction()
                     else -> startBleService()
                 }
             }
@@ -2599,6 +2990,8 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         radarBluetoothOffBanner = buildBluetoothOffBanner()
         addView(radarBluetoothOffBanner)
+        radarLimitedModeBanner = buildLimitedModeBanner()
+        addView(radarLimitedModeBanner)
 
         // CAL-3: crowd level where you are (fresh organizer stage level wins, else local close ring).
         crowdLevelChipView = TextView(this@MainActivity).apply {
@@ -2672,6 +3065,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         // card so it never covers the heading toggle or the no-direction list.
         radar6FindOverlay = Radar6FindOverlay(this@MainActivity).apply {
             onExit = { stopRadar6Find() }
+            onStartTurn = { startRadar6TurnCapture() }
+            onCancelTurn = { stopRadar6TurnCapture() }
         }
         addView(radar6FindOverlay)
 
@@ -3026,6 +3421,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     private fun openAnnouncementsPage(fromNotification: Boolean) {
+        maybeOfferNotificationOptIn()
         val svc = bleService ?: return
         if (conversationNav.isConversationOpen()) {
             conversationNav.closeConversation()
@@ -3442,8 +3838,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             isAllCaps = false
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(violet)
-            background = rounded(surface, 18, withAlpha(violet, 0.40f))
+            // REDESIGN-3: structural control, not a people accent (rule 2).
+            setTextColor(textColor)
+            background = rounded(surface, 18, dividerColor)
             stateListAnimator = null
             minHeight = dp(38)
             minimumHeight = dp(38)
@@ -3459,7 +3856,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         conversationTitleView = TextView(this).apply {
             text = ""
-            setTextColor(violet)
+            setTextColor(textColor)
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
@@ -3552,8 +3949,9 @@ class MainActivity : Activity(), LinkUpUiListener {
             isAllCaps = false
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = rounded(withAlpha(violet, 0.35f), 20)
+            setTextColor(LinkUpTheme.textPrimary)
+            // REDESIGN-3 (rule 2): a primary action is green, never pink.
+            background = rounded(withAlpha(accent, 0.35f), 20)
             isEnabled = false
             stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
@@ -3617,8 +4015,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         conversationByteCounter.setTextColor(if (bytes > 280) red else secondary)
         val valid = bytes in 1..280
         conversationSendBtn.isEnabled = valid
-        conversationSendBtn.background = rounded(if (valid) violet else withAlpha(violet, 0.35f), 20)
-        conversationSendBtn.setTextColor(if (valid) LinkUpTheme.onAccent else Color.WHITE)
+        conversationSendBtn.background = rounded(if (valid) accent else withAlpha(accent, 0.35f), 20)
+        conversationSendBtn.setTextColor(if (valid) LinkUpTheme.onAccent else LinkUpTheme.textPrimary)
     }
 
     private fun openConversationPage(recipient: Bytes8, friendName: String) {
@@ -3755,7 +4153,10 @@ class MainActivity : Activity(), LinkUpUiListener {
             )
             conversationNav.restoreFromStateMap(map)
         }
-        if (launchIntent?.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false) == true) {
+        if (launchIntent?.getBooleanExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES, false) == true) {
+            pendingOpenStages = true
+            launchIntent.removeExtra(LinkUpAppWidgetProvider.EXTRA_OPEN_STAGES)
+        } else if (launchIntent?.getBooleanExtra(EXTRA_OPEN_ANNOUNCEMENTS, false) == true) {
             pendingOpenAnnouncements = true
         } else if (launchIntent != null) {
             handleDirectConversationIntent(launchIntent, applyUi = false)
@@ -3910,7 +4311,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                     text = m.text
                     setTextColor(textColor)
                     textSize = 15f
-                    background = if (m.isOutgoing) LinkUpTheme.violetBubble(this@MainActivity) else rounded(surface, 16)
+                    background = if (m.isOutgoing) LinkUpTheme.ownBubble(this@MainActivity) else rounded(surface, 16)
                     setPadding(dp(12), dp(8), dp(12), dp(8))
                 })
             }
@@ -3955,7 +4356,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     private fun buildMeetMessageBubble(card: ParsedMeetLink, isOutgoing: Boolean): LinearLayout {
-        val bubbleBg = if (isOutgoing) LinkUpTheme.violetBubble(this) else rounded(surface, 16)
+        val bubbleBg = if (isOutgoing) LinkUpTheme.ownBubble(this) else rounded(surface, 16)
         val buttonText = if (isOutgoing) textColor else accent
         val buttonBg = if (isOutgoing) withAlpha(violet, 0.28f) else withAlpha(accent, 0.14f)
 
@@ -4484,7 +4885,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         setTypeface(null, Typeface.BOLD)
         val bg = customBg ?: if (primary) accent else elevatedSurface
         val fg = when {
-            customBg != null -> Color.WHITE
+            customBg != null -> LinkUpTheme.textPrimary
             primary -> LinkUpTheme.onAccent
             else -> accent
         }
@@ -4526,6 +4927,8 @@ class MainActivity : Activity(), LinkUpUiListener {
         private const val NOTIF_PREFS_NAME = "linkup_notification_prefs"
         private const val KEY_NOTIF_PROMPTED_ONCE = "notif_prompted_once"
         private const val KEY_BLE_PROMPTED_ONCE = "ble_prompted_once"
+        /** P1 11a6cd45: the user chose "Not now" or denied the mesh permission (Limited Read-Only Mode). */
+        private const val KEY_LIMITED_MODE = "limited_mode_chosen"
         const val EXTRA_OPEN_ANNOUNCEMENTS = "org.linkup.app.OPEN_ANNOUNCEMENTS"
         const val EXTRA_OPEN_CONVERSATION_PEER_HEX = "org.linkup.app.EXTRA_OPEN_CONVERSATION_PEER_HEX"
         const val EXTRA_OPEN_CONVERSATION_NAME = "org.linkup.app.EXTRA_OPEN_CONVERSATION_NAME"

@@ -65,6 +65,9 @@ struct FestivalMapView: View {
     @State private var loadError: String?
     @State private var is3D: Bool = true
     @State private var showUserLocation: Bool = false
+    /// P1 (11a6cd45, audit be1b09e0 §4.2 item 5): the map used to `break` silently after a Location denial.
+    /// Now the tap raises this notice, which carries the shared Settings card and a fallback line.
+    @State private var showsLocationDeniedNotice = false
     @State private var recenterToken: Int = 0
     @State private var userCenterToken: Int = 0
     @State private var selectedFeature: FestivalMapFeature?
@@ -136,6 +139,20 @@ struct FestivalMapView: View {
         .onChange(of: appState.activeVenue.id) { _ in
             selectedFeature = nil
             loadMapDocument(for: appState.activeVenue)
+        }
+        .onChange(of: locationController.authorizationStatus) { status in
+            // P1 (audit be1b09e0 §5.2/§5.4): the answer activates the feature immediately (no restart), and a
+            // denial raises the shared card instead of leaving the button dead.
+            switch PermissionOutcome.from(location: status) {
+            case .granted:
+                showsLocationDeniedNotice = false
+                showUserLocation = true
+                userCenterToken += 1
+            case .denied, .restricted:
+                showsLocationDeniedNotice = true
+            case .notDetermined:
+                break
+            }
         }
         .onDisappear {
             locationController.stopUpdating()
@@ -282,6 +299,12 @@ struct FestivalMapView: View {
                         locationController.requestLocationAccessAndUpdate()
                         if locationController.isAuthorized {
                             userCenterToken += 1
+                        } else if PermissionGuidance.uiState(
+                            for: PermissionOutcome.from(location: locationController.authorizationStatus)
+                        ) != .ask {
+                            // Already denied or restricted: say so instead of doing nothing (the not-determined
+                            // case is the OS prompt itself; `.onChange` below handles the answer).
+                            showsLocationDeniedNotice = true
                         }
                     } label: {
                         Image(systemName: (showUserLocation && locationController.isAuthorized) ? "location.fill" : "location")
@@ -313,6 +336,11 @@ struct FestivalMapView: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 6)
 
+            // P1: the Location denial notice (dismissible, keeps the 3D map fully usable).
+            locationDeniedNotice
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+
             HStack {
                 Text(document.metadata.attribution)
                     .font(.caption2)
@@ -324,6 +352,38 @@ struct FestivalMapView: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
+        }
+    }
+
+    /// P1 (11a6cd45): the "Show my location" denial state. The map, stages, crowd levels and reports keep
+    /// working; only the own-position dot needs Location, and Settings is the only way back (never offered for
+    /// a restriction, which Settings cannot lift).
+    @ViewBuilder
+    private var locationDeniedNotice: some View {
+        let outcome = PermissionOutcome.from(location: locationController.authorizationStatus)
+        let state = PermissionGuidance.uiState(for: outcome)
+        if showsLocationDeniedNotice, state == .needsSettings || state == .blocked {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: 8) {
+                    PermissionSettingsCard(kind: .location, outcome: outcome, compact: true)
+                    Button {
+                        showsLocationDeniedNotice = false
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.body)
+                            .foregroundStyle(LUColor.textSecondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Dismiss location notice")
+                    .accessibilityIdentifier("map.locationNotice.dismiss")
+                }
+                if let fallback = PermissionCopy.fallbackHint(for: .location) {
+                    Text(fallback)
+                        .font(.caption2)
+                        .foregroundStyle(LUColor.textSecondary)
+                }
+            }
+            .accessibilityIdentifier("map.locationNotice")
         }
     }
 

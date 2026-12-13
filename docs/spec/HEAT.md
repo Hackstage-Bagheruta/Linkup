@@ -200,14 +200,17 @@ Because anonymous per-install Ed25519 keys are free to generate, an attacker on 
 ## 8. Open Decisions for the Human Lead (`TBD`, Non-Blocking)
 
 > **Hosting is decided, not open.** The frozen hosted contract is [`docs/ops/UPLINK-API.md`](../ops/UPLINK-API.md)
-> **v1** (human lead `teodor`, 2026-12-13): the canonical uplink host is **`https://linkup.zuik.us.to`**
+> **v1.1** (human lead `teodor`, 2026-12-13): the canonical uplink host is **`https://linkup.zuik.us.to`**
 > (`uplink.zuik.us.to` is retired) and it serves `GET /health`, `POST /crowd`, `GET /heatmap`, `POST /organizer`
 > and `PUT`/`GET /loc/{mailbox}` exactly as measured there. Clients read that base URL from **build config**, not
-> from code: iOS `LinkUpNetLocBaseURL` (`ios/project.yml`), Android `NetLocClient.Config.baseUrl`. Both stay empty
-> and HEAT sync stays OFF in the shipped build until a separate reviewed client change; the HEAT wire format in
-> §3–§6 is unchanged. Install/verification steps: `docs/ops/DEPLOY.md`, `deploy/uplink/RUNBOOK.md`.
+> from code: iOS `LINKUP_CLOUD_BASE_URL` (`ios/project.yml` → Info.plist `LinkUpNetLocBaseURL`), Android
+> `BuildConfig.UPLINK_BASE_URL` via `UplinkConfig.baseUrl` — that host is already compiled into both shipped builds
+> as of `main @ cd06f57`. HEAT sync is **opt-in and OFF by default**
+> (`CloudBackend.crowdSyncEnabled(shareCrowdData:isConfigured:)`, Android `UplinkOptIn.isCrowdSharingEnabled`), so a
+> fresh install uploads nothing; the HEAT wire format in §3–§6 is unchanged. Install/verification steps:
+> `docs/ops/DEPLOY.md`, `deploy/uplink/RUNBOOK.md`.
 
-1. **Server hosting:** **Decided** — see the pointer above: `HEAT-1` (`server/heatmap/`) is deployed behind the frozen host `https://linkup.zuik.us.to`; the app-side sync stays OFF by default in `HEAT-2`/`HEAT-3` until the separate client change.
+1. **Server hosting:** **Decided** — see the pointer above: `HEAT-1` (`server/heatmap/`) is deployed behind the frozen host `https://linkup.zuik.us.to`; the app-side sync ships in `HEAT-2`/`HEAT-3` but is **opt-in and OFF by default** (the user's "Share crowd data" switch).
 2. **Default value of `"Share crowd data"` toggle:** Proposal = **OFF (explicit opt-in)** in Settings with plain-language explanation ("Shares only an anonymous crowd level for your festival zone when online — never your name or exact location").
 3. **Zone granularity:** Proposal = **32 fixed zones** (2 stages + arena bowls + pavilions + bars/food + promenades + facilities + entrances/exits + camping/beach/parking in `fixtures/map/heat_zones.json`). Can be adjusted up to 64 zones without changing the wire format.
 4. **Device attestation before public deploy:** Enable **App Attest** (iOS) + **Play Integrity** (Android) on `POST /crowd` before exposing the aggregator publicly.

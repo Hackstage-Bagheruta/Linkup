@@ -29,6 +29,9 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     /// PAIR-ACK: the queued `FRIEND_ACK` actually left the phone, with the delivery path that carried it
     /// (`same-link` | `pull` | `identity-connect`) and the time since it was queued.
     case pairingAckTxPath = "pairing_ack_tx_path"
+    /// LOC-FAR (6db53ab1): one r6 GPS point as buckets (halo, GPS distance, fresh RSSI, label, RSSI override).
+    /// Never coordinates (LOC-FUSE §8).
+    case radarPlot = "radar_plot"
 }
 
 /// Typed JSON value for the `detail` dictionary of a `LOG-v1` record.
@@ -491,6 +494,17 @@ public final class EventLogger {
             tsMs: nowMs ?? Self.currentTimeMillis(),
             dev: deviceIdHex,
             ev: .relayStats,
+            detail: detail
+        ))
+    }
+
+    /// LOC-FAR `radar_plot` (LOC-FUSE §8): `detail` from `Radar6.logDetail`, buckets only, never coordinates.
+    public func logRadarPlot(peerId: Data?, detail: [String: LogDetailValue], nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .radarPlot,
+            peer: peerId.map(Self.hex16),
             detail: detail
         ))
     }

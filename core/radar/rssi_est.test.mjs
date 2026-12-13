@@ -151,3 +151,14 @@ test('expectedRssiDbm clamps distance below 1 m to txPowerDbm', () => {
   assert.equal(expectedRssiDbm(1.0), RSSI_EST.txPowerDbm);
   assert.ok(expectedRssiDbm(10.0) < RSSI_EST.txPowerDbm);
 });
+
+test('RADAR-PRECISION F4: turn 360 with raw RSSI is unbiased, CAL-2-filtered RSSI lags ~60 deg', () => {
+  assert.equal(V.turn_lag.length, 4);
+  for (const c of V.turn_lag) {
+    const est = estimateBearingFromTurn(c.samples);
+    assert.ok(est, c.id);
+    assert.ok(Math.abs(est.bearingDeg - c.expected.bearingDeg) < 1e-4, c.id);
+    if (c.input === 'raw') assert.ok(c.expected.errorDeg <= 15, `${c.id}: raw error ${c.expected.errorDeg}`);
+    else assert.ok(c.expected.errorDeg >= 30, `${c.id}: filtered must show the lag bias (regression proof)`);
+  }
+});
