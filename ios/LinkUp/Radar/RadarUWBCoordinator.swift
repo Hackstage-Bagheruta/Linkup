@@ -173,7 +173,7 @@ final class RadarUWBCoordinator {
     /// windowed number with a 2 s freshness gate, which is right for a number and wrong for an arrow: a bearing that
     /// appears and is retracted in the next window reads as a bug. This holds a recovered bearing for the current
     /// peer until one of four explicit rules fires (`BearingLatch`). Nil when the range-rate path is off.
-    private let latch: BearingLatch?
+    private var latch: BearingLatch?
     /// The walker's own PDR travel since Find opened, metres (`OwnVelocitySource.travelM`). The latch's travel rule
     /// and the guidance's WALKING floor are measured on it, so it is read at observation time rather than pushed.
     var ownTravelProvider: (() -> Double)?
@@ -522,8 +522,8 @@ final class RadarUWBCoordinator {
     /// the sources are re-synced so the arrow actually disappears instead of lingering on screen. AppState calls this
     /// from the 1 s radar tick, because a session that stops ranging sends no `onChange` to run it.
     func tickBearingLatch(travelM: Double) {
-        guard let latch, latch.held != nil else { return }
-        let invalidation = latch.update(
+        guard latch?.held != nil else { return }
+        let invalidation = latch?.update(
             nowMs: Self.latchNowMs(),
             peerKey: nil,          // a timer tick makes no identity claim
             rangeM: nil,           // and carries no measurement
