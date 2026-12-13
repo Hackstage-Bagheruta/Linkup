@@ -147,13 +147,15 @@ struct FindFriendView: View {
             } else {
                 noPinSection(name: name, friend: friend, pairedFriend: pairedFriend, now: now)
             }
-            if pinFind == nil, let curve = appState.findCurvePrompt(now: now) {
-                Label(curve, systemImage: "arrow.turn.up.right")
+            // UWB-GUIDED-TURN (defects 2 + 3): one line, driven by the turn the phone OBSERVED, and gone the moment
+            // a bearing is on screen. This replaces the one-shot "turn a corner (about 90 degrees) and stop" sentence.
+            if pinFind == nil, let guidance = appState.findGuidedPrompt(friend: friend, now: now) {
+                Label(guidance, systemImage: "arrow.turn.up.right")
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(LUColor.textPrimary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
-                    .accessibilityIdentifier("find.curvePrompt")
+                    .accessibilityIdentifier("find.guidedPrompt")
             }
             Spacer()
             if let pinFind, pinFind.nav.bleCloseRange, let friend {

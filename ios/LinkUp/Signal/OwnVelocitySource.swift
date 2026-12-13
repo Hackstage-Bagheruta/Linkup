@@ -88,6 +88,12 @@ final class OwnVelocitySource {
         return estimator.estimate(nowMs: Self.ms(now))
     }
 
+    /// PDR travel since `start()`, metres (see `OwnVelocityEstimator.travelM`). `start()` builds a new estimator, so
+    /// every Find session measures its own walk and 0 is the only answer outside Find. This is the distance the
+    /// Find guidance's WALKING floor and the bearing latch's travel budget are measured against — the same step
+    /// detector that feeds the estimator's speed, so the two cannot drift apart.
+    var travelM: Double { isRunning ? estimator.travelM : 0 }
+
     private func ingestDeviceMotion(_ dm: CMDeviceMotion, atMs t: Int64) {
         guard isRunning else { return }
         // User acceleration projected on gravity; gravity points down, so negate for "up positive".

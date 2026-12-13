@@ -56,6 +56,13 @@ product_sources=(
     "ios/LinkUp/Radar/PrecisionRanging.swift"
     "ios/LinkUp/Signal/FindCompass.swift"
     "ios/LinkUp/Logging/EventLogger.swift"
+    # UWB-GUIDED-TURN: the observed turn + guided copy (defect 2/3), the bearing latch (defect 1), the DEBUG Find-path
+    # line, and the PDR travel accumulator the first two are measured on. Foundation only — `OwnVelocitySource.swift`
+    # (the CMMotionManager adapter) is NOT here: it imports CoreMotion, so it is only `swiftc -parse`d.
+    "ios/LinkUp/Signal/TurnGuidance.swift"
+    "ios/LinkUp/Signal/BearingLatch.swift"
+    "ios/LinkUp/Signal/FindPathStatus.swift"
+    "ios/LinkUp/Signal/OwnVelocityEstimator.swift"
 )
 for source in "${product_sources[@]}"; do
     cp "$repo_root/$source" "$work/Sources/LinkUp/"
@@ -70,6 +77,15 @@ test_sources=(
     # The existing RADAR-2 suite for `PrecisionRanging`: it guards the two DEBUG-only additions to that file
     # (`onLocalToken`, `PrecisionObservation.bearingSigmaDeg`) and needs nothing Linux cannot compile.
     "ios/LinkUpTests/PrecisionRangingTests.swift"
+    # UWB-GUIDED-TURN: state machine transitions, the under-turn advisory at the measured 60° cliff, latch
+    # persistence + one test per invalidation rule, the exact copy strings, the four instrumentation events, and the
+    # DEBUG Find-path line.
+    "ios/LinkUpTests/TurnGuidanceTests.swift"
+    "ios/LinkUpTests/BearingLatchTests.swift"
+    "ios/LinkUpTests/GuidedTurnLogTests.swift"
+    "ios/LinkUpTests/FindPathStatusTests.swift"
+    # OWN-VELOCITY's own suite, extended with the PDR travel accumulator the guidance reads.
+    "ios/LinkUpTests/OwnVelocityEstimatorTests.swift"
 )
 for source in "${test_sources[@]}"; do
     cp "$repo_root/$source" "$work/Tests/LinkUpTests/"

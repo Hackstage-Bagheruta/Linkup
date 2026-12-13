@@ -169,6 +169,22 @@ final class RadarUWBCoordinator {
     /// east/north m/s. Preferred over the pedometer-only source when set; nil answer = no estimate right now.
     var ownVelocityProvider: (() -> (east: Double, north: Double)?)?
 
+    /// UWB-GUIDED-TURN (defect 1): the arrow this screen draws is LATCHED. `RangeRateBearingTracker.bearing()` is a
+    /// windowed number with a 2 s freshness gate, which is right for a number and wrong for an arrow: a bearing that
+    /// appears and is retracted in the next window reads as a bug. This holds a recovered bearing for the current
+    /// peer until one of four explicit rules fires (`BearingLatch`). Nil when the range-rate path is off.
+    private let latch: BearingLatch?
+    /// The walker's own PDR travel since Find opened, metres (`OwnVelocitySource.travelM`). The latch's travel rule
+    /// and the guidance's WALKING floor are measured on it, so it is read at observation time rather than pushed.
+    var ownTravelProvider: (() -> Double)?
+    /// DEBUG instrumentation: an arrow was obtained / dropped, so the next field run is numbers, not impressions.
+    var onArrowObtained: ((BearingLatch.Held) -> Void)?
+    var onArrowInvalidated: ((BearingLatch.Invalidation) -> Void)?
+
+    /// The clock the latch measures its TTL on: monotonic uptime in milliseconds, never wall time, so a system clock
+    /// change can neither resurrect nor expire a held arrow. AppState's timer tick passes the same clock.
+    static func latchNowMs() -> Int64 { Int64((ProcessInfo.processInfo.systemUptime * 1000).rounded()) }
+
     /// Active fresh `.uwb` sources keyed by friend `userId` (empty whenever no fresh NI fix exists).
     private(set) var uwbSources: [Data: RadarDirectionSource] = [:]
     /// Called whenever `uwbSources` or `state` changes (e.g. to refresh `AppState.radarDirectionSources`).
@@ -183,6 +199,7 @@ final class RadarUWBCoordinator {
         self.isPairedFriend = isPairedFriend
         self.rangeRate = rangeRateEnabled ? RangeRateBearingTracker() : nil
         self.pedometer = rangeRateEnabled ? PedometerVelocitySource() : nil
+        self.latch = rangeRateEnabled ? BearingLatch() : nil
         self.ranging.onChange = { [weak self] in
             self?.syncFromRanging()
         }
@@ -253,6 +270,7 @@ final class RadarUWBCoordinator {
     func stop() {
         ranging.stop()
         rangeRate?.reset()
+        latch?.reset()
         pedometer?.stop()
         syncFromRanging()
     }
@@ -266,6 +284,9 @@ final class RadarUWBCoordinator {
         // UWB-DIRECTION-ALGO: the range-rate solver needs the walker's own velocity, so the pedometer runs for
         // exactly as long as the Find session does (and is inert when it has no motion permission).
         pedometer?.start()
+        // UWB-GUIDED-TURN: a new Find session holds no arrow and no traveller baseline.
+        rangeRate?.reset()
+        latch?.reset()
         await ranging.start(friendID: friendID, ignoringFlag: true)
         syncFromRanging()
     }
@@ -274,6 +295,7 @@ final class RadarUWBCoordinator {
         ranging.setConsent(false, for: friendID)
         ranging.stop()
         rangeRate?.reset()
+        latch?.reset()
         pedometer?.stop()
         syncFromRanging()
     }
@@ -341,13 +363,23 @@ final class RadarUWBCoordinator {
         )
     }
 
-    /// The `±` sigma for a `.uwb` source on the radar screen; `nil` when there is no live observation, which keeps
+    /// The `±` sigma the Find wedge is drawn from. A native azimuth carries the OS-derived sigma; a LATCHED
+    /// range-rate bearing carries the solver's own, so the arrow is drawn as wide as the recovery actually was
+    /// instead of as a zero-width line. `nil` when there is no live observation at all, which keeps
     /// `Radar6.plotUWB` on its historical `haloM: 0` default.
     func bearingSigmaDegrees(for friendID: Data) -> Double? {
         guard ranging.state == .precision,
               ranging.selectedFriend == friendID,
               let observation = ranging.estimate(for: friendID) else { return nil }
-        return observation.bearingSigmaDeg
+        if let native = observation.bearingSigmaDeg { return native }
+        return latch?.sigmaDeg(for: friendID.hexString)
+    }
+
+    /// The bearing the latch is holding for `friendID`, or nil. Diagnostics only (DEBUG screen / instrumentation):
+    /// the plot itself reads it through `directionSource`.
+    func latchedBearing(for friendID: Data) -> BearingLatch.Held? {
+        guard let held = latch?.held, held.peerKey == friendID.hexString else { return nil }
+        return held
     }
 
     /// Merges active UWB sources into `AppState.radarDirectionSources` in place without disturbing
@@ -395,7 +427,7 @@ final class RadarUWBCoordinator {
         let freshUWB: RadarDirectionSource?
         if ranging.state == .precision,
            let obs = ranging.estimate(for: friendID) {
-            freshUWB = directionSource(for: obs)
+            freshUWB = directionSource(for: obs, friendID: friendID)
         } else {
             freshUWB = nil
         }
@@ -413,7 +445,7 @@ final class RadarUWBCoordinator {
            let friendID = ranging.selectedFriend,
            isPairedFriend(friendID),
            let obs = ranging.estimate(for: friendID),
-           let source = directionSource(for: obs) {
+           let source = directionSource(for: obs, friendID: friendID) {
             next[friendID] = source
         }
         uwbSources = next
@@ -431,7 +463,7 @@ final class RadarUWBCoordinator {
     /// Find screen already renders as "look around"; and if the walker is standing still, or the friend looks
     /// stationary because no peer velocity ever arrived, the solver refuses and this returns the same
     /// distance-only source it would have returned before.
-    private func directionSource(for observation: PrecisionObservation) -> RadarDirectionSource? {
+    private func directionSource(for observation: PrecisionObservation, friendID: Data) -> RadarDirectionSource? {
         let native = UWBDirectionMath.directionSource(
             from: observation,
             deviceHeadingDegrees: headingDegrees,
@@ -439,24 +471,68 @@ final class RadarUWBCoordinator {
         )
         guard let native else { return nil }
         guard case let .uwb(bearing, distance) = native else { return native }
-        // A finite bearing is the platform's own measurement: it wins, and no work is done.
-        if bearing.isFinite { return native }
+        // A finite bearing is the platform's own measurement: it wins, and no work is done. Any latched range-rate
+        // bearing is dropped, so a bearing recovered from the radio can never resurface after the OS started
+        // measuring a better one.
+        if bearing.isFinite {
+            latch?.reset()
+            return native
+        }
         guard let rangeRate else { return native }
         // x is EAST and y is NORTH — the convention core/ranging/velocity_bearing.mjs and the Swift port share.
         let velocity: (x: Double, y: Double)
         if let provider = ownVelocityProvider {
-            guard let v = provider(), v.east.isFinite, v.north.isFinite else { return native }
+            guard let v = provider(), v.east.isFinite, v.north.isFinite else { return latchedOr(native) }
             velocity = (x: v.east, y: v.north)
         } else {
-            guard let pedometer, hasHeading, headingDegrees.isFinite else { return native }
+            guard let pedometer, hasHeading, headingDegrees.isFinite else { return latchedOr(native) }
             let speed = pedometer.speedMps
             let headingRad = headingDegrees * Double.pi / 180
-            guard speed.isFinite, speed >= 0 else { return native }
+            guard speed.isFinite, speed >= 0 else { return latchedOr(native) }
             velocity = (x: speed * sin(headingRad), y: speed * cos(headingRad))
         }
         rangeRate.note(rangeMeters: Double(distance), velocity: velocity)
-        guard let recovered = rangeRate.bearing() else { return native }
-        return .uwb(bearingDegrees: recovered.bearingDeg, distanceMeters: distance)
+        // Defect 1: the arrow is what the LATCH holds, never the tracker's last window directly. `solve` only fills
+        // an empty latch; a held arrow is not replaced while it is still valid (see `BearingLatch.update`).
+        let solved = rangeRate.bearing().map {
+            BearingLatch.Candidate(bearingDeg: $0.bearingDeg, sigmaDeg: $0.sigmaDeg)
+        }
+        let travel = ownTravelProvider?() ?? 0
+        let before = latch?.held
+        let invalidation = latch?.update(
+            nowMs: Self.latchNowMs(),
+            peerKey: friendID.hexString,
+            rangeM: Double(distance),
+            travelM: travel,
+            solve: solved
+        )
+        if let invalidation { onArrowInvalidated?(invalidation) }
+        if let obtained = latch?.held, obtained != before { onArrowObtained?(obtained) }
+        return latchedOr(native)
+    }
+
+    /// The latched bearing as a direction source, or `native` (a distance-only UWB ring) when nothing is held.
+    private func latchedOr(_ native: RadarDirectionSource) -> RadarDirectionSource {
+        guard let held = latch?.held else { return native }
+        guard case let .uwb(_, distance) = native else { return native }
+        return .uwb(bearingDegrees: held.bearingDeg, distanceMeters: distance)
+    }
+
+    /// One latch tick with no new observation: rule 3 (the TTL) fires when the peer's ranges stopped arriving, and
+    /// the sources are re-synced so the arrow actually disappears instead of lingering on screen. AppState calls this
+    /// from the 1 s radar tick, because a session that stops ranging sends no `onChange` to run it.
+    func tickBearingLatch(travelM: Double) {
+        guard let latch, latch.held != nil else { return }
+        let invalidation = latch.update(
+            nowMs: Self.latchNowMs(),
+            peerKey: nil,          // a timer tick makes no identity claim
+            rangeM: nil,           // and carries no measurement
+            travelM: travelM,
+            solve: nil
+        )
+        guard let invalidation else { return }
+        onArrowInvalidated?(invalidation)
+        syncFromRanging()
     }
 
     /// Whatever the last range-rate window decided, usable or not. Nil when the feature is off. The Find screen

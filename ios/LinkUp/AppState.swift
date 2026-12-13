@@ -486,6 +486,26 @@ final class AppState: ObservableObject {
     private(set) var radar6PointTicks = 0
     private(set) var radar6ListTicks = 0
 
+    // MARK: UWB-GUIDED-TURN state (RAM only, one per Find session)
+    //
+    // Stored here rather than next to the methods: a Swift extension cannot declare storage, and the Find guidance
+    // methods live in the `extension AppState` that owns the radar tick.
+
+    /// The walk/turn state the Find copy is driven by (defects 2 + 3), fed from the own-heading stream
+    /// (`headingMonitor.onRawHeading` — the same samples the velocity estimator gets) plus this walk's PDR travel
+    /// (`OwnVelocitySource.travelM`), and stepped once a second from the radar tick so a turn that ended between two
+    /// headings leaves `.turning` on time. The turn is OBSERVED here instead of being requested in words from a user
+    /// who cannot judge 90 degrees.
+    private(set) var findTurn = TurnGuidance()
+    /// `prompt_state_changed` / `turn_accumulated_deg` rate limit (≤ 1/s) and the last state written.
+    private var lastTurnLogMs: Int64?
+    private var lastPromptState: TurnGuidance.Phase?
+    /// How many `velocity_sample` records have been written: the number a field run is read for, because zero of them
+    /// is exactly what "Find never started, so `startFind` never started the motion source" looks like.
+    private(set) var velocitySamplesLogged = 0
+    /// `arrow_obtained` / `arrow_invalidated` rate limit (≤ 1/s).
+    private var lastArrowLogMs: Int64?
+
     // MARK: LOC-RSSI-EST / LOC-FUSE state (finder-side only, RAM only, never logged or persisted)
 
     /// LOC-RSSI-EST C1 input: the finder's own GPS track for the last 60 s (`maxWalkWindowSec`).
@@ -1663,7 +1683,12 @@ final class AppState: ObservableObject {
         }
         headingMonitor.onRawHeading = { [weak self] heading, isTrueNorth, accuracy, at in
             Task { @MainActor in
-                self?.ownVelocitySource.ingest(headingDeg: heading, isTrueNorth: isTrueNorth, accuracyDeg: accuracy, at: at)
+                guard let self else { return }
+                self.ownVelocitySource.ingest(headingDeg: heading, isTrueNorth: isTrueNorth, accuracyDeg: accuracy, at: at)
+                // UWB-GUIDED-TURN (defect 2): the SAME sample also drives the observed turn, so the guidance and the
+                // estimator can never disagree about the rotation.
+                self.noteFindTurnSample(headingDeg: heading,
+                                        atMs: Int64((at.timeIntervalSince1970 * 1000).rounded()))
             }
         }
         ownVelocitySource.onEstimate = { [weak self] velocity in
@@ -1690,6 +1715,18 @@ final class AppState: ObservableObject {
             guard let v = self?.ownVelocity else { return nil }
             return v.isStationary ? (east: 0, north: 0) : (east: v.eastMps, north: v.northMps)
         }
+        // UWB-GUIDED-TURN: the latch's travel budget is measured on the same PDR total the guidance uses.
+        uwbCoordinator.ownTravelProvider = { [weak self] in self?.ownVelocitySource.travelM ?? 0 }
+        #if DEBUG
+        uwbCoordinator.onArrowObtained = { [weak self] held in
+            guard let self else { return }
+            self.logFindArrow(obtained: held, invalidated: nil)
+        }
+        uwbCoordinator.onArrowInvalidated = { [weak self] reason in
+            guard let self else { return }
+            self.logFindArrow(obtained: nil, invalidated: reason)
+        }
+        #endif
 
         NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
             .receive(on: DispatchQueue.main)
@@ -4154,10 +4191,115 @@ extension AppState {
             radar6FindUWBUsed += 1
         }
         radar6AdvanceFindTurn(now: now)
+        // UWB-GUIDED-TURN: step the observed turn and expire a latched arrow whose measurement stopped arriving.
+        if findFriendId != nil { radar6StepGuidedTurn(now: now) }
         // FIND-WARMTH: a GPS-only friend sends no adverts, so the 1 s tick also samples the distance.
         if findFriendId != nil { radar6StepFindWarmth(now: now) }
         if findFriendId != nil { radar6StepFindCompass(now: now) }
     }
+
+    // MARK: UWB-GUIDED-TURN (observation of the turn, the latched arrow, and their instrumentation)
+
+    /// One own-heading sample into the turn state machine (defect 2). Called from the same raw-heading callback that
+    /// feeds `OwnVelocitySource`, so the guidance and the estimator cannot disagree about which way the phone turned,
+    /// and a no-op unless Find is open (the machine is a per-Find walk).
+    func noteFindTurnSample(headingDeg: Double, atMs nowMs: Int64) {
+        guard findFriendId != nil else { return }
+        findTurn.note(headingDeg: headingDeg, atMs: nowMs, travelM: ownVelocitySource.travelM)
+        logFindTurn(nowMs: nowMs)
+    }
+
+    /// The once-a-second half: without it a turn that ended between two heading samples would stay `.turning` (and a
+    /// latched arrow whose ranges stopped arriving would never expire, because a session that stopped ranging sends
+    /// no change callback to run the TTL on).
+    func radar6StepGuidedTurn(now: Date = Date()) {
+        let nowMs = Int64((now.timeIntervalSince1970 * 1000).rounded())
+        let travel = ownVelocitySource.travelM
+        findTurn.tick(atMs: nowMs, travelM: travel)
+        uwbCoordinator.tickBearingLatch(travelM: travel)
+        logFindTurn(nowMs: nowMs)
+    }
+
+    /// DEBUG instrumentation (bug reports from the field): `prompt_state_changed` on CHANGE, `turn_accumulated_deg`
+    /// at most once a second. No coordinates, no peer id — the state name and a whole number of degrees.
+    private func logFindTurn(nowMs: Int64) {
+        #if DEBUG
+        guard findFriendId != nil else { return }
+        if findTurn.phase != lastPromptState {
+            lastPromptState = findTurn.phase
+            eventLogger.logPromptStateChanged(findTurn.phase.rawValue, nowMs: nowMs)
+        }
+        if let last = lastTurnLogMs, nowMs - last < 1_000 { return }
+        lastTurnLogMs = nowMs
+        eventLogger.logTurnAccumulatedDeg(findTurn.turnDeg, nowMs: nowMs)
+        #endif
+    }
+
+    /// DEBUG instrumentation for the arrow: `arrow_obtained` / `arrow_invalidated`, rate-limited to one a second,
+    /// which is far more than the events themselves need but bounds a flapping latch.
+    private func logFindArrow(obtained held: BearingLatch.Held?, invalidated reason: BearingLatch.Invalidation?) {
+        #if DEBUG
+        let nowMs = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+        if let last = lastArrowLogMs, nowMs - last < 1_000 { return }
+        if let held {
+            lastArrowLogMs = nowMs
+            eventLogger.logArrowObtained(bearingDeg: held.bearingDeg, sigmaDeg: held.sigmaDeg,
+                                         travelM: held.travelM, nowMs: nowMs)
+        }
+        if let reason {
+            lastArrowLogMs = nowMs
+            eventLogger.logArrowInvalidated(reason: reason.rawValue, nowMs: nowMs)
+        }
+        #endif
+    }
+
+    #if DEBUG
+    /// The DEBUG Find-path line's inputs (`FindPathStatus`). Counters only: no coordinates, no peer id — the live
+    /// Nearby Interaction peer appears as "open friend" / "not the open friend", which is the identity the tester
+    /// already knows. Read once a second by `DeveloperView`, which is also how "we tested the wrong screen" is caught
+    /// next time.
+    var debugFindPathStatus: FindPathStatus.Inputs {
+        FindPathStatus.Inputs(
+            findSessions: radar6FindSessions,
+            findUWBUsed: radar6FindUWBUsed,
+            velocitySamples: velocitySamplesLogged,
+            motionSourceStarted: ownVelocitySource.isRunning,
+            findOpen: findFriendId != nil,
+            rangeExchangeWired: uwbRangeExchange != nil,
+            rangeRequestsSent: uwbRangeExchange?.requestsSent ?? 0,
+            rangeRequestsAnswered: uwbRangeExchange?.requestsAnswered ?? 0,
+            rangeResponsesAccepted: uwbRangeExchange?.responsesAccepted ?? 0,
+            lastRefusal: uwbRangeExchange?.lastRefusal?.rawValue,
+            activePeerIsOpenFriend: debugActivePeerIsOpenFriend,
+            turnPhase: findTurn.phase.rawValue,
+            turnDeg: Int(findTurn.turnDeg.rounded()),
+            travelM: ownVelocitySource.travelM,
+            arrowHeld: debugLatchedArrowHeld,
+            refusal: debugRangeRateRefusal
+        )
+    }
+
+    /// Why the range-rate solver has no bearing at this instant, or nil once it has one. This is the number the next
+    /// field run is read for: it says whether the walk was too short, the peer looked stationary, or the geometry was
+    /// mirror-ambiguous, instead of leaving "no arrow appeared" as the whole record.
+    private var debugRangeRateRefusal: String? {
+        guard let outcome = uwbCoordinator.rangeRateOutcome, !outcome.isUsable else { return nil }
+        return outcome.reason.isEmpty ? nil : outcome.reason
+    }
+
+    /// True when the latch is holding a bearing for the friend Find has open: the arrow the screen will draw, and the
+    /// only state in which the guidance prompt is allowed to disappear.
+    private var debugLatchedArrowHeld: Bool {
+        guard let id = findFriendId else { return false }
+        return uwbCoordinator.latchedBearing(for: id) != nil
+    }
+
+    /// Is the live Nearby Interaction peer the friend Find is open for.
+    private var debugActivePeerIsOpenFriend: Bool {
+        guard let id = findFriendId, let active = uwbCoordinator.activeFriendID else { return false }
+        return id == active
+    }
+    #endif
 
     // MARK: LOC-RSSI-EST C2: Find body turn ("Turn 360° to find the direction")
 
@@ -4176,24 +4318,41 @@ extension AppState {
 
     // MARK: Find mode
 
-    /// Opens Find for a paired friend: REQ every 2 s, best-for-navigation GPS, NI (UWB) for this friend only.
-    /// FIND-CURVE: no arrow after this long with a live UWB range → ask the walker to change direction.
-    static let findCurvePromptAfterSec: TimeInterval = 8
-
-    /// FIND-CURVE (velocity heuristic, human lead 2026-12-13): the range-rate bearing locks at a TURN, not on a
-    /// straight approach (sim: 2.24 m median travel, 90° corner 99-100%, 45° not enough). When Find has had a UWB
-    /// range for `findCurvePromptAfterSec` and still no usable bearing, tell the walker what motion fixes it.
-    func findCurvePrompt(now: Date = Date()) -> String? {
-        guard let id = findFriendId, let started = findStartedAt,
-              now.timeIntervalSince(started) >= Self.findCurvePromptAfterSec,
-              uwbCoordinator.activeFriendID == id,
-              let outcome = uwbCoordinator.rangeRateOutcome, !outcome.isUsable else { return nil }
-        if let v = ownVelocity, v.isStationary {
-            return "Walk a few steps, then turn a corner (about 90°) and stop — the arrow appears after about 2 m."
-        }
-        return "Turn a corner (about 90° left or right) and stop — the arrow appears at the turn."
+    /// UWB-GUIDED-TURN (defect 3): the line Find shows while there is no arrow, or nil.
+    ///
+    /// This replaces the one-shot "turn a corner (about 90 degrees) and stop" sentence, which asked the user to
+    /// perform a manoeuvre with a precision they cannot judge and then said nothing about whether they had. The state
+    /// comes from the observed turn (`TurnGuidance`), the words from `GuidedTurnCopy`, and the prompt disappears the
+    /// moment a bearing is on screen — so "did my action do anything?" is answered by the screen instead of by the
+    /// user's memory of what they were told.
+    /// - Parameter friend: the friend the caller already resolved for this tick (the Find screen passes its own, so
+    ///   the plot is not built twice per frame).
+    func findGuidedPrompt(friend: Radar6Friend?, now: Date = Date()) -> String? {
+        guard findFriendId != nil else { return nil }
+        // Guidance is about the walk toward a friend this screen can actually see (any source). With nothing plotted
+        // there is no walk to guide, and the empty state already says what to do.
+        guard let friend, friend.plot != nil || friend.rssiDistanceM != nil else { return nil }
+        return GuidedTurnCopy.text(
+            phase: findTurn.phase,
+            travelM: findTurn.travelM,
+            turnDeg: findTurn.turnDeg,
+            hasArrow: findArrowVisible(friend: friend)
+        )
     }
 
+    /// True when Find is drawing a bearing right now — the arrow the guidance promises. The SAME rule the view
+    /// renders (`FindCompass.screen(...) == .arrow`), so the prompt can neither sit under a visible arrow nor vanish
+    /// while the screen shows nothing.
+    func findArrowVisible(friend: Radar6Friend?) -> Bool {
+        guard findFriendId != nil, friend != nil else { return false }
+        if case .arrow = FindCompass.screen(findCompass, hasFriend: true, headingDeg: headingDegrees,
+                                            headingAccuracyDeg: findCompassHeadingAccuracyDeg) {
+            return true
+        }
+        return false
+    }
+
+    /// Opens Find for a paired friend: REQ every 2 s, best-for-navigation GPS, NI (UWB) for this friend only.
     func startFind(_ friendId: Data) {
         guard isPaired(friendId) else { return }
         if findFriendId != nil { stopFind() }
@@ -4211,6 +4370,11 @@ extension AppState {
         radar6FindSessions += 1
         headingMonitor.setFindMode(true)
         lastVelocityLogMs = nil
+        // UWB-GUIDED-TURN: a new Find session starts its own walk (turn accumulator, travel baseline, log state).
+        findTurn.reset()
+        lastPromptState = nil
+        lastTurnLogMs = nil
+        lastArrowLogMs = nil
         if UIApplication.shared.applicationState != .background { ownVelocitySource.start() }
         findUWBTask?.cancel()
         findUWBTask = Task { @MainActor [weak self] in
@@ -4237,6 +4401,8 @@ extension AppState {
         uwbCoordinator.stopFind(for: id)
         headingMonitor.setFindMode(false)
         ownVelocitySource.stop()
+        findTurn.reset()
+        lastPromptState = nil
         if ownVelocity != nil { ownVelocity = nil }
         refreshRadar3BackgroundLocation()
     }
@@ -4437,6 +4603,7 @@ extension AppState {
         let nowMs = Int64((now.timeIntervalSince1970 * 1000).rounded())
         if let last = lastVelocityLogMs, nowMs - last < 1_000 { return }
         lastVelocityLogMs = nowMs
+        velocitySamplesLogged += 1
         eventLogger.logVelocitySample(
             buckets: OwnVelocityEstimator.logBuckets(velocity, headingAccuracyDeg: radar6HeadingAccuracyDeg),
             nowMs: nowMs
