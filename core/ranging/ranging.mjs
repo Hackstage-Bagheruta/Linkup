@@ -21,17 +21,24 @@ export const RANGE = Object.freeze({
   ttlMinSec: 1,
   ttlMaxSec: 30,
   ttlDefaultSec: 15,
-  skewSec: 300, // created_at accepted in [now - ttl - 300, now + 300] (same rule as LOC)
+  // created_at accepted in [now - ttl - 30, now + 30]. Deliberately NOT LOC's ±300 s: RANGE is direct-only
+  // (never stored or relayed), so a wide window would only widen the replay surface (security review R1).
+  skewSec: 30,
   kind: Object.freeze({ REQ: 0x01, RSP: 0x02, STOP: 0x03 }),
   mode: Object.freeze({ APPLE_NI_PEER: 0x01 }),
   flag: Object.freeze({ ACCEPT: 0x01, DIRECTION: 0x02 }), // ACCEPT: RSP only. DIRECTION: informative.
   reqRetrySec: 2, // initiator re-sends REQ (new msg_id + seq, same session_id + token) every 2 s
   replyWindowSec: 15, // ... until a RSP arrives or 15 s after the first REQ
   rxMinIntervalSec: 1, // receiver handles at most one REQ per friend per second; the rest are ignored
+  maxSessions: 3, // responder runs at most 3 NI sessions at once (one per friend); more → decline (R8c)
 });
+
+const isAllZero = (b) => b.length === 0 || b.every((v) => v === 0);
 
 /** Directional RANGE key for frames src → dst: HKDF-SHA256(shared, salt = min||max, info = label||src||dst). */
 export function deriveRangeKey(shared, srcIdHex, dstIdHex) {
+  // SPEC §7.3: an all-zero X25519 output (low-order peer key) is rejected before HKDF (review R3).
+  if (isAllZero(shared)) throw new RangeError('all-zero shared secret');
   const src = Buffer.from(srcIdHex, 'hex');
   const dst = Buffer.from(dstIdHex, 'hex');
   const [lo, hi] = Buffer.compare(src, dst) <= 0 ? [src, dst] : [dst, src];
@@ -114,11 +121,18 @@ export function sealRange({ key, msgIdHex, createdAt, ttlSec, srcIdHex, dstIdHex
 }
 
 /**
- * Receiver: header rules, AEAD, plaintext rules, clock window and replay — in that order.
- * @param {{key:Buffer, frame:Buffer, now:number, myIdHex:string, lastRxSeq:number}} a
+ * Receiver: header rules, AEAD, plaintext rules, clock window and replay — in that order (cheap header rules
+ * before the cipher, so a relayed or misaddressed frame never reaches it).
+ *
+ * The key MUST be K_rng derived for direction (frame src_id → me), from the X25519 key of the PAIRED friend
+ * whose user_id equals the frame's `src_id` (review R4). `keyForSrc(srcIdHex)` is that lookup: it returns the
+ * key, or null when `src_id` is not a paired friend with an authenticated `pk` (→ 'unknown_src'). The AEAD
+ * then also authenticates the claimed `src_id` (it is in the AAD), which is why RANGE carries no signature.
+ * `lastRxSeq` is `last_rx_seq[fp_rng]` for that key, 0 on a cold start (§R.3).
+ * @param {{keyForSrc:(srcIdHex:string)=>Buffer|null, frame:Buffer, now:number, myIdHex:string, lastRxSeq:number}} a
  * @returns {{ok:true, msg:object, header:object}|{ok:false, error:string}}
  */
-export function openRange({ key, frame, now, myIdHex, lastRxSeq }) {
+export function openRange({ keyForSrc, frame, now, myIdHex, lastRxSeq }) {
   if (frame.length < RANGE.headerLen + RANGE.nonceLen + RANGE.fixedPlainLen + RANGE.tagLen || frame.length > 512) return { ok: false, error: 'frame_len' };
   const h = frame.subarray(0, RANGE.headerLen);
   const header = {
@@ -131,6 +145,9 @@ export function openRange({ key, frame, now, myIdHex, lastRxSeq }) {
   if (header.hopCount !== 0 || header.maxHops !== 0 || header.flags !== 0) return { ok: false, error: 'direct_only' };
   if (header.ttlSec < RANGE.ttlMinSec || header.ttlSec > RANGE.ttlMaxSec) return { ok: false, error: 'ttl' };
   if (header.dstIdHex !== myIdHex) return { ok: false, error: 'dst' };
+  if (header.srcIdHex === header.dstIdHex) return { ok: false, error: 'self' };
+  const key = keyForSrc(header.srcIdHex);
+  if (!key) return { ok: false, error: 'unknown_src' };
   const nonce = frame.subarray(38, 50);
   const ct = frame.subarray(50, frame.length - RANGE.tagLen);
   const tag = frame.subarray(frame.length - RANGE.tagLen);
@@ -161,4 +178,44 @@ export function initiatorOnMessage(pending, msg, now) {
   if (msg.kind !== RANGE.kind.RSP) return 'ignore';
   if (now - pending.firstReqAt > RANGE.replyWindowSec) return 'ignore';
   return (msg.flags & RANGE.flag.ACCEPT) !== 0 ? 'run' : 'declined';
+}
+
+/**
+ * Responder B on a decoded REQ from paired friend `fromIdHex` (review R2: the rate limit and session cap are
+ * vectors, not prose). Pure: returns the action and the next state.
+ *   'ignore'  — app not in the foreground, or another REQ from this friend was handled < 1 s ago
+ *   'resend'  — a retry of the session already accepted for this friend: send the same RSP again (new
+ *               msg_id + seq), do not create another NISession
+ *   'accept'  — new NISession for this friend (replacing an older session of the same friend)
+ *   'decline' — no NI support, no responder consent (§R.5 / Q1), or the session cap is reached
+ * @param {{sessions: Object<string,{sessionIdHex:string}>, lastReqAt: Object<string,number>}} state
+ * @param {{now:number, fromIdHex:string, sessionIdHex:string, foreground:boolean, niSupported:boolean, consent:boolean}} req
+ * @returns {{action:'ignore'|'resend'|'accept'|'decline', state:object}}
+ */
+export function responderOnReq(state, req) {
+  const sessions = { ...(state?.sessions ?? {}) };
+  const lastReqAt = { ...(state?.lastReqAt ?? {}) };
+  const out = (action) => ({ action, state: { sessions, lastReqAt } });
+  if (!req.foreground) return out('ignore');
+  const last = lastReqAt[req.fromIdHex];
+  if (Number.isFinite(last) && req.now - last < RANGE.rxMinIntervalSec) return out('ignore');
+  lastReqAt[req.fromIdHex] = req.now;
+  const current = sessions[req.fromIdHex];
+  if (current && current.sessionIdHex === req.sessionIdHex) return out('resend');
+  if (!req.niSupported || !req.consent) {
+    delete sessions[req.fromIdHex];
+    return out('decline');
+  }
+  const others = Object.keys(sessions).filter((id) => id !== req.fromIdHex).length;
+  if (others >= RANGE.maxSessions) return out('decline');
+  sessions[req.fromIdHex] = { sessionIdHex: req.sessionIdHex };
+  return out('accept');
+}
+
+/** Responder on STOP(S), app background or screen lock: ends that friend's session (or all of them). */
+export function responderStop(state, fromIdHex = null, sessionIdHex = null) {
+  const sessions = { ...(state?.sessions ?? {}) };
+  if (fromIdHex == null) return { sessions: {}, lastReqAt: { ...(state?.lastReqAt ?? {}) } };
+  if (sessions[fromIdHex] && (sessionIdHex == null || sessions[fromIdHex].sessionIdHex === sessionIdHex)) delete sessions[fromIdHex];
+  return { sessions, lastReqAt: { ...(state?.lastReqAt ?? {}) } };
 }

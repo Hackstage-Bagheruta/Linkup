@@ -2,8 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { RANGE, deriveRangeKey, openRange, encodeRangePlaintext, initiatorOnMessage } from './ranging.mjs';
-import { x25519Shared } from '../radar/radar.mjs';
+import { RANGE, deriveRangeKey, openRange, encodeRangePlaintext, initiatorOnMessage, responderOnReq, responderStop } from './ranging.mjs';
+import { RADAR3, x25519Shared, deriveLocKey, openLoc } from '../radar/radar.mjs';
+import { NETLOC } from '../netloc/netloc.mjs';
 
 const V = JSON.parse(fs.readFileSync(new URL('./traces/ranging_vectors.json', import.meta.url)));
 const K = JSON.parse(fs.readFileSync(new URL('../../fixtures/ble-v1.3.json', import.meta.url))).test_keys;
@@ -22,7 +23,8 @@ test('keys: directional, distinct from LOC, reproducible from the fixture X25519
 test('frames: every accept/reject vector replays', () => {
   for (const f of V.frames) {
     const frame = Buffer.from(f.frame_hex, 'hex');
-    const r = openRange({ key: Buffer.from(f.open_key_hex, 'hex'), frame, now: f.now, myIdHex: f.dst_id, lastRxSeq: f.last_rx_seq });
+    const k = f.open_key_hex == null ? null : Buffer.from(f.open_key_hex, 'hex');
+    const r = openRange({ keyForSrc: () => k, frame, now: f.now, myIdHex: f.dst_id, lastRxSeq: f.last_rx_seq });
     if (f.expected.ok) {
       assert.equal(f.open_key_hex, keyHex(f.src_id, f.dst_id), f.id);
       assert.ok(r.ok, f.id);
@@ -49,4 +51,34 @@ test('initiator matches replies to its session and window', () => {
     const p = c.pending && { sessionIdHex: c.pending.session_id, firstReqAt: c.pending.first_req_at };
     assert.equal(initiatorOnMessage(p, { kind: c.msg.kind, flags: c.msg.flags, sessionIdHex: c.msg.session_id }, c.now), c.expected, c.id);
   }
+});
+
+test('responder: foreground only, 1 REQ/s per friend, retry -> resend, cap 3 sessions, STOP/lock', () => {
+  let st = { sessions: {}, lastReqAt: {} };
+  for (const c of V.responder.sequence) {
+    const r = responderOnReq(st, c.req);
+    assert.equal(r.action, c.expected.action, c.id);
+    st = r.state;
+    assert.deepEqual(Object.fromEntries(Object.entries(st.sessions).map(([k, v]) => [k, v.sessionIdHex])), c.expected.sessions, c.id);
+  }
+  const lastSid = st.sessions.a1a1a1a1a1a1a1a1.sessionIdHex;
+  const afterStop = responderStop(st, 'a1a1a1a1a1a1a1a1', lastSid);
+  assert.deepEqual(Object.keys(afterStop.sessions).sort(), V.responder.stop_a);
+  assert.deepEqual(Object.keys(responderStop(afterStop).sessions), V.responder.lock_all);
+  assert.equal(RANGE.maxSessions, 3);
+});
+
+test('separation: K_rng cannot open LOC, labels distinct, all-zero shared secret rejected', () => {
+  for (const c of V.cross_type) {
+    const r = openLoc({ key: Buffer.from(c.open_key_hex, 'hex'), frame: Buffer.from(c.loc_frame_hex, 'hex') });
+    assert.equal(r.ok, false, c.id);
+    assert.equal(r.error, c.expected.error, c.id);
+  }
+  assert.deepEqual(V.hkdf_labels, [RANGE.hkdfInfoPrefix, RADAR3.hkdfInfoPrefix, NETLOC.hkdfInfoPrefix]);
+  assert.equal(new Set(V.hkdf_labels).size, 3);
+  for (const z of V.zero_shared) {
+    const fn = z.fn === 'deriveRangeKey' ? deriveRangeKey : deriveLocKey;
+    assert.throws(() => fn(Buffer.from(z.shared_hex, 'hex'), 'a1a1a1a1a1a1a1a1', 'b2b2b2b2b2b2b2b2'), new RegExp(z.expected_error));
+  }
+  assert.equal(RANGE.skewSec, 30);
 });

@@ -13,8 +13,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { x25519Shared, deriveLocKey } from '../radar/radar.mjs';
-import { RANGE, deriveRangeKey, encodeRangePlaintext, sealRange, openRange, initiatorOnMessage } from './ranging.mjs';
+import { RADAR3, x25519Shared, deriveLocKey, locHeader, sealLoc, openLoc } from '../radar/radar.mjs';
+import { NETLOC } from '../netloc/netloc.mjs';
+import { RANGE, deriveRangeKey, encodeRangePlaintext, sealRange, openRange, initiatorOnMessage, responderOnReq, responderStop } from './ranging.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..', '..');
@@ -51,17 +52,17 @@ function rawPlain({ kind, mode = 1, flags = 0, reserved = 0, seq, sid = SID, tok
 const frames = [];
 function accept(id, { src, dst, plain, createdAt = NOW, ttlSec = RANGE.ttlDefaultSec, lastRxSeq = 0, now = NOW, note }) {
   const frame = sealRange({ key: key(src, dst), msgIdHex: msgIdOf(id), createdAt, ttlSec, srcIdHex: src, dstIdHex: dst, plaintext: plain, nonce: nonceOf(id) });
-  const r = openRange({ key: key(src, dst), frame, now, myIdHex: dst, lastRxSeq });
+  const r = openRange({ keyForSrc: (s) => (s === src ? key(src, dst) : null), frame, now, myIdHex: dst, lastRxSeq });
   if (!r.ok) throw new Error(`${id}: ${r.error}`);
   frames.push({ id, note, src_id: src, dst_id: dst, now, last_rx_seq: lastRxSeq, open_key_hex: key(src, dst).toString('hex'), plaintext_hex: plain.toString('hex'), frame_hex: frame.toString('hex'), frame_len: frame.length,
     expected: { ok: true, kind: r.msg.kind, mode: r.msg.mode, flags: r.msg.flags, seq: r.msg.seq, session_id: r.msg.sessionIdHex, token_len: r.msg.token.length } });
   return frame;
 }
 function reject(id, error, { frame, src = A, dst = B, now = NOW, lastRxSeq = 0, useKey, note }) {
-  const k = useKey ?? key(src, dst);
-  const r = openRange({ key: k, frame, now, myIdHex: dst, lastRxSeq });
+  const k = useKey === undefined ? key(src, dst) : useKey;
+  const r = openRange({ keyForSrc: () => k, frame, now, myIdHex: dst, lastRxSeq });
   if (r.ok || r.error !== error) throw new Error(`${id}: expected ${error}, got ${r.ok ? 'ok' : r.error}`);
-  frames.push({ id, note, src_id: src, dst_id: dst, now, last_rx_seq: lastRxSeq, open_key_hex: k.toString('hex'), frame_hex: frame.toString('hex'), frame_len: frame.length, expected: { ok: false, error } });
+  frames.push({ id, note, src_id: src, dst_id: dst, now, last_rx_seq: lastRxSeq, open_key_hex: k ? k.toString('hex') : null, frame_hex: frame.toString('hex'), frame_len: frame.length, expected: { ok: false, error } });
 }
 const sealRaw = (id, plain, o = {}) => sealRange({ key: key(o.src ?? A, o.dst ?? B), msgIdHex: msgIdOf(id), createdAt: o.createdAt ?? NOW, ttlSec: o.ttlSec ?? 15, srcIdHex: o.src ?? A, dstIdHex: o.dst ?? B, plaintext: plain, nonce: nonceOf(id) });
 
@@ -72,7 +73,7 @@ accept('rsp_accept_b_to_a', { src: B, dst: A, plain: encodeRangePlaintext({ kind
 accept('rsp_decline_b_to_a', { src: B, dst: A, plain: encodeRangePlaintext({ kind: RANGE.kind.RSP, flags: 0, seq: 2, sessionIdHex: SID }), lastRxSeq: 1, note: 'B declines: no token' });
 accept('stop_a_to_b', { src: A, dst: B, plain: encodeRangePlaintext({ kind: RANGE.kind.STOP, seq: 2, sessionIdHex: SID }), lastRxSeq: 1, note: 'A closed Find' });
 accept('req_max_token_512_bytes', { src: A, dst: B, plain: encodeRangePlaintext({ kind: RANGE.kind.REQ, seq: 3, sessionIdHex: SID, token: tokenOf('token-max', RANGE.maxTokenLen) }), lastRxSeq: 2, note: 'token_len 420 -> frame exactly 512 bytes' });
-accept('clock_edge_past', { src: A, dst: B, plain: encodeRangePlaintext({ kind: RANGE.kind.REQ, seq: 4, sessionIdHex: SID, token: TA }), createdAt: NOW - 15 - 300, lastRxSeq: 3 });
+accept('clock_edge_past', { src: A, dst: B, plain: encodeRangePlaintext({ kind: RANGE.kind.REQ, seq: 4, sessionIdHex: SID, token: TA }), createdAt: NOW - 15 - 30, lastRxSeq: 3, note: 'oldest accepted: now - ttl - 30' });
 
 reject('replay_same_seq', 'replay', { frame: req, lastRxSeq: 1, note: 'seq <= last_rx_seq[fp_recv]' });
 reject('wrong_direction_key', 'aead', { frame: req, useKey: key(B, A), note: 'B->A key cannot open A->B' });
@@ -81,9 +82,14 @@ reject('loc_key_cannot_open', 'aead', { frame: req, useKey: deriveLocKey(shared(
 { const f = Buffer.from(req); f[3] = 1; f[4] = 1; reject('relayed_hop1', 'direct_only', { frame: f }); }
 { const f = Buffer.from(req); f.writeUInt16BE(60, 18); reject('ttl_60', 'ttl', { frame: f }); }
 { const f = Buffer.from(req); f.writeUInt32BE(NOW - 1, 14); reject('header_tampered_created_at', 'aead', { frame: f, note: 'AAD covers the whole header' }); }
+reject('unknown_src', 'unknown_src', { frame: req, useKey: null, note: 'src_id is not a paired friend with an authenticated pk' });
+{
+  const f = sealRange({ key: key(A, B), msgIdHex: msgIdOf('self'), createdAt: NOW, ttlSec: 15, srcIdHex: B, dstIdHex: B, plaintext: encodeRangePlaintext({ kind: 1, seq: 9, sessionIdHex: SID, token: TA }), nonce: nonceOf('self') });
+  reject('self_addressed', 'self', { frame: f, src: B, dst: B, note: 'src_id == dst_id is dropped before the cipher' });
+}
 reject('not_for_me', 'dst', { frame: req, dst: 'c3c3c3c3c3c3c3c3', useKey: key(A, B) });
-reject('clock_too_old', 'clock', { frame: sealRaw('clock_too_old', rawPlain({ kind: 1, seq: 9, token: TA }), { createdAt: NOW - 15 - 301 }) });
-reject('clock_future', 'clock', { frame: sealRaw('clock_future', rawPlain({ kind: 1, seq: 9, token: TA }), { createdAt: NOW + 301 }) });
+reject('clock_too_old', 'clock', { frame: sealRaw('clock_too_old', rawPlain({ kind: 1, seq: 9, token: TA }), { createdAt: NOW - 15 - 31 }) });
+reject('clock_future', 'clock', { frame: sealRaw('clock_future', rawPlain({ kind: 1, seq: 9, token: TA }), { createdAt: NOW + 31 }) });
 reject('unknown_kind', 'kind', { frame: sealRaw('unknown_kind', rawPlain({ kind: 4, seq: 9 })) });
 reject('unknown_mode', 'mode', { frame: sealRaw('unknown_mode', rawPlain({ kind: 1, mode: 2, seq: 9, token: TA })) });
 reject('unknown_flag_bit', 'flags', { frame: sealRaw('unknown_flag_bit', rawPlain({ kind: 1, flags: 0x04, seq: 9, token: TA })) });
@@ -104,6 +110,71 @@ const sender_refuses = [
   try { encodeRangePlaintext(args); } catch (e) { if (e.message === error) return { id, error }; throw e; }
   throw new Error(`${id} not refused`);
 });
+
+// Responder (review R2): foreground only, <= 1 REQ per friend per second, retry -> resend, cap 3 sessions.
+const C = 'c3c3c3c3c3c3c3c3';
+const D = 'd4d4d4d4d4d4d4d4';
+const E = 'e5e5e5e5e5e5e5e5';
+const SID2 = '5e55105e55105e55105e55105e551002';
+const ok = { foreground: true, niSupported: true, consent: true };
+const responder = (() => {
+  const steps = [
+    ['req_backgrounded_ignored', { now: NOW, fromIdHex: A, sessionIdHex: SID, ...ok, foreground: false }],
+    ['req_no_consent_declined', { now: NOW, fromIdHex: A, sessionIdHex: SID, ...ok, consent: false }],
+    ['req_within_1s_ignored', { now: NOW + 0.5, fromIdHex: A, sessionIdHex: SID, ...ok }],
+    ['req_accepted', { now: NOW + 1, fromIdHex: A, sessionIdHex: SID, ...ok }],
+    ['retry_same_session_resend', { now: NOW + 3, fromIdHex: A, sessionIdHex: SID, ...ok }],
+    ['new_session_same_friend_replaces', { now: NOW + 5, fromIdHex: A, sessionIdHex: SID2, ...ok }],
+    ['second_friend_accepted', { now: NOW + 5, fromIdHex: C, sessionIdHex: SID, ...ok }],
+    ['third_friend_accepted', { now: NOW + 5, fromIdHex: D, sessionIdHex: SID, ...ok }],
+    ['fourth_friend_cap_declined', { now: NOW + 5, fromIdHex: E, sessionIdHex: SID, ...ok }],
+    ['no_ni_support_declined_and_cleared', { now: NOW + 7, fromIdHex: D, sessionIdHex: SID2, ...ok, niSupported: false }],
+    ['fourth_friend_after_slot_frees_accepted', { now: NOW + 7, fromIdHex: E, sessionIdHex: SID, ...ok }],
+  ];
+  const expected = {
+    req_backgrounded_ignored: 'ignore', req_no_consent_declined: 'decline', req_within_1s_ignored: 'ignore',
+    req_accepted: 'accept', retry_same_session_resend: 'resend', new_session_same_friend_replaces: 'accept',
+    second_friend_accepted: 'accept', third_friend_accepted: 'accept', fourth_friend_cap_declined: 'decline',
+    no_ni_support_declined_and_cleared: 'decline', fourth_friend_after_slot_frees_accepted: 'accept',
+  };
+  let st = { sessions: {}, lastReqAt: {} };
+  const seq = steps.map(([id, req]) => {
+    const r = responderOnReq(st, req);
+    if (r.action !== expected[id]) throw new Error(`${id}: ${r.action}`);
+    st = r.state;
+    return { id, req, expected: { action: r.action, sessions: Object.fromEntries(Object.entries(st.sessions).map(([k, v]) => [k, v.sessionIdHex])) } };
+  });
+  const afterStop = responderStop(st, A, SID2);
+  const afterLock = responderStop(afterStop);
+  if (afterStop.sessions[A] || Object.keys(afterLock.sessions).length !== 0) throw new Error('stop');
+  return { sequence: seq, stop_a: Object.keys(afterStop.sessions).sort(), lock_all: Object.keys(afterLock.sessions) };
+})();
+
+// Review R6: both directions of the type separation. A LOC (0x04) frame cannot be opened with K_rng.
+const cross_type = (() => {
+  const { key: kLoc } = deriveLocKey(shared(A), A, B);
+  const header = locHeader({ msgIdHex: msgIdOf('loc'), createdAt: NOW, srcIdHex: A, dstIdHex: B });
+  const plain = Buffer.alloc(16);
+  plain.writeUInt32BE(1, 10);
+  const loc = sealLoc({ key: kLoc, header, plaintext: plain, nonce: nonceOf('loc') }).frame;
+  const r = openLoc({ key: key(A, B), frame: loc });
+  if (r.ok || r.error !== 'aead') throw new Error('rng key opened LOC');
+  if (!openLoc({ key: kLoc, frame: loc }).ok) throw new Error('loc self-check');
+  return [{ id: 'rng_key_cannot_open_loc', loc_frame_hex: loc.toString('hex'), open_key_hex: key(A, B).toString('hex'), expected: { ok: false, error: 'aead' } }];
+})();
+
+// Review R3: all-zero X25519 output is rejected before HKDF by both reference derivations.
+const zero_shared = ['deriveRangeKey', 'deriveLocKey'].map((fn) => {
+  try {
+    (fn === 'deriveRangeKey' ? deriveRangeKey : deriveLocKey)(Buffer.alloc(32), A, B);
+  } catch (e) {
+    return { fn, shared_hex: '00'.repeat(32), expected_error: e.message };
+  }
+  throw new Error(`${fn} accepted an all-zero shared secret`);
+});
+
+const labels = [RANGE.hkdfInfoPrefix, RADAR3.hkdfInfoPrefix, NETLOC.hkdfInfoPrefix];
+if (new Set(labels).size !== labels.length) throw new Error('HKDF labels must be distinct');
 
 const pending = { sessionIdHex: SID, firstReqAt: NOW };
 const dec = (kind, flags, sid = SID) => ({ kind, flags, sessionIdHex: sid });
@@ -129,6 +200,10 @@ const out = {
   frames,
   sender_refuses,
   initiator,
+  responder,
+  cross_type,
+  zero_shared,
+  hkdf_labels: labels,
 };
 const text = `${JSON.stringify(out, null, 2)}\n`;
 if (process.argv.includes('--check')) {

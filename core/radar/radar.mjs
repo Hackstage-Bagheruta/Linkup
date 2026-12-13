@@ -137,6 +137,9 @@ export function x25519Shared(myPrivHex, peerPubHex) {
 
 /** Directional key for frames src → dst. Returns {key, fp, salt, info}. */
 export function deriveLocKey(shared, srcIdHex, dstIdHex) {
+  // SPEC §7.3: reject an all-zero X25519 output before HKDF. Node's diffieHellman already refuses low-order
+  // points, so this guard documents the rule for ports reading the reference (security review R3, d57b47c1).
+  if (shared.length === 0 || shared.every((v) => v === 0)) throw new RangeError('all-zero shared secret');
   const src = Buffer.from(srcIdHex, 'hex');
   const dst = Buffer.from(dstIdHex, 'hex');
   const [lo, hi] = Buffer.compare(src, dst) <= 0 ? [src, dst] : [dst, src];
