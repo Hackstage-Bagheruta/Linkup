@@ -36,6 +36,11 @@ export const PIN_CONSTANTS = Object.freeze({
   ttlSec: 1800,
   /** A pin whose `t` is at most this far ahead of the receiver's clock is still accepted (inclusive). */
   futureSkewSec: 300,
+  /** Human-lead directive (PIN-1 v1.1, matches Rares' iOS DirectPinNav): the arrow is ALWAYS shown until this
+   *  radius; inside it the screen says "You're right here". Fixed, NOT the sum of accuracies. */
+  arrivedM: 3,
+  /** Inside this radius BLE proximity of the friend (if seen) is shown next to the arrow (`bleCloseRange`). */
+  bleHandoffM: 15,
 });
 
 export const PIN_STATUS = Object.freeze({ fresh: 'fresh', expired: 'expired', future: 'future' });
@@ -170,9 +175,9 @@ export function roundBearingDeg(b) {
   return r >= 360 ? 0 : r;
 }
 
-/** The `arrived` rule on raw values: inclusive, `d <= ownAccM + pinAcc` (PIN-1 §5 row 3). */
-export function isArrived(d, ownAccM, pinAcc) {
-  return d <= ownAccM + pinAcc;
+/** The `arrived` rule on the raw distance: inclusive, `d <= PIN_CONSTANTS.arrivedM` (PIN-1 §5 row 3). */
+export function isArrived(d) {
+  return d <= PIN_CONSTANTS.arrivedM;
 }
 
 /**
@@ -184,7 +189,7 @@ export function isArrived(d, ownAccM, pinAcc) {
  * @param {number|null} input.ownAccM own horizontal accuracy, metres (> 0)
  * @param {{lat:string|number, lon:string|number, acc:number, t:number}} input.pin parsed pin
  * @param {number} input.now receiver clock, unix seconds
- * @returns {{state:'arrow'|'arrived'|'expired'|'no_fix', bearingDeg:number|null, distanceM:number|null,
+ * @returns {{state:'arrow'|'arrived'|'expired'|'no_fix', bearingDeg:number|null, distanceM:number|null, bleCloseRange:boolean,
  *            label:string}}
  */
 export function pinGuidance({ ownLat = null, ownLon = null, ownAccM = null, pin, now } = {}) {
@@ -194,29 +199,33 @@ export function pinGuidance({ ownLat = null, ownLon = null, ownAccM = null, pin,
       state: GUIDANCE_STATE.expired,
       bearingDeg: null,
       distanceM: null,
+      bleCloseRange: false,
       label: status === PIN_STATUS.future ? GUIDANCE_LABELS.future : GUIDANCE_LABELS.expired,
     };
   }
   const ownOk = Number.isFinite(ownLat) && Number.isFinite(ownLon) && Number.isFinite(ownAccM) && ownAccM > 0;
   if (!ownOk) {
-    return { state: GUIDANCE_STATE.noFix, bearingDeg: null, distanceM: null, label: GUIDANCE_LABELS.noFix };
+    return { state: GUIDANCE_STATE.noFix, bearingDeg: null, distanceM: null, bleCloseRange: false, label: GUIDANCE_LABELS.noFix };
   }
   const pinLat = Number(pin.lat);
   const pinLon = Number(pin.lon);
   const d = haversineMeters(ownLat, ownLon, pinLat, pinLon);
   const distanceM = roundDistanceM(d);
-  if (isArrived(d, ownAccM, pin.acc)) {
+  const bleCloseRange = d <= PIN_CONSTANTS.bleHandoffM;
+  if (isArrived(d)) {
     return {
       state: GUIDANCE_STATE.arrived,
       bearingDeg: null,
       distanceM,
-      label: `You're there (~${formatDistance(distanceM)})`,
+      bleCloseRange,
+      label: `You're right here (~${formatDistance(distanceM)})`,
     };
   }
   return {
     state: GUIDANCE_STATE.arrow,
     bearingDeg: roundBearingDeg(initialBearingDegrees(ownLat, ownLon, pinLat, pinLon)),
     distanceM,
-    label: `${formatDistance(distanceM)} away`,
+    bleCloseRange,
+    label: `~${formatDistance(distanceM)} away`,
   };
 }

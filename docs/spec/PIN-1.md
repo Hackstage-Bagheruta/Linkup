@@ -102,18 +102,27 @@ The whole MSG text stays within **280 UTF-8 bytes** (SPEC §5.3), with MEET-1's 
 ## 5. Compass guidance
 
 `pinGuidance({ ownLat, ownLon, ownAccM, pin, now })` →
-`{ state, bearingDeg, distanceM, label }`, evaluated in this order:
+`{ state, bearingDeg, distanceM, bleCloseRange, label }`, evaluated in this order:
 
 | # | condition | state | bearingDeg | distanceM | label |
 |---|---|---|---|---|---|
 | 1 | no pin, or `pinStatus(pin.t, now)` is `expired` | `expired` | null | null | `Pin expired` |
 | 1 | `pinStatus` is `future` | `expired` | null | null | `Pin not valid yet` |
 | 2 | own lat/lon not finite, or `ownAccM` not finite or `≤ 0` | `no_fix` | null | null | `Waiting for your location` |
-| 3 | `d ≤ ownAccM + pin.acc` | `arrived` | null | rounded `d` | `You're there (~<dist>)` |
-| 4 | otherwise | `arrow` | rounded bearing | rounded `d` | `<dist> away` |
+| 3 | `d ≤ 3` (`arrivedM`) | `arrived` | null | rounded `d` | `You're right here (~<dist>)` |
+| 4 | otherwise | `arrow` | rounded bearing | rounded `d` | `~<dist> away` |
 
-- `d = haversineMeters(own, pin)` on the raw values; the `arrived` test uses raw `d` and raw `ownAccM`
-  (`pin.acc` is already whole metres). An expired pin wins over a missing own fix: there is nothing to find.
+- `d = haversineMeters(own, pin)` on the raw values; the `arrived` test uses raw `d` against the fixed
+  `arrivedM = 3` (inclusive). `bleCloseRange = d ≤ 15` (`bleHandoffM`, inclusive) on rows 3–4, `false` on rows 1–2. An expired pin wins over a missing own fix: there is nothing to find.
+- **v1.1, human-lead directive (Rares, after testing on device):** outside the final 3 m the arrow is
+  **always** shown — own GPS → pin, rotated by the phone's true heading — whatever the accuracies are. FIND-COMPASS
+  F2 (`d ≤ 2u`, accuracy cut-offs, RSSI contradiction) does **not** apply to a pin. Accuracy is shown, not used
+  to hide: the screen shows `Precision: ±<ownAccM + pin.acc> m` under the distance. Inside 15 m
+  (`bleCloseRange`) the screen adds BLE proximity ("Bluetooth nearby", if the friend's own BLE signal is seen)
+  next to the arrow; inside 3 m it shows `You're right here (~<dist>)`. Constants match Rares' iOS
+  `DirectPinNav` (feat/pin-1-ios-arrow 7b1655e).
+  Only a missing heading hides the arrow (nothing to rotate by); a low-accuracy heading shows the arrow with a
+  "Calibrate compass" hint.
 - **`bearingDeg`**: `initialBearingDegrees(own → pin)`, degrees clockwise from **true north**, rounded to
   0.1° half away from zero; `360.0` folds to `0.0`. The screen arrow is `bearingDeg − heading` (true-north
   heading, FIND-COMPASS F9); `pinGuidance` itself takes no heading.
@@ -156,7 +165,7 @@ The whole MSG text stays within **280 UTF-8 bytes** (SPEC §5.3), with MEET-1's 
   float noise.
 
 - `rounding` group: pure helper cases with **exact ties** (`roundDistanceM` + text, `roundBearingDeg`) and the
-  inclusive `arrived` boundary (`isArrived(d, ownAccM, pinAcc)`, `d == sum` → arrived). The `guidance` group
+  inclusive `arrived` boundary (`isArrived(d)`, `d == 3` → arrived). The `guidance` group
   deliberately avoids ties (float haversine), so ports prove half-away-from-zero rounding and `<=` here.
 - **Future pins on display**: parsing is clock-independent; at display time a pin whose `pinStatus` is
   `future` renders as plain text, `expired` renders the card in its "Pin expired" state (see `status` group).
