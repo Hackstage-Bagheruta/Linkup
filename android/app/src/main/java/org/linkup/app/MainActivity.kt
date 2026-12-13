@@ -69,6 +69,7 @@ import org.linkup.app.ble.PeerSnapshot
 import org.linkup.app.ble.Radar6FindBridge
 import org.linkup.app.ble.Radar6FindSnapshot
 import org.linkup.app.ble.Radar6ListEntry
+import org.linkup.app.ble.Radar6Point
 import org.linkup.app.ble.StageCardState
 import org.linkup.app.ble.radar6SourceHints
 import org.linkup.app.ble.radar6TurnBearingText
@@ -81,6 +82,9 @@ import org.linkup.app.map.MapV1Feature
 import org.linkup.app.map.MeetMapPreviewView
 import org.linkup.app.map.MeetMapClickBinder
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.CompassMode
+import org.linkup.app.protocol.CompassPlot
+import org.linkup.app.protocol.FindCompass
 import org.linkup.app.protocol.FindWarmth
 import org.linkup.app.protocol.HeatmapSyncSettings
 import org.linkup.app.protocol.PairingPromptState
@@ -111,6 +115,7 @@ import org.linkup.app.ui.PoiMeetingTarget
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
 import org.linkup.app.ui.RadarCanvasView
+import org.linkup.app.ui.Radar6CanvasLayout
 import org.linkup.app.ui.Radar6FindOverlay
 import org.linkup.app.ui.ReleaseWording
 import org.linkup.app.ui.theme.CrowdScale
@@ -232,6 +237,8 @@ class MainActivity : Activity(), LinkUpUiListener {
     private val radar6FindWarmth = FindWarmth()
     private var radar6FindWarmthState: WarmthState? = null
     private var radar6FindWarmthLastStepSec = 0.0
+    /** FIND-COMPASS state for the selected friend; reset on every Find start/exit. */
+    private var radar6CompassState = FindCompass.newState()
 
     // Tab 1: Conversations
     private lateinit var notificationsOffBanner: LinearLayout
@@ -1758,33 +1765,115 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     /**
-     * RADAR-6 r6 radar from the bridge: every GPS friend is a point + halo, no-GPS friends are a
-     * compact tappable list under the scope. Called only when the service implements
-     * [Radar6FindBridge]; otherwise the old `updateRadar` path above is untouched.
+     * FIND-COMPASS (877f0fd0): the multi-friend radar canvas is gone from the tab. The same r6
+     * data is rendered as a list of friends, each with exactly one Find button. The canvas stays
+     * in the tree but GONE, so the old drawing path is deletable in a later step (task a72003be /
+     * 31b604f0: "keep the code path deletable, deletion needs alex").
      */
     private fun renderRadar6Radar(bridge: Radar6FindBridge) {
+        radarCanvas.visibility = View.GONE
         val data = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
-        if (data == null) {
-            radarCanvas.updateRadar(currentHeadingDeg, emptyList(), currentHeadingAccuracy, radarHeadingUp)
-            renderRadar6NoDirection(emptyList())
+        renderRadar6FriendList(data?.points.orEmpty(), data?.nearbyNoDirection.orEmpty())
+    }
+
+    /** One row per friend: name, the r6 label verbatim (F3) and a Find button. */
+    private fun renderRadar6FriendList(points: List<Radar6Point>, listEntries: List<Radar6ListEntry>) {
+        radarPeersContainer.removeAllViews()
+        val total = points.size + listEntries.size
+        if (total == 0) {
+            val emptyCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = rounded(surface, 14)
+                setPadding(dp(18), dp(22), dp(18), dp(22))
+            }
+            emptyCard.addView(TextView(this).apply {
+                text = "No friends with a location yet"
+                setTextColor(secondary)
+                textSize = 14f
+                gravity = Gravity.CENTER
+            })
+            emptyCard.addView(TextView(this).apply {
+                text = "Nothing is pointed at until a friend shares a recent location."
+                setTextColor(withAlpha(secondary, 0.75f))
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, 0)
+            })
+            radarPeersContainer.addView(emptyCard)
             return
         }
-        radarCanvas.updateRadar6(
-            headingDeg = currentHeadingDeg,
-            points = data.canvasPoints(),
-            listCount = data.nearbyNoDirection.size,
-            rangeM = data.rangeM,
-            headingUp = radarHeadingUp,
-            names = data.points.associate { it.peerIdHex to it.name },
-        )
-        renderRadar6NoDirection(data.nearbyNoDirection)
+        radarPeersContainer.addView(sectionLabel("Friends ($total)"))
+        for (point in points) {
+            val label = if (point.bearingKnown) point.label else "${point.label} \u00B7 direction unknown"
+            radarPeersContainer.addView(
+                radar6FriendRow(point.peerIdHex, point.name, label, point.haloM),
+            )
+        }
+        for (entry in listEntries) {
+            radarPeersContainer.addView(
+                radar6FriendRow(entry.peerIdHex, entry.name, entry.label, null),
+            )
+        }
+    }
+
+    private fun radar6FriendRow(
+        peerIdHex: String,
+        name: String,
+        label: String,
+        haloM: Double?,
+    ): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(surface, 14)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        val leftCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        leftCol.addView(TextView(this).apply {
+            text = name.ifBlank { "Friend" }
+            setTextColor(textColor)
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        })
+        leftCol.addView(TextView(this).apply {
+            text = if (haloM != null) "$label \u00B7 \u00B1${haloM.roundToInt()} m" else label
+            setTextColor(secondary)
+            textSize = 11f
+            setPadding(0, dp(3), 0, 0)
+        })
+        row.addView(leftCol)
+        val findButton = TextView(this).apply {
+            text = "Find"
+            setTextColor(LinkUpTheme.onAccent)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            background = LinkUpTheme.accentPill(this@MainActivity)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Find ${name.ifBlank { "friend" }}"
+            setOnClickListener { startRadar6Find(peerIdHex, name.ifBlank { "Friend" }) }
+        }
+        row.addView(findButton)
+        row.isClickable = true
+        row.isFocusable = true
+        row.setOnClickListener { startRadar6Find(peerIdHex, name.ifBlank { "Friend" }) }
+        return row
     }
 
     /** Compact "Nearby, no direction" list under the r6 radar; rows open the same friend card. */
     private fun renderRadar6NoDirection(entries: List<Radar6ListEntry>) {
         radarPeersContainer.removeAllViews()
         if (entries.isEmpty()) return
-        radarPeersContainer.addView(sectionLabel("Nearby, no direction (${entries.size})"))
+        radarPeersContainer.addView(sectionLabel("${Radar6CanvasLayout.listHeader()} (${entries.size})"))
         for (entry in entries) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1869,6 +1958,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         radar6FindWarmth.reset()
         radar6FindWarmthState = null
         radar6FindWarmthLastStepSec = 0.0
+        radar6CompassState = FindCompass.newState()
         radar6FindOverlay?.show(name)
         updateRadar6FindOverlay()
     }
@@ -1887,6 +1977,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         radar6FindWarmth.reset()
         radar6FindWarmthState = null
         radar6FindWarmthLastStepSec = 0.0
+        radar6CompassState = FindCompass.newState()
         radar6FindOverlay?.hide()
     }
 
@@ -1916,9 +2007,32 @@ class MainActivity : Activity(), LinkUpUiListener {
             ?.points?.firstOrNull { it.peerIdHex == peerIdHex }
         updateRadar6FindWarmth(snapshot)
         radar6TurnRssiDbm = snapshot?.rssiDbm?.roundToInt()
-        val gpsRelativeBearingDeg = point?.let {
-            RadarHeading.relativeBearingDeg(it.bearingDeg, currentHeadingDeg, radarHeadingUp)
+        // FIND-COMPASS: one arrow, and only when the bearing and the current heading are both
+        // usable. `point` is the r6 point; a snapshot without a point is a list row.
+        val compassPlot: CompassPlot? = point?.let {
+            CompassPlot.Point(
+                bearingDeg = it.bearingDeg,
+                bearingKnown = it.bearingKnown,
+                haloM = it.haloM,
+                label = it.label,
+            )
+        } ?: snapshot?.let {
+            CompassPlot.ListRow(
+                distanceM = it.distanceM,
+                label = it.label ?: "Nearby, no direction",
+            )
         }
+        // F2 ruling (Radar6HeadingAccuracyTest): Android's SensorManager accuracy is a 0..3
+        // LEVEL, not degrees, so it must not be fed to the degree gate. Unknown counts as usable;
+        // the r6 plot already applied the F2/F1 gates to bearingKnown.
+        val compass = FindCompass.tick(
+            plot = compassPlot,
+            headingDeg = currentHeadingDeg,
+            headingAccuracyDeg = null,
+            prevState = radar6CompassState,
+            now = System.currentTimeMillis() / 1000L,
+        )
+        radar6CompassState = compass.state
         // LOC-RSSI-EST C2: once a cone exists it wins over the (possibly absent) GPS arrow.
         val turnEstimate = bridge.radar6TurnEstimate()
         if (turnEstimate != null && radar6TurnActive) {
@@ -1935,15 +2049,22 @@ class MainActivity : Activity(), LinkUpUiListener {
             imprecise = snapshot?.imprecise == true,
             isListEntry = isListEntry,
         )
+        val compassHint = when (compass.mode) {
+            CompassMode.ARROW -> null
+            CompassMode.LOOK_AROUND -> "Look around \u2014 direction unknown, follow the warmth"
+            CompassMode.NO_DATA -> "No recent location for this friend"
+        }
         overlay.update(
-            relativeBearingDeg = turnRelativeBearingDeg ?: gpsRelativeBearingDeg,
+            relativeBearingDeg = compass.arrowDeg,
             distanceM = snapshot?.distanceM ?: point?.distanceM,
             ageSec = snapshot?.ageSec,
             accuracyM = snapshot?.accuracyM ?: point?.haloM,
-            label = snapshot?.label ?: point?.label,
+            label = compass.label ?: snapshot?.label ?: point?.label,
             warmth = radar6FindWarmthState,
             sourceLabel = hints?.label,
             impreciseHint = hints?.detail,
+            compassMode = compass.mode,
+            compassHint = compassHint,
             turn = Radar6FindOverlay.TurnUi(
                 active = radar6TurnActive,
                 relativeBearingDeg = turnRelativeBearingDeg,

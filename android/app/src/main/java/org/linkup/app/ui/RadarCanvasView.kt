@@ -368,11 +368,23 @@ class RadarCanvasView(context: Context) : View(context) {
         drawSelfDot(canvas, cx, cy)
 
         val rangeM = r6RangeM.coerceAtLeast(1)
+        var unknownIndex = 0
         for ((userIdHex, point) in r6Points) {
-            val relDeg = RadarHeading.relativeBearingDeg(point.bearingDeg, headingDeg, headingUp)
+            val name = r6Names[userIdHex]
+                ?: pairedPeers.firstOrNull { it.userId.toHex() == userIdHex }?.displayName
+            val placement = Radar6CanvasLayout.placement(point, name, headingDeg, headingUp, rangeM)
+            val relDeg = placement.relDeg
+            if (placement.directionUnknown || relDeg == null) {
+                // RADAR-PRECISION F2: no bearing to show -> the centre "direction unknown" marker
+                // (iOS r6UnknownBearingView), stacked under the self dot. Never a guessed direction.
+                val markerY = cy + 26f * density + unknownIndex * 18f * density
+                drawPeerPill(canvas, cx, markerY, placement.label)
+                r6HitTargets.add(R6HitTarget(userIdHex, cx, markerY))
+                unknownIndex += 1
+                continue
+            }
             val rad = Math.toRadians(relDeg - 90.0)
-            val normDist = (point.distanceM / rangeM).coerceIn(0.0, 1.0).toFloat()
-            val r = maxR * normDist
+            val r = maxR * placement.radiusFraction.toFloat()
             val px = cx + (r * cos(rad)).toFloat()
             val py = cy + (r * sin(rad)).toFloat()
 
@@ -392,15 +404,13 @@ class RadarCanvasView(context: Context) : View(context) {
 
             if (point.clamped) drawRimArrow(canvas, px, py, rad)
 
-            val name = r6Names[userIdHex]
-                ?: pairedPeers.firstOrNull { it.userId.toHex() == userIdHex }?.displayName
-            val label = if (name.isNullOrBlank()) point.label else "$name \u00B7 ${point.label}"
-            drawPeerPill(canvas, px, py, label)
+            drawPeerPill(canvas, px, py, placement.label)
         }
 
         if (r6ListCount > 0) {
             // The no-GPS list itself is rendered by the Activity (Phase 2); this is only the hint.
-            val text = "$r6ListCount nearby, no direction"
+            // F3: one wording for the list, from Radar6.r6ListLabel (never a second literal).
+            val text = "$r6ListCount ${Radar6CanvasLayout.listHeader().lowercase()}"
             canvas.drawText(text, cx, h - 8f * density, r6FooterPaint)
         }
     }
