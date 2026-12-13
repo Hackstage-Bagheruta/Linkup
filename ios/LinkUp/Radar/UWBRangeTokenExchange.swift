@@ -107,6 +107,9 @@ final class UWBRangeTokenExchange: AuthenticatedRangingExchange {
     var onEvent: ((String) -> Void)?
     /// The last refusal, for the debug screen and for `relay_stats`-style diagnostics.
     private(set) var lastRefusal: UWBRangeTokenRefusal?
+    /// UWB-FIND-GATE-DIAG: the same refusal as the protocol's Release-safe string, so `PrecisionRanging.diagnostics`
+    /// can report both vocabularies ("session never started" and "peer token never arrived") from one read.
+    var lastRefusalName: String? { lastRefusal?.rawValue }
     /// Counters a two-phone run can be read from without a debugger.
     private(set) var requestsSent = 0
     private(set) var requestsAnswered = 0

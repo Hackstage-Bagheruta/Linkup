@@ -322,7 +322,17 @@ final class RadarUWBCoordinator {
     func setLocalTokenHandler(_ handler: ((Data, Data) -> Void)?) {
         ranging.onLocalToken = handler
     }
+
+    /// UWB-FIND-GATE-DIAG: one value per Find start attempt (which condition refused, and the capability answers that
+    /// produced it), forwarded to the app so it can write the `find_gate` record. DEBUG only, like the event.
+    func setGateDiagnosticSink(_ sink: ((PrecisionRanging.GateDiagnostic) -> Void)?) {
+        ranging.onGateDiagnostic = sink
+    }
     #endif
+
+    /// UWB-FIND-GATE-DIAG: the ranging gate's state for the Find-path debug line — the last refusal and its age, the
+    /// capability answers, and the exchange's separate token-refusal word. Reads only; starts nothing.
+    var rangingDiagnostics: PrecisionRanging.Diagnostics { ranging.diagnostics }
 
     func handleAppBackground() {
         isRadarVisible = false

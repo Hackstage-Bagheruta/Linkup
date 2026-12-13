@@ -61,6 +61,12 @@ public enum LogEventName: String, Codable, CaseIterable, Equatable, Hashable, Se
     /// UWB-GUIDED-TURN: a latched bearing was dropped, with the rule that dropped it: `peer_changed`,
     /// `distance_jumped`, `ttl_expired`, `travelled`.
     case arrowInvalidated = "arrow_invalidated"
+    /// UWB-FIND-GATE-DIAG (task e97f4f81): one record per Find start attempt, saying whether the Nearby Interaction
+    /// session started and, when it did not, WHICH condition refused (`flag_off` … `peer_token_refused`) with the
+    /// capability answers that produced it. Additive LOG-v1 event under the `uwb_exchange` addendum rules
+    /// (`docs/spec/LOG-v1-relay-counters.md`): an existing name keeps its meaning, and Gate 2 tooling ignores an `ev`
+    /// it does not grade. Detail is a single token-free `line` (never a token, never a peer id).
+    case findGate = "find_gate"
     #endif
     /// FIND-DISTANCE-TRUTH (task 727cf0a4): the Nearby Interaction configuration a session actually ran with —
     /// `camera_assistance` (bool) and `path` (`find`). Additive LOG-v1 event under the `relay_stats` addendum rules
@@ -652,6 +658,21 @@ public final class EventLogger {
     /// UWB-CAPS: the four NIDeviceCapability booleans, so a field log answers "can this phone give a direction
     /// without the camera?" without anyone reading the screen.
     #if DEBUG
+    /// UWB-FIND-GATE-DIAG: one Find start attempt. `refusal` is `none` when the gate passed, otherwise the
+    /// `PrecisionRanging.StartRefusal` raw value; `line` carries the same verdict plus the capability answers.
+    /// Strings only — a token never reaches this record.
+    public func logFindGate(refusal: String, line: String, nowMs: Int64? = nil) {
+        log(LogEventRecord(
+            tsMs: nowMs ?? Self.currentTimeMillis(),
+            dev: deviceIdHex,
+            ev: .findGate,
+            peer: nil,
+            detail: [
+                "refusal": .string(String(refusal.prefix(48))),
+                "line": .string(String(line.prefix(240))),
+            ]
+        ))
+    }
     /// UWB-FIND-TOKEN: the exchange's own status line (no token bytes, no peer id).
     public func logUWBExchange(line: String, nowMs: Int64? = nil) {
         log(LogEventRecord(

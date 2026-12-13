@@ -179,6 +179,15 @@ struct DeveloperView: View {
                         .font(.caption2.monospaced())
                         .foregroundStyle(LUColor.textSecondary)
                         .accessibilityIdentifier("developer.findPath.line")
+                    // UWB-FIND-GATE-DIAG (task e97f4f81): the gate's verdict and the capability answers it read, on
+                    // their own line so a tester can read it out loud to whoever holds the other phone instead of
+                    // reporting "UWB does nothing" (field run #2: Find open, pedometer running, find_uwb_used 0, not
+                    // one RANGE frame — because one bare guard with five conditions returned silently).
+                    Text("gate " + FindPathStatus.gateText(status)
+                        + " · caps " + FindPathStatus.capsText(status.capabilities))
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(status.sessionRefusal == nil ? LUColor.textSecondary : LUColor.textPrimary)
+                        .accessibilityIdentifier("developer.findPath.gate")
                 }
             }
         } header: {
@@ -192,7 +201,9 @@ struct DeveloperView: View {
         "Read this while walking in Find: find_sessions counts Find openings, find_uwb_used a UWB fix reaching the "
             + "Find screen, velocity_sample the own-velocity estimator's output, motion whether startFind started the "
             + "motion source, and exchange whether the UWB token exchange is wired. All zero here means the session "
-            + "you are testing is not the Find path."
+            + "you are testing is not the Find path. The gate line says WHY the Nearby Interaction session did not "
+            + "start (ni_unavailable_state = the app was not active when Find asked; no_exchange = no RANGE token "
+            + "exchange in this build) and prints the capability answers it read, so the next field run is decisive."
     }
 
     private func applyObstacleFilter(blocked: Bool) {

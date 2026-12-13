@@ -102,6 +102,10 @@ test_sources=(
     # FIND-DISTANCE-TRUTH: the spike↔Find distance parity (one string for 2.34 m), the visible age of a stale
     # sample, the rssiOverride/`canHoldArrow` provenance rule and the UWB > GPS > RSSI order.
     "ios/LinkUpTests/UWBFindDistanceParityTests.swift"
+    # UWB-FIND-GATE-DIAG (task e97f4f81): one test per Find start refusal, the two post-gate families, the
+    # `find_gate` record, and the gate/caps segments of the DEBUG Find-path line. `PrecisionRanging` and
+    # `FindPathStatus` are already copied above; this suite needs nothing Linux cannot compile.
+    "ios/LinkUpTests/UWBFindGateTests.swift"
 )
 for source in "${test_sources[@]}"; do
     cp "$repo_root/$source" "$work/Tests/LinkUpTests/"

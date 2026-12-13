@@ -27,6 +27,26 @@ final class NearbyInteractionPeerRanging: NSObject, NativePeerRanging {
             && NISession.deviceCapabilities.supportsPreciseDistanceMeasurement
     }
 
+    /// UWB-FIND-GATE-DIAG (task e97f4f81): the parts of `isAvailable`, answered separately and measured, so the
+    /// refusal on the phone can say `ni_unavailable_state` (app backgrounded) instead of `ni_unavailable_hardware`
+    /// on a phone that has the radio. `appActive` is the answer for THIS instant: the gate reads it at `start`.
+    var capabilities: RangingCapabilities {
+        let active = UIApplication.shared.applicationState == .active
+        guard #available(iOS 17.0, *) else {
+            return RangingCapabilities(
+                osSupported: false, appActive: active,
+                supportsPreciseDistance: false, supportsDirection: false
+            )
+        }
+        let device = NISession.deviceCapabilities
+        return RangingCapabilities(
+            osSupported: true,
+            appActive: active,
+            supportsPreciseDistance: device.supportsPreciseDistanceMeasurement,
+            supportsDirection: device.supportsDirectionMeasurement
+        )
+    }
+
     func prepare(events: @escaping (PrecisionRangingEvent) -> Void) throws -> Data {
         guard isAvailable else { throw SetupError.unavailable }
         stop()
