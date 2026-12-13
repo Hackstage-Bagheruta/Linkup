@@ -42,7 +42,7 @@ struct LinkUpApp: App {
 
                         BroadcastsView()
                             .tabItem {
-                                Label("Stages", systemImage: "megaphone.fill")
+                                Label("Alerts", systemImage: "megaphone.fill")
                             }
                             .tag(AppTab.stages)
                     }
