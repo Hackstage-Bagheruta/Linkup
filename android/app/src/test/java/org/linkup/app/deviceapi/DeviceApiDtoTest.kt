@@ -160,7 +160,7 @@ class DeviceApiDtoTest {
             {"server_time": 1797100120, "announcements": [{
               "id": "aabbccddeeff0011", "msg_id": "aabbccddeeff0011", "kind": "announcement",
               "key_id": 1, "created_at": 1797100000, "ttl_sec": 1800, "expires_ts": 1797101800,
-              "title": "Gate 3 closed", "body": "Use gate 4", "priority": "high",
+              "title": "Gate 3 closed", "body": "Use gate 4", "priority": 2,
               "audience": {"kind": "all", "zone_ids": []},
               "frame_hex": "0103aa", "signed_frame_b64": "AQOq"
             }]}
@@ -172,11 +172,43 @@ class DeviceApiDtoTest {
         assertEquals(1, a.keyId)
         assertEquals(1797101800L, a.expiresAtSec)
         assertEquals("0103aa", a.frameHex)
-        assertEquals("high", a.priority)
+        assertEquals(2, a.priority)
 
         // An announcement without a verifiable frame is skipped: the app never renders server text.
         val noFrame = """{"server_time": 1, "announcements": [{"msg_id": "x", "title": "hi", "body": "there"}]}"""
         assertTrue(DeviceApiJson.readAnnouncements(noFrame)!!.announcements.isEmpty())
+    }
+
+    /**
+     * `ORGANIZER-PLATFORM-CONFORMANCE.md` §8.3 records that the DEPLOYED server omits `server_time` on
+     * `GET /device/v1/announcements`. §5.3 pins it, but it is cosmetic on this route: dropping the whole
+     * feed over a missing clock would lose announcements that verify perfectly, which is exactly the bug
+     * ANNOUNCE-ANDROID exists to fix. Missing clock must degrade to 0, not to "no announcements".
+     */
+    @Test
+    fun announcementsSurviveAMissingServerClock() {
+        val body = """
+            {"announcements": [{
+              "msg_id": "00112233aabbccdd", "kind": "alert", "key_id": 1,
+              "created_at": 1797100000, "expires_ts": 1797101800,
+              "title": "Gate 3 closed", "body": "Use gate 4",
+              "frame_hex": "0103aa"
+            }]}
+        """.trimIndent()
+        val parsed = DeviceApiJson.readAnnouncements(body)
+        assertNotNull("a missing cosmetic server_time must not discard the feed", parsed)
+        assertEquals(0L, parsed!!.serverTime)
+        assertEquals("0103aa", parsed.announcements.single().frameHex)
+    }
+
+    /** `priority` is an integer `0..2` in the server's rows, and null when the server omits it. */
+    @Test
+    fun announcementPriorityIsTheServersIntegerOrNull() {
+        val withPriority = """{"server_time": 1, "announcements": [{"msg_id": "a", "priority": 0, "frame_hex": "0103aa"}]}"""
+        assertEquals(0, DeviceApiJson.readAnnouncements(withPriority)!!.announcements.single().priority)
+
+        val without = """{"server_time": 1, "announcements": [{"msg_id": "a", "frame_hex": "0103aa"}]}"""
+        assertNull(DeviceApiJson.readAnnouncements(without)!!.announcements.single().priority)
     }
 
     @Test

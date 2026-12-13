@@ -201,7 +201,12 @@ data class DeviceAnnouncement(
     val expiresAtSec: Long,
     val title: String,
     val body: String,
-    val priority: String,
+    /**
+     * Desk ordering, `0..2` in the server's own rows (`announce.mjs` `validatePriority` returns an
+     * integer, never a word) and null when the field is absent. Diagnostic only: it never enters the
+     * signed frame, so the phone cannot verify it and must not order anything by it.
+     */
+    val priority: Int?,
     val frameHex: String,
 )
 
@@ -291,7 +296,6 @@ internal object DeviceApiJson {
      */
     fun readAnnouncements(body: String): DeviceAnnouncementsResponse? = runCatching {
         val obj = JSONObject(body)
-        if (!obj.has("server_time")) return null
         val arr = obj.optJSONArray("announcements") ?: JSONArray()
         val out = ArrayList<DeviceAnnouncement>(arr.length())
         for (i in 0 until arr.length()) {
@@ -308,11 +312,15 @@ internal object DeviceApiJson {
                     expiresAtSec = a.optLong("expires_ts", 0L),
                     title = a.optString("title", ""),
                     body = a.optString("body", ""),
-                    priority = a.optString("priority", ""),
+                    priority = if (a.has("priority") && !a.isNull("priority")) a.optInt("priority", 0) else null,
                     frameHex = frameHex.lowercase(),
                 )
             )
         }
-        DeviceAnnouncementsResponse(serverTime = obj.getLong("server_time"), announcements = out)
+        // §5.3 pins `server_time`, but the deployed server is documented to omit it on this route
+        // (docs/ops/ORGANIZER-PLATFORM-CONFORMANCE.md §8.3) and it is cosmetic here: the per-row
+        // `created_at`/`expires_ts` are what the phone needs. Treating a missing clock as fatal would
+        // throw away announcements that are perfectly verifiable, so it degrades to 0 instead.
+        DeviceAnnouncementsResponse(serverTime = obj.optLong("server_time", 0L), announcements = out)
     }.getOrNull()
 }
