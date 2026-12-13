@@ -119,7 +119,7 @@ jobs:
       # ...and the guard is itself tested: discovery covers every generator, a dirty vectors file fails,
       # an empty tree cannot pass vacuously.
       - run: node --test core/vectors.test.mjs
-      - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/radar/warmth.test.mjs core/radar/assist.test.mjs core/radar/indoor_fix.test.mjs core/radar/rssi_est.test.mjs core/netloc/netloc.test.mjs
+      - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/radar/warmth.test.mjs core/radar/assist.test.mjs core/radar/indoor_fix.test.mjs core/radar/rssi_est.test.mjs core/radar/walk.test.mjs core/netloc/netloc.test.mjs
       - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs core/reports/venue_bounds.test.mjs
       - run: node --test server/heatmap/server.test.mjs organizer-web/domain.test.js organizer-web/seed.test.mjs
       # BUGHUNT-3 (fb8749a3) cross-platform parity gate: fails on a new iOS/Android divergence from core and on
