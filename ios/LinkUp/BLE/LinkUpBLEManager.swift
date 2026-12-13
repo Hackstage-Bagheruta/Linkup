@@ -1953,6 +1953,14 @@ public final class LinkUpBLEManager: NSObject,
 
         session.pendingFrames = tasks
         session.isWriting = true
+        // FASTPAIR-ACK (632ae482): stage 3 - the ACK is actually on the link. Grep the device log for LINKUP-ACK.
+        #if DEBUG
+        for task in tasks where (task.type ?? "").lowercased().contains("ack") {
+            print("LINKUP-ACK ack_written msg=\(task.msgId.hexString) "
+                + "peer=\(session.identity?.userId.hexString ?? "unknown") "
+                + "type=\(task.type ?? "?") chunks=\(task.chunks.count)")
+        }
+        #endif
         writeNextChunk(for: session)
     }
 

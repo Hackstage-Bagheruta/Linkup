@@ -2559,6 +2559,12 @@ final class AppState: ObservableObject {
             let outboundBeforeReq = pairingEngine.outboundSession
             switch pairingEngine.handleIncomingFriendReq(frame, existingFriendKeys: existingKeys, now: ts) {
             case let .promptAndSendAck(prompt, ackFrame):
+                // FASTPAIR-ACK trace: stage 1 (built) and 2 (queued) on the responder.
+                ackStageLog(
+                    "ack_built msg=\(ackFrame.msgId.hexString) dst=\(ackFrame.dstId.hexString) " +
+                    "req=\(prompt.reqMsgId.hexString) maxHops=\(ackFrame.maxHops) ttl=\(ackFrame.ttlSec)",
+                    frame: ackFrame
+                )
                 // QR-PAIR-FIX crossed scans: the engine answered the peer's request and retired ours, so our
                 // own FRIEND_REQ must not leave later and open a second prompt on the peer.
                 if let retired = outboundBeforeReq,
@@ -2589,6 +2595,12 @@ final class AppState: ObservableObject {
                     context: delivery,
                     windowSec: Int(ackWindow)
                 )
+                ackStageLog(
+                    "ack_queued msg=\(ackFrame.msgId.hexString) peer=\(frame.srcId.hexString) " +
+                    "identifiedLink=\(delivery.hasIdentifiedLink) transport=\(delivery.isTransportRunning) " +
+                    "background=\(delivery.isBackgroundScanMode) freeSlots=\(delivery.freeSlots)",
+                    frame: ackFrame
+                )
                 activeResponderPrompt = prompt
                 pairingStatusBanner = nil
                 updatePairingTimerState()
@@ -2603,11 +2615,23 @@ final class AppState: ObservableObject {
 
         case .friendAck:
             let ts = now.map(UInt32.init) ?? UInt32(Date().timeIntervalSince1970)
+            // FASTPAIR-ACK trace: stage 4 (received on the initiator), with the session state that decides it.
+            let pendingSession = pairingEngine.outboundSession
+            ackStageLog(
+                "ack_received msg=\(frame.msgId.hexString) src=\(frame.srcId.hexString) " +
+                "req=\(frame.friendAckPayload?.reqMsgId.hexString ?? "none") " +
+                "session=\(pendingSession == nil ? "none" : pendingSession!.reqMsgId.hexString) " +
+                "sessionPeer=\(pendingSession?.peerUserId.hexString ?? "none")",
+                frame: frame
+            )
             switch pairingEngine.handleIncomingFriendAck(frame, now: ts) {
             case .showSAS(let session):
+                ackStageLog("ack_matched msg=\(frame.msgId.hexString) sas_shown=true", frame: frame)
                 activeInitiatorPairing = session
                 updatePairingTimerState()
             case .drop(let reason):
+                // Stage 5: the reason this ACK did not become six digits.
+                ackStageLog("ack_dropped reason=\(reason.rawValue) msg=\(frame.msgId.hexString)", frame: frame)
                 eventLogger.logDrop(reason: reason.rawValue, frame: frame, peerId: frame.srcId)
             }
 
@@ -3597,6 +3621,25 @@ final class AppState: ObservableObject {
         updatePairingTimerState()
     }
 
+    /// FASTPAIR-ACK (632ae482): ONE additive DEBUG line per FRIEND_ACK stage, so a single field run names the
+    /// stage that eats the ACK instead of guessing. Release builds compile it away; no wire change.
+    /// Grep the device log for:  LINKUP-ACK
+    ///   ack_built     responder: the engine produced a signed ACK (and the 6-digit SAS)
+    ///   ack_queued    responder: it is in the outbox; identifiedLink=false means no route existed yet
+    ///   ack_written   responder: the transport actually put it on the link to that peer
+    ///   ack_received  initiator: an ACK reached the app, with our own session id for comparison
+    ///   ack_matched   initiator: it matched and the six digits were shown
+    ///   ack_dropped   either side, with `reason=` (unknown_req / bad_ack_proof / expired / ...)
+    func ackStageLog(_ stage: String, frame: LinkUpFrame?) {
+        #if DEBUG
+        var line = "LINKUP-ACK " + stage
+        if let frame {
+            line += " type=\(frame.type) hop=\(frame.hopCount)/\(frame.maxHops) createdAt=\(frame.createdAt)"
+        }
+        print(line)
+        #endif
+    }
+
     func tickPairing(now: UInt32? = nil) {
         let ts = now ?? UInt32(Date().timeIntervalSince1970)
         let promptBeforeTick = pairingEngine.activeInboundPrompt
@@ -3604,11 +3647,14 @@ final class AppState: ObservableObject {
         for event in timeouts {
             switch event {
             case .outboundAckTimeout:
-                pairingStatusBanner = "The other person needs to update or scan your QR."
+                // STUCK-ACK-COPY (632ae482): this is the INITIATOR's screen; the old text handed it the
+                // responder's instruction ("the other person needs to ... scan your QR").
+                pairingStatusBanner = PairingTimeoutCopy.outboundAckTimeout()
+                ackStageLog("ack_dropped reason=initiator_ack_timeout msg=none", frame: nil)
             case .outboundSASTimeout(let peerDisplayName):
-                pairingStatusBanner = "Pairing with \(peerDisplayName) timed out. Scan their QR again."
+                pairingStatusBanner = PairingTimeoutCopy.outboundSASTimeout(peerDisplayName: peerDisplayName)
             case .inboundPromptTimeout(let peerDisplayName):
-                pairingStatusBanner = "Friend request from \(peerDisplayName) timed out."
+                pairingStatusBanner = PairingTimeoutCopy.inboundPromptTimeout(peerDisplayName: peerDisplayName)
                 eventLogger.logPairingPrompt(
                     state: "timeout",
                     peerId: promptBeforeTick?.peerUserId,
