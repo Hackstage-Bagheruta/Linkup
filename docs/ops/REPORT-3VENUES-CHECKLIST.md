@@ -73,10 +73,10 @@ Probe: the venue centre, **43.964269 N, 28.642998 E** (promenade between the two
    report send entry): it must be `nibiru` for this fix — that is the attribution decision from
    `resolveVenueId` (tightest containing `selection_bbox`).
 
-## 2. Venue: Sala Halo (Bucharest, schematic hall — `halo.geojson`, `is_placeholder_location: true`)
+## 2. Venue: Sala Halo (Bucharest, HALO Events Center inside ROMEXPO — real location; the indoor layout in `halo.geojson` is schematic, hence `is_placeholder_location: true`)
 
-Admission box: **lat 44.470520 … 44.479880, lon 26.062339 … 26.075661** (the 500 m selection margin around
-the hall). Probe: **44.475200 N, 26.069000 E**.
+Admission box: **lat 44.472118 … 44.481478, lon 26.056182 … 26.069504** (the 500 m selection margin around
+the hall). Probe: **44.476798 N, 26.062843 E** (hall centre).
 
 > Sala Halo has `has_heatmap: false`, so no heatmap layer and no legend here. That is expected: this section
 > tests the Report path only.
@@ -165,7 +165,7 @@ from the desk with a simulated location.
 | Venue | `selection_bbox` [W, S, E, N] | Where it comes from |
 | --- | --- | --- |
 | `nibiru` | 28.610000, 43.945000, 28.665000, 43.985000 | MEET-1 / LOW-6 legacy festival bound, pinned in the vectors (unchanged by this task) |
-| `halo` | 26.062339, 44.470520, 26.075661, 44.479880 | schematic hall bbox + 500 m selection margin (`tools/map/build_venues.py`) |
+| `halo` | 26.056182, 44.472118, 26.069504, 44.481478 | schematic hall bbox + 500 m selection margin (`tools/map/build_venues.py`) |
 | `beach_please` | 28.645732, 43.960176, 28.650384, 43.964269 | ODbL sand polygon `way/32534053` bbox + 50 m; see `docs/MAP_SOURCES.md` §3.3 |
 
 No official festival map, no Beach Please logo, no Beach Please asset is used anywhere in this chain: only our
