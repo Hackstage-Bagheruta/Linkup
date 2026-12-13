@@ -54,7 +54,11 @@ const state = {
   reports: [],
   reportCounts: null,
   heat: null,
-  /** Why the last poll carried no heat snapshot (503 heatmap_unavailable while the uplink is down). */
+  /**
+   * Why the last heat read failed, if it did: 503 heatmap_unavailable (uplink deployed, not answering)
+   * or 503 heat_not_deployed (no heat service on this origin). The panel says which one instead of
+   * "waiting for data", and never puts the whole desk Offline over it.
+   */
   heatError: null,
   venues: { pois: [], features: [] },
   fallbackFeatures: null,
@@ -265,8 +269,10 @@ async function pollOnce() {
   const snapshot = await fetchDeskSnapshot(api);
   if (snapshot.reports) state.reports = snapshot.reports;
   state.reportCounts = snapshot.reportCounts ?? null;
+  // A dead or absent heat uplink is a fact about the deployment, not a reason to call the whole desk
+  // Offline (ORG-DESK-OFFLINE). Both fields say the same thing; heatError is the one the panel reads.
   if (snapshot.heat) state.heat = snapshot.heat;
-  state.heatError = snapshot.feedErrors?.heat ?? null;
+  state.heatError = snapshot.heatError ?? snapshot.feedErrors?.heat ?? null;
   if (snapshot.venues) state.venues = snapshot.venues;
   state.announcementsOk = snapshot.announcements !== null;
   if (snapshot.announcements) state.announcementsRemote = snapshot.announcements;
@@ -738,7 +744,7 @@ $("#zoom-out").addEventListener("click", () => {
 
 /** Badge, sentence and frame note: re-run on every poll-state change so they never disagree. */
 function renderHeatMeta() {
-  const { rows, freshness } = heatRows(state.heat, state.zoneNames);
+  const { rows, freshness } = heatRows(state.heat, state.zoneNames, Date.now(), state.heatError);
   const badgeState = heatBadge(freshness, state.connection);
   const badge = $("#heat-stale");
   badge.dataset.state = badgeState.tone;
@@ -749,7 +755,7 @@ function renderHeatMeta() {
     : "";
   $("#heat-summary").textContent = rows.length
     ? `${freshness.label}.${badgeState.note} Levels are exactly what the organizer service published; nothing here is estimated by the desk.${heatGap}`
-    : `No heat snapshot received yet.${heatGap} Levels appear here exactly as the organizer service publishes them.`;
+    : `${freshness.label}.${badgeState.note}${heatGap}`;
   $("#heat-frame").textContent = state.heat?.frameHex
     ? `Signed heat frame: ${state.heat.frameBytes} B (${state.heat.frameHex.slice(0, 24)}...). Phones verify it as a broadcast.`
     : "No signed heat frame yet.";
@@ -757,10 +763,15 @@ function renderHeatMeta() {
 
 function renderHeat() {
   const grid = $("#heat-grid");
-  const { rows } = heatRows(state.heat, state.zoneNames);
+  const { rows, freshness } = heatRows(state.heat, state.zoneNames, Date.now(), state.heatError);
   renderHeatMeta();
   if (!rows.length) {
-    grid.innerHTML = `<li class="empty small">Waiting for the first heat snapshot.</li>`;
+    const why = freshness.reason === "not_deployed"
+      ? "Heat is not deployed here: this organizer origin runs no heat service, so no zone level exists to show."
+      : freshness.reason === "unavailable"
+        ? "The heat service did not answer. No level is shown rather than an estimate."
+        : "Waiting for the first heat snapshot.";
+    grid.innerHTML = `<li class="empty small">${esc(why)}</li>`;
     return;
   }
   grid.innerHTML = rows.map((row) => `

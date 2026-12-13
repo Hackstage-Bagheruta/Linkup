@@ -814,7 +814,22 @@ export function createOrgServer({
       }
       const result = await heat.get({ nowMs: now() * 1000 });
       if (!result.ok) {
-        sendJson(res, 503, { error: 'heatmap_unavailable', reason: result.error });
+        // Two different findings, two different words. The shipped org stack has NO heat service
+        // behind ORG_HEAT_URL (deploy/org does not set HEAT_GRID=1 — deploying heat is the lead's
+        // call), and calling that "heatmap_unavailable" made the desk read as broken. `heat_not_deployed`
+        // is a state an operator can accept; `heatmap_unavailable` stays for a configured uplink that
+        // is deployed but did not answer. Neither one ever invents a level.
+        const notDeployed = result.kind === 'not_deployed';
+        sendJson(res, 503, {
+          error: notDeployed ? 'heat_not_deployed' : 'heatmap_unavailable',
+          deployed: notDeployed ? false : null,
+          reason: result.error,
+          base_url: heatUrl,
+          detail: notDeployed
+            ? 'No heat service answered at base_url: heat is not part of this deployment. The desk shows '
+              + 'no levels rather than estimates; levels appear only once an operator deploys heat.'
+            : 'The heat uplink is configured but did not answer; the desk shows no levels rather than estimates.',
+        });
         return;
       }
       const upstream = result.body;

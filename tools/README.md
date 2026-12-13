@@ -69,3 +69,33 @@ python3 -m unittest tools/test_field_check.py
 ```
 
 `FC-1` (`rssi_override` coverage side by side ≥ 95 %) and `FC-6` (LOC-FAR state flips ≤ 2/h) are graded from `radar_plot`; `FC-2`…`FC-5` are reported `MANUAL` because LOG-v1 carries no bearing flag, ring/zoom geometry, turn capture or accuracy bucket (filed as `7364ffd4`). Exit codes: `0` pass, `1` fail, `2` bad input, `3` inconclusive (no data for a graded criterion).
+
+## ORG Device→Desk Roundtrip (`e2e/org_device_roundtrip.mjs`, task `3b35e633`)
+
+The seam nobody tested: a device-originated LOW-6 report crossing the real `/device/v1` routes and
+then being read back from the real desk surface with a real desk session. Zero dependencies, Node ≥ 22.
+
+```bash
+node tools/e2e/org_device_roundtrip.mjs --local                  # boots server/org here, provisions its own desk user
+node tools/e2e/org_device_roundtrip.mjs --base=<url> --device-only   # live device half only (enroll needs no credential)
+node tools/e2e/org_device_roundtrip.mjs --base=https://linkup.zuik.us.to --desk-secret=<desk password>
+node tools/e2e/org_device_roundtrip.mjs --base=https://linkup.zuik.us.to --desk-token=<org/v1 bearer>
+```
+
+It enrolls a synthetic Ed25519 install (the RULED 56-byte preimage), posts a signed LOW-6 REPORT
+frame with that install's bearer, posts a duplicate (never a 409) and a foreign-bearer frame (403
+`frame_not_owned`), adds a second device's VOTE, reads the report back from
+`GET /device/v1/reports/active` including the exact `frames[]` bytes, logs into the desk, finds the
+row, PATCHes it `resolved`, and asserts the device observes `status:"resolved"` plus the signed
+RESOLVE frame. Exit codes: `0` every assertion held, `1` a failed assertion, `2` the walk could not
+finish (no desk credential, origin unreachable).
+
+`--local` is the reproducible CI shape; the live run needs a desk credential that lives on the origin
+(scrypt `org_users` row or the `ORG_DESK_TOKEN` bootstrap bearer), which is why the desk leg exits `2`
+rather than pretending. `--resolve=<report_id>` closes a report an earlier credential-less run left
+active.
+
+There is no default target: a run names its origin (`--base=`, or `$ORG_E2E_BASE`) or boots one
+(`--local`). It writes a real report — default `--category=4`, fire_smoke — wherever it points, and a
+report whose desk leg did not run stays ACTIVE, so a default origin is a fabricated fire on that desk.
+`tools/org_device_roundtrip_guard.test.mjs` keeps it that way.

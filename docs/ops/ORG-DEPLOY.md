@@ -218,6 +218,35 @@ checked here and why — never a silent pass. No `sudo` is needed to *run* the g
 journal and the unit file require; `--mode process --pid-file … --log-file …` runs it entirely
 unprivileged.
 
+## 8.1 Heat is not deployed with this stack — and the desk says so
+
+`install.sh` installs the organizer backend, **not** the crowd heat service: `HEAT_GRID` stays unset
+(off) and `ORG_HEAT_URL` points at `http://127.0.0.1:8787`, where nothing listens. That is deliberate
+— deploying heat is the lead's call, not a side effect of installing the desk — but it used to read
+as a defect, because every surface called a missing service an outage:
+
+| surface | before | now |
+|---|---|---|
+| `GET /org/v1/heat` | `503 {error:"heatmap_unavailable", reason:"fetch failed"}` | `503 {error:"heat_not_deployed", deployed:false, reason:"not_deployed:ECONNREFUSED", base_url, detail}` |
+| `GET /org/v1/health` | `heat.lastError:"fetch failed"` | `heat:{deployed:false, state:"not_deployed", last_error:"not_deployed:ECONNREFUSED", base_url, …}` |
+| desk heat chip | "No data", panel "waiting for the first heat snapshot" | "Not deployed", and the panel says there is no heat service behind the organizer API on this host |
+| desk connection chip | flipped to failing because one optional read 503'd | stays `Live`: the reports and the venue list *are* syncing |
+
+Two findings, two words, on purpose: a **refused connection** (or DNS failure, or a 4xx from the
+upstream) means heat is *not deployed*; a **timeout or a 5xx** means it is deployed and unwell and
+keeps `heatmap_unavailable`. Neither ever invents a level: `zones`/`frame_hex` are absent from the
+error body, and the desk renders no row instead of an estimate. When an operator does deploy heat,
+nothing in the desk changes — the same panel starts showing the published levels.
+
+The seam between the two halves has its own runner, `tools/e2e/org_device_roundtrip.mjs`
+(device enroll → signed LOW-6 frame → device read-back → desk session → resolve → device observes).
+`--local` needs no credential and boots the server from the worktree; against this host the desk leg
+needs the desk password or the `ORG_DESK_TOKEN` bootstrap bearer from `/etc/linkup-org/org.env`:
+
+```bash
+node tools/e2e/org_device_roundtrip.mjs --base=https://linkup.zuik.us.to --desk-secret="$(cat /root/desk.txt)"
+```
+
 ## 9. The self-test (run it before trusting the kit)
 
 ```bash

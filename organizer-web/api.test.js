@@ -291,6 +291,9 @@ test("one desk snapshot keeps the endpoints that answered and reports the ones t
   assert.equal(snapshot.heat, null);
   assert.equal(snapshot.errors.length, 1);
   assert.equal(snapshot.errors[0].status, 500);
+  // The same failure, addressable on its own: the heat panel reads this field, and it is the same
+  // error the generic lists carry (one failure, not two).
+  assert.equal(snapshot.heatError, snapshot.errors[0], "heatError is the same object, not a copy");
 
   const { api: healthy } = apiWith((call) => {
     if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
@@ -300,6 +303,41 @@ test("one desk snapshot keeps the endpoints that answered and reports the ones t
   });
   await healthy.login({ user: "ops", password: "x" });
   assert.equal((await fetchDeskSnapshot(healthy)).ok, true);
+});
+
+test("a heat 503 is a deployment fact, not a desk-wide outage", async () => {
+  // The shipped org stack has no heat service behind ORG_HEAT_URL (HEAT_GRID stays off until an
+  // operator deploys it). That must not put the whole desk into a failing state, and it must not be
+  // swallowed either: it is reported as heatError and the heat panel names it.
+  const { api } = apiWith((call) => {
+    if (call.url.endsWith("/session") && call.method === "POST") return okJson(session);
+    if (call.url.includes("/reports")) return okJson([{ id: "R-1", created_ts: NOW / 1000, category: "crowd", status: "new" }]);
+    if (call.url.includes("/heat")) {
+      return {
+        status: 503,
+        json: {
+          error: "heat_not_deployed",
+          deployed: false,
+          reason: "not_deployed:ECONNREFUSED",
+          base_url: "http://127.0.0.1:8787",
+        },
+      };
+    }
+    return okJson({ pois: [], announcements: [] });
+  });
+  await api.login({ user: "ops", password: "x" });
+  const snapshot = await fetchDeskSnapshot(api);
+  assert.equal(snapshot.ok, true, "reports and venues answer: the desk is syncing");
+  assert.equal(snapshot.errors.length, 1, "heat is a degraded panel, listed like any other failing feed");
+  assert.deepEqual(snapshot.failedFeeds, ["heat"]);
+  assert.equal(snapshot.degraded, true);
+  assert.equal(snapshot.heat, null);
+  assert.equal(snapshotError(snapshot), null, "a degraded panel is not a failed refresh");
+  // The distinction that is heat-specific, and the one the desk wording depends on: this 503 says
+  // "no heat service on this origin", which is a deployment fact, not "deployed and unwell".
+  assert.equal(snapshot.heatError.code, "heat_not_deployed");
+  assert.equal(snapshot.heatError.status, 503);
+  assert.equal(snapshot.reports.length, 1);
 });
 
 test("the desk speaks only the frozen route set", async () => {
