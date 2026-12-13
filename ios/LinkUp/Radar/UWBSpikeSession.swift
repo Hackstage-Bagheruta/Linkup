@@ -37,6 +37,13 @@ import UIKit
 /// |  | deliberately turns on the control run, and never when the radio already measures direction. |
 @MainActor
 final class UWBSpikeSession: NSObject, ObservableObject {
+    /// One session for the whole app, on purpose. The screen is a `NavigationLink` push: if the object were
+    /// rebuilt on every `onAppear`, walking to Settings and back would mint a **new discovery token**, and the
+    /// code the other phone already scanned would be stale — a silent two-phone failure of exactly the kind a
+    /// field trip cannot afford. `prepareIfNeeded()` therefore reuses a live session; only the explicit
+    /// "New code" button replaces it.
+    static let shared = UWBSpikeSession()
+
     /// One NI sample, already reduced to what the screen may show.
     struct Sample: Equatable {
         var distanceMeters: Float
@@ -64,6 +71,10 @@ final class UWBSpikeSession: NSObject, ObservableObject {
     @Published private(set) var localTokenURI: String?
     @Published private(set) var localManualCode: String?
     @Published private(set) var archivedTokenBytes: Int?
+    /// `UWBSpikeTokenCodec.checksumHex` of this phone's archived token — the 8 hex digits that also appear
+    /// as `&k=` in the QR. Both screens show it, so "did you scan *my current* code?" is a 2-second check
+    /// instead of a guess when a session refuses to produce samples.
+    @Published private(set) var localCodeFingerprint: String?
     @Published private(set) var latest: Sample?
     @Published private(set) var refusal: UWBSessionGate.Refusal?
     @Published private(set) var lastMessage: String?
@@ -93,6 +104,19 @@ final class UWBSpikeSession: NSObject, ObservableObject {
 
     // MARK: - Token
 
+    /// Prepare only if this phone has no live token yet. Called from the screen's `onAppear`, so navigating
+    /// away and back does **not** invalidate the code the other phone is holding.
+    func prepareIfNeeded() {
+        if session != nil, ownToken != nil { return }
+        prepare()
+    }
+
+    /// Mint a **new** discovery token. The other phone must rescan afterwards; the screen says so.
+    func prepareFresh() {
+        appendLog("prepare: new code requested — the other phone must rescan")
+        prepare()
+    }
+
     /// Creates the local `NISession` and its discovery token. Safe to call again; it invalidates the old
     /// session first, so a second attempt never re-runs a configuration on a live session (V12).
     func prepare() {
@@ -107,6 +131,7 @@ final class UWBSpikeSession: NSObject, ObservableObject {
         newSession.delegate = self
         session = newSession
         localCapabilities = Self.localCapabilities()
+        observeBackgrounding()
         phase = .idle
         sampleCount = 0
         directionSampleCount = 0
@@ -128,6 +153,7 @@ final class UWBSpikeSession: NSObject, ObservableObject {
         do {
             let archived = try Self.archive(token)
             archivedTokenBytes = archived.count
+            localCodeFingerprint = UWBSpikeTokenCodec.checksumHex(archived)
             switch UWBSpikeTokenCodec.encodeURI(token: archived) {
             case let .success(uri): localTokenURI = uri
             case let .failure(error): lastMessage = Self.describe(error)
@@ -232,6 +258,29 @@ final class UWBSpikeSession: NSObject, ObservableObject {
         phase = .idle
     }
 
+    /// `docs/ops/UWB-FIELD-TEST.md` §1.3 step 10: a backgrounded app must stop ranging and must not resume
+    /// by itself. The product adapter already does this (`NearbyInteractionPeerRanging.enteredBackground`),
+    /// so the rig mirrors it and says why in the log.
+    private func observeBackgrounding() {
+        NotificationCenter.default.removeObserver(
+            self, name: UIApplication.didEnterBackgroundNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(enteredBackground),
+            name: UIApplication.didEnterBackgroundNotification, object: nil
+        )
+    }
+
+    @objc private func enteredBackground() {
+        guard session != nil else { return }
+        appendLog("app backgrounded: stopping the session (V5/field-kit rule)")
+        lastMessage = "App went to the background: the session stopped. Tap Start ranging again on both phones."
+        session?.delegate = nil
+        session?.invalidate()
+        teardown()
+        phase = .idle
+    }
+
     private func teardown() {
         configuration = nil
         peerToken = nil
@@ -240,6 +289,10 @@ final class UWBSpikeSession: NSObject, ObservableObject {
         localTokenURI = nil
         localManualCode = nil
         archivedTokenBytes = nil
+        localCodeFingerprint = nil
+        NotificationCenter.default.removeObserver(
+            self, name: UIApplication.didEnterBackgroundNotification, object: nil
+        )
         latest = nil
         runStartedAt = nil
     }
@@ -437,7 +490,12 @@ extension UWBSpikeSession: NISessionDelegate {
     nonisolated func sessionSuspensionEnded(_ session: NISession) {
         MainActor.assumeIsolated {
             guard self.session === session else { return }
-            // V5: NI does not resume by itself; re-run the stored configuration.
+            // V5: NI does not resume by itself; re-run the stored configuration — but only while the app is
+            // foreground. Backgrounding is handled by `enteredBackground`, which stops the session.
+            guard UIApplication.shared.applicationState == .active else {
+                self.appendLog("suspension ended while backgrounded: not resuming")
+                return
+            }
             self.appendLog("suspension ended: re-running the stored configuration")
             if let configuration = self.configuration {
                 session.run(configuration)

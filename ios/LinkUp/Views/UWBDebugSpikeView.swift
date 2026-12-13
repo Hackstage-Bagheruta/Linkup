@@ -19,7 +19,9 @@ import UIKit
 /// `QRCodeImage` renderer and read by the existing `QRScannerView`, or typed as a short code from
 /// `UWBSpikeTokenCodec`. `RANGE 0x08` is parked (`UWB-FINDING` §3.3) and nothing here emits a frame.
 struct UWBDebugSpikeView: View {
-    @StateObject private var spike = UWBSpikeSession()
+    /// The shared session, not a per-push object: pushing this screen again must not mint a new discovery
+    /// token behind the other phone's back (`UWBSpikeSession.shared` documents why).
+    @StateObject private var spike = UWBSpikeSession.shared
 
     @State private var peerCode = ""
     @State private var showingScanner = false
@@ -47,13 +49,12 @@ struct UWBDebugSpikeView: View {
         .navigationTitle("UWB spike")
         .navigationBarTitleDisplayMode(.inline)
         .tint(LUColor.accent)
-        .onAppear { spike.prepare() }
+        .onAppear { spike.prepareIfNeeded() }
         .onReceive(ticker) { _ in
             // The tick exists for staleness: the 5 s hold in `UWBSpikeFinding` must expire even when NI
             // stops delivering samples, and nothing else would redraw this screen to notice.
             now = ProcessInfo.processInfo.systemUptime
         }
-        .onDisappear { spike.stop() }
         .sheet(isPresented: $showingScanner) {
             QRScannerView(spikePayloadHandler: { payload in
                 if case .success = UWBSpikeTokenCodec.decode(payload) {
@@ -188,10 +189,21 @@ struct UWBDebugSpikeView: View {
                                value: "\(bytes) B (RANGE cap \(UWBSpikeTokenCodec.maxTokenBytes) B)")
                     .font(.caption.monospaced())
             }
+            if let fingerprint = spike.localCodeFingerprint {
+                LabeledContent("Code fingerprint", value: fingerprint)
+                    .font(.caption.monospaced())
+                    .accessibilityIdentifier("uwbSpike.fingerprint")
+            }
+            Button {
+                spike.prepareFresh()
+            } label: {
+                Label("New code (other phone must rescan)", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .font(.caption)
         } header: {
             Text("Show this to the other phone")
         } footer: {
-            Text("Scan the QR with the LinkUp scanner on the other phone, or read the typed code out loud. The archived size above is the measurement the spec asks for: it decides whether a 420 B RANGE frame could carry a real token.")
+            Text("iPhone to iPhone only: an Android phone cannot mint or read a Nearby Interaction token, so this screen must never be used for that pair (docs/ops/UWB-FIELD-TEST.md §2 is a MUST-NOT). Scan the QR with the LinkUp scanner on the other phone, or read the typed code out loud. Leaving this screen keeps the code alive; `New code` replaces it and the other phone must rescan. The archived size is the measurement the spec asks for: it decides whether a 420 B RANGE frame could carry a real token.")
         }
     }
 

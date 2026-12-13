@@ -166,6 +166,42 @@ final class UWBSpikeGateTests: XCTestCase {
         XCTAssertFalse(UWBSpikeFinding.label(distanceMeters: 3.14159).contains("3.14"))
     }
 
+    // MARK: - Android <-> iPhone is a MUST-NOT (docs/ops/UWB-FIELD-TEST.md §2)
+
+    func testAnAndroidStylePeerCodeNeverReachesASessionOrAnArrow() {
+        // "Android <-> iPhone must never show an arrow" is the highest-severity MUST-NOT in the field kit:
+        // the pair must say "direction unknown". Two independent reasons make an arrow impossible here:
+        //
+        // 1. An Android phone cannot mint or read an `NIDiscoveryToken` — the one both-platform codebase
+        //    sets `discoveryToken = null` on Android (uwb-repos-ios.md §6.1) — so the only thing an Android
+        //    peer can hand over is a string this codec refuses, before any gate exists to consult.
+        // 2. Even a *token-bearing* peer that reports distance-only is gated to `directionExpected: false`,
+        //    and `declare` refuses an arrow without a measured angle.
+        let androidStylePayloads = [
+            "linkup://pair?v=2&id=0011223344556677&n=Pixel&pk=AAAA&ik=AAAA&t=AAAA",
+            "android-uwb://fira?session=42&static_sts=xyz",
+            "UWB1-AAAA-BBBB-00000000",
+            "uwb-spike?v=1&c=AAAA&k=00000000",
+            "",
+        ]
+        for payload in androidStylePayloads {
+            XCTAssertNotNil(failure(UWBSpikeTokenCodec.decode(payload)),
+                            "an Android-style payload decoded into a token: \(payload)")
+        }
+        XCTAssertEqual(UWBSessionGate.decide(local: distanceCapable, peer: distanceOnly),
+                       .run(directionExpected: false))
+        let reading = UWBSpikeFinding.declare(distanceMeters: 3.2, relativeAzimuthDeg: nil,
+                                              azimuthSampledAt: nil, now: 0)
+        XCTAssertEqual(reading.mode, .lookAround)
+        XCTAssertNil(reading.arrowDeg)
+        XCTAssertEqual(reading.label, "~3.2 m · direction unknown")
+    }
+
+    private func failure<T>(_ result: Result<T, UWBSpikeTokenCodec.CodecError>) -> UWBSpikeTokenCodec.CodecError? {
+        if case let .failure(error) = result { return error }
+        return nil
+    }
+
     // MARK: - Frozen spellings (a rename must fail here, not in the UI)
 
     func testReasonAndRefusalSpellingsArePinned() {
