@@ -179,4 +179,118 @@ class FieldReportEndToEndTest {
             ReportConstants.VENUE_BOUNDS,
         )
     }
+
+    @Test
+    fun reportAndVoteFlowEndToEndForEveryConfiguredVenueAndDynamicThreeVenueJson() {
+        val candidates = listOf(
+            File("../../fixtures/map/venues.json"),
+            File("../fixtures/map/venues.json"),
+            File("fixtures/map/venues.json"),
+        )
+        val venuesFile = candidates.firstOrNull { it.exists() }
+            ?: error("Could not locate fixtures/map/venues.json")
+        val root = JSONObject(venuesFile.readText(Charsets.UTF_8))
+        val venues = root.getJSONArray("venues")
+
+        // Verify full Report -> BLE relay -> Receive -> VOTE flow for EVERY venue in fixtures/map/venues.json
+        for (i in 0 until venues.length()) {
+            val v = venues.getJSONObject(i)
+            val center = v.getJSONArray("center")
+            assertSingleVenueReportAndVote(
+                venueId = v.getString("id"),
+                lat = center.getDouble(1),
+                lon = center.getDouble(0),
+            )
+        }
+
+        // Verify dynamic venues.json loading with a 3rd venue (beach_please) without hardcoded literals
+        val threeVenuesJson = """
+            {
+              "venues_v": 1,
+              "venues": [
+                { "id": "nibiru", "selection_bbox": [28.61, 43.945, 28.665, 43.985] },
+                { "id": "halo", "selection_bbox": [26.062339, 44.47052, 26.075661, 44.47988] },
+                { "id": "beach_please", "selection_bbox": [28.62, 43.93, 28.65, 43.95] }
+              ]
+            }
+        """.trimIndent()
+        try {
+            val loaded = ReportConstants.loadVenueBoundsFromJson(threeVenuesJson)
+            assertEquals(listOf("nibiru", "halo", "beach_please"), loaded.map { it.id })
+            assertSingleVenueReportAndVote("beach_please", lat = 43.94, lon = 28.635)
+            // Outside all 3 venues -> rejected
+            assertFalse(ReportProtocol.inBounds(44.4268, 26.1025))
+            assertEquals(
+                ReportProtocol.ReportFixState.OUTSIDE_VENUE,
+                ReportProtocol.classifyReportFix(true, 44.4268, 26.1025, 1_700_000_000_000L, 1_700_000_001_000L),
+            )
+        } finally {
+            ReportConstants.resetVenueBounds()
+        }
+    }
+
+    private fun assertSingleVenueReportAndVote(venueId: String, lat: Double, lon: Double) {
+        val nowSec = 1_700_000_000L
+        val phoneAId = Bytes8.fromHex("a1a1a1a1a1a1a1a1")
+        val phoneBId = Bytes8.fromHex("b2b2b2b2b2b2b2b2")
+        val seedA = ByteArray(32) { (0x10 + it).toByte() }
+        val seedB = ByteArray(32) { (0x40 + it).toByte() }
+        val storeA = ReportStore()
+        val storeB = ReportStore()
+        val relayA = RelayEngine(
+            ownUserId = phoneAId,
+            orgKeyStore = OrgKeyStore(emptyList()),
+            clockSec = { nowSec },
+            listener = object : RelayEventListener {
+                override fun onReportFrameDelivered(frame: LinkUpFrame) {
+                    ReportProtocol.extractVerifiedEvent(frame)?.let { storeA.apply(it) }
+                }
+            },
+        )
+        val relayB = RelayEngine(
+            ownUserId = phoneBId,
+            orgKeyStore = OrgKeyStore(emptyList()),
+            clockSec = { nowSec },
+            listener = object : RelayEventListener {
+                override fun onReportFrameDelivered(frame: LinkUpFrame) {
+                    ReportProtocol.extractVerifiedEvent(frame)?.let { storeB.apply(it) }
+                }
+            },
+        )
+        assertTrue("Venue $venueId center ($lat, $lon) must be inBounds", ReportProtocol.inBounds(lat, lon))
+        val reportId = Bytes8.fromHex("2233445566778899")
+        val reportFrame = ReportProtocol.buildReportFrame(
+            seed32 = seedA,
+            msgId = reportId,
+            createdAt = nowSec,
+            category = ReportCategory.OVERCROWDING,
+            lat = lat,
+            lon = lon,
+        )
+        storeA.apply(requireNotNull(ReportProtocol.extractVerifiedEvent(reportFrame)))
+        relayA.enqueueSignedBroadcast(reportFrame, nowSec = nowSec)
+        val wireReport = FrameCodec.encode(relayA.eligibleFramesFor(phoneBId, nowSec).single().frame)
+        assertTrue(
+            "Venue $venueId REPORT must deliver on Phone B",
+            relayB.onReceiveRaw(wireReport, nowSec + 2) is ReceiveOutcome.DeliverAndRelay,
+        )
+        val snapB = requireNotNull(storeB.snapshot(reportId.toHex(), nowSec + 5))
+        val voteFrame = ReportProtocol.buildVoteFrame(
+            seed32 = seedB,
+            msgId = Bytes8.fromHex("8877665544332211"),
+            createdAt = nowSec + 5,
+            ttlSec = ReportProtocol.voteTtlSec(snapB.expiresAt, nowSec + 5),
+            reportId = reportId,
+            yes = true,
+        )
+        storeB.apply(requireNotNull(ReportProtocol.extractVerifiedEvent(voteFrame)))
+        relayB.enqueueSignedBroadcast(voteFrame, nowSec = nowSec + 5)
+        val voteQueued = relayB.eligibleFramesFor(phoneAId, nowSec + 5).first { it.frame.bcastKind == BcastKind.VOTE }
+        assertTrue(
+            "Venue $venueId VOTE must deliver on Phone A",
+            relayA.onReceiveRaw(FrameCodec.encode(voteQueued.frame), nowSec + 7) is ReceiveOutcome.DeliverAndRelay,
+        )
+        assertEquals(1, storeA.snapshot(reportId.toHex(), nowSec + 7)?.yes)
+        assertEquals(1, storeB.snapshot(reportId.toHex(), nowSec + 7)?.yes)
+    }
 }

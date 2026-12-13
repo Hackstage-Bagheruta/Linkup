@@ -1,10 +1,13 @@
 package org.linkup.app.protocol
 
+import org.json.JSONObject
 import org.linkup.app.signal.GeoMath
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /**
  * LOW-6 (docs/spec/LOW-6.md + 41d63b1): Map issue reports over BLE (BCAST kinds 0x03/0x04/0x05)
@@ -56,22 +59,8 @@ object ReportConstants {
     const val RESOLVE_TTL_SEC: Int = 21_600
     const val MAX_VOTE_TTL_SEC: Int = 3_600
 
-    // Inclusive festival bounds (MEET-1 §1 / LOW-6 §2.2 / SPEC_CHANGE #7415: venues.json selection_bbox)
-    const val MIN_LAT: Double = 43.945
-    const val MAX_LAT: Double = 43.985
-    const val MIN_LON: Double = 28.610
-    const val MAX_LON: Double = 28.665
-    const val MIN_LAT_E6: Int = 43_945_000
-    const val MAX_LAT_E6: Int = 43_985_000
-    const val MIN_LON_E6: Int = 28_610_000
-    const val MAX_LON_E6: Int = 28_665_000
-
-    // Sala Halo selection_bbox from fixtures/map/venues.json
-    const val HALO_MIN_LAT_E6: Int = 44_470_520
-    const val HALO_MAX_LAT_E6: Int = 44_479_880
-    const val HALO_MIN_LON_E6: Int = 26_062_339
-    const val HALO_MAX_LON_E6: Int = 26_075_661
-
+    // 4a5e5911 REPORT-3VENUES: multi-venue bounds loaded from venues.json (assets/map/venues.json
+    // on Android runtime, fixtures/map/venues.json in JVM tests) — zero hardcoded venue literals.
     data class VenueBoundsE6(
         val id: String,
         val minLatE6: Int,
@@ -83,10 +72,73 @@ object ReportConstants {
             latE6 in minLatE6..maxLatE6 && lonE6 in minLonE6..maxLonE6
     }
 
-    val VENUE_BOUNDS: List<VenueBoundsE6> = listOf(
-        VenueBoundsE6("nibiru", MIN_LAT_E6, MAX_LAT_E6, MIN_LON_E6, MAX_LON_E6),
-        VenueBoundsE6("halo", HALO_MIN_LAT_E6, HALO_MAX_LAT_E6, HALO_MIN_LON_E6, HALO_MAX_LON_E6),
-    )
+    @Volatile
+    private var loadedVenueBounds: List<VenueBoundsE6>? = null
+
+    @Volatile
+    private var defaultFixtureBounds: List<VenueBoundsE6>? = null
+
+    val VENUE_BOUNDS: List<VenueBoundsE6>
+        get() = loadedVenueBounds ?: loadDefaultFixtureBounds()
+
+    fun parseVenueBounds(json: String): List<VenueBoundsE6> {
+        val root = JSONObject(json)
+        val venues = root.optJSONArray("venues")
+            ?: throw IllegalArgumentException("Missing 'venues' array in venues.json")
+        val out = ArrayList<VenueBoundsE6>(venues.length())
+        for (i in 0 until venues.length()) {
+            val venue = venues.getJSONObject(i)
+            val id = venue.getString("id").trim()
+            val bbox = venue.optJSONArray("selection_bbox") ?: continue
+            if (bbox.length() < 4) continue
+            out.add(
+                VenueBoundsE6(
+                    id = id,
+                    minLatE6 = (bbox.getDouble(1) * 1_000_000.0).roundToInt(),
+                    maxLatE6 = (bbox.getDouble(3) * 1_000_000.0).roundToInt(),
+                    minLonE6 = (bbox.getDouble(0) * 1_000_000.0).roundToInt(),
+                    maxLonE6 = (bbox.getDouble(2) * 1_000_000.0).roundToInt(),
+                ),
+            )
+        }
+        require(out.isNotEmpty()) { "venues.json must define at least one selection_bbox" }
+        return out
+    }
+
+    fun loadVenueBoundsFromJson(json: String): List<VenueBoundsE6> {
+        val parsed = parseVenueBounds(json)
+        loadedVenueBounds = parsed
+        return parsed
+    }
+
+    fun resetVenueBounds() {
+        loadedVenueBounds = null
+    }
+
+    private fun loadDefaultFixtureBounds(): List<VenueBoundsE6> {
+        defaultFixtureBounds?.let { return it }
+        val json = readBundledOrFixtureVenuesJson()
+            ?: return emptyList()
+        val parsed = parseVenueBounds(json)
+        defaultFixtureBounds = parsed
+        return parsed
+    }
+
+    private fun readBundledOrFixtureVenuesJson(): String? {
+        val loader = ReportConstants::class.java.classLoader
+        for (res in listOf("map/venues.json", "venues.json")) {
+            val stream = loader?.getResourceAsStream(res)
+            if (stream != null) {
+                return stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }
+        }
+        val candidates = listOf(
+            File("../../fixtures/map/venues.json"),
+            File("../fixtures/map/venues.json"),
+            File("fixtures/map/venues.json"),
+        )
+        return candidates.firstOrNull { it.exists() }?.readText(Charsets.UTF_8)
+    }
 
     const val RATE_LIMIT_REPORTS: Int = 3
     const val RATE_LIMIT_WINDOW_SEC: Long = 600L

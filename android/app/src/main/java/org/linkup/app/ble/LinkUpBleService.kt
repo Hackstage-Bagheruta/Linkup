@@ -451,6 +451,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
 
     override fun onCreate() {
         super.onCreate()
+        // 4a5e5911 REPORT-3VENUES: load multi-venue selection_bbox from bundled venues.json asset.
+        runCatching {
+            val venuesJson = assets.open("map/venues.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            org.linkup.app.protocol.ReportConstants.loadVenueBoundsFromJson(venuesJson)
+        }
         createNotificationChannels()
 
         identityStore = LocalIdentityStore(this)
