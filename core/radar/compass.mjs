@@ -18,8 +18,13 @@
  * (the same flicker `contradictEnterTicks`/`contradictExitSec` stops for the RSSI bound, and the aperture
  * Schmitt trigger stops for RADAR-WALK-1):
  *  - ENTER arrow only after `arrowEnterTicks` consecutive ticks with a usable bearing;
- *  - LEAVE arrow only after `arrowExitSec` seconds without one, and while latched the last good arrow angle is
- *    held, so the needle does not spin back to the middle for one tick.
+ *  - LEAVE arrow only after `arrowExitSec` seconds without one, and while latched the last good bearing is held,
+ *    so the needle does not spin back to the middle for one tick.
+ *
+ * What is held is the ABSOLUTE bearing (`state.lastBearingDeg`, degrees from true north), never the angle that was
+ * last drawn on screen. The screen angle is relative to the heading, and a user looking for a friend turns the
+ * phone during those five seconds: a stored relative angle would keep the old screen angle and point the wrong
+ * way while the compass is perfectly good. So the hold re-projects the held bearing onto the CURRENT heading.
  */
 
 import { normalizeDegrees, RADAR6 } from './radar.mjs';
@@ -41,7 +46,7 @@ export const COMPASS_MODE = Object.freeze({
 
 /** Fresh state. Pass the returned `state` back in as `prevState` on the next tick. */
 export function newCompassState() {
-  return { mode: COMPASS_MODE.noData, knownStreak: 0, lastKnownAt: null, lastArrowDeg: null };
+  return { mode: COMPASS_MODE.noData, knownStreak: 0, lastKnownAt: null, lastBearingDeg: null };
 }
 
 /** F2 compass rule, mirrored from radar.mjs `compassOk` so the arrow cannot appear on a bad heading. */
@@ -77,7 +82,7 @@ export function findCompassState({ plot, headingDeg = null, headingAccuracyDeg =
       arrowDeg: null,
       label: plot && typeof plot.label === 'string' ? plot.label : null,
       precisionM: null,
-      state: { ...prev, mode: COMPASS_MODE.noData, knownStreak: 0, lastKnownAt: null, lastArrowDeg: null },
+      state: { ...prev, mode: COMPASS_MODE.noData, knownStreak: 0, lastKnownAt: null, lastBearingDeg: null },
     };
   }
 
@@ -103,7 +108,7 @@ export function findCompassState({ plot, headingDeg = null, headingAccuracyDeg =
         mode: showArrow ? COMPASS_MODE.arrow : COMPASS_MODE.lookAround,
         knownStreak,
         lastKnownAt: t,
-        lastArrowDeg: arrowDeg,
+        lastBearingDeg: plot.bearingDeg,
       },
     };
   }
@@ -119,16 +124,18 @@ export function findCompassState({ plot, headingDeg = null, headingAccuracyDeg =
   //  - an RSSI-CONTRADICTED GPS (`rssiOverride`) -> no hold. The bearing is junk, not noisy;
   //  - a LIST row (no geometry at all) -> no hold, and no_data already caught the distance-less case.
   const canHold = isPoint && headingOk && plot.rssiOverride !== true;
-  const lastKnownAt = prev.lastArrowDeg != null ? prev.lastKnownAt : null;
+  const lastKnownAt = prev.lastBearingDeg != null ? prev.lastKnownAt : null;
   const stillLatched = canHold && prev.mode === COMPASS_MODE.arrow && lastKnownAt != null &&
-    t - lastKnownAt <= COMPASS.arrowExitSec && prev.lastArrowDeg != null;
+    t - lastKnownAt <= COMPASS.arrowExitSec && prev.lastBearingDeg != null;
   if (stillLatched) {
     return {
       mode: COMPASS_MODE.arrow,
-      arrowDeg: prev.lastArrowDeg,
+      // Held bearing, CURRENT heading. `canHold` already requires `headingOk`, so this angle is always computable
+      // and always honest: if the phone turned during the hold, the needle turned with it.
+      arrowDeg: normalizeDegrees(prev.lastBearingDeg - headingDeg),
       label,
       precisionM,
-      state: { ...prev, mode: COMPASS_MODE.arrow, knownStreak: 0, lastArrowDeg: prev.lastArrowDeg },
+      state: { ...prev, mode: COMPASS_MODE.arrow, knownStreak: 0, lastBearingDeg: prev.lastBearingDeg },
     };
   }
   return {
@@ -136,7 +143,7 @@ export function findCompassState({ plot, headingDeg = null, headingAccuracyDeg =
     arrowDeg: null,
     label,
     precisionM,
-    state: { mode: COMPASS_MODE.lookAround, knownStreak: 0, lastKnownAt: null, lastArrowDeg: null },
+    state: { mode: COMPASS_MODE.lookAround, knownStreak: 0, lastKnownAt: null, lastBearingDeg: null },
   };
 }
 

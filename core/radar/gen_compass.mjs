@@ -65,12 +65,12 @@ const rawCases = [
   ['arrow_second_tick_far_and_accurate', {
     plot: point({ bearingDeg: 90, distanceM: 40, haloM: 8, label: '40 m' }),
     headingDeg: 0, headingAccuracyDeg: 10, now: NOW,
-    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastArrowDeg: 90 },
+    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastBearingDeg: 90 },
   }],
   ['arrow_far_45m_halo8', {
     plot: point({ bearingDeg: 45, distanceM: 45, haloM: 8, label: '45 m' }),
     headingDeg: 45, headingAccuracyDeg: 10, now: NOW,
-    prevState: { mode: COMPASS_MODE.arrow, knownStreak: 4, lastKnownAt: NOW - 1, lastArrowDeg: 0 },
+    prevState: { mode: COMPASS_MODE.arrow, knownStreak: 4, lastKnownAt: NOW - 1, lastBearingDeg: 45 },
   }],
   ['first_tick_still_look_around', {
     plot: point({ bearingDeg: 90, distanceM: 40, haloM: 8 }),
@@ -83,48 +83,63 @@ const rawCases = [
   ['poor_own_accuracy_no_arrow', {
     plot: point({ bearingDeg: 120, bearingKnown: false, ownAccM: 24, haloM: 25, label: 'close by', labelKind: 'close' }),
     headingDeg: 120, headingAccuracyDeg: 10, now: NOW,
-    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 0, lastKnownAt: null, lastArrowDeg: null },
+    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 0, lastKnownAt: null, lastBearingDeg: null },
   }],
   ['poor_peer_accuracy_no_arrow', {
     plot: point({ bearingDeg: 200, bearingKnown: false, peerAccM: 22, haloM: 23, label: 'close by', labelKind: 'close' }),
     headingDeg: 0, headingAccuracyDeg: 10, now: NOW,
-    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastArrowDeg: null },
+    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastBearingDeg: null },
   }],
   ['compass_exactly_45_deg_usable', {
     plot: point({ bearingDeg: 270, distanceM: 60, haloM: 10, label: '60 m' }),
     headingDeg: 180, headingAccuracyDeg: RADAR6.compassMaxAccuracyDeg, now: NOW,
-    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastArrowDeg: 90 },
+    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastBearingDeg: 270 },
   }],
   ['compass_46_deg_not_usable', {
     plot: point({ bearingDeg: 270, distanceM: 60, haloM: 10, label: '60 m' }),
     headingDeg: 180, headingAccuracyDeg: RADAR6.compassMaxAccuracyDeg + 1, now: NOW,
-    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastArrowDeg: 90 },
+    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastBearingDeg: 270 },
   }],
   ['compass_accuracy_unknown_counts_usable', {
     plot: point({ bearingDeg: 10, distanceM: 80, haloM: 9, label: '80 m' }),
     headingDeg: 0, headingAccuracyDeg: null, now: NOW,
-    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastArrowDeg: 10 },
+    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastBearingDeg: 10 },
   }],
   ['heading_missing_no_arrow', {
     plot: point({ bearingDeg: 10, distanceM: 80, haloM: 9 }),
     headingDeg: null, headingAccuracyDeg: 10, now: NOW,
-    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastArrowDeg: 10 },
+    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastBearingDeg: 10 },
   }],
   // --- the hysteresis hold: one bad tick must not blank the screen, but a stale needle must not persist
   ['hold_arrow_through_one_bad_tick', {
     plot: point({ bearingDeg: 90, bearingKnown: false, label: 'close by', labelKind: 'close' }),
     headingDeg: 0, headingAccuracyDeg: 10, now: NOW + 2,
-    prevState: { mode: COMPASS_MODE.arrow, knownStreak: 5, lastKnownAt: NOW, lastArrowDeg: 90 },
+    prevState: { mode: COMPASS_MODE.arrow, knownStreak: 5, lastKnownAt: NOW, lastBearingDeg: 90 },
   }],
   ['hold_boundary_exactly_5s_still_arrow', {
     plot: point({ bearingDeg: 90, bearingKnown: false, label: 'close by', labelKind: 'close' }),
     headingDeg: 0, headingAccuracyDeg: 10, now: NOW + COMPASS.arrowExitSec,
-    prevState: { mode: COMPASS_MODE.arrow, knownStreak: 5, lastKnownAt: NOW, lastArrowDeg: 133 },
+    prevState: { mode: COMPASS_MODE.arrow, knownStreak: 5, lastKnownAt: NOW, lastBearingDeg: 133 },
   }],
   ['hold_expires_after_5s_look_around', {
     plot: point({ bearingDeg: 90, bearingKnown: false, label: 'close by', labelKind: 'close' }),
     headingDeg: 0, headingAccuracyDeg: 10, now: NOW + COMPASS.arrowExitSec + 1,
-    prevState: { mode: COMPASS_MODE.arrow, knownStreak: 5, lastKnownAt: NOW, lastArrowDeg: 133 },
+    prevState: { mode: COMPASS_MODE.arrow, knownStreak: 5, lastKnownAt: NOW, lastBearingDeg: 133 },
+  }],
+  // --- the hold follows the heading (review 877f0fd0, alex-claude): a user turns the phone while looking, so the
+  // held needle is recomputed from the absolute bearing and the CURRENT heading, never from the last screen angle.
+  ['hold_heading_turned_90_deg_from_last_known', {
+    // bearing 90 with heading 0 drew the needle at +90; the phone turns 90° during the hold -> the needle now
+    // reads 0 (dead ahead). A stored relative angle would still say 90 and point 90° to the left.
+    plot: point({ bearingDeg: 90, bearingKnown: false, label: 'close by', labelKind: 'close' }),
+    headingDeg: 90, headingAccuracyDeg: 10, now: NOW + 2,
+    prevState: { mode: COMPASS_MODE.arrow, knownStreak: 5, lastKnownAt: NOW, lastBearingDeg: 90 },
+  }],
+  ['hold_heading_turned_180_wraps_not_negative', {
+    // held bearing 10, heading 180 -> normalizeDegrees(10 - 180) = 190, never -170.
+    plot: point({ bearingDeg: 10, bearingKnown: false, label: 'close by', labelKind: 'close' }),
+    headingDeg: 180, headingAccuracyDeg: 10, now: NOW + 2,
+    prevState: { mode: COMPASS_MODE.arrow, knownStreak: 5, lastKnownAt: NOW, lastBearingDeg: 10 },
   }],
   // --- no data: nothing to point at, never latched
   ['no_plot_no_data', { plot: null, headingDeg: 0, headingAccuracyDeg: 10, now: NOW, prevState: newCompassState() }],
@@ -133,7 +148,7 @@ const rawCases = [
   }],
   ['list_with_distance_look_around', {
     plot: listRow(25), headingDeg: 0, headingAccuracyDeg: 10, now: NOW,
-    prevState: { mode: COMPASS_MODE.arrow, knownStreak: 3, lastKnownAt: NOW, lastArrowDeg: 45 },
+    prevState: { mode: COMPASS_MODE.arrow, knownStreak: 3, lastKnownAt: NOW, lastBearingDeg: 45 },
   }],
   // --- label and precision honesty (F3): the halo is never printed as a distance
   ['close_point_precision_is_halo', {
@@ -143,24 +158,24 @@ const rawCases = [
   ['exact_point_precision_is_halo', {
     plot: point({ bearingDeg: 0, distanceM: 55, trueDistanceM: 55, haloM: 11, label: '55 m' }),
     headingDeg: 350, headingAccuracyDeg: 5, now: NOW,
-    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastArrowDeg: 0 },
+    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastBearingDeg: 350 },
   }],
   // --- relative bearing arithmetic wraps, it does not go negative
   ['arrow_wraps_350_minus_10', {
     plot: point({ bearingDeg: 350, distanceM: 70, haloM: 9 }),
     headingDeg: 10, headingAccuracyDeg: 10, now: NOW,
-    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastArrowDeg: 340 },
+    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastBearingDeg: 350 },
   }],
   ['arrow_wraps_10_minus_350', {
     plot: point({ bearingDeg: 10, distanceM: 70, haloM: 9 }),
     headingDeg: 350, headingAccuracyDeg: 10, now: NOW,
-    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastArrowDeg: 20 },
+    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastBearingDeg: 10 },
   }],
   // --- the join with r6: the plot is produced by plotR6, so F1/F2 and the compass cannot drift apart
   ['r6_far_accurate_plot_gives_arrow', {
     plot: plotR6({ now: NOW, own: OWN, peer: peerAt(60), headingAccuracyDeg: 10 }),
     headingDeg: 0, headingAccuracyDeg: 10, now: NOW,
-    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastArrowDeg: 0 },
+    prevState: { mode: COMPASS_MODE.lookAround, knownStreak: 1, lastKnownAt: NOW - 1, lastBearingDeg: 0 },
   }],
   ['r6_close_plot_is_look_around', {
     plot: plotR6({ now: NOW, own: OWN, peer: peerAt(6), headingAccuracyDeg: 10 }),
@@ -215,6 +230,15 @@ const rawSequences = [
     { tick: 4, plot: point({ bearingDeg: 180, bearingKnown: false, label: 'close by', labelKind: 'close' }), headingDeg: 0 },
     { tick: 5, plot: point({ bearingDeg: 180 }), headingDeg: 0 },
     { tick: 6, plot: point({ bearingDeg: 180, bearingKnown: false, label: 'close by', labelKind: 'close' }), headingDeg: 0 },
+  ]],
+  ['hold_follows_the_turned_heading', [
+    // Two good ticks enter the arrow at +90, then the bearing is lost and the phone is turned 90° per tick. The
+    // held needle has to track the heading: 90 -> 0 -> 270, and blank to look_around once the 5 s are up.
+    { tick: 0, plot: point({ bearingDeg: 90 }), headingDeg: 0 },
+    { tick: 1, plot: point({ bearingDeg: 90 }), headingDeg: 0 },
+    { tick: 2, plot: point({ bearingDeg: 90, bearingKnown: false, label: 'close by', labelKind: 'close' }), headingDeg: 90 },
+    { tick: 3, plot: point({ bearingDeg: 90, bearingKnown: false, label: 'close by', labelKind: 'close' }), headingDeg: 180 },
+    { tick: 7, plot: point({ bearingDeg: 90, bearingKnown: false, label: 'close by', labelKind: 'close' }), headingDeg: 270 },
   ]],
   ['compass_degrading_mid_find', [
     { tick: 0, plot: point({ bearingDeg: 45 }), headingDeg: 0, headingAccuracyDeg: 10 },

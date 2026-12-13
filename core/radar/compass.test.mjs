@@ -82,7 +82,13 @@ test('the arrow angle is computed from the current bearing or held from a known 
       held += 1;
       assert.notEqual(plot.rssiOverride, true, `${c.id}: a contradicted GPS fix must not hold an arrow`);
       assert.equal(c.input.prevState.mode, COMPASS_MODE.arrow, `${c.id}: held an arrow without being in arrow mode`);
-      assert.equal(c.expected.arrowDeg, c.input.prevState.lastArrowDeg, `${c.id}: held angle is not the last known one`);
+      // The hold re-projects the held ABSOLUTE bearing onto the CURRENT heading. Storing the drawn (relative)
+      // angle instead passes every static vector and still points the wrong way the moment the user turns.
+      assert.equal(
+        c.expected.arrowDeg,
+        normalizeDegrees(c.input.prevState.lastBearingDeg - c.input.headingDeg),
+        `${c.id}: held angle is not the last known bearing seen from the current heading`,
+      );
       assert.ok(
         c.input.now - c.input.prevState.lastKnownAt <= COMPASS.arrowExitSec,
         `${c.id}: held an angle older than arrowExitSec`,
@@ -108,7 +114,7 @@ test('no_data is never latched: it reports immediately and clears the state', ()
   for (const c of V.cases) {
     if (c.expected.mode !== COMPASS_MODE.noData) continue;
     assert.equal(c.expected.state.mode, COMPASS_MODE.noData, `${c.id}: state disagrees with the reported mode`);
-    assert.equal(c.expected.state.lastArrowDeg, null, `${c.id}: an angle survived a no_data tick`);
+    assert.equal(c.expected.state.lastBearingDeg, null, `${c.id}: a bearing survived a no_data tick`);
     assert.equal(c.expected.state.knownStreak, 0, `${c.id}: a streak survived a no_data tick`);
   }
 });
@@ -136,4 +142,20 @@ test('prevState is read, not ignored (negative control)', () => {
   assert.equal(fresh.mode, COMPASS_MODE.lookAround, 'a fresh state must not jump straight to an arrow');
   const threaded = findCompassState(secondTick.input);
   assert.equal(threaded.mode, COMPASS_MODE.arrow, 'the same tick with its real history must show the arrow');
+});
+
+test('the held arrow follows the phone when it turns (review 877f0fd0)', () => {
+  // The bug this pins: holding the drawn angle while the heading changes leaves the needle at the old screen
+  // angle. Two ticks with bearing 90 / heading 0 enter the arrow at 90; then the bearing is lost and the phone
+  // turns 90° per tick. The needle must read 0, then 270 — not 90 every time.
+  const seq = V.sequences.find((s) => s.id === 'hold_follows_the_turned_heading');
+  assert.ok(seq, 'the turned-heading sequence is part of the contract');
+  const shown = seq.ticks.map((t) => (t.expected.mode === COMPASS_MODE.arrow ? t.expected.arrowDeg : null));
+  assert.deepEqual(shown, [null, 90, 0, 270, null], 'the held needle must track the current heading, then expire');
+
+  // Same rule, one tick at a time, straight from the vectors.
+  const turned = V.cases.find((c) => c.id === 'hold_heading_turned_90_deg_from_last_known');
+  assert.equal(turned.expected.mode, COMPASS_MODE.arrow, 'a turned phone still holds the arrow');
+  assert.equal(turned.expected.arrowDeg, 0, 'bearing 90 with the heading turned to 90 is dead ahead');
+  assert.equal(turned.expected.state.lastBearingDeg, 90, 'the state keeps the absolute bearing, not the angle');
 });
