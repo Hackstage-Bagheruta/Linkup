@@ -168,6 +168,7 @@ class FestivalMapView @JvmOverloads constructor(
         if (controller != null) {
             gpsTracker.stop()
             controller.addListener(sharedLocationListener)
+            updateReportButtonState()
         }
     }
 
@@ -456,7 +457,7 @@ class FestivalMapView @JvmOverloads constructor(
         popup.show()
     }
 
-    /** LOW-6 §5: returns `(lat, lon)` if GPS fix is <= 2 min old and inside festival bounds. */
+    /** LOW-6 §5: returns `(lat, lon)` if GPS fix is <= 2 min old and inside any venue selection_bbox. */
     fun currentFreshFix(nowMs: Long = System.currentTimeMillis()): Pair<Double, Double>? {
         val shared = sharedLocation
         val lat = (if (shared != null) shared.lastLat else gpsTracker.lastLat) ?: return null
@@ -465,6 +466,20 @@ class FestivalMapView @JvmOverloads constructor(
         if (nowMs - fixTime > ReportConstants.FRESH_GPS_MAX_AGE_MS) return null
         if (!ReportProtocol.inBounds(lat, lon)) return null
         return lat to lon
+    }
+
+    fun currentReportFixState(nowMs: Long = System.currentTimeMillis()): ReportProtocol.ReportFixState {
+        val shared = sharedLocation
+        val lat = if (shared != null) shared.lastLat else gpsTracker.lastLat
+        val lon = if (shared != null) shared.lastLon else gpsTracker.lastLon
+        val fixTime = if (shared != null) shared.lastFixTimeMs else gpsTracker.lastFixTimeMs
+        return ReportProtocol.classifyReportFix(
+            hasLocationPermission = LocationPermissionCompat.hasAnyLocationPermission(context),
+            lat = lat,
+            lon = lon,
+            fixTimeMs = fixTime,
+            nowMs = nowMs,
+        )
     }
 
     fun updateReportButtonState() {
@@ -890,10 +905,10 @@ class FestivalMapView @JvmOverloads constructor(
         val reportsDotLayer = CircleLayer(LAYER_REPORTS_DOT, SOURCE_REPORTS).apply {
             setProperties(
                 PropertyFactory.circleColor(
-                    Expression.match(
-                        Expression.get("escalated"),
+                    Expression.switchCase(
+                        Expression.eq(Expression.get("escalated"), Expression.literal(true)),
+                        Expression.literal("#FF453A"),
                         Expression.literal("#FF9F1C"),
-                        Expression.stop(true, "#FF453A"),
                     )
                 ),
                 PropertyFactory.circleRadius(13f),

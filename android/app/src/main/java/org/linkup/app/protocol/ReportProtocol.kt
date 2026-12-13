@@ -56,7 +56,7 @@ object ReportConstants {
     const val RESOLVE_TTL_SEC: Int = 21_600
     const val MAX_VOTE_TTL_SEC: Int = 3_600
 
-    // Inclusive festival bounds (MEET-1 §1 / LOW-6 §2.2)
+    // Inclusive festival bounds (MEET-1 §1 / LOW-6 §2.2 / SPEC_CHANGE #7415: venues.json selection_bbox)
     const val MIN_LAT: Double = 43.945
     const val MAX_LAT: Double = 43.985
     const val MIN_LON: Double = 28.610
@@ -65,6 +65,28 @@ object ReportConstants {
     const val MAX_LAT_E6: Int = 43_985_000
     const val MIN_LON_E6: Int = 28_610_000
     const val MAX_LON_E6: Int = 28_665_000
+
+    // Sala Halo selection_bbox from fixtures/map/venues.json
+    const val HALO_MIN_LAT_E6: Int = 44_470_520
+    const val HALO_MAX_LAT_E6: Int = 44_479_880
+    const val HALO_MIN_LON_E6: Int = 26_062_339
+    const val HALO_MAX_LON_E6: Int = 26_075_661
+
+    data class VenueBoundsE6(
+        val id: String,
+        val minLatE6: Int,
+        val maxLatE6: Int,
+        val minLonE6: Int,
+        val maxLonE6: Int,
+    ) {
+        fun contains(latE6: Int, lonE6: Int): Boolean =
+            latE6 in minLatE6..maxLatE6 && lonE6 in minLonE6..maxLonE6
+    }
+
+    val VENUE_BOUNDS: List<VenueBoundsE6> = listOf(
+        VenueBoundsE6("nibiru", MIN_LAT_E6, MAX_LAT_E6, MIN_LON_E6, MAX_LON_E6),
+        VenueBoundsE6("halo", HALO_MIN_LAT_E6, HALO_MAX_LAT_E6, HALO_MIN_LON_E6, HALO_MAX_LON_E6),
+    )
 
     const val RATE_LIMIT_REPORTS: Int = 3
     const val RATE_LIMIT_WINDOW_SEC: Long = 600L
@@ -171,11 +193,34 @@ object ReportProtocol {
     }
 
     fun inBounds(latE6: Int, lonE6: Int): Boolean =
-        latE6 in ReportConstants.MIN_LAT_E6..ReportConstants.MAX_LAT_E6 &&
-            lonE6 in ReportConstants.MIN_LON_E6..ReportConstants.MAX_LON_E6
+        ReportConstants.VENUE_BOUNDS.any { it.contains(latE6, lonE6) }
 
     fun inBounds(lat: Double, lon: Double): Boolean =
         lat.isFinite() && lon.isFinite() && inBounds(toMicro(lat), toMicro(lon))
+
+    enum class ReportFixState {
+        OK,
+        NO_PERMISSION,
+        WAITING_FOR_GPS,
+        OUTSIDE_VENUE,
+    }
+
+    /**
+     * 850023c5 FIELD-REPORT: distinguishes missing permission vs no fresh GPS fix vs outside venue.
+     */
+    fun classifyReportFix(
+        hasLocationPermission: Boolean,
+        lat: Double?,
+        lon: Double?,
+        fixTimeMs: Long?,
+        nowMs: Long,
+    ): ReportFixState {
+        if (!hasLocationPermission) return ReportFixState.NO_PERMISSION
+        if (lat == null || lon == null || fixTimeMs == null) return ReportFixState.WAITING_FOR_GPS
+        if (nowMs - fixTimeMs > ReportConstants.FRESH_GPS_MAX_AGE_MS) return ReportFixState.WAITING_FOR_GPS
+        if (!inBounds(lat, lon)) return ReportFixState.OUTSIDE_VENUE
+        return ReportFixState.OK
+    }
 
     /** Vote TTL: until report expires, capped at 3600 s, at least 1 s. */
     fun voteTtlSec(reportExpiresAt: Long, nowSec: Long): Int =
