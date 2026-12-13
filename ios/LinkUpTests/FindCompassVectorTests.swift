@@ -31,7 +31,8 @@ final class FindCompassVectorTests: XCTestCase {
             distanceM: num(p["distanceM"]),
             haloM: num(p["haloM"]),
             label: p["label"] as? String,
-            rssiOverride: (p["rssiOverride"] as? Bool) == true
+            rssiOverride: (p["rssiOverride"] as? Bool) == true,
+            trueDistanceM: num(p["trueDistanceM"])
         )
     }
 
@@ -59,6 +60,8 @@ final class FindCompassVectorTests: XCTestCase {
         near(got.arrowDeg, num(want["arrowDeg"]), tol, "\(id).arrowDeg")
         XCTAssertEqual(got.label, want["label"] as? String, "\(id).label")
         near(got.precisionM, num(want["precisionM"]), tol, "\(id).precisionM")
+        XCTAssertEqual(got.distanceText, want["distanceText"] as? String, "\(id).distanceText")
+        near(got.wedgeDeg, num(want["wedgeDeg"]), tol, "\(id).wedgeDeg")
         // Contract invariants: arrowDeg exists exactly in arrow mode, in [0, 360); mode == state.mode.
         XCTAssertEqual(got.arrowDeg != nil, got.mode == .arrow, "\(id): arrowDeg iff arrow")
         if let a = got.arrowDeg { XCTAssertTrue(a >= 0 && a < 360, "\(id): arrowDeg \(a)") }
@@ -78,6 +81,42 @@ final class FindCompassVectorTests: XCTestCase {
         XCTAssertEqual(num(c["arrowExitSec"]), FindCompass.arrowExitSec)
         XCTAssertEqual(num(c["maxHeadingAccuracyDeg"]), FindCompass.maxHeadingAccuracyDeg)
         XCTAssertEqual(FindCompass.Mode.allCases.map(\.rawValue), ["arrow", "look_around", "no_data"])
+    }
+
+    /// #9044 bands group: distance copy + wedge per plot, and three Find ticks around the 25° wedge gate.
+    func testBandVectors() throws {
+        let v = try vectors()
+        let tol = num(v["float_tolerance"]) ?? 1e-6
+        let bands = try XCTUnwrap(v["bands"] as? [String: Any])
+        let text = try XCTUnwrap(bands["text"] as? [[String: Any]])
+        let ticks = try XCTUnwrap(bands["ticks"] as? [[String: Any]])
+        XCTAssertEqual(text.count, 9)
+        XCTAssertEqual(ticks.count, 3)
+        for c in text {
+            let id = c["id"] as? String ?? "?"
+            let input = try XCTUnwrap(c["input"] as? [String: Any], id)
+            let want = try XCTUnwrap(c["expected"] as? [String: Any], id)
+            let p = try plot(input["plot"])
+            XCTAssertEqual(FindCompass.distanceText(p), want["distanceText"] as? String, "\(id).distanceText")
+            near(FindCompass.wedgeDeg(p), num(want["wedgeDeg"]), tol, "\(id).wedgeDeg")
+            if p?.kind == .point { XCTAssertNotEqual(FindCompass.distanceText(p), "close by", id) }
+        }
+        for c in ticks {
+            let id = c["id"] as? String ?? "?"
+            let input = try XCTUnwrap(c["input"] as? [String: Any], id)
+            let want = try XCTUnwrap(c["expected"] as? [String: Any], id)
+            let got = try run(input, prev: try state(input["prevState"]))
+            XCTAssertEqual(got.mode.rawValue, want["mode"] as? String, "\(id).mode")
+            near(got.arrowDeg, num(want["arrowDeg"]), tol, "\(id).arrowDeg")
+            XCTAssertEqual(got.distanceText, want["distanceText"] as? String, "\(id).distanceText")
+            near(got.wedgeDeg, num(want["wedgeDeg"]), tol, "\(id).wedgeDeg")
+        }
+        let c = try XCTUnwrap(v["constants"] as? [String: Any])
+        XCTAssertEqual(num(c["maxWedgeDeg"]), FindCompass.maxWedgeDeg)
+        XCTAssertEqual(num(c["bandRightHereM"]), FindCompass.bandRightHereM)
+        XCTAssertEqual(num(c["bandNearbyM"]), FindCompass.bandNearbyM)
+        XCTAssertEqual(num(c["bandSameAreaM"]), FindCompass.bandSameAreaM)
+        XCTAssertEqual(num(c["poorHaloM"]), FindCompass.poorHaloM)
     }
 
     func testCaseVectors() throws {

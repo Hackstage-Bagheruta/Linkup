@@ -14,6 +14,19 @@ public enum FindCompass {
     public static let arrowExitSec: Double = 5
     /// The arrow needs a current heading; unknown accuracy (nil) counts as usable (F2 rule).
     public static let maxHeadingAccuracyDeg: Double = Radar6.compassMaxAccuracyDeg
+    /// #9044 (human lead 2026-12-13): the arrow is a ±sigma wedge, sigma = atan(u/d); wider than this → no arrow.
+    public static let maxWedgeDeg: Double = 25
+    public static let bandRightHereM: Double = 2
+    public static let bandNearbyM: Double = 10
+    public static let bandSameAreaM: Double = 25
+    public static let poorHaloM: Double = 25
+
+    public enum DistanceWording {
+        public static let rightHere = "right here"
+        public static let nearby = "nearby"
+        public static let sameArea = "same area"
+        public static let uncertain = "distance uncertain"
+    }
 
     /// Contract spellings (frozen): `arrow` · `look_around` · `no_data`.
     public enum Mode: String, Equatable, Sendable, CaseIterable {
@@ -49,9 +62,12 @@ public enum FindCompass {
         public var haloM: Double?
         public var label: String?
         public var rssiOverride: Bool
+        /// GPS-to-GPS distance (reference `trueDistanceM`); nil → `distanceM`. Feeds the #9044 bands and wedge.
+        public var trueDistanceM: Double?
 
         public init(kind: Kind, bearingDeg: Double = .nan, bearingKnown: Bool = false, distanceM: Double? = nil,
-                    haloM: Double? = nil, label: String? = nil, rssiOverride: Bool = false) {
+                    haloM: Double? = nil, label: String? = nil, rssiOverride: Bool = false, trueDistanceM: Double? = nil) {
+            self.trueDistanceM = trueDistanceM
             self.kind = kind
             self.bearingDeg = bearingDeg
             self.bearingKnown = bearingKnown
@@ -64,7 +80,8 @@ public enum FindCompass {
         /// A point from the r6 plot (GPS / fused / UWB).
         public init(point p: Radar6.Plot) {
             self.init(kind: .point, bearingDeg: p.bearingDeg, bearingKnown: p.bearingKnown, distanceM: p.distanceM,
-                      haloM: p.haloM, label: p.label, rssiOverride: p.rssiOverride)
+                      haloM: p.haloM, label: p.label, rssiOverride: p.rssiOverride,
+                      trueDistanceM: p.gpsDistanceM ?? p.distanceM)
         }
 
         /// A Bluetooth-only list row (core `plotR6` list branch): distance = max(0, RSSI distance) or nil.
@@ -82,7 +99,35 @@ public enum FindCompass {
         public var label: String?
         /// `plot.haloM` for a point, nil for a list row / no plot.
         public var precisionM: Double?
+        /// #9044 honest distance copy (`distanceText`): "~N m" / bands / "distance uncertain"; list row = its label.
+        public var distanceText: String? = nil
+        /// #9044 wedge half-angle (deg) while an arrow is shown; nil otherwise.
+        public var wedgeDeg: Double? = nil
         public var state: State
+    }
+
+    /// #9044 `core/radar/compass.mjs distanceText`: never "close by" for a GPS error bar.
+    public static func distanceText(_ plot: PlotInput?) -> String? {
+        guard let plot else { return nil }
+        guard plot.kind == .point else { return plot.label }
+        guard let d = plot.trueDistanceM ?? plot.distanceM, d.isFinite, let u = plot.haloM, u.isFinite else {
+            return DistanceWording.uncertain
+        }
+        if d > 2 * u { return "~\(Int(d.rounded(.toNearestOrAwayFromZero))) m" }
+        if u > poorHaloM { return DistanceWording.uncertain }
+        let upper = d + u
+        if upper <= bandRightHereM { return DistanceWording.rightHere }
+        if upper <= bandNearbyM { return DistanceWording.nearby }
+        if upper <= bandSameAreaM { return DistanceWording.sameArea }
+        return DistanceWording.uncertain
+    }
+
+    /// #9044 `wedgeDeg`: atan(u/d) in degrees, 0.1° half away from zero; nil without geometry.
+    public static func wedgeDeg(_ plot: PlotInput?) -> Double? {
+        guard let plot, plot.kind == .point, let d = plot.trueDistanceM ?? plot.distanceM, let u = plot.haloM,
+              d.isFinite, u.isFinite, d > 0, u >= 0 else { return nil }
+        let s = atan(u / d) * 180 / .pi
+        return (s * 10 + 0.5).rounded(.down) / 10
     }
 
     /// F2 compass rule (mirrors `Radar6.compassOk`) plus a finite heading.
@@ -100,12 +145,15 @@ public enum FindCompass {
         // Nothing to point at: no plot, or a list row whose distance is unknown. Never latched.
         guard let plot, !(plot.kind == .list && plot.distanceM == nil) else {
             return Output(mode: .noData, arrowDeg: nil, label: plot?.label, precisionM: nil,
+                          distanceText: plot?.label, wedgeDeg: nil,
                           state: State(mode: .noData, knownStreak: 0, lastKnownAt: nil, lastBearingDeg: nil))
         }
 
         let isPoint = plot.kind == .point
         let headingOk = headingUsable(headingDeg, headingAccuracyDeg)
-        let bearingKnown = isPoint && plot.bearingKnown && headingOk
+        let wedge = wedgeDeg(plot)
+        let text = distanceText(plot)
+        let bearingKnown = isPoint && plot.bearingKnown && headingOk && (wedge.map { $0 <= maxWedgeDeg } ?? false)
         let label = plot.label
         let precisionM: Double? = isPoint ? plot.haloM.flatMap { $0.isFinite ? $0 : nil } : nil
 
@@ -115,6 +163,7 @@ public enum FindCompass {
             let showArrow = prev.mode == .arrow || knownStreak >= arrowEnterTicks
             let mode: Mode = showArrow ? .arrow : .lookAround
             return Output(mode: mode, arrowDeg: showArrow ? arrowDeg : nil, label: label, precisionM: precisionM,
+                          distanceText: text, wedgeDeg: showArrow ? wedge : nil,
                           state: State(mode: mode, knownStreak: knownStreak, lastKnownAt: t,
                                        lastBearingDeg: plot.bearingDeg))
         }
@@ -126,10 +175,11 @@ public enum FindCompass {
            let held = prev.lastBearingDeg, let heading = headingDeg {
             // REQ-4: held ABSOLUTE bearing seen from the CURRENT heading.
             return Output(mode: .arrow, arrowDeg: RadarDirectionMath.normalizeDegrees(held - heading), label: label,
-                          precisionM: precisionM,
+                          precisionM: precisionM, distanceText: text, wedgeDeg: wedge,
                           state: State(mode: .arrow, knownStreak: 0, lastKnownAt: prev.lastKnownAt, lastBearingDeg: held))
         }
         return Output(mode: .lookAround, arrowDeg: nil, label: label, precisionM: precisionM,
+                      distanceText: text, wedgeDeg: nil,
                       state: State(mode: .lookAround, knownStreak: 0, lastKnownAt: nil, lastBearingDeg: nil))
     }
 
