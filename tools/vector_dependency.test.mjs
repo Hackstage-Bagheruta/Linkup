@@ -142,6 +142,17 @@ const PROBES = {
   'core/signal/gen_windowed.mjs': [
     { file: 'core/signal/windowed_hll.mjs', from: 'bucketCount: 8,', to: 'bucketCount: 7,' },
   ],
+  'core/uwb/gen_uwb.mjs': [
+    // The sighting window is rendered as a minute count ("Last seen 4 min ago"), so moving the divisor rewrites
+    // labels with numbers that appear nowhere else in uwb_vectors.json: the only thing that can have produced
+    // them is fallbackState() running on this input, which is what the probe has to prove.
+    // Not the contract floors: minAndroidApi 31->32 (fix/uwb-gen-vector-probe eb52eb2) moves nothing at all —
+    // no case sits at API 31 or 32, so no negotiate() verdict changes — and 31->30 does flip android-too-old to
+    // ok, but every line it rewrites (useUwb, reason, mode) already exists in another case, so this guard's
+    // position-independent line diff sees only the snake_case `min_android_api` echo: a pass that would prove
+    // the constant was copied into the vectors, not read by the maths.
+    { file: 'core/uwb/uwb.mjs', from: 'const minutes = Math.floor(seen / 60);', to: 'const minutes = Math.floor(seen / 30);' },
+  ],
 };
 
 function runGenerator(generator, extraArgs = []) {
