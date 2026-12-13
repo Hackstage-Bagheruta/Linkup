@@ -35,7 +35,19 @@ sudo deploy/org/install.sh --source /path/to/org-backend
 | `deploy/org/rollback.sh` | one command back to the previous release |
 | `deploy/org/selftest.sh` | proves the kit itself against a temp root, no root, no systemd |
 | `deploy/org/nginx/linkup-org.locations.conf` | the vhost snippet (shipped, never installed behind your back) |
+| `deploy/org/nftables/linkup-org.nft` | the guard for a non-loopback bind: the org port answers loopback + the listed proxy sources and nothing else (§6.1) |
+| `deploy/org/firewall-test.sh` | the guard's negative test: loads the rule into a throwaway netns, proves the proxy connects and an outsider is rejected |
 | `deploy/org/linkup-org.service.in`, `org.env.example` | unit template and env template |
+| `deploy/org/RUNBOOK-paragraph.md` | §D5, the desk-credential ruling this kit cites (§4, §7) |
+
+Two artifacts from the earlier hand-rolled deploy commit (`48f1709`, on `feat/org-backend`) are
+deliberately **not** carried into this release, because the kit above supersedes both and each is a
+trap if an operator reaches for it instead: the static unit `linkup-org.service` (its `ExecStart`
+pointed at `/opt/linkup-org/server/org/server.mjs` — no `current`, no `--preserve-symlinks-main`, the
+shape that reproduces **D6**) and the flat snippet `linkup-uplink-org.locations.conf` (no
+`access_log off`, no `/org-healthz`, so it breaks the §4 do-not-log rule that `verify.sh` gates). The
+replacements are `linkup-org.service.in` and `nginx/linkup-org.locations.conf`, which `install.sh`
+renders. `RUNBOOK-paragraph.md` stays: it is the RUNBOOK §D5 authority referenced below.
 
 ---
 
@@ -71,10 +83,36 @@ public key + `src_id` (for `org_keys.json`), and — once — the generated desk
 | desk user | provisioning is idempotent: it logs in with the supplied password first, so a re-run reports *"already signs in"* and writes nothing; a run with no `--desk-secret-file` never calls `POST /org/v1/users` |
 | unit file | rewritten only when its rendered bytes change |
 
+## 2.1 The service account (`linkup-org`) — created, not assumed
+
+`install.sh` runs as root, calls `install -o linkup-org -g linkup-org` and the unit runs as
+`linkup-org`. Nothing used to *create* that account, so the first install on a container that had
+never had it died at the first `install -d` with:
+
+```
+install: invalid user 'linkup-org'
+```
+
+and the self-test could not see it, because the self-test installs into a throwaway root as the
+current user. Both halves are fixed:
+
+* `install.sh` creates the system group and user when they are missing —
+  `groupadd --system linkup-org`, `useradd --system --gid linkup-org --home-dir /var/lib/linkup-org
+  --no-create-home --shell <nologin> linkup-org` — and reports **`exists (uid N) … left as it is`**
+  when they already exist. It never modifies an existing account, never creates a home directory,
+  and `--user`/`--group` still override the names. `--dry-run` prints the same commands with
+  `would:`, `--preflight` reports whether the account is present (and changes nothing).
+* `deploy/org/selftest.sh` scenario **11** runs the real installer as uid 0 against a clean `/etc`
+  in a user namespace (no `linkup-org` user, no group — the fresh-container case), asserts the
+  account is created, the state dir is owned by it, and that a second run reports it as existing
+  with the same uid. Where user namespaces are unavailable it `SKIP`s with the reason and the
+  container command to run instead — it never silently passes.
+
 ## 3. Prerequisites and preflight
 
 `node >= 22` (**`node:sqlite`** — storage is SQLite WAL, contract §9 row 22), `curl`, `openssl`,
-systemd, and nginx on the origin. `install.sh --preflight` checks all of it and changes nothing;
+`useradd`/`groupadd` (shadow/passwd utils — the kit creates the service account, §2.1), systemd, and
+nginx on the origin. `install.sh --preflight` checks all of it and changes nothing;
 `--dry-run` prints the full plan. It refuses to install when:
 
 * the source tree has no service entry (wrong branch — it tells you which one);
@@ -104,7 +142,7 @@ systemd, and nginx on the origin. `install.sh --preflight` checks all of it and 
 
 | key | contract / code authority |
 |---|---|
-| `ORG_HOST`, `ORG_PORT` | loopback + nginx front door (§4). Service, vhost and gate all read the same value |
+| `ORG_HOST`, `ORG_PORT` | the bind (`--bind`, default `127.0.0.1` = loopback + nginx front door, §4; §6.1 for a split deploy). Service, vhost and gate all read the same value |
 | `ORG_DB_PATH` | §4 + §9 row 22: SQLite WAL under the state dir |
 | `ORG_SITE_DIR` | the desk root nginx serves for `/` (§10) |
 | `ORG_SIGNING_KEY_ID`, `ORG_SIGNING_SEED_HEX` | §3, §7 (`key_id` 1..8, Ed25519 seed) |
@@ -146,6 +184,55 @@ that calls a route outside it is broken. So the deployment does not invent one u
 vhost proves *it* is alive, and `verify.sh` proves the *service* is alive through a frozen route
 (`GET /org/v1/reports` → `401 unauthorized`).
 
+## 6.1 Split containers: the bind, the guard, and the negative test
+
+By default the service binds `127.0.0.1` and nginx on the same host proxies to it (§4). When the
+proxy runs in **another container**, `127.0.0.1` is unreachable from it — that is not a
+misconfiguration, it is a different deployment shape, and it used to require hand-editing `org.env`
+(and then trip a `verify.sh` warning naming the deviation):
+
+```bash
+sudo deploy/org/install.sh --bind 0.0.0.0 --upstream 192.168.100.38
+```
+
+* `--bind` writes `ORG_HOST` (it is a parameter, re-checked on every run; an explicit `--bind` that
+  differs is the one reason the env file is rewritten, and the `ORG_DESK_TOKEN` bootstrap bearer is
+  carried over so a bind change cannot break desk provisioning).
+* `--upstream` is what the rendered nginx snippet proxies to — the org host's address, **not** the
+  bind address (`proxy_pass http://0.0.0.0:8788` is not a thing nginx can connect to, and
+  `verify.sh` now fails it). It is recorded in `RELEASE` as `vhost_upstream=` and read back by the
+  gate.
+* **Nothing is exposed by `--bind` alone.** Apply the shipped guard:
+
+```bash
+sudo nft -f deploy/org/nftables/linkup-org.nft      # edit ORG_PORT + ORG_PROXIES first
+sudo nft list table inet linkup_org_guard
+```
+
+It is one small table (`inet linkup_org_guard`) with `policy accept`, so it does not disturb the
+rest of the host firewall: on that one port it accepts loopback (v4 and v6) plus the addresses in
+`ORG_PROXIES`, then `reject with tcp reset` everything else — reset, not drop, so a wrong allowlist
+looks like a failed connection instead of a hang. Re-applying is a no-op (`add`/`delete`/`add`).
+
+**The negative test** — no root, no live host, a real kernel:
+
+```bash
+deploy/org/firewall-test.sh --target 192.168.100.38:8788
+```
+
+It lints the rule (port matches, loopback allowlisted, **no** `0.0.0.0/0`, a reject after the
+accepts), has `nft -c -f` accept it, then loads it into a throwaway network namespace with a
+listener on `0.0.0.0:8788` and makes three probes: loopback must answer, a non-allowlisted address
+must be **rejected**, and that same address must answer once it joins the allowlist. `--target`
+adds the vantage-point check: the port must **not** answer from the Proxmox host (or from the
+internet). That is the external half of the acceptance criterion; it is a `FAIL` when the port
+answers, never a note.
+
+`verify.sh` gates the same thing from the other side (`bind-guard`): a loopback bind passes; a
+non-loopback bind passes only when the loaded `linkup_org_guard` mentions that port and carries a
+reject/drop; when the gate cannot inspect nftables (not root, no `nft`) it prints one `WARN` saying
+so and naming the command — instead of the old warning that flagged `ORG_HOST` by name.
+
 ## 7. Contract vs code — decision log
 
 Every row here was a measured disagreement between `deploy/org/verify.sh` (which encodes the frozen
@@ -160,6 +247,7 @@ end of this section).
 | **D3** | §4's table spelled the decode reasons `bad_signature`/`bad_src_id`/…, while `core/reports/report.mjs` — the reference implementation §8.1 names as authoritative — returns `signature`/`src_id`/… | **CLOSED — `76b91dc`** ("one decode vocabulary end to end"); the vocabulary is a closed set, so the gate accepts the decoder's own words and no longer warns. The contract text follows in the docs lane |
 | **D4** | the four superseded desk aliases still resolved, which is how a client keeps being written against them | **CLOSED — `eeea60d`** (removal), probes retargeted in `a9a8cbc`. Gated, not warned: `route-removed` **FAILS** if any of the four answers anything but `404` |
 | **D6** | `server.mjs` guarded its CLI branch on `path.resolve(argv[1]) === import.meta.url`, so behind the `current` symlink it started, logged nothing and exited 0 | **CLOSED — `58f8ba2`** (realpath comparison). The unit still passes `--preserve-symlinks-main`, which is now belt-and-braces rather than load-bearing |
+| **D7** | `ORG_HOST` was a constant in `lib.sh`, so any split deploy was a hand edit of `org.env` and `verify.sh` reported it by name as a §4 disagreement — while the same file shipped no rule to make the non-loopback port safe | **CLOSED — the kit changed** (task 847baae3): `--bind` / `--upstream` are parameters recorded in `RELEASE`, `deploy/org/nftables/linkup-org.nft` ships the port guard, `deploy/org/firewall-test.sh` proves it in a netns (proxy source connects, outsider rejected), and `verify.sh`'s `bind-guard` gate replaces the by-name warning |
 | **D5** | how the desk password reaches the service. This kit wrote `ORG_DESK_SECRET_SCRYPT` and printed a password; the service never read the variable | **RULED — `ba73a3d`** (RUNBOOK §D5: *there is no `ORG_DESK_SECRET_SCRYPT`*; the hash is an `org_users` row with pinned scrypt parameters). The **kit** was wrong, so the **kit** changed: `install.sh` now provisions the row through `POST /org/v1/users` with the `ORG_DESK_TOKEN` bootstrap bearer, writes no password/hash into `org.env`, and proves the login before reporting success |
 
 What never disagreed, and is still gated every run: SQLite WAL at `ORG_DB_PATH` under the state dir
@@ -209,7 +297,8 @@ Gates (a failure exits 1 and names the check):
 | `desk-files` / `desk-html` | the desk HTML is in the release; over HTTP when the target is the vhost |
 | `no-secret-argv`, `no-secret-unit`, `no-secret-logs` | no value from `org.env` in the command line, the unit's `Environment=`, the journal or the log file; plus the do-not-log heuristic (§4) |
 | `route-removed` | the four superseded desk routes (`/org/v1/{login,logout,whoami,heatmap}`) answer `404`; anything else is a failure, not a warning |
-| `vhost-static` | the shipped snippet keeps `access_log off`, `no-store`, the 4k cap, the loopback upstream, and strips client `X-Forwarded-For` |
+| `bind-guard` | `ORG_HOST` is loopback only (§4), **or** the non-loopback bind is covered by the loaded `linkup_org_guard` table for that port (with a reject). Cannot inspect nftables here → one `WARN` naming the command, never a pass |
+| `vhost-static` | the shipped snippet keeps `access_log off`, `no-store`, the 4k cap, the upstream recorded in `RELEASE` (not `0.0.0.0`), and strips client `X-Forwarded-For` |
 | `desk-roundtrip`, `desk-read`, `desk-logout`, `desk-logout-revoked` | only with `--desk-secret-file`: login `201` → read `200` → logout `204` → the token is dead |
 | `nginx-config` | only with `--nginx-check`: `nginx -t` on the live config |
 
@@ -221,7 +310,7 @@ unprivileged.
 ## 9. The self-test (run it before trusting the kit)
 
 ```bash
-deploy/org/selftest.sh            # 76 checks, ~15 s, no root, no systemd, no nginx, no host
+deploy/org/selftest.sh            # 98 checks, ~35 s, no root, no systemd, no nginx, no host
 deploy/org/selftest.sh --keep     # keep the temp install root for inspection
 ```
 
@@ -234,7 +323,20 @@ changes nothing and the state dir survives (marker file and signing key unchange
 `FAIL env-file`; `org.env` at 0644 → `FAIL env-file` (mode); service stopped → `FAIL service-active` —
 each with `verify.sh` exiting 1 for the *right* reason; then a second release, a `rollback.sh --dry-run`
 that changes nothing, a real rollback that keeps the state dir, `--list` honesty, and a refusal for an
-unknown release.
+unknown release. Then the three checks that close the gaps found on the first real deploy:
+
+* **11 — the service account on a clean host.** The real installer, as uid 0, against a `/etc` with
+  no `linkup-org` user and no group (a user namespace with its own mount namespace stands in for a
+  fresh container). It must exit 0 — the old defect was `install: invalid user 'linkup-org'` — create
+  the user and group, own the state dir, and leave the account alone on a second run. No user
+  namespaces here → `SKIP` with the reason, never a pass (§2.1).
+* **12 — the firewall guard.** `deploy/org/firewall-test.sh` lints and syntax-checks
+  `nftables/linkup-org.nft`, then loads it into a throwaway netns where loopback must reach the port,
+  a non-allowlisted address must be **rejected**, and an allowlisted one must get through (§6.1).
+* **13 — the bind is a parameter.** `install.sh --bind 0.0.0.0 --upstream 192.168.100.38` must record
+  `ORG_HOST=0.0.0.0` and `vhost_upstream=` in `RELEASE`, render the snippet for the org host, keep
+  `verify.sh` green on the vhost, report the bind as `WARN bind-guard` (gated, not flagged by name),
+  and refuse a `--bind` that is not an address.
 
 The service under test is `deploy/org/selftest/contract-fixture-server.mjs` — a **test double** for the
 responses the gate asserts, clearly labelled as such. The product backend is `server/org/`.
@@ -268,8 +370,9 @@ with `--to`). What changes: one symlink, and a service restart.
 
 ## 11. One-minute checklist
 
-Ports: `443` nginx · `8788` organizer service (loopback only, `ORG_PORT`) · `8787` uplink heatmap
-(loopback, unchanged). Nothing else listens.
+Ports: `443` nginx · `8788` organizer service (`ORG_PORT`; loopback only, or — for a split deploy —
+non-loopback **and** covered by `nft linkup_org_guard`, §6.1) · `8787` uplink heatmap (loopback,
+unchanged). Nothing else listens.
 
 Permissions: `/etc/linkup-org/org.env` `root:root 0600` · `/var/lib/linkup-org` `linkup-org:linkup-org
 0750` · `/opt/linkup-org` owned by root, read-only to the service · unit runs as `linkup-org` with
