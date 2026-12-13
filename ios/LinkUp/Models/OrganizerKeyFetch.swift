@@ -98,7 +98,7 @@ public enum OrganizerKeyTrustOrder {
     ///  * it is served by the same host that already controls which announcements exist at all, so "the server
     ///    can choose the key" adds no capability the server did not already have (it can sign with any key it
     ///    publishes);
-    ///  * the demo key's seed is published in this repository (`AnnouncementsController.demoTestKey1SeedHex`),
+    ///  * the debug demo key's seed is published in this repository (see the DEBUG signer's demo-seed constant),
     ///    so keeping it ahead of a fetched key would make the live desk's slot spoofable by anyone;
     ///  * release builds bundle no key at all, so for a shipped app fetched-beats-bundled is a no-op and the
     ///    rule only ever matters in DEBUG, where a developer asked for the live desk on purpose.
