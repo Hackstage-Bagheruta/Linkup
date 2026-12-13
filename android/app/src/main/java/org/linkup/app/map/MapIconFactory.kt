@@ -2,10 +2,10 @@ package org.linkup.app.map
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import org.linkup.app.ui.theme.LinkUpTheme
 import kotlin.math.ceil
 import kotlin.math.max
 
@@ -25,21 +25,21 @@ object MapIconFactory {
 
         // Subtle drop halo
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(90, 0, 0, 0)
+            color = MapPalette.scrimOver(MapPalette.SHADOW_HEX, 0.353f)
             style = Paint.Style.FILL
         }
         canvas.drawCircle(cx, cy + density, radius, shadowPaint)
 
         // Colored badge fill
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor(MapPalette.hexForKind(kind))
+            color = MapPalette.colorOf(MapPalette.hexForKind(kind))
             style = Paint.Style.FILL
         }
         canvas.drawCircle(cx, cy, radius, fillPaint)
 
         // Crisp white ring
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = LinkUpTheme.textPrimary
             style = Paint.Style.STROKE
             strokeWidth = 2f * density
         }
@@ -48,7 +48,11 @@ object MapIconFactory {
         // Short center glyph (WC, +, i, IN, etc.)
         val glyph = MapPalette.shortGlyphForKind(kind)
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (kind == "charging" || kind == "info") Color.parseColor("#111318") else Color.WHITE
+            color = if (kind == "charging" || kind == "info") {
+                MapPalette.colorOf(MapPalette.INK_ON_LIGHT_HEX)
+            } else {
+                LinkUpTheme.textPrimary
+            }
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textSize = (if (glyph.length >= 2) 10.5f else 14f) * density
@@ -68,7 +72,13 @@ object MapIconFactory {
         val isStage = kind == "stage"
         val display = if (text.length > 26) text.take(25) + "\u2026" else text
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isStage) Color.WHITE else if (darkMode) Color.parseColor("#F5F7FA") else Color.parseColor("#111318")
+            color = if (isStage) {
+                LinkUpTheme.textPrimary
+            } else if (darkMode) {
+                MapPalette.colorOf(MapPalette.LABEL_INK_DARK_HEX)
+            } else {
+                MapPalette.colorOf(MapPalette.INK_ON_LIGHT_HEX)
+            }
             typeface = Typeface.create(Typeface.DEFAULT, if (isStage) Typeface.BOLD else Typeface.NORMAL)
             textSize = (if (isStage) 12.5f else 11f) * density
         }
@@ -90,9 +100,9 @@ object MapIconFactory {
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             color = when {
-                isStage -> Color.parseColor(MapPalette.STAGE_HEX)
-                darkMode -> Color.argb(220, 22, 26, 35)
-                else -> Color.argb(235, 255, 255, 255)
+                isStage -> MapPalette.colorOf(MapPalette.STAGE_HEX)
+                darkMode -> MapPalette.scrimOver(MapPalette.GLYPH_PLATE_DARK_HEX, 0.863f)
+                else -> MapPalette.scrimOver(MapPalette.INK_ON_DARK_HEX, 0.922f)
             }
         }
         canvas.drawRoundRect(rect, corner, corner, bgPaint)
@@ -101,9 +111,9 @@ object MapIconFactory {
             style = Paint.Style.STROKE
             strokeWidth = density
             color = when {
-                isStage -> Color.argb(180, 255, 255, 255)
-                darkMode -> Color.argb(80, 255, 255, 255)
-                else -> Color.argb(55, 0, 0, 0)
+                isStage -> MapPalette.scrimOver(MapPalette.INK_ON_DARK_HEX, 0.706f)
+                darkMode -> MapPalette.scrimOver(MapPalette.INK_ON_DARK_HEX, 0.314f)
+                else -> MapPalette.scrimOver(MapPalette.SHADOW_HEX, 0.216f)
             }
         }
         canvas.drawRoundRect(rect, corner, corner, borderPaint)
@@ -111,7 +121,7 @@ object MapIconFactory {
         if (!isStage) {
             val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
-                color = Color.parseColor(MapPalette.hexForKind(kind, darkMode))
+                color = MapPalette.colorOf(MapPalette.hexForKind(kind, darkMode))
             }
             val dotRadius = 3.5f * density
             canvas.drawCircle(rect.left + padH + dotRadius, rect.centerY(), dotRadius, dotPaint)
