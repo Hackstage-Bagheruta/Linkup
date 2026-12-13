@@ -60,6 +60,13 @@ enum class DropReason(val wireName: String) {
     INVALID_UTF8("invalid_utf8"),
     // SPEC v1.3 (LOW-1 / LOW-2)
     BAD_AEAD("bad_aead"),
+    /**
+     * RADAR-3 v1.3.1 §6: the LOC plaintext decrypted fine but carries an unknown flag bit (3-7).
+     * Named exactly like the uplink path (`NetLocProtocol` `OpenResult.Err("unknown_flag")`) and the
+     * core (`radar.mjs` `validatePlaintextFields`), so one cause does not answer to two names
+     * depending on which transport saw it.
+     */
+    UNKNOWN_FLAG("unknown_flag"),
     REPLAY_SEQ("replay_seq"),
     BAD_QR_PROOF("bad_qr_proof"),
     EXPIRED_TOKEN("expired_token"),
