@@ -5069,6 +5069,47 @@ class MainActivity : Activity(), LinkUpUiListener {
                 textSize = 12f
             })
         }
+        // ANNOUNCE-SYNC-ANDROID: "Organizer announcements online". ON by default (unlike the switches
+        // above) because it only governs *receiving*: a GET of rows that are already signed frames, each
+        // refused unless the organizer key verifies it. Before this switch existed the fetch rode on
+        // "Share my reports with organizers", so a default install never polled the feed at all.
+        if (svc?.isAnnouncementsFetchOffered() ?: org.linkup.app.deviceapi.AnnouncementsSyncSettings.isOffered) {
+            panel.addView(sectionLabel("Announcements"))
+            panel.addView(android.widget.Switch(this).apply {
+                text = "Organizer announcements online"
+                setTextColor(textColor)
+                isChecked = svc?.isAnnouncementsFetchEnabled()
+                    ?: org.linkup.app.deviceapi.AnnouncementsSyncSettings.isEnabled(this@MainActivity)
+                setOnCheckedChangeListener { _, checked ->
+                    val bound = svc
+                    if (bound != null) bound.setAnnouncementsFetchEnabled(checked)
+                    else UplinkOptIn.setAnnouncementsFetchEnabled(this@MainActivity, checked)
+                }
+            })
+            panel.addView(TextView(this).apply {
+                text = "On by default. Pulls the organizer's announcements over the internet, so a " +
+                    "supervisor alert reaches you even when nobody is in Bluetooth range. Every " +
+                    "announcement is signature-checked against the organizer key this phone trusts, and " +
+                    "one that arrives before that key is held (never shown) until the key arrives. " +
+                    "Nothing about you is uploaded."
+                setTextColor(secondary)
+                textSize = 12f
+            })
+        }
+        // FIELD-BUILD: the only way to tell one APK from another on the handset. `versionName`/`versionCode`
+        // are the same in every build this project produces, so the stamp is what answers "is this the build
+        // the lead just handed me?" — see `android/app/build.gradle.kts` BUILD_GIT_SHA / BUILD_STAMP_UTC.
+        panel.addView(sectionLabel("Build"))
+        panel.addView(TextView(this).apply {
+            text = ReleaseWording.buildStampLine(
+                versionName = BuildConfig.VERSION_NAME,
+                versionCode = BuildConfig.VERSION_CODE,
+                gitSha = BuildConfig.BUILD_GIT_SHA,
+                builtUtc = BuildConfig.BUILD_STAMP_UTC,
+            )
+            setTextColor(secondary)
+            textSize = 12f
+        })
         panel.addView(sectionLabel("Connection & Permissions"))
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

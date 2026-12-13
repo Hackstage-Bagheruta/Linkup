@@ -27,6 +27,19 @@ object UplinkOptIn {
     const val KEY_NET_LOCATION = "net_location_enabled"
     const val KEY_REPORT_SYNC = "report_sync_enabled"
 
+    /**
+     * ANNOUNCE-SYNC-ANDROID: "Organizer announcements online". **ON by default**, unlike the three
+     * switches above, because it is the one that governs *receiving* — it uploads nothing.
+     *
+     * iOS draws the same line (`AnnouncementsSyncSettings`, "ON unless the user turned the organizer
+     * announcements fetch off"): the desk's announcements are a read-only `GET`, the rows are signed
+     * frames that are refused unless the organizer key verifies them, and a phone that cannot read them
+     * misses the announcement it walked into range for. Until this key existed the Android fetch rode on
+     * [KEY_REPORT_SYNC] ("Share my reports with organizers", OFF by default), so a fresh install polled
+     * nothing and never showed a single announcement — the whole feed was dead on a default build.
+     */
+    const val KEY_ANNOUNCEMENTS_FETCH = "announcements_fetch_enabled"
+
     /** HEAT-3 prefs file/keys, unchanged from before this change (no migration needed). */
     private const val HEAT_PREFS_NAME = "heatmap"
     private const val KEY_CROWD_SHARING = "share_crowd"
@@ -64,5 +77,17 @@ object UplinkOptIn {
 
     fun setReportSyncEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_REPORT_SYNC, enabled).apply()
+    }
+
+    /**
+     * ANNOUNCE-SYNC-ANDROID: the stored choice for "Organizer announcements online" — **true** unless the
+     * user turned it off. The build gate ([UplinkConfig.isConfigured]) is applied by the caller; see
+     * [org.linkup.app.deviceapi.AnnouncementsSyncSettings.isEnabled].
+     */
+    fun isAnnouncementsFetchEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_ANNOUNCEMENTS_FETCH, true)
+
+    fun setAnnouncementsFetchEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_ANNOUNCEMENTS_FETCH, enabled).apply()
     }
 }

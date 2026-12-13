@@ -90,6 +90,7 @@ import org.linkup.app.protocol.ReportProtocol
 import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStore
 import org.linkup.app.protocol.ReportSyncService
+import org.linkup.app.deviceapi.AnnouncementsSyncSettings
 import org.linkup.app.deviceapi.DeviceApiClient
 import org.linkup.app.deviceapi.OrgKeyFetchOutcome
 import org.linkup.app.deviceapi.OrgKeysFetcher
@@ -350,7 +351,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             if (!isTransportRunning) return
             refreshCrowdWindow()
             scheduleHeatmapSync()
-            scheduleReportSync()
+            scheduleDeviceSync()
             mainHandler.postDelayed(this, CROWD_REFRESH_MS)
         }
     }
@@ -584,8 +585,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     /**
      * ANNOUNCE-KEY-FETCH: one bounded refresh of the desk's public organizer key.
      *
-     * Runs on [workerExecutor] inside [scheduleReportSync], so it inherits the existing gates (user
-     * opt-in, foreground only, HTTPS origin present). Four outcomes, and only one of them changes trust:
+     * Runs on [workerExecutor] inside [scheduleDeviceSync], so it inherits the existing gates (foreground
+     * only, HTTPS origin present, and at least one of the two consents on). Four outcomes, and only one of them changes trust:
      * `Fetched` installs the new key set in the store's *fetched* slot; `Cached` does nothing (the key is
      * already trusted); `Failed` logs the word and leaves the table exactly as it was; `NotConfigured`
      * means this build has no HTTPS origin and no socket was opened.
@@ -615,21 +616,38 @@ class LinkUpBleService : Service(), Radar6FindBridge {
      * DEVICE-API: one background pass - enroll if needed, drain due frames, and (at most once a minute)
      * pull the desk's exact report state and the organizer announcements.
      *
-     * Same three gates as the HEAT path: opt-in (default OFF), foreground only, and skipped with no
-     * route. Everything runs on [workerExecutor], so a dead network can never stall the BLE transport.
+     * **Two consents, not one.** Receiving organizer announcements and sharing this phone's reports are
+     * separate switches ([AnnouncementsSyncSettings] vs [ReportSyncSettings]), exactly as on iOS: until
+     * ANNOUNCE-SYNC-ANDROID the announcement fetch was gated on "Share my reports with organizers", which
+     * is OFF by default, so a fresh install never polled the feed and the Announcements screen could never
+     * fill. The pass runs if *either* consent is on, and each half is gated on its own:
+     *
+     *  - organizer announcements: `GET /device/v1/announcements` (read-only, rows are signed frames);
+     *  - reports: `POST /device/v1/frames` (drain) + `GET /device/v1/reports/active`.
+     *
+     * The org-key refresh is shared: both halves verify signed BCAST frames, and the key has to be in the
+     * store *before* the rows that need it are judged.
+     *
+     * Same three gates as the HEAT path: foreground only, skipped with no route, and skipped in a build with
+     * no HTTPS origin. Everything runs on [workerExecutor], so a dead network can never stall the BLE
+     * transport.
      */
-    private fun scheduleReportSync(force: Boolean = false) {
+    private fun scheduleDeviceSync(force: Boolean = false) {
         if (!appInForeground || !isNetworkOnline()) return
-        if (!ReportSyncSettings.isEnabled(this)) return
+        val reportsEnabled = ReportSyncSettings.isEnabled(this)
+        val announcementsEnabled = AnnouncementsSyncSettings.isEnabled(this)
+        if (!reportsEnabled && !announcementsEnabled) return
         val sync = reportSync ?: return
         val now = System.currentTimeMillis() / 1000L
-        val due = sync.queue.hasDue(now)
+        val due = reportsEnabled && sync.queue.hasDue(now)
         val pullDue = force || now - lastReportPullAtSec >= REPORT_PULL_INTERVAL_SEC
         if (!due && !pullDue) return
         if (!reportSyncRunning.compareAndSet(false, true)) return
         if (pullDue) lastReportPullAtSec = now
         val accepted = workerExecutor.executeSafe {
             try {
+                // A fresh install has no `devices` row on the desk, so either feed would answer 401; enroll
+                // once, before asking. Both clients re-enroll once on a 401 as well (`DeviceApiClient`).
                 sync.enrollIfNeeded()
                 if (due) {
                     val drained = sync.drain()
@@ -647,16 +665,18 @@ class LinkUpBleService : Service(), Radar6FindBridge {
                     // from an unverified answer: the fetcher returns only a fully valid response, and even
                     // then it lands in the store's fetched slot, never in the bundled/imported table.
                     refreshOrgKeysOnce()
-                    // since=0 on purpose: the desk feed is small (the server caps it at 200 rows) and a
-                    // cursor is one more thing that can be wrong on a handset with a bad clock.
-                    val applied = sync.pullActive(reportStore, orgKeyStore.publicKeysById(), 0L)
-                    if (applied != null && applied > 0) {
-                        appendLog("DEVICE-API feed applied=$applied")
-                        notifyUi()
+                    if (reportsEnabled) {
+                        // since=0 on purpose: the desk feed is small (the server caps it at 200 rows) and a
+                        // cursor is one more thing that can be wrong on a handset with a bad clock.
+                        val applied = sync.pullActive(reportStore, orgKeyStore.publicKeysById(), 0L)
+                        if (applied != null && applied > 0) {
+                            appendLog("DEVICE-API feed applied=$applied")
+                            notifyUi()
+                        }
                     }
-                    // Announcements take the same verified path a radio copy takes: signature against the
-                    // organizer key table, deduped by msg_id, so the desk cannot inject unverified text.
-                    sync.pullAnnouncementFrames(0L)?.forEach { handleIncomingFrame(HTTP_ANNOUNCEMENT_SOURCE, it) }
+                    if (announcementsEnabled) {
+                        pullAnnouncementsOnce(sync)
+                    }
                 }
             } catch (t: Throwable) {
                 appendLog("DEVICE-API sync failed: ${t.javaClass.simpleName}")
@@ -667,16 +687,74 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         if (!accepted) reportSyncRunning.set(false)
     }
 
+    /**
+     * ANNOUNCE-SYNC-ANDROID: one `GET /device/v1/announcements`, every row fed through the ordinary receive
+     * path.
+     *
+     * Nothing here verifies anything itself: `handleIncomingFrame` decodes the frame, checks expiry/skew,
+     * verifies it against the organizer key table, dedupes by `msg_id` — and parks it in
+     * [org.linkup.app.protocol.PendingAnnouncementWaitlist] when the only defect is a `key_id` this phone
+     * does not have yet, instead of dropping it. The desk's row `title`/`body` are never rendered (§5.3: the
+     * authoritative value is inside the signed frame).
+     *
+     * `since=0` is deliberate (same reason as the active feed): the server caps its answer at 200 rows and
+     * the shared `msg_id` dedup set makes a re-read free, while a cursor stored on a handset with a bad
+     * clock can only lose announcements. iOS keeps a `server_time` cursor; that is a bandwidth saving, not
+     * a correctness difference, and is listed as a known gap.
+     */
+    private fun pullAnnouncementsOnce(sync: ReportSyncCoordinator) {
+        val frames = sync.pullAnnouncementFrames(0L)
+        if (frames == null) {
+            appendLog("DEVICE-API announcements unavailable this pass (feed unchanged)")
+            return
+        }
+        // "Announced" is counted by msg_id, not by list length: `deliveredBroadcasts` is capped, so a size
+        // comparison would go quiet exactly when the list is full.
+        val before = synchronized(messagesLock) { getAnnouncementsSnapshot().map { it.msgId }.toSet() }
+        for (raw in frames) {
+            handleIncomingFrame(HTTP_ANNOUNCEMENT_SOURCE, raw)
+        }
+        val announced = synchronized(messagesLock) {
+            getAnnouncementsSnapshot().count { it.msgId !in before }
+        }
+        if (frames.isNotEmpty()) {
+            appendLog("DEVICE-API announcements rows=${frames.size} new=$announced")
+            if (announced > 0) notifyUi()
+        }
+        // A key that just arrived can release announcements that were held (§ANNOUNCE-PENDING-KEYS); the
+        // receive path already re-verifies on every frame, this only makes the log honest.
+        if (relayEngine.pendingAnnouncementCount() > 0) {
+            appendLog("ANNOUNCE pending=${relayEngine.pendingAnnouncementCount()} waiting for an organizer key")
+        }
+    }
+
     /** "Share my reports with organizers" - the same opt-in shape as the crowd uplink. */
     fun setReportSharingEnabled(enabled: Boolean) {
         UplinkOptIn.setReportSyncEnabled(this, enabled)
-        if (enabled) scheduleReportSync(force = true)
+        if (enabled) scheduleDeviceSync(force = true)
     }
 
     fun isReportSharingEnabled(): Boolean = ReportSyncSettings.isEnabled(this)
 
     /** True when this build can offer the switch at all (a build with no HTTPS origin cannot). */
     fun isReportSharingOffered(): Boolean = ReportSyncSettings.isOffered
+
+    /**
+     * ANNOUNCE-SYNC-ANDROID: "Organizer announcements online" — ON by default, unlike every other cloud
+     * switch, because it only governs *receiving* signed announcements (see [AnnouncementsSyncSettings]).
+     * Separate from [isReportSharingEnabled] on purpose: reading the organizer's alerts does not share
+     * anything this phone captured.
+     */
+    fun isAnnouncementsFetchEnabled(): Boolean = AnnouncementsSyncSettings.isEnabled(this)
+
+    fun setAnnouncementsFetchEnabled(enabled: Boolean) {
+        UplinkOptIn.setAnnouncementsFetchEnabled(this, enabled)
+        // Turning it on should show the effect immediately rather than at the next 60 s tick.
+        if (enabled) scheduleDeviceSync(force = true)
+    }
+
+    /** True when this build can offer the announcements switch at all. */
+    fun isAnnouncementsFetchOffered(): Boolean = AnnouncementsSyncSettings.isOffered
 
     fun heatmapSnapshot(nowSec: Long = System.currentTimeMillis() / 1000L): org.linkup.app.protocol.HeatmapSnapshot? {
         val base = synchronized(messagesLock) { latestHeatmap?.takeIf { nowSec <= it.second }?.first }
@@ -2201,6 +2279,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     fun setAppForeground(inForeground: Boolean) {
         appInForeground = inForeground
         syncForegroundScanAccounting()
+        // ANNOUNCE-SYNC-ANDROID: coming back to the app is a pull trigger. The 2 s crowd tick also calls
+        // the sync pass, but it only runs while the BLE transport is running — and an organizer
+        // announcement must not require Bluetooth to be on. This makes every resume fetch the feed once,
+        // which is exactly the moment the user is looking at the Announcements screen.
+        if (inForeground) scheduleDeviceSync(force = true)
         // RADAR-3 §3.1: promote to the location FGS type only while the UI is visible, so a
         // background process restart can never trigger an Android 14 SecurityException.
         if (inForeground && isTransportRunning && isLocationSharingEnabled()) {

@@ -1,3 +1,6 @@
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
 plugins {
     id("com.android.application") version "8.7.3"
     id("org.jetbrains.kotlin.android") version "2.0.21"
@@ -42,6 +45,27 @@ android {
             "reached over plaintext HTTP."
     }
     defaultConfig.buildConfigField("String", "UPLINK_BASE_URL", "\"$uplinkBaseUrl\"")
+
+    // FIELD-BUILD (deliverable: "how do I confirm the version in-app"). `versionCode 1` / `versionName
+    // "1.0"` are identical in every build this project has ever produced, so the handset cannot tell one
+    // APK from another and neither can the person holding it. These two fields stamp the artifact with the
+    // commit it was built from and when, and Settings renders them. Both are best-effort: a build tree with
+    // no git (a tarball, a shallow CI checkout) gets "unknown" instead of a failure.
+    val buildGitSha: String = (project.findProperty("BUILD_GIT_SHA") as String?)
+        ?.trim()?.takeIf { it.isNotEmpty() }
+        ?: runCatching {
+            val proc = ProcessBuilder("git", "rev-parse", "HEAD")
+                .directory(rootDir)
+                .redirectErrorStream(true)
+                .start()
+            val out = proc.inputStream.bufferedReader().readText().trim()
+            if (proc.waitFor() == 0 && out.length >= 7) out.take(12) else "unknown"
+        }.getOrDefault("unknown")
+    // `java.time.Instant` via an explicit import at the top of this file: a bare `java.…` reference here
+    // resolves against Gradle's `java` extension, not the JDK package.
+    val buildStampUtc: String = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()
+    defaultConfig.buildConfigField("String", "BUILD_GIT_SHA", "\"$buildGitSha\"")
+    defaultConfig.buildConfigField("String", "BUILD_STAMP_UTC", "\"$buildStampUtc\"")
 
     testOptions {
         unitTests.isReturnDefaultValues = true
