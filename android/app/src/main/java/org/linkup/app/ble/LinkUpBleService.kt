@@ -34,6 +34,8 @@ import android.util.Log
 import org.linkup.app.BluetoothStateReceiverCompat
 import org.linkup.app.BuildConfig
 import org.linkup.app.MainActivity
+import org.linkup.app.deviceapi.AnnouncementPollCoordinator
+import org.linkup.app.deviceapi.DeviceApiClient
 import org.linkup.app.protocol.BcastKind
 import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
@@ -116,6 +118,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -234,6 +237,11 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         }
     private var heatmapSyncCoordinator = org.linkup.app.protocol.HeatmapSyncCoordinator(null)
     private val heatmapSyncRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+    var deviceApiClient: DeviceApiClient? = null
+        private set
+    var announcementPollCoordinator: AnnouncementPollCoordinator? = null
+        private set
+    private val announcementsPollRunning = AtomicBoolean(false)
     lateinit var ownUserId: Bytes8
         private set
     lateinit var orgKeyStore: OrgKeyStore
@@ -324,6 +332,7 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             if (!isTransportRunning) return
             refreshCrowdWindow()
             scheduleHeatmapSync()
+            scheduleAnnouncementsPoll()
             mainHandler.postDelayed(this, CROWD_REFRESH_MS)
         }
     }
@@ -532,6 +541,31 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             }
         }
         if (!accepted) heatmapSyncRunning.set(false)
+    }
+
+    private fun scheduleAnnouncementsPoll() {
+        if (!appInForeground || !isNetworkOnline()) return
+        val client = deviceApiClient ?: return
+        val coordinator = announcementPollCoordinator ?: return
+        if (!client.configured || !announcementsPollRunning.compareAndSet(false, true)) return
+        val accepted = workerExecutor.executeSafe {
+            try {
+                when (val outcome = coordinator.poll()) {
+                    is AnnouncementPollCoordinator.PollOutcome.Completed -> {
+                        if (outcome.delivered > 0) {
+                            appendLog(
+                                "HTTP ANNOUNCEMENTS delivered=${outcome.delivered} dup=${outcome.duplicate} rejected=${outcome.rejected}",
+                            )
+                            notifyUi()
+                        }
+                    }
+                    else -> Unit
+                }
+            } finally {
+                announcementsPollRunning.set(false)
+            }
+        }
+        if (!accepted) announcementsPollRunning.set(false)
     }
 
     /** HEAT-GRID v2 snapshot for the map layer; null when none is fresh. Any venue, unlike v1 zones. */
@@ -850,6 +884,20 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         // until the user opts in, and a build whose value is not a usable HTTPS origin binds nothing.
         netLocClient = NetLocClient.forBuild(UplinkOptIn.isNetLocationEnabled(this))
         heatmapSyncService = if (HeatmapSyncSettings.ENABLED) HttpUplinkService() else null
+        val announcementsPrefs = getSharedPreferences(ANNOUNCEMENTS_POLL_PREFS_NAME, Context.MODE_PRIVATE)
+        val apiClient = DeviceApiClient(
+            baseUrl = UplinkConfig.baseUrl,
+            seedProvider = { reportKeyStore.getOrCreateSeed32() },
+        )
+        deviceApiClient = apiClient
+        announcementPollCoordinator = AnnouncementPollCoordinator(
+            client = apiClient,
+            relayEngine = relayEngine,
+            initialSinceSec = announcementsPrefs.getLong(KEY_ANNOUNCEMENTS_SINCE_SEC, 0L).coerceAtLeast(0L),
+            onCursorAdvanced = { nextSince ->
+                announcementsPrefs.edit().putLong(KEY_ANNOUNCEMENTS_SINCE_SEC, nextSince).apply()
+            },
+        )
         appendLog(ReleaseLogPolicy.formatServiceInitLog(ownUserId, identityStore.getDisplayName()))
     }
 
@@ -2042,6 +2090,9 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         if (inForeground && isTransportRunning && isLocationSharingEnabled()) {
             startForegroundCompat()
         }
+        if (inForeground) {
+            scheduleAnnouncementsPoll()
+        }
     }
 
     private fun syncForegroundScanAccounting() {
@@ -3003,6 +3054,8 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         private const val PREFS_NAME = "linkup_notification_prefs"
         private const val RELAY_POLICY_PREFS_NAME = "linkup_relay_policy"
         private const val LOC_SHARING_PREFS_NAME = "linkup_location_sharing"
+        private const val ANNOUNCEMENTS_POLL_PREFS_NAME = "linkup_announcements_poll"
+        private const val KEY_ANNOUNCEMENTS_SINCE_SEC = "since_sec"
         private const val KEY_SHARE_POSITION = "share_position_nearby"
         private const val KEY_SHARE_POSITION_PROMPTED = "share_position_prompted"
         private const val KEY_HIDE_PREVIEW = "hide_preview"
