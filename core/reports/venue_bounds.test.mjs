@@ -77,7 +77,7 @@ test('VENUE_BOUNDS equals the fixture field by field (lat/lon min/max, 1e-6)', (
   }
 });
 
-test('the pinned numbers still describe both venues (Nibiru AND Sala Halo)', () => {
+test('the pinned numbers still describe all three venues (Nibiru, Sala Halo, Beach Please)', () => {
   assert.equal(VENUE_BOUNDS.length, Object.keys(EXPECTED).length, 'a venue was added or removed: update this test');
   for (const [venueId, expected] of Object.entries(EXPECTED)) {
     const bounds = venueBounds(venueId);
