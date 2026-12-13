@@ -360,6 +360,20 @@ final class AppState: ObservableObject {
     }
     /// RADAR-3 (docs/spec/RADAR-3.md §3): "Share my position with friends nearby". Default OFF until accepted.
     /// Turning it OFF sends one encrypted FLAG_STOP to nearby friends that recently got our position.
+    #if DEBUG
+    /// QR-MUTUAL-SCAN-FALLBACK: the human lead's demo fallback, **DEBUG builds only and OFF by default**.
+    ///
+    /// ON = a `v=2` QR scan adds the friend from the keys the code already carries (`id`, `n`, `pk`, `ik`) instead of
+    /// running `FRIEND_REQ` → `FRIEND_ACK` → SAS → `FRIEND_CONFIRM`. Each phone still scans the other's code; only the
+    /// round-trip that would re-deliver those four fields is skipped. Writes through `addOrUpdateFriend`, the same
+    /// writer a completed handshake uses, so the friend is indistinguishable afterwards. No frame, no new opcode.
+    /// Refusals (own code, v1 keyless, malformed) are unchanged. See `QRMutualScanFallback` and the "Pairing (debug)"
+    /// row in Settings › Developer.
+    @Published var qrMutualScanFallbackEnabled: Bool {
+        didSet { userDefaults.set(qrMutualScanFallbackEnabled, forKey: QRMutualScanFallback.defaultsKey) }
+    }
+    #endif
+
     @Published var shareLocationNearby: Bool {
         didSet {
             userDefaults.set(shareLocationNearby, forKey: DefaultsKey.shareLocationNearby)
@@ -510,6 +524,11 @@ final class AppState: ObservableObject {
     private var lastVelocityLogMs: Int64?
     private var findUsedUWB = false
     private var findUWBTask: Task<Void, Never>?
+    /// FIND-X-BUTTON-HANG (task aeb2124f): bumped every time Find's UI state is published closed, so the deferred
+    /// teardown can tell the session it belongs to from a session that started after the tap. Without it, closing
+    /// Find and immediately opening another friend would let the stale block stop the NI session and the CoreMotion
+    /// source the new Find had just started. RAM only.
+    private var findStopGeneration = 0
     private(set) var radar6FindSessions = 0
     private(set) var radar6FindUWBUsed = 0
     private(set) var radar6PointTicks = 0
@@ -783,6 +802,9 @@ final class AppState: ObservableObject {
         self.registerAnnouncementsDevice = userDefaults.object(forKey: DefaultsKey.registerAnnouncementsDevice) as? Bool ?? true
         let storedShareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
         self.shareLocationNearby = storedShareLocationNearby
+        #if DEBUG
+        self.qrMutualScanFallbackEnabled = QRMutualScanFallback.isEnabled(in: userDefaults)
+        #endif
         let storedNetLocationOptIn = userDefaults.bool(forKey: DefaultsKey.netLocationOptIn)
         self.netLocationOptIn = storedNetLocationOptIn
         // UPLINK-IOS: the host comes from the build (`LinkUpNetLocBaseURL` ← `LINKUP_CLOUD_BASE_URL`), the
@@ -3299,6 +3321,22 @@ final class AppState: ObservableObject {
         return removed
     }
 
+    /// STUCK-UNKNOWN-SENDER (b7636b55): dismiss the conversation of a sender who is not a paired friend (an
+    /// F-02 inbound row). Deletes that sender's stored messages from this phone and persists immediately, so the
+    /// row is still gone after a relaunch. Same primitive as `deleteConversation(with:)`, which was never
+    /// friend-only — what was missing was any affordance that reached it for an unpaired id.
+    ///
+    /// POLICY: deletion, never a silent block. A plain MSG carries no verified signature (`RelayEngine` verifies
+    /// BCAST / FRIEND_REQ / ACK / CONFIRM only), so `src_id` is an unauthenticated claim; remembering the id as
+    /// blocked would let anyone nearby censor a third party's later messages with one junk frame. A later
+    /// message from the same id therefore re-appears as an unknown-sender row, dismissible again, and each
+    /// re-appearance needs a fresh `msg_id` (§6.1 dedup refuses replays) plus radio presence — no amplification.
+    /// Friendships, the relay queue and the persisted dedup seen set are untouched.
+    @discardableResult
+    func dismissUnknownSender(_ senderId: Data) -> Int {
+        deleteConversation(with: senderId)
+    }
+
     /// Deletes every local message history. Paired friends and the §6.1 dedup set are kept.
     @discardableResult
     func deleteAllConversations() -> Int {
@@ -3660,6 +3698,35 @@ final class AppState: ObservableObject {
                     errorMessage = message
                     return .failure(QRScanError(message: message))
                 }
+                // QR-MUTUAL-SCAN-FALLBACK (DEBUG, default OFF): add the friend from the keys this very code carries
+                // and skip only the handshake round-trip. `QRMutualScanFallback.decide` is a pure function: with the
+                // flag off it returns `.existingPath` and every line below runs exactly as it does today.
+                #if DEBUG
+                if qrMutualScanFallbackEnabled {
+                    switch QRMutualScanFallback.decide(payload: payload, ownUserId: ownUserId, enabled: true) {
+                    case let .addLocally(seed):
+                        // The same writer, with the same four fields, that a completed handshake calls.
+                        let friend = addOrUpdateFriend(
+                            userId: seed.userId,
+                            name: seed.displayName,
+                            ed25519PublicKey: seed.ed25519PublicKey,
+                            x25519PublicKey: seed.x25519PublicKey
+                        )
+                        // Nothing is in flight: no outbound session, no queued FRIEND_REQ, no SAS timer to run.
+                        activeInitiatorPairing = nil
+                        let success = QRScanSuccess.pairedFriend(friend)
+                        statusBanner = success.message
+                        return .success(success)
+                    case let .refuse(refusal):
+                        // Fail closed, with the wording the existing path already uses for the same failure.
+                        let message = QRMutualScanFallback.refusalMessage(refusal)
+                        errorMessage = message
+                        return .failure(QRScanError(message: message))
+                    case .existingPath:
+                        break
+                    }
+                }
+                #endif
                 switch pairingEngine.scanDecision(peerUserId: userId, token: token) {
                 case .alreadyResponding:
                     // QR-PAIR-FIX: the friend's request is already on screen; answering it pairs both ways.
@@ -4609,7 +4676,15 @@ extension AppState {
     /// Opens Find for a paired friend: REQ every 2 s, best-for-navigation GPS, NI (UWB) for this friend only.
     func startFind(_ friendId: Data) {
         guard isPaired(friendId) else { return }
-        if findFriendId != nil { stopFind() }
+        // FIND-X-BUTTON-HANG (task aeb2124f): a previous Find is torn down SYNCHRONOUSLY here, not through
+        // `stopFind()`. The new session starts a few lines below, and `stopFind()` now defers its teardown one turn —
+        // so going through it would let the deferred block stop the NI session and the CoreMotion source this call
+        // just started. `publishFindClosed()` bumps `findStopGeneration`, so a teardown already queued for the old
+        // session skips itself instead of running twice.
+        if let previous = findFriendId {
+            publishFindClosed()
+            teardownFindSensors(for: previous)
+        }
         findFriendId = friendId
         findStartedAt = Date()
         resetFindWarmth()
@@ -4638,8 +4713,51 @@ extension AppState {
     }
 
     /// Leaves Find: no more 2 s REQ, GPS back to normal, NI session closed.
+    ///
+    /// FIND-X-BUTTON-HANG (task aeb2124f) — this used to publish the state and then do the sensor/NI teardown inline,
+    /// inside the tap handler, on the main thread. `uwbCoordinator.stopFind` invalidates a NearbyInteraction session
+    /// and `ownVelocitySource.stop()` stops CoreMotion: while those run nothing can redraw, so the `fullScreenCover`
+    /// stayed up and the X looked dead ("often does nothing or the screen appears to hang"). Worse, because
+    /// `findFriendId` was cleared first, a second tap during that window hit the guard below and returned silently —
+    /// the retry a user naturally makes was swallowed by design.
+    ///
+    /// Now the state change is published synchronously, so the dismissal is committed and animates on the render
+    /// server regardless of what the main thread does next, and the blocking teardown runs one turn later, guarded by
+    /// `findStopGeneration` so a Find opened in the meantime is never torn down by this stale block. Debug builds log
+    /// one `find_close` line per phase, so a single field tap answers handler ran / state was / teardown undid it.
     func stopFind() {
-        guard let id = findFriendId else { return }
+        guard let id = findFriendId else {
+            // The retry case: a tap that arrives after the state was published (i.e. during teardown). It is a no-op
+            // by design, and it is logged, because "the X did nothing" is exactly this line in a field log.
+            logFindClose(phase: EventLogger.FindCloseLogEvent.noop, friendPresent: false,
+                         turnActive: findTurnStartedAt != nil)
+            return
+        }
+        let turnActive = findTurnStartedAt != nil
+        publishFindClosed()
+        logFindClose(phase: EventLogger.FindCloseLogEvent.tap, friendPresent: true, turnActive: turnActive)
+        let generation = findStopGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + FindCloseTiming.teardownDelaySeconds) { [weak self] in
+            guard let self else { return }
+            guard self.findStopGeneration == generation else {
+                self.logFindClose(phase: EventLogger.FindCloseLogEvent.skipped, friendPresent: self.findFriendId != nil,
+                                  turnActive: false)
+                return
+            }
+            let startedAt = DispatchTime.now().uptimeNanoseconds
+            self.logFindClose(phase: EventLogger.FindCloseLogEvent.begin, friendPresent: self.findFriendId != nil,
+                              turnActive: false)
+            self.teardownFindSensors(for: id)
+            let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000)
+            self.logFindClose(phase: EventLogger.FindCloseLogEvent.end, friendPresent: self.findFriendId != nil,
+                              turnActive: false, elapsedMs: elapsedMs)
+        }
+    }
+
+    /// FIND-X-BUTTON-HANG: the cheap half of leaving Find — everything the Find screen draws from, and nothing that
+    /// talks to a framework. Runs synchronously, on the tap's own turn, so the cover can dismiss immediately.
+    private func publishFindClosed() {
+        findStopGeneration &+= 1
         findFriendId = nil
         findStartedAt = nil
         resetFindWarmth()
@@ -4652,6 +4770,12 @@ extension AppState {
         findTurnBearing = nil
         findUWBTask?.cancel()
         findUWBTask = nil
+    }
+
+    /// FIND-X-BUTTON-HANG: the half that blocks — NI session invalidation and the CoreMotion stop. Never call this on
+    /// the runloop turn of a tap: that is the freeze the X was reported with. `stopFind()` defers it; `startFind()`
+    /// calls it synchronously only because it must finish before the next session starts.
+    private func teardownFindSensors(for id: Data) {
         uwbCoordinator.stopFind(for: id)
         headingMonitor.setFindMode(false)
         ownVelocitySource.stop()
@@ -4659,6 +4783,14 @@ extension AppState {
         lastPromptState = nil
         if ownVelocity != nil { ownVelocity = nil }
         refreshRadar3BackgroundLocation()
+    }
+
+    /// FIND-X-BUTTON-HANG: the one field tap diagnostic. One line per phase, no peer id, no token.
+    private func logFindClose(phase: String, friendPresent: Bool, turnActive: Bool, elapsedMs: Int? = nil) {
+        #if DEBUG
+        eventLogger.logFindClose(phase: phase, friendPresent: friendPresent, turnActive: turnActive,
+                                 elapsedMs: elapsedMs)
+        #endif
     }
 
     // MARK: PIN-1 static friend pin (docs/spec/PIN-1.md)
