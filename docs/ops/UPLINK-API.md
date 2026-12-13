@@ -381,7 +381,7 @@ organizer overrides are lost. Clients MUST tolerate `404` on `/loc` and `0x0F` o
 | `HEAT_SIGNING_SEED_HEX` | public RFC 8032 demo seed | Ed25519 seed; **must** be replaced from a secret store. Using the demo seed logs a warning and is never valid for production data. |
 | `HEAT_ORGANIZER_TOKEN` | unset → `/organizer` disabled (`403 organizer_disabled`) | bearer token for `/organizer`; a token shorter than 16 characters logs a warning. Not exposed through the vhost. |
 | `HEAT_TRUSTED_PROXIES` | `127.0.0.1,::1` | comma-separated hops allowed to speak for the client via `CF-Connecting-IP`. Empty value = trust nobody (every request looks like the proxy). `*` logs a spoofing warning and MUST NOT be used. |
-| `HEAT_REEMIT_SEC` | `90` | snapshot cache/re-emit interval; changing it changes `reemit_sec` in §5 **and §6.3** plus the frame cadence (the signed frame itself is unaffected). |
+| `HEAT_REEMIT_SEC` | `90` | snapshot cache/re-emit interval; changing it changes `reemit_sec` in §5 **and §6.3** plus the frame cadence (the signed frame itself is unaffected). Must be a positive integer: any other value is rejected at boot with **one** warning log line naming it, and the server runs on the 90 s default (a NaN interval would otherwise cache the snapshot forever while `/health` reported `reemit_sec: null`). |
 | `HEAT_ZONES_PATH` | `fixtures/map/heat_zones.json` | zone fixture path (the installer keeps a copy outside the repo). |
 | `HEAT_ORG_KEYS_PATH` | `ios/LinkUp/Resources/org_keys.json` | public-key table path; the server refuses to start when the configured `key_id` is absent, and `install.sh` rewrites it with the derived public key. |
 
