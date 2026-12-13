@@ -2840,9 +2840,10 @@ class LinkUpBleService : Service(), Radar6FindBridge {
     internal fun appendLog(line: String) {
         ReleaseLogPolicy.emitLogcat(LOG_TAG, line)
         val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        val shown = ReleaseLogPolicy.redactLine(line)
         synchronized(messagesLock) {
             if (transportLogs.size >= 120) transportLogs.removeFirst()
-            transportLogs.addLast("[$ts] $line")
+            transportLogs.addLast("[$ts] $shown")
         }
         notifyUi()
     }
@@ -2942,4 +2943,26 @@ internal object ReleaseLogPolicy {
         } else {
             "Service initialized: user=${ownUserId.shortHex()}"
         }
+
+    /**
+     * PRIV-ANDROID-RINGLOG: `appendLog()` keeps the last 120 lines for the in-app log panel, and that
+     * ring is separate from logcat. Gating `emitLogcat()` therefore left a release build still holding
+     * friends' display names, the pairing SAS and peer ids in memory and on screen. Below debug, keep
+     * the shape of the diagnostic (the tag, the counters, the frame type) and drop the identifying
+     * parts. Debug builds are untouched: this is a diagnostic tool and it should stay one.
+     */
+    private val sasPattern = Regex("SAS=\\d+")
+    private val declinedPattern = Regex("(Declined pairing with ).*$")
+    private val nameBeforeSasPattern = Regex("from .*? \\(SAS=")
+    private val ownNamePattern = Regex("((?:Display name updated|Username onboarding complete): ).*$")
+    private val longHexPattern = Regex("[0-9a-f]{8,}")
+
+    fun redactLine(line: String, isDebug: Boolean = BuildConfig.DEBUG): String {
+        if (isDebug) return line
+        var out = sasPattern.replace(line, "SAS=***")
+        out = declinedPattern.replace(out, "$1<friend>")
+        out = nameBeforeSasPattern.replace(out, "from <friend> (SAS=")
+        out = ownNamePattern.replace(out, "$1<name>")
+        return longHexPattern.replace(out) { m -> m.value.take(3) + "\u2026" }
+    }
 }
