@@ -141,6 +141,13 @@ const PROBES = {
   ],
   'core/signal/gen_windowed.mjs': [
     { file: 'core/signal/windowed_hll.mjs', from: 'bucketCount: 8,', to: 'bucketCount: 7,' },
+  ],  'core/uwb/gen_uwb.mjs': [
+    // The contract's floor is this generator's premise: raise minAndroidApi from 31 to 32 and the
+    // 'android-at-floor' case (apiLevel 31, hardcoded on purpose so a moved floor cannot move its own
+    // input) flips its negotiate() verdict to unsupported, so the committed vectors must move. Without
+    // that case the mutation only changed the echoed constants.min_android_api and the probe would be a
+    // false green — the entry was missing on main entirely, which left this test red (found 2026-12-13).
+    { file: 'core/uwb/uwb.mjs', from: 'minAndroidApi: 31,', to: 'minAndroidApi: 32,' },
   ],
 };
 
