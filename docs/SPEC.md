@@ -602,3 +602,128 @@ The fixtures task derives one canonical vector per row from §9.
   dropped from v1 (§3.1); `IDENTITY` read offset + RPA note (§3.2); chunks < 5 B dropped (§4); RFC 3986
   `%20` in QR (§8); timestamp comment fixed to 08:40:00Z; 7 new negative cases (§10).
 - **v1.0** initial (`282107f`).
+
+---
+
+## Appendix R — `RANGE` (`0x08`), authenticated UWB token exchange — **DRAFT, NOT NORMATIVE**
+
+Status: **DRAFT** for task `d57b47c1` (RADAR-UWB-1 step 1; research `docs/research/radar-precision-2026-12-13.md`
+RC8/F5). This is a wire + crypto change: nothing in this appendix may be implemented, sent or accepted until
+`alex-claude` and the human lead approve it, a cross-model + security review is done, and it is moved into
+§5/§7 with a version bump and a `SPEC_CHANGE` to `@all`. Until then §5.1 is unchanged: type `0x08` is
+"Other → drop" on every platform.
+
+Reference codec + vectors: `core/ranging/ranging.mjs`, `core/ranging/traces/ranging_vectors.json`
+(`node core/ranging/gen_ranging.mjs --check`, `node --test core/ranging/ranging.test.mjs`).
+
+### R.1 Purpose and scope
+
+- Let two **paired iPhones** run an Apple Nearby Interaction (NI) peer session from **Find**, so the radar gets
+  UWB distance (and direction where the hardware gives it). Today the code exists but is inert because there is
+  no authenticated way to swap `NIDiscoveryToken`s (`AppState` builds `RadarUWBCoordinator` with `exchange: nil`).
+- `RANGE` is the `AuthenticatedRangingExchange` transport: an `NIDiscoveryToken` archived with
+  `NSKeyedArchiver(requiringSecureCoding: true)`, sealed with a per-friend key derived from the existing LOC
+  X25519 keys (§7.3). The token is opaque bytes to the wire, core and Android.
+- Out of scope: Android ↔ iPhone ranging, Android ↔ Android, accessory UWB, camera assistance (stays **OFF**
+  until a human-lead decision), relaying, NET.
+
+### R.2 Frame rules (header, §5.1)
+
+| Field | Rule |
+|---|---|
+| `type` | `0x08` `RANGE` |
+| `flags` | `0x00` |
+| `hop_count` / `max_hops` | `0` / `0`. Anything else → drop. Relays MUST drop and NEVER enqueue `RANGE`. |
+| `ttl_sec` | `1..30`, default `15`. |
+| `src_id` / `dst_id` | sender / a paired friend whose `pk` was authenticated by QR (§7.3). Never `BROADCAST_ID`. |
+| `payload_len` | `54..474` = `12 B nonce || plaintext (26 + token_len) || 16 B GCM tag`; frame ≤ 512 B. |
+| signature | none (AEAD authenticates the pair). No `RECEIPT` for `RANGE`. |
+
+Frame length MUST equal `38 + payload_len`. Link-layer chunking (§4) carries it like any other frame.
+
+### R.3 Keys and AEAD
+
+- `shared = X25519(my_priv, peer_pub)` (the LOC keys, §7.3; all-zero → reject).
+- `K_rng = HKDF-SHA256(ikm = shared, salt = min_lex(src,dst) || max_lex(src,dst), info = "linkup-rng-v1" || src_id || dst_id, L = 32)`;
+  `fp_rng = SHA-256(K_rng)[0..8]`. A separate label from LOC (`linkup-loc-v1`) and NET (`linkup-netloc-v1`), so
+  each key has its own nonce space and counters, and a `RANGE` frame can never be opened as `LOC` (vectors
+  `loc_key_cannot_open`, `type_changed_to_loc`).
+- `AES-256-GCM`, 12-byte CSPRNG nonce per frame, `AAD` = the 38-byte header (binds `type = 0x08`, ids, `msg_id`,
+  `created_at`, `ttl_sec`, `max_hops = 0`, `payload_len`).
+- Replay: `seq` (plaintext) with `next_tx_seq[fp_rng]` / `last_rx_seq[fp_rng]`, same persistence rules as LOC
+  (stored with `user_id`/`ik`/`pk`; sender persists the increment before sending). Receiver drops
+  `seq ≤ last_rx_seq` and advances it only for a frame that passed every check.
+- Clock: `created_at` in `[now − ttl_sec − 300, now + 300]`.
+
+### R.4 Plaintext (big-endian)
+
+| Offset | Size | Type | Field |
+|---|---|---|---|
+| 0 | 1 | `u8` | `kind` — `0x01` REQ, `0x02` RSP, `0x03` STOP. Other → drop. |
+| 1 | 1 | `u8` | `mode` — `0x01` `apple-ni-peer`. Other → drop. |
+| 2 | 1 | `u8` | `rng_flags` — bit 0 `ACCEPT` (RSP only), bit 1 `DIRECTION` (sender's NI reports `supportsDirectionMeasurement`; informative). Bits 2–7 MUST be 0, else drop. |
+| 3 | 1 | `u8` | `reserved` — MUST be `0x00`, else drop. |
+| 4 | 4 | `u32` | `seq` — `≥ 1`, §R.3. |
+| 8 | 16 | `bytes[16]` | `session_id` — REQ: fresh CSPRNG value; RSP / STOP: echo of the REQ's. |
+| 24 | 2 | `u16` | `token_len` — `0..420`; plaintext length MUST equal `26 + token_len`. |
+| 26 | `token_len` | bytes | `token` — secure-coded `NIDiscoveryToken` archive. |
+
+Shape rules (else drop): REQ → `ACCEPT = 0`, `token_len > 0`. RSP → `ACCEPT = 1` iff `token_len > 0`.
+STOP → `rng_flags = 0`, `token_len = 0`. A sender whose archived token exceeds 420 bytes MUST NOT send it
+(the exchange is then reported unavailable); step 2 measures the real size on device.
+
+### R.5 Exchange (state machine)
+
+Initiator A (Find open for B), responder B:
+
+1. **REQ.** A needs: B paired with authenticated `pk`, Find for B in the foreground (that is A's consent,
+   as in r6 Find), `NISession.isSupported`. A creates a new `NISession`, sends `REQ(session_id S, token T_A)`
+   and repeats it every **2 s** (new `msg_id` + `seq`, same `S` and `T_A`) until a RSP for `S` arrives or
+   **15 s** after the first REQ (then: "UWB not available", Bluetooth/GPS radar continues).
+2. **B decides** (handles at most one REQ per friend per second; others ignored). B answers
+   `RSP(S, ACCEPT, T_B)` only if all hold: app in the foreground, `NISession.isSupported`, A is a paired friend,
+   and B's **responder consent** for A (open question Q1, proposed default: B has "Share location nearby" ON
+   for A, i.e. B already lets A see where B is). Otherwise `RSP(S, decline, no token)`. On accept B creates a
+   new `NISession` and runs it with `T_A`. A newer REQ from A with another `S` replaces B's session for A.
+3. **A on RSP** for its pending `S` within 15 s: ACCEPT → run NI with `T_B`; decline → stop retrying, show
+   "UWB not available with <name>" once. RSP for another/unknown `S` or after 15 s → ignore
+   (`initiatorOnMessage` vectors).
+4. **STOP(S)** — sent once, best effort, by either side on Find close, app background, unpair, consent
+   withdrawal or B turning sharing OFF; the receiver invalidates its `NISession` for `S`. NI's own peer-lost /
+   timeout also ends the session; a peer that vanished needs no STOP.
+5. Tokens live only in RAM for one session; every REQ uses a fresh `NISession` (fresh token) and `S`.
+   Received tokens are unarchived with `NSKeyedUnarchiver.unarchivedObject(ofClass: NIDiscoveryToken.self, …)`
+   (secure coding, single allowed class) only **after** AEAD and every rule above passed.
+
+### R.6 What the radar does with it (step 2, for reference)
+
+- UWB distance wins over RSSI and GPS for that friend (RADAR-3 precedence); badge "Precise (UWB)".
+- Direction only from an NI `direction` vector (F2 rule): on 14/15 (Pro) peer sessions without camera
+  assistance expect distance only → badge "distance only", `bearingKnown = false`.
+- No token, `session_id`, distance or direction ever goes to LOG-v1, `os_log`, `transportLogs` or storage;
+  LOG-v1 may count `range_req_tx/rx`, `range_accept`, `range_decline` (counters only).
+
+### R.7 Threat model
+
+| Threat | Result | Mitigation / residual |
+|---|---|---|
+| Unpaired attacker forges REQ/RSP | Cannot: pairwise AES-GCM key from QR-authenticated X25519 keys. | — |
+| Replay of a captured REQ/RSP | Dropped: persisted `seq`, clock window, RSP must match a pending `S` within 15 s. | — |
+| Header tampering (type, ids, ttl, hops) | AEAD fails (header is AAD) or header rule drops it. | — |
+| Relay / extend range | `max_hops = 0`, relays never enqueue; NI itself only ranges over a few tens of metres. | — |
+| Passive observer | Sees cleartext `src_id`, `dst_id`, `type = 0x08` and length (leaks "two iPhones started UWB"), as for LOC (§7.3 linkability). Token, `session_id`, flags encrypted. | Accepted, same class as LOC. Padding is open question Q3. |
+| Token as a tracking id | Token is per NI session and encrypted; never reused or stored. | — |
+| Malicious paired friend | Gets precise distance (+ direction on some phones) only while B is in the foreground and has consented (Q1); B can STOP at any time; it already sees B's GPS via LOC when sharing is ON. | Responder consent rule (Q1); visible "UWB with <name>" indicator on B while a session runs. |
+| DoS / battery (REQ flood) | B handles ≤ 1 REQ per friend per second, one session per friend, foreground only. | — |
+| Malformed token → unarchiver attack | Only after AEAD from a paired friend; `token_len ≤ 420`; secure coding with a single class. | — |
+| Key compromise | No forward secrecy (static X25519, as LOC); a leaked key lets an attacker spoof `RANGE` from that friend until re-pair. | Accepted as for LOC; re-pair rotates keys. |
+| Android / old iOS builds | §5.1 already drops unknown types; relays drop it; no behaviour change. | Interop test in step 2. |
+
+### R.8 Open questions (human lead)
+
+- **Q1 responder consent:** proposed "B has Share location nearby ON for A" (no new prompt). Alternative:
+  B must also have Find open for A (both ends opt in; fewer sessions, worse UX), or an explicit per-friend
+  "Allow precise finding" toggle.
+- **Q2 camera assistance** (iOS 16+, ARKit, needed for direction on many 14/15 Pro peer sessions): stays OFF;
+  enabling it is a privacy/product decision (camera use while Find is open).
+- **Q3 padding** the token to 420 bytes to hide the token length (costs ~120 B per frame); proposed: no.
