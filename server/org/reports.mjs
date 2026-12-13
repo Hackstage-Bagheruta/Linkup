@@ -1,0 +1,138 @@
+/**
+ * ORG-BACKEND / ORG-REPORTS-SYNC (d2fa3447, 4bbac11d): LOW-6 frame store for the server.
+ *
+ * CONTRACT (teodor-mistral ruling, task 4bbac11d): reports are NOT a DTO designed here. LOW-6 §6 is
+ * authoritative and FRAME-based — phones already build REPORT/VOTE BCASTs (LOW-6b/c), the server
+ * accepts that exact frame hex, decodes it with `core/reports/report.mjs` (never a second decoder)
+ * and returns the same aggregates everybody counts: exact yes/no, thresholds, TTL, auto-expire.
+ *
+ * Reports carry the phone's own GPS fix at 1e-6 inside the festival bbox (LOW-6 §2). There is no
+ * free text, no map picking, and no coarse rounding on this path.
+ *
+ * SINGLE SOURCE OF TRUTH for categories, thresholds, TTLs and the anti-abuse window:
+ * core/reports/report.mjs (LOW-6, tasks 20231198 / 02a258ce).
+ */
+
+import {
+  CATEGORIES,
+  REPORT_CONSTANTS,
+  category as categoryOf,
+  decodeFrame,
+} from '../../core/reports/report.mjs';
+
+export { CATEGORIES, REPORT_CONSTANTS, decodeFrame };
+
+export const ORG_REPORT_CONSTANTS = Object.freeze({
+  /** Seconds a report's created_at may be ahead of the server (clock skew), per LOW-6 §6.1. */
+  maxFutureSkewSec: 60,
+  /** The desk list window: reports older than this are noise on the desk. */
+  deskWindowSec: 24 * 3600,
+  /** Pending votes waiting for a report to arrive (same cap as the phone-side ReportStore). */
+  maxPendingVotes: REPORT_CONSTANTS.maxPendingVotes,
+});
+
+const HEX16 = /^[0-9a-f]{16}$/;
+export const isReportId = (v) => typeof v === 'string' && HEX16.test(v);
+
+/** latE6/lonE6 -> 6-decimal strings (the wire is already 1e-6; never re-round further). */
+export const e6ToDegString = (e6) => (e6 / 1e6).toFixed(6);
+
+/**
+ * Decode a frame the phone built. Thin wrapper that keeps ONE decoder in the project.
+ * @returns {{ok:true, frame:object}|{ok:false, reason:string}}
+ */
+export function decodeReportFrame(frameHex, orgKeys) {
+  if (typeof frameHex !== 'string' || !/^[0-9a-f]+$/.test(frameHex)) return { ok: false, reason: 'frame_hex' };
+  const decoded = decodeFrame(frameHex, orgKeys);
+  if (!decoded.ok) return { ok: false, reason: decoded.reason };
+  return { ok: true, frame: decoded };
+}
+
+/** Cheap pre-checks the decoder leaves to the caller (LOW-6 §6.1: created_at window). */
+export function frameTimeError(frame, nowSec) {
+  if (frame.createdAt > nowSec + ORG_REPORT_CONSTANTS.maxFutureSkewSec) return 'future_timestamp';
+  if (frame.createdAt + frame.ttlSec < nowSec) return 'expired';
+  return null;
+}
+
+/** Count votes for one report: {yes, no}. */
+export function countVotes(voteRows) {
+  let yes = 0;
+  let no = 0;
+  for (const v of voteRows) (v.yes ? yes++ : no++);
+  return { yes, no };
+}
+
+/**
+ * LOW-6 §3 state machine, byte-for-byte the semantics of core/reports `ReportStore.state`:
+ *   resolved > expired (TTL, or No > Yes + 1) > escalated (yes >= threshold) > active.
+ */
+export function reportState({ resolvedAt, resolvedStatus, expiresAt, categoryCode, votes, nowSec }) {
+  const { yes, no } = votes;
+  const cat = categoryOf(categoryCode);
+  if (!cat) return { yes, no, status: 'unknown' };
+  // A desk closure keeps its own word: 'resolved' (confirmed) or 'dismissed' (organizer-only).
+  if (resolvedAt) return { yes, no, status: resolvedStatus === 'dismissed' ? 'dismissed' : 'resolved' };
+  if (nowSec >= expiresAt || no > yes + 1) return { yes, no, status: 'expired' };
+  if (yes >= cat.threshold) return { yes, no, status: 'escalated' };
+  return { yes, no, status: 'active' };
+}
+
+/** Public report DTO: the shape the ruling fixes for GET /device/v1/reports/active. */
+export function activeReportDto(row, voteRows, nowSec) {
+  const cat = categoryOf(row.category);
+  const votes = countVotes(voteRows);
+  const state = reportState({
+    resolvedAt: row.resolved_at,
+    resolvedStatus: row.resolution_status,
+    expiresAt: row.expires_at,
+    categoryCode: row.category,
+    votes,
+    nowSec,
+  });
+  return {
+    report_id: row.id,
+    category: row.category,
+    lat: e6ToDegString(row.lat_e6),
+    lon: e6ToDegString(row.lon_e6),
+    created_at: row.created_at,
+    expires_at: row.expires_at,
+    yes: state.yes,
+    no: state.no,
+    status: state.status,
+  };
+}
+
+/** Desk DTO: the public fields plus the organizer extras (threshold, age, TTL, resolution). */
+export function deskReportDto(row, voteRows, nowSec) {
+  const cat = categoryOf(row.category);
+  const base = activeReportDto(row, voteRows, nowSec);
+  return {
+    ...base,
+    id: base.report_id,
+    category_name: cat?.id ?? 'unknown',
+    threshold: cat?.threshold ?? null,
+    ttl_sec: cat?.ttlSec ?? 0,
+    votes_to_threshold: base.status === 'active'
+      ? Math.max(0, (cat?.threshold ?? 0) - base.yes)
+      : 0,
+    age_sec: Math.max(0, nowSec - row.created_at),
+    expires_in_sec: Math.max(0, row.expires_at - nowSec),
+    resolved: base.status === 'resolved' || base.status === 'dismissed',
+    resolution_status: row.resolution_status ?? (base.status === 'resolved' ? 'resolved' : null),
+    resolved_at: row.resolved_at ?? null,
+    resolved_by: row.resolved_by ?? null,
+    resolution_frame_hex: row.resolution_frame ?? null,
+  };
+}
+
+/**
+ * Anti-abuse ceilings the server enforces on top of LOW-6's per-device rules:
+ *  - REPORT: REPORT_CONSTANTS.rateLimitReports per REPORT_CONSTANTS.rateLimitWindowSec (3 / 10 min);
+ *  - VOTE: one vote per report per device (enforced by the votes primary key), 60 votes/hour/device.
+ */
+export function reportRateExceeded(recentTimestamps, nowSec) {
+  const window = REPORT_CONSTANTS.rateLimitWindowSec;
+  const recent = recentTimestamps.filter((t) => Math.abs(nowSec - t) < window);
+  return recent.length >= REPORT_CONSTANTS.rateLimitReports;
+}
