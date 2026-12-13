@@ -48,6 +48,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.PopupMenu
 import android.widget.Toast
 import org.linkup.app.ble.BlePermissions
 import org.linkup.app.ble.BluetoothEnableRoute
@@ -88,6 +89,15 @@ import org.linkup.app.protocol.FindCompass
 import org.linkup.app.protocol.FindWarmth
 import org.linkup.app.protocol.HeatmapSyncSettings
 import org.linkup.app.protocol.PairingPromptState
+import org.linkup.app.protocol.ParsedPin
+import org.linkup.app.protocol.ParsedPinMessage
+import org.linkup.app.protocol.PinFix
+import org.linkup.app.protocol.PinGuidance
+import org.linkup.app.protocol.PinLinkCodec
+import org.linkup.app.protocol.PinLinkException
+import org.linkup.app.protocol.PinStatus
+import org.linkup.app.protocol.PinStrings
+import org.linkup.app.protocol.GuidanceState
 import org.linkup.app.protocol.Radar3
 import org.linkup.app.protocol.WarmthLevel
 import org.linkup.app.protocol.WarmthState
@@ -98,6 +108,7 @@ import org.linkup.app.protocol.ReportStatus
 import org.linkup.app.protocol.UsernameValidationResult
 import org.linkup.app.protocol.UsernameValidator
 import org.linkup.app.signal.CompassAccuracy
+import org.linkup.app.signal.CompassMath
 import org.linkup.app.signal.RadarHeading
 import org.linkup.app.ui.AnnouncementsNavController
 import org.linkup.app.ui.AnnouncementsNavSnapshot
@@ -2011,32 +2022,88 @@ class MainActivity : Activity(), LinkUpUiListener {
             ?.points?.firstOrNull { it.peerIdHex == peerIdHex }
         updateRadar6FindWarmth(snapshot)
         radar6TurnRssiDbm = snapshot?.rssiDbm?.roundToInt()
-        // FIND-COMPASS: one arrow, and only when the bearing and the current heading are both
-        // usable. `point` is the r6 point; a snapshot without a point is a list row.
-        val compassPlot: CompassPlot? = point?.let {
-            CompassPlot.Point(
-                bearingDeg = it.bearingDeg,
-                bearingKnown = it.bearingKnown,
-                haloM = it.haloM,
-                label = it.label,
+        // PIN-1 (static pin) wins when the friend has one: the compass points from OUR live
+        // position toward the fixed pin and shows the remaining distance. Without a pin the
+        // existing FIND-COMPASS r6 plot remains the source.
+        val nowSec = System.currentTimeMillis() / 1000L
+        var compassArrowDeg: Double? = null
+        var compassMode = CompassMode.NO_DATA
+        var compassLabel: String? = null
+        var compassHint: String? = null
+        var compassAccuracyM: Double? = null
+        val pin = radar6FindPeerBytes?.let { latestPin(it, radar6FindPeerName ?: "") }
+        if (pin != null) {
+            val own = (bleService as? LinkUpBleService)?.ownRadarFix(nowSec)
+            val guidance = PinLinkCodec.pinGuidance(
+                ownLat = own?.lat,
+                ownLon = own?.lon,
+                ownAccM = own?.fix?.accuracyM,
+                pin = pin,
+                now = nowSec.toDouble(),
             )
-        } ?: snapshot?.let {
-            CompassPlot.ListRow(
-                distanceM = it.distanceM,
-                label = it.label ?: "Nearby, no direction",
+            compassLabel = guidance.label
+            // v1.1: accuracy is shown, never used to hide the arrow.
+            compassAccuracyM = own?.fix?.accuracyM?.plus(pin.acc.toDouble())
+            val bleNearby = guidance.bleCloseRange && point?.sources?.contains("ble") == true
+            when (guidance.state) {
+                GuidanceState.ARROW -> {
+                    val bearing = guidance.bearingDeg
+                    if (bearing != null) {
+                        compassMode = CompassMode.ARROW
+                        compassArrowDeg = CompassMath.normalizeAngleDeg(bearing - currentHeadingDeg)
+                        compassHint = if (bleNearby) "Bluetooth nearby" else null
+                    } else {
+                        compassMode = CompassMode.LOOK_AROUND
+                        compassHint = "Direction unknown here"
+                    }
+                }
+                GuidanceState.ARRIVED -> {
+                    compassMode = CompassMode.LOOK_AROUND
+                    compassHint = if (bleNearby) "Bluetooth nearby" else null
+                }
+                GuidanceState.EXPIRED,
+                GuidanceState.NO_FIX,
+                -> {
+                    compassMode = CompassMode.LOOK_AROUND
+                    compassHint = guidance.label
+                }
+            }
+        } else {
+            // FIND-COMPASS: one arrow, and only when the bearing and the current heading are both
+            // usable. `point` is the r6 point; a snapshot without a point is a list row.
+            val compassPlot: CompassPlot? = point?.let {
+                CompassPlot.Point(
+                    bearingDeg = it.bearingDeg,
+                    bearingKnown = it.bearingKnown,
+                    haloM = it.haloM,
+                    label = it.label,
+                )
+            } ?: snapshot?.let {
+                CompassPlot.ListRow(
+                    distanceM = it.distanceM,
+                    label = it.label ?: "Nearby, no direction",
+                )
+            }
+            // F2 ruling (Radar6HeadingAccuracyTest): Android's SensorManager accuracy is a 0..3
+            // LEVEL, not degrees, so it must not be fed to the degree gate. Unknown counts as usable;
+            // the r6 plot already applied the F2/F1 gates to bearingKnown.
+            val compass = FindCompass.tick(
+                plot = compassPlot,
+                headingDeg = currentHeadingDeg,
+                headingAccuracyDeg = null,
+                prevState = radar6CompassState,
+                now = nowSec,
             )
+            radar6CompassState = compass.state
+            compassArrowDeg = compass.arrowDeg
+            compassMode = compass.mode
+            compassLabel = compass.label
+            compassHint = when (compass.mode) {
+                CompassMode.ARROW -> null
+                CompassMode.LOOK_AROUND -> "Look around \u2014 direction unknown, follow the warmth"
+                CompassMode.NO_DATA -> "No recent location for this friend"
+            }
         }
-        // F2 ruling (Radar6HeadingAccuracyTest): Android's SensorManager accuracy is a 0..3
-        // LEVEL, not degrees, so it must not be fed to the degree gate. Unknown counts as usable;
-        // the r6 plot already applied the F2/F1 gates to bearingKnown.
-        val compass = FindCompass.tick(
-            plot = compassPlot,
-            headingDeg = currentHeadingDeg,
-            headingAccuracyDeg = null,
-            prevState = radar6CompassState,
-            now = System.currentTimeMillis() / 1000L,
-        )
-        radar6CompassState = compass.state
         // LOC-RSSI-EST C2: once a cone exists it wins over the (possibly absent) GPS arrow.
         val turnEstimate = bridge.radar6TurnEstimate()
         if (turnEstimate != null && radar6TurnActive) {
@@ -2053,21 +2120,16 @@ class MainActivity : Activity(), LinkUpUiListener {
             imprecise = snapshot?.imprecise == true,
             isListEntry = isListEntry,
         )
-        val compassHint = when (compass.mode) {
-            CompassMode.ARROW -> null
-            CompassMode.LOOK_AROUND -> "Look around \u2014 direction unknown, follow the warmth"
-            CompassMode.NO_DATA -> "No recent location for this friend"
-        }
         overlay.update(
-            relativeBearingDeg = compass.arrowDeg,
+            relativeBearingDeg = compassArrowDeg,
             distanceM = snapshot?.distanceM ?: point?.distanceM,
             ageSec = snapshot?.ageSec,
-            accuracyM = snapshot?.accuracyM ?: point?.haloM,
-            label = compass.label ?: snapshot?.label ?: point?.label,
+            accuracyM = compassAccuracyM ?: snapshot?.accuracyM ?: point?.haloM,
+            label = compassLabel ?: snapshot?.label ?: point?.label,
             warmth = radar6FindWarmthState,
             sourceLabel = hints?.label,
             impreciseHint = hints?.detail,
-            compassMode = compass.mode,
+            compassMode = compassMode,
             compassHint = compassHint,
             turn = Radar6FindOverlay.TurnUi(
                 active = radar6TurnActive,
@@ -3917,6 +3979,20 @@ class MainActivity : Activity(), LinkUpUiListener {
             stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
         }
+        // PIN-1: explicit "Send location" / "Request location"; every send is a user tap.
+        val pinMenuBtn = TextView(this).apply {
+            text = "\uD83D\uDCCD"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(textColor)
+            background = rounded(surface, 20, dividerColor)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Location actions"
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(8) }
+            setOnClickListener { showPinActions(it) }
+        }
+        composerRow.addView(pinMenuBtn)
         composerRow.addView(conversationInput)
         composerRow.addView(conversationSendBtn)
         composerWrap.addView(composerRow)
@@ -4264,8 +4340,17 @@ class MainActivity : Activity(), LinkUpUiListener {
                     dp(6),
                 )
             }
-            val meetCard = MeetLinkCodec.parseMessage(m.text)
-            if (meetCard != null) {
+            val nowSec = System.currentTimeMillis() / 1000L
+            val pinCard = PinLinkCodec.parsePinMessage(m.text)
+            val meetCard = if (pinCard == null) MeetLinkCodec.parseMessage(m.text) else null
+            if (pinCard is ParsedPinMessage.Pin &&
+                PinLinkCodec.pinStatus(pinCard.value.t, nowSec.toDouble()) == PinStatus.FUTURE
+            ) {
+                // PIN-1 §4.3: a future pin is shown as plain text; the compass does not use it.
+                row.addView(pinPlainText(m.text, m.isOutgoing))
+            } else if (pinCard != null) {
+                row.addView(buildPinMessageBubble(pinCard, m, friendName))
+            } else if (meetCard != null) {
                 row.addView(buildMeetMessageBubble(meetCard, m.isOutgoing))
             } else {
                 row.addView(TextView(this).apply {
@@ -4374,6 +4459,219 @@ class MainActivity : Activity(), LinkUpUiListener {
                 openMeetLocationOnMap(card)
             }
         }
+    }
+
+    private fun pinPlainText(text: String, isOutgoing: Boolean): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(textColor)
+        textSize = 15f
+        background = if (isOutgoing) LinkUpTheme.ownBubble(this@MainActivity) else rounded(surface, 16)
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+    }
+
+    /**
+     * PIN-1 card (docs/spec/PIN-1.md §4): pin -> venue/age + Find when fresh; request -> Accept/Decline
+     * (never an automatic reply); decline -> text only. A future pin is handled as plain text by the caller.
+     */
+    private fun buildPinMessageBubble(
+        card: ParsedPinMessage,
+        msg: org.linkup.app.ble.DeliveredMessageItem,
+        friendName: String,
+    ): LinearLayout {
+        val nowSec = System.currentTimeMillis() / 1000L
+        val peer = msg.peerUserId ?: conversationNav.openPeerId()
+        val bubble = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = if (msg.isOutgoing) LinkUpTheme.ownBubble(this@MainActivity) else rounded(surface, 16)
+            setPadding(dp(12), dp(9), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(dp(264), LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        fun addLine(text: String, color: Int = textColor, bold: Boolean = false, size: Float = 14f) {
+            if (text.isBlank()) return
+            bubble.addView(TextView(this).apply {
+                this.text = text
+                setTextColor(color)
+                textSize = size
+                if (bold) setTypeface(null, Typeface.BOLD)
+                setPadding(0, dp(2), 0, dp(2))
+            })
+        }
+        fun addButton(label: String, primary: Boolean, onClick: () -> Unit) {
+            val button = TextView(this).apply {
+                text = label
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setTextColor(if (primary) LinkUpTheme.onAccent else accent)
+                background = rounded(
+                    if (primary) accent else withAlpha(accent, 0.14f),
+                    10,
+                )
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onClick() }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                )
+            }
+            bubble.addView(button)
+        }
+        when (card) {
+            is ParsedPinMessage.Pin -> {
+                val pin = card.value
+                val status = PinLinkCodec.pinStatus(pin.t, nowSec.toDouble())
+                addLine(pin.sentence, textColor, size = 15f)
+                addLine(
+                    "Location pin \u00B7 ${PinStrings.venueName(pin.venueId)} \u00B7 ${pinAgeLabel(pin.t, nowSec)}",
+                    secondary,
+                    size = 11f,
+                )
+                if (status == PinStatus.EXPIRED) {
+                    addLine(PinStrings.EXPIRED, red, bold = true, size = 12f)
+                } else if (status == PinStatus.FRESH && !msg.isOutgoing && peer != null) {
+                    addButton(PinStrings.FIND, primary = true) {
+                        startRadar6Find(peer.toHex(), friendName)
+                    }
+                }
+            }
+            is ParsedPinMessage.Request -> {
+                addLine(card.sentence, textColor, size = 15f)
+                addLine("Location request", secondary, size = 11f)
+                if (msg.isOutgoing) {
+                    addLine("Request sent", secondary, size = 12f)
+                } else if (peer != null) {
+                    val fix = ownPinFix(nowSec)
+                    if (fix == null) {
+                        addLine(PinStrings.WAITING_FOR_FIX, secondary, size = 12f)
+                    } else {
+                        val row = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            setPadding(0, dp(6), 0, 0)
+                        }
+                        val accept = TextView(this).apply {
+                            text = PinStrings.ACCEPT
+                            textSize = 13f
+                            setTypeface(null, Typeface.BOLD)
+                            gravity = Gravity.CENTER
+                            setTextColor(LinkUpTheme.onAccent)
+                            background = rounded(accent, 10)
+                            setPadding(dp(10), dp(8), dp(10), dp(8))
+                            isClickable = true
+                            isFocusable = true
+                            setOnClickListener { sendPinTo(peer, friendName) }
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                marginEnd = dp(6)
+                            }
+                        }
+                        val decline = TextView(this).apply {
+                            text = PinStrings.DECLINE
+                            textSize = 13f
+                            setTypeface(null, Typeface.BOLD)
+                            gravity = Gravity.CENTER
+                            setTextColor(accent)
+                            background = rounded(withAlpha(accent, 0.14f), 10)
+                            setPadding(dp(10), dp(8), dp(10), dp(8))
+                            isClickable = true
+                            isFocusable = true
+                            setOnClickListener { sendPinDecline(peer, friendName) }
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        }
+                        row.addView(accept)
+                        row.addView(decline)
+                        bubble.addView(row)
+                    }
+                }
+            }
+            is ParsedPinMessage.Decline -> {
+                addLine(PinStrings.DECLINED, secondary, bold = true, size = 12f)
+                addLine(card.sentence, textColor, size = 15f)
+            }
+        }
+        return bubble
+    }
+
+    private fun pinAgeLabel(t: Long, nowSec: Long): String {
+        val age = (nowSec - t).coerceAtLeast(0L)
+        return when {
+            age < 60 -> "just now"
+            age < 3600 -> "${age / 60} min ago"
+            else -> "${age / 3600} h ago"
+        }
+    }
+
+    /** Latest pin (any status) in the conversation with [peer], for the compass. */
+    private fun latestPin(peer: Bytes8, friendName: String): ParsedPin? {
+        val svc = bleService ?: return null
+        return svc.getMessagesForPeer(peer, friendName)
+            .mapNotNull { (PinLinkCodec.parsePinMessage(it.text) as? ParsedPinMessage.Pin)?.value }
+            .maxByOrNull { it.t }
+    }
+
+    /** The sender's own current fix, with the fix's own timestamp, or null when it cannot be shared. */
+    private fun ownPinFix(nowSec: Long): PinFix? {
+        val svc = bleService ?: return null
+        val own = svc.ownRadarFix(nowSec) ?: return null
+        return PinFix(
+            lat = own.lat,
+            lon = own.lon,
+            accM = own.fix.accuracyM,
+            t = (nowSec - own.fix.age).toDouble(),
+        )
+    }
+
+    private fun sendPinTo(peer: Bytes8, friendName: String) {
+        val svc = bleService ?: return
+        val nowSec = System.currentTimeMillis() / 1000L
+        val fix = ownPinFix(nowSec) ?: run {
+            Toast.makeText(this, PinStrings.WAITING_FOR_FIX, Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val text = PinLinkCodec.formatPinMessage(PinStrings.PIN_SENTENCE, fix, nowSec.toDouble()).message
+            svc.sendMessage(peer, text)
+            refreshConversationAfterPin(svc, friendName)
+        } catch (e: PinLinkException) {
+            val msg = when (e.code) {
+                "out_of_bounds" -> "Your location is outside the venue."
+                "invalid_accuracy", "accuracy_too_poor" -> "Your location accuracy is too poor to share."
+                else -> PinStrings.WAITING_FOR_FIX
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun sendPinDecline(peer: Bytes8, friendName: String) {
+        val svc = bleService ?: return
+        svc.sendMessage(peer, PinLinkCodec.formatDeclineMessage(PinStrings.DECLINE_SENTENCE).message)
+        refreshConversationAfterPin(svc, friendName)
+    }
+
+    private fun showPinActions(anchor: android.view.View) {
+        val peer = conversationNav.openPeerId() ?: return
+        val name = conversationTitleView.text?.toString()?.takeIf { it.isNotBlank() } ?: peer.shortHex()
+        val popup = PopupMenu(this, anchor)
+        popup.menu.add(0, 1, 0, PinStrings.SEND_LOCATION)
+        popup.menu.add(0, 2, 1, PinStrings.REQUEST_LOCATION)
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> sendPinTo(peer, name)
+                2 -> sendPinRequest(peer, name)
+            }
+            true
+        }
+        popup.show()
+    }
+
+    private fun sendPinRequest(peer: Bytes8, friendName: String) {
+        val svc = bleService ?: return
+        svc.sendMessage(peer, PinLinkCodec.formatRequestMessage(PinStrings.REQUEST_SENTENCE).message)
+        refreshConversationAfterPin(svc, friendName)
+    }
+
+    private fun refreshConversationAfterPin(svc: org.linkup.app.ble.LinkUpBleService, friendName: String) {
+        renderOpenConversationPage(svc, svc.peerRegistry.snapshots().filter { it.isPaired }, forceScrollBottom = true)
     }
 
     private fun openMeetLocationOnMap(card: ParsedMeetLink) {
