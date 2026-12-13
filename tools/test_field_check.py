@@ -3,8 +3,12 @@
 
 The point of these tests is that the analyser cannot quietly always-pass:
 
-* a synthetic log built to pass the two log-checkable criteria must exit 0 with FC-1/FC-6 PASS,
-* a synthetic log built to fail them must exit 1 with FC-1 and FC-6 FAIL,
+* a synthetic log built to pass the three log-checkable criteria must exit 0 with FC-1/FC-2/FC-6
+  PASS,
+* a synthetic log built to fail them must exit 1 with FC-1 and FC-6 FAIL, and a log with a drawn
+  bearing indoors must turn FC-2 FAIL (the row is graded, not assumed),
+* FC-2 reports NO-DATA -- never PASS -- when `detail.bearing` is absent, non-boolean or only
+  partially logged, because an older build is not evidence that no bearing was drawn,
 * a log with no `radar_plot` at all must exit 3 (inconclusive), never 0,
 * no rendered output may contain a device id, peer address or coordinate,
 * the ported CAL-2 flap counter and the turn-lag model must still show the effects the research
@@ -54,7 +58,16 @@ def rec(ts_ms, ev, peer=None, detail=None, dev=DEV_A, os_name="ios"):
 
 
 def radar_plot(ts_ms, peer, **detail):
-    base = {"halo_b": "le20", "gps_dist_b": "gt250", "rssi_b": "gt65", "label": "close", "rssi_override": True}
+    base = {
+        "halo_b": "le20",
+        "gps_dist_b": "gt250",
+        "rssi_b": "gt65",
+        "label": "close",
+        "rssi_override": True,
+        # `Plot.bearingKnown` -> LOG-v1 detail.bearing (core/radar/radar.mjs, LOC-FUSE section 8).
+        # False is the indoors-correct value: no direction drawn.
+        "bearing": False,
+    }
     base.update(detail)
     return rec(ts_ms, "radar_plot", peer=peer, detail=base)
 
@@ -150,7 +163,9 @@ class PassingLogTest(unittest.TestCase):
         )
         rows = rows_by_id(out)
         self.assertEqual(rows["FC-1"]["status"], "PASS", out)
+        self.assertEqual(rows["FC-2"]["status"], "PASS", out)
         self.assertEqual(rows["FC-6"]["status"], "PASS", out)
+        self.assertIn("bearing shown 0", rows["FC-2"]["aggregate"], out)
         self.assertEqual(code, 0, out)
         # The human-readable rendering carries the same verdict.
         _code, table, _err = run_tool(passing_log(), segments=["side=0-120", "40m=300-400"], as_json=False)
@@ -160,9 +175,63 @@ class PassingLogTest(unittest.TestCase):
     def test_passing_log_manual_rows_are_not_pass(self):
         _code, out, _err = run_tool(passing_log(), segments=["side=0-120", "40m=300-400"])
         rows = rows_by_id(out)
-        for row_id in ("FC-2", "FC-3", "FC-4", "FC-5"):
+        for row_id in ("FC-3", "FC-4", "FC-5"):
             self.assertEqual(rows[row_id]["status"], "MANUAL", out)
             self.assertTrue(rows[row_id]["why"], out)
+        # FC-2 left the manual set on purpose: it is graded from detail.bearing now, so a MANUAL
+        # row here would mean the analyser silently reverted to the stale contract.
+        self.assertNotEqual(rows["FC-2"]["status"], "MANUAL", out)
+
+
+class BearingCriterionTest(unittest.TestCase):
+    """FC-2 (no bearing indoors) is graded from `radar_plot.detail.bearing`, never assumed."""
+
+    def test_bearing_drawn_indoors_fails(self):
+        records = passing_log()
+        # One side-by-side tick where the phone drew a direction.
+        records[3]["detail"]["bearing"] = True
+        code, out, _err = run_tool(records, segments=["side=0-120", "40m=300-400"])
+        rows = rows_by_id(out)
+        self.assertEqual(rows["FC-2"]["status"], "FAIL", out)
+        self.assertIn("bearing shown 1", rows["FC-2"]["aggregate"], out)
+        self.assertIn("bearing_known=false", rows["FC-2"]["why"], out)
+        self.assertEqual(code, 1, out)
+
+    def test_bearing_key_absent_is_no_data_not_pass(self):
+        records = passing_log()
+        for record in records:
+            record["detail"].pop("bearing", None)
+        code, out, _err = run_tool(records, segments=["side=0-120", "40m=300-400"])
+        rows = rows_by_id(out)
+        self.assertEqual(rows["FC-2"]["status"], "NO-DATA", out)
+        self.assertIn("absent on all", rows["FC-2"]["aggregate"], out)
+        self.assertEqual(code, 3, out)
+
+    def test_bearing_non_boolean_is_no_data(self):
+        records = passing_log()
+        for record in records:
+            if "bearing" in record["detail"]:
+                record["detail"]["bearing"] = "yes"
+        code, out, _err = run_tool(records, segments=["side=0-120", "40m=300-400"])
+        rows = rows_by_id(out)
+        self.assertEqual(rows["FC-2"]["status"], "NO-DATA", out)
+        self.assertIn("not a boolean", rows["FC-2"]["aggregate"], out)
+        self.assertEqual(code, 3, out)
+
+    def test_bearing_logged_only_partially_is_no_data(self):
+        records = passing_log()
+        # Exactly one side-by-side tick lost the flag: the log is inconsistent, so it is not gradable.
+        dropped = 0
+        for record in records:
+            if record["ev"] == "radar_plot" and record["ts_ms"] <= T0 + 120_000:
+                record["detail"].pop("bearing", None)
+                dropped += 1
+                break
+        self.assertEqual(dropped, 1)
+        _code, out, _err = run_tool(records, segments=["side=0-120", "40m=300-400"])
+        rows = rows_by_id(out)
+        self.assertEqual(rows["FC-2"]["status"], "NO-DATA", out)
+        self.assertIn("only 17/18", rows["FC-2"]["aggregate"], out)
 
 
 class FailingLogTest(unittest.TestCase):
@@ -191,6 +260,7 @@ class NoDataTest(unittest.TestCase):
         code, out, _err = run_tool(records, segments=["side=0-120"])
         rows = rows_by_id(out)
         self.assertEqual(rows["FC-1"]["status"], "NO-DATA", out)
+        self.assertEqual(rows["FC-2"]["status"], "NO-DATA", out)
         self.assertEqual(rows["FC-6"]["status"], "NO-DATA", out)
         self.assertEqual(code, 3, out)
 

@@ -68,4 +68,4 @@ python3 tools/radar/field_check.py --json --segment side=12:04:00-12:06:00 phone
 python3 -m unittest tools/test_field_check.py
 ```
 
-`FC-1` (`rssi_override` coverage side by side ≥ 95 %) and `FC-6` (LOC-FAR state flips ≤ 2/h) are graded from `radar_plot`; `FC-2`…`FC-5` are reported `MANUAL` because LOG-v1 carries no bearing flag, ring/zoom geometry, turn capture or accuracy bucket (filed as `7364ffd4`). Exit codes: `0` pass, `1` fail, `2` bad input, `3` inconclusive (no data for a graded criterion).
+`FC-1` (`rssi_override` coverage side by side ≥ 95 %), `FC-2` (`radar_plot.detail.bearing` false on every tick, `NO_DATA` when the key is absent) and `FC-6` (LOC-FAR state flips ≤ 2/h) are graded from `radar_plot`; `FC-3`…`FC-5` are reported `MANUAL` because LOG-v1 carries no ring/zoom geometry, turn capture or accuracy bucket (filed as `7364ffd4`). Exit codes: `0` pass, `1` fail, `2` bad input, `3` inconclusive (no data for a graded criterion).

@@ -20,7 +20,7 @@ Grading short form: **FC-1 … FC-6** are the criteria, in the order of §3.
 | ID | Criterion (short) | Graded by | Threshold |
 |---|---|---|---|
 | FC-1 | Indoors side by side: `rssi_override`/contradicted share of `radar_plot` ticks | LOG | ≥ 95 % |
-| FC-2 | No bearing shown indoors | SCREENSHOT | none shown |
+| FC-2 | No bearing shown indoors | LOG (`radar_plot.detail.bearing`) | every tick `false` |
 | FC-3 | Label equals the drawn ring position | SCREENSHOT | within one ring |
 | FC-4 | Turn 360 cone vs true bearing, both directions | SCREENSHOT | within ±30° |
 | FC-5 | Outdoors 40 m, GPS accuracy ≤ 10 m: arrow vs true bearing | SCREENSHOT | within ±30° |
@@ -228,8 +228,8 @@ Segment bounds are either local clock times (as above) or seconds from the log's
 (`side=0-120`). The labels containing `side` and `out`/`40` select the graded/advisory windows; the
 other labels only limit the window.
 
-- **Look at:** the table. `FC-1` and `FC-6` are graded; `FC-2`…`FC-5` are `MANUAL` (they come from
-  your screenshots); `ADV-*` rows are evidence, never a verdict.
+- **Look at:** the table. `FC-1`, `FC-2` and `FC-6` are graded; `FC-3`…`FC-5` are `MANUAL` (they
+  come from your screenshots); `ADV-*` rows are evidence, never a verdict.
 - **Record:** paste the whole output into §7. Attach **only the analyser output** to the bus — never
   the raw JSONL, which contains device ids and pairing material.
 - **If it fails:** exit `1` = a graded criterion failed (see the step-level mapping above for which
@@ -257,7 +257,7 @@ Shape of the output (synthetic pass fixture, `python3 -m unittest tools/test_fie
 
 ```
 FC-1       Indoors side by side: rssi_override/contradicted >= 95% of radar_plot ticks  PASS  18 ticks · override 100.0% (need >= 95.0%) · strong-RSSI+far-GPS but no override 0.0% · 2 peer(s)
-FC-2       Indoors: no bearing is shown                                   MANUAL  not in LOG-v1
+FC-2       Indoors: no bearing is shown                                   PASS  18 ticks · bearing shown 0 · hidden 18 (100.0%) · 2 peer(s)
 …
 FC-6       Standing still: LOC-FAR state flips <= 2/h                     PASS   worst 0 flips in 120 s = 0.0/h (need <= 2.0/h) · mean 0.0/h · 2 peer(s)
 ADV-CAL2   Advisory: CAL-2 -65 dBm crossings per hour (flap.py replay)    PASS   worst strict 0.0/h · worst -65/-72 dBm hysteresis 0.0/h · 2 peer(s)
@@ -266,13 +266,14 @@ ADV-TURN   Advisory: modelled Turn-360 lag bias at this log's advert rate PASS  
 
 ## 6. What LOG-v1 cannot answer today (filed, not faked)
 
-Four of the six criteria are not readable from a LOG-v1 export as it exists today. Rather than
+Three of the six criteria are not readable from a LOG-v1 export as it exists today. Rather than
 invent a field, they are graded by the screenshots above and the log gap is filed as task
-**`7364ffd4` (LOG-RADAR-FIELDS)**.
+**`7364ffd4` (LOG-RADAR-FIELDS)**. FC-2 used to be on this list and is not any more:
+`radar_plot.detail.bearing` carries `Plot.bearingKnown` and has been in LOG-v1 since `65e0fb4`
+(RADAR-PRECISION), documented in `docs/spec/LOC-FUSE.md` §8, so the analyser grades it.
 
 | ID | Why the log cannot answer it |
 |---|---|
-| FC-2 | `radar_plot.detail` carries `halo_b`, `gps_dist_b`, `rssi_b`, `label`, `rssi_override` and nothing else (`docs/spec/LOC-FUSE.md` §8) — there is no bearing flag. |
 | FC-3 | Neither the drawn ring radius nor the chosen zoom range is logged, so "label equals the drawn ring" is a geometry claim only the screen can settle. |
 | FC-4 | Turn-360 captures heading/RSSI pairs in RAM; LOG-v1 has no turn event. The `ADV-TURN` row models the filter lag for this log's advert rate, which is evidence, not a measurement of the cone error. |
 | FC-5 | No own/peer accuracy bucket and no truth bearing are logged (F6 proposes the accuracy buckets). |
@@ -283,6 +284,9 @@ Two build caveats that change how a row reads:
   so a high *strong-RSSI+far-GPS but no override* share is the expected RC7 gap, not a wiring bug.
 - `FC-1` grades the `rssi_override` key. If RADAR-PRECISION-1 renames it, the row reads 0 % and the
   fix belongs in the analyser and its vectors — never add a fallback key that can silently pass.
+- `FC-2` grades `detail.bearing`, boolean-only. A log with **no** `bearing` key on a tick, or a
+  non-boolean value, is `NO_DATA` with the reason printed — never `PASS`: an older build is not
+  evidence that no bearing was drawn.
 - `radar_plot` is throttled to one record per friend per 30 s *unless the detail changes* (LOC-FUSE
   §8), so a 2-minute position yields ≳ 4 ticks per friend and the flip count is a state count, not a
   sample rate.
@@ -307,11 +311,12 @@ Two build caveats that change how a row reads:
 | Criterion | Verdict | Evidence |
 |---|---|---|
 | FC-1 override/contradicted ≥ 95 % | | analyser `FC-1` |
-| FC-2 no bearing indoors | | screenshots §4 steps 2–5 |
+| FC-2 no bearing indoors | | analyser `FC-2` (+ screenshots §4 steps 2–5 if `NO_DATA`) |
 | FC-3 label vs ring | | screenshots §4 steps 3, 5 |
 | FC-4 turn 360 within ±30° both ways | | screenshots §4 step 4 |
 | FC-5 40 m arrow within ±30° (acc ≤ 10 m) | | screenshots §4 step 6 |
 | FC-6 flips ≤ 2/h standing still | | analyser `FC-6` |
 
-A failed criterion becomes its own fix task referencing the code path named in that step; the
-unmeasurable ones stay open against `7364ffd4` until the log carries the fields.
+A failed criterion becomes its own fix task referencing the code path named in that step; the three
+still-unmeasurable ones (FC-3, FC-4, FC-5) stay open against `7364ffd4` until the log carries the
+fields.

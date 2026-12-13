@@ -24,9 +24,11 @@ Logic is ported, not re-derived, from:
 Pass criteria come from `docs/research/radar-precision-2026-12-13.md` §4 ("Field verification
 protocol"), verbatim.
 
-Five of the six criteria cannot be measured from LOG-v1 as it exists today and are reported as
-`MANUAL` with the reason (see `MANUAL_ROWS`), never as PASS. Do not add an invented log field to
-make a row go green: file the log change instead.
+Three of the six criteria (FC-3, FC-4, FC-5) cannot be measured from LOG-v1 as it exists today and
+are reported as `MANUAL` with the reason (see `MANUAL_ROWS`), never as PASS. Do not add an invented
+log field to make a row go green: file the log change instead. FC-2 is graded from
+`radar_plot.detail.bearing` (on main since 65e0fb4, LOC-FUSE section 8) and stays `NO_DATA` with the
+reason when the key is absent or inconsistent, which is not the same as PASS.
 
 Usage:
     python3 tools/radar/field_check.py --segment side=0-120 --segment 5m=120-240 logs/*.jsonl
@@ -112,11 +114,6 @@ TURN = {
 DEFAULT_TURN_SEC = 12.0  # iOS findTurnDurationSec
 
 MANUAL_ROWS: Dict[str, str] = {
-    "FC-2": (
-        "LOG-v1 has no bearing field: radar_plot.detail carries only halo_b/gps_dist_b/rssi_b/"
-        "label/rssi_override (LOC-FUSE §8), so 'no bearing shown' cannot be read back. "
-        "Judge from the screenshots; log gap filed as task 7364ffd4 (LOG-RADAR-FIELDS)."
-    ),
     "FC-3": (
         "Neither the drawn ring radius nor the zoom range is logged, so 'label equals the drawn "
         "ring within one ring' is a screenshot judgement (iOS ring/point scale, RC2). Log gap "
@@ -548,6 +545,10 @@ class RadarPlot:
     halo_b: str
     dist_b: str
     rssi_b: str
+    #: `detail.bearing` when it is a real JSON boolean: whether the phone drew a direction.
+    bearing: Optional[bool] = None
+    #: Whether the key was present at all (a non-boolean value is logged but not gradeable).
+    bearing_logged: bool = False
 
     @property
     def signature(self) -> Tuple[str, bool]:
@@ -586,6 +587,8 @@ def build_scope(records: Iterable[Dict[str, Any]], segments: Sequence[Segment]) 
                     halo_b=str(detail.get("halo_b") or "none"),
                     dist_b=str(detail.get("gps_dist_b") or "none"),
                     rssi_b=str(detail.get("rssi_b") or "none"),
+                    bearing=detail.get("bearing") if isinstance(detail.get("bearing"), bool) else None,
+                    bearing_logged="bearing" in detail,
                 )
             )
         elif rec["ev"] == "peer_seen":
@@ -633,6 +636,62 @@ def criterion_override(plots: Sequence[RadarPlot]) -> Row:
         f"{_peer_count(p.peer_key for p in plots)} peer(s)"
     )
     return Row("FC-1", criterion, status, aggregate)
+
+
+def criterion_bearing_hidden(plots: Sequence[RadarPlot]) -> Row:
+    """FC-2: indoors, no bearing is drawn.
+
+    Graded from `radar_plot.detail.bearing`, the boolean `core/radar/radar.mjs`
+    `radarPlotLogDetail` emits from `Plot.bearingKnown` (LOC-FUSE §8; the key has been on main
+    since 65e0fb4, RADAR-PRECISION). The flag says whether the phone drew a direction, so
+    "no bearing shown indoors" is readable straight from the log: every in-scope tick must say
+    false. A log that never carries the key is not a FAIL — it predates the flag (or comes from a
+    build without it), so it stays ungreadable and says so instead of guessing.
+    """
+    criterion = "Indoors: no bearing is shown"
+    if not plots:
+        return Row("FC-2", criterion, NO_DATA, "no radar_plot tick in the side-by-side segment")
+    logged = [p for p in plots if p.bearing_logged]
+    graded = [p for p in plots if p.bearing is not None]
+    if not logged:
+        return Row(
+            "FC-2",
+            criterion,
+            NO_DATA,
+            f"detail.bearing absent on all {len(plots)} radar_plot tick(s): the log predates the "
+            "bearing flag (on main since 65e0fb4, LOC-FUSE \u00a78) or came from a build without "
+            "RADAR-PRECISION, so 'no bearing shown' cannot be read back - judge from the screenshot",
+        )
+    if not graded:
+        return Row(
+            "FC-2",
+            criterion,
+            NO_DATA,
+            f"detail.bearing is not a boolean on any of the {len(logged)} tick(s) carrying it "
+            "(expected true/false), so the flag is not gradeable",
+        )
+    if len(graded) != len(plots):
+        return Row(
+            "FC-2",
+            criterion,
+            NO_DATA,
+            f"detail.bearing present on only {len(graded)}/{len(plots)} tick(s): the flag is not "
+            "logged consistently, so 'no bearing shown' cannot be read back from this log",
+        )
+    shown = sum(1 for p in graded if p.bearing is True)
+    hidden = len(graded) - shown
+    status = FAIL if shown else PASS
+    aggregate = (
+        f"{len(graded)} ticks \u00b7 bearing shown {shown} \u00b7 hidden {hidden} "
+        f"({_pct(hidden / len(graded))}) \u00b7 {_peer_count(p.peer_key for p in graded)} peer(s)"
+    )
+    note = (
+        ""
+        if status == PASS
+        else "a direction was drawn indoors: the F2 bearing path must report bearing_known=false "
+        "inside (plotR6 / Plot.bearingKnown)"
+    )
+    return Row("FC-2", criterion, status, aggregate, note)
 
 
 def criterion_flips(plots: Sequence[RadarPlot]) -> Row:
@@ -859,7 +918,7 @@ def analyse(records: Sequence[Dict[str, Any]], segments: Sequence[Segment], file
 
     rows: List[Row] = [
         criterion_override(side_plots),
-        Row("FC-2", "Indoors: no bearing is shown", MANUAL, "not in LOG-v1", MANUAL_ROWS["FC-2"]),
+        criterion_bearing_hidden(side_plots),
         Row(
             "FC-3",
             "Label equals the drawn ring within one ring",
