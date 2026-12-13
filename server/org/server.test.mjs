@@ -631,7 +631,9 @@ test('ORG-BACKEND: auth, roles, validation, LOW-6 thresholds, isolation, persist
   await t.test('CORS preflight, 405 + Allow, 413 body cap, 404', async () => {
     const pre = await ctx.call('OPTIONS', '/org/v1/reports');
     assert.equal(pre.status, 204);
-    assert.equal(pre.headers.get('access-control-allow-methods'), 'GET,POST,PATCH,OPTIONS');
+    // DELETE is advertised because the frozen surface (§6 #1) has DELETE /org/v1/session: without it a
+    // cross-origin desk cannot sign out at all (ANNOUNCE-COMPOSE-EXPIRY, qa/announce-compose).
+    assert.equal(pre.headers.get('access-control-allow-methods'), 'GET,POST,PATCH,DELETE,OPTIONS');
 
     const wrong = await ctx.call('POST', '/org/v1/reports');
     assert.equal(wrong.status, 405);
@@ -934,6 +936,121 @@ test('ORG-CONFORMANCE regressions: first vote wins, resolve reaches phones, aler
     const history = await ctx.call('GET', '/org/v1/announcements?since=0', { token: ctx.leadToken });
     assert.equal(history.status, 200);
     assert.ok(history.json.announcements.some((a) => a.id === res.json.id));
+  });
+
+  /**
+   * [ANNOUNCE-COMPOSE-EXPIRY] REGRESSION (found by qa/announce-compose): the desk composer sends an
+   * ABSOLUTE `expires_ts`, and the signed frame carries a TTL. The server used to sign the 1800 s
+   * default whenever `ttl_sec` was absent — which the desk never sends — so the frame said 30 minutes
+   * no matter what the organizer chose, while `GET /device/v1/announcements` reported the chosen
+   * value. The phone receives BOTH statements in one row and the iOS receive gate
+   * (`AnnouncementDTO.verifiedAnnouncement`) discards the row when either disagrees with the frame, so
+   * the desk said "sent"/"Signed" and the phone showed nothing. Recomposing with the default 60
+   * minutes was enough to hit it; only an expiry of exactly 30 minutes worked by accident.
+   *
+   * These assertions pin the invariant on all three announcement shapes: one expiry, agreed on by the
+   * signed frame, the stored row, the desk history and the device feed.
+   */
+  await t.test('regression: the signed TTL follows the desk expiry, and the device row agrees with the frame', async () => {
+    /** header byte 14..18 = created_at (u32 BE), byte 18..20 = ttl_sec (u16 BE), docs/SPEC.md §5.2 */
+    const frameClock = (frameHex) => {
+      const bytes = Buffer.from(frameHex, 'hex');
+      const createdAt = bytes.readUInt32BE(14);
+      const ttlSec = bytes.readUInt16BE(18);
+      return { createdAt, ttlSec, expiresAt: createdAt + ttlSec };
+    };
+    const deviceToken = await enrollDevice(ctx, makeDevice());
+    const publish = async (body) => {
+      const res = await ctx.call('POST', '/org/v1/announcements', { token: ctx.leadToken, body });
+      assert.equal(res.status, 201, `POST /org/v1/announcements -> ${res.status} ${JSON.stringify(res.json)}`);
+      return res.json;
+    };
+    /** the invariant the phone's receive gate checks: row and frame state ONE expiry */
+    const assertAgrees = async (published, label) => {
+      const clock = frameClock(published.frame_hex);
+      const feed = await ctx.call('GET', '/device/v1/announcements', { token: deviceToken });
+      assert.equal(feed.status, 200);
+      const row = feed.json.announcements.find((a) => a.id === published.id);
+      assert.ok(row, `${label}: the published announcement must reach the device feed`);
+      assert.equal(row.ttl_sec, clock.ttlSec, `${label}: device ttl_sec ${row.ttl_sec} must equal the frame's ${clock.ttlSec}`);
+      assert.equal(row.expires_ts, clock.expiresAt, `${label}: device expires_ts ${row.expires_ts} must equal the frame's expiresAt ${clock.expiresAt}`);
+      assert.equal(row.created_at, clock.createdAt, `${label}: device created_at must equal the frame's`);
+      assert.equal(published.ttl_sec, clock.ttlSec, `${label}: the POST answer must report the TTL it signed`);
+      assert.equal(published.expires_ts, clock.expiresAt, `${label}: the POST answer must report the instant it signed`);
+      // the frame is still a verified BCAST 0x03 either way — the fix changes a value, never the wire
+      const decoded = verifyStageUpdateFrame(published.frame_hex, { 1: DEMO_PK });
+      assert.equal(decoded.ok, true, `${label}: ${decoded.reason}`);
+      assert.equal(decoded.ttlSec, clock.ttlSec);
+      return { clock, row };
+    };
+
+    // 1. the composer's own shapes: the v0 {title, body} desk body with a one-minute expiry
+    const shortLived = await publish({ title: 'Gate 3 closing', body: 'use Gate 4 for 1 minute', priority: 2, audience: { kind: 'all', zone_ids: [] }, expires_ts: ctx.nowSec() + 60 });
+    const shortClock = (await assertAgrees(shortLived, 'v0 body, 60 s')).clock;
+    assert.ok(shortClock.ttlSec <= 60 && shortClock.ttlSec >= 59, `v0 body: signed TTL must follow expires_ts (60 s), got ${shortClock.ttlSec}`);
+
+    // 2. the composer's DEFAULT: 60 minutes (the case that silently vanished on iOS)
+    const defaultLived = await publish({ title: 'Water point', body: 'moved to zone 7', priority: 1, audience: { kind: 'all', zone_ids: [] }, expires_ts: ctx.nowSec() + 3600 });
+    const defaultClock = (await assertAgrees(defaultLived, 'v0 body, 60 min')).clock;
+    assert.ok(defaultClock.ttlSec <= 3600 && defaultClock.ttlSec >= 3599, `v0 body: the 60-minute default must sign 3600 s, got ${defaultClock.ttlSec}`);
+
+    // 3. the spec §6 #6 alert body carries the same absolute expiry
+    const alertLived = await publish({ kind: 'alert', text: 'Gate 3 is closed, use Gate 4', audience: { kind: 'all' }, expires_ts: ctx.nowSec() + 600 });
+    const alertClock = (await assertAgrees(alertLived, 'alert body, 600 s')).clock;
+    assert.ok(alertClock.ttlSec <= 600 && alertClock.ttlSec >= 599, `alert body: signed TTL must follow expires_ts (600 s), got ${alertClock.ttlSec}`);
+
+    // 4. the stage-update body (it used to ignore expires_ts entirely)
+    const stageLived = await publish({ type: 'stage_update', stage: 'Main', act: 'Signal Coast', audience: { kind: 'all' }, expires_ts: ctx.nowSec() + 900 });
+    const stageClock = (await assertAgrees(stageLived, 'stage_update body, 900 s')).clock;
+    assert.ok(stageClock.ttlSec <= 900 && stageClock.ttlSec >= 899, `stage_update body: signed TTL must follow expires_ts (900 s), got ${stageClock.ttlSec}`);
+
+    // 5. beyond the ruled 6 h ceiling the value is clamped, never allowed to disagree with the frame
+    const tooLong = await publish({ title: 'All-day', body: 'capped at the ruled ceiling', priority: 0, audience: { kind: 'all', zone_ids: [] }, expires_ts: ctx.nowSec() + 24 * 3600 });
+    assert.equal((await assertAgrees(tooLong, 'v0 body, 24 h')).clock.ttlSec, ORG_CONSTANTS.announcementTtlMaxSec,
+      'an expiry beyond the ruled ceiling must be clamped to announcementTtlMaxSec, not signed as a disagreement');
+
+    // 6. an expiry already in the past still produces an agreeing (born-expired) announcement
+    const past = await publish({ title: 'Stale', body: 'expires_ts is behind the server clock', priority: 0, audience: { kind: 'all', zone_ids: [] }, expires_ts: ctx.nowSec() - 600 });
+    assert.equal((await assertAgrees(past, 'v0 body, past expires_ts')).clock.ttlSec, 1,
+      'a past expires_ts must clamp to the 1 s minimum so the frame and the row still agree');
+
+    // 7. an explicit `ttl_sec` keeps winning over the absolute instant (frozen pre-existing rule)
+    const explicitTtl = await publish({ kind: 'alert', text: 'explicit ttl wins', ttl_sec: 120, expires_ts: ctx.nowSec() + 3600 });
+    assert.equal((await assertAgrees(explicitTtl, 'alert body, ttl_sec 120 + expires_ts')).clock.ttlSec, 120,
+      'an explicit ttl_sec must win over expires_ts, and the echoed expires_ts must then follow it');
+
+    // 8. the desk history and the device feed state the same thing
+    const history = await ctx.call('GET', '/org/v1/announcements?since=0', { token: ctx.leadToken });
+    assert.equal(history.status, 200);
+    const historyRow = history.json.announcements.find((a) => a.id === defaultLived.id);
+    assert.equal(historyRow.expires_ts, defaultLived.expires_ts, 'the desk history must report the signed expiry');
+  });
+
+  /**
+   * [ANNOUNCE-COMPOSE-EXPIRY] REGRESSION (found by qa/announce-compose, in the sign-in/sign-out ends of
+   * the compose flow): the CORS preflight advertised `GET,POST,PATCH,OPTIONS`, so a desk served from a
+   * different origin — the documented `organizer-web/…?api=http://host:8788` dev/staging mode — could
+   * not send `DELETE /org/v1/session`: chromium refused the preflight, the desk printed "Signed out. The
+   * session token was revoked on the server", and the token stayed valid for its full 12 h. Stating a
+   * revocation that did not happen is the bug; the missing method is the one-line cause.
+   */
+  await t.test('regression: the preflight advertises DELETE and the session really is revoked', async () => {
+    const preflight = await ctx.call('OPTIONS', '/org/v1/session');
+    assert.equal(preflight.status, 204);
+    const allowed = String(preflight.headers.get('access-control-allow-methods') ?? '');
+    assert.match(allowed, /(^|,)\s*DELETE\s*(,|$)/, `cross-origin sign-out needs DELETE in Access-Control-Allow-Methods, got "${allowed}"`);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+
+    await ctx.call('POST', '/org/v1/users', { token: ctx.leadToken, body: { username: 'desk-signout', password: 'organizer-password-9', role: 'organizer' } });
+    const session = await ctx.call('POST', '/org/v1/session', { body: { user: 'desk-signout', pass: 'organizer-password-9' } });
+    assert.equal(session.status, 200, JSON.stringify(session.json));
+    assert.equal((await ctx.call('GET', '/org/v1/reports', { token: session.json.token })).status, 200);
+
+    const revoke = await ctx.call('DELETE', '/org/v1/session', { token: session.json.token });
+    assert.equal(revoke.status, 204, `DELETE /org/v1/session must answer 204, got ${revoke.status}`);
+    assert.equal((await ctx.call('GET', '/org/v1/reports', { token: session.json.token })).status, 401,
+      'a revoked token must stop working — otherwise the desk claimed a revocation it never performed');
+    assert.equal((await ctx.call('POST', '/org/v1/announcements', { token: session.json.token, body: { title: 'x', body: 'y' } })).status, 401);
   });
 
   await t.test('surface: POST/DELETE /org/v1/session, /whoami, /heat, /venues, PATCH /pois/{id}', async () => {
