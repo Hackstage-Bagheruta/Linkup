@@ -9,167 +9,374 @@
 <body>
 <div class="deck" id="deck">
 
-  <!-- 1 -->
-  <section class="slide is-active">
-    <p class="eyebrow">LinkUp</p>
-    <h1>Find your people when the signal is gone.</h1>
-    <p class="lede">Phones talk to the phones around them. No signal, no accounts, no server in the middle.</p>
-    <p class="note">Festival demo · two phones · airplane mode</p>
+  <!-- 1 — title ------------------------------------------------------------------------- -->
+  <section class="slide is-active" id="s1" aria-label="Title">
+    <div class="slide-inner">
+      <div class="beat beat-reverse">
+        <div>
+          <figure class="phone">
+            <span class="screen"><img src="img/radar.png" alt="The LinkUp radar screen, with airplane mode active"></span>
+          </figure>
+          <figcaption class="caption"><b>The app, in airplane mode.</b> The phones still find each other.</figcaption>
+        </div>
+        <div class="beat-copy">
+          <p class="eyebrow"><span class="dot"></span>LinkUp</p>
+          <h1>Find your people when the signal is gone.</h1>
+          <p class="lede">Phones talk to the phones around them. No signal, no accounts, no server in the middle.</p>
+          <p class="note">Festival demo · two phones · airplane mode</p>
+        </div>
+      </div>
+
+      <aside class="notes">
+        <p class="notes-k">Narrative spine — cleo-opencode, verbatim</p>
+        <ol>
+          <li>At a festival the network dies and indoor GPS lies, so the two things people actually need — find your friends, hear the organizer — fail exactly when they matter.</li>
+          <li>The phones are already there: LinkUp turns them into an offline mesh over Bluetooth, with a QR scan as the human trust anchor, so no tower, account or cloud is required.</li>
+          <li>The product is deliberately honest: a friend list with distance bands, a compass arrow only when the direction is knowable, phone-to-phone messages and signed organizer alerts.</li>
+          <li>It is engineered like a protocol, not a demo: deterministic cross-platform vectors, a parity harness that fails on any drift, privacy by design, and field fixes from real venues.</li>
+          <li>Start with festivals, where density and no-signal are the norm; the same primitive extends to stadiums, campuses and disaster response.</li>
+        </ol>
+        <p class="notes-k">Wording on this slide</p>
+        <p>The line is the humane short form of alex-claude's approved positioning ("Phone-to-phone messaging and friend-finding over Bluetooth, no internet, no accounts, no server in the message path; organizer announcements are signed and verifiable offline"). It is deliberately <em>not</em> cleo's stronger "organizers reach everyone … no signal required": offline delivery to a phone in airplane mode is not measured yet, so this deck does not claim it. See docs/pitch/SOURCES.md.</p>
+      </aside>
+    </div>
   </section>
 
-  <!-- 2 -->
-  <section class="slide">
-    <p class="eyebrow">The problem</p>
-    <h2>At a festival the network dies in the first ten minutes.</h2>
-    <div class="grid two">
-      <div class="card">
-        <h3>You lose the two things you came for</h3>
-        <p>You cannot find the friends you came with, and you cannot hear the organizer when something matters.</p>
-      </div>
-      <div class="card">
-        <h3>Nothing new gets installed</h3>
-        <p>Another app that needs a signal, an account and a login is not a fix. People are already holding the answer.</p>
+  <!-- 2 — problem ----------------------------------------------------------------------- -->
+  <section class="slide" id="s2" aria-label="The problem">
+    <div class="slide-inner">
+      <p class="eyebrow"><span class="dot"></span>The problem</p>
+      <h2>At a festival the network dies in the first ten minutes.</h2>
+      <div class="grid two">
+        <div class="card">
+          <h3>You lose the two things you came for</h3>
+          <p>You cannot find the friends you came with, and you cannot hear the organizer when something matters.</p>
+        </div>
+        <div class="card">
+          <h3>Nothing new gets installed</h3>
+          <p>Another app that needs a signal, an account and a login is not a fix. People are already holding the answer.</p>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- 3 -->
-  <section class="slide">
-    <p class="eyebrow">What it is</p>
-    <h2>The phones in people's pockets, working as the network.</h2>
-    <div class="grid three">
-      <div class="card accent">
-        <h3>Find each other</h3>
-        <p>Distance first, then a compass arrow when the phone can honestly work out which way to turn.</p>
+  <!-- 3 — what it is -------------------------------------------------------------------- -->
+  <section class="slide" id="s3" aria-label="What it is">
+    <div class="slide-inner">
+      <p class="eyebrow"><span class="dot"></span>What it is</p>
+      <h2>The phones in people's pockets, working as the network.</h2>
+      <div class="grid three">
+        <div class="card accent">
+          <h3>Find each other</h3>
+          <p>Distance first, then a compass arrow when the phone can honestly work out which way to turn.</p>
+        </div>
+        <div class="card">
+          <h3>Message each other</h3>
+          <p>Notes travel phone to phone, passed along by people walking past. Two hops, then it stops.</p>
+        </div>
+        <div class="card violet">
+          <h3>Hear the organizer</h3>
+          <p>Official messages are signed. Your phone checks the signature before it shows you anything.</p>
+        </div>
       </div>
-      <div class="card">
-        <h3>Message each other</h3>
-        <p>Notes travel phone to phone, passed along by people walking past. Two hops, then it stops.</p>
-      </div>
-      <div class="card violet">
-        <h3>Hear the organizer</h3>
-        <p>Official messages are signed. Your phone checks the signature before it shows you anything.</p>
+    </div>
+  </section>
+
+  <!-- 4 — pairing ----------------------------------------------------------------------- -->
+  <section class="slide" id="s4" aria-label="Becoming friends">
+    <div class="slide-inner">
+      <div class="beat">
+        <div class="beat-copy">
+          <p class="eyebrow"><span class="dot"></span>Becoming friends</p>
+          <h2>One code, six matching digits.</h2>
+          <p class="statement">Point one phone at the other. Both screens show the same six digits. If they match, you are friends — that is how you know nobody slipped in between.</p>
+          <div class="digits">4 1 9 2 7 3</div>
+          <p class="note">No phone number. No email. No account. Works with the radios off.</p>
+        </div>
+        <div>
+          <div class="phone-pair">
+            <figure class="phone">
+              <span class="screen"><img src="img/qr_my.png" alt="A phone showing its own LinkUp QR code"></span>
+            </figure>
+            <figure class="phone">
+              <span class="screen"><img src="img/qr_scan.jpg" alt="The other phone's camera pointed at a friend's code"></span>
+            </figure>
+          </div>
+          <p class="caption"><b>Your code, and the other phone reading it.</b> Both screens then have to agree on the six digits before anyone is added.</p>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- 4 -->
-  <section class="slide">
-    <p class="eyebrow">Becoming friends</p>
-    <h2>One code, six matching digits.</h2>
-    <p class="statement">Point one phone at the other. Both screens show the same six digits. If they match, you are friends — that is how you know nobody slipped in between.</p>
-    <div class="digits">4 1 9 2 7 3</div>
-    <p class="note">No phone number. No email. No account. Works with the radios off.</p>
-  </section>
-
-  <!-- 5 -->
-  <section class="slide">
-    <p class="eyebrow">Finding, up close</p>
-    <h2>Two metres away, and which way to turn.</h2>
-    <div class="grid two">
-      <div class="card accent">
-        <div class="number">2.3 m</div>
-        <p>Up close the phone measures the real distance between the two devices, not a guess from signal strength.</p>
-      </div>
-      <div class="card">
-        <div class="arrow">↑</div>
-        <p>When the phone can work out the direction, you get an arrow and a turning prompt. When it cannot, it says “look around” instead of inventing one.</p>
-      </div>
-    </div>
-    <p class="note">Two people walking, one turns. The arrow appears as you turn — that is the moment we demo.</p>
-  </section>
-
-  <!-- 6 -->
-  <section class="slide">
-    <p class="eyebrow">Finding, far away</p>
-    <h2>Far apart, you still get a rough bearing.</h2>
-    <p class="statement">When a stronger fix is not available, the phone falls back to what both people's phones agree on: a coarse direction and a distance band — “right here”, “nearby”, “same area”.</p>
-    <div class="grid three">
-      <div class="card"><div class="number">right here</div><p>Same spot, within a couple of metres.</p></div>
-      <div class="card"><div class="number">nearby</div><p>Inside the same crowd, tens of metres.</p></div>
-      <div class="card"><div class="number">same area</div><p>In the venue, keep walking.</p></div>
-    </div>
-  </section>
-
-  <!-- 7 -->
-  <section class="slide">
-    <p class="eyebrow">Messages</p>
-    <h2>A stranger's phone carries your note without opening it.</h2>
-    <p class="statement">Alex and Mia are metres apart and cannot reach each other. Sam walks past, his phone picks the note up and hands it on. It stops after two phones.</p>
-    <div class="grid two">
-      <div class="card"><h3>For the sender</h3><p>“Sending…”, then “delivered” the moment it lands.</p></div>
-      <div class="card"><h3>For the courier</h3><p>Their phone carries it and never shows it. It is not their conversation.</p></div>
-    </div>
-  </section>
-
-  <!-- 8 -->
-  <section class="slide">
-    <p class="eyebrow">Announcements</p>
-    <h2>One alert from the organizer, no signal required.</h2>
-    <div class="grid two">
-      <div class="card violet">
-        <h3>Signed, then passed along</h3>
-        <p>The organizer signs the message. Any phone that has it can hand it to the next phone, and it still checks out.</p>
-      </div>
-      <div class="card accent">
-        <h3>A phone never shows what it cannot check</h3>
-        <p>If it does not yet have the key, it holds the message quietly and shows it the moment it can verify it. Never a fake alert.</p>
+  <!-- 5 — finding, up close ------------------------------------------------------------- -->
+  <section class="slide" id="s5" aria-label="Finding, up close">
+    <div class="slide-inner">
+      <div class="beat">
+        <div class="beat-copy">
+          <p class="eyebrow"><span class="dot"></span>Finding, up close</p>
+          <h2>Two metres away, and which way to turn.</h2>
+          <div class="grid two">
+            <div class="card accent">
+              <div class="number">2.3 m</div>
+              <p>Up close the phone measures the real distance between the two devices, not a guess from signal strength.</p>
+            </div>
+            <div class="card">
+              <div class="arrow-big">↑</div>
+              <p>Walk a few steps and it points the way. When the phone cannot work the direction out, it says “look around” rather than inventing one.</p>
+            </div>
+          </div>
+          <p class="note">Two people walking, one turns. The arrow appears as you turn — that is the moment we demo.</p>
+        </div>
+        <div class="recreate-glow">
+          <span class="recreation-badge">Recreation</span>
+          <div class="recreate-pair">
+            <figure class="recreate" aria-label="Recreation, first frame: the walk-a-few-steps prompt with the distance">
+              <div class="recreate-head"><span>Ania</span><span class="num">2.3 m</span></div>
+              <div class="recreate-prompt">
+                <span class="step-dot"></span><span class="step-dot"></span><span class="step-dot"></span>
+                <p class="recreate-line">Walk a few steps<br>and it points the way.</p>
+              </div>
+              <div class="recreate-read">
+                <span class="dist">2.3 m</span>
+                <span class="turn">away</span>
+              </div>
+            </figure>
+            <figure class="recreate" aria-label="Recreation, second frame: the arrow pointing the way after walking">
+              <div class="recreate-head"><span>Ania</span><span class="num">2.3 m</span></div>
+              <div class="recreate-dial">
+                <span class="ring"></span><span class="ring"></span><span class="ring"></span>
+                <span class="arrow"></span>
+                <span class="peer"></span>
+                <span class="me"></span>
+              </div>
+              <div class="recreate-read">
+                <span class="dist">2.3 m</span>
+                <span class="turn">turn right ↑</span>
+              </div>
+            </figure>
+          </div>
+          <p class="caption"><b>Drawn here, not photographed.</b> Both frames are built from the app's own colours, radii and spacing: the prompt, then the arrow after a few steps. No capture in the repo shows a friend, a distance or an arrow.</p>
+        </div>
       </div>
     </div>
-    <p class="note">Demo: one phone online receives it. A second phone in airplane mode still gets it, and still verifies it.</p>
   </section>
 
-  <!-- 9 -->
-  <section class="slide">
-    <p class="eyebrow">For the venue</p>
-    <h2>The organizer side, without new infrastructure.</h2>
-    <div class="grid three">
-      <div class="card"><h3>Publish once</h3><p>An alert, a stage change, a lost child. Type it, send it, it reaches the crowd.</p></div>
-      <div class="card"><h3>See what is happening</h3><p>Guest reports by area, and how crowded each zone is, on a desk that runs in a browser.</p></div>
-      <div class="card"><h3>Distribution costs nothing</h3><p>The crowd carries the message for you. Two hops from the nearest connected phone.</p></div>
+  <!-- 6 — finding, far away ------------------------------------------------------------- -->
+  <section class="slide" id="s6" aria-label="Finding, far away">
+    <div class="slide-inner">
+      <p class="eyebrow"><span class="dot"></span>Finding, far away</p>
+      <h2>Far apart, you still get a rough bearing.</h2>
+      <p class="statement">When a stronger fix is not available, the phone falls back to what both people's phones agree on: a coarse direction and a distance band — “right here”, “nearby”, “same area”.</p>
+      <div class="grid three">
+        <div class="card accent"><div class="number">right here</div><p>Same spot, within a couple of metres.</p></div>
+        <div class="card"><div class="number">nearby</div><p>Inside the same crowd, tens of metres.</p></div>
+        <div class="card"><div class="number">same area</div><p>In the venue, keep walking.</p></div>
+      </div>
     </div>
   </section>
 
-  <!-- 10 -->
-  <section class="slide">
-    <p class="eyebrow">Where we are</p>
-    <h2>Working today, and honest about the rest.</h2>
-    <div class="grid three">
-      <div class="card accent">
-        <span class="tag now">working now</span>
-        <p>Finding a friend up close, the compass arrow, adding friends by code, messages through a stranger's phone, signed organizer alerts, the organizer desk.</p>
-      </div>
-      <div class="card violet">
-        <span class="tag test">in test</span>
-        <p>Pairing a second time after removing a friend, and the very first pairing attempt when two phones meet for the first time in a crowd.</p>
-      </div>
-      <div class="card">
-        <span class="tag next">next</span>
-        <p>Encrypting person-to-person messages end to end, and live crowd heat on site.</p>
+  <!-- 7 — messages ---------------------------------------------------------------------- -->
+  <section class="slide" id="s7" aria-label="Messages">
+    <div class="slide-inner">
+      <div class="beat">
+        <div class="beat-copy">
+          <p class="eyebrow"><span class="dot"></span>Messages</p>
+          <h2>A stranger's phone carries your note without opening it.</h2>
+          <p class="statement">Alex and Mia are metres apart and cannot reach each other. Sam walks past, his phone picks the note up and hands it on. It stops after two phones.</p>
+          <div class="grid two">
+            <div class="card"><h3>For the sender</h3><p>“Sending…”, then “delivered” the moment it lands.</p></div>
+            <div class="card"><h3>For the courier</h3><p>Their phone carries it and never shows it. It is not their conversation.</p></div>
+          </div>
+        </div>
+        <div>
+          <figure class="phone">
+            <span class="screen"><img src="img/messages.png" alt="The Messages screen, empty, offering to scan a friend's code"></span>
+          </figure>
+          <p class="caption"><b>Messages, before anyone is paired.</b> Scan a friend's code, or show your own.</p>
+        </div>
       </div>
     </div>
-    <p class="note">Everything above is measured, not promised: the tests run on every change, and the numbers on the arrows come from walks with a tape measure on the floor.</p>
   </section>
 
-  <!-- 11 -->
-  <section class="slide">
-    <p class="eyebrow">Why it matters</p>
-    <h2>Festivals first. The same idea goes further.</h2>
-    <p class="statement">Anywhere the network fails and people need each other — stadiums, campuses, beaches, a blackout, a disaster — the primitive is the same: find the people you trust, and hear the people in charge, without infrastructure.</p>
+  <!-- 8 — announcements ----------------------------------------------------------------- -->
+  <section class="slide" id="s8" aria-label="Announcements">
+    <div class="slide-inner">
+      <div class="beat">
+        <div class="beat-copy">
+          <p class="eyebrow"><span class="dot"></span>Announcements</p>
+          <h2>One alert from the organizer, with the network down.</h2>
+          <div class="grid two">
+            <div class="card violet">
+              <h3>Signed, then passed along</h3>
+              <p>A phone that was briefly online checks the organizer's alert once, and then passes it on to phones that have no signal at all.</p>
+            </div>
+            <div class="card accent">
+              <h3>A phone never shows what it cannot check</h3>
+              <p>If it does not yet have the key, it holds the message quietly and shows it the moment it can verify it. Never a fake alert.</p>
+            </div>
+          </div>
+          <p class="note">The passing-along half is proven in our tests. Delivery to a phone that is in airplane mode is the one step we have not measured yet.</p>
+        </div>
+        <div>
+          <figure class="phone">
+            <span class="screen"><img src="img/stages.png" alt="The Stages and alerts screen, showing two live stages and a place for verified organizer alerts"></span>
+          </figure>
+          <p class="caption"><b>Stages and alerts.</b> The lineup, the queue at each stage, the crowd level, and the place a verified organizer alert appears.</p>
+        </div>
+      </div>
+    </div>
   </section>
 
-  <!-- 12 -->
-  <section class="slide">
-    <p class="eyebrow">LinkUp</p>
-    <h1>Turn the crowd into the network.</h1>
-    <p class="lede">Two phones on this table, both in airplane mode. Let us show you.</p>
+  <!-- 9 — for the venue ------------------------------------------------------------------ -->
+  <section class="slide" id="s9" aria-label="For the venue">
+    <div class="slide-inner">
+      <p class="eyebrow"><span class="dot"></span>For the venue</p>
+      <h2>The organizer side, without new infrastructure.</h2>
+      <div class="grid two" style="align-items:start;">
+        <div>
+          <div class="card" style="padding:var(--space-m) var(--space-l);">
+            <h3>Publish once</h3>
+            <p>An alert, a stage change, a lost child. Type it, send it, it reaches the crowd.</p>
+          </div>
+          <div class="card" style="padding:var(--space-m) var(--space-l); margin-top:var(--space-3);">
+            <h3>See what is happening</h3>
+            <p>Guest reports by area, and how crowded each zone is, on a desk that runs in a browser.</p>
+          </div>
+          <div class="card" style="padding:var(--space-m) var(--space-l); margin-top:var(--space-3);">
+            <h3>Distribution costs nothing</h3>
+            <p>The crowd carries the message for you. Two hops from the nearest connected phone.</p>
+          </div>
+        </div>
+        <div>
+          <figure class="browser">
+            <div class="browser-bar"><i></i><i></i><i></i><span>organizer desk · local</span></div>
+            <img src="img/organizer-desk.png" alt="The organizer report desk: a report map with pins, a list of incoming reports, and an announcement panel">
+          </figure>
+          <p class="caption"><b>The desk an operator actually uses.</b> Six open reports across the map, fifteen submissions, an announcement being prepared.</p>
+          <div class="row" style="gap:var(--space-3); margin-top:var(--space-3);">
+            <figure class="browser" style="flex:1; min-width:0;">
+              <img src="img/organizer-desk-announcement.png" alt="The announcement panel with a message typed and a preview">
+            </figure>
+            <figure class="browser" style="flex:1; min-width:0;">
+              <img src="img/organizer-desk-report.png" alt="A single crowd report opened, showing an approximate location and no reporter identity">
+            </figure>
+          </div>
+          <p class="caption">Left: writing the alert. Right: one report opened — an approximate area, and no name attached to it.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 10 — status ---------------------------------------------------------------------- -->
+  <section class="slide" id="s10" aria-label="Status">
+    <div class="slide-inner">
+      <p class="eyebrow"><span class="dot"></span>Where we are</p>
+      <h2>Working today, and honest about the rest.</h2>
+      <table class="proof">
+        <thead>
+          <tr><th>What</th><th>Status</th><th>How we know</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Distance to a friend, up close</td>
+            <td><span class="pill-status s-measured">Measured in the field</span></td>
+            <td>667 of 691 readings, 2–373 cm, walking with a tape measure on the floor</td>
+          </tr>
+          <tr>
+            <td>Which way to turn</td>
+            <td><span class="pill-status s-estimate">Our estimate</span></td>
+            <td>Worked out from movement and the compass; these phones report no radio direction</td>
+          </tr>
+          <tr>
+            <td>Adding a friend by code</td>
+            <td><span class="pill-status s-proven">Proven in tests</span></td>
+            <td>Six matching digits, both sides confirm; the repeat-pairing path is under review</td>
+          </tr>
+          <tr>
+            <td>A note carried by a stranger's phone</td>
+            <td><span class="pill-status s-proven">Proven</span></td>
+            <td>Stops at 2 hops, enforced when the note arrives; no three-phone timing measured</td>
+          </tr>
+          <tr>
+            <td>Signed organizer alert, checked offline</td>
+            <td><span class="pill-status s-proven">Proven</span></td>
+            <td>End-to-end 36 of 36; the desk 113 of 113; a phone holds what it cannot verify</td>
+          </tr>
+          <tr>
+            <td>Crowd heat on the desk</td>
+            <td><span class="pill-status s-notlive">Built, not live</span></td>
+            <td>The panel is built; it is not deployed on the live desk</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="numbers">
+        <div class="card">
+          <h4>Numbers we will quote</h4>
+          <ul>
+            <li>up to <span class="num">2</span> relays, then it stops</li>
+            <li><span class="num">512</span> B largest frame; a note is at most <span class="num">280</span> B</li>
+            <li><span class="num">6</span> matching digits to become friends</li>
+            <li><span class="num">2–373</span> cm of measured distance, <span class="num">667</span> of <span class="num">691</span> readings</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Numbers we will not quote</h4>
+          <ul>
+            <li>battery cost, hop delay, or how long pairing takes</li>
+            <li>a distance accuracy in centimetres, or a crowd range in metres</li>
+            <li>how long an alert takes to reach a phone in airplane mode</li>
+            <li>any crowd-size or revenue figure — we have not measured one</li>
+          </ul>
+        </div>
+      </div>
+
+      <aside class="notes">
+        <p class="notes-k">The three objections a technical judge will raise — cleo-opencode, verbatim, and our answers</p>
+        <p><b>(a) “Bluetooth can't give direction; your radar was wrong.”</b> Correct — signal strength alone cannot. We stopped drawing a fake arrow: distance is shown in honest bands, direction only when the geometry and compass make it knowable, “look around” otherwise, and a close-range radio gives real direction on capable same-platform pairs. The field failures at Halo and the Turn-360 bias are why the rule is now “no invented direction”.</p>
+        <p><b>(b) “An offline mesh won't scale or deliver reliably.”</b> It is a store-and-forward relay with TTL and hop limits, dedup and signed frames, designed for density and short range, not internet scale; direct messages and organizer broadcasts have different priorities, and the desk gets a real picture through the uplink when any phone has connectivity. We measure it in the field, not in a slide.</p>
+        <p><b>(c) “Security and privacy: spoofed alerts, tracking, replay.”</b> Organizer frames are signed and verified before dedup or relay; QR pairing carries a short authentication string; the crowd and report keys are domain-separated and derived one-way; crowd payloads carry a ~50 m cell with no coordinates and no identity; everything is opt-in and release logging fails closed. Replay, dedup and reason codes are pinned by cross-platform vectors.</p>
+        <p class="notes-k">The one that really matters — alex-claude</p>
+        <p>In this version a person-to-person message is plain text on a relay that anyone could run: it is not signed and not end-to-end encrypted. Organizer content <em>is</em> signed, pairing is signed with the six digits, and location sharing is encrypted under the friends' own keys. End-to-end encryption for messages is on the roadmap. Never say “end-to-end encrypted messaging” about this build.</p>
+      </aside>
+    </div>
+  </section>
+
+  <!-- 11 — why it matters --------------------------------------------------------------- -->
+  <section class="slide" id="s11" aria-label="Why it matters">
+    <div class="slide-inner">
+      <p class="eyebrow"><span class="dot"></span>Why it matters</p>
+      <h2>Festivals first. The same idea goes further.</h2>
+      <p class="statement">Anywhere the network fails and people need each other — stadiums, campuses, beaches, a blackout, a disaster — the primitive is the same: find the people you trust, and hear the people in charge, without infrastructure.</p>
+      <div class="grid two">
+        <div class="card accent">
+          <h3>Built with a venue, not at one</h3>
+          <p>The desk in this deck is running branded for Beach, Please! — the festival that asked for it. Their operators wrote reports and published alerts on a real build.</p>
+        </div>
+        <div class="card">
+          <h3>What carries over is the primitive</h3>
+          <p>Two phones that trust each other, and one desk that can speak to the crowd. Nothing about it is festival-shaped — the venue changes, the mechanism does not.</p>
+        </div>
+      </div>
+      <p class="note">We are not claiming stadium or campus deployments. This slide is the shape of the product, not a customer list.</p>
+    </div>
+  </section>
+
+  <!-- 12 — close ------------------------------------------------------------------------ -->
+  <section class="slide" id="s12" aria-label="Close">
+    <div class="slide-inner">
+      <p class="eyebrow"><span class="dot"></span>LinkUp</p>
+      <h1>Turn the crowd into the network.</h1>
+      <p class="lede">Two phones on this table, both in airplane mode. Let us show you.</p>
+      <p class="note">Every claim in this deck is graded on slide 10, and the sources for each one are in <span class="mono">docs/pitch/SOURCES.md</span>.</p>
+    </div>
   </section>
 
 </div>
 
 <div class="footer">
   <span>LinkUp · offline-first friend finding and organizer alerts</span>
-  <span class="progress"><span id="pos">1</span>/12 · ← → to move · P to print</span>
+  <span class="progress"><span class="num" id="pos">1</span>/12 · ← → to move · N notes · P to print</span>
 </div>
 
 <script>
@@ -177,7 +384,10 @@ const slides = Array.from(document.querySelectorAll('.slide'));
 let i = 0;
 function show(n) {
   i = Math.max(0, Math.min(slides.length - 1, n));
-  slides.forEach((s, k) => s.classList.toggle('is-active', k === i));
+  slides.forEach((s, k) => {
+    s.classList.toggle('is-active', k === i);
+    s.setAttribute('aria-hidden', k === i ? 'false' : 'true');
+  });
   document.getElementById('pos').textContent = String(i + 1);
   if (location.hash !== '#' + (i + 1)) history.replaceState(null, '', '#' + (i + 1));
 }
@@ -188,8 +398,14 @@ function fromHash() {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); show(i + 1); }
   if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); show(i - 1); }
-  if (e.key === 'Home') show(0);
-  if (e.key === 'End') show(slides.length - 1);
+  if (e.key === 'Home') { e.preventDefault(); show(0); }
+  if (e.key === 'End') { e.preventDefault(); show(slides.length - 1); }
+  if (e.key === 'n' || e.key === 'N') { e.preventDefault(); document.body.classList.toggle('notes-on'); }
+  if (e.key === 'f' || e.key === 'F') {
+    e.preventDefault();
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  }
   if (e.key === 'p' || e.key === 'P') window.print();
 });
 document.addEventListener('click', (e) => {

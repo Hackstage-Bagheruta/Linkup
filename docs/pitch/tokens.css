@@ -1,36 +1,88 @@
+/* LinkUp pitch deck — design tokens and layout.
+ *
+ * Every value below comes from the product's own code, not from imagination. The comment on each
+ * property names the file and line it was read from. Two sources:
+ *   ios/LinkUp/Theme.swift                the app (LUColor / LUFont / LUSpacing / LURadius)
+ *   organizer-web/styles.css  :root        the operator desk
+ *
+ * No @font-face and no font files: the repo ships none (checked: no .ttf/.otf/.woff anywhere under
+ * ios/, android/, organizer-web/). The stack below is the same family list organizer-web uses at
+ * styles.css:42, so the deck falls back to the system face exactly as the desk does.
+ */
+
 :root {
-  /* Tokens lifted from our app, not invented.
-     ios/LinkUp/Theme.swift:14 background 0x000000, :15 surface0 0x0C0D0C,
-     :17 surface1 0x161816, :19 surface2 0x191B19, :35 accent 0x00FF00,
-     :42 alert 0xFF6A60, :49 violet 0xE24CF8, :53 violetGlow 0xDF0BF6 */
-  --bg: #000000;
-  --surface-0: #0C0D0C;
-  --surface-1: #161816;
-  --surface-2: #191B19;
-  --accent: #00FF00;
-  --accent-soft: rgba(0, 255, 0, 0.16);
-  --violet: #E24CF8;
-  --violet-soft: rgba(226, 76, 248, 0.16);
-  --alert: #FF6A60;
-  --text: #F4F6F4;
-  --text-dim: #9AA39A;
+  /* ---- surfaces (the app) -------------------------------------------------------------- */
+  --bg:             #000000;   /* Theme.swift:13   LUColor.background                          */
+  --surface-0:      #0C0D0C;   /* Theme.swift:15   LUColor.surface0                            */
+  --surface-1:      #161816;   /* Theme.swift:17   LUColor.surface1   solid cards              */
+  --surface-2:      #191B19;   /* Theme.swift:19   LUColor.surface2   nested / pressed         */
 
-  /* Spacing and radii follow the app's cards: 4/8/12/16/24 rhythm, 12 and 20 radii. */
-  --s1: 4px;
-  --s2: 8px;
-  --s3: 12px;
-  --s4: 16px;
-  --s6: 24px;
-  --s8: 32px;
-  --r-sm: 12px;
-  --r-lg: 20px;
+  /* ---- surfaces (the desk) ------------------------------------------------------------- */
+  --desk-bg:        #080908;   /* organizer-web/styles.css:8   --bg      desk canvas           */
+  --desk-panel:     #111311;   /* organizer-web/styles.css:9   --panel                        */
+  --desk-panel-2:   #171a17;   /* organizer-web/styles.css:10  --panel-2                      */
+  --desk-stroke:    #282d28;   /* organizer-web/styles.css:11  --stroke                       */
 
-  /* No webfonts: the deck uses the same system stack the app falls back to. */
-  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-num: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* ---- glass --------------------------------------------------------------------------- */
+  --glass-fill:     rgba(255,255,255,0.05);  /* Theme.swift:22  LUColor.glassFill               */
+  --glass-stroke:   rgba(255,255,255,0.09);  /* Theme.swift:24  LUColor.glassStroke             */
+
+  /* ---- ink ----------------------------------------------------------------------------- */
+  --text:           #ffffff;                /* Theme.swift:27   LUColor.textPrimary             */
+  --text-2:         rgba(255,255,255,0.66); /* Theme.swift:29   LUColor.textSecondary           */
+  --text-3:         rgba(255,255,255,0.46); /* Theme.swift:31   LUColor.textTertiary            */
+  --desk-text:      #f4f6f3;                /* organizer-web/styles.css:13  --text              */
+  --desk-muted:     #9da49d;                /* organizer-web/styles.css:14  --muted             */
+
+  /* ---- accent -------------------------------------------------------------------------- */
+  --accent:         #00FF00;   /* Theme.swift:35   LUColor.accent                              */
+  --on-accent:      #000000;   /* Theme.swift:37   LUColor.onAccent                            */
+  --accent-soft:    rgba(0,255,0,0.16);      /* Theme.swift:39  LUColor.accentSoft              */
+  --violet:         #E24CF8;   /* Theme.swift:49   LUColor.violet     (desk: styles.css:18 --pink) */
+  --violet-soft:    rgba(226,76,248,0.16);   /* Theme.swift:51  LUColor.violetSoft              */
+  --alert:          #FF6A60;   /* Theme.swift:42   LUColor.alert      (desk: styles.css:19 --coral)*/
+  --alert-soft:     rgba(255,106,96,0.16);   /* Theme.swift:44  LUColor.alertSoft               */
+
+  /* ---- type ---------------------------------------------------------------------------- */
+  /* LUFont.display  Theme.swift:106  system .largeTitle .black, compressed width            */
+  /* LUFont.heading  Theme.swift:108  system .title2     .black, compressed width            */
+  /* LUFont.label    Theme.swift:112  system .subheadline .heavy, condensed width            */
+  /* LUFont.mono     Theme.swift:122  system .caption2   monospaced                          */
+  --font:       Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; /* styles.css:42 */
+  --font-mono:  ui-monospace, SFMono-Regular, "DejaVu Sans Mono", Menlo, Consolas, monospace; /* Theme.swift:122 */
+  --fs-h1:      64px;
+  --fs-h2:      38px;
+  --fs-h3:      20px;
+  --fs-body:    17px;
+  --fs-note:    14px;
+  --fs-meta:    12px;
+
+  /* ---- spacing (4px base, LU) ---------------------------------------------------------- */
+  --space-xs:   4px;    /* Theme.swift:128  LUSpacing.xs                                  */
+  --space-s:    8px;    /* Theme.swift:129  LUSpacing.s                                   */
+  --space-m:   16px;    /* Theme.swift:130  LUSpacing.m                                   */
+  --space-l:   24px;    /* Theme.swift:131  LUSpacing.l                                   */
+  --space-3:   12px;    /* organizer-web/styles.css:29  --space-3                         */
+  --space-5:   24px;    /* organizer-web/styles.css:31  --space-5                         */
+
+  /* ---- radii --------------------------------------------------------------------------- */
+  --radius-card:   22px;  /* Theme.swift:135  LURadius.card  (iOS cards)                    */
+  --radius-inner:  14px;  /* Theme.swift:136  LURadius.inner                                */
+  --radius-panel:  16px;  /* organizer-web/styles.css:22  --radius-panel                    */
+  --radius-tile:   12px;  /* organizer-web/styles.css:23  --radius-card                     */
+  --radius-ui:     10px;  /* organizer-web/styles.css:24  --radius-inner                    */
+
+  /* ---- device frame (deck furniture, not a product token) ------------------------------- */
+  --bezel:        46px;
+  --bezel-radius: 58px;
+  --screen-radius: 44px;
 }
 
 * { box-sizing: border-box; }
+
+/* UA styles give <figure> a 1em/40px margin, which pushed every device frame off its column
+   and left the caption stranded. */
+figure { margin: 0; }
 
 html, body {
   margin: 0;
@@ -38,135 +90,550 @@ html, body {
   height: 100%;
   background: var(--bg);
   color: var(--text);
-  font-family: var(--font-ui);
+  font-family: var(--font);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-.deck { position: relative; height: 100vh; overflow: hidden; }
-
+/* ------------------------------------------------------------------------------------------
+   slides
+   ------------------------------------------------------------------------------------------ */
 .slide {
-  position: absolute;
-  inset: 0;
   display: none;
-  flex-direction: column;
-  justify-content: center;
-  gap: var(--s6);
-  padding: 6vh 8vw;
-  max-width: 1400px;
-  margin: 0 auto;
+  position: fixed;
+  inset: 0;
+  padding: 56px 72px 84px;
+  overflow: hidden;
 }
 .slide.is-active { display: flex; }
 
+.slide-inner {
+  margin: auto;
+  width: 100%;
+  max-width: 1360px;
+}
+
+/* eyebrow / headings — the app sets its screen titles in black, uppercase, tight tracking
+   (matches the iOS captures: "RADAR", "STAGES & ALERTS", "REPORT DESK"). */
 .eyebrow {
-  font-family: var(--font-num);
-  font-size: 0.85rem;
-  letter-spacing: 0.14em;
+  margin: 0 0 var(--space-m);
+  font-size: var(--fs-meta);
+  font-weight: 700;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--text-3);
+}
+.eyebrow .dot {
+  display: inline-block;
+  width: 7px; height: 7px;
+  margin-right: var(--space-s);
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
 }
 
 h1 {
-  font-size: clamp(2.2rem, 5.2vw, 4.4rem);
-  line-height: 1.04;
-  letter-spacing: -0.02em;
-  margin: 0;
-  max-width: 22ch;
+  margin: 0 0 var(--space-l);
+  font-size: var(--fs-h1);
+  line-height: 0.98;
+  font-weight: 900;
+  letter-spacing: -0.025em;
+  text-transform: uppercase;
 }
-
 h2 {
-  font-size: clamp(1.6rem, 3.2vw, 2.6rem);
-  line-height: 1.12;
-  letter-spacing: -0.01em;
-  margin: 0;
-  max-width: 28ch;
+  margin: 0 0 var(--space-m);
+  font-size: var(--fs-h2);
+  line-height: 1.04;
+  font-weight: 900;
+  letter-spacing: -0.02em;
 }
+h3 {
+  margin: 0 0 var(--space-s);
+  font-size: var(--fs-h3);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.hi { color: var(--accent); }
 
 .lede {
-  font-size: clamp(1.05rem, 1.7vw, 1.4rem);
-  line-height: 1.5;
-  color: var(--text-dim);
-  max-width: 60ch;
-  margin: 0;
-}
-
-.statement {
-  font-size: clamp(1.2rem, 2.2vw, 1.8rem);
-  line-height: 1.35;
+  margin: 0 0 var(--space-l);
   max-width: 34ch;
+  font-size: 21px;
+  line-height: 1.42;
+  color: var(--text-2);
+}
+.statement {
+  margin: 0 0 var(--space-l);
+  max-width: 46ch;
+  font-size: 19px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.note {
+  margin: var(--space-m) 0 0;
+  font-size: var(--fs-note);
+  color: var(--text-3);
+}
+.body { font-size: var(--fs-body); color: var(--text-2); line-height: 1.5; margin: 0; }
+
+/* numbers are always monospace, as LUFont.mono does in the app (Theme.swift:122) */
+.num, .mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
 }
 
-.grid { display: grid; gap: var(--s4); }
-.grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* ------------------------------------------------------------------------------------------
+   beat layout: copy on the left, one screenshot on the right
+   ------------------------------------------------------------------------------------------ */
+.beat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 64px;
+  align-items: center;
+}
+.beat-reverse { grid-template-columns: auto minmax(0, 1fr); }
+.beat-copy { min-width: 0; }
+
+/* ------------------------------------------------------------------------------------------
+   phone frame — the captures are full-screen 1206x2622 / 472x1024, i.e. 19.5:9, so the frame is
+   driven by the image's own aspect ratio and never letterboxes.
+   ------------------------------------------------------------------------------------------ */
+.phone {
+  position: relative;
+  width: 300px;
+  padding: var(--bezel) var(--bezel) calc(var(--bezel) + 2px);
+  border-radius: var(--bezel-radius);
+  background: linear-gradient(160deg, #262926 0%, #101210 38%, #0a0b0a 100%);
+  box-shadow:
+    0 40px 80px -30px rgba(0,0,0,0.95),
+    0 2px 0 rgba(255,255,255,0.10) inset,   /* top edge highlight */
+    0 -1px 0 rgba(255,255,255,0.05) inset;
+}
+/* 1px inner highlight around the screen, then the screen itself */
+.phone::after {
+  content: "";
+  position: absolute;
+  inset: var(--bezel);
+  border-radius: var(--screen-radius);
+  box-shadow: 0 0 0 1px rgba(255,255,255,0.14) inset;
+  pointer-events: none;
+}
+/* dynamic-island area: the captures are full-screen, so the frame just leaves its own dark
+   band above the screen — nothing is drawn over the screenshot. */
+.phone .screen {
+  display: block;
+  width: 100%;
+  border-radius: var(--screen-radius);
+  overflow: hidden;
+  background: #000;
+}
+.phone .screen img {
+  display: block;
+  width: 100%;
+  height: auto;        /* native aspect; never stretched, never squashed */
+}
+
+/* accent glow behind the phone, used on the beat where direction matters */
+.phone-glow { position: relative; }
+.phone-glow::before {
+  content: "";
+  position: absolute;
+  inset: -14% -10% -12% -10%;
+  background: radial-gradient(ellipse at 50% 45%, var(--accent-soft) 0%, rgba(0,255,0,0) 68%);
+  filter: blur(18px);
+  pointer-events: none;
+}
+.phone-pair { display: flex; gap: 28px; align-items: center; }
+.phone-pair .phone { width: 236px; }
+
+/* the arrow beat is two frames, as the narrative describes it: the prompt with the distance,
+   then the arrow after a few steps. Both are drawn here, never photographed. */
+.recreate-pair { display: flex; gap: var(--space-m); align-items: stretch; }
+.recreate-pair .recreate { width: 200px; display: flex; flex-direction: column; }
+.recreate-prompt {
+  flex: 1;
+  display: flex; flex-wrap: wrap; align-content: center; justify-content: center;
+  gap: 6px;
+  border-radius: var(--radius-inner);
+  border: 1px solid var(--glass-stroke);
+  background: radial-gradient(circle at 50% 40%, rgba(0,255,0,0.07) 0%, rgba(0,0,0,0) 70%);
+  min-height: 128px;
+}
+.step-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.5;
+}
+.step-dot:nth-child(2) { opacity: 0.72; }
+.step-dot:nth-child(3) { opacity: 1; }
+.recreate-line {
+  flex: 0 0 100%;
+  margin: var(--space-s) 0 0;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* accent glow behind the recreation on the arrow beat — the one beat where direction matters */
+.recreate-glow { position: relative; }
+.recreate-glow::before {
+  content: "";
+  position: absolute;
+  inset: -16% -14% -14% -14%;
+  background: radial-gradient(ellipse at 50% 45%, var(--accent-soft) 0%, rgba(0,255,0,0) 70%);
+  filter: blur(18px);
+  pointer-events: none;
+}
+.recreate-glow > * { position: relative; }
+
+/* caption under a screenshot: plain language, one line */
+.caption {
+  margin: var(--space-m) 0 0;
+  max-width: 300px;
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  color: var(--text-3);
+}
+.caption b { color: var(--text-2); font-weight: 700; }
+
+/* a marked recreation — never dressed up as a photo */
+.recreation-badge {
+  display: inline-block;
+  margin-bottom: var(--space-s);
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--violet-soft);
+  color: var(--violet);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* ------------------------------------------------------------------------------------------
+   the recreation: an honest HTML/CSS build of the radar card, using app tokens only.
+   ------------------------------------------------------------------------------------------ */
+.recreate {
+  width: 300px;
+  padding: var(--space-m);
+  border-radius: var(--radius-card);
+  background: var(--surface-1);
+  border: 1px solid var(--glass-stroke);
+}
+.recreate-head {
+  display: flex; justify-content: space-between; align-items: baseline;
+  font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--text-3); margin-bottom: var(--space-3);
+}
+.recreate-dial {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(0,255,0,0.10) 0%, rgba(0,255,0,0.02) 46%, rgba(0,0,0,0) 62%);
+  border: 1px solid rgba(255,255,255,0.09);
+  display: grid; place-items: center;
+}
+.recreate-dial .ring {
+  position: absolute; border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.07);
+}
+.recreate-dial .ring:nth-child(1) { inset: 12%; }
+.recreate-dial .ring:nth-child(2) { inset: 28%; }
+.recreate-dial .ring:nth-child(3) { inset: 44%; }
+.recreate-dial .me {
+  width: 12px; height: 12px; border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 18px rgba(0,255,0,0.85);
+  z-index: 2;
+}
+/* the friend: a dot with an arrow pointing at them */
+.recreate-dial .peer {
+  position: absolute;
+  top: 22%; left: 62%;
+  width: 11px; height: 11px; border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 12px rgba(255,255,255,0.6);
+}
+.recreate-dial .arrow {
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 2px;
+  height: 30%;
+  background: linear-gradient(to top, rgba(0,255,0,0) 0%, var(--accent) 30%, var(--accent) 100%);
+  transform-origin: bottom center;
+  transform: translate(-1px, -100%) rotate(34deg);
+}
+.recreate-dial .arrow::before {
+  content: "";
+  position: absolute; top: -7px; left: -4px;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 9px solid var(--accent);
+}
+.recreate-read {
+  display: flex; justify-content: space-between; align-items: baseline;
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--glass-stroke);
+}
+.recreate-read .dist { font-family: var(--font-mono); font-size: 26px; font-weight: 700; color: var(--text); }
+.recreate-read .turn { font-size: 12px; color: var(--accent); font-weight: 800; }
+
+/* ------------------------------------------------------------------------------------------
+   cards / grids
+   ------------------------------------------------------------------------------------------ */
+.grid { display: grid; gap: var(--space-m); }
+.grid.two   { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.grid.three { grid-template-columns: repeat(3, minmax(0,1fr)); }
+.row { display: flex; gap: var(--space-m); flex-wrap: wrap; align-items: stretch; }
 
 .card {
+  padding: var(--space-l);
+  border-radius: var(--radius-card);
   background: var(--surface-1);
-  border: 1px solid #232722;
-  border-radius: var(--r-lg);
-  padding: var(--s6);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s3);
+  border: 1px solid var(--glass-stroke);
 }
-
-.card.accent { border-color: var(--accent); background: var(--surface-2); }
-.card.violet { border-color: var(--violet); }
-.card h3 { margin: 0; font-size: 1.1rem; letter-spacing: -0.01em; }
-.card p { margin: 0; color: var(--text-dim); line-height: 1.45; font-size: 0.98rem; }
+.card.accent { border-color: rgba(0,255,0,0.34); background: linear-gradient(180deg, rgba(0,255,0,0.07), var(--surface-1) 60%); }
+.card.violet { border-color: rgba(226,76,248,0.34); background: linear-gradient(180deg, rgba(226,76,248,0.07), var(--surface-1) 60%); }
+.card p { margin: 0; font-size: var(--fs-body); line-height: 1.5; color: var(--text-2); }
 
 .number {
-  font-family: var(--font-num);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+  font-size: 34px;
+  font-weight: 700;
   color: var(--accent);
-  font-size: clamp(1.6rem, 3vw, 2.4rem);
-  line-height: 1;
+  margin-bottom: var(--space-s);
 }
+.arrow-big { font-size: 40px; color: var(--accent); line-height: 1; margin-bottom: var(--space-s); }
 
-ul.plain { margin: 0; padding-left: 1.1em; display: flex; flex-direction: column; gap: var(--s3); }
-ul.plain li { line-height: 1.45; }
-ul.plain li::marker { color: var(--accent); }
+/* six digits, set in the mono face as the app does */
+.digits {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 72px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--accent);
+  margin: var(--space-l) 0 0;
+}
 
 .tag {
-  align-self: flex-start;
-  font-family: var(--font-num);
-  font-size: 0.72rem;
+  display: inline-block;
+  margin-bottom: var(--space-s);
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  padding: var(--s1) var(--s2);
-  border-radius: var(--r-sm);
-  border: 1px solid currentColor;
 }
-.tag.now { color: var(--accent); background: var(--accent-soft); }
-.tag.test { color: var(--violet); background: var(--violet-soft); }
-.tag.next { color: var(--text-dim); }
+.tag.now  { background: var(--accent-soft); color: var(--accent); }
+.tag.test { background: var(--violet-soft); color: var(--violet); }
+.tag.next { background: rgba(255,255,255,0.10); color: var(--text-2); }
 
-.digits {
-  font-family: var(--font-num);
-  font-size: clamp(2rem, 6vw, 4rem);
-  letter-spacing: 0.28em;
+/* ------------------------------------------------------------------------------------------
+   desk shots — browser frame
+   ------------------------------------------------------------------------------------------ */
+.browser {
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+  border: 1px solid var(--desk-stroke);
+  background: var(--desk-bg);
+  box-shadow: 0 30px 70px -30px rgba(0,0,0,0.9);
+}
+.browser-bar {
+  display: flex; align-items: center; gap: 6px;
+  padding: 8px 12px;
+  background: var(--desk-panel);
+  border-bottom: 1px solid var(--desk-stroke);
+}
+.browser-bar i {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: #2f352f; display: block;
+}
+.browser-bar span {
+  margin-left: var(--space-s);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--desk-muted);
+}
+.browser img { display: block; width: 100%; height: auto; }
+
+/* ------------------------------------------------------------------------------------------
+   status proof table
+   ------------------------------------------------------------------------------------------ */
+.proof {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.proof th {
+  text-align: left;
+  padding: 6px 10px;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  border-bottom: 1px solid var(--glass-stroke);
+  font-weight: 700;
+}
+.proof td {
+  padding: 7px 10px;
+  border-bottom: 1px solid rgba(255,255,255,0.055);
+  vertical-align: top;
+  color: var(--text-2);
+  line-height: 1.35;
+}
+.proof td:first-child { color: var(--text); font-weight: 700; width: 27%; }
+.proof td:nth-child(2) { width: 22%; }
+.proof td:last-child { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-3); }
+.pill-status {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.s-proven { background: var(--accent-soft); color: var(--accent); }
+.s-measured { background: rgba(255,225,77,0.16); color: #ffe14d; }   /* desk yellow, styles.css:20 */
+.s-estimate { background: var(--violet-soft); color: var(--violet); }
+.s-notlive  { background: rgba(255,255,255,0.10); color: var(--text-2); }
+
+/* numbers we may / may not quote */
+.numbers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: var(--space-m);
+  margin-top: var(--space-m);
+}
+.numbers .card { padding: var(--space-m) var(--space-l); border-radius: var(--radius-tile); }
+.numbers h4 {
+  margin: 0 0 var(--space-s);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  font-weight: 700;
+}
+.numbers ul { margin: 0; padding-left: 16px; }
+.numbers li { font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.numbers li .num { color: var(--text); }
+
+/* ------------------------------------------------------------------------------------------
+   presenter notes — hidden on screen until `n`, never printed
+   ------------------------------------------------------------------------------------------ */
+.notes { display: none; }
+body.notes-on .notes {
+  display: block;
+  margin-top: var(--space-l);
+  padding: var(--space-m) var(--space-l);
+  border-left: 2px solid var(--accent);
+  background: rgba(0,255,0,0.04);
+  border-radius: 0 var(--radius-ui) var(--radius-ui) 0;
+  max-height: 34vh;
+  overflow: auto;
+}
+.notes p, .notes li { font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+.notes-k {
+  margin: 0 0 6px;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   color: var(--accent);
+  font-weight: 800;
 }
+.notes ol, .notes ul { margin: 0 0 var(--space-m); padding-left: 18px; }
 
+/* ------------------------------------------------------------------------------------------
+   footer
+   ------------------------------------------------------------------------------------------ */
 .footer {
   position: fixed;
-  inset: auto 0 0 0;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: var(--s3) 3vw;
-  font-family: var(--font-num);
-  font-size: 0.75rem;
-  color: #4F5A4F;
+  left: 0; right: 0; bottom: 0;
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 10px 24px;
+  font-size: 11px;
+  color: var(--text-3);
+  border-top: 1px solid rgba(255,255,255,0.07);
+  background: rgba(0,0,0,0.75);
+  backdrop-filter: blur(6px);
 }
-.footer .progress { color: var(--text-dim); }
+.footer .progress .num { color: var(--text-2); }
 
-.arrow { color: var(--accent); font-size: 1.4em; line-height: 1; }
-
-.note { font-size: 0.9rem; color: var(--text-dim); }
+/* ------------------------------------------------------------------------------------------
+   print — one page per slide, verified by tools/verify_pitch_deck.mjs (printToPDF page count)
+   ------------------------------------------------------------------------------------------ */
+@page { size: A4 landscape; margin: 0; }
 
 @media print {
-  html, body { height: auto; background: #000; }
-  .deck { height: auto; }
-  .slide { display: flex !important; position: relative; inset: auto; page-break-after: always; height: 100vh; }
-  .footer { display: none; }
+  html, body { background: #000 !important; }
+  .footer { display: none !important; }
+  .notes { display: none !important; }          /* notes must never reach the printed deck */
+
+  .slide {
+    display: flex !important;
+    position: relative !important;
+    inset: auto !important;
+    width: 100%;
+    height: 100vh;      /* 100% resolves to auto when printing, which leaves nothing to centre into */
+    overflow: hidden;
+    padding: 26px 34px;
+    align-items: center;
+    justify-content: center;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  /* break BEFORE every slide except the first: no break-after on the last slide, which is what
+     emits the trailing blank page */
+  .slide + .slide { break-before: page; page-break-before: always; }
+
+  .slide-inner { max-width: 100%; }
+
+  /* print-only type scale: the three densest slides must each fit one page */
+  h1 { font-size: 40pt; }
+  h2 { font-size: 23pt; }
+  h3 { font-size: 12pt; }
+  .lede { font-size: 12.5pt; max-width: 36ch; }
+  .statement { font-size: 11pt; max-width: 52ch; }
+  .body, .card p { font-size: 9.5pt; }
+  .note { font-size: 8pt; }
+  .eyebrow { font-size: 7.5pt; }
+  .digits { font-size: 34pt; }
+  .number { font-size: 20pt; }
+
+  .card { padding: 10px 12px; border-radius: 12px; }
+  .grid { gap: 8px; }
+  .beat { gap: 24px; }
+  .phone { width: 150px; --bezel: 22px; --bezel-radius: 28px; --screen-radius: 21px; }
+  .phone-pair { gap: 14px; }
+  .phone-pair .phone { width: 132px; }
+  .recreate { width: 150px; padding: 8px; }
+  .recreate-pair { gap: 8px; }
+  .recreate-pair .recreate { width: 104px; }
+  .recreate-prompt { min-height: 62px; gap: 3px; }
+  .recreate-line { font-size: 6.4pt; margin-top: 3px; }
+  .step-dot { width: 4px; height: 4px; }
+  .recreate-read .dist { font-size: 15pt; }
+  .caption { font-size: 6.8pt; max-width: 170px; margin-top: 6px; }
+  .browser-bar { padding: 4px 8px; }
+  .browser-bar span { font-size: 6pt; }
+
+  .proof { font-size: 7.6pt; }
+  .proof th { font-size: 6.2pt; padding: 3px 6px; }
+  .proof td { padding: 3px 6px; line-height: 1.28; }
+  .proof td:last-child { font-size: 6.8pt; }
+  .pill-status { font-size: 6pt; padding: 1px 5px; }
+
+  .numbers { margin-top: 6px; gap: 8px; }
+  .numbers .card { padding: 6px 8px; }
+  .numbers h4 { font-size: 6.2pt; margin-bottom: 3px; }
+  .numbers li { font-size: 6.6pt; line-height: 1.34; }
 }
