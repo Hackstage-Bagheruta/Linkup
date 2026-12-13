@@ -22,6 +22,22 @@ struct QRScannerView: View {
 
     private let duplicateDebounceInterval: TimeInterval = 2.5
 
+    /// IOS-UWB-SPIKE (89220f17): a DEBUG-only sink that sees a payload *before* `AppState` routing, so the
+    /// shipped scanner — camera, permission prompt, paste fallback, debounce — can carry a peer's UWB
+    /// discovery token without teaching `QRPayload` or `AppState` about a code that must never exist in a
+    /// release build. Returning a message means "handled"; returning `nil` falls through to the normal
+    /// pairing / organizer path, so every existing scan behaves exactly as before.
+    #if DEBUG
+    var spikePayloadHandler: ((String) -> String?)? = nil
+
+    /// An explicit initializer, because every other stored property here is `private` and a memberwise
+    /// initializer would therefore be private to this file. `QRScannerView()` stays valid: the argument
+    /// defaults to `nil`.
+    init(spikePayloadHandler: ((String) -> String?)? = nil) {
+        self.spikePayloadHandler = spikePayloadHandler
+    }
+    #endif
+
     private struct ScannerToast: Equatable {
         let message: String
         let isError: Bool
@@ -346,6 +362,21 @@ struct QRScannerView: View {
     }
 
     private func applyURI(_ raw: String, clearInputOnSuccess: Bool) {
+        #if DEBUG
+        if let spikePayloadHandler, let message = spikePayloadHandler(raw) {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            isScanningActive = false
+            if clearInputOnSuccess { manualURI = "" }
+            toast = ScannerToast(message: message, isError: false)
+            dismissTask?.cancel()
+            dismissTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 850_000_000)
+                guard !Task.isCancelled else { return }
+                dismiss()
+            }
+            return
+        }
+        #endif
         let result = appState.handleScannedQRURI(raw)
         let generator = UINotificationFeedbackGenerator()
         switch result {

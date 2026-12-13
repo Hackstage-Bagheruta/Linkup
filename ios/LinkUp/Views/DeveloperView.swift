@@ -51,6 +51,19 @@ struct DeveloperView: View {
 
             CalibrationLogSection(logFile: appState.calibrationLog)
 
+            Section {
+                NavigationLink {
+                    UWBDebugSpikeView()
+                } label: {
+                    Label("iPhone to iPhone UWB spike", systemImage: "dot.radiowaves.left.and.right")
+                }
+                .accessibilityIdentifier("developer.uwbSpike")
+            } header: {
+                Text("UWB spike (two phones)")
+            } footer: {
+                Text("Debug-only out-of-band discovery-token exchange, one live NISession, distance in metres and an arrow only when the OS reported a direction. Uses no RANGE frame. See docs/ops/IOS-UWB-SPIKE.md.")
+            }
+
             Section("Demo & Diagnostic Tools") {
                 Button {
                     appState.resetPassiveCrowdCounter()
