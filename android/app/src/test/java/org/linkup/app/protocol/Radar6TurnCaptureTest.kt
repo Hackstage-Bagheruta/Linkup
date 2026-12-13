@@ -34,12 +34,12 @@ class Radar6TurnCaptureTest {
         val capture = Radar6TurnCapture()
         capture.start(0.0)
         // 8 samples, but only the first half of the circle (180 deg < MIN_TURN_COVERAGE_DEG).
-        addTurn(capture, headings = listOf(0.0, 30.0, 60.0, 90.0, 120.0, 150.0, 180.0, 180.0))
+        addTurn(capture, headings = listOf(0.0, 30.0, 60.0, 90.0, 120.0, 150.0))
 
         assertNull(capture.estimate(0.2))
 
         val progress = capture.progress(0.2)!!
-        assertEquals(8, progress.samples)
+        assertEquals(6, progress.samples)
         assertEquals(180.0, progress.coverageDeg, 0.0)
     }
 
