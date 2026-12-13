@@ -259,6 +259,12 @@ export function verifyAnnouncementFrame(frameHex, orgKeys = {}) {
   const payloadLen = f.readUInt16BE(36);
   const traceEnd = HEADER_LEN + 8 * hopCount;
   if (f.length !== traceEnd + payloadLen + REPORT_CONSTANTS.signatureLen) return { ok: false, reason: 'length' };
+  // SPEC §5.1 header byte 28..36: `dst_id` MUST be BROADCAST_ID if and only if `type` is BCAST, else
+  // drop (all-00 included). The signature covers this field, so a flipped dst_id also fails
+  // `signature` — that is the accident this check removes: a frame an organizer key actually SIGNED
+  // with a unicast dst_id must be dropped by name, exactly as core/reports `decodeFrame` does, and
+  // the Kotlin/Swift ports must copy this check rather than lean on the signature.
+  if (f.subarray(28, 36).toString('hex') !== REPORT_CONSTANTS.broadcastId) return { ok: false, reason: 'dst_id' };
   const payload = f.subarray(traceEnd, traceEnd + payloadLen);
   const sig = f.subarray(traceEnd + payloadLen);
   if (payloadLen < 3 || payloadLen > 394) return { ok: false, reason: 'payload_len' };
