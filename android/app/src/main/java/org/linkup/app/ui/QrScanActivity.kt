@@ -212,6 +212,14 @@ class QrScanActivity : Activity() {
                 retryButton.visibility = View.GONE
                 settingsButton.visibility = View.VISIBLE
             }
+            OnboardingDecision.RESTRICTED -> {
+                // Device restriction (Screen Time / work profile / no camera hardware): Settings cannot fix it,
+                // so the screen explains and offers no action (task fix/perm-restricted-state).
+                hintText.text = ReleaseWording.restrictedTitle(OnboardingFeature.CAMERA) + "\n\n" +
+                    ReleaseWording.restrictedBody(OnboardingFeature.CAMERA)
+                retryButton.visibility = View.GONE
+                settingsButton.visibility = View.GONE
+            }
         }
     }
 

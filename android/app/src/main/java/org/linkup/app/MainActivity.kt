@@ -205,6 +205,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var radarBluetoothOffBanner: LinearLayout
     /** P1 11a6cd45 Limited Read-Only Mode banner (Bluetooth declined/denied): Radar only, never blocking. */
     private lateinit var radarLimitedModeBanner: LinearLayout
+    private lateinit var radarLimitedModeMessage: TextView
     private lateinit var radarLimitedModeAction: TextView
     private lateinit var radarLimitedModeSettings: TextView
     private lateinit var nearbyHllPill: TextView
@@ -971,12 +972,13 @@ class MainActivity : Activity(), LinkUpUiListener {
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply { bottomMargin = dp(10) }
 
-        addView(TextView(this@MainActivity).apply {
+        radarLimitedModeMessage = TextView(this@MainActivity).apply {
             text = ReleaseWording.LIMITED_MODE_BANNER
             setTextColor(textColor)
             textSize = 12.5f
             setLineSpacing(dp(2).toFloat(), 1f)
-        })
+        }
+        addView(radarLimitedModeMessage)
 
         val actions = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1047,7 +1049,8 @@ class MainActivity : Activity(), LinkUpUiListener {
      *
      * P1 `11a6cd45`: the OS dialog fires **once** ([OnboardingDecision.PROMPT_ONCE]); a denial drops to Limited
      * Read-Only Mode with an inline banner instead of re-prompting; a permanent denial leaves the banner with
-     * the App Settings shortcut. `startForegroundService` is only ever called with all BLE grants in place.
+     * the App Settings shortcut; a device restriction explains itself and offers no action at all.
+     * `startForegroundService` is only ever called with all BLE grants in place.
      */
     private fun startBleService() {
         val missingBle = BlePermissions.missingBlePermissions(this)
@@ -1063,6 +1066,11 @@ class MainActivity : Activity(), LinkUpUiListener {
                 }
                 OnboardingDecision.LIMITED -> {
                     // Already declined once: stay in Limited Mode, never re-fire the dialog on our own.
+                    setLimitedModeChosen(true)
+                    renderState()
+                }
+                OnboardingDecision.RESTRICTED -> {
+                    // Equipment policy blocks it: no dialog, and the banner offers no Settings route.
                     setLimitedModeChosen(true)
                     renderState()
                 }
@@ -2022,11 +2030,23 @@ class MainActivity : Activity(), LinkUpUiListener {
         val decision = bluetoothPermissionDecision()
         val visible = OnboardingPermissionPolicy.showsLimitedNotice(decision)
         radarLimitedModeBanner.visibility = if (visible) View.VISIBLE else View.GONE
-        if (visible) {
-            radarLimitedModeAction.visibility =
-                if (OnboardingPermissionPolicy.needsSettingsShortcut(decision)) View.GONE else View.VISIBLE
-            radarLimitedModeSettings.visibility = View.VISIBLE
+        if (!visible) return
+        // A device restriction (Screen Time / work profile / no hardware) cannot be lifted from Settings, so it
+        // gets an explanation and NO action: no "Allow again", no "Open settings" (task fix/perm-restricted-state).
+        if (OnboardingPermissionPolicy.isRestricted(decision)) {
+            radarLimitedModeMessage.text =
+                ReleaseWording.restrictedTitle(OnboardingFeature.BLUETOOTH) + "\n\n" +
+                ReleaseWording.restrictedBody(OnboardingFeature.BLUETOOTH)
+            radarLimitedModeAction.visibility = View.GONE
+            radarLimitedModeSettings.visibility = View.GONE
+            return
         }
+        radarLimitedModeMessage.text = ReleaseWording.LIMITED_MODE_BANNER
+        // "Allow again" only where retrying can actually work; a permanent denial gets Settings instead.
+        radarLimitedModeAction.visibility =
+            if (OnboardingPermissionPolicy.allowsRetry(decision)) View.VISIBLE else View.GONE
+        radarLimitedModeSettings.visibility =
+            if (OnboardingPermissionPolicy.needsSettingsShortcut(decision)) View.VISIBLE else View.GONE
     }
 
     private fun renderState() {

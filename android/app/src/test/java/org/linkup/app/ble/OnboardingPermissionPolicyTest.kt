@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.linkup.app.ui.ReleaseWording
 
 /**
  * P1 `11a6cd45`: the permission decision matrix (`docs/research/permission-onboarding-audit.md` §3/§5).
@@ -43,6 +44,13 @@ class OnboardingPermissionPolicyTest {
             OnboardingDecision.ALLOWED,
             OnboardingPermissionPolicy.decide(input(granted = true, optedOut = true, restricted = true)),
         )
+        // …and a restriction outranks "Not now" and the ask counters.
+        assertEquals(
+            OnboardingDecision.RESTRICTED,
+            OnboardingPermissionPolicy.decide(
+                input(askedBefore = true, canAskAgain = true, optedOut = true, restricted = true),
+            ),
+        )
     }
 
     @Test
@@ -80,9 +88,9 @@ class OnboardingPermissionPolicyTest {
     }
 
     @Test
-    fun restrictedDeviceNeedsSettingsEvenBeforeAnyAsk() {
+    fun restrictedDeviceHasItsOwnStateEvenBeforeAnyAsk() {
         assertEquals(
-            OnboardingDecision.SETTINGS_REQUIRED,
+            OnboardingDecision.RESTRICTED,
             OnboardingPermissionPolicy.decide(input(askedBefore = false, restricted = true)),
         )
     }
@@ -118,9 +126,19 @@ class OnboardingPermissionPolicyTest {
         assertFalse(OnboardingPermissionPolicy.showsLimitedNotice(OnboardingDecision.PROMPT_ONCE))
         assertTrue(OnboardingPermissionPolicy.showsLimitedNotice(OnboardingDecision.LIMITED))
         assertTrue(OnboardingPermissionPolicy.showsLimitedNotice(OnboardingDecision.SETTINGS_REQUIRED))
+        assertTrue(OnboardingPermissionPolicy.showsLimitedNotice(OnboardingDecision.RESTRICTED))
 
         assertFalse(OnboardingPermissionPolicy.needsSettingsShortcut(OnboardingDecision.LIMITED))
+        // Denied with "don't ask again": App Settings is the real way back.
         assertTrue(OnboardingPermissionPolicy.needsSettingsShortcut(OnboardingDecision.SETTINGS_REQUIRED))
+        // Restricted: Settings cannot lift Screen Time / a managed profile / missing hardware, so no route.
+        assertFalse(
+            "a device restriction must NOT offer a Settings route",
+            OnboardingPermissionPolicy.needsSettingsShortcut(OnboardingDecision.RESTRICTED),
+        )
+        assertFalse(OnboardingPermissionPolicy.allowsRetry(OnboardingDecision.RESTRICTED))
+        assertTrue(OnboardingPermissionPolicy.isRestricted(OnboardingDecision.RESTRICTED))
+        assertFalse(OnboardingPermissionPolicy.isRestricted(OnboardingDecision.SETTINGS_REQUIRED))
     }
 
     // MARK: - Per-feature: the matrix is shared, no feature has its own rules
@@ -192,6 +210,42 @@ class OnboardingPermissionPolicyTest {
                 canAskAgain = false,
             ),
         )
+    }
+
+    // MARK: - Restricted copy: exactly the iOS wording, and it must never offer Settings
+
+    @Test
+    fun restrictedCopyMatchesIosAndNeverOffersSettings() {
+        // Verified iOS copy at edb63fa (`ios/LinkUp/Models/PermissionCopy.swift` -> restrictedHint).
+        assertEquals(
+            "Bluetooth is blocked on this phone",
+            ReleaseWording.restrictedTitle(OnboardingFeature.BLUETOOTH),
+        )
+        assertEquals(
+            "A device restriction (Screen Time, a school or work profile, or missing hardware) blocks bluetooth " +
+                "for LinkUp. Nothing in the app can change this; the rest of the app keeps working.",
+            ReleaseWording.restrictedBody(OnboardingFeature.BLUETOOTH),
+        )
+        assertEquals("Camera is blocked on this phone", ReleaseWording.restrictedTitle(OnboardingFeature.CAMERA))
+        assertEquals("Location is blocked on this phone", ReleaseWording.restrictedTitle(OnboardingFeature.MAP_LOCATION))
+        assertEquals(
+            "Notifications is blocked on this phone",
+            ReleaseWording.restrictedTitle(OnboardingFeature.NOTIFICATIONS),
+        )
+
+        val prefix = "A device restriction (Screen Time, a school or work profile, or missing hardware) blocks "
+        val suffix = " for LinkUp. Nothing in the app can change this; the rest of the app keeps working."
+        for (feature in OnboardingFeature.entries) {
+            val title = ReleaseWording.restrictedTitle(feature)
+            val body = ReleaseWording.restrictedBody(feature)
+            assertTrue("$feature title shape", title.endsWith(" is blocked on this phone"))
+            assertTrue("$feature body prefix", body.startsWith(prefix))
+            assertTrue("$feature body suffix", body.endsWith(suffix))
+            // The whole point of this state: it must not promise a Settings route.
+            assertFalse("$feature title must not mention Settings", title.contains("settings", ignoreCase = true))
+            assertFalse("$feature body must not mention Settings", body.contains("settings", ignoreCase = true))
+            assertFalse("$feature body must not promise a fix", body.contains("Allow", ignoreCase = true))
+        }
     }
 
     // MARK: - Bluetooth permission sets per API level (audit §1.2 / §4.1.2)

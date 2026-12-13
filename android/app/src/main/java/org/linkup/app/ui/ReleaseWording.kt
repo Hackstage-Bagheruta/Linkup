@@ -1,5 +1,6 @@
 package org.linkup.app.ui
 
+import org.linkup.app.ble.OnboardingFeature
 import org.linkup.app.signal.ProximityBucket
 import java.text.NumberFormat
 import java.util.Locale
@@ -38,6 +39,24 @@ object ReleaseWording {
             "code."
     const val LIMITED_MODE_ALLOW_AGAIN = "Allow again"
     const val LIMITED_MODE_OPEN_SETTINGS = "Open settings"
+
+    // Restricted (Screen Time / school-or-work profile / no hardware): copy verified on iOS at edb63fa
+    // (`ios/LinkUp/Models/PermissionCopy.swift` -> restrictedHint). Settings cannot lift a device restriction,
+    // so this state shows NO action at all.
+    fun restrictedTitle(feature: OnboardingFeature): String =
+        "${restrictedFeatureName(feature)} is blocked on this phone"
+
+    fun restrictedBody(feature: OnboardingFeature): String =
+        "A device restriction (Screen Time, a school or work profile, or missing hardware) blocks " +
+            "${restrictedFeatureName(feature).lowercase()} for LinkUp. Nothing in the app can change this; " +
+            "the rest of the app keeps working."
+
+    fun restrictedFeatureName(feature: OnboardingFeature): String = when (feature) {
+        OnboardingFeature.BLUETOOTH -> "Bluetooth"
+        OnboardingFeature.CAMERA -> "Camera"
+        OnboardingFeature.MAP_LOCATION -> "Location"
+        OnboardingFeature.NOTIFICATIONS -> "Notifications"
+    }
 
     enum class RadarPillState {
         ACTIVE,
