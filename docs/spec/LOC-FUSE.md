@@ -234,7 +234,7 @@ Throttle: the 30 s per-friend rule (§8) re-logs early only when a **trigger key
 | `n` | int, valid samples (heading and raw RSSI finite) |
 | `sector_n` | 12 strings, samples per 30° heading sector `[30i, 30i+30)` |
 | `raw_b`, `filt_b` | 12 strings, median raw advert RSSI / CAL-2 filtered RSSI per sector, floored to 2 dB (`m68` = −68…−66.01 dBm), `none` if empty |
-| `est_bearing_b`, `spread_b` | estimator bearing (nearest 10°, `b…`) and cone half-width (`s30`…`s60`); `none` without an estimate |
+| `est_bearing_b`, `spread_b` | estimator bearing (nearest 10°, `b…`) and cone half-width (nearest 10°, `s<deg>`; `s30`…`s60` with today's estimator, which clamps the spread to 30–60°); `none` without an estimate |
 | `truth_bearing_b` | as above: absent = unknown |
 
 Vectors: `radar6_vectors.json` `log_fields` (`bearing`, `range`, `plotted`, `turn_rssi`, `truth`, `trigger`,
