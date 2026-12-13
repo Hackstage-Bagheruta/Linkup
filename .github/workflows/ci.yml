@@ -94,7 +94,13 @@ jobs:
       - run: python3 docs/spec_examples.py
       - run: python3 fixtures/generate.py --check
       - run: python3 fixtures/test_vectors.py
-      - run: python3 -m unittest tools/test_calibrate.py tools/test_gate2_check.py
+      - run: python3 -m unittest tools/test_calibrate.py tools/test_gate2_check.py tools/test_release_leak_sweep.py
+      # AUDIT-X: one cross-cutting check that demo keys, the LogV1 peer log, test hooks and
+      # debug-only defaults stay out of release code on both platforms (source level; the
+      # android job re-runs it with --strict against the release APK it just built).
+      - run: python3 tools/release_leak_sweep.py
+      # The sweep must fail when a leak is reintroduced, otherwise it is decoration.
+      - run: python3 tools/release_leak_sweep.py --negative-control
       - run: python3 tools/map/build_map.py --check && python3 tools/map/test_build_map.py
       - uses: actions/setup-node@v4
         with:
@@ -145,6 +151,12 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - run: ./android/gradlew -p android :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:assembleRelease
+      # AUDIT-X --strict: the release APK just built must contain no demo organizer key material,
+      # no src/debug hook symbol and no bundled organizer keys in dex/assets/resources.
+      - run: python3 tools/release_leak_sweep.py --strict
+      # ... and the same scan must go red on an artifact that really is dirty: the debug APK
+      # (same src/main + src/debug). A silent scan would make the gate above decoration.
+      - run: python3 tools/release_leak_sweep.py --artifact-negative-control android/app/build/outputs/apk/debug/app-debug.apk
       - name: Record APK checksums in job summary
         shell: bash
         run: |
