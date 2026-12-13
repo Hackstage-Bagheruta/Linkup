@@ -1,0 +1,2189 @@
+{
+  "schema": "linkup-radar-indoor-fix-vectors-v1",
+  "float_tolerance": 0.0001,
+  "constants": {
+    "minAccuracyM": 27,
+    "sustainedSec": 20,
+    "maxGapSec": 5
+  },
+  "cases": [
+    {
+      "name": "indoor_wifi_fix_detected",
+      "notes": "60 s of iOS Wi-Fi fixes (acc 35 m, speed and course unknown) -> approximate at 20 s.",
+      "fixes": [
+        {
+          "at": 0,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 1,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 2,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 3,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 4,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 5,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 6,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 7,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 8,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 9,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 10,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 11,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 12,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 13,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 14,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 15,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 16,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 17,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 18,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 19,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 20,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 21,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 22,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 23,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 24,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 25,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 26,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 27,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 28,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 29,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 30,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 31,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 32,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 33,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 34,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 35,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 36,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 37,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 38,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 39,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 40,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 41,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 42,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 43,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 44,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 45,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 46,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 47,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 48,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 49,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 50,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 51,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 52,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 53,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 54,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 55,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 56,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 57,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 58,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 59,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 60,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        }
+      ],
+      "expected": {
+        "approximate": true,
+        "approximateSinceSec": 0,
+        "bearingKnown": false,
+        "distanceSource": "rssi"
+      }
+    },
+    {
+      "name": "outdoor_gnss_ok",
+      "notes": "Good GNSS fixes (acc 5 m, speed and course known) -> not approximate, caller decides.",
+      "fixes": [
+        {
+          "at": 0,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 1,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 2,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 3,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 4,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 5,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 6,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 7,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 8,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 9,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 10,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 11,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 12,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 13,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 14,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 15,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 16,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 17,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 18,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 19,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 20,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 21,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 22,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 23,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 24,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 25,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 26,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 27,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 28,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 29,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 30,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 31,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 32,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 33,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 34,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 35,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 36,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 37,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 38,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 39,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 40,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 41,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 42,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 43,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 44,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 45,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 46,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 47,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 48,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 49,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 50,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 51,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 52,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 53,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 54,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 55,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 56,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 57,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 58,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 59,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        },
+        {
+          "at": 60,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        }
+      ],
+      "expected": {
+        "approximate": false,
+        "approximateSinceSec": null,
+        "bearingKnown": null,
+        "distanceSource": null
+      }
+    },
+    {
+      "name": "transient_bad_fix_under_20s_ignored",
+      "notes": "18 s of poor Wi-Fi fixes (t 0..18) then a good GNSS fix at t 19 -> run too short.",
+      "fixes": [
+        {
+          "at": 0,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 1,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 2,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 3,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 4,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 5,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 6,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 7,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 8,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 9,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 10,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 11,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 12,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 13,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 14,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 15,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 16,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 17,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 18,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 19,
+          "horizontalAccuracy": 5,
+          "speedAccuracy": 0.4,
+          "courseAccuracy": 12
+        }
+      ],
+      "expected": {
+        "approximate": false,
+        "approximateSinceSec": null,
+        "bearingKnown": null,
+        "distanceSource": null
+      }
+    },
+    {
+      "name": "android_fused_no_gnss_detected",
+      "notes": "Android provider 'fused' with hasGnss false, acc 30 m, 25 s -> approximate at 20 s.",
+      "fixes": [
+        {
+          "at": 0,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 1,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 2,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 3,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 4,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 5,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 6,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 7,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 8,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 9,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 10,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 11,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 12,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 13,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 14,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 15,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 16,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 17,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 18,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 19,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 20,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 21,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 22,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 23,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 24,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        },
+        {
+          "at": 25,
+          "accuracyM": 30,
+          "provider": "fused",
+          "hasGnss": false
+        }
+      ],
+      "expected": {
+        "approximate": true,
+        "approximateSinceSec": 0,
+        "bearingKnown": false,
+        "distanceSource": "rssi"
+      }
+    },
+    {
+      "name": "boundary_exactly_20s",
+      "notes": "Poor fixes from t 0 to t 20 inclusive (exactly sustainedSec) -> approximate.",
+      "fixes": [
+        {
+          "at": 0,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 1,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 2,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 3,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 4,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 5,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 6,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 7,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 8,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 9,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 10,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 11,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 12,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 13,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 14,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 15,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 16,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 17,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 18,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 19,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 20,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        }
+      ],
+      "expected": {
+        "approximate": true,
+        "approximateSinceSec": 0,
+        "bearingKnown": false,
+        "distanceSource": "rssi"
+      }
+    },
+    {
+      "name": "boundary_19s_not_sustained",
+      "notes": "One sample less than the boundary (t 0..19, 19 s) -> still pending, not approximate.",
+      "fixes": [
+        {
+          "at": 0,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 1,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 2,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 3,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 4,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 5,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 6,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 7,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 8,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 9,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 10,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 11,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 12,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 13,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 14,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 15,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 16,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 17,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 18,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 19,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        }
+      ],
+      "expected": {
+        "approximate": false,
+        "approximateSinceSec": null,
+        "bearingKnown": null,
+        "distanceSource": null
+      }
+    },
+    {
+      "name": "gap_longer_than_max_resets_run",
+      "notes": "9 s of poor fixes, a 21 s gap (no own fix), then 10 s of poor fixes -> the gap restarts the run.",
+      "fixes": [
+        {
+          "at": 0,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 1,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 2,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 3,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 4,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 5,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 6,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 7,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 8,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 9,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 30,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 31,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 32,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 33,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 34,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 35,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 36,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 37,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 38,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 39,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 40,
+          "horizontalAccuracy": 35,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        }
+      ],
+      "expected": {
+        "approximate": false,
+        "approximateSinceSec": null,
+        "bearingKnown": null,
+        "distanceSource": null
+      }
+    },
+    {
+      "name": "ios_invalid_negative_accuracy_ignored",
+      "notes": "iOS marks an invalid fix with horizontalAccuracy -1: the samples are dropped, no coordinates.",
+      "fixes": [
+        {
+          "at": 0,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 1,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 2,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 3,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 4,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 5,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 6,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 7,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 8,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 9,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 10,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 11,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 12,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 13,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 14,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 15,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 16,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 17,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 18,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 19,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 20,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 21,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 22,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 23,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 24,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 25,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 26,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 27,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 28,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 29,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        },
+        {
+          "at": 30,
+          "horizontalAccuracy": -1,
+          "speedAccuracy": -1,
+          "courseAccuracy": -1
+        }
+      ],
+      "expected": {
+        "approximate": false,
+        "approximateSinceSec": null,
+        "bearingKnown": null,
+        "distanceSource": null
+      }
+    },
+    {
+      "name": "ios_poor_accuracy_but_motion_known_is_not_poor",
+      "notes": "acc 40 m with speed/course known: a slow walk on a known track, not a Wi-Fi fix.",
+      "fixes": [
+        {
+          "at": 0,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 1,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 2,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 3,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 4,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 5,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 6,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 7,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 8,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 9,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 10,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 11,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 12,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 13,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 14,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 15,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 16,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 17,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 18,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 19,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 20,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 21,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 22,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 23,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 24,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 25,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 26,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 27,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 28,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 29,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 30,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 31,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 32,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 33,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 34,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 35,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 36,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 37,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 38,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 39,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        },
+        {
+          "at": 40,
+          "horizontalAccuracy": 40,
+          "speedAccuracy": 0.6,
+          "courseAccuracy": 45
+        }
+      ],
+      "expected": {
+        "approximate": false,
+        "approximateSinceSec": null,
+        "bearingKnown": null,
+        "distanceSource": null
+      }
+    },
+    {
+      "name": "android_network_with_gnss_is_not_poor",
+      "notes": "provider 'network' but hasGnss true -> not the F6 shape (the device has GNSS).",
+      "fixes": [
+        {
+          "at": 0,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 1,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 2,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 3,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 4,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 5,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 6,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 7,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 8,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 9,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 10,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 11,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 12,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 13,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 14,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 15,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 16,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 17,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 18,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 19,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 20,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 21,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 22,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 23,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 24,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 25,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 26,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 27,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 28,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 29,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 30,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 31,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 32,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 33,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 34,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 35,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 36,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 37,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 38,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 39,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        },
+        {
+          "at": 40,
+          "accuracyM": 30,
+          "provider": "network",
+          "hasGnss": true
+        }
+      ],
+      "expected": {
+        "approximate": false,
+        "approximateSinceSec": null,
+        "bearingKnown": null,
+        "distanceSource": null
+      }
+    }
+  ]
+}
