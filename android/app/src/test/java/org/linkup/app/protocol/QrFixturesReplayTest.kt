@@ -36,8 +36,8 @@ class QrFixturesReplayTest {
 
     private companion object {
         // sha256 of the LF-normalised file, the same value the Swift suite pins.
-        const val QR_V1_SHA256 = "f9c7ae10d4316d75fa7cf417fbf35871ee5c2254516bc9270656f95b471b80ee"
-        const val QR_V2_SHA256 = "6e08cd27dbe428890a98d7ed5ecef97a988345bbb24c88a460d1c2d4f353f95d"
+        const val QR_V1_SHA256 = "c6a4533021f542cd2d8f7a469f4303f0e1bcc457f8b40df185fbf397b48c611c"
+        const val QR_V2_SHA256 = "369fa1bd35f4cc276e4380fba620a4b1875d251724672785a3b9508bfbd5254a"
 
         val REFUSAL_TOKENS = setOf(
             "missing_version", "unsupported_version", "unknown_host", "missing_query",
@@ -157,7 +157,9 @@ class QrFixturesReplayTest {
     fun v1DivergencesPinTodaysAndroidBehaviour() {
         val doc = load("qr-v1.json", QR_V1_SHA256)
         val divergences = rows(doc, "divergences")
-        assertTrue("pinned divergences must not silently disappear", divergences.size >= 5)
+        // QR-DEVICE-PASS (46ddc776) closed F-08 (`kid=+5`), so the v=1 set is 4, not 5: the row now
+        // lives in `refusals` as a shared verdict. The floor is the guard against silent deletion.
+        assertTrue("pinned divergences must not silently disappear", divergences.size >= 4)
         for (row in divergences) {
             val id = row.getString("id")
             assertTrue("$id must name the audit finding it belongs to", row.has("finding"))
@@ -295,7 +297,8 @@ class QrFixturesReplayTest {
     fun v2DivergencesPinTodaysAndroidBehaviour() {
         val doc = load("qr-v2.json", QR_V2_SHA256)
         val divergences = rows(doc, "divergences")
-        assertTrue("pinned divergences must not silently disappear", divergences.size >= 4)
+        // QR-DEVICE-PASS (46ddc776) closed F-07 (raw astral name), so the v=2 set is 3, not 4.
+        assertTrue("pinned divergences must not silently disappear", divergences.size >= 3)
         for (row in divergences) {
             val id = row.getString("id")
             assertTrue("$id must name the audit finding it belongs to", row.has("finding"))

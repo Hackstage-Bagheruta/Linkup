@@ -17,8 +17,8 @@ import XCTest
 /// Android side of each divergence, by executing the Kotlin suite.
 final class QrFixturesReplayTests: XCTestCase {
 
-    private static let qrV1SHA256 = "f9c7ae10d4316d75fa7cf417fbf35871ee5c2254516bc9270656f95b471b80ee"
-    private static let qrV2SHA256 = "6e08cd27dbe428890a98d7ed5ecef97a988345bbb24c88a460d1c2d4f353f95d"
+    private static let qrV1SHA256 = "c6a4533021f542cd2d8f7a469f4303f0e1bcc457f8b40df185fbf397b48c611c"
+    private static let qrV2SHA256 = "369fa1bd35f4cc276e4380fba620a4b1875d251724672785a3b9508bfbd5254a"
 
     // MARK: - Fixture schema (mirrors fixtures/qr-v1.json and fixtures/qr-v2.json)
 
@@ -227,7 +227,7 @@ final class QrFixturesReplayTests: XCTestCase {
 
     func testV1DivergencesPinTodaysIOSBehaviour() throws {
         let doc = try load("qr-v1.json", sha256: Self.qrV1SHA256)
-        XCTAssertGreaterThanOrEqual(doc.divergences.count, 5)
+        XCTAssertGreaterThanOrEqual(doc.divergences.count, 4) // F-08 closed by QR-DEVICE-PASS (46ddc776): the row is now a refusal
         for row in doc.divergences {
             // A divergence is worth pinning only if the platforms really differ.
             let differs = row.android.verdict != row.ios.verdict
@@ -326,7 +326,7 @@ final class QrFixturesReplayTests: XCTestCase {
 
     func testV2DivergencesPinTodaysIOSBehaviour() throws {
         let doc = try load("qr-v2.json", sha256: Self.qrV2SHA256)
-        XCTAssertGreaterThanOrEqual(doc.divergences.count, 4)
+        XCTAssertGreaterThanOrEqual(doc.divergences.count, 3)
         for row in doc.divergences {
             let differs = row.android.verdict != row.ios.verdict
                 || row.android.displayName != row.ios.displayName

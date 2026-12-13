@@ -508,23 +508,21 @@
         "android": "refuse",
         "ios": "refuse"
       }
+    },
+    {
+      "id": "qr-v1-55-org-kid-raw-plus-five",
+      "reason": "invalid_kid",
+      "uri": "linkup://org?v=1&kid=+5&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Ops",
+      "android_message": "Invalid 'kid' (expected decimal 0..255)",
+      "ios_error": "invalidParameter(\"kid\")",
+      "verdicts": {
+        "android": "refuse",
+        "ios": "refuse"
+      },
+      "why": "RAW '+5' in the kid value: SPEC §8.2 says kid=<key_id decimal>. Was F-08/F-10, an Android-only accept (toIntOrNull); QR-DEVICE-PASS fixed the Android codec to require digits, so both platforms refuse the same URI for the same rule."
     }
   ],
   "divergences": [
-    {
-      "id": "qr-v1-div-01-org-kid-raw-plus-five",
-      "finding": "F-08 / F-10 — kid=+5 accepted on Android only",
-      "why": "RAW '+5' in the kid value. Android: toIntOrNull(\"+5\") == 5, inside 0..255, so the organizer key is accepted with key_id 5. iOS: UInt8(\"+5\") == nil and the digits-only guard fails. PINNED AS-IS — this is a real ACCEPT/REFUSE divergence between the platforms.",
-      "uri": "linkup://org?v=1&kid=+5&pk=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a&l=Ops",
-      "android": {
-        "verdict": "accept",
-        "key_id": 5
-      },
-      "ios": {
-        "verdict": "refuse",
-        "error": "invalidParameter(\"kid\")"
-      }
-    },
     {
       "id": "qr-v1-div-02-org-raw-space-in-label",
       "finding": "N-02 (QR-PAIRING-AUDIT-IOS §8.3) — the raw-whitespace rule was never ported to the org branch on iOS",
