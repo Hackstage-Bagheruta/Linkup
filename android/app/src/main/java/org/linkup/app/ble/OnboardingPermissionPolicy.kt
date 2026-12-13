@@ -12,11 +12,15 @@ package org.linkup.app.ble
  * | granted | restricted | "Not now" | asked before | can ask again | decision            |
  * |---------|------------|-----------|--------------|---------------|---------------------|
  * | yes     | –          | –         | –            | –             | [ALLOWED]           |
- * | no      | yes        | –         | –            | –             | [SETTINGS_REQUIRED] |
+ * | no      | yes        | –         | –            | –             | [RESTRICTED]        |
  * | no      | no         | yes       | –            | –             | [LIMITED]           |
  * | no      | no         | no        | no           | –             | [PROMPT_ONCE]       |
  * | no      | no         | no        | yes          | yes           | [LIMITED]           |
  * | no      | no         | no        | yes          | no            | [SETTINGS_REQUIRED] |
+ *
+ * A device restriction is deliberately **not** the Settings case (task `d3f0…` follow-up / alex #7599): Screen
+ * Time, a school or work profile, or missing hardware cannot be lifted from App Settings, so offering that route
+ * would be a lie in the UI. [RESTRICTED] shows an explanation and no action at all.
  *
  * Reading of the two "no" rows, which is what the field bugs were about:
  * - after a single denial the OS dialog must **never re-fire on its own** (the `QrScanActivity.onResume()`
@@ -25,8 +29,8 @@ package org.linkup.app.ble
  * - once the OS stops offering the dialog ("Don't ask again"), the only path back is App Settings, so the
  *   UI must show that path instead of a dead button.
  *
- * [ALLOWED] / [LIMITED] / [PROMPT_ONCE] / [SETTINGS_REQUIRED] are the only outcomes the UI needs, which keeps
- * the matrix testable without an Android `Context` (`OnboardingPermissionPolicyTest`).
+ * [ALLOWED] / [LIMITED] / [PROMPT_ONCE] / [SETTINGS_REQUIRED] / [RESTRICTED] are the only outcomes the UI needs,
+ * which keeps the matrix testable without an Android `Context` (`OnboardingPermissionPolicyTest`).
  */
 enum class OnboardingFeature {
     /** Nearby devices (API 31+) or Location (API 26-30): the offline mesh itself. */
@@ -54,6 +58,13 @@ enum class OnboardingDecision {
 
     /** The OS will not show the dialog any more: the only path is App Settings. */
     SETTINGS_REQUIRED,
+
+    /**
+     * A device restriction blocks the permission (Screen Time, a school or work profile, missing hardware).
+     * **No Settings route and no retry action**: nothing the user or the app can do on this phone changes it, so
+     * the UI only explains the situation and keeps the rest of the app working.
+     */
+    RESTRICTED,
 }
 
 data class OnboardingPermissionInput(
@@ -75,7 +86,7 @@ object OnboardingPermissionPolicy {
 
     fun decide(input: OnboardingPermissionInput): OnboardingDecision = when {
         input.granted -> OnboardingDecision.ALLOWED
-        input.restricted -> OnboardingDecision.SETTINGS_REQUIRED
+        input.restricted -> OnboardingDecision.RESTRICTED
         input.optedOut -> OnboardingDecision.LIMITED
         !input.askedBefore -> OnboardingDecision.PROMPT_ONCE
         input.canAskAgain -> OnboardingDecision.LIMITED
@@ -91,11 +102,25 @@ object OnboardingPermissionPolicy {
 
     /** The feature is usable but reduced: show the inline explanation, not a dialog. */
     fun showsLimitedNotice(decision: OnboardingDecision): Boolean =
-        decision == OnboardingDecision.LIMITED || decision == OnboardingDecision.SETTINGS_REQUIRED
+        decision == OnboardingDecision.LIMITED ||
+            decision == OnboardingDecision.SETTINGS_REQUIRED ||
+            decision == OnboardingDecision.RESTRICTED
 
-    /** Only a permanent denial (or a restriction) needs the App Settings shortcut. */
+    /**
+     * Only a **permanent denial** gets the App Settings shortcut. A device restriction
+     * ([OnboardingDecision.RESTRICTED]) does not: Settings cannot lift Screen Time, a managed profile or missing
+     * hardware, so offering that button would promise something that cannot happen.
+     */
     fun needsSettingsShortcut(decision: OnboardingDecision): Boolean =
         decision == OnboardingDecision.SETTINGS_REQUIRED
+
+    /** True when the permission is blocked by the device and nothing in the app can change it. */
+    fun isRestricted(decision: OnboardingDecision): Boolean =
+        decision == OnboardingDecision.RESTRICTED
+
+    /** True when an explicit "try again" action makes sense (limited/denied, not restricted). */
+    fun allowsRetry(decision: OnboardingDecision): Boolean =
+        decision == OnboardingDecision.LIMITED
 
     /**
      * Notifications are install-time before API 33, so there is nothing to ask: the feature is either
