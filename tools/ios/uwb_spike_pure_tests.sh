@@ -78,8 +78,8 @@ product_sources=(
     # DIRFRAME + DIRFIELD (task b38e79f6): the bearing solver the Find arrow actually comes from on a
     # phone with no native nearby-interaction direction (`direction = nil` on iPhone 15 Pro / 15 Pro Max),
     # plus the `find_bearing` record shape so the mirror-candidate pair the new event logs is asserted
-    # against the REAL search. Both Foundation-only: `RangeRateBearingTracker` (the CoreMotion half) is
-    # NOT here and is only `swiftc -parse`d.
+    # against the REAL search - which the FIND-DIRECTION-ANALYSIS mechanism tests also drive.
+    # Foundation-only: `RangeRateBearingTracker` (the CoreMotion half) is NOT here, only `swiftc -parse`d.
     "ios/LinkUp/Signal/RangeRateBearing.swift"
     "ios/LinkUp/Signal/FindBearingEvent.swift"
 )
@@ -126,6 +126,10 @@ test_sources=(
     # FIND-DIRECTION-TELEMETRY (task b38e79f6): the `find_bearing` key set and sentinels, the two-candidate pair
     # against the real solver, and the release-path guard that every symbol of this event sits inside `#if DEBUG`.
     "ios/LinkUpTests/FindBearingEventTests.swift"
+    # FIND-DIRECTION-ANALYSIS: the mechanism tests behind the "arrow wrong, metres right" field report.
+    # Each one drives the real solver or the real latch through one deterministic geometry and pins the
+    # behaviour the analysis measured; see the file header for what a fix flips.
+    "ios/LinkUpTests/FindDirectionAnalysisTests.swift"
 )
 for source in "${test_sources[@]}"; do
     cp "$repo_root/$source" "$work/Tests/LinkUpTests/"
