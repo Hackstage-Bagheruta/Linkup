@@ -1029,7 +1029,7 @@ public final class PairingEngine {
 
         // Prune expired consumed token hashes
         let beforeCount = consumedTokenHashes.count
-        consumedTokenHashes = consumedTokenHashes.filter { ts <= $0.value }
+        consumedTokenHashes = consumedTokenHashes.filter { ts <= $0.value.expiresAt }
         if consumedTokenHashes.count != beforeCount {
             schedulePersistConsumedTokens()
         }
