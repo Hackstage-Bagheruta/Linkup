@@ -115,6 +115,7 @@ import org.linkup.app.ui.PoiMeetingTarget
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
 import org.linkup.app.ui.RadarCanvasView
+import org.linkup.app.ui.Radar6CanvasLayout
 import org.linkup.app.ui.Radar6FindOverlay
 import org.linkup.app.ui.ReleaseWording
 import org.linkup.app.ui.theme.CrowdScale
@@ -1794,7 +1795,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun renderRadar6NoDirection(entries: List<Radar6ListEntry>) {
         radarPeersContainer.removeAllViews()
         if (entries.isEmpty()) return
-        radarPeersContainer.addView(sectionLabel("Nearby, no direction (${entries.size})"))
+        radarPeersContainer.addView(sectionLabel("${Radar6CanvasLayout.listHeader()} (${entries.size})"))
         for (entry in entries) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL

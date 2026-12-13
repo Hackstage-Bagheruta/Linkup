@@ -47,6 +47,7 @@ import org.linkup.app.protocol.IdentityCodec
 import org.linkup.app.protocol.LinkUpFrame
 import org.linkup.app.protocol.LocFuse
 import org.linkup.app.protocol.LocationSharingEngine
+import org.linkup.app.protocol.Radar6ContradictionTracker
 import org.linkup.app.protocol.RssiEst
 import org.linkup.app.protocol.RssiEstSampleLog
 import org.linkup.app.protocol.NetLocProtocol
@@ -1160,7 +1161,42 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         val plot: Radar6Plot,
         val sources: List<LocFuse.Source>,
         val methodKeys: List<String>,
+        /** LOG-v1 `radar_plot`: the friend's RSSI only while it is fresh (≤ 10 s), else null. */
+        val freshRssiDbm: Double? = null,
     )
+
+    /** RADAR-PRECISION F1 hysteresis holder: one state per friend, stepped once per radar tick. */
+    private val radar6Contradiction = Radar6ContradictionTracker()
+    private val radar6ContradictionLock = Any()
+
+    /**
+     * F1 (§9): one hysteresis step per paired friend per radar tick, on the same GPS distance the
+     * plot uses. The probe pass runs the instantaneous rule ([Radar6.rssiContradictsGps] via the
+     * same fused plot) and does NOT write the `radar_plot` LOG line — the real pass does that once.
+     * Mirrors iOS `AppState.radar6StepContradictions`.
+     */
+    private fun stepRadar6Contradictions(
+        nowSec: Long,
+        ownFix: Radar6.OwnFix?,
+        ownHistory: List<Radar6.Fix>,
+        paired: List<PeerSnapshot>,
+    ) {
+        val instant = HashMap<String, Boolean>(paired.size)
+        for (snap in paired) {
+            val peerIdHex = snap.userId.toHex()
+            val probe = fusedPlotCore(
+                peerId = snap.userId,
+                peerIdHex = peerIdHex,
+                nowSec = nowSec,
+                ownFix = ownFix,
+                ownHistory = ownHistory,
+                rssiDistanceM = snap.distanceM,
+                rssiContradicted = null,
+            )
+            instant[peerIdHex] = (probe.plot as? Radar6Plot.Point)?.rssiOverride == true
+        }
+        synchronized(radar6ContradictionLock) { radar6Contradiction.step(nowSec, instant) }
+    }
 
     /**
      * RADAR-6 r6 radar for the Activity: every paired friend is either a point + halo (fresh GPS)
@@ -1172,9 +1208,13 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         val own = ownRadarFix(nowSec)
         val ownFix = own?.let { Radar6.OwnFix(it.lat, it.lon, it.fix.accuracyM, it.fix.age) }
         val ownHistory = radar6History.ownHistory()
+        val paired = peerRegistry.snapshots().filter { it.isPaired }
+        // F1: the held contradiction state must be stepped BEFORE the plots are built, so the plot
+        // reads this tick's state rather than a stale one.
+        stepRadar6Contradictions(nowSec, ownFix, ownHistory, paired)
         val points = ArrayList<Radar6Point>()
         val list = ArrayList<Radar6ListEntry>()
-        for (snap in peerRegistry.snapshots().filter { it.isPaired }) {
+        for (snap in paired) {
             val peerIdHex = snap.userId.toHex()
             val name = peerRegistry.resolveDisplayName(snap.userId) ?: snap.displayName
             val state = fusedPlotFor(
@@ -1370,7 +1410,12 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         if (::logV1.isInitialized) logV1.radarPlot(peerId, detail)
     }
 
-    /** Fuse the friend's methods, then hand the fused fix to r6 (never a second "where" notion). */
+    /**
+     * Fuse the friend's methods, then hand the fused fix to r6 (never a second "where" notion).
+     *
+     * F1: the plot reads the HELD hysteresis state for this friend, so a single rebound of the RSSI
+     * cannot flip the distance back to a confidently-wrong indoor GPS on the next frame.
+     */
     private fun fusedPlotFor(
         peerId: Bytes8,
         peerIdHex: String,
@@ -1378,6 +1423,24 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         ownFix: Radar6.OwnFix?,
         ownHistory: List<Radar6.Fix>,
         rssiDistanceM: Double?,
+    ): FusedPlotState {
+        val held = synchronized(radar6ContradictionLock) { radar6Contradiction.active(peerIdHex) }
+        val state = fusedPlotCore(peerId, peerIdHex, nowSec, ownFix, ownHistory, rssiDistanceM, held)
+        (state.plot as? Radar6Plot.Point)?.let { point ->
+            logRadarPlot(peerId, peerIdHex, Radar6.logDetail(point, state.freshRssiDbm), nowSec)
+        }
+        return state
+    }
+
+    /** [fusedPlotFor] without the hold: [rssiContradicted] null = the instantaneous F1 rule (probe pass). */
+    private fun fusedPlotCore(
+        peerId: Bytes8,
+        peerIdHex: String,
+        nowSec: Long,
+        ownFix: Radar6.OwnFix?,
+        ownHistory: List<Radar6.Fix>,
+        rssiDistanceM: Double?,
+        rssiContradicted: Boolean?,
     ): FusedPlotState {
         val sources = locFuseSourcesFor(peerId, peerIdHex, nowSec)
         // LOC-FAR (6db53ab1, LOC-FUSE §8): the friend's fresh CAL-2 Kalman RSSI overrides a far indoor GPS distance.
@@ -1395,16 +1458,14 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             peerMaxAgeSec = Radar6.PEER_FIX_TTL_SEC,
             rssiDbm = rssiDbm,
             rssiAgeSec = rssiAgeSec,
+            rssiContradicted = rssiContradicted,
         )
-        (result.plot as? Radar6Plot.Point)?.let { point ->
-            val fresh = rssiDbm.takeIf { rssiAgeSec != null && rssiAgeSec in 0.0..Radar6.CLOSE_RSSI_MAX_AGE_SEC }
-            logRadarPlot(peerId, peerIdHex, Radar6.logDetail(point, fresh), nowSec)
-        }
         return FusedPlotState(
             fused = result.fused,
             plot = result.plot,
             sources = sources,
             methodKeys = locFuseMethodKeys(result.fused, sources),
+            freshRssiDbm = rssiDbm.takeIf { rssiAgeSec != null && rssiAgeSec in 0.0..Radar6.CLOSE_RSSI_MAX_AGE_SEC },
         )
     }
 
