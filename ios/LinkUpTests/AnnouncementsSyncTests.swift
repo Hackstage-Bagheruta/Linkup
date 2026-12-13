@@ -32,7 +32,7 @@ final class AnnouncementsSyncTests: XCTestCase {
     // MARK: - Fixtures
 
     private func makeKeyStore() throws -> OrganizerKeyStore {
-        let store = OrganizerKeyStore()
+        let store = try OrganizerKeyStore()
         let publicKey = try XCTUnwrap(Data(hexString: OrganizerAnnouncementSigner.demoTestKey1PublicKeyHex))
         try store.addKey(keyId: 1, publicKey: publicKey, label: "Demo Organizer Test Key 1")
         return store
@@ -175,7 +175,7 @@ final class AnnouncementsSyncTests: XCTestCase {
         let response = try XCTUnwrap(
             AnnouncementsResponse.parse(responseJSON(serverTime: 1_797_100_000, rows: [rowJSON(frame: frame, raw: raw)]))
         )
-        let emptyKeyStore = OrganizerKeyStore()
+        let emptyKeyStore = try OrganizerKeyStore()
         XCTAssertNil(
             response.announcements[0].verifiedAnnouncement(keyStore: emptyKeyStore, nowSec: 1_797_100_000),
             "a key this phone does not trust signs nothing it will show"

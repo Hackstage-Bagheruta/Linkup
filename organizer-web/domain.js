@@ -614,15 +614,25 @@ export function inspectSignedFrame(signedFrame) {
 }
 
 /**
- * One rule for both the POST response and the history rows: a structurally valid frame is
- * "signed" (the 64-byte signature is part of the frame; the browser does not re-verify it),
- * a malformed frame is "malformed", and anything else says it could not be confirmed.
+ * One rule for both the POST response and the history rows: a frame the server verified is
+ * "signed" with evidence, a frame the server says it could NOT verify is never "signed", a
+ * structurally valid frame without a server verdict is "signed" (the 64-byte signature is part of
+ * the frame; the browser does not re-verify it), a malformed frame is "malformed", and anything
+ * else says it could not be confirmed.
  */
 export function signatureStateOf(frame, sig = null, serverVerified = false) {
   if (frame?.state === "malformed") return "malformed";
-  if (serverVerified) return "signed";
+  if (serverVerified === true) return "signed";
+  if (serverVerified === false) return "unverified";
   if (frame?.state === "structure_ok" && (!sig || /^[0-9a-fA-F]{128}$/.test(String(sig)))) return "signed";
   return "unverified";
+}
+
+/** The server's own verdict, when it reports one: true, false, or null for "not reported". */
+export function serverVerifyVerdict(payload) {
+  if (typeof payload?.verify === "object" && payload.verify !== null) return payload.verify.ok === true;
+  if (typeof payload?.verify === "boolean") return payload.verify;
+  return null;
 }
 
 export const SIGNATURE_STATE_LABELS = Object.freeze({
@@ -636,8 +646,8 @@ export function describeSendResult(response, { now = Date.now(), request = null 
   const sig = typeof response?.sig === "string" ? response.sig : "";
   // The frozen artifact is `frame_hex`; `signed_frame_b64` is accepted for older builds.
   const frame = inspectSignedFrame(response?.signed_frame_b64 ?? response?.frame_hex ?? null);
-  const serverVerified = response?.verify?.ok === true || response?.verify === true;
-  const state = signatureStateOf(frame, sig, serverVerified);
+  const verdict = serverVerifyVerdict(response);
+  const state = signatureStateOf(frame, sig, verdict);
   return Object.freeze({
     id: String(response?.id ?? response?.msg_id ?? request?.id ?? ""),
     origin: "local",
@@ -649,7 +659,11 @@ export function describeSendResult(response, { now = Date.now(), request = null 
     audienceLabel: request?.audienceLabel ?? audienceLabel(request?.payload?.audience),
     signatureState: state,
     signatureLabel: SIGNATURE_STATE_LABELS[state],
-    signatureDetail: serverVerified ? `${frame.detail}; the server verified the frame against org_keys.json` : frame.detail,
+    signatureDetail: verdict === true
+      ? `${frame.detail}; the server verified the frame against org_keys.json`
+      : verdict === false
+        ? `${frame.detail}; the server could not verify it (${response?.verify?.reason ?? "signature"})`
+        : frame.detail,
     frameProblems: frame.problems,
     frameBytes: frame.frameBytes ?? 0,
     sigPreview: sig ? `sig ${sig.slice(0, 16)}... (${sig.length} hex chars)` : "signature carried inside the frame",
@@ -669,8 +683,8 @@ export function mapAnnouncement(dto, now = Date.now()) {
   const frameHex = typeof dto.frame_hex === "string" ? dto.frame_hex : null;
   const frame = inspectSignedFrame(frameHex ?? dto.signed_frame_b64 ?? null);
   const sig = typeof dto.sig === "string" ? dto.sig : null;
-  const serverVerified = dto.verify?.ok === true || dto.verify === true;
-  const state = signatureStateOf(frame, sig, serverVerified);
+  const verdict = serverVerifyVerdict(dto);
+  const state = signatureStateOf(frame, sig, verdict);
   const createdTs = toMillis(dto.created_at ?? dto.created_ts);
   const kind = typeof dto.kind === "string" ? dto.kind : frame.kindLabel ?? "announcement";
   const text = typeof dto.text === "string" ? dto.text : typeof dto.body === "string" ? dto.body : "";
@@ -695,9 +709,11 @@ export function mapAnnouncement(dto, now = Date.now()) {
     audienceLabel: dto.audience ? audienceLabel(dto.audience) : "Audience not reported",
     signatureState: state,
     signatureLabel: SIGNATURE_STATE_LABELS[state],
-    signatureDetail: serverVerified
+    signatureDetail: verdict === true
       ? `${frame.detail}; the server verified the frame against org_keys.json`
-      : frame.detail,
+      : verdict === false
+        ? `${frame.detail}; the server could not verify it (${dto.verify?.reason ?? "signature"})`
+        : frame.detail,
     frameProblems: frame.problems,
     frameBytes: frame.frameBytes ?? 0,
     sigPreview: sig ? `sig ${sig.slice(0, 16)}... (${sig.length} hex chars)` : "signature carried inside the frame",

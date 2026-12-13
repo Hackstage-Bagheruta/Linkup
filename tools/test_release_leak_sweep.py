@@ -56,6 +56,7 @@ class SourceNegativeControlTests(unittest.TestCase):
     def test_every_injection_targets_a_known_rule(self):
         known = {rule for rule in (
             "A1 android-src-demo-material",
+            "A2 android-flavor-pairing",
             "A3 android-logv1-gated",
             "I1 ios-demo-material-outside-debug",
             "X1 no-demo-identity-literals",
@@ -126,6 +127,202 @@ class ArtifactNegativeControlTests(unittest.TestCase):
 
     def test_missing_artifact_is_an_error_not_a_pass(self):
         self.assertEqual(2, sweep.run_artifact_negative_control(["/nonexistent/app-debug.apk"]))
+
+
+class FlavorPairingScopeTests(unittest.TestCase):
+    """A2 matches a src/debug type only when src/main really names *that* type.
+
+    The regression this pins: a stub-less `src/debug` file whose nested type shares a simple name
+    with a `src/main` nested type (`SpikeDecode.SpikeDecodeResult.DecodeResult` vs
+    `org.linkup.app.protocol.HeatGrid.DecodeResult`) used to fail A2, because the rule grepped for
+    the bare word `DecodeResult`. Every case below is a matched pair: the name collision must stay
+    green while the three real reference forms stay red.
+    """
+
+    # src/main: a nested type named DecodeResult, declared by object HeatGrid and used both bare
+    # inside its own object (resolves locally) and package-qualified from the BLE service.
+    HEAT_GRID = (
+        "package org.linkup.app.protocol\n\n"
+        "object HeatGrid {\n"
+        "    sealed class DecodeResult {\n"
+        "        data class Ok(val cells: Int) : DecodeResult()\n"
+        "    }\n\n"
+        "    fun decode(n: Int): DecodeResult = DecodeResult.Ok(n)\n"
+        "}\n"
+    )
+    SERVICE_QUALIFIED = (
+        "package org.linkup.app.ble\n\n"
+        "internal fun readGrid(grid: Any): Boolean =\n"
+        "    grid is org.linkup.app.protocol.HeatGrid.DecodeResult.Ok\n"
+    )
+    # src/main declared `DecodeResult` nested in another file, so this bare use can only mean a
+    # type that src/main does not declare itself.
+    SERVICE_UNQUALIFIED = (
+        "package org.linkup.app.ble\n\n"
+        "internal fun readGrid(grid: Any): Boolean =\n"
+        "    grid is DecodeResult.Ok\n"
+    )
+    # src/debug, no src/release stub: the spike's own decode result, nested in SpikeDecodeResult.
+    SPIKE_DEBUG = (
+        "package org.linkup.app.uwbspike\n\n"
+        "/** Debug-only spike codec: src/debug only, no src/release stub. */\n"
+        "internal object SpikeDecode {\n"
+        "    sealed class SpikeDecodeResult {\n"
+        "        data class DecodeResult(val payload: ByteArray) : SpikeDecodeResult()\n"
+        "    }\n"
+        "}\n"
+    )
+    SPIKE_REL = "org/linkup/app/uwbspike/SpikeDecode.kt"
+    # A stub-less src/debug type with a plain, un-nested name.
+    CACHE_DEBUG = (
+        "package org.linkup.app.uwbspike\n\n"
+        "/** Debug-only cache: src/debug only, no src/release stub. */\n"
+        "internal object SpikeCache {\n"
+        "    fun get(key: String): String? = null\n"
+        "}\n"
+    )
+    CACHE_REL = "org/linkup/app/uwbspike/SpikeCache.kt"
+    CACHE_MAIN = "org/linkup/app/ble/CacheProbe.kt"
+
+    def _a2_row(self, main_files: dict[str, str], debug_files: dict[str, str],
+                release_files: dict[str, str] | None = None) -> tuple[str, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for base, files in (
+                (sweep.ANDROID_DEBUG, debug_files),
+                (sweep.ANDROID_MAIN, main_files),
+                (sweep.ANDROID_RELEASE, release_files or {}),
+            ):
+                for rel, text in files.items():
+                    path = root / base / rel
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(text, encoding="utf-8")
+            report = sweep.Report()
+            sweep.rule_a2_android_flavor_pairing(str(root), report)
+            rule, status, detail = report.rows[0]
+            self.assertEqual("A2 android-flavor-pairing", rule)
+            return status, detail
+
+    def test_nested_type_name_collision_passes(self):
+        # The exact false positive: `HeatGrid.DecodeResult` in src/main against the spike's own
+        # `SpikeDecodeResult.DecodeResult` in src/debug, with no release stub for the spike.
+        status, detail = self._a2_row(
+            {
+                "org/linkup/app/protocol/HeatGrid.kt": self.HEAT_GRID,
+                "org/linkup/app/ble/LinkUpBleService.kt": self.SERVICE_QUALIFIED,
+            },
+            {self.SPIKE_REL: self.SPIKE_DEBUG},
+        )
+        self.assertEqual("PASS", status, detail)
+        self.assertIn(self.SPIKE_REL, detail)  # reported as self-contained, not silently dropped
+        self.assertIn("self-contained debug-only", detail)
+
+    def test_unqualified_same_simple_name_in_main_fails(self):
+        # Same src/debug file, same name: the only difference is that src/main names it with no
+        # receiver, so it can only be the src/debug type. This must stay red.
+        status, detail = self._a2_row(
+            {
+                "org/linkup/app/protocol/HeatGrid.kt": self.HEAT_GRID,
+                "org/linkup/app/ble/LinkUpBleService.kt": self.SERVICE_UNQUALIFIED,
+            },
+            {self.SPIKE_REL: self.SPIKE_DEBUG},
+        )
+        self.assertEqual("FAIL", status, detail)
+        self.assertIn("DecodeResult is used by", detail)
+        self.assertIn("LinkUpBleService.kt", detail)
+
+    def test_real_reference_by_simple_qualified_and_imported_name_fails(self):
+        references = {
+            "simple": 'internal fun probe(): String? = SpikeCache.get("k")\n',
+            "qualified": 'internal fun probe(): String? = org.linkup.app.uwbspike.SpikeCache.get("k")\n',
+            "imported": 'import org.linkup.app.uwbspike.SpikeCache\n\n'
+                        'internal fun probe(): String? = SpikeCache.get("k")\n',
+            "wildcard-imported": 'import org.linkup.app.uwbspike.*\n\n'
+                                 'internal fun probe(): String? = SpikeCache.get("k")\n',
+            "qualified-nested": 'internal fun probe(): Any? = org.linkup.app.uwbspike.'
+                                'SpikeDecode.SpikeDecodeResult.DecodeResult(ByteArray(0))\n',
+            "inner-qualified-nested": 'internal fun probe(): Any? = '
+                                      'SpikeDecodeResult.DecodeResult(ByteArray(0))\n',
+        }
+        for label, body in references.items():
+            with self.subTest(reference=label):
+                nested = "nested" in label
+                # A qualified nested spelling also names the outer types it is reached through, so
+                # any of SpikeDecode / SpikeDecodeResult / DecodeResult is a correct accusation.
+                symbols = ("SpikeDecode", "SpikeDecodeResult", "DecodeResult") if nested else ("SpikeCache",)
+                status, detail = self._a2_row(
+                    {self.CACHE_MAIN: "package org.linkup.app.ble\n\n" + body},
+                    {(self.SPIKE_REL if nested else self.CACHE_REL): (self.SPIKE_DEBUG if nested else self.CACHE_DEBUG)},
+                )
+                self.assertEqual("FAIL", status, f"{label}: {detail}")
+                self.assertIn(self.CACHE_MAIN.split("/")[-1], detail)
+                self.assertTrue(
+                    any(f"{symbol} is used by" in detail for symbol in symbols),
+                    f"{label}: expected one of {symbols} in {detail}",
+                )
+
+    def test_never_referenced_debug_type_is_ignored(self):
+        status, detail = self._a2_row(
+            {"org/linkup/app/protocol/HeatGrid.kt": self.HEAT_GRID},
+            {self.CACHE_REL: self.CACHE_DEBUG, self.SPIKE_REL: self.SPIKE_DEBUG},
+        )
+        self.assertEqual("PASS", status, detail)
+        self.assertIn(self.CACHE_REL, detail)
+        self.assertIn(self.SPIKE_REL, detail)
+
+    def test_name_resolved_by_a_library_import_is_not_a_reference(self):
+        # src/main imports android.os.Bundle, so its bare `Bundle` is the platform class, not a
+        # src/debug type that happens to share the name.
+        status, detail = self._a2_row(
+            {
+                "org/linkup/app/ble/BundleProbe.kt": (
+                    "package org.linkup.app.ble\n\n"
+                    "import android.os.Bundle\n\n"
+                    "internal fun probe(bundle: Bundle?): String? = bundle?.getString(\"k\")\n"
+                )
+            },
+            {
+                "org/linkup/app/uwbspike/Bundle.kt": (
+                    "package org.linkup.app.uwbspike\n\n"
+                    "internal class Bundle(val raw: ByteArray)\n"
+                )
+            },
+        )
+        self.assertEqual("PASS", status, detail)
+
+    def test_reference_inside_a_comment_or_string_does_not_count(self):
+        status, detail = self._a2_row(
+            {
+                "org/linkup/app/ble/CommentProbe.kt": (
+                    "package org.linkup.app.ble\n\n"
+                    "// SpikeCache is debug-only and must not be used here\n"
+                    "internal fun probe(): String = \"SpikeCache\"\n"
+                )
+            },
+            {self.CACHE_REL: self.CACHE_DEBUG},
+        )
+        self.assertEqual("PASS", status, detail)
+
+
+    def test_release_stub_branch_is_unchanged(self):
+        # A src/debug file WITH a stub is judged on the stub alone: it must stay inert.
+        stub = ("package org.linkup.app.debug\n\n"
+                "internal object DeveloperTools {\n"
+                "    fun showGate2(): Unit = log.d(\"Gate2\", \"event log\")\n}\n")
+        status, detail = self._a2_row(
+            {"org/linkup/app/protocol/HeatGrid.kt": self.HEAT_GRID},
+            {"org/linkup/app/debug/DeveloperTools.kt": stub},
+            {"org/linkup/app/debug/DeveloperTools.kt": stub},
+        )
+        self.assertEqual("FAIL", status, detail)
+        self.assertIn("release stub logs", detail)
+
+
+class FlavorPairingRepoTreeTests(unittest.TestCase):
+    def test_this_repo_is_green_for_a2(self):
+        report = sweep.run_sweep(str(REPO_ROOT), [], strict=False)
+        row = {rule: (status, detail) for rule, status, detail in report.rows}["A2 android-flavor-pairing"]
+        self.assertEqual("PASS", row[0], row[1])
 
 
 class DebugRegionTests(unittest.TestCase):

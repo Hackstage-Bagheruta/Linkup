@@ -664,6 +664,14 @@ object ReportProtocol {
  * Deterministic report state machine matching `core/reports/report.mjs#ReportStore` (+ 41d63b1).
  */
 class ReportStore {
+    companion object {
+        /** Sanity ceiling for a server tally; a report with more votes than this is not a real answer. */
+        private const val MAX_SERVER_VOTES = 100_000
+
+        /** How long an exact server tally outlives its report's expiry before it is forgotten. */
+        private const val SERVER_STATE_GRACE_SEC = 24 * 3600L
+    }
+
     private data class Record(
         val id: String,
         val category: ReportCategory,
@@ -676,16 +684,68 @@ class ReportStore {
         var resolved: Boolean = false,
     )
 
+    /**
+     * DEVICE-API (LOW-6 §6): the exact counts the server reported for one `report_id`.
+     *
+     * Over BLE each phone sees only the votes that reached it, which is why BLE counts are shown with
+     * "~". When the server answers `GET /device/v1/reports/active` its counts are the full tally, so they
+     * replace the locally counted ones (and drop the "~") until the report leaves the feed.
+     */
+    private data class ServerState(
+        val yes: Int,
+        val no: Int,
+        val status: ReportStatus,
+        val expiresAtSec: Long,
+    )
+
     private val reports = LinkedHashMap<String, Record>()
     private val acceptedByReporter = HashMap<String, MutableList<Long>>()
     private val pendingVotes = ArrayDeque<DecodedReportEvent.Vote>()
     private val resolvedIds = HashSet<String>()
+    private val serverStates = HashMap<String, ServerState>()
 
     @Synchronized
     fun apply(event: DecodedReportEvent): String = when (event) {
         is DecodedReportEvent.Report -> applyReport(event)
         is DecodedReportEvent.Vote -> applyVote(event)
         is DecodedReportEvent.Resolve -> applyResolve(event)
+    }
+
+    /**
+     * Fold one server row into the store: exact `yes`/`no` and the server's lifecycle word.
+     *
+     * Only counts and status are taken from the server — the report itself (category, position, time)
+     * still comes from the signed frame, which is the only thing the phone can verify. A `report_id` the
+     * phone has not seen yet is remembered too: the frames[] feed normally delivers it, and when it does
+     * the exact counts are already waiting. Returns false for a negative or malformed tally.
+     */
+    @Synchronized
+    fun applyServerCounts(
+        reportId: String,
+        yes: Int,
+        no: Int,
+        status: ReportStatus,
+        expiresAtSec: Long,
+    ): Boolean {
+        if (reportId.length != 16) return false
+        if (yes < 0 || no < 0) return false
+        if (yes > MAX_SERVER_VOTES || no > MAX_SERVER_VOTES) return false
+        serverStates[reportId] = ServerState(yes, no, status, expiresAtSec)
+        return true
+    }
+
+    /** True when the "~" must be dropped for this report (counts came from the server). */
+    @Synchronized
+    fun isServerExact(reportId: String): Boolean = serverStates.containsKey(reportId)
+
+    /** Forget server tallies whose report is long gone, so a day of syncing cannot grow without bound. */
+    @Synchronized
+    fun pruneServerCounts(nowSec: Long) {
+        val cutoff = nowSec - SERVER_STATE_GRACE_SEC
+        val it = serverStates.entries.iterator()
+        while (it.hasNext()) {
+            if (it.next().value.expiresAtSec < cutoff) it.remove()
+        }
     }
 
     private fun applyReport(e: DecodedReportEvent.Report): String {
@@ -752,19 +812,7 @@ class ReportStore {
     @Synchronized
     fun snapshot(reportId: String, nowSec: Long): ReportSnapshot? {
         val r = reports[reportId] ?: return null
-        val st = computeState(r, nowSec)
-        return ReportSnapshot(
-            id = r.id,
-            category = r.category,
-            latE6 = r.latE6,
-            lonE6 = r.lonE6,
-            createdAt = r.createdAt,
-            expiresAt = r.expiresAt,
-            reporterSrcId = r.reporter,
-            yes = st.yes,
-            no = st.no,
-            status = st.status,
-        )
+        return snapshotOf(r, computeState(r, nowSec))
     }
 
     /** Active & escalated reports visible on the map (resolved & expired excluded). */
@@ -774,20 +822,7 @@ class ReportStore {
         for (r in reports.values) {
             val st = computeState(r, nowSec)
             if (st.status == ReportStatus.ACTIVE || st.status == ReportStatus.ESCALATED) {
-                out.add(
-                    ReportSnapshot(
-                        id = r.id,
-                        category = r.category,
-                        latE6 = r.latE6,
-                        lonE6 = r.lonE6,
-                        createdAt = r.createdAt,
-                        expiresAt = r.expiresAt,
-                        reporterSrcId = r.reporter,
-                        yes = st.yes,
-                        no = st.no,
-                        status = st.status,
-                    )
-                )
+                out.add(snapshotOf(r, st))
             }
         }
         out.sortWith(
@@ -798,6 +833,14 @@ class ReportStore {
     }
 
     private fun computeState(r: Record, nowSec: Long): ReportStateSummary {
+        // LOW-6 §6: when the server has answered for this report its tally is exact and its lifecycle word
+        // is authoritative, so the local count is superseded rather than merged (merging would hide a vote
+        // the phone never received, which is the whole reason the server exists).
+        val server = serverStates[r.id]
+        if (server != null) {
+            val status = if (r.resolved) ReportStatus.RESOLVED else server.status
+            return ReportStateSummary(yes = server.yes, no = server.no, status = status)
+        }
         var yes = 0
         var no = 0
         for (v in r.votes.values) {
@@ -811,6 +854,20 @@ class ReportStore {
         }
         return ReportStateSummary(yes = yes, no = no, status = status)
     }
+
+    private fun snapshotOf(r: Record, st: ReportStateSummary): ReportSnapshot = ReportSnapshot(
+        id = r.id,
+        category = r.category,
+        latE6 = r.latE6,
+        lonE6 = r.lonE6,
+        createdAt = r.createdAt,
+        expiresAt = r.expiresAt,
+        reporterSrcId = r.reporter,
+        yes = st.yes,
+        no = st.no,
+        status = st.status,
+        isServerExact = serverStates.containsKey(r.id),
+    )
 }
 
 // MARK: - Server sync interface + in-memory mock (LOW-6 §6 — ships OFF, zero URLs/secrets)

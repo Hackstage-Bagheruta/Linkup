@@ -1,0 +1,24 @@
+{
+  "schema": "linkup-org-debug-trust-anchor-v1",
+  "purpose": "One checked-in source for every DEBUG-build organizer trust anchor. Generated artifacts (android/app/src/debug/assets/org_keys.json, ios/LinkUp/Protocol/DeskTrustAnchor.generated.swift) are written by tools/org/debug_trust_anchor.mjs and must stay in sync.",
+  "release_invariant": "Release source sets (android/app/src/main, ios/LinkUp/Resources) never receive a key from this file. This file only ever reaches a debug build; tests fail if it leaks.",
+  "how_to_fill": "Run tools/org/desk_org_uri.mjs on the desk host to print the desk key id, public key and import URI; then set desk.key_id/desk.pk_hex/desk.label/desk.source/desk.captured_at here and run node tools/org/debug_trust_anchor.mjs.",
+  "desk": {
+    "key_id": 2,
+    "pk_hex": null,
+    "label": "",
+    "source": "",
+    "captured_at": "",
+    "src_id_hex": null,
+    "note": "EMPTY by default: today no phone knows the desk key, so a debug build trusts only the demo key below. key_id must be 2..8 — key_id 1 is reserved for the bundled demo key (Android debug assets and the iOS #if DEBUG fallback), and a bundled file cannot replace it."
+  },
+  "test_key": {
+    "key_id": 7,
+    "seed_hex": "ccaf0f37e36ded63af5de49d2a43b198949d61f0dca60b8cbaf4661f6e5031b0",
+    "seed_derivation": "sha256('linkup-fixture-organizer-key-v1')",
+    "pk_hex": "59bfe37ca1a1ac2d79d64a2bb507d30c3a984cdf97394b815460264be6992321",
+    "src_id_hex": "5f3caaa427b891a6",
+    "label": "LinkUp fixture organizer (test-only, repo-known seed)",
+    "note": "TEST-ONLY: the seed is public in this repository, so any build that trusts this key can be spoofed. Never ship it and never point a real desk at it."
+  }
+}

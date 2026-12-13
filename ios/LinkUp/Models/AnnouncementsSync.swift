@@ -193,7 +193,7 @@ public struct AnnouncementDTO: Codable, Equatable, Sendable {
                 return nil
             }
         }
-        if let kindName = kind, let mirrored = Self.broadcastKind(mirror: kindName), mirrored != kind { return nil }
+        if let kindName = self.kind, let mirrored = Self.broadcastKind(mirror: kindName), mirrored != kind { return nil }
         // `title`/`body` are descriptive only (the live desk sends them null); the text lives in the frame.
         if kind == .alert, let alertBody = payload.alertText,
            alertBody.utf8.count > AnnouncementsSyncSettings.maxAlertBodyBytes {
@@ -234,7 +234,7 @@ public struct VerifiedAnnouncement: Equatable, Sendable {
 
     /// Text the frame carries (alert body, or the STAGE_UPDATE JSON as text); nil when not UTF-8.
     public var text: String? {
-        frame.broadcastPayload?.body.map { String(decoding: $0, as: UTF8.self) }
+        frame.broadcastPayload.flatMap { String(data: $0.body, encoding: .utf8) }
     }
 }
 
