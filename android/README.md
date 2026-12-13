@@ -14,11 +14,48 @@ Implements **BLE-SPEC v1.2** (`docs/SPEC.md`) for Android 8–15 (`minSdk 26`, `
 ## Build & Verify (JDK 17 + Android SDK 35)
 
 ```bash
-cd android
-gradle :app:testDebugUnitTest :app:assembleDebug
+# from the repo root; the committed wrapper (Gradle 8.9) is the same one CI uses
+./android/gradlew -p android :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+# optional: run the same suite against the release variant (BuildConfig.DEBUG = false)
+./android/gradlew -p android :app:testReleaseUnitTest
 ```
 
 Unit tests (`CanonicalFixturesTest`, `ProtocolEdgeCasesTest`) consume the canonical shared `fixtures/ble-v1.json` (`main @ d94b095`, LF SHA-256 `d86220f3...`) directly — verifying all 27 frame vectors, the `forged_then_real` dedup-poisoning sequence, MTU-23 chunk reassembly/re-chunking, `IDENTITY` round-trip, `widget-seed.json`, and 3-phone `A → B → C` store-and-forward + `RECEIPT`.
+
+## Cloud backend (UPLINK-ANDROID)
+
+The BLE transport never needs the internet, but the two optional cloud paths do:
+
+| Path | Endpoint | Spec |
+|---|---|---|
+| HEAT crowd uplink / snapshot | `POST /crowd`, `GET /heatmap` | `docs/spec/HEAT.md` §3, §6 |
+| NET-LOC blind mailbox | `PUT /loc/{mailbox}`, `GET /loc/{mailbox}` | `docs/spec/RADAR-3.md` §NET.2 |
+
+**One source of truth for the host.** `app/build.gradle.kts` declares
+`buildConfigField("String", "UPLINK_BASE_URL", …)` once, for **both** variants (default
+`https://linkup.zuik.us.to`, HTTPS enforced at configuration time). Override per machine or CI with
+`UPLINK_BASE_URL=https://host[:port]` in `gradle.properties` or `-PUPLINK_BASE_URL=…`. Kotlin reads it
+only through `uplink/UplinkConfig`, so there is no other host literal in the app sources and
+`UplinkConfig.resolve` is the single HTTPS-only validator (bare `https://host[:port]` origin, no
+path/query/userinfo).
+
+**Both transports are OFF by default** and are only switched on by the user in Settings:
+
+- *Share crowd data* → `POST /crowd` + `GET /heatmap` (foreground only). Uploads `{zone_id, level,
+  people_range_bucket, window_end, install_pubkey, sig}` — never a name, `user_id`, coordinates or a
+  BLE address.
+- *Friend location over internet* → NET-LOC mailbox `PUT`/`GET` (foreground only, BLE-first per
+  RADAR-3 §NET.4). The server sees an opaque rotating mailbox id and AEAD ciphertext only.
+
+**Failure behaviour.** `uplink/HttpUplinkService` and `NetLocClient` never throw and never run on the
+BLE threads: offline / DNS / TLS / timeout / non-2xx all degrade to `false`/`null` with a 5 s
+connect+read timeout, so a dead network cannot stall or crash the BLE path, and BLE keeps working
+with the network switched off entirely. No cloud traffic is generated in the background.
+
+```bash
+# verify the cloud wiring, the opt-in defaults and the offline/timeout paths
+./android/gradlew -p android :app:testDebugUnitTest :app:testReleaseUnitTest
+```
 
 ## Airplane-Mode 2/3-Phone Test (`A → B → C`)
 

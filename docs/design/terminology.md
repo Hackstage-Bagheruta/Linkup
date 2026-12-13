@@ -4,6 +4,21 @@ Step 1 of the release-UX task: one shared word list for iOS and Android, written
 change, so both apps use the same attendee language. Implementation follows after REDESIGN-2 and the
 Android integration batch merge (same UI files).
 
+## 0. Product name
+
+The product is **LinkUp**; that is the only spelling allowed in display copy, titles, docs prose and
+accessibility labels. Everything else follows the wire/API contract and does not change.
+
+| Context | Canonical form | Examples |
+|---|---|---|
+| Display copy, screen titles, docs prose, `aria-label`, notification text | `LinkUp` | "Welcome to LinkUp", "My LinkUp code", `<title>LinkUp · Organizer desk</title>` |
+| Package, bundle id, URI scheme, domain-separation string, file name, CI artifact | lowercase `linkup` | `org.linkup.app`, `linkup://pair`, `linkup-heat-up-v1`, `res/xml/linkup_widget_info.xml`, `linkup-debug-apk` |
+| Protocol identifier, constant, env var | UPPERCASE `LINKUP` | `SERVICE_LINKUP`, `LINKUP_BIT`, `LINKUP_MSG_V1`, `LINKUP_SCREENSHOT_DIR` |
+| All-caps screen titles (design language, see `docs/ui-ref/`) | caps in the string, or caps in CSS | iOS "SCAN LINKUP CODE"; organizer-web keeps the caps look with `text-transform` |
+
+Never `Linkup`. The CI `fixtures` job runs a naming guard (`.github/workflows/ci.yml`) that fails on
+that one mixed-case variant.
+
 Rules:
 1. Release builds say what the person experiences, not how it works. No protocol names, key types,
    hex IDs, radio units or algorithm names on release screens.

@@ -4,11 +4,9 @@ import UIKit
 /// Release settings (task 30f6662a): user settings and permission shortcuts that stay in App Store builds.
 /// The Developer area is linked from here only in debug builds (`#if DEBUG`), so release has no route to it.
 struct SettingsView: View {
-    /// HEAT-2: plain-language explanation (docs/spec/HEAT.md §8.2). Until the festival server exists the
-    /// switch only records the choice, which the second sentence says.
-    static let shareCrowdDataFooter = HeatmapSyncSettings.isEnabled
-        ? "When you're online, shares only an anonymous crowd level for your festival zone. Never your name or exact location."
-        : "When you're online, shares only an anonymous crowd level for your festival zone. Never your name or exact location. Nothing is sent until the festival's crowd server is live."
+    /// HEAT-2: plain-language explanation (docs/spec/HEAT.md §8.2). UPLINK-IOS: the crowd server is live, so the
+    /// switch is shown unconditionally; nothing is sent until the user turns it on (OFF by default).
+    static let shareCrowdDataFooter = "When you're online, shares only an anonymous crowd level for your festival zone. Never your name or exact location."
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -50,6 +48,18 @@ struct SettingsView: View {
                     Text(ReleaseWording.keepInBackgroundTip)
                 }
 
+                Section {
+                    Toggle(Radar3Wording.toggleTitle, isOn: $appState.shareLocationNearby)
+                        .accessibilityIdentifier("settings.shareLocationNearby")
+                } header: {
+                    Text("Friends on the radar")
+                } footer: {
+                    Text(Radar3Wording.settingsFooter)
+                }
+
+                // UPLINK-IOS: the crowd server exists now, so the switch is always shown (AUDIT-7 hid it while
+                // `HeatmapSyncSettings.isEnabled` was hard false). It stays OFF by default: the switch is the
+                // opt-in that gates both POST /crowd and GET /heatmap (AppState.heatmapSyncAllowed).
                 Section {
                     Toggle("Share crowd data", isOn: $appState.shareCrowdData)
                         .accessibilityIdentifier("settings.shareCrowdData")

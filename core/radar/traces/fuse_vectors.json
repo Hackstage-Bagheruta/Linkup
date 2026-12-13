@@ -1,0 +1,622 @@
+{
+  "spec": "LOC-FUSE: redundant per-friend location from 3 methods, outlier-rejected weighted average (human lead 2026-12-13)",
+  "generator": "node core/radar/gen_fuse.mjs",
+  "float_tolerance": 0.000001,
+  "constants": {
+    "k": 2.5,
+    "ttlSec": {
+      "ble": 45,
+      "net": 60,
+      "rssi": 10
+    }
+  },
+  "fuse": [
+    {
+      "id": "human_lead_abc_rejects_c",
+      "note": "The human lead example: A=(1,2), B=(1,2) agree, C=(4,6) is eliminated from the average",
+      "input": {
+        "now": 1000,
+        "sources": [
+          {
+            "source": "ble",
+            "lat": 1,
+            "lon": 2,
+            "accM": 10,
+            "at": 996
+          },
+          {
+            "source": "net",
+            "lat": 1,
+            "lon": 2,
+            "accM": 12,
+            "at": 980
+          },
+          {
+            "source": "rssi",
+            "lat": 4,
+            "lon": 6,
+            "accM": 10,
+            "at": 998
+          }
+        ]
+      },
+      "expected": {
+        "lat": 1,
+        "lon": 2,
+        "accM": 10,
+        "used": [
+          "ble",
+          "net"
+        ],
+        "rejected": [
+          "rssi"
+        ],
+        "conflict": false
+      }
+    },
+    {
+      "id": "all_agree_three_sources",
+      "note": "BLE + NET + RSSI all inside the gate: weighted mean of the three, accuracy never better than the best method",
+      "input": {
+        "now": 1000,
+        "sources": [
+          {
+            "source": "ble",
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accM": 6,
+            "at": 997
+          },
+          {
+            "source": "net",
+            "lat": 43.965885932447,
+            "lon": 28.643099923253626,
+            "accM": 10,
+            "at": 988
+          },
+          {
+            "source": "rssi",
+            "lat": 43.965885932447,
+            "lon": 28.643099923253626,
+            "accM": 15,
+            "at": 995
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.965862,
+        "lon": 28.643067,
+        "accM": 6,
+        "used": [
+          "ble",
+          "net",
+          "rssi"
+        ],
+        "rejected": [],
+        "conflict": false
+      }
+    },
+    {
+      "id": "single_source_ble",
+      "note": "One method only: the fix is passed through unchanged",
+      "input": {
+        "now": 1000,
+        "sources": [
+          {
+            "source": "ble",
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accM": 8,
+            "at": 998
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.96585,
+        "lon": 28.64305,
+        "accM": 8,
+        "used": [
+          "ble"
+        ],
+        "rejected": [],
+        "conflict": false
+      }
+    },
+    {
+      "id": "two_conflict_keeps_more_precise",
+      "note": "Two contradictory methods: the more precise one wins and the result is flagged conflict=true",
+      "input": {
+        "now": 1000,
+        "sources": [
+          {
+            "source": "ble",
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accM": 8,
+            "at": 997
+          },
+          {
+            "source": "rssi",
+            "lat": 43.96585,
+            "lon": 28.644298081340672,
+            "accM": 5,
+            "at": 998
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.96585,
+        "lon": 28.644298,
+        "accM": 5,
+        "used": [
+          "rssi"
+        ],
+        "rejected": [
+          "ble"
+        ],
+        "conflict": true
+      }
+    },
+    {
+      "id": "two_agree_both_used",
+      "note": "Two methods 6 m apart with 8 m / 10 m accuracy are consistent, so nothing is rejected",
+      "input": {
+        "now": 1000,
+        "sources": [
+          {
+            "source": "ble",
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accM": 8,
+            "at": 997
+          },
+          {
+            "source": "net",
+            "lat": 43.965885932447,
+            "lon": 28.643099923253626,
+            "accM": 10,
+            "at": 970
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.965864,
+        "lon": 28.643069,
+        "accM": 8,
+        "used": [
+          "ble",
+          "net"
+        ],
+        "rejected": [],
+        "conflict": false
+      }
+    },
+    {
+      "id": "ble_stale_net_fresh_both_used",
+      "note": "A 40 s old BLE fix is still inside its 45 s TTL while a 5 s old NET fix is fresher: both stay in",
+      "input": {
+        "now": 1000,
+        "sources": [
+          {
+            "source": "ble",
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accM": 9,
+            "at": 960
+          },
+          {
+            "source": "net",
+            "lat": 43.965885932447,
+            "lon": 28.643099923253626,
+            "accM": 9,
+            "at": 995
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.965868,
+        "lon": 28.643075,
+        "accM": 9,
+        "used": [
+          "ble",
+          "net"
+        ],
+        "rejected": [],
+        "conflict": false
+      }
+    },
+    {
+      "id": "all_expired_returns_null",
+      "note": "BLE 50 s (> 45), NET 70 s (> 60), RSSI 11 s (> 10): no usable method, so no fix at all",
+      "input": {
+        "now": 1000,
+        "sources": [
+          {
+            "source": "ble",
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accM": 8,
+            "at": 950
+          },
+          {
+            "source": "net",
+            "lat": 43.965885932447,
+            "lon": 28.643099923253626,
+            "accM": 9,
+            "at": 930
+          },
+          {
+            "source": "rssi",
+            "lat": 43.965885932447,
+            "lon": 28.643099923253626,
+            "accM": 12,
+            "at": 989
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "invalid_and_unknown_dropped",
+      "note": "NaN coordinates, a zero accuracy, a NaN timestamp and an unknown method (uwb) are all ignored",
+      "input": {
+        "now": 1000,
+        "sources": [
+          {
+            "source": "ble",
+            "lat": null,
+            "lon": 28.64305,
+            "accM": 8,
+            "at": 998
+          },
+          {
+            "source": "net",
+            "lat": 43.965885932447,
+            "lon": 28.643099923253626,
+            "accM": 0,
+            "at": 996
+          },
+          {
+            "source": "rssi",
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accM": 12,
+            "at": null
+          },
+          {
+            "source": "uwb",
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accM": 2,
+            "at": 999
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "rssi_huge_acc_does_not_shift_centre",
+      "note": "A 100 m RSSI estimate with 200 m accuracy (w = 1/40000) moves the BLE fix by centimetres, not metres",
+      "input": {
+        "now": 1000,
+        "sources": [
+          {
+            "source": "ble",
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accM": 8,
+            "at": 997
+          },
+          {
+            "source": "rssi",
+            "lat": 43.96585,
+            "lon": 28.644298081340672,
+            "accM": 200,
+            "at": 996
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.96585,
+        "lon": 28.643052,
+        "accM": 8,
+        "used": [
+          "ble",
+          "rssi"
+        ],
+        "rejected": [],
+        "conflict": false
+      }
+    },
+    {
+      "id": "three_split_no_consensus",
+      "note": "BLE with nobody agreeing: no 2 consistent methods, so the most precise one carries the fix and conflict=true",
+      "input": {
+        "now": 1000,
+        "sources": [
+          {
+            "source": "ble",
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accM": 5,
+            "at": 997
+          },
+          {
+            "source": "net",
+            "lat": 43.97034155587496,
+            "lon": 28.64305,
+            "accM": 50,
+            "at": 990
+          },
+          {
+            "source": "rssi",
+            "lat": 43.96135844412505,
+            "lon": 28.64305,
+            "accM": 50,
+            "at": 996
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.96585,
+        "lon": 28.64305,
+        "accM": 5,
+        "used": [
+          "ble"
+        ],
+        "rejected": [
+          "net",
+          "rssi"
+        ],
+        "conflict": true
+      }
+    },
+    {
+      "id": "k_param_widens_gate",
+      "note": "Same pair as two_conflict_keeps_more_precise with k=50: the gate is 471 m, so both methods survive",
+      "input": {
+        "now": 1000,
+        "sources": [
+          {
+            "source": "ble",
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accM": 8,
+            "at": 997
+          },
+          {
+            "source": "rssi",
+            "lat": 43.96585,
+            "lon": 28.644298081340672,
+            "accM": 5,
+            "at": 998
+          }
+        ],
+        "k": 50
+      },
+      "expected": {
+        "lat": 43.96585,
+        "lon": 28.643947,
+        "accM": 5,
+        "used": [
+          "ble",
+          "rssi"
+        ],
+        "rejected": [],
+        "conflict": false
+      }
+    },
+    {
+      "id": "ble_precise_survives_wide_net",
+      "note": "A 60 m NET fix (acc 20 m) is outside the 21 m gate of a 6 m BLE fix: eliminated, and with one method left the flag is conflict=true",
+      "input": {
+        "now": 1000,
+        "sources": [
+          {
+            "source": "ble",
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accM": 6,
+            "at": 998
+          },
+          {
+            "source": "net",
+            "lat": 43.966388986705,
+            "lon": 28.64305,
+            "accM": 20,
+            "at": 985
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.96585,
+        "lon": 28.64305,
+        "accM": 6,
+        "used": [
+          "ble"
+        ],
+        "rejected": [
+          "net"
+        ],
+        "conflict": true
+      }
+    }
+  ],
+  "integration": [
+    {
+      "id": "fused_point_from_ble_and_net",
+      "note": "plotR6 receives the fused fix instead of only the BLE one: the friend is a point with a halo",
+      "input": {
+        "now": 1000,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 2
+        },
+        "sources": [
+          {
+            "source": "ble",
+            "lat": 43.965885932447,
+            "lon": 28.643099923253626,
+            "accM": 6,
+            "at": 997
+          },
+          {
+            "source": "net",
+            "lat": 43.965885932447,
+            "lon": 28.643099923253626,
+            "accM": 10,
+            "at": 992
+          }
+        ]
+      },
+      "expected": {
+        "fused": {
+          "lat": 43.965886,
+          "lon": 28.6431,
+          "accM": 6,
+          "used": [
+            "ble",
+            "net"
+          ],
+          "rejected": [],
+          "conflict": false
+        },
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 44.999974,
+          "distanceM": 5.650498,
+          "trueDistanceM": 5.650498,
+          "haloM": 7.81025,
+          "label": "close by (~8 m)",
+          "labelKind": "close",
+          "clamped": false,
+          "rangeM": null,
+          "own": {
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accuracyM": 5,
+            "samples": 1,
+            "reset": false
+          },
+          "peer": {
+            "lat": 43.965886,
+            "lon": 28.6431,
+            "accuracyM": 6,
+            "samples": 1,
+            "reset": false
+          }
+        }
+      }
+    },
+    {
+      "id": "fused_point_from_rssi_only",
+      "note": "Method C alone (walk-aperture estimate, 12 m) still puts the friend on the radar as a point",
+      "input": {
+        "now": 1000,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 2
+        },
+        "sources": [
+          {
+            "source": "rssi",
+            "lat": 43.96585,
+            "lon": 28.644298081340672,
+            "accM": 12,
+            "at": 996
+          }
+        ],
+        "rangeM": 250
+      },
+      "expected": {
+        "fused": {
+          "lat": 43.96585,
+          "lon": 28.644298,
+          "accM": 12,
+          "used": [
+            "rssi"
+          ],
+          "rejected": [],
+          "conflict": false
+        },
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 89.999567,
+          "distanceM": 99.887645,
+          "trueDistanceM": 99.887645,
+          "haloM": 13,
+          "label": "100 m",
+          "labelKind": "exact",
+          "clamped": false,
+          "rangeM": 250,
+          "own": {
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accuracyM": 5,
+            "samples": 1,
+            "reset": false
+          },
+          "peer": {
+            "lat": 43.96585,
+            "lon": 28.644298,
+            "accuracyM": 12,
+            "samples": 1,
+            "reset": false
+          }
+        }
+      }
+    },
+    {
+      "id": "fused_list_when_all_expired",
+      "note": "Every method expired: the fused fix is null and the friend falls back to the \"no direction\" list",
+      "input": {
+        "now": 1000,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 2
+        },
+        "sources": [
+          {
+            "source": "ble",
+            "lat": 43.965885932447,
+            "lon": 28.643099923253626,
+            "accM": 6,
+            "at": 950
+          },
+          {
+            "source": "net",
+            "lat": 43.965885932447,
+            "lon": 28.643099923253626,
+            "accM": 10,
+            "at": 930
+          },
+          {
+            "source": "rssi",
+            "lat": 43.965885932447,
+            "lon": 28.643099923253626,
+            "accM": 12,
+            "at": 989
+          }
+        ],
+        "rssiDistanceM": 47
+      },
+      "expected": {
+        "fused": null,
+        "plot": {
+          "kind": "list",
+          "source": "rssi",
+          "distanceM": 47,
+          "label": "Nearby, no direction (~47 m)"
+        }
+      }
+    }
+  ]
+}

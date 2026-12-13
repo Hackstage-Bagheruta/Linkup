@@ -140,10 +140,8 @@ final class DeleteFriendTests: XCTestCase {
         XCTAssertTrue(appState.messages.isEmpty, "Old msg_id must stay rejected after removal + restart")
 
         // Even after re-adding the friend, the old msg_id is still deduplicated.
-        let pairURI = QRPayload.pair(userId: idA, displayName: "Alex").encodeURI()
-        guard case .success = appState.handleScannedQRURI(pairURI) else {
-            return XCTFail("Re-pairing failed")
-        }
+        // (AUDIT-3: v1 QR pairing is refused, so re-add through the in-memory friend list.)
+        appState.pairedFriends.append(alex)
         appState.handleIncomingRawFrame(oldWire)
         XCTAssertTrue(appState.messages(for: alex).isEmpty)
     }
@@ -159,19 +157,21 @@ final class DeleteFriendTests: XCTestCase {
         XCTAssertEqual(appState.sortedPairedFriends.map(\.id), [idB], "No friend conversation for a removed user")
     }
 
-    func testReAddViaQRPairingWorks() throws {
+    func testReAddViaPersistedFriendStoreWorks() throws {
         var appState = makeAppState()
         try seedConversations(appState)
         appState.removeFriend(idA, deleteMessages: true)
         appState = restart(appState)
 
-        let pairURI = QRPayload.pair(userId: idA, displayName: "Alex Again").encodeURI()
-        guard case .success(.pairedFriend(let friend)) = appState.handleScannedQRURI(pairURI) else {
-            return XCTFail("Re-pairing via QR failed")
-        }
-        XCTAssertEqual(friend.id, idA)
+        // AUDIT-3: v1 QR re-add is refused; a returned friend is restored through the
+        // persisted paired-friends store (as a v2 pairing would after confirmation).
+        let readded = PairedFriend(id: idA, displayName: "Alex Again", pairedAt: Date())
+        defaults.set(try JSONEncoder().encode([readded, bella]), forKey: "linkup.pairedFriends.v1")
+        appState = makeAppState()
+
         XCTAssertTrue(appState.isPaired(idA))
         XCTAssertEqual(Set(appState.pairedFriends.map(\.id)), [idA, idB])
+        let friend = try XCTUnwrap(appState.pairedFriends.first { $0.id == idA })
 
         XCTAssertTrue(appState.sendMessage(to: friend, text: "Welcome back"))
         appState.handleIncomingRawFrame(try incomingWire(from: idA, msgId: "5555555555555555", text: "Thanks!"))

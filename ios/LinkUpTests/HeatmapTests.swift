@@ -357,7 +357,33 @@ final class HeatmapTests: XCTestCase {
         let relaunched = makeApp(defaults: defaults)
         XCTAssertTrue(relaunched.shareCrowdData)
         XCTAssertFalse(relaunched.showsHeatmapLayer)
-        XCTAssertFalse(HeatmapSyncSettings.isEnabled, "no server until hosting is decided")
+        // UPLINK-IOS: the crowd server exists (CloudBackend), but consent is still the gate for both requests.
+        XCTAssertFalse(HeatmapSyncSettings.isEnabled(shareCrowdData: false, isConfigured: true))
+        XCTAssertTrue(HeatmapSyncSettings.isEnabled(shareCrowdData: true, isConfigured: true))
+        XCTAssertFalse(HeatmapSyncSettings.isEnabled(shareCrowdData: true, isConfigured: false))
+    }
+
+    /// UPLINK-IOS: opted out (the default) means no `POST /crowd` **and** no `GET /heatmap`, even though the
+    /// app now owns a real transport; opting in turns both on.
+    @MainActor
+    func testCrowdServerIsSilentUntilTheUserOptsIn() async throws {
+        let t0: UInt64 = 1_797_100_000
+        let mock = MockHeatmapSyncService(now: { t0 })
+        let app = makeApp(defaults: freshDefaults(), zones: try loadZones(), sync: mock)
+
+        await app.runHeatmapSync(now: Date(timeIntervalSince1970: TimeInterval(t0)))
+        app.refreshHeatmap(now: Date(timeIntervalSince1970: TimeInterval(t0 + 2)))
+        XCTAssertEqual(mock.fetchCount, 0, "sharing is off by default")
+        XCTAssertTrue(mock.acceptedUplinks.isEmpty)
+
+        app.shareCrowdData = true
+        await app.runHeatmapSync(now: Date(timeIntervalSince1970: TimeInterval(t0 + 4)))
+        XCTAssertEqual(mock.fetchCount, 1, "opted in → GET /heatmap")
+        XCTAssertTrue(mock.acceptedUplinks.isEmpty, "still no crowd reading / fix to report")
+
+        app.shareCrowdData = false
+        await app.runHeatmapSync(now: Date(timeIntervalSince1970: TimeInterval(t0 + 200)))
+        XCTAssertEqual(mock.fetchCount, 1, "opting out stops GET /heatmap again")
     }
 
     @MainActor
@@ -383,10 +409,12 @@ final class HeatmapTests: XCTestCase {
         let json = try JSONSerialization.data(withJSONObject: try XCTUnwrap(v["http_get_heatmap_example"]))
         mock.heatmapResponse = try JSONDecoder().decode(HeatmapResponse.self, from: json)
         let app = makeApp(defaults: freshDefaults(), zones: try loadZones(), sync: mock)
+        // UPLINK-IOS: GET /heatmap is gated on the same opt-in as POST /crowd.
+        app.shareCrowdData = true
 
         await app.runHeatmapSync(now: Date(timeIntervalSince1970: TimeInterval(t0 + 10)))
         XCTAssertEqual(mock.fetchCount, 1)
-        XCTAssertTrue(mock.acceptedUplinks.isEmpty, "sharing is off by default")
+        XCTAssertTrue(mock.acceptedUplinks.isEmpty, "no crowd reading / fix to report yet")
         XCTAssertEqual(app.heatmapZoneLevels[0].level, 4)
         let queued = try XCTUnwrap(app.relayEngine.queuedFrames.map(\.frame).first { $0.broadcastPayload?.kind == .heatmap })
         XCTAssertEqual(queued.hopCount, 0)
@@ -402,6 +430,23 @@ final class HeatmapTests: XCTestCase {
         // Over BLE the same frame is now a duplicate.
         let raw = try XCTUnwrap(mock.heatmapResponse?.frameData)
         XCTAssertEqual(app.handleIncomingRawFrame(raw, now: UInt32(t0 + 101)), .drop(.duplicate))
+    }
+
+    @MainActor
+    func testGetHeatmapReemitWindowIsSymmetricAfterClockGoesBack() async throws {
+        let t0: UInt64 = 1_797_100_000
+        let mock = MockHeatmapSyncService(now: { t0 })
+        let app = makeApp(defaults: freshDefaults(), zones: try loadZones(), sync: mock)
+        app.shareCrowdData = true // UPLINK-IOS: GET /heatmap needs the opt-in
+
+        await app.runHeatmapSync(now: Date(timeIntervalSince1970: TimeInterval(t0)))
+        XCTAssertEqual(mock.fetchCount, 1)
+        // Clock set back by less than the re-emit period: still inside the window.
+        await app.runHeatmapSync(now: Date(timeIntervalSince1970: TimeInterval(t0 - 60)))
+        XCTAssertEqual(mock.fetchCount, 1)
+        // Clock set back by more than the period: fetch now instead of waiting for the clock to catch up.
+        await app.runHeatmapSync(now: Date(timeIntervalSince1970: TimeInterval(t0 - 600)))
+        XCTAssertEqual(mock.fetchCount, 2)
     }
 
     @MainActor

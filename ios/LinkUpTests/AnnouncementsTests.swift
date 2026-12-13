@@ -352,6 +352,24 @@ final class AnnouncementsTests: XCTestCase {
 
     // MARK: - 5. Notification Permission Denied & Single-Prompt Behavior
 
+    func testDemoOrganizerKeyIsDebugOnlyAndBundledResourceIsEmpty() throws {
+        let store = OrganizerKeyStore.loadBundled()
+#if DEBUG
+        XCTAssertTrue(
+            OrganizerAnnouncementSigner.hasDemoTestKey1(in: store),
+            "debug builds inject the RFC 8032 demo organizer key"
+        )
+#else
+        XCTAssertNil(store.key(for: 1), "release builds must not trust the demo organizer key")
+#endif
+        // AUDIT-1: the shipped resource itself is empty; debug code adds the key in memory only.
+        if let url = Bundle.main.url(forResource: "org_keys", withExtension: "json") {
+            let text = try String(contentsOf: url, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            XCTAssertEqual(text, "[]", "org_keys.json must ship empty and never contain the demo key")
+        }
+    }
+
     func testPermissionDeniedSuppressesLocalNotificationWithoutPromptLoop() async throws {
         let mockClient = MockAnnouncementNotificationClient(status: .denied, grantOnRequest: false)
         let appState = makeAppState(notificationClient: mockClient)

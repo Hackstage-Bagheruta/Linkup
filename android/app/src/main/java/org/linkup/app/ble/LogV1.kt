@@ -2,6 +2,7 @@ package org.linkup.app.ble
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
 import org.linkup.app.protocol.FrameType
 import org.linkup.app.protocol.LinkUpFrame
@@ -32,6 +33,15 @@ enum class LogV1Event(val wireName: String) {
     RECEIPT_RX("receipt_rx"),
     BCAST_VERIFY("bcast_verify"),
     HLL_ESTIMATE("hll_estimate"),
+    RELAY_STATS("relay_stats"),
+
+    /**
+     * PAIR-ACK (`513d0bd2`, iOS `fe31fd99`): a one-shot pairing frame (`FRIEND_ACK`, `RECEIPT`) was queued
+     * for a peer, with the transport facts that decide whether it can leave. Additive per the rules in
+     * `docs/spec/LOG-v1-relay-counters.md` §"New events".
+     */
+    PAIRING_ACK_QUEUED("pairing_ack_queued"),
+    PAIRING_ACK_TX_PATH("pairing_ack_tx_path"),
 }
 
 data class LogV1Record(
@@ -190,6 +200,7 @@ class LogV1Logger(
     ownUserId: Bytes8,
     val store: JsonlRingLogStore,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    val enabled: Boolean = true,
 ) {
     private val devHex: String = ownUserId.toHex()
 
@@ -217,6 +228,7 @@ class LogV1Logger(
             peer = peer?.toHex(),
             detail = detail,
         )
+        if (!enabled) return rec
         store.appendLine(rec.toJsonLine())
         return rec
     }
@@ -231,8 +243,16 @@ class LogV1Logger(
     fun gattConnect(peerId: Bytes8?, mtu: Int, usableWriteSize: Int): LogV1Record =
         emit(LogV1Event.GATT_CONNECT, peer = peerId, detail = mapOf("mtu" to mtu, "w" to usableWriteSize))
 
-    fun gattDisconnect(peerId: Bytes8?, reason: String): LogV1Record =
-        emit(LogV1Event.GATT_DISCONNECT, peer = peerId, detail = mapOf("reason" to reason))
+    fun gattDisconnect(
+        peerId: Bytes8?,
+        reason: String,
+        extra: Map<String, Any?> = emptyMap(),
+    ): LogV1Record =
+        emit(
+            LogV1Event.GATT_DISCONNECT,
+            peer = peerId,
+            detail = mergeDetail(mapOf("reason" to reason), extra),
+        )
 
     fun txFrame(frame: LinkUpFrame, peerId: Bytes8, chunks: Int): LogV1Record =
         emit(
@@ -246,7 +266,11 @@ class LogV1Logger(
             detail = mapOf("chunks" to chunks),
         )
 
-    fun txDone(frame: LinkUpFrame, peerId: Bytes8): LogV1Record =
+    fun txDone(
+        frame: LinkUpFrame,
+        peerId: Bytes8,
+        extra: Map<String, Any?> = emptyMap(),
+    ): LogV1Record =
         emit(
             LogV1Event.TX_DONE,
             msgId = frame.msgId,
@@ -255,6 +279,7 @@ class LogV1Logger(
             src = frame.srcId,
             dst = frame.dstId,
             peer = peerId,
+            detail = extra,
         )
 
     fun rxFrame(rawBytes: ByteArray, peerId: Bytes8?): LogV1Record {
@@ -271,7 +296,12 @@ class LogV1Logger(
         )
     }
 
-    fun drop(rawBytes: ByteArray, reason: String, peerId: Bytes8?): LogV1Record {
+    fun drop(
+        rawBytes: ByteArray,
+        reason: String,
+        peerId: Bytes8?,
+        extra: Map<String, Any?> = emptyMap(),
+    ): LogV1Record {
         val meta = extractHeaderHints(rawBytes)
         return emit(
             LogV1Event.DROP,
@@ -281,7 +311,7 @@ class LogV1Logger(
             src = meta.src,
             dst = meta.dst,
             peer = peerId,
-            detail = mapOf("reason" to reason),
+            detail = mergeDetail(mapOf("reason" to reason), extra),
         )
     }
 
@@ -297,7 +327,11 @@ class LogV1Logger(
             detail = mapOf("hop_trace" to frame.hopTrace.map { it.toHex() }),
         )
 
-    fun relayEnqueue(relayedFrame: LinkUpFrame, peerId: Bytes8?): LogV1Record =
+    fun relayEnqueue(
+        relayedFrame: LinkUpFrame,
+        peerId: Bytes8?,
+        extra: Map<String, Any?> = emptyMap(),
+    ): LogV1Record =
         emit(
             LogV1Event.RELAY_ENQUEUE,
             msgId = relayedFrame.msgId,
@@ -306,13 +340,22 @@ class LogV1Logger(
             src = relayedFrame.srcId,
             dst = relayedFrame.dstId,
             peer = peerId,
-            detail = mapOf(
-                "hop_trace" to relayedFrame.hopTrace.map { it.toHex() },
-                "max_hops" to relayedFrame.maxHops,
+            detail = mergeDetail(
+                mapOf(
+                    "hop_trace" to relayedFrame.hopTrace.map { it.toHex() },
+                    "max_hops" to relayedFrame.maxHops,
+                ),
+                extra,
             ),
         )
 
-    fun receiptRx(receiptFrame: LinkUpFrame, ackedMsgId: Bytes8, queuePruned: Boolean, peerId: Bytes8?): LogV1Record =
+    fun receiptRx(
+        receiptFrame: LinkUpFrame,
+        ackedMsgId: Bytes8,
+        queuePruned: Boolean,
+        peerId: Bytes8?,
+        extra: Map<String, Any?> = emptyMap(),
+    ): LogV1Record =
         emit(
             LogV1Event.RECEIPT_RX,
             msgId = receiptFrame.msgId,
@@ -321,10 +364,14 @@ class LogV1Logger(
             src = receiptFrame.srcId,
             dst = receiptFrame.dstId,
             peer = peerId,
-            detail = mapOf(
-                "acked_msg_id" to ackedMsgId.toHex(),
-                "queue_pruned" to queuePruned,
-                "hop_trace" to receiptFrame.hopTrace.map { it.toHex() },
+            detail = mergeDetail(
+                mapOf(
+                    "acked_msg_id" to ackedMsgId.toHex(),
+                    "ack_msg_id" to ackedMsgId.toHex(),
+                    "queue_pruned" to queuePruned,
+                    "hop_trace" to receiptFrame.hopTrace.map { it.toHex() },
+                ),
+                extra,
             ),
         )
 
@@ -347,6 +394,82 @@ class LogV1Logger(
 
     fun hllEstimate(stage: String, est: Int): LogV1Record =
         emit(LogV1Event.HLL_ESTIMATE, detail = mapOf("stage" to stage, "est" to est))
+
+    /** TE-0 addendum `relay_stats`: cumulative relay counters, written every 60 s while transport runs. */
+    fun relayStats(detail: Map<String, Any?>): LogV1Record =
+        emit(LogV1Event.RELAY_STATS, detail = detail)
+
+    /**
+     * PAIR-ACK: a `FRIEND_ACK` (or `RECEIPT`) was queued. `had_identified_link == false` is the case that
+     * failed in the field: nothing could connect to the initiator until it was discovered and its
+     * `IDENTITY` read. `active_sessions`/`free_slots` separate that from a saturated 4-connection budget
+     * and `background_scan` flags a throttled scan. Detail keys match iOS exactly.
+     */
+    fun pairingAckQueued(
+        frame: LinkUpFrame,
+        peerId: Bytes8,
+        hasIdentifiedLink: Boolean,
+        transportRunning: Boolean,
+        backgroundScan: Boolean,
+        activeSessions: Int,
+        windowSec: Int,
+    ): LogV1Record = emit(
+        LogV1Event.PAIRING_ACK_QUEUED,
+        msgId = frame.msgId,
+        type = frame.type,
+        hop = frame.hopCount,
+        src = frame.srcId,
+        dst = frame.dstId,
+        peer = peerId,
+        detail = linkedMapOf(
+            "had_identified_link" to hasIdentifiedLink,
+            "transport_running" to transportRunning,
+            "background_scan" to backgroundScan,
+            "active_sessions" to activeSessions,
+            "free_slots" to (BleSpec.MAX_OUTBOUND_CONNECTIONS - activeSessions).coerceAtLeast(0),
+            "window_s" to windowSec,
+        ),
+    )
+
+    /**
+     * PAIR-ACK: the pairing frame left the phone. `path` is `same-link` | `pull` | `identity-connect` (only
+     * `identity-connect` is implementable on the v1 GATT profile); `ms_since_req` is queue -> last-chunk
+     * write ack. An initiator that never gets the ACK leaves no `pairing_ack_tx_path` line: absence next to
+     * a `pairing_ack_queued` line is itself the signal.
+     */
+    fun pairingAckTxPath(
+        frame: LinkUpFrame,
+        peerId: Bytes8,
+        path: String,
+        hadIdentifiedLink: Boolean,
+        msSinceReq: Long,
+    ): LogV1Record = emit(
+        LogV1Event.PAIRING_ACK_TX_PATH,
+        msgId = frame.msgId,
+        type = frame.type,
+        hop = frame.hopCount,
+        src = frame.srcId,
+        dst = frame.dstId,
+        peer = peerId,
+        detail = linkedMapOf(
+            "path" to path,
+            "had_identified_link" to hadIdentifiedLink,
+            "ms_since_req" to msSinceReq,
+        ),
+    )
+
+    /** Keeps all canonical keys in [base] intact while adding non-colliding keys from [extra]. */
+    private fun mergeDetail(base: Map<String, Any?>, extra: Map<String, Any?>): Map<String, Any?> {
+        if (extra.isEmpty()) return base
+        val merged = LinkedHashMap<String, Any?>(base.size + extra.size)
+        merged.putAll(base)
+        for ((k, v) in extra) {
+            if (!merged.containsKey(k)) {
+                merged[k] = v
+            }
+        }
+        return merged
+    }
 
     private data class HeaderHints(
         val msgId: Bytes8? = null,

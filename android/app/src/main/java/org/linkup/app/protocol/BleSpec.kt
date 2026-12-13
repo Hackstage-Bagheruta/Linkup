@@ -31,6 +31,10 @@ object BleSpec {
     const val TYPE_MSG: Byte = 0x01
     const val TYPE_RECEIPT: Byte = 0x02
     const val TYPE_BCAST: Byte = 0x03
+    const val TYPE_LOC: Byte = 0x04
+    const val TYPE_FRIEND_REQ: Byte = 0x05
+    const val TYPE_FRIEND_ACK: Byte = 0x06
+    const val TYPE_FRIEND_CONFIRM: Byte = 0x07
 
     const val FLAG_NEEDS_RECEIPT: Byte = 0x01
 
@@ -39,6 +43,7 @@ object BleSpec {
     const val BCAST_KIND_REPORT: Byte = 0x03
     const val BCAST_KIND_VOTE: Byte = 0x04
     const val BCAST_KIND_RESOLVE: Byte = 0x05
+    const val BCAST_KIND_HEATMAP: Byte = 0x06
 
     const val HEADER_SIZE = 38
     const val ID_SIZE = 8
@@ -53,6 +58,14 @@ object BleSpec {
     const val DEFAULT_MSG_TTL_SEC = 3_600
     const val RECEIPT_TTL_SEC = 3_600
     const val DEFAULT_BCAST_TTL_SEC = 1_800
+    const val LOC_TTL_MAX_SEC = 60
+    const val DEFAULT_LOC_TTL_SEC = 30
+    const val FRIEND_REQ_TTL_MAX_SEC = 600
+    const val DEFAULT_FRIEND_REQ_TTL_SEC = 60
+    const val FRIEND_ACK_TTL_MAX_SEC = 60
+    const val DEFAULT_FRIEND_ACK_TTL_SEC = 30
+    const val FRIEND_CONFIRM_TTL_MAX_SEC = 60
+    const val DEFAULT_FRIEND_CONFIRM_TTL_SEC = 30
 
     const val MSG_PAYLOAD_MIN = 1
     const val MSG_PAYLOAD_MAX = 280
@@ -63,6 +76,18 @@ object BleSpec {
     const val BCAST_ALERT_BODY_MAX = 200
     const val BCAST_STAGE_JSON_MIN = 1
     const val BCAST_STAGE_JSON_MAX = 392
+    const val LOC_PAYLOAD_LEN = 44
+    const val FRIEND_REQ_PAYLOAD_MIN = 82
+    const val FRIEND_REQ_PAYLOAD_MAX = 113
+    const val FRIEND_ACK_PAYLOAD_LEN = 40
+    const val FRIEND_CONFIRM_PAYLOAD_LEN = 24
+
+    // §7.4 Mutual pairing v1.3 timers & token limits
+    const val QR_TOKEN_SIZE = 16
+    const val QR_TOKEN_TTL_SEC = 600L
+    const val PAIRING_ACK_WAIT_TIMEOUT_SEC = 30L
+    const val PAIRING_SAS_TIMEOUT_SEC = 60L
+    const val PAIRING_CONFIRM_RETRY_MS = 2_000L
 
     // §6 Store-and-forward limits
     const val CLOCK_SKEW_SEC = 300L

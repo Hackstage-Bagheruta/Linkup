@@ -111,7 +111,7 @@ class LinkUpGattServer(
                 is ReassemblyResult.Complete -> {
                     val bytes = result.frameBytes
                     val addr = device.address
-                    workerExecutor.execute { onFrameReassembled(addr, bytes) }
+                    workerExecutor.executeSafe { onFrameReassembled(addr, bytes) }
                 }
             }
         }

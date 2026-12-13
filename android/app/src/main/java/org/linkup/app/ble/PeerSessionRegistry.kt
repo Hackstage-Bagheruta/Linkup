@@ -2,11 +2,13 @@ package org.linkup.app.ble
 
 import org.linkup.app.protocol.BleSpec
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.ExistingFriendKeys
 import org.linkup.app.protocol.PeerIdentity
 import org.linkup.app.signal.Cal2RssiTracker
+import org.linkup.app.signal.DirectionEstimate
+import org.linkup.app.signal.DirectionReliability
 import org.linkup.app.signal.ProximityBucket
 import org.linkup.app.signal.RssiBandClassifier
-import org.linkup.app.signal.SignalKalman
 
 /**
  * Tracks discovered BLE peers keyed by stable [Bytes8] user_id across RPA MAC rotations (§3.2),
@@ -27,10 +29,18 @@ data class PeerSnapshot(
     val filteredRssiDbm: Double,
     val distanceM: Double,
     val proximity: ProximityBucket,
-    val bearingDeg: Double,
+    /** RADAR-1: null when no reliable bearing exists; never a made-up azimuth. */
+    val bearingDeg: Double?,
+    val directionReliable: Boolean,
     val lastSeenMs: Long,
     val isPaired: Boolean,
     val proximityLabel: String = RssiBandClassifier.formatDisplay(proximity, distanceM),
+    /** RADAR-3: GPS/NET distance from a paired friend's LOC fix (null = use RSSI radius). */
+    val radarDistanceM: Double? = null,
+    /** RADAR-3 r5: bearing drawn with an uncertainty wedge ("~"); never for UWB. */
+    val approximate: Boolean = false,
+    /** RADAR-3 r5: wedge half-angle in degrees (`asin(combined / distance)`). */
+    val uncertaintyDeg: Double? = null,
 )
 
 class PeerSessionRegistry(
@@ -46,7 +56,7 @@ class PeerSessionRegistry(
         var cooldownUntilMs: Long = 0L,
         var hasNewEligibleFrame: Boolean = true,
         val rssiTracker: Cal2RssiTracker = Cal2RssiTracker(),
-        var bearingDeg: Double = defaultBearingFor(userId),
+        var direction: DirectionEstimate? = null,
     ) {
         fun recordRssi(rssi: Int, nowMs: Long) {
             lastRssi = rssi
@@ -60,6 +70,8 @@ class PeerSessionRegistry(
     private val pairedFriends = LinkedHashMap<Bytes8, String>()
     private val pairedAtMsByUser = HashMap<Bytes8, Long>()
     private val pairedKeysByUser = HashMap<Bytes8, ByteArray>()
+    private val pairedEd25519PubByUser = HashMap<Bytes8, ByteArray>()
+    private val pairedX25519PubByUser = HashMap<Bytes8, ByteArray>()
     private val blockedPeers = HashSet<Bytes8>()
 
     init {
@@ -67,6 +79,8 @@ class PeerSessionRegistry(
             pairedFriends[rec.userId] = rec.displayName
             pairedAtMsByUser[rec.userId] = rec.pairedAtMs
             rec.pairingKeyBytes?.let { pairedKeysByUser[rec.userId] = it.copyOf() }
+            rec.ed25519Pub?.let { pairedEd25519PubByUser[rec.userId] = it.copyOf() }
+            rec.x25519Pub?.let { pairedX25519PubByUser[rec.userId] = it.copyOf() }
         }
     }
 
@@ -108,9 +122,19 @@ class PeerSessionRegistry(
         return uid
     }
 
+    /**
+     * RADAR-1: feeds a measured direction (UWB now/future, GPS when both accuracies allow).
+     * The reliability gate is evaluated against the live distance when snapshots are built.
+     */
     @Synchronized
-    fun setPeerBearingDeg(userId: Bytes8, bearingDeg: Double) {
-        peers[userId]?.bearingDeg = bearingDeg
+    fun setPeerDirection(userId: Bytes8, estimate: DirectionEstimate) {
+        peers[userId]?.direction = estimate
+    }
+
+    /** Clears a previously reliable direction when the source goes away or becomes stale. */
+    @Synchronized
+    fun clearPeerDirection(userId: Bytes8) {
+        peers[userId]?.direction = null
     }
 
     /** §3.3: 10 s cooldown after draining a peer unless a new eligible frame arrives. */
@@ -162,13 +186,32 @@ class PeerSessionRegistry(
     fun blockedPeerIds(): Set<Bytes8> = HashSet(blockedPeers)
 
     @Synchronized
-    fun pairFriend(userId: Bytes8, displayName: String, pairingKeyBytes: ByteArray? = null) {
+    fun pairFriend(
+        userId: Bytes8,
+        displayName: String,
+        pairingKeyBytes: ByteArray? = null,
+        ed25519Pub: ByteArray? = null,
+        x25519Pub: ByteArray? = null,
+    ) {
         val pairedAt = pairedAtMsByUser.getOrPut(userId) { clockMs() }
         pairedFriends[userId] = displayName
         if (pairingKeyBytes != null) {
             pairedKeysByUser[userId] = pairingKeyBytes.copyOf()
         }
-        friendStore?.upsert(userId, displayName, pairedAt, pairedKeysByUser[userId])
+        if (ed25519Pub != null) {
+            pairedEd25519PubByUser[userId] = ed25519Pub.copyOf()
+        }
+        if (x25519Pub != null) {
+            pairedX25519PubByUser[userId] = x25519Pub.copyOf()
+        }
+        friendStore?.upsert(
+            userId = userId,
+            displayName = displayName,
+            pairedAtMs = pairedAt,
+            pairingKeyBytes = pairedKeysByUser[userId],
+            ed25519Pub = pairedEd25519PubByUser[userId],
+            x25519Pub = pairedX25519PubByUser[userId],
+        )
     }
 
     /**
@@ -182,6 +225,8 @@ class PeerSessionRegistry(
         val existed = pairedFriends.remove(userId) != null
         pairedAtMsByUser.remove(userId)
         pairedKeysByUser.remove(userId)?.fill(0)
+        pairedEd25519PubByUser.remove(userId)?.fill(0)
+        pairedX25519PubByUser.remove(userId)?.fill(0)
         val removedFromStore = friendStore?.remove(userId) ?: false
         return existed || removedFromStore
     }
@@ -191,6 +236,15 @@ class PeerSessionRegistry(
 
     @Synchronized
     fun pairingKeyFor(userId: Bytes8): ByteArray? = pairedKeysByUser[userId]?.copyOf()
+
+    @Synchronized
+    fun friendKeysFor(userId: Bytes8): ExistingFriendKeys? {
+        if (!pairedFriends.containsKey(userId)) return null
+        return ExistingFriendKeys(
+            ed25519Pub = pairedEd25519PubByUser[userId]?.copyOf(),
+            x25519Pub = pairedX25519PubByUser[userId]?.copyOf(),
+        )
+    }
 
     @Synchronized
     fun pairedFriends(): Map<Bytes8, String> = LinkedHashMap(pairedFriends)
@@ -218,6 +272,11 @@ class PeerSessionRegistry(
             val dist = it.rssiTracker.distanceMeters()
             val prox = it.rssiTracker.bandAt(nowSec)
             val label = RssiBandClassifier.formatDisplay(prox, dist)
+            // RADAR-1: only publish a bearing when the source is reliable at the live distance.
+            val direction = it.direction
+            val reliable = direction?.let { estimate ->
+                DirectionReliability.isReliable(estimate.copy(distanceM = dist))
+            } == true
             PeerSnapshot(
                 userId = it.userId,
                 displayName = pairedFriends[it.userId] ?: it.displayName,
@@ -226,7 +285,8 @@ class PeerSessionRegistry(
                 filteredRssiDbm = filtRssi,
                 distanceM = dist,
                 proximity = prox,
-                bearingDeg = it.bearingDeg,
+                bearingDeg = if (reliable) direction?.bearingDeg else null,
+                directionReliable = reliable,
                 lastSeenMs = it.lastSeenMs,
                 isPaired = pairedFriends.containsKey(it.userId),
                 proximityLabel = label,
@@ -234,12 +294,4 @@ class PeerSessionRegistry(
         }
     }
 
-    companion object {
-        /** Deterministic fallback azimuth for indoor BLE demo where AoA is unavailable. */
-        private fun defaultBearingFor(userId: Bytes8): Double {
-            val b = userId.bytes
-            val v = ((b[0].toInt() and 0xFF) shl 8) or (b[1].toInt() and 0xFF)
-            return (v % 360).toDouble()
-        }
-    }
 }

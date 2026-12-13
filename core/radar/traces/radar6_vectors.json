@@ -1,0 +1,2397 @@
+{
+  "spec": "RADAR-6 r6 (human lead 2026-12-13): a GPS friend is always a POINT + halo; no-GPS friends go to the list",
+  "generator": "node core/radar/gen_radar3.mjs",
+  "float_tolerance": 0.000001,
+  "constants": {
+    "smoothWindowSec": 10,
+    "resetJumpFactor": 3,
+    "rangesM": [
+      25,
+      50,
+      100,
+      250
+    ],
+    "peerFixTtlSec": 45,
+    "findReqMaxAgeSec": 3,
+    "findMinTxIntervalSec": 2
+  },
+  "smooth": [
+    {
+      "id": "single_fix",
+      "input": {
+        "now": 105,
+        "fixes": [
+          {
+            "lat": 43.966231549,
+            "lon": 28.643580115,
+            "accuracyM": 6.1,
+            "rxAt": 104,
+            "at": 100
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.966232,
+        "lon": 28.64358,
+        "accuracyM": 6.1,
+        "samples": 1,
+        "reset": false
+      }
+    },
+    {
+      "id": "weighted_two",
+      "input": {
+        "now": 105,
+        "fixes": [
+          {
+            "lat": 43.965939932,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 100
+          },
+          {
+            "lat": 43.966209729,
+            "lon": 28.64305,
+            "accuracyM": 5,
+            "at": 102
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.96621,
+        "lon": 28.64305,
+        "accuracyM": 5,
+        "samples": 1,
+        "reset": true
+      }
+    },
+    {
+      "id": "reset_moving",
+      "input": {
+        "now": 105,
+        "fixes": [
+          {
+            "lat": 43.965894966,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 100
+          },
+          {
+            "lat": 43.967693609,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 103
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.967694,
+        "lon": 28.64305,
+        "accuracyM": 10,
+        "samples": 1,
+        "reset": true
+      }
+    },
+    {
+      "id": "keep_small_move",
+      "input": {
+        "now": 105,
+        "fixes": [
+          {
+            "lat": 43.966749322,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 100
+          },
+          {
+            "lat": 43.96688422,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 103
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.966817,
+        "lon": 28.64305,
+        "accuracyM": 10,
+        "samples": 2,
+        "reset": false
+      }
+    },
+    {
+      "id": "drop_out_of_window",
+      "input": {
+        "now": 120,
+        "fixes": [
+          {
+            "lat": 43.966299661,
+            "lon": 28.64305,
+            "accuracyM": 5,
+            "at": 100
+          },
+          {
+            "lat": 43.966389593,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 118
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.96639,
+        "lon": 28.64305,
+        "accuracyM": 10,
+        "samples": 1,
+        "reset": false
+      }
+    },
+    {
+      "id": "unsorted_history",
+      "input": {
+        "now": 105,
+        "fixes": [
+          {
+            "lat": 43.966119796,
+            "lon": 28.64305,
+            "accuracyM": 20,
+            "at": 103
+          },
+          {
+            "lat": 43.965939932,
+            "lon": 28.64305,
+            "accuracyM": 5,
+            "at": 101
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.965951,
+        "lon": 28.64305,
+        "accuracyM": 20,
+        "samples": 2,
+        "reset": false
+      }
+    },
+    {
+      "id": "invalid_accuracy",
+      "input": {
+        "now": 105,
+        "fixes": [
+          {
+            "lat": 43.965939932,
+            "lon": 28.64305,
+            "accuracyM": 0,
+            "at": 103
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "empty",
+      "input": {
+        "now": 105,
+        "fixes": []
+      },
+      "expected": null
+    },
+    {
+      "id": "newest_30s_old_within_ttl",
+      "input": {
+        "now": 130,
+        "fixes": [
+          {
+            "lat": 43.966029864,
+            "lon": 28.64305,
+            "accuracyM": 8,
+            "at": 100
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.96603,
+        "lon": 28.64305,
+        "accuracyM": 8,
+        "samples": 1,
+        "reset": false
+      }
+    },
+    {
+      "id": "newest_46s_old_outside_ttl",
+      "input": {
+        "now": 146,
+        "fixes": [
+          {
+            "lat": 43.966029864,
+            "lon": 28.64305,
+            "accuracyM": 8,
+            "at": 100
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "correlated_floor_five_10m",
+      "input": {
+        "now": 105,
+        "fixes": [
+          {
+            "lat": 43.965939932,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 100
+          },
+          {
+            "lat": 43.965939932,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 101
+          },
+          {
+            "lat": 43.965939932,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 102
+          },
+          {
+            "lat": 43.965939932,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 103
+          },
+          {
+            "lat": 43.965939932,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 104
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.96594,
+        "lon": 28.64305,
+        "accuracyM": 10,
+        "samples": 5,
+        "reset": false
+      }
+    },
+    {
+      "id": "steady_motion_no_reset",
+      "input": {
+        "now": 104,
+        "fixes": [
+          {
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 100
+          },
+          {
+            "lat": 43.96607483,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 101
+          },
+          {
+            "lat": 43.966299661,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 102
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.966075,
+        "lon": 28.64305,
+        "accuracyM": 10,
+        "samples": 3,
+        "reset": false
+      }
+    },
+    {
+      "id": "reset_drops_discarded_samples",
+      "input": {
+        "now": 104,
+        "fixes": [
+          {
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 100
+          },
+          {
+            "lat": 43.965894966,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 101
+          },
+          {
+            "lat": 43.966749322,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 102
+          },
+          {
+            "lat": 43.966767308,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 103
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.966758,
+        "lon": 28.64305,
+        "accuracyM": 10,
+        "samples": 2,
+        "reset": true
+      }
+    },
+    {
+      "id": "negative_at_dropped",
+      "input": {
+        "now": 105,
+        "fixes": [
+          {
+            "lat": 43.966029864,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": -5
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "future_at_dropped",
+      "input": {
+        "now": 105,
+        "fixes": [
+          {
+            "lat": 43.966029864,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 200
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "id": "future_at_minor_skew_kept",
+      "input": {
+        "now": 105,
+        "fixes": [
+          {
+            "lat": 43.966029864,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 106
+          }
+        ]
+      },
+      "expected": {
+        "lat": 43.96603,
+        "lon": 28.64305,
+        "accuracyM": 10,
+        "samples": 1,
+        "reset": false
+      }
+    }
+  ],
+  "range": [
+    {
+      "input": 0,
+      "expected": 25
+    },
+    {
+      "input": 5,
+      "expected": 25
+    },
+    {
+      "input": 24.9,
+      "expected": 25
+    },
+    {
+      "input": 25,
+      "expected": 25
+    },
+    {
+      "input": 25.1,
+      "expected": 50
+    },
+    {
+      "input": 40,
+      "expected": 50
+    },
+    {
+      "input": 50,
+      "expected": 50
+    },
+    {
+      "input": 50.1,
+      "expected": 100
+    },
+    {
+      "input": 99,
+      "expected": 100
+    },
+    {
+      "input": 100,
+      "expected": 100
+    },
+    {
+      "input": 100.1,
+      "expected": 250
+    },
+    {
+      "input": 240,
+      "expected": 250
+    },
+    {
+      "input": 250,
+      "expected": 250
+    },
+    {
+      "input": 250.1,
+      "expected": 250
+    },
+    {
+      "input": 999,
+      "expected": 250
+    },
+    {
+      "input": null,
+      "expected": 25
+    }
+  ],
+  "plot": [
+    {
+      "id": "exact_60m",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966231549,
+          "lon": 28.643580115,
+          "accuracyM": 6.1,
+          "rxAt": 104
+        },
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 44.999967,
+        "distanceM": 60.000026,
+        "trueDistanceM": 60.000026,
+        "haloM": 7.887332,
+        "label": "60 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 100,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.966232,
+          "lon": 28.64358,
+          "accuracyM": 6.1,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "exact_200m",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 8,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.964578154,
+          "lon": 28.644817001,
+          "accuracyM": 8,
+          "rxAt": 104
+        },
+        "rangeM": 250
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 134.999992,
+        "distanceM": 199.999962,
+        "trueDistanceM": 199.999962,
+        "haloM": 11.313708,
+        "label": "200 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 250,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 8,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.964578,
+          "lon": 28.644817,
+          "accuracyM": 8,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "approx_30m",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.965849999,
+          "lon": 28.643424846,
+          "accuracyM": 20,
+          "rxAt": 104
+        },
+        "rangeM": 50
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 90.000082,
+        "distanceM": 30.000035,
+        "trueDistanceM": 30.000035,
+        "haloM": 22.36068,
+        "label": "~30 m",
+        "labelKind": "approx",
+        "clamped": false,
+        "rangeM": 50,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.96585,
+          "lon": 28.643425,
+          "accuracyM": 20,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "close_10m",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.965939932,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "rxAt": 104
+        },
+        "rangeM": 25
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 0,
+        "distanceM": 9.999982,
+        "trueDistanceM": 9.999982,
+        "haloM": 14.142136,
+        "label": "close by (~14 m)",
+        "labelKind": "close",
+        "clamped": false,
+        "rangeM": 25,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.96594,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "close_halo_dominant",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 30,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.965670136,
+          "lon": 28.64305,
+          "accuracyM": 40,
+          "rxAt": 104
+        },
+        "rangeM": 25
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 180,
+        "distanceM": 19.999964,
+        "trueDistanceM": 19.999964,
+        "haloM": 50,
+        "label": "close by (~50 m)",
+        "labelKind": "close",
+        "clamped": false,
+        "rangeM": 25,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 30,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.96567,
+          "lon": 28.64305,
+          "accuracyM": 40,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "approx_boundary_2u",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966104277,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "rxAt": 104
+        },
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 0,
+        "distanceM": 28.274312,
+        "trueDistanceM": 28.274312,
+        "haloM": 14.142136,
+        "label": "~28 m",
+        "labelKind": "approx",
+        "clamped": false,
+        "rangeM": 100,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.966104,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "exact_just_over_2u",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966104456,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "rxAt": 104
+        },
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 0,
+        "distanceM": 28.294216,
+        "trueDistanceM": 28.294216,
+        "haloM": 14.142136,
+        "label": "28 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 100,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.966104,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "no_peer_list",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": null,
+        "rssiDistanceM": 12,
+        "rangeM": 25
+      },
+      "expected": {
+        "kind": "list",
+        "source": "rssi",
+        "distanceM": 12,
+        "label": "Nearby, no direction (~12 m)"
+      }
+    },
+    {
+      "id": "no_peer_no_rssi_list",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": null,
+        "rangeM": 25
+      },
+      "expected": {
+        "kind": "list",
+        "source": "rssi",
+        "distanceM": null,
+        "label": "Nearby, no direction"
+      }
+    },
+    {
+      "id": "own_stale_list",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 11
+        },
+        "peer": {
+          "lat": 43.966231549,
+          "lon": 28.643580115,
+          "accuracyM": 6.1,
+          "rxAt": 104
+        },
+        "rssiDistanceM": 12,
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "list",
+        "source": "rssi",
+        "distanceM": 12,
+        "label": "Nearby, no direction (~12 m)"
+      }
+    },
+    {
+      "id": "own_null_list",
+      "input": {
+        "now": 105,
+        "own": null,
+        "peer": {
+          "lat": 43.966231549,
+          "lon": 28.643580115,
+          "accuracyM": 6.1,
+          "rxAt": 104
+        },
+        "rssiDistanceM": null,
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "list",
+        "source": "rssi",
+        "distanceM": null,
+        "label": "Nearby, no direction"
+      }
+    },
+    {
+      "id": "edge_clamp_25",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966231549,
+          "lon": 28.643580115,
+          "accuracyM": 6.1,
+          "rxAt": 104
+        },
+        "rangeM": 25
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 44.999967,
+        "distanceM": 25,
+        "trueDistanceM": 60.000026,
+        "haloM": 7.887332,
+        "label": "60 m",
+        "labelKind": "exact",
+        "clamped": true,
+        "rangeM": 25,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.966232,
+          "lon": 28.64358,
+          "accuracyM": 6.1,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "edge_clamp_50",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966231549,
+          "lon": 28.643580115,
+          "accuracyM": 6.1,
+          "rxAt": 104
+        },
+        "rangeM": 50
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 44.999967,
+        "distanceM": 50,
+        "trueDistanceM": 60.000026,
+        "haloM": 7.887332,
+        "label": "60 m",
+        "labelKind": "exact",
+        "clamped": true,
+        "rangeM": 50,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.966232,
+          "lon": 28.64358,
+          "accuracyM": 6.1,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "range_100_no_clamp",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966231549,
+          "lon": 28.643580115,
+          "accuracyM": 6.1,
+          "rxAt": 104
+        },
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 44.999967,
+        "distanceM": 60.000026,
+        "trueDistanceM": 60.000026,
+        "haloM": 7.887332,
+        "label": "60 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 100,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.966232,
+          "lon": 28.64358,
+          "accuracyM": 6.1,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "edge_clamp_250",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.967757719,
+          "lon": 28.645700643,
+          "accuracyM": 10,
+          "rxAt": 104
+        },
+        "rangeM": 250
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 44.999988,
+        "distanceM": 250,
+        "trueDistanceM": 300.000005,
+        "haloM": 11.18034,
+        "label": "300 m",
+        "labelKind": "exact",
+        "clamped": true,
+        "rangeM": 250,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.967758,
+          "lon": 28.645701,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "no_range_no_clamp",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.967121819,
+          "lon": 28.644817077,
+          "accuracyM": 8,
+          "rxAt": 104
+        },
+        "rangeM": null
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 45.000009,
+        "distanceM": 199.999999,
+        "trueDistanceM": 199.999999,
+        "haloM": 9.433981,
+        "label": "200 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": null,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.967122,
+          "lon": 28.644817,
+          "accuracyM": 8,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "smoothing_tightens_halo",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "age": 1
+        },
+        "ownHistory": [
+          {
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 102
+          },
+          {
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 103
+          }
+        ],
+        "peer": {
+          "lat": 43.965849999,
+          "lon": 28.643424846,
+          "accuracyM": 10,
+          "rxAt": 104
+        },
+        "peerHistory": [
+          {
+            "lat": 43.965849999,
+            "lon": 28.643424846,
+            "accuracyM": 10,
+            "at": 102
+          },
+          {
+            "lat": 43.965849999,
+            "lon": 28.643424846,
+            "accuracyM": 10,
+            "at": 103
+          }
+        ],
+        "rangeM": 50
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 90.000082,
+        "distanceM": 30.000035,
+        "trueDistanceM": 30.000035,
+        "haloM": 14.142136,
+        "label": "30 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 50,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "samples": 3,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.96585,
+          "lon": 28.643425,
+          "accuracyM": 10,
+          "samples": 3,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "smoothing_reset_moving",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.967648643,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "rxAt": 104
+        },
+        "peerHistory": [
+          {
+            "lat": 43.965894966,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 101
+          },
+          {
+            "lat": 43.965903959,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 103
+          }
+        ],
+        "rangeM": 250
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 0,
+        "distanceM": 199.999976,
+        "trueDistanceM": 199.999976,
+        "haloM": 11.18034,
+        "label": "200 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 250,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.967649,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": true
+        }
+      }
+    },
+    {
+      "id": "history_out_of_window",
+      "input": {
+        "now": 120,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "ownHistory": [
+          {
+            "lat": 43.966299661,
+            "lon": 28.64305,
+            "accuracyM": 5,
+            "at": 100
+          }
+        ],
+        "peer": {
+          "lat": 43.966231549,
+          "lon": 28.643580115,
+          "accuracyM": 6.1,
+          "rxAt": 104
+        },
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 44.999967,
+        "distanceM": 60.000026,
+        "trueDistanceM": 60.000026,
+        "haloM": 7.887332,
+        "label": "60 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 100,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.966232,
+          "lon": 28.64358,
+          "accuracyM": 6.1,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "bearing_north",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966299661,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "rxAt": 104
+        },
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 0,
+        "distanceM": 50.000022,
+        "trueDistanceM": 50.000022,
+        "haloM": 7.071068,
+        "label": "50 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 100,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.9663,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "bearing_east",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.965849998,
+          "lon": 28.643674743,
+          "accuracyM": 5,
+          "rxAt": 104
+        },
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 90.000038,
+        "distanceM": 50.000032,
+        "trueDistanceM": 50.000032,
+        "haloM": 7.071068,
+        "label": "50 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 100,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.96585,
+          "lon": 28.643675,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "bearing_south",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.965400339,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "rxAt": 104
+        },
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 180,
+        "distanceM": 50.000022,
+        "trueDistanceM": 50.000022,
+        "haloM": 7.071068,
+        "label": "50 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 100,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.9654,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "bearing_west",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.965849998,
+          "lon": 28.642425257,
+          "accuracyM": 5,
+          "rxAt": 104
+        },
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 269.999962,
+        "distanceM": 50.000032,
+        "trueDistanceM": 50.000032,
+        "haloM": 7.071068,
+        "label": "50 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 100,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.96585,
+          "lon": 28.642425,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "net_style_peer",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.967251898,
+          "lon": 28.644174563,
+          "accuracyM": 8,
+          "rxAt": 104
+        },
+        "rangeM": 250
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 29.999997,
+        "distanceM": 179.999979,
+        "trueDistanceM": 179.999979,
+        "haloM": 9.433981,
+        "label": "180 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 250,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.967252,
+          "lon": 28.644175,
+          "accuracyM": 8,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "exact_small_halo",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.967621317,
+          "lon": 28.643483955,
+          "accuracyM": 5,
+          "rxAt": 104
+        },
+        "rangeM": 250
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 10.000009,
+        "distanceM": 200.00001,
+        "trueDistanceM": 200.00001,
+        "haloM": 7.071068,
+        "label": "200 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 250,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.967621,
+          "lon": 28.643484,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "approx_12m",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.96592631,
+          "lon": 28.642943978,
+          "accuracyM": 5,
+          "rxAt": 104
+        },
+        "rangeM": 25
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 315.000157,
+        "distanceM": 11.99998,
+        "trueDistanceM": 11.99998,
+        "haloM": 7.071068,
+        "label": "~12 m",
+        "labelKind": "approx",
+        "clamped": false,
+        "rangeM": 25,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.965926,
+          "lon": 28.642944,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "clamped_with_smoothing",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 6,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.965089422,
+          "lon": 28.642665391,
+          "accuracyM": 12,
+          "rxAt": 104
+        },
+        "peerHistory": [
+          {
+            "lat": 43.965106324,
+            "lon": 28.642673937,
+            "accuracyM": 12,
+            "at": 102
+          }
+        ],
+        "rangeM": 50
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 200.000007,
+        "distanceM": 50,
+        "trueDistanceM": 88.999997,
+        "haloM": 13.416408,
+        "label": "89 m",
+        "labelKind": "exact",
+        "clamped": true,
+        "rangeM": 50,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 6,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.965098,
+          "lon": 28.64267,
+          "accuracyM": 12,
+          "samples": 2,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "far_with_range_25",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.965849891,
+          "lon": 28.638052059,
+          "accuracyM": 20,
+          "rxAt": 104
+        },
+        "rangeM": 25
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 269.999999,
+        "distanceM": 25,
+        "trueDistanceM": 400.000017,
+        "haloM": 20.615528,
+        "label": "400 m",
+        "labelKind": "exact",
+        "clamped": true,
+        "rangeM": 25,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.96585,
+          "lon": 28.638052,
+          "accuracyM": 20,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "peer_30s_old_single_fix_point",
+      "input": {
+        "now": 130,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966040775,
+          "lon": 28.643315057,
+          "accuracyM": 8,
+          "rxAt": 100
+        },
+        "rangeM": 50
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 44.999976,
+        "distanceM": 30.000048,
+        "trueDistanceM": 30.000048,
+        "haloM": 9.433981,
+        "label": "30 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 50,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.966041,
+          "lon": 28.643315,
+          "accuracyM": 8,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "peer_46s_old_list",
+      "input": {
+        "now": 146,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966040775,
+          "lon": 28.643315057,
+          "accuracyM": 8,
+          "rxAt": 100
+        },
+        "rssiDistanceM": 12,
+        "rangeM": 50
+      },
+      "expected": {
+        "kind": "list",
+        "source": "rssi",
+        "distanceM": 12,
+        "label": "Nearby, no direction (~12 m)"
+      }
+    },
+    {
+      "id": "net_peer_50s_peer_ttl_60_point",
+      "input": {
+        "now": 150,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966231549,
+          "lon": 28.643580115,
+          "accuracyM": 8,
+          "rxAt": 100
+        },
+        "peerMaxAgeSec": 60,
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 44.999967,
+        "distanceM": 60.000026,
+        "trueDistanceM": 60.000026,
+        "haloM": 9.433981,
+        "label": "60 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 100,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.966232,
+          "lon": 28.64358,
+          "accuracyM": 8,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "correlated_accuracy_floor",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "age": 1
+        },
+        "ownHistory": [
+          {
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 100
+          },
+          {
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 101
+          },
+          {
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 102
+          },
+          {
+            "lat": 43.96585,
+            "lon": 28.64305,
+            "accuracyM": 10,
+            "at": 103
+          }
+        ],
+        "peer": {
+          "lat": 43.966231549,
+          "lon": 28.643580115,
+          "accuracyM": 10,
+          "rxAt": 104
+        },
+        "peerHistory": [
+          {
+            "lat": 43.966231549,
+            "lon": 28.643580115,
+            "accuracyM": 10,
+            "at": 102
+          },
+          {
+            "lat": 43.966231549,
+            "lon": 28.643580115,
+            "accuracyM": 10,
+            "at": 103
+          }
+        ],
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 44.999967,
+        "distanceM": 60.000026,
+        "trueDistanceM": 60.000026,
+        "haloM": 14.142136,
+        "label": "60 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 100,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "samples": 5,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.966232,
+          "lon": 28.64358,
+          "accuracyM": 10,
+          "samples": 3,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "label_boundary_close_at_u",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.965977093,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "rxAt": 104
+        },
+        "rangeM": 25
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 0,
+        "distanceM": 14.132097,
+        "trueDistanceM": 14.132097,
+        "haloM": 14.142136,
+        "label": "close by (~14 m)",
+        "labelKind": "close",
+        "clamped": false,
+        "rangeM": 25,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.965977,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "label_boundary_approx_just_over_u",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.965977273,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "rxAt": 104
+        },
+        "rangeM": 25
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 0,
+        "distanceM": 14.152112,
+        "trueDistanceM": 14.152112,
+        "haloM": 14.142136,
+        "label": "~14 m",
+        "labelKind": "approx",
+        "clamped": false,
+        "rangeM": 25,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.965977,
+          "lon": 28.64305,
+          "accuracyM": 10,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "peer_no_rxat_history_age_30_point",
+      "input": {
+        "now": 130,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966040775,
+          "lon": 28.643315057,
+          "accuracyM": 8
+        },
+        "peerHistory": [
+          {
+            "lat": 43.966040775,
+            "lon": 28.643315057,
+            "accuracyM": 8,
+            "at": 100
+          }
+        ],
+        "rangeM": 50
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 44.999976,
+        "distanceM": 30.000048,
+        "trueDistanceM": 30.000048,
+        "haloM": 9.433981,
+        "label": "30 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 50,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.966041,
+          "lon": 28.643315,
+          "accuracyM": 8,
+          "samples": 2,
+          "reset": false
+        }
+      }
+    },
+    {
+      "id": "peer_no_rxat_history_age_46_list",
+      "input": {
+        "now": 146,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966040775,
+          "lon": 28.643315057,
+          "accuracyM": 8
+        },
+        "peerHistory": [
+          {
+            "lat": 43.966040775,
+            "lon": 28.643315057,
+            "accuracyM": 8,
+            "at": 100
+          }
+        ],
+        "rssiDistanceM": 12,
+        "rangeM": 50
+      },
+      "expected": {
+        "kind": "list",
+        "source": "rssi",
+        "distanceM": 12,
+        "label": "Nearby, no direction (~12 m)"
+      }
+    },
+    {
+      "id": "peer_no_rxat_no_history_list",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966231549,
+          "lon": 28.643580115,
+          "accuracyM": 6.1
+        },
+        "rssiDistanceM": 12,
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "list",
+        "source": "rssi",
+        "distanceM": 12,
+        "label": "Nearby, no direction (~12 m)"
+      }
+    },
+    {
+      "id": "peer_negative_rxat_list",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966231549,
+          "lon": 28.643580115,
+          "accuracyM": 6.1,
+          "rxAt": -5
+        },
+        "rssiDistanceM": 12,
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "list",
+        "source": "rssi",
+        "distanceM": 12,
+        "label": "Nearby, no direction (~12 m)"
+      }
+    },
+    {
+      "id": "peer_future_rxat_outside_window_list",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966231549,
+          "lon": 28.643580115,
+          "accuracyM": 6.1,
+          "rxAt": 200
+        },
+        "rssiDistanceM": 12,
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "list",
+        "source": "rssi",
+        "distanceM": 12,
+        "label": "Nearby, no direction (~12 m)"
+      }
+    },
+    {
+      "id": "peer_future_rxat_minor_skew_point",
+      "input": {
+        "now": 105,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "age": 1
+        },
+        "peer": {
+          "lat": 43.966231549,
+          "lon": 28.643580115,
+          "accuracyM": 6.1,
+          "rxAt": 106
+        },
+        "rangeM": 100
+      },
+      "expected": {
+        "kind": "point",
+        "source": "gps",
+        "bearingDeg": 44.999967,
+        "distanceM": 60.000026,
+        "trueDistanceM": 60.000026,
+        "haloM": 7.887332,
+        "label": "60 m",
+        "labelKind": "exact",
+        "clamped": false,
+        "rangeM": 100,
+        "own": {
+          "lat": 43.96585,
+          "lon": 28.64305,
+          "accuracyM": 5,
+          "samples": 1,
+          "reset": false
+        },
+        "peer": {
+          "lat": 43.966232,
+          "lon": 28.64358,
+          "accuracyM": 6.1,
+          "samples": 1,
+          "reset": false
+        }
+      }
+    }
+  ],
+  "find_cadence": [
+    {
+      "id": "find_req_age_0_radar_open",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        },
+        "lastReqAt": 1000
+      },
+      "expected": {
+        "send": true,
+        "flags": 2,
+        "coords": true,
+        "intervalSec": 2
+      }
+    },
+    {
+      "id": "find_req_age_2_radar_open",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        },
+        "lastReqAt": 998
+      },
+      "expected": {
+        "send": true,
+        "flags": 2,
+        "coords": true,
+        "intervalSec": 2
+      }
+    },
+    {
+      "id": "find_req_age_3_radar_open",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        },
+        "lastReqAt": 997
+      },
+      "expected": {
+        "send": true,
+        "flags": 2,
+        "coords": true,
+        "intervalSec": 2
+      }
+    },
+    {
+      "id": "find_req_age_4_radar_open",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        },
+        "lastReqAt": 996
+      },
+      "expected": {
+        "send": true,
+        "flags": 2,
+        "coords": true,
+        "intervalSec": 5
+      }
+    },
+    {
+      "id": "find_req_age_6_radar_open",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": true,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        },
+        "lastReqAt": 994
+      },
+      "expected": {
+        "send": true,
+        "flags": 2,
+        "coords": true,
+        "intervalSec": 5
+      }
+    },
+    {
+      "id": "find_req_age_2_radar_closed",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": null,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        },
+        "lastReqAt": 998
+      },
+      "expected": {
+        "send": true,
+        "flags": 0,
+        "coords": true,
+        "intervalSec": 2
+      }
+    },
+    {
+      "id": "find_req_age_2_radar_closed_rate_1s",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": 999,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        },
+        "lastReqAt": 998
+      },
+      "expected": {
+        "send": false,
+        "reason": "rate"
+      }
+    },
+    {
+      "id": "find_req_age_2_radar_closed_send_2s",
+      "input": {
+        "now": 1000,
+        "sharingEnabled": true,
+        "radarOpen": false,
+        "appForeground": true,
+        "backgroundLocation": false,
+        "friendHasKey": true,
+        "friendSeenAgo": 2,
+        "lastTxAt": 998,
+        "reqUntil": null,
+        "ownFix": {
+          "age": 2,
+          "accuracyM": 5
+        },
+        "lastReqAt": 998
+      },
+      "expected": {
+        "send": true,
+        "flags": 0,
+        "coords": true,
+        "intervalSec": 2
+      }
+    }
+  ]
+}

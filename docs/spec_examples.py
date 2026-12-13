@@ -1,4 +1,4 @@
-"""Generate and self-check the worked hex examples for Linkup BLE-SPEC v1.
+"""Generate and self-check the worked hex examples for LinkUp BLE-SPEC v1.
 
 Pure Python (RFC 8032 Ed25519 reference code), no dependencies.
 """
@@ -88,7 +88,7 @@ assert sign(SK, b"").hex() == (
     "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
 )
 
-# ---------------- Linkup frame encoding ----------------
+# ---------------- LinkUp frame encoding ----------------
 VERSION = 0x01
 T_MSG, T_RECEIPT, T_BCAST = 0x01, 0x02, 0x03
 F_NEEDS_RECEIPT = 0x01

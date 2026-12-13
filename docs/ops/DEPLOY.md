@@ -1,0 +1,69 @@
+# Deploying the LinkUp uplink backend (operator summary)
+
+Contract: [`docs/ops/UPLINK-API.md`](UPLINK-API.md) **v1.1** (frozen v1 approved 2026-12-13 by the human lead;
+v1.1 reconciles it with the hardened server, no wire change).
+Canonical host: **`https://linkup.zuik.us.to`**. `uplink.zuik.us.to` is retired (resolves to no address).
+
+This page is the short summary for a human operator. The procedure itself — preflight, secrets, TLS, nginx,
+verification, day-2, rollback — is **`deploy/uplink/RUNBOOK.md`** (§0–§9), shipped with the deployment kit
+(`deploy/uplink/install.sh`, `linkup-uplink.conf`, `cloudflare-ips.conf`, `linkup-uplink.service`,
+`linkup-uplink.env.example`).
+
+## What gets deployed
+
+`server/heatmap/server.mjs` (HEAT-1 reference server, zero dependencies, RAM-only state) behind a vhost for
+`linkup.zuik.us.to`, with:
+
+- Full (strict) origin TLS for `linkup.zuik.us.to` and a reverse-proxy route to the Node process;
+- `HEAT_SIGNING_SEED_HEX` and `HEAT_ORGANIZER_TOKEN` from `/etc/linkup-uplink/uplink.env` (root:root `0600`,
+  outside the repo; `install.sh` refuses to run if it is missing, still holds `REPLACE_WITH…`, or is
+  group/other-readable);
+- `HEAT_SIGNING_KEY_ID` matching the public key in `org_keys.json`. Both app copies are `[]` today, so `install.sh`
+  derives the public key from `HEAT_SIGNING_SEED_HEX` and writes `/opt/linkup-uplink/ios/LinkUp/Resources/org_keys.json`
+  — the app builds must then trust that `key_id` or they drop every `/heatmap` frame (contract §13.3);
+- a listening host/port reachable only through the vhost (`HEAT_HOST`/`HEAT_PORT`, default `127.0.0.1:8787`);
+- `CF-Connecting-IP: $remote_addr` set by the vhost **from a real-IP module restricted to Cloudflare ranges**
+  (`cloudflare-ips.conf`), with client `X-Forwarded-For`/`X-Real-IP` stripped — otherwise the `/loc` rate limit
+  and the IP-prefix Sybil rules collapse onto the proxy address (contract §13.5). `HEAT_TRUSTED_PROXIES` stays at
+  the proxy hop (`127.0.0.1,::1`), never `*`;
+- edge pacing in nginx in front of the origin limits: `/loc/` `120r/m burst=60`, `/health|/heatmap|/crowd`
+  `60r/m burst=30`, and `access_log off` on `/loc/` (the mailbox id is in the path).
+- `POST /organizer` is **not** published through the vhost (`return 404`); overrides go through the SSH tunnel in
+  `RUNBOOK.md` §5.
+
+## Where the install happens — and where it does not
+
+**The Proxmox install is an operator action, performed on the host.** The development workstation that produced
+this contract has **no network route** to the Proxmox host (it is on a hotspot, `172.20.10.0/28`, and must not be
+pointed at `192.168.100.x`). Nothing in this repository deploys, restarts or reconfigures that host from a
+workstation; the artifacts and the runbook are the deliverable, and a human runs them.
+
+## Verify after the install (through Cloudflare, from the public internet)
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' https://linkup.zuik.us.to/health      # expect 200
+curl -sS https://linkup.zuik.us.to/health   # {"ok":true,"service":"linkup-uplink","zone_count":32,"key_id":1,"reemit_sec":90}
+curl -sS -o /dev/null -w '%{http_code}\n' https://linkup.zuik.us.to/           # expect 200 (static organizer desk)
+curl -sS -o /dev/null -w '%{http_code}\n' https://linkup.zuik.us.to/heatmap     # expect 200
+curl -sS -o /dev/null -w '%{http_code}\n' https://linkup.zuik.us.to/api/health  # expect 404 (never an endpoint)
+curl -sS -o /dev/null -w '%{http_code}\n' https://linkup.zuik.us.to/organizer   # expect 404 (not published by the vhost)
+```
+
+Also confirmed at install time:
+
+- `Cache-Control: no-store` on JSON responses, CORS headers as frozen in the contract §3;
+- a client source address that the origin can still see (proxy must preserve it, or the `/loc` 120 req/min and the
+  IP-prefix Sybil rules collapse — see contract §13.5);
+- `/health` still answering after a restart, with mailboxes/aggregates/overrides empty by design (RAM only).
+
+## After the install — still not "enabled"
+
+Deployment does **not** enable sync in the apps. `NetLoc.netLocEnabled`, `LinkUpNetLocBaseURL` (iOS) and
+`NetLocClient.Config` (Android) stay off/empty, and HEAT sync stays off, until (a) the install above is verified,
+(b) organizer/server public keys are provisioned, and (c) device attestation (App Attest / Play Integrity) is
+decided for `POST /crowd`. That client change is reviewed separately (contract §11, §13).
+
+## Rollback
+
+Stop the Node process and remove the vhost: the API is stateless (RAM only), so there is nothing to restore. Every
+client then sees `404`/transport errors and must degrade to BLE-only behaviour, which is the shipped default.

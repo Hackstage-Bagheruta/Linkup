@@ -1,17 +1,10 @@
 package org.linkup.app.protocol
 
-import org.json.JSONArray
-import org.json.JSONObject
+import org.linkup.app.signal.GeoMath
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.asin
-import kotlin.math.cos
 import kotlin.math.floor
-import kotlin.math.min
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * LOW-6 (docs/spec/LOW-6.md + 41d63b1): Map issue reports over BLE (BCAST kinds 0x03/0x04/0x05)
@@ -482,16 +475,9 @@ object ReportProtocol {
         return recent < ReportConstants.RATE_LIMIT_REPORTS
     }
 
-    /** Haversine distance in metres (mean Earth radius 6,371,008.8 m). */
-    fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val rad = Math.PI / 180.0
-        val dLat = (lat2 - lat1) * rad
-        val dLon = (lon2 - lon1) * rad
-        val sLat = sin(dLat / 2.0)
-        val sLon = sin(dLon / 2.0)
-        val a = sLat * sLat + cos(lat1 * rad) * cos(lat2 * rad) * sLon * sLon
-        return 2.0 * ReportConstants.EARTH_RADIUS_M * asin(min(1.0, sqrt(a)))
-    }
+    /** AUDIT-7: haversine distance in metres via the single helper [org.linkup.app.signal.GeoMath]. */
+    fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+        GeoMath.distanceMeters(lat1, lon1, lat2, lon2, ReportConstants.EARTH_RADIUS_M)
 
     /** "Is this still valid?" once per report, <= 50 m, never for own reports or after voting. */
     fun shouldPrompt(
@@ -690,79 +676,4 @@ data class ActiveReportsResponse(
 interface ReportSyncService {
     fun postFrame(frame: ByteArray): PostFrameResponse
     fun fetchActive(sinceUnixSec: Long): ActiveReportsResponse
-}
-
-/**
- * Pure local mock implementing §6 JSON/frame contract for unit tests (zero network, zero secrets).
- */
-class MockReportSyncService(
-    private val orgKeys: Map<Int, ByteArray>,
-    private val clockSec: () -> Long = { System.currentTimeMillis() / 1000L },
-) : ReportSyncService {
-    private val store = ReportStore()
-    private val storedFrames = LinkedHashMap<String, ByteArray>()
-
-    @Synchronized
-    override fun postFrame(frame: ByteArray): PostFrameResponse {
-        return when (val decoded = ReportProtocol.decodeFrame(frame, orgKeys)) {
-            is ReportDecodeResult.Error -> PostFrameResponse(accepted = false, reason = decoded.reason)
-            is ReportDecodeResult.Ok -> {
-                val ev = decoded.event
-                storedFrames.putIfAbsent(ev.msgId, frame.copyOf())
-                store.apply(ev)
-                PostFrameResponse(accepted = true, msgId = ev.msgId)
-            }
-        }
-    }
-
-    @Synchronized
-    override fun fetchActive(sinceUnixSec: Long): ActiveReportsResponse {
-        val now = clockSec()
-        val items = store.visibleReports(now)
-            .filter { it.createdAt >= sinceUnixSec }
-            .map { r ->
-                ServerReportItem(
-                    reportId = r.id,
-                    category = r.category.code,
-                    lat = String.format(Locale.US, "%.6f", r.lat),
-                    lon = String.format(Locale.US, "%.6f", r.lon),
-                    createdAt = r.createdAt,
-                    expiresAt = r.expiresAt,
-                    yes = r.yes,
-                    no = r.no,
-                    status = r.status.wireName,
-                )
-            }
-        return ActiveReportsResponse(
-            serverTime = now,
-            reports = items,
-            frames = storedFrames.values.map { it.copyOf() },
-        )
-    }
-
-    fun encodeGetActiveJson(sinceUnixSec: Long): String {
-        val resp = fetchActive(sinceUnixSec)
-        val root = JSONObject()
-        root.put("server_time", resp.serverTime)
-        val repArr = JSONArray()
-        for (r in resp.reports) {
-            repArr.put(
-                JSONObject()
-                    .put("report_id", r.reportId)
-                    .put("category", r.category)
-                    .put("lat", r.lat)
-                    .put("lon", r.lon)
-                    .put("created_at", r.createdAt)
-                    .put("expires_at", r.expiresAt)
-                    .put("yes", r.yes)
-                    .put("no", r.no)
-                    .put("status", r.status)
-            )
-        }
-        root.put("reports", repArr)
-        val frameArr = JSONArray()
-        for (f in resp.frames) frameArr.put(f.toLowerHex())
-        root.put("frames", frameArr)
-        return root.toString()
-    }
 }

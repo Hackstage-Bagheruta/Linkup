@@ -15,6 +15,8 @@ data class PersistedFriendRecord(
     val displayName: String,
     val pairedAtMs: Long,
     val pairingKeyBytes: ByteArray? = null,
+    val ed25519Pub: ByteArray? = null,
+    val x25519Pub: ByteArray? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -22,7 +24,9 @@ data class PersistedFriendRecord(
         return userId == other.userId &&
             displayName == other.displayName &&
             pairedAtMs == other.pairedAtMs &&
-            (pairingKeyBytes?.contentEquals(other.pairingKeyBytes) ?: (other.pairingKeyBytes == null))
+            (pairingKeyBytes?.contentEquals(other.pairingKeyBytes) ?: (other.pairingKeyBytes == null)) &&
+            (ed25519Pub?.contentEquals(other.ed25519Pub) ?: (other.ed25519Pub == null)) &&
+            (x25519Pub?.contentEquals(other.x25519Pub) ?: (other.x25519Pub == null))
     }
 
     override fun hashCode(): Int {
@@ -30,6 +34,8 @@ data class PersistedFriendRecord(
         result = 31 * result + displayName.hashCode()
         result = 31 * result + pairedAtMs.hashCode()
         result = 31 * result + (pairingKeyBytes?.contentHashCode() ?: 0)
+        result = 31 * result + (ed25519Pub?.contentHashCode() ?: 0)
+        result = 31 * result + (x25519Pub?.contentHashCode() ?: 0)
         return result
     }
 }
@@ -58,15 +64,21 @@ class PairedFriendStore(
         displayName: String,
         pairedAtMs: Long,
         pairingKeyBytes: ByteArray? = null,
+        ed25519Pub: ByteArray? = null,
+        x25519Pub: ByteArray? = null,
     ) {
         val existing = friends[userId]
         val effectivePairedAt = existing?.pairedAtMs ?: pairedAtMs
         val effectiveKey = pairingKeyBytes?.copyOf() ?: existing?.pairingKeyBytes?.copyOf()
+        val effectiveIk = ed25519Pub?.copyOf() ?: existing?.ed25519Pub?.copyOf()
+        val effectiveXpk = x25519Pub?.copyOf() ?: existing?.x25519Pub?.copyOf()
         friends[userId] = PersistedFriendRecord(
             userId = userId,
             displayName = displayName,
             pairedAtMs = effectivePairedAt,
             pairingKeyBytes = effectiveKey,
+            ed25519Pub = effectiveIk,
+            x25519Pub = effectiveXpk,
         )
         persistToDisk()
     }
@@ -85,12 +97,20 @@ class PairedFriendStore(
 
     @Synchronized
     fun get(userId: Bytes8): PersistedFriendRecord? = friends[userId]?.let {
-        it.copy(pairingKeyBytes = it.pairingKeyBytes?.copyOf())
+        it.copy(
+            pairingKeyBytes = it.pairingKeyBytes?.copyOf(),
+            ed25519Pub = it.ed25519Pub?.copyOf(),
+            x25519Pub = it.x25519Pub?.copyOf(),
+        )
     }
 
     @Synchronized
     fun all(): List<PersistedFriendRecord> = friends.values.map {
-        it.copy(pairingKeyBytes = it.pairingKeyBytes?.copyOf())
+        it.copy(
+            pairingKeyBytes = it.pairingKeyBytes?.copyOf(),
+            ed25519Pub = it.ed25519Pub?.copyOf(),
+            x25519Pub = it.x25519Pub?.copyOf(),
+        )
     }
 
     private fun loadFromDisk() {
@@ -112,11 +132,19 @@ class PairedFriendStore(
                 } else {
                     runCatching { dec.decode(parts[3]) }.getOrNull()
                 }
+                val ikBytes = parts.getOrNull(4)?.takeIf { it.isNotEmpty() }?.let {
+                    runCatching { dec.decode(it) }.getOrNull()?.takeIf { b -> b.size == 32 }
+                }
+                val xpkBytes = parts.getOrNull(5)?.takeIf { it.isNotEmpty() }?.let {
+                    runCatching { dec.decode(it) }.getOrNull()?.takeIf { b -> b.size == 32 }
+                }
                 friends[uid] = PersistedFriendRecord(
                     userId = uid,
                     displayName = name,
                     pairedAtMs = pairedAt,
                     pairingKeyBytes = keyBytes,
+                    ed25519Pub = ikBytes,
+                    x25519Pub = xpkBytes,
                 )
             }
         } catch (_: Exception) {
@@ -135,7 +163,9 @@ class PairedFriendStore(
                 sb.append(rec.userId.toHex()).append('|')
                     .append(rec.pairedAtMs).append('|')
                     .append(enc.encodeToString(rec.displayName.toByteArray(Charsets.UTF_8))).append('|')
-                    .append(rec.pairingKeyBytes?.let { enc.encodeToString(it) } ?: "")
+                    .append(rec.pairingKeyBytes?.let { enc.encodeToString(it) } ?: "").append('|')
+                    .append(rec.ed25519Pub?.let { enc.encodeToString(it) } ?: "").append('|')
+                    .append(rec.x25519Pub?.let { enc.encodeToString(it) } ?: "")
                     .append('\n')
             }
             val tmp = File(f.parentFile, "${f.name}.tmp")

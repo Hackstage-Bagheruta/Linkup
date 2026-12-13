@@ -42,6 +42,7 @@ import android.view.WindowInsetsController
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -54,6 +55,7 @@ import org.linkup.app.ble.BluetoothEnableRoute
 import org.linkup.app.ble.BluetoothStatePolicy
 import org.linkup.app.ble.LinkUpBleService
 import org.linkup.app.ble.LinkUpUiListener
+import org.linkup.app.ble.QrImportOutcome
 import org.linkup.app.ble.FirstRunSequencer
 import org.linkup.app.ble.FirstRunStep
 import org.linkup.app.ble.LocalIdentityStore
@@ -61,19 +63,29 @@ import org.linkup.app.ble.MessageDeliveryStatus
 import org.linkup.app.ble.MessageStatusMachine
 import org.linkup.app.ble.NotificationPolicy
 import org.linkup.app.ble.PeerSnapshot
+import org.linkup.app.ble.Radar6FindBridge
+import org.linkup.app.ble.Radar6ListEntry
 import org.linkup.app.ble.StageCardState
+import org.linkup.app.ble.canvasPoints
 import org.linkup.app.debug.DeveloperTools
 import org.linkup.app.map.FestivalMapView
 import org.linkup.app.map.MapPalette
 import org.linkup.app.map.MapV1Feature
 import org.linkup.app.map.MeetMapPreviewView
+import org.linkup.app.map.MeetMapClickBinder
 import org.linkup.app.protocol.Bytes8
+import org.linkup.app.protocol.HeatmapSyncSettings
+import org.linkup.app.protocol.PairingPromptState
+import org.linkup.app.protocol.Radar3
+import org.linkup.app.protocol.Radar6FindController
 import org.linkup.app.protocol.ReportCategory
 import org.linkup.app.protocol.ReportSnapshot
 import org.linkup.app.protocol.ReportStatus
 import org.linkup.app.protocol.UsernameValidationResult
 import org.linkup.app.protocol.UsernameValidator
+import org.linkup.app.signal.CompassAccuracy
 import org.linkup.app.signal.FusedCrowdLevel
+import org.linkup.app.signal.RadarHeading
 import org.linkup.app.ui.AnnouncementsNavController
 import org.linkup.app.ui.CompassSensorTracker
 import org.linkup.app.ui.ConversationNavController
@@ -83,13 +95,16 @@ import org.linkup.app.ui.MeetLinkCodec
 import org.linkup.app.ui.ParsedMeetLink
 import org.linkup.app.ui.PoiMeetingDraftController
 import org.linkup.app.ui.PoiMeetingStrings
+import org.linkup.app.ui.OrganizerKeyConfirmDialog
 import org.linkup.app.ui.PoiMeetingTarget
 import org.linkup.app.ui.QrCodeRenderer
 import org.linkup.app.ui.QrScanActivity
 import org.linkup.app.ui.RadarCanvasView
+import org.linkup.app.ui.Radar6FindOverlay
 import org.linkup.app.ui.ReleaseWording
 import org.linkup.app.ui.theme.CrowdScale
 import org.linkup.app.ui.theme.LinkUpTheme
+import org.linkup.app.uplink.UplinkOptIn
 import kotlin.math.roundToInt
 
 /**
@@ -113,6 +128,14 @@ class MainActivity : Activity(), LinkUpUiListener {
     private var lastQrUriRendered: String? = null
     private var lastQrStatus: String = ""
     private var lastQrStatusIsError: Boolean = false
+    private var activeSasDialog: AlertDialog? = null
+    /** RADAR-3 §3: the one-time "share your position" prompt is showing. */
+    private var locationPromptShowing = false
+    /** RADAR-3 §3: Settings row label is computed from the persisted toggle in renderState. */
+    private var sharePositionButton: Button? = null
+    /** Runs after the user grants location for RADAR-3 (toggle/prompt "Share"). */
+    private var pendingShareAfterLocationPermission = false
+    private var activeSasDialogKey: String? = null
     private var bannerMessage: String? = null
     private var bannerIsError: Boolean = false
 
@@ -174,10 +197,18 @@ class MainActivity : Activity(), LinkUpUiListener {
     private lateinit var crowdLevelChipView: TextView
     private lateinit var meNameView: TextView
     private lateinit var meIdView: TextView
+    private lateinit var radarHeadingToggle: TextView
     private lateinit var radarCanvas: RadarCanvasView
+    private var currentHeadingAccuracy: Int = CompassAccuracy.MEDIUM
+    private var radarHeadingUp: Boolean = true
     private lateinit var nearbyHeaderTitle: TextView
     private lateinit var nearbyHeadingLabel: TextView
     private lateinit var radarPeersContainer: LinearLayout
+
+    // RADAR-6 Phase 2 UI: bridge-driven radar/Find. Null bridge = unchanged RADAR-3/RSSI path.
+    private var radar6FindOverlay: Radar6FindOverlay? = null
+    private var radar6FindPeerId: String? = null
+    private var radar6FindPeerName: String? = null
 
     // Tab 1: Conversations
     private lateinit var notificationsOffBanner: LinearLayout
@@ -246,8 +277,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     private val bluetoothStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
-            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            val state = BluetoothStateReceiverCompat.extractAdapterState(intent) ?: return
             runOnUiThread {
                 if (state == BluetoothAdapter.STATE_ON) {
                     maybeResumeTransportWhenBluetoothReady()
@@ -264,6 +294,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             bound = true
             svc.addListener(this@MainActivity)
             svc.setAppForeground(activityStarted)
+            festivalMapView?.bindSharedLocationSource(svc.sharedLocation)
+            syncLocationUiState(svc)
             renderState()
             if (pendingOpenAnnouncements) {
                 pendingOpenAnnouncements = false
@@ -273,6 +305,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            festivalMapView?.bindSharedLocationSource(null)
             bleService?.removeListener(this@MainActivity)
             bleService = null
             bound = false
@@ -307,10 +340,17 @@ class MainActivity : Activity(), LinkUpUiListener {
         restoreNavigationState(savedInstanceState, intent)
         registerBackNavigation()
 
-        compassTracker = CompassSensorTracker(this) { heading ->
-            currentHeadingDeg = heading
-            runOnUiThread { updateRadarOnly() }
-        }
+        compassTracker = CompassSensorTracker(
+            context = this,
+            onHeadingChanged = { heading ->
+                currentHeadingDeg = heading
+                runOnUiThread { updateRadarOnly() }
+            },
+            onSensorAccuracyChanged = { accuracy ->
+                currentHeadingAccuracy = accuracy
+                runOnUiThread { updateRadarOnly() }
+            },
+        )
 
         val intent = Intent(this, LinkUpBleService::class.java)
         bindService(intent, connection, Context.BIND_AUTO_CREATE)
@@ -322,6 +362,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         activityStarted = true
         registerBluetoothStateReceiver()
         bleService?.setAppForeground(true)
+        syncLocationUiState()
         festivalMapView?.let {
             if (!mapLifecycleStarted) {
                 it.onStart()
@@ -358,6 +399,9 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     override fun onStop() {
         activityStarted = false
+        syncLocationUiState()
+        // RADAR-6 B2: never keep the 1 s Find GPS listener + 2 s FLAG_REQ running in the background.
+        stopRadar6Find()
         unregisterBluetoothStateReceiver()
         bleService?.setActiveChatPeer(null)
         bleService?.setAppForeground(false)
@@ -733,12 +777,7 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     private fun registerBluetoothStateReceiver() {
         if (bluetoothReceiverRegistered) return
-        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(bluetoothStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(bluetoothStateReceiver, filter)
-        }
+        BluetoothStateReceiverCompat.register(this, bluetoothStateReceiver)
         bluetoothReceiverRegistered = true
     }
 
@@ -841,10 +880,24 @@ class MainActivity : Activity(), LinkUpUiListener {
             // Notifications step finished (granted or denied) -> continue with Bluetooth.
             advanceFirstRun()
         } else if (requestCode == FestivalMapView.REQ_CODE_MAP_LOCATION &&
-            grantResults.isNotEmpty() &&
-            grantResults[0] == PackageManager.PERMISSION_GRANTED
+            grantResults.any { it == PackageManager.PERMISSION_GRANTED }
         ) {
             festivalMapView?.onLocationPermissionGranted()
+            bleService?.refreshLocationUpdates()
+        } else if (requestCode == REQ_RADAR_LOCATION) {
+            val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+            if (pendingShareAfterLocationPermission) {
+                pendingShareAfterLocationPermission = false
+                if (granted) {
+                    bleService?.setLocationSharingEnabled(true)
+                } else {
+                    Toast.makeText(
+                        this,
+                        "Location permission is needed to show friends their distance on the radar",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
         }
         renderState()
     }
@@ -856,19 +909,54 @@ class MainActivity : Activity(), LinkUpUiListener {
         if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK) {
             val uri = data?.getStringExtra(QrScanActivity.EXTRA_QR_URI)?.trim()
             if (!uri.isNullOrEmpty()) {
-                val res = bleService?.importQrUri(uri) ?: "Error: Service not ready"
-                val isErr = res.startsWith("Error", ignoreCase = true)
-                val display = ReleaseWording.stripErrorPrefix(res)
-                lastQrStatus = display
-                lastQrStatusIsError = isErr
-                showInlineBanner(display, isErr)
-                renderState()
+                val res = bleService?.importQrUri(uri)
+                    ?: QrImportOutcome(ReleaseWording.SERVICE_NOT_READY_ERROR, isError = true)
+                applyQrImportOutcome(res)
             }
         }
     }
 
     override fun onStateChanged() {
         runOnUiThread { renderState() }
+    }
+
+    /**
+     * AUDIT-2 (e9d18722): routes an imported LinkUp link. Organizer keys are never applied straight
+     * away: the attendee first confirms the label + key fingerprint, and is warned when the import
+     * replaces the organizer already saved on this phone.
+     */
+    private fun applyQrImportOutcome(outcome: QrImportOutcome) {
+        val confirmation = outcome.orgKeyConfirmation
+        if (confirmation != null) {
+            OrganizerKeyConfirmDialog.show(
+                context = this,
+                themeResId = dialogTheme(),
+                title = confirmation.title,
+                message = confirmation.message,
+                confirmLabel = confirmation.confirmLabel,
+                isReplacement = confirmation.isReplacement,
+                onConfirm = {
+                    val confirmed = bleService?.confirmOrgKeyImport()
+                        ?: QrImportOutcome(ReleaseWording.SERVICE_NOT_READY_ERROR, isError = true)
+                    finishQrImport(confirmed)
+                },
+                onCancel = {
+                    bleService?.cancelOrgKeyImport()
+                    renderState()
+                },
+            )
+            return
+        }
+        finishQrImport(outcome)
+    }
+
+    private fun finishQrImport(outcome: QrImportOutcome) {
+        val display = ReleaseWording.stripErrorPrefix(outcome.message)
+        lastQrStatus = display
+        lastQrStatusIsError = outcome.isError
+        if (!outcome.isError) pairInput.text.clear()
+        showInlineBanner(display, outcome.isError)
+        renderState()
     }
 
     private fun showInlineBanner(message: String, isError: Boolean) {
@@ -889,6 +977,8 @@ class MainActivity : Activity(), LinkUpUiListener {
 
     private fun selectTab(idx: Int) {
         activeTab = idx
+        // RADAR-6 B2: leaving the Radar tab ends Find (overlay, 1 s GPS, 2 s FLAG_REQ).
+        if (idx != 0) stopRadar6Find()
         if (conversationNav.isConversationOpen()) {
             conversationNav.selectTab(idx)
             syncConversationPageVisibility()
@@ -902,6 +992,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         }
         compassChipView.visibility = if (idx == 0) View.VISIBLE else View.GONE
         radarToolPill.visibility = if (idx == 0) View.VISIBLE else View.GONE
+        syncLocationUiState()
         messagesToolPill.visibility = if (idx == 1) View.VISIBLE else View.GONE
         stagesToolPill.visibility = if (idx == 2) View.VISIBLE else View.GONE
         stagesSegmentBar.visibility = if (idx == 2) View.VISIBLE else View.GONE
@@ -925,12 +1016,20 @@ class MainActivity : Activity(), LinkUpUiListener {
         renderState()
     }
 
+    private fun isMapVisible(): Boolean = activityStarted && activeTab == 2 && stagesMapMode
+
+    private fun syncLocationUiState(svc: LinkUpBleService? = bleService) {
+        svc?.setRadarOpen(activityStarted && activeTab == 0)
+        svc?.setMapOpen(isMapVisible())
+    }
+
     private fun setStagesMapMode(showMap: Boolean) {
         stagesMapMode = showMap
         if (showMap) {
             ensureFestivalMapViewCreated()
         }
         updateStagesViewport()
+        syncLocationUiState()
     }
 
     private fun updateStagesViewport() {
@@ -948,6 +1047,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun ensureFestivalMapViewCreated() {
         if (festivalMapView != null) return
         val mv = FestivalMapView(this).apply {
+            heatmapProvider = { bleService?.heatmapSnapshot() }
             onStageTap = { stageName -> showStageCardSheet(stageName) }
             onPoiFeatureTap = { feature -> showPoiSheet(feature.kind, feature.name, feature) }
             onPoiTap = { kind, name -> showPoiSheet(kind, name, null) }
@@ -964,11 +1064,15 @@ class MainActivity : Activity(), LinkUpUiListener {
             ),
         )
         festivalMapView = mv
-        bleService?.let { mv.setReports(it.activeMapReportsSnapshot()) }
+        bleService?.let {
+            mv.bindSharedLocationSource(it.sharedLocation)
+            mv.setReports(it.activeMapReportsSnapshot())
+        }
         mv.onStart()
         mapLifecycleStarted = true
         mv.onResume()
         mapLifecycleResumed = true
+        syncLocationUiState()
     }
 
     private fun showReportCategoryPicker(freshFix: Pair<Double, Double>?) {
@@ -1369,16 +1473,243 @@ class MainActivity : Activity(), LinkUpUiListener {
     private fun updateRadarOnly() {
         val svc = bleService ?: return
         val pairedLive = svc.peerRegistry.snapshots().filter { it.isPaired }
-        radarCanvas.updateRadar(currentHeadingDeg, pairedLive)
+        syncLocationUiState(svc)
+        val radar6Bridge = svc as? Radar6FindBridge
+        if (radar6Bridge != null) {
+            renderRadar6Radar(radar6Bridge)
+        } else {
+            radarCanvas.updateRadar(currentHeadingDeg, withRadarPlots(pairedLive), currentHeadingAccuracy, radarHeadingUp)
+        }
         val degInt = currentHeadingDeg.roundToInt()
         val card = cardinalDirection(currentHeadingDeg)
         compassChipView.text = "\u27A4 $card"
         nearbyHeadingLabel.text = "$degInt\u00B0 $card"
+        updateRadar6FindOverlay()
+    }
+
+    /**
+     * RADAR-6 r6 radar from the bridge: every GPS friend is a point + halo, no-GPS friends are a
+     * compact tappable list under the scope. Called only when the service implements
+     * [Radar6FindBridge]; otherwise the old `updateRadar` path above is untouched.
+     */
+    private fun renderRadar6Radar(bridge: Radar6FindBridge) {
+        val data = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
+        if (data == null) {
+            radarCanvas.updateRadar(currentHeadingDeg, emptyList(), currentHeadingAccuracy, radarHeadingUp)
+            renderRadar6NoDirection(emptyList())
+            return
+        }
+        radarCanvas.updateRadar6(
+            headingDeg = currentHeadingDeg,
+            points = data.canvasPoints(),
+            listCount = data.nearbyNoDirection.size,
+            rangeM = data.rangeM,
+            headingUp = radarHeadingUp,
+            names = data.points.associate { it.peerIdHex to it.name },
+        )
+        renderRadar6NoDirection(data.nearbyNoDirection)
+    }
+
+    /** Compact "Nearby, no direction" list under the r6 radar; rows open the same friend card. */
+    private fun renderRadar6NoDirection(entries: List<Radar6ListEntry>) {
+        radarPeersContainer.removeAllViews()
+        if (entries.isEmpty()) return
+        radarPeersContainer.addView(sectionLabel("Nearby, no direction (${entries.size})"))
+        for (entry in entries) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(surface, 14)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(8) }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { showRadar6Card(entry.peerIdHex) }
+            }
+            val leftCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            leftCol.addView(TextView(this).apply {
+                text = entry.name.ifBlank { "Friend" }
+                setTextColor(violet)
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+            })
+            leftCol.addView(TextView(this).apply {
+                text = entry.label
+                setTextColor(secondary)
+                textSize = 11f
+                setPadding(0, dp(3), 0, 0)
+            })
+            row.addView(leftCol)
+            radarPeersContainer.addView(row)
+        }
+    }
+
+    /** Friend card for an r6 point or no-direction row: name, distance, age, precision, Find/Close. */
+    private fun showRadar6Card(peerIdHex: String) {
+        val bridge = bleService as? Radar6FindBridge ?: return
+        val data = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
+        val point = data?.points?.firstOrNull { it.peerIdHex == peerIdHex }
+        val listEntry = data?.nearbyNoDirection?.firstOrNull { it.peerIdHex == peerIdHex }
+        val name = point?.name?.takeIf { it.isNotBlank() }
+            ?: listEntry?.name?.takeIf { it.isNotBlank() }
+            ?: "Friend"
+        val snapshot = bridge.radar6FindSnapshot()?.takeIf { it.peerIdHex == peerIdHex }
+        val distance = point?.let {
+            it.label + if (it.clamped) " (beyond the current range)" else ""
+        } ?: listEntry?.label ?: "Nearby, no direction"
+        val precision = point?.let { "\u00B1${it.haloM.roundToInt()} m \u00B7 ${it.labelKind}" }
+            ?: "No GPS fix yet"
+        val age = snapshot?.ageSec?.let { "$it s ago" } ?: "just now"
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle(name)
+            .setMessage("$distance\nUpdated $age \u00B7 $precision")
+            .setPositiveButton("Find") { _, _ -> startRadar6Find(peerIdHex, name) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun startRadar6Find(peerIdHex: String, name: String) {
+        val bridge = bleService as? Radar6FindBridge ?: return
+        val peerId = runCatching { Bytes8.fromHex(peerIdHex) }.getOrNull() ?: return
+        bridge.startRadar6Find(peerId)
+        radar6FindPeerId = peerIdHex
+        radar6FindPeerName = name
+        radar6FindOverlay?.show(name)
+        updateRadar6FindOverlay()
+    }
+
+    private fun stopRadar6Find() {
+        // Guard: onStop and selectTab both call this; the service stop is idempotent, but repeated
+        // calls should not hide/relog anything.
+        if (radar6FindPeerId == null && radar6FindOverlay?.visibility != View.VISIBLE) return
+        (bleService as? Radar6FindBridge)?.stopRadar6Find()
+        radar6FindPeerId = null
+        radar6FindPeerName = null
+        radar6FindOverlay?.hide()
+    }
+
+    /** Pushes the service's Find snapshot into the overlay on the existing 1 s render cadence. */
+    private fun updateRadar6FindOverlay() {
+        val overlay = radar6FindOverlay ?: return
+        val peerIdHex = radar6FindPeerId ?: return
+        val bridge = bleService as? Radar6FindBridge ?: return
+        val snapshot = bridge.radar6FindSnapshot()?.takeIf { it.peerIdHex == peerIdHex }
+        val point = bridge.radar6RadarData(System.currentTimeMillis() / 1000L)
+            ?.points?.firstOrNull { it.peerIdHex == peerIdHex }
+        val relativeBearingDeg = point?.let {
+            RadarHeading.relativeBearingDeg(it.bearingDeg, currentHeadingDeg, radarHeadingUp)
+        }
+        overlay.update(
+            relativeBearingDeg = relativeBearingDeg,
+            distanceM = snapshot?.distanceM ?: point?.distanceM,
+            ageSec = snapshot?.ageSec,
+            accuracyM = snapshot?.accuracyM ?: point?.haloM,
+            label = snapshot?.label ?: point?.label,
+            warmerColder = snapshot?.warmerColder ?: Radar6FindController.WarmerColder.NONE,
+        )
+    }
+
+    /**
+     * RADAR-3 §6: GPS/NET bearing + distance from a paired friend's LOC fix, drawn with the r5
+     * combined-accuracy rule (precise / approximate wedge "~" / distance ring). UWB (RADAR-1/2)
+     * wins when the registry already has a reliable measured direction.
+     */
+    private fun withRadarPlots(friends: List<PeerSnapshot>): List<PeerSnapshot> {
+        val svc = bleService ?: return friends
+        val own = svc.ownRadarFix() ?: return friends
+        val now = System.currentTimeMillis() / 1000L
+        return friends.map { snap ->
+            if (snap.directionReliable && snap.bearingDeg != null) return@map snap
+            val plot = Radar3.radarPlot(
+                now = now,
+                headingDeg = currentHeadingDeg,
+                ownFix = own.fix,
+                ownLat = own.lat,
+                ownLon = own.lon,
+                entry = svc.locationSharingEntry(snap.userId),
+                netFix = svc.netLocationFix(snap.userId, now),
+                rssiDistanceM = snap.distanceM,
+                uwb = null,
+            )
+            when {
+                plot.kind == "bearing" && plot.absolute != null -> snap.copy(
+                    bearingDeg = plot.absolute,
+                    directionReliable = true,
+                    radarDistanceM = plot.distance,
+                    approximate = plot.precision == "approximate",
+                    uncertaintyDeg = plot.uncertaintyDeg,
+                )
+                plot.kind == "ring" && plot.source != "rssi" -> snap.copy(
+                    bearingDeg = null,
+                    directionReliable = false,
+                    radarDistanceM = plot.distance,
+                    approximate = false,
+                    uncertaintyDeg = null,
+                )
+                else -> snap
+            }
+        }
+    }
+
+    /** RADAR-3 §3.1: FINE_LOCATION is needed for proximity LOC; never requests "Always". */
+    private fun enableLocationSharingWithPermission() {
+        val hasFine = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasFine) {
+            bleService?.setLocationSharingEnabled(true)
+            renderState()
+            return
+        }
+        pendingShareAfterLocationPermission = true
+        requestPermissions(
+            arrayOf(
+                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+            ),
+            REQ_RADAR_LOCATION,
+        )
+    }
+
+    /** RADAR-3 §3: one-time consent prompt the first time the radar opens with sharing OFF. */
+    private fun maybeShowLocationSharingPrompt(svc: LinkUpBleService, pairedLive: List<PeerSnapshot>) {
+        if (activeTab != 0 || !activityStarted || locationPromptShowing) return
+        if (svc.isLocationSharingEnabled() || svc.wasLocationSharingPromptShown()) return
+        val hasKeyedFriend = pairedLive.any { svc.peerRegistry.friendKeysFor(it.userId)?.x25519Pub != null }
+        if (!hasKeyedFriend) return
+        locationPromptShowing = true
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle("Show your direction to friends nearby?")
+            .setMessage(
+                "While a paired friend is close (Bluetooth range), your phones exchange encrypted " +
+                    "positions so each of you sees the other's direction on the radar. " +
+                    "Never on the map, never stored, never sent to anyone else.",
+            )
+            .setCancelable(false)
+            .setPositiveButton("Share") { _, _ ->
+                locationPromptShowing = false
+                svc.markLocationSharingPromptShown()
+                enableLocationSharingWithPermission()
+            }
+            .setNegativeButton("Not now") { _, _ ->
+                locationPromptShowing = false
+                svc.markLocationSharingPromptShown()
+                renderState()
+            }
+            .show()
     }
 
     private fun renderState() {
         val svc = bleService ?: return
         val running = svc.isTransportRunning
+        // RADAR-3 §3: the toggle label always reflects the persisted state, never an optimistic one.
+        sharePositionButton?.text =
+            if (svc.isLocationSharingEnabled()) "Share My Position: ON" else "Share My Position: OFF"
 
         // Radar top status pills (single row matching iOS radar.png) + 8c81b5d5 BT-off warning
         val hasBlePerms = BlePermissions.hasAllBlePermissions(this)
@@ -1443,20 +1774,23 @@ class MainActivity : Activity(), LinkUpUiListener {
 
         val allPeers = svc.peerRegistry.snapshots()
         val pairedLive = allPeers.filter { it.isPaired }
-        val otherLive = allPeers.filter { !it.isPaired }
 
-        // Tab 0: Radar
-        radarCanvas.updateRadar(currentHeadingDeg, pairedLive)
+        // Tab 0: Radar (RADAR-4: only paired friends; unpaired LinkUp phones are not shown here).
+        syncLocationUiState(svc)
+        val radar6Bridge = svc as? Radar6FindBridge
+        if (radar6Bridge != null) {
+            renderRadar6Radar(radar6Bridge)
+        } else {
+            radarCanvas.updateRadar(currentHeadingDeg, withRadarPlots(pairedLive), currentHeadingAccuracy, radarHeadingUp)
+            renderRadarPeers(pairedLive, emptyList())
+        }
+        maybeShowLocationSharingPrompt(svc, pairedLive)
         val degInt = currentHeadingDeg.roundToInt()
         val card = cardinalDirection(currentHeadingDeg)
         compassChipView.text = "\u27A4 $card"
         nearbyHeadingLabel.text = "$degInt\u00B0 $card"
-        nearbyHeaderTitle.text = if (pairedLive.isNotEmpty() || otherLive.isEmpty()) {
-            ReleaseWording.friendsNearbyHeader(pairedLive.size)
-        } else {
-            ReleaseWording.phonesNearbyHeader(otherLive.size)
-        }
-        renderRadarPeers(pairedLive, otherLive)
+        nearbyHeaderTitle.text = ReleaseWording.friendsNearbyHeader(pairedLive.size)
+        updateRadar6FindOverlay()
 
         // Tab 1: Messages
         renderMessagesTab(svc, pairedLive)
@@ -1465,6 +1799,7 @@ class MainActivity : Activity(), LinkUpUiListener {
         renderStagesTab(svc)
         festivalMapView?.let { mv ->
             mv.setReports(svc.activeMapReportsSnapshot())
+            mv.setHeatmap(svc.heatmapSnapshot())
             mv.updateReportButtonState()
             mv.currentFreshFix()?.let { (lat, lon) -> maybePromptNearbyReport(lat, lon) }
         }
@@ -1487,6 +1822,12 @@ class MainActivity : Activity(), LinkUpUiListener {
             qrStatusView.visibility = View.GONE
         }
 
+        // §7.4 Mutual pairing v1.3 SAS prompt & status notices
+        svc.consumePairingNotice()?.let { notice ->
+            showInlineBanner(notice.first, isError = notice.second)
+        }
+        syncPairingSasDialog(svc.activePairingPrompt())
+
         // Refresh dedicated full-page conversation view if open (auto-closes if friend removed)
         if (conversationNav.isConversationOpen()) {
             val openPeer = conversationNav.openPeerId()
@@ -1508,7 +1849,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 setPadding(dp(18), dp(22), dp(18), dp(22))
             }
             emptyCard.addView(TextView(this).apply {
-                text = "Scanning for LinkUp phones over Bluetooth\u2026"
+                text = "Scanning for friends over Bluetooth\u2026"
                 setTextColor(secondary)
                 textSize = 14f
                 gravity = Gravity.CENTER
@@ -1569,7 +1910,8 @@ class MainActivity : Activity(), LinkUpUiListener {
             }
             leftCol.addView(nameRow)
             leftCol.addView(TextView(this).apply {
-                text = DeveloperTools.formatDebugPeerMeta(p) ?: ReleaseWording.CONNECTED_DIRECTLY
+                text = DeveloperTools.formatDebugPeerMeta(p)
+                    ?: ReleaseWording.directionLabel(p.directionReliable)
                 setTextColor(secondary)
                 typeface = if (DeveloperTools.IS_AVAILABLE) Typeface.MONOSPACE else Typeface.DEFAULT
                 textSize = 11f
@@ -1998,10 +2340,17 @@ class MainActivity : Activity(), LinkUpUiListener {
             R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
             R.drawable.ic_tb_qr_code to "My QR" to { openPairAndKeysSheet() },
         )
-        stagesToolPill = toolbarIconPill(
-            R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
-            R.drawable.ic_tb_key to ReleaseWording.ORGANIZER_TOOLBAR_LABEL to { openPairAndKeysSheet() },
-        )
+        // AUDIT-1: organizer signing is a debug-only tool; release has no organizer entry point.
+        stagesToolPill = if (DeveloperTools.IS_AVAILABLE) {
+            toolbarIconPill(
+                R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+                R.drawable.ic_tb_key to ReleaseWording.ORGANIZER_TOOLBAR_LABEL to { openPairAndKeysSheet() },
+            )
+        } else {
+            toolbarIconPill(
+                R.drawable.ic_tb_qr_scan to "Scan QR" to { scanQr() },
+            )
+        }
 
         val spacer = View(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
@@ -2262,14 +2611,45 @@ class MainActivity : Activity(), LinkUpUiListener {
             visibility = if (DeveloperTools.IS_AVAILABLE) View.VISIBLE else View.GONE
         }
         idRow.addView(meNameView)
+        radarHeadingToggle = TextView(this@MainActivity).apply {
+            text = "Heading up"
+            setTextColor(accent)
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            background = rounded(withAlpha(accent, 0.16f), 12)
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                radarHeadingUp = !radarHeadingUp
+                text = if (radarHeadingUp) "Heading up" else "North up"
+                updateRadarOnly()
+            }
+        }
+        idRow.addView(radarHeadingToggle)
         idRow.addView(meIdView)
         addView(idRow)
 
         // Radar scope card (300dp height, 20dp corner radius)
         radarCanvas = RadarCanvasView(this@MainActivity).apply {
             background = LinkUpTheme.glassCard(this@MainActivity)
+            isClickable = true
+            onPeerTap = { peer -> openConversationPage(peer.userId, peer.displayName) }
+            // RADAR-6 r6: trait/point taps open the friend card (Find lives behind the bridge).
+            onR6PointTap = { peerIdHex -> showRadar6Card(peerIdHex) }
         }
         addView(radarCanvas)
+
+        // RADAR-6 §Find overlay; hidden until a bridge session starts. It sits under the radar
+        // card so it never covers the heading toggle or the no-direction list.
+        radar6FindOverlay = Radar6FindOverlay(this@MainActivity).apply {
+            onExit = { stopRadar6Find() }
+        }
+        addView(radar6FindOverlay)
 
         // Nearby Peers section header
         val peersHeader = LinearLayout(this@MainActivity).apply {
@@ -2590,9 +2970,12 @@ class MainActivity : Activity(), LinkUpUiListener {
         })
         header.addView(titleCol)
 
-        header.addView(pillButton("\uD83D\uDD11 Organizer", primary = false) {
-            showOrganizerComposeSheet()
-        })
+        // AUDIT-1: no organizer compose entry point in release builds.
+        if (DeveloperTools.IS_AVAILABLE) {
+            header.addView(pillButton("\uD83D\uDD11 Organizer", primary = false) {
+                showOrganizerComposeSheet()
+            })
+        }
         page.addView(header)
 
         page.addView(View(this).apply {
@@ -2724,6 +3107,7 @@ class MainActivity : Activity(), LinkUpUiListener {
     }
 
     private fun showOrganizerComposeSheet() {
+        if (!DeveloperTools.IS_AVAILABLE) return
         val svc = bleService ?: return
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2930,11 +3314,50 @@ class MainActivity : Activity(), LinkUpUiListener {
         dialog.show()
     }
 
+    private fun syncPairingSasDialog(prompt: PairingPromptState?) {
+        if (prompt == null) {
+            activeSasDialog?.dismiss()
+            activeSasDialog = null
+            activeSasDialogKey = null
+            return
+        }
+        val key = "${prompt.role}|${prompt.peerUserId.toHex()}|${prompt.sasCode}|${prompt.pendingRemoteConfirm}"
+        if (key == activeSasDialogKey && activeSasDialog?.isShowing == true) return
+        activeSasDialog?.dismiss()
+        activeSasDialogKey = key
+
+        val title = if (prompt.pendingRemoteConfirm) {
+            "Waiting for ${prompt.peerDisplayName}\u2026"
+        } else {
+            "Confirm friend: ${prompt.peerDisplayName}"
+        }
+        val builder = AlertDialog.Builder(this, dialogTheme())
+            .setTitle(title)
+            .setMessage(prompt.displayPromptText())
+            .setCancelable(false)
+            .setNegativeButton("Decline") { _, _ ->
+                activeSasDialog = null
+                activeSasDialogKey = null
+                bleService?.declineActivePairing()
+            }
+        if (!prompt.pendingRemoteConfirm) {
+            builder.setPositiveButton("Confirm") { _, _ ->
+                activeSasDialog = null
+                activeSasDialogKey = null
+                bleService?.confirmActivePairing()
+            }
+        }
+        activeSasDialog = builder.show()
+    }
+
     private fun openPairAndKeysSheet() {
         bleService?.let { svc ->
+            svc.rotatePairQrToken()
+            lastQrUriRendered = ""
             displayNameInput.setText(svc.identityStore.getDisplayName())
             displayNameInput.setSelection(displayNameInput.text.length)
         }
+        renderState()
         showSheet(ReleaseWording.PAIR_SHEET_TITLE, pairingSheetView)
     }
 
@@ -3521,8 +3944,7 @@ class MainActivity : Activity(), LinkUpUiListener {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
 
-            addView(
-                MeetMapPreviewView(
+            val mapPreview = MeetMapPreviewView(
                     context = this@MainActivity,
                     targetLat = card.latValue,
                     targetLon = card.lonValue,
@@ -3532,10 +3954,10 @@ class MainActivity : Activity(), LinkUpUiListener {
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         dp(124),
                     )
-                },
-            )
+                }
+            addView(mapPreview)
 
-            addView(TextView(this@MainActivity).apply {
+            val openButton = TextView(this@MainActivity).apply {
                 text = PoiMeetingStrings.OPEN_ON_MAP
                 setTextColor(buttonText)
                 textSize = 13f
@@ -3549,16 +3971,21 @@ class MainActivity : Activity(), LinkUpUiListener {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                 ).apply { topMargin = dp(6) }
-                setOnClickListener { openMeetLocationOnMap(card) }
-            })
+            }
+            addView(openButton)
 
             if (card.sentence.isNotEmpty()) {
                 addView(TextView(this@MainActivity).apply {
                     text = card.sentence
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     setTextColor(textColor)
                     textSize = 15f
                     setPadding(dp(6), dp(8), dp(6), dp(2))
                 })
+            }
+            MeetMapClickBinder.bind(this, mapPreview, openButton,
+                listOf(card.sentence, PoiMeetingStrings.OPEN_ON_MAP).filter { it.isNotBlank() }.joinToString(". ")) {
+                openMeetLocationOnMap(card)
             }
         }
     }
@@ -3581,6 +4008,48 @@ class MainActivity : Activity(), LinkUpUiListener {
         val svc = bleService
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+        }
+        // UPLINK-ANDROID (was AUDIT-7): the switch is shown only when this build carries a usable
+        // HTTPS cloud origin (BuildConfig.UPLINK_BASE_URL -> UplinkConfig), and toggling it now really
+        // turns HEAT `POST /crowd` + `GET /heatmap` on or off. No origin => no switch, because there
+        // would be nothing honest to offer (same behaviour as before for such a build).
+        if (HeatmapSyncSettings.ENABLED) {
+            panel.addView(sectionLabel("Crowd data"))
+            panel.addView(android.widget.Switch(this).apply {
+                text = "Share crowd data"
+                setTextColor(textColor)
+                isChecked = svc?.isCrowdSharingEnabled() ?: UplinkOptIn.isCrowdSharingEnabled(this@MainActivity)
+                setOnCheckedChangeListener { _, checked ->
+                    val bound = svc
+                    if (bound != null) bound.setCrowdSharingEnabled(checked)
+                    else UplinkOptIn.setCrowdSharingEnabled(this@MainActivity, checked)
+                }
+            })
+            panel.addView(TextView(this).apply {
+                // Off by default; stays off in the background. Uploads the coarse level of your zone only.
+                text = "Off by default. Sends a coarse crowd level for your zone (never your name, " +
+                    "location or device IDs) while LinkUp is open."
+                setTextColor(secondary)
+                textSize = 12f
+            })
+            panel.addView(android.widget.Switch(this).apply {
+                text = "Friend location over internet"
+                setTextColor(textColor)
+                isChecked = svc?.isNetLocationEnabled() ?: UplinkOptIn.isNetLocationEnabled(this@MainActivity)
+                setOnCheckedChangeListener { _, checked ->
+                    val bound = svc
+                    if (bound != null) bound.setNetLocationEnabled(checked)
+                    else UplinkOptIn.setNetLocationEnabled(this@MainActivity, checked)
+                }
+            })
+            panel.addView(TextView(this).apply {
+                // RADAR-3 §NET: the server is a blind mailbox; it never sees who or where.
+                text = "Off by default. Lets friends outside Bluetooth range appear on the radar as " +
+                    "encrypted blobs the server cannot read. Only while the app is open, and only " +
+                    "when you share your position."
+                setTextColor(secondary)
+                textSize = 12f
+            })
         }
         panel.addView(sectionLabel("Connection & Permissions"))
         val statusCard = LinearLayout(this).apply {
@@ -3641,6 +4110,42 @@ class MainActivity : Activity(), LinkUpUiListener {
             setTextColor(secondary)
             textSize = 12f
             setPadding(dp(4), dp(10), dp(4), dp(8))
+        })
+
+        panel.addView(sectionLabel("Radar"))
+        lateinit var sharePositionBtn: Button
+        sharePositionBtn = pillButton(
+            if (svc?.isLocationSharingEnabled() == true) {
+                "Share My Position: ON"
+            } else {
+                "Share My Position: OFF"
+            },
+            primary = false,
+        ) {
+            val s = bleService ?: return@pillButton
+            val next = !s.isLocationSharingEnabled()
+            if (next) {
+                enableLocationSharingWithPermission()
+            } else {
+                s.setLocationSharingEnabled(false)
+            }
+            renderState()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        sharePositionButton = sharePositionBtn
+        panel.addView(sharePositionBtn)
+        panel.addView(TextView(this).apply {
+            text = "Share my position with friends nearby: while a paired friend is close " +
+                "(Bluetooth range), your phones exchange encrypted positions so each of you sees " +
+                "the other's direction on the radar. Never on the map, never stored, never sent to " +
+                "anyone else."
+            setTextColor(secondary)
+            textSize = 12f
+            setPadding(dp(4), dp(8), dp(4), dp(8))
         })
 
         panel.addView(sectionLabel("Messages"))
@@ -3875,14 +4380,9 @@ class MainActivity : Activity(), LinkUpUiListener {
         importBtns.addView(pillButton(ReleaseWording.IMPORT_LINK, primary = true) {
             val uri = pairInput.text.toString().trim()
             if (uri.isNotEmpty()) {
-                val res = bleService?.importQrUri(uri) ?: "Error: Service not ready"
-                val isErr = res.startsWith("Error", ignoreCase = true)
-                val display = ReleaseWording.stripErrorPrefix(res)
-                lastQrStatus = display
-                lastQrStatusIsError = isErr
-                if (!isErr) pairInput.text.clear()
-                showInlineBanner(display, isErr)
-                renderState()
+                val res = bleService?.importQrUri(uri)
+                    ?: QrImportOutcome(ReleaseWording.SERVICE_NOT_READY_ERROR, isError = true)
+                applyQrImportOutcome(res)
             }
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -3998,11 +4498,37 @@ class MainActivity : Activity(), LinkUpUiListener {
         private const val REQ_BLE_PERMS = 101
         private const val REQ_QR_SCAN = 102
         private const val REQ_NOTIF_PERM = 103
+        private const val REQ_RADAR_LOCATION = 104
         private const val NOTIF_PREFS_NAME = "linkup_notification_prefs"
         private const val KEY_NOTIF_PROMPTED_ONCE = "notif_prompted_once"
         private const val KEY_BLE_PROMPTED_ONCE = "ble_prompted_once"
         const val EXTRA_OPEN_ANNOUNCEMENTS = "org.linkup.app.OPEN_ANNOUNCEMENTS"
         const val EXTRA_OPEN_CONVERSATION_PEER_HEX = "org.linkup.app.EXTRA_OPEN_CONVERSATION_PEER_HEX"
         const val EXTRA_OPEN_CONVERSATION_NAME = "org.linkup.app.EXTRA_OPEN_CONVERSATION_NAME"
+    }
+}
+
+/**
+ * Registers for [BluetoothAdapter.ACTION_STATE_CHANGED] with [Context.RECEIVER_NOT_EXPORTED] on
+ * Android 13+ (protected system broadcasts are still delivered while blocking 3rd-party spoofing).
+ */
+internal object BluetoothStateReceiverCompat {
+    fun register(
+        context: Context,
+        receiver: BroadcastReceiver,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+    ) {
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            context.registerReceiver(receiver, filter)
+        }
+    }
+
+    fun extractAdapterState(intent: Intent?): Int? {
+        if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return null
+        return intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
     }
 }
