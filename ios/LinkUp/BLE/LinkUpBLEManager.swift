@@ -199,6 +199,9 @@ public final class LinkUpBLEManager: NSObject,
     /// shorten the stale-bond backoff; the DEBUG RANGE carrier's window must not spend radio on broken bonds.
     private var urgentDeliveryIsPairingByUserId: [Data: Bool] = [:]
     private var staleBondRetryAttemptsByPeripheralId: [UUID: Int] = [:]
+    /// Review nit 1: one scheduled early-retry wake-up per peripheral (`StaleBondRetryScheduler` decides whether one
+    /// is worth booking). Cancelled on stop, on a successful connect, and when the friend is removed.
+    private var staleBondRetryWorkItemsByPeripheralId: [UUID: DispatchWorkItem] = [:]
     #if DEBUG
     /// 42c15e2f (DEBUG only): obstacle filter peer IDs for 3-phone 1–2 hop relay QA (mirrors Android `setDemoBlockedPeer`).
     private let demoBlockedLock = NSLock()
@@ -381,6 +384,10 @@ public final class LinkUpBLEManager: NSObject,
                 workItem.cancel()
             }
             self.connectWatchdogsByPeripheralId.removeAll()
+            // Review nit 1: a stopped transport retries nothing. The wake-up also re-checks `isRunning` at fire
+            // time, but cancelling here is what keeps a stop (radar closed, friend change) from leaving a timer
+            // pinned to the queue for up to `urgentStaleBondRetryInterval`.
+            self.cancelAllStaleBondRetryWakeUps()
             self.scheduledRedrainUserIds.removeAll()
             for session in self.activeSessions.values {
                 if let peripheral = session.peripheral {
@@ -841,9 +848,19 @@ public final class LinkUpBLEManager: NSObject,
     }
 
     /// RANGE-CARRIER-RX-PEER: the friend was removed; no central keeps naming them.
+    ///
+    /// PAIR-ACK-STALE-BOND (review nit 1): also drops any scheduled early retry aimed at that friend, so a removed
+    /// friend cannot be woken back onto the radio by a timer that was booked before the removal.
     public func forgetWriterBinding(userId: Data) {
         bleQueue.async { [weak self] in
-            self?.centralPeerBinder.forget(userId: userId)
+            guard let self else { return }
+            self.centralPeerBinder.forget(userId: userId)
+            for (peripheralId, peer) in self.staleBondPeerIdsByPeripheralId where peer == userId {
+                self.cancelStaleBondRetryWakeUp(peripheralId: peripheralId)
+            }
+            for (peripheralId, peer) in self.identityByPeripheralId where peer.userId == userId {
+                self.cancelStaleBondRetryWakeUp(peripheralId: peripheralId)
+            }
         }
     }
 
@@ -1255,6 +1272,9 @@ public final class LinkUpBLEManager: NSObject,
         }
 
         if isStaleBondBlockingConnect(peripheralId: peripheralId, now: now) {
+            // Review nit 1: inside a pairing window the refusal is temporary - book the wake-up that makes the
+            // retry happen at failedAt + urgentStaleBondRetryInterval instead of leaving it to the next advert.
+            scheduleStaleBondRetryWakeUp(peripheralId: peripheralId, peerUserId: staleBondPeerIdsByPeripheralId[peripheralId], now: now)
             return false
         }
 
@@ -1849,6 +1869,61 @@ public final class LinkUpBLEManager: NSObject,
         return pairing.values.max()
     }
 
+    /// Books (or replaces) the one wake-up that retries a stale-bond peripheral `urgentStaleBondRetryInterval` after
+    /// its last failure, while a pairing window still has room. The decision itself is
+    /// `StaleBondRetryScheduler.scheduledRetryDelay` (Foundation-only, so it is unit-tested on a Linux host).
+    ///
+    /// No double-connect with the ranked pass: the wake-up does not connect anything itself — it re-runs
+    /// `tryConnectKnownPeerIfNeeded` / `beginUnknownPeripheralConnect`, which re-check the gate, the free slots and
+    /// the eligible-frame rule, so a pass that already connected in the meantime makes this a no-op. Booking twice
+    /// for the same peripheral cancels the earlier item, so at most one timer is live per peripheral.
+    internal func scheduleStaleBondRetryWakeUp(peripheralId: UUID, peerUserId: Data?, now: Date = Date()) {
+        guard isRunning else { return }
+        let deadline = peerUserId.flatMap { urgentDeliveryUntilByUserId[$0] }
+            ?? pairingUrgentDeadline(forStaleBondPeripheral: peripheralId, now: now)
+        let backoffUntil = pairingErrorBackoffUntilByPeripheralId[peripheralId]
+        guard let delay = StaleBondRetryScheduler.scheduledRetryDelay(
+            failedAt: backoffUntil?.addingTimeInterval(-Self.pairingErrorBackoffSeconds),
+            now: now,
+            deadline: deadline,
+            retryInterval: Self.urgentStaleBondRetryInterval,
+            deadlineMargin: Self.urgentStaleBondDeadlineMargin,
+            attemptsUsed: staleBondRetryAttemptsByPeripheralId[peripheralId] ?? 0,
+            maxAttempts: Self.urgentStaleBondMaxRetries
+        ) else {
+            cancelStaleBondRetryWakeUp(peripheralId: peripheralId)
+            return
+        }
+        cancelStaleBondRetryWakeUp(peripheralId: peripheralId)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.staleBondRetryWorkItemsByPeripheralId.removeValue(forKey: peripheralId)
+            // Re-check at fire time: the window may have closed, a connect may have happened, or the friend may be
+            // gone. Everything below is idempotent; the guards only avoid wasted radio slots.
+            guard self.isRunning, self.activeSessions[peripheralId] == nil else { return }
+            if let peerUserId {
+                guard self.urgentDeliveryUntilByUserId[peerUserId].map({ Date() < $0 }) ?? false else { return }
+                self.tryConnectKnownPeerIfNeeded(userId: peerUserId)
+            } else {
+                // No known peer (the field case: `had_identified_link=false`) - go through the gated IDENTITY path.
+                _ = self.beginUnknownPeripheralConnect(peripheralId: peripheralId, now: Date())
+            }
+        }
+        staleBondRetryWorkItemsByPeripheralId[peripheralId] = work
+        bleQueue.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Cancels the pending wake-up for `peripheralId` (stop, successful connect, friend removed, window closed).
+    internal func cancelStaleBondRetryWakeUp(peripheralId: UUID) {
+        staleBondRetryWorkItemsByPeripheralId.removeValue(forKey: peripheralId)?.cancel()
+    }
+
+    /// Cancels every pending wake-up (transport stop).
+    internal func cancelAllStaleBondRetryWakeUps() {
+        for work in staleBondRetryWorkItemsByPeripheralId.values { work.cancel() }
+        staleBondRetryWorkItemsByPeripheralId.removeAll()
+    }
+
     /// Records + logs one early stale-bond retry (called where a connect is actually started).
     private func noteStaleBondRetryIfAny(peripheralId: UUID, now: Date) {
         guard isInStaleBondBackoff(peripheralId: peripheralId, now: now),
@@ -1865,6 +1940,7 @@ public final class LinkUpBLEManager: NSObject,
 
     /// Clears any active stale-bond backoff for `peripheralId` (invoked on successful `didConnect`).
     internal func clearStaleBondBackoff(for peripheralId: UUID) {
+        cancelStaleBondRetryWakeUp(peripheralId: peripheralId)
         pairingErrorBackoffUntilByPeripheralId.removeValue(forKey: peripheralId)
         staleBondRetryAttemptsByPeripheralId.removeValue(forKey: peripheralId)
         staleBondPeripheralIds.remove(peripheralId)
